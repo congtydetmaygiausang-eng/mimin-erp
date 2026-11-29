@@ -5,6 +5,10 @@ import {
   CHUAN_GIO_LAM_MOI_NGAY,
   GIO_KET_THUC_CA_CHUAN,
   GIO_VAO_CA_CHUAN,
+  GIO_VAO_CA_CHU_NHAT,
+  GIO_KET_THUC_CA_CHU_NHAT,
+  isWorkingSunday,
+  isSundayOff,
   isLateArrival,
   toIsoDate,
   type ChamCongRecord,
@@ -34,17 +38,25 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
   const ngayIso = toIsoDate(day);
   const isToday = ngayIso === toIsoDate(new Date());
 
+  const isSun = dayOfWeek === 0;
+  const isWorkSun = isSun && isWorkingSunday(day);
+  const isOffSun = isSun && !isWorkSun;
+
+  const shiftStart = isWorkSun ? GIO_VAO_CA_CHU_NHAT : GIO_VAO_CA_CHUAN;
+  const shiftEnd = isWorkSun ? GIO_KET_THUC_CA_CHU_NHAT : GIO_KET_THUC_CA_CHUAN;
+  const baseHours = isWorkSun ? 4.0 : CHUAN_GIO_LAM_MOI_NGAY;
+
   const trangThai = record?.trangThai;
   const isDiLam = trangThai === "di-lam" || trangThai === "nua-cong" || trangThai === "di-tre";
   const soGioTangCa = record?.soGioTangCa || 0;
 
   // 1. Trạng thái công
-  let statusLabel = "Chưa chấm / Ngày nghỉ";
+  let statusLabel = isOffSun ? "Chủ Nhật nghỉ tuần" : isWorkSun ? "Chủ Nhật làm việc" : "Chưa chấm / Ngày nghỉ";
   let statusBadgeClass = "bg-slate-800 text-slate-300 border border-slate-700";
   let statusDotClass = "bg-slate-400";
 
-  if (trangThai === "di-lam") {
-    statusLabel = "Đi làm (1 công)";
+  if (trangThai === "di-lam" || (isWorkSun && trangThai === "nua-cong")) {
+    statusLabel = isWorkSun ? "Chủ Nhật làm việc (1 công)" : "Đi làm (1 công)";
     statusBadgeClass = "bg-emerald-950/80 text-emerald-300 border border-emerald-600/50";
     statusDotClass = "bg-emerald-400";
   } else if (trangThai === "nua-cong") {
@@ -52,7 +64,7 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
     statusBadgeClass = "bg-amber-950/80 text-amber-300 border border-amber-600/50";
     statusDotClass = "bg-amber-400";
   } else if (trangThai === "di-tre") {
-    statusLabel = "Đi trễ";
+    statusLabel = isWorkSun ? "Đi trễ ca Chủ Nhật" : "Đi trễ";
     statusBadgeClass = "bg-orange-950/80 text-orange-300 border border-orange-600/50";
     statusDotClass = "bg-orange-400";
   } else if (trangThai === "nghi-phep") {
@@ -72,12 +84,12 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
   if (record?.gioVao) {
     gioVaoFormatted = record.gioVao.slice(0, 5);
     gioVaoSub = `Bấm lúc ${record.gioVao.length > 5 ? record.gioVao : record.gioVao + ":00"}`;
-    if (isLateArrival(record.gioVao)) {
+    if (isLateArrival(record.gioVao, shiftStart)) {
       isLate = true;
     }
   } else if (isDiLam) {
-    gioVaoFormatted = GIO_VAO_CA_CHUAN.slice(0, 5); // "07:30"
-    gioVaoSub = "Ca chuẩn quy định";
+    gioVaoFormatted = shiftStart.slice(0, 5);
+    gioVaoSub = isWorkSun ? "Ca Chủ Nhật bắt đầu 08:00" : "Ca chuẩn quy định";
   }
 
   // 3. Giờ kết thúc
@@ -88,7 +100,7 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
     gioRaSub = `Bấm lúc ${record.gioRa.length > 5 ? record.gioRa : record.gioRa + ":00"}`;
   } else if (isDiLam) {
     if (soGioTangCa > 0) {
-      const [h, min] = GIO_KET_THUC_CA_CHUAN.split(":").map(Number);
+      const [h, min] = shiftEnd.split(":").map(Number);
       const totalMinutes = h * 60 + min + Math.round(soGioTangCa * 60);
       const endH = Math.floor(totalMinutes / 60) % 24;
       const endM = totalMinutes % 60;
@@ -96,28 +108,32 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
       gioRaSub = `Dự kiến (+${soGioTangCa}h OT)`;
     } else if (isToday) {
       gioRaFormatted = "Đang làm";
-      gioRaSub = `Ca chuẩn đến ${GIO_KET_THUC_CA_CHUAN.slice(0, 5)}`;
+      gioRaSub = `Ca ${isWorkSun ? "Chủ Nhật" : "chuẩn"} đến ${shiftEnd.slice(0, 5)}`;
     } else {
-      gioRaFormatted = GIO_KET_THUC_CA_CHUAN.slice(0, 5); // "17:30"
-      gioRaSub = "Ca chuẩn quy định";
+      gioRaFormatted = shiftEnd.slice(0, 5);
+      gioRaSub = isWorkSun ? "Ca Chủ Nhật kết thúc" : "Ca chuẩn quy định";
     }
   }
 
   // 4. Số giờ tăng ca
   let tangCaDetail = "0 giờ (Không tăng ca)";
   if (soGioTangCa > 0) {
-    const [h, min] = GIO_KET_THUC_CA_CHUAN.split(":").map(Number);
+    const [h, min] = shiftEnd.split(":").map(Number);
     const totalMinutes = h * 60 + min + Math.round(soGioTangCa * 60);
     const endH = Math.floor(totalMinutes / 60) % 24;
     const endM = totalMinutes % 60;
     const endStr = `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
-    tangCaDetail = `+${soGioTangCa} giờ (${GIO_KET_THUC_CA_CHUAN.slice(0, 5)} – ${endStr})`;
+    tangCaDetail = `+${soGioTangCa} giờ (${shiftEnd.slice(0, 5)} – ${endStr})`;
   }
 
   // 5. Tổng thời gian làm việc
   let tongGioLam = "—";
   if (isDiLam) {
-    if (trangThai === "nua-cong") {
+    if (isWorkSun) {
+      tongGioLam = soGioTangCa > 0
+        ? `${(4.0 + soGioTangCa).toFixed(1)} giờ (4h CN nửa buổi + ${soGioTangCa}h OT · 1 công)`
+        : "4.0 giờ (Chủ Nhật nửa buổi · 1 công)";
+    } else if (trangThai === "nua-cong") {
       tongGioLam = `${(CHUAN_GIO_LAM_MOI_NGAY / 2).toFixed(1)} giờ`;
     } else {
       const base = CHUAN_GIO_LAM_MOI_NGAY;

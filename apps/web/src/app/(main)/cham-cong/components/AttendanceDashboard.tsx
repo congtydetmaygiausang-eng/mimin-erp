@@ -29,6 +29,8 @@ import {
   CHUAN_NGAY_CONG_THANG,
   GIO_VAO_CA_CHUAN,
   GIO_KET_THUC_CA_CHUAN,
+  getShiftStartTime,
+  isWorkingSunday,
   type ChamCongRecord,
   type TrangThaiChamCong,
   toIsoDate,
@@ -1113,14 +1115,14 @@ export function AttendanceDashboard({
                   <Clock className="h-4 w-4 text-teal-600" /> Đúng giờ
                 </span>
                 <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-700 dark:bg-teal-950/40 dark:text-teal-300">
-                  ≤ {GIO_VAO_CA_CHUAN.slice(0, 5)}
+                  ≤ {getShiftStartTime(selectedDate).slice(0, 5)}
                 </span>
               </div>
               <div className="mt-2 text-2xl font-black text-teal-600 dark:text-teal-400 md:text-3xl">
                 {dayStats.listDungGio.length}
               </div>
               <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Vào làm trước giờ quy định
+                {isWorkingSunday(selectedDate) ? "Vào làm trước 08:00 (CN nửa buổi)" : "Vào làm trước giờ quy định"}
               </div>
             </div>
 
@@ -1138,7 +1140,7 @@ export function AttendanceDashboard({
                 {dayStats.listDiTre.length}
               </div>
               <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Sau {GIO_VAO_CA_CHUAN.slice(0, 5)}
+                Sau {getShiftStartTime(selectedDate).slice(0, 5)}
               </div>
             </div>
 
