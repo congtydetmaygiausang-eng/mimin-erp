@@ -1,5 +1,13 @@
 import { isSupabaseEnabled, supabase } from "@/lib/supabase/client";
 
+/** crypto.randomUUID() chỉ có trong secure context (https/localhost) — fallback an toàn khi mở qua http LAN trên điện thoại. */
+function taoIdAnToan(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export interface KeHoach30NgayItem {
   id: string;
   thuTu: number;
@@ -126,13 +134,17 @@ export async function createKeHoach30Ngay(
       .insert(toRow(input))
       .select("*")
       .single();
-    if (!error && data) {
+    // Không nuốt lỗi: nếu ghi Supabase thất bại mà chỉ lưu localStorage thì lần
+    // fetch kế tiếp sẽ ghi đè localStorage bằng dữ liệu server -> dòng vừa tạo biến mất
+    // trong khi người dùng đã thấy thông báo "thành công".
+    if (error) throw new Error(error.message);
+    if (data) {
       const saved = fromRow(data as Row);
       saveLocal([...getLocal(), saved]);
       return saved;
     }
   }
-  const localItem: KeHoach30NgayItem = { ...input, id: crypto.randomUUID(), createdAt: now, updatedAt: now };
+  const localItem: KeHoach30NgayItem = { ...input, id: taoIdAnToan(), createdAt: now, updatedAt: now };
   saveLocal([...getLocal(), localItem]);
   return localItem;
 }
@@ -343,8 +355,10 @@ export const QUY_DOI_KG_PHU_LIEU: Partial<Record<"lungThun" | "dayKeo" | "nut" |
 };
 
 /** SP có phần quần (dùng lưng thun + dây kéo) hay không — Áo lẻ/Phụ kiện thì không có. */
-export function coQuan(loaiSP: string): boolean {
-  return ["Bộ Trụ", "Bộ Tròn", "Quần"].includes(loaiSP);
+export function coQuan(loaiSP: string | undefined | null): boolean {
+  // Dùng startsWith để vẫn nhận diện đúng khi Loại SP có hậu tố phương pháp (vd "Bộ Trụ In", "Bộ Trụ Thêu").
+  if (!loaiSP) return false;
+  return ["Bộ Trụ", "Bộ Tròn", "Quần"].some((l) => loaiSP.startsWith(l));
 }
 
 /** Gộp vải chính + phụ liệu cần đặt từ danh sách kế hoạch 30 ngày, dùng cho phiếu đặt vật tư. */
