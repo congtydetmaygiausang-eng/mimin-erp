@@ -10,8 +10,12 @@ export interface KeHoach30NgayItem {
   mauAo?: string;
   mauQuan?: string;
   mauBoCo?: string;
+  giaiDoan: 1 | 2 | 3;
   slKeHoach: number;
   dmVaiChinh: number;
+  dmBoCo: number;
+  hoaHutCat: number;
+  hoaHutNhuom: number;
   slBoCo: number;
   lungThun?: string;
   dayKeo?: string;
@@ -22,6 +26,8 @@ export interface KeHoach30NgayItem {
   giaCongAo?: number;
   giaCongQuan?: number;
   nhipGiao?: string;
+  ngayBatDau?: string;
+  ngayKetThuc?: string;
   ghiChu?: string;
   createdAt: string;
   updatedAt: string;
@@ -34,11 +40,13 @@ type Row = {
   id: string; thu_tu: number; ma_sp: string; loai_sp: string;
   mau_chinh: string | null; hinh_anh: string | null;
   mau_ao: string | null; mau_quan: string | null; mau_bo_co: string | null;
-  sl_ke_hoach: number; dm_vai_chinh: number; sl_bo_co: number;
+  giai_doan: number; sl_ke_hoach: number; dm_vai_chinh: number; dm_bo_co: number;
+  hao_hut_cat: number; hao_hut_nhuom: number; sl_bo_co: number;
   lung_thun: string | null; day_keo: string | null; nut: string | null; bao_bi: string | null;
   nhan: string | null; the_bai: string | null;
   gia_cong_ao: number | null; gia_cong_quan: number | null;
-  nhip_giao: string | null; ghi_chu: string | null;
+  nhip_giao: string | null; ngay_bat_dau: string | null; ngay_ket_thuc: string | null;
+  ghi_chu: string | null;
   created_at: string; updated_at: string;
 };
 
@@ -47,12 +55,17 @@ function fromRow(row: Row): KeHoach30NgayItem {
     id: row.id, thuTu: row.thu_tu, maSP: row.ma_sp, loaiSP: row.loai_sp,
     mauChinh: row.mau_chinh || "", hinhAnh: row.hinh_anh || "",
     mauAo: row.mau_ao || "", mauQuan: row.mau_quan || "", mauBoCo: row.mau_bo_co || "",
-    slKeHoach: Number(row.sl_ke_hoach), dmVaiChinh: Number(row.dm_vai_chinh), slBoCo: Number(row.sl_bo_co),
+    giaiDoan: ((row.giai_doan === 2 || row.giai_doan === 3 ? row.giai_doan : 1) as 1 | 2 | 3),
+    slKeHoach: Number(row.sl_ke_hoach), dmVaiChinh: Number(row.dm_vai_chinh),
+    dmBoCo: Number(row.dm_bo_co || 0), hoaHutCat: Number(row.hao_hut_cat ?? 5), hoaHutNhuom: Number(row.hao_hut_nhuom ?? 8),
+    slBoCo: Number(row.sl_bo_co),
     lungThun: row.lung_thun || "", dayKeo: row.day_keo || "", nut: row.nut || "", baoBi: row.bao_bi || "",
     nhan: row.nhan || "", theBai: row.the_bai || "",
     giaCongAo: row.gia_cong_ao !== null ? Number(row.gia_cong_ao) : undefined,
     giaCongQuan: row.gia_cong_quan !== null ? Number(row.gia_cong_quan) : undefined,
-    nhipGiao: row.nhip_giao || "", ghiChu: row.ghi_chu || "",
+    nhipGiao: row.nhip_giao || "",
+    ngayBatDau: row.ngay_bat_dau || "", ngayKetThuc: row.ngay_ket_thuc || "",
+    ghiChu: row.ghi_chu || "",
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -62,11 +75,16 @@ function toRow(item: Omit<KeHoach30NgayItem, "id" | "createdAt" | "updatedAt">) 
     thu_tu: item.thuTu, ma_sp: item.maSP, loai_sp: item.loaiSP,
     mau_chinh: item.mauChinh || null, hinh_anh: item.hinhAnh || null,
     mau_ao: item.mauAo || null, mau_quan: item.mauQuan || null, mau_bo_co: item.mauBoCo || null,
-    sl_ke_hoach: item.slKeHoach, dm_vai_chinh: item.dmVaiChinh, sl_bo_co: item.slBoCo,
+    giai_doan: item.giaiDoan || 1,
+    sl_ke_hoach: item.slKeHoach, dm_vai_chinh: item.dmVaiChinh, dm_bo_co: item.dmBoCo || 0,
+    hao_hut_cat: item.hoaHutCat ?? 5, hao_hut_nhuom: item.hoaHutNhuom ?? 8,
+    sl_bo_co: item.slBoCo,
     lung_thun: item.lungThun || null, day_keo: item.dayKeo || null, nut: item.nut || null, bao_bi: item.baoBi || null,
     nhan: item.nhan || null, the_bai: item.theBai || null,
     gia_cong_ao: item.giaCongAo ?? null, gia_cong_quan: item.giaCongQuan ?? null,
-    nhip_giao: item.nhipGiao || null, ghi_chu: item.ghiChu || null,
+    nhip_giao: item.nhipGiao || null,
+    ngay_bat_dau: item.ngayBatDau || null, ngay_ket_thuc: item.ngayKetThuc || null,
+    ghi_chu: item.ghiChu || null,
   };
 }
 
@@ -190,12 +208,106 @@ export function gomNhomTheoLoaiSP(items: KeHoach30NgayItem[]): {
 }
 
 /**
- * Định mức phụ liệu tính theo 1 SP kế hoạch (mặc định áp dụng chung, Bộ Trụ dùng đúng tỷ lệ này):
- * Lưng thun / Bao bì / Nhãn / Thẻ bài: 1 cái/SP · Dây kéo / Nút: 2 cái/SP.
+ * Vải thành phẩm (TP) + vải mộc cần nhuộm cho 1 dòng kế hoạch, tính theo đúng công thức
+ * trong "Ke_Hoach_20000_SP_Co_Tru_Giai_Doan_1.xlsx":
+ * Vải Chính TP = SL × ĐM Vải Chính × (1 + Hao Hụt Cắt%)
+ * Vải Bo/Phối TP = SL × ĐM Bo Cổ/Phối × (1 + Hao Hụt Cắt%)
+ * Tổng Vải TP = Vải Chính TP + Vải Bo/Phối TP
+ * Vải Mộc Nhuộm = Tổng Vải TP × (1 + Hao Hụt Nhuộm%)
+ */
+export function tinhVaiTP(item: KeHoach30NgayItem): {
+  vaiChinhTP: number; vaiBoPhoiTP: number; tongVaiTP: number; vaiMocNhuom: number;
+} {
+  const heSoCat = 1 + (item.hoaHutCat || 0) / 100;
+  const vaiChinhTP = item.slKeHoach * item.dmVaiChinh * heSoCat;
+  const vaiBoPhoiTP = item.slKeHoach * (item.dmBoCo || 0) * heSoCat;
+  const tongVaiTP = vaiChinhTP + vaiBoPhoiTP;
+  const vaiMocNhuom = tongVaiTP * (1 + (item.hoaHutNhuom || 0) / 100);
+  return { vaiChinhTP, vaiBoPhoiTP, tongVaiTP, vaiMocNhuom };
+}
+
+export interface TongHopGiaiDoan {
+  giaiDoan: 1 | 2 | 3;
+  boTru: number; aoLe: number; tongSP: number;
+  tongVaiTP: number; vaiMocNhuom: number;
+  lungThun: number; dayKeo: number; nut: number;
+}
+
+/** Gom theo Giai Đoạn (1/2/3) để ra bảng "Lộ trình tổng thể 3 giai đoạn" như sheet 2 trong file mẫu. */
+export function gomTheoGiaiDoan(items: KeHoach30NgayItem[]): TongHopGiaiDoan[] {
+  const map = new Map<1 | 2 | 3, TongHopGiaiDoan>();
+  ([1, 2, 3] as const).forEach((gd) => map.set(gd, { giaiDoan: gd, boTru: 0, aoLe: 0, tongSP: 0, tongVaiTP: 0, vaiMocNhuom: 0, lungThun: 0, dayKeo: 0, nut: 0 }));
+  items.forEach((i) => {
+    const cur = map.get(i.giaiDoan) || map.get(1)!;
+    const laCoQuan = coQuan(i.loaiSP);
+    if (laCoQuan) cur.boTru += i.slKeHoach; else cur.aoLe += i.slKeHoach;
+    cur.tongSP += i.slKeHoach;
+    const { tongVaiTP, vaiMocNhuom } = tinhVaiTP(i);
+    cur.tongVaiTP += tongVaiTP;
+    cur.vaiMocNhuom += vaiMocNhuom;
+    if (laCoQuan) {
+      cur.lungThun += (i.slKeHoach * DINH_MUC_PHU_LIEU.lungThun) / (QUY_DOI_KG_PHU_LIEU.lungThun || 1);
+      cur.dayKeo += i.slKeHoach * DINH_MUC_PHU_LIEU.dayKeo;
+    }
+    cur.nut += i.slKeHoach * DINH_MUC_PHU_LIEU.nut;
+  });
+  return ([1, 2, 3] as const).map((gd) => map.get(gd)!);
+}
+
+export interface GomTheoMau {
+  mau: string;
+  vaiChinhTP: number;
+  vaiBoPhoiTP: number;
+  tongVaiTP: number;
+  vaiMocNhuom: number;
+  soNut: number;
+  soKgNut: number;
+}
+
+/** Gom đặt nhuộm vải + đặt nút theo màu, cho mọi mã màu xuất hiện ở Màu Áo / Màu Quần / Màu Bo Cổ. */
+export function gomTheoMau(items: KeHoach30NgayItem[]): GomTheoMau[] {
+  const map = new Map<string, GomTheoMau>();
+  const get = (mau: string) => {
+    let cur = map.get(mau);
+    if (!cur) { cur = { mau, vaiChinhTP: 0, vaiBoPhoiTP: 0, tongVaiTP: 0, vaiMocNhuom: 0, soNut: 0, soKgNut: 0 }; map.set(mau, cur); }
+    return cur;
+  };
+  items.forEach((i) => {
+    const { vaiChinhTP, vaiBoPhoiTP, vaiMocNhuom } = tinhVaiTP(i);
+    const mauVaiChinh = i.mauAo || i.mauQuan;
+    if (mauVaiChinh) {
+      const cur = get(mauVaiChinh);
+      cur.vaiChinhTP += vaiChinhTP;
+      cur.tongVaiTP += vaiChinhTP;
+      cur.vaiMocNhuom += vaiChinhTP * (1 + (i.hoaHutNhuom || 0) / 100);
+    }
+    if (i.mauBoCo) {
+      const cur = get(i.mauBoCo);
+      cur.vaiBoPhoiTP += vaiBoPhoiTP;
+      cur.tongVaiTP += vaiBoPhoiTP;
+      cur.vaiMocNhuom += vaiBoPhoiTP * (1 + (i.hoaHutNhuom || 0) / 100);
+    }
+    void vaiMocNhuom;
+    const mauNut = i.mauAo || i.mauQuan;
+    if (mauNut && i.nut) {
+      const cur = get(mauNut);
+      const soNut = i.slKeHoach * DINH_MUC_PHU_LIEU.nut;
+      cur.soNut += soNut;
+      cur.soKgNut += soNut / (QUY_DOI_KG_PHU_LIEU.nut || 1);
+    }
+  });
+  return Array.from(map.values()).filter((v) => v.tongVaiTP > 0 || v.soNut > 0);
+}
+
+/**
+ * Định mức phụ liệu tính theo 1 SP kế hoạch (đối chiếu đúng theo bảng kế hoạch thật của xưởng,
+ * vd "Ke_Hoach_20000_SP_Co_Tru_Giai_Doan_1.xlsx"):
+ * Nút: 2 cái/SP (mọi loại SP) · Bao bì / Nhãn / Thẻ bài: 1 cái/SP (mọi loại SP)
+ * Lưng thun / Dây kéo: 1 cái/SP nhưng CHỈ áp dụng cho SP có phần quần (xem coQuan()).
  */
 export const DINH_MUC_PHU_LIEU: Record<"lungThun" | "dayKeo" | "nut" | "baoBi" | "nhan" | "theBai", number> = {
   lungThun: 1,
-  dayKeo: 2,
+  dayKeo: 1,
   nut: 2,
   baoBi: 1,
   nhan: 1,
@@ -205,8 +317,13 @@ export const DINH_MUC_PHU_LIEU: Record<"lungThun" | "dayKeo" | "nut" | "baoBi" |
 /** Quy đổi ra kg cho phụ liệu nhỏ, lẻ (mua/cân theo kg): số cái trong 1kg. */
 export const QUY_DOI_KG_PHU_LIEU: Partial<Record<"lungThun" | "dayKeo" | "nut" | "baoBi" | "nhan" | "theBai", number>> = {
   nut: 4500,
-  lungThun: 45,
+  lungThun: 46,
 };
+
+/** SP có phần quần (dùng lưng thun + dây kéo) hay không — Áo lẻ/Phụ kiện thì không có. */
+export function coQuan(loaiSP: string): boolean {
+  return ["Bộ Trụ", "Bộ Tròn", "Quần"].includes(loaiSP);
+}
 
 /** Gộp vải chính + phụ liệu cần đặt từ danh sách kế hoạch 30 ngày, dùng cho phiếu đặt vật tư. */
 export interface TongHopVatTu {
@@ -234,8 +351,10 @@ export function gomVatTuCanDat(items: KeHoach30NgayItem[]): { vai: TongHopVatTu[
   };
   items.forEach((i) => {
     addPL(i.mauBoCo ? `Bo cổ ${i.mauBoCo}` : undefined, i.slBoCo);
-    addPL(i.lungThun, i.slKeHoach * DINH_MUC_PHU_LIEU.lungThun, "lungThun");
-    addPL(i.dayKeo, i.slKeHoach * DINH_MUC_PHU_LIEU.dayKeo, "dayKeo");
+    if (coQuan(i.loaiSP)) {
+      addPL(i.lungThun, i.slKeHoach * DINH_MUC_PHU_LIEU.lungThun, "lungThun");
+      addPL(i.dayKeo, i.slKeHoach * DINH_MUC_PHU_LIEU.dayKeo, "dayKeo");
+    }
     addPL(i.nut, i.slKeHoach * DINH_MUC_PHU_LIEU.nut, "nut");
     addPL(i.baoBi, i.slKeHoach * DINH_MUC_PHU_LIEU.baoBi, "baoBi");
     addPL(i.nhan, i.slKeHoach * DINH_MUC_PHU_LIEU.nhan, "nhan");
