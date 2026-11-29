@@ -841,7 +841,11 @@ export default function ChamCongPage() {
                         <span className="block">{day.getDate()}</span>
                         <span className="font-normal opacity-85 text-[10px]">
                           {isToday
-                            ? "Hôm nay"
+                            ? isWorkSun
+                              ? "Hôm nay (CN Làm)"
+                              : isOffSun
+                                ? "Hôm nay (CN Nghỉ)"
+                                : "Hôm nay"
                             : isWorkSun
                               ? "CN (Làm)"
                               : isOffSun
@@ -894,7 +898,12 @@ export default function ChamCongPage() {
                         const isWorkSun = isSun && isWorkingSunday(day);
                         const isOffSun = isSun && !isWorkSun;
                         const record = recordMap.get(chamCongRecordKey(employee.maNV, ngay)) || recordMap.get(`${normalizeCode(employee.maNV)}__${ngay}`);
-                        const status = TRANG_THAI_CHAM_CONG.find((item) => item.value === record?.trangThai);
+                        // Đảm bảo trên giao diện Chủ Nhật làm việc nửa buổi không bao giờ bị hiển thị "0.5"
+                        const effectiveStatus: TrangThaiChamCong | undefined =
+                          isWorkSun && record?.trangThai === "nua-cong"
+                            ? "di-lam"
+                            : record?.trangThai;
+                        const status = TRANG_THAI_CHAM_CONG.find((item) => item.value === effectiveStatus);
                         return (
                           <td
                             key={ngay}
@@ -916,7 +925,7 @@ export default function ChamCongPage() {
                                 aria-label={`${employee.hoTen} ngày ${day.getDate()}`}
                                 disabled={!canEditGrid}
                                 className={`h-8 w-11 appearance-none rounded-md border-0 text-center text-[11px] font-bold outline-none ring-teal-500 focus:ring-2 ${canEditGrid ? "cursor-pointer" : "cursor-default"} disabled:cursor-not-allowed disabled:opacity-75 ${status?.className || "bg-slate-100 text-slate-400 dark:bg-slate-800"}`}
-                                value={record?.trangThai || ""}
+                                value={effectiveStatus || ""}
                                 onChange={(event) => void updateStatus(employee.maNV, ngay, event.target.value as TrangThaiChamCong | "")}
                               >
                                 <option value="">—</option>

@@ -16,6 +16,7 @@ import {
   getShiftEndTime,
   isEarlyLeave,
   isLateArrival,
+  getDaysInMonth,
   mergeChamCongRecords,
   normalizeChamCongFromDB,
   tinhLuongTheoNgayCong,
@@ -404,4 +405,43 @@ test("quy che chu nhat cach tuan lam nua buoi (08:00 - 12:00) tinh tron 1 ngay c
   const summary = tongHopChamCong(recordsSun);
   // 0.5 (ngay thuong) + 1.0 (Chu Nhat lam viec) = 1.5 cong
   assert.equal(summary.ngayCong, 1.5);
+
+  // 4. normalizeChamCongFromDB tu dong chuyen nua-cong va di-tre (<= 08:00) thanh di-lam tren Chu Nhat lam viec
+  const normalizedSunNuaCong = normalizeChamCongFromDB({
+    id: "CC-NV08-2026-11-29",
+    ma_nv: "NV08",
+    ngay: "2026-11-29",
+    trang_thai: "nua-cong",
+    gio_vao: "07:27:27",
+    gio_ra: "12:09:54",
+  });
+  assert.equal(normalizedSunNuaCong.trangThai, "di-lam");
+
+  const normalizedSunDiTre = normalizeChamCongFromDB({
+    id: "CC-NV-014-2026-11-29",
+    ma_nv: "NV-014",
+    ngay: "2026-11-29",
+    trang_thai: "di-tre",
+    gio_vao: "07:32:58",
+  });
+  assert.equal(normalizedSunDiTre.trangThai, "di-lam");
+
+  // 5. Co cau 28 ngay cong chuan thang 11/2026: 25 ngay thuong + 3 Chu Nhat lam viec = dung 28 ngay
+  const allDaysNov = getDaysInMonth("2026-11");
+  assert.equal(allDaysNov.length, 30);
+  let weekdaysCount = 0;
+  let workingSunCount = 0;
+  let offSunCount = 0;
+  allDaysNov.forEach((d) => {
+    if (d.getDay() === 0) {
+      if (isWorkingSunday(d)) workingSunCount++;
+      else offSunCount++;
+    } else {
+      weekdaysCount++;
+    }
+  });
+  assert.equal(weekdaysCount, 25);
+  assert.equal(workingSunCount, 3); // Ngay 1, 15, 29
+  assert.equal(offSunCount, 2);     // Ngay 8, 22
+  assert.equal(weekdaysCount + workingSunCount, CHUAN_NGAY_CONG_THANG); // 25 + 3 = 28 cong chuan
 });

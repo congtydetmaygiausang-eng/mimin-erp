@@ -218,8 +218,13 @@ export function AttendanceDashboard({
         ngayCong += 1;
         diTre += 1;
       } else if (r.trangThai === "nua-cong") {
-        ngayCong += 0.5;
-        nuaCong += 1;
+        const isSunWork = Boolean(r.ngay && isWorkingSunday(r.ngay));
+        ngayCong += isSunWork ? 1 : 0.5;
+        if (isSunWork) {
+          diLamDungGio += 1;
+        } else {
+          nuaCong += 1;
+        }
       } else if (r.trangThai === "nghi-phep") {
         nghiPhep += 1;
       } else if (r.trangThai === "nghi-khong-phep") {
@@ -290,8 +295,13 @@ export function AttendanceDashboard({
             weekCong += 1;
             weekDiTre += 1;
           } else if (r.trangThai === "nua-cong") {
-            weekCong += 0.5;
-            weekNuaCong += 1;
+            const isSunWork = Boolean(r.ngay && isWorkingSunday(r.ngay));
+            weekCong += isSunWork ? 1 : 0.5;
+            if (isSunWork) {
+              weekDungGio += 1;
+            } else {
+              weekNuaCong += 1;
+            }
           } else if (r.trangThai === "nghi-phep" || r.trangThai === "nghi-khong-phep") {
             weekNghi += 1;
           }
@@ -356,9 +366,16 @@ export function AttendanceDashboard({
         statusColor = "bg-orange-500 text-white font-black shadow-xs";
         statusLabel = "Đi trễ";
       } else if (rec?.trangThai === "nua-cong") {
-        statusBadge = "0.5";
-        statusColor = "bg-amber-400 text-slate-900 font-black shadow-xs";
-        statusLabel = "Nửa công";
+        const isSunWork = rec?.ngay ? isWorkingSunday(rec.ngay) : (isSunday && isWorkingSunday(dateObj));
+        if (isSunWork) {
+          statusBadge = "X";
+          statusColor = "bg-emerald-500 text-white font-black shadow-xs";
+          statusLabel = "Đúng giờ (CN nửa buổi tính đủ 1 công)";
+        } else {
+          statusBadge = "0.5";
+          statusColor = "bg-amber-400 text-slate-900 font-black shadow-xs";
+          statusLabel = "Nửa công";
+        }
       } else if (rec?.trangThai === "nghi-phep") {
         statusBadge = "P";
         statusColor = "bg-sky-500 text-white font-black shadow-xs";
@@ -368,9 +385,12 @@ export function AttendanceDashboard({
         statusColor = "bg-rose-500 text-white font-black shadow-xs";
         statusLabel = "Không phép";
       } else if (isSunday) {
-        statusBadge = "CN";
-        statusColor = "bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/30 dark:text-red-400";
-        statusLabel = "Chủ nhật";
+        const isWorkSun = isWorkingSunday(dateObj);
+        statusBadge = isWorkSun ? "CN-L" : "CN";
+        statusColor = isWorkSun
+          ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400"
+          : "bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/30 dark:text-red-400";
+        statusLabel = isWorkSun ? "Chủ nhật làm việc (nửa buổi)" : "Chủ nhật nghỉ";
       }
 
       days.push({
@@ -464,7 +484,11 @@ export function AttendanceDashboard({
       } else if (rec.trangThai === "di-tre") {
         listDiTre.push({ emp, record: rec });
       } else if (rec.trangThai === "nua-cong") {
-        listNuaCong.push({ emp, record: rec });
+        if (isWorkingSunday(selectedDate)) {
+          listDungGio.push({ emp, record: rec });
+        } else {
+          listNuaCong.push({ emp, record: rec });
+        }
       } else if (rec.trangThai === "nghi-phep") {
         listNghiPhep.push({ emp, record: rec });
       } else if (rec.trangThai === "nghi-khong-phep") {
