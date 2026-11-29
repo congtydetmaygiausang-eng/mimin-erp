@@ -52,6 +52,7 @@ export const metadata: Metadata = {
     ],
   },
   other: {
+    "zalo-platform-site-verification": "FyA_TFJi1NmY_w0g-jeJTNxVdswIgKKoCJ8s",
     "msapplication-TileColor": "#14b8a6",
     "msapplication-TileImage": "/icons/icon-192.png",
     "mobile-web-app-capable": "yes",
