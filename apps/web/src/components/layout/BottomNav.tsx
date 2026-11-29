@@ -12,7 +12,8 @@ import {
   Shirt,
   CheckCircle2,
   Palette,
-  CalendarDays
+  CalendarDays,
+  Package,
 } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { canView, type Module } from "@/lib/permissions";
@@ -38,22 +39,70 @@ export function BottomNav({ onMenuClick }: { onMenuClick: () => void }) {
       if (boPhan.includes("khuy nút") && canView(role, "to-khuy-nut")) return { href: "/ui-khuy-nut", label: "Khuy nút", icon: CheckCircle2 };
       if ((boPhan.includes("in") || boPhan.includes("thêu")) && canView(role, "to-in-theu")) return { href: "/ui-intd", label: "In/Thêu", icon: Palette };
     }
-    // Mặc định cho vai trò khác
-    if (canView(role, "lenh-cat")) return { href: "/lenh-cat", label: "Lệnh cắt", icon: Scissors };
     return null;
   }, [user, role, permissionRevision]);
 
+  // Lối tắt theo đúng vai trò quản lý (không phải công nhân xưởng) — mỗi vai trò thấy
+  // đúng 2 trang mình hay dùng nhất, thay vì "Lệnh cắt"/"Kho Thành Phẩm" chung cho mọi người.
+  const roleLinks = useMemo((): Array<{ href: string; label: string; icon: LucideIcon; perm: Module }> => {
+    switch (role) {
+      case "warehouse":
+        return [
+          { href: "/kho-vai-tinhmann", label: "Kho Vải", icon: Boxes, perm: "kho-vai" },
+          { href: "/kho-thanh-pham", label: "Kho TP", icon: Package, perm: "kho-thanh-pham" },
+        ];
+      case "qc":
+        return [
+          { href: "/qc", label: "QC", icon: CheckCircle2, perm: "kiem-tra-chat-luong" },
+          { href: "/kho-thanh-pham", label: "Kho TP", icon: Boxes, perm: "kho-thanh-pham" },
+        ];
+      case "sewing":
+        return [
+          { href: "/to-may-work", label: "Tổ May", icon: Shirt, perm: "to-may" },
+          { href: "/lenh-cat", label: "Lệnh cắt", icon: Scissors, perm: "lenh-cat" },
+        ];
+      case "finishing":
+        return [
+          { href: "/to-ht-work", label: "Hoàn thiện", icon: ClipboardList, perm: "hoan-thien" },
+          { href: "/lenh-cat", label: "Lệnh cắt", icon: Scissors, perm: "lenh-cat" },
+        ];
+      case "accountant":
+        return [
+          { href: "/doi-soat-tien-cong", label: "Đối Soát", icon: ClipboardList, perm: "doi-soat-tien-cong" },
+          { href: "/cong-no", label: "Công Nợ", icon: Package, perm: "cong-no-cong-doan" },
+        ];
+      case "planner":
+        return [
+          { href: "/ke-hoach-san-xuat", label: "Kế Hoạch", icon: CalendarDays, perm: "ke-hoach-sx" },
+          { href: "/lenh-cat", label: "Lệnh cắt", icon: Scissors, perm: "lenh-cat" },
+        ];
+      case "attendance":
+        return [{ href: "/cham-cong", label: "Chấm công", icon: CalendarDays, perm: "cham-cong" }];
+      case "cutting":
+        return [{ href: "/to-cat-work", label: "Cắt", icon: Scissors, perm: "to-cat" }];
+      case "printing":
+        return [{ href: "/ui-intd", label: "In/Thêu", icon: Palette, perm: "to-in-theu" }];
+      case "buttoning":
+        return [{ href: "/ui-khuy-nut", label: "Khuy nút", icon: CheckCircle2, perm: "to-khuy-nut" }];
+      case "ironing":
+        return [{ href: "/ui-ui", label: "Ủi", icon: ClipboardList, perm: "to-ui" }];
+      case "packaging":
+        return [{ href: "/ui-dong-goi", label: "Đóng gói", icon: Package, perm: "to-dong-goi" }];
+      default:
+        return [
+          { href: "/lenh-cat", label: "Lệnh cắt", icon: Scissors, perm: "lenh-cat" },
+          { href: "/kho-thanh-pham", label: "Kho", icon: Boxes, perm: "kho-thanh-pham" },
+        ];
+    }
+  }, [role]);
+
   const navItems: Array<{ href: string; label: string; icon: LucideIcon; perm?: Module }> = [
     { href: "/dashboard", label: "Tổng quan", icon: LayoutDashboard, perm: "dashboard" },
-    ...(workLink ? [workLink] : []),
+    ...(workLink ? [workLink] : roleLinks),
     ...(user?.laCongNhan
       ? [{ href: "/cham-cong", label: "Chấm công", icon: CalendarDays, perm: "cham-cong" as Module }]
       : []),
-    { href: "/kho-thanh-pham", label: "Kho", icon: Boxes, perm: "kho-thanh-pham" },
     { href: "/canh-bao", label: "Cảnh báo", icon: Bell, perm: "bao-cao" },
-    ...(!user?.laCongNhan
-      ? [{ href: "/cham-cong", label: "Chấm công", icon: CalendarDays, perm: "cham-cong" as Module }]
-      : []),
   ];
 
   // Lọc theo quyền
