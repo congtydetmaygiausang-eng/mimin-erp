@@ -107,103 +107,71 @@ export default function ThanhToanPage() {
 
   return (
     <div className="space-y-6 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
-      {/* 1. HERO COMMAND BANNER */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-white via-teal-50/70 to-emerald-50/80 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 p-6 md:p-7 shadow-sm border border-teal-200/90 dark:border-teal-800/80 group">
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shadow-2xs">
-              <CreditCard className="w-3.5 h-3.5 text-teal-600" />
-              Sổ Quản Lý Thanh Toán & Chi Trả Công Nợ NCC
-            </span>
-
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-cyan-500 flex items-center justify-center text-white shadow-md shadow-teal-500/25">
-                <CreditCard className="w-6 h-6" />
+      {/* ========================================================================= */}
+      {/* 1. HERO COMMAND BANNER (THẺ XANH CHUẨN NHÂN SỰ)                            */}
+      {/* ========================================================================= */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-teal-800 via-teal-700 to-cyan-800 p-5 md:p-6 text-white shadow-lg border border-teal-600/30">
+        <div className="relative z-10 flex flex-col gap-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white backdrop-blur-md border border-white/20">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Quản Trị Thanh Toán · Sổ Chi Trả Công Nợ NCC POLOMIMIN
               </div>
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Thanh Toán Nhà Cung Cấp
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 font-medium mt-0.5">
-                  Lập phiếu chi, ủy nhiệm chi ngân hàng, đối soát các đợt thanh toán tiền vải & phụ liệu
-                </p>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+                <CreditCard className="w-7 h-7 text-teal-200" />
+                Thanh Toán Nhà Cung Cấp
+              </h1>
+              <p className="text-xs md:text-sm text-teal-100 max-w-2xl leading-relaxed">
+                Lập phiếu chi, ủy nhiệm chi ngân hàng, đối soát các đợt thanh toán tiền vải & phụ liệu.
+              </p>
+            </div>
+
+            <button
+              onClick={() => setShowModal(true)}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer self-start md:self-auto shrink-0"
+            >
+              <Plus className="w-4 h-4 text-teal-700 stroke-[3]" /> Lập Phiếu Thanh Toán Mới
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 pt-1">
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><TrendingUp className="w-4 h-4 text-emerald-300" /> Tổng đã chi trả</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 font-medium border border-emerald-300/30">Giải ngân</span>
               </div>
+              <div className="text-2xl font-black text-emerald-200 mt-2 tabular-nums">{formatVNDShort(stats.totalPaid)}</div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">{formatVND(stats.totalPaid)}</div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 shadow-2xs">
-                💰 Đã thanh toán: {formatVND(stats.totalPaid)}
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 shadow-2xs">
-                📄 {stats.totalVouchers} phiếu thanh toán
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border border-teal-200 shadow-2xs">
-                🏢 {stats.uniqueSuppliers} NCC đã nhận tiền
-              </span>
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><Receipt className="w-4 h-4 text-teal-300" /> Phiếu thanh toán</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">Phiếu</span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">{stats.totalVouchers} <span className="text-sm font-semibold text-teal-200">phiếu</span></div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">Đã hoàn tất chuyển tiền</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><Building2 className="w-4 h-4 text-cyan-300" /> NCC đã nhận</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">Đối tác</span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">{stats.uniqueSuppliers} <span className="text-sm font-semibold text-teal-200">đối tác</span></div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">Được giải ngân thanh toán</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><CreditCard className="w-4 h-4 text-amber-300" /> Chuyển khoản</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-medium border border-amber-300/30">Ngân hàng</span>
+              </div>
+              <div className="text-2xl font-black text-amber-200 mt-2 tabular-nums">{stats.transferCount} <span className="text-sm font-semibold text-teal-200">lần</span></div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">Ủy nhiệm chi ngân hàng</div>
             </div>
           </div>
-
-          <button
-            onClick={() => setShowModal(true)}
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 transition active:scale-95 cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" /> Lập Phiếu Thanh Toán Mới
-          </button>
-        </div>
-      </div>
-
-      {/* 2. DASHBOARD 4 KPI THANH TOÁN */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="card p-5 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-white dark:to-slate-900 border border-emerald-300/80 dark:border-emerald-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 uppercase tracking-wide">Tổng Đã Chi Trả</span>
-            <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-emerald-700 dark:text-emerald-400 mt-2 tabular-nums">
-            {formatVNDShort(stats.totalPaid)}
-          </div>
-          <div className="text-xs text-slate-500 mt-1 truncate">{formatVND(stats.totalPaid)}</div>
-        </div>
-
-        <div className="card p-5 bg-gradient-to-br from-teal-500/10 via-cyan-500/5 to-white dark:to-slate-900 border border-teal-300/80 dark:border-teal-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wide">Phiếu Thanh Toán</span>
-            <div className="w-7 h-7 rounded-lg bg-teal-500/20 text-teal-700 dark:text-teal-300 flex items-center justify-center">
-              <Receipt className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-teal-700 dark:text-teal-400 mt-2 tabular-nums">
-            {stats.totalVouchers} <span className="text-sm font-bold text-slate-500 font-sans">phiếu</span>
-          </div>
-          <div className="text-xs text-slate-500 mt-1">Đã hoàn tất chuyển tiền</div>
-        </div>
-
-        <div className="card p-5 bg-gradient-to-br from-sky-500/10 via-indigo-500/5 to-white dark:to-slate-900 border border-sky-300/80 dark:border-sky-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-sky-800 dark:text-sky-300 uppercase tracking-wide">NCC Đã Nhận</span>
-            <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-700 dark:text-sky-300 flex items-center justify-center">
-              <Building2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-sky-700 dark:text-sky-400 mt-2 tabular-nums">
-            {stats.uniqueSuppliers} <span className="text-sm font-bold text-slate-500 font-sans">đối tác</span>
-          </div>
-          <div className="text-xs text-slate-500 mt-1">Được giải ngân thanh toán</div>
-        </div>
-
-        <div className="card p-5 bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-white dark:to-slate-900 border border-indigo-300/80 dark:border-indigo-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-indigo-800 dark:text-indigo-300 uppercase tracking-wide">Chuyển Khoản</span>
-            <div className="w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 flex items-center justify-center">
-              <CreditCard className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-indigo-700 dark:text-indigo-400 mt-2 tabular-nums">
-            {stats.transferCount} <span className="text-sm font-bold text-slate-500 font-sans">lần</span>
-          </div>
-          <div className="text-xs text-slate-500 mt-1">Ủy nhiệm chi ngân hàng</div>
         </div>
       </div>
 

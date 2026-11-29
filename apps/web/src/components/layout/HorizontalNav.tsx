@@ -98,6 +98,7 @@ const NAV_GROUPS: NavGroup[] = [
     color: "from-blue-500 to-indigo-600",
     iconColor: "text-indigo-400",
     items: [
+      { href: "/danh-muc-du-lieu", label: "Tổng quan danh mục" },
       { href: "/danh-muc-sp", label: "Danh mục sản phẩm" },
       { href: "/nhan-su", label: "Nhân sự" },
       { href: "/khach-hang", label: "Khách hàng" },

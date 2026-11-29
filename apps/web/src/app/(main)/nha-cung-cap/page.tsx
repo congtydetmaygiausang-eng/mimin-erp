@@ -40,6 +40,7 @@ import { toast } from "sonner";
 import { formatVND, formatVNDShort } from "@/lib/data/real-data";
 import { Avatar } from "@/components/Avatar";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
+import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { useNhaCungCap, type NhaCungCapModel } from "@/lib/data/nha-cung-cap-store";
 import { useKho } from "@/lib/data/kho-store";
 
@@ -299,178 +300,146 @@ export default function NhaCungCapPage() {
 
   return (
     <div className="space-y-5 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
-      {/* 1. HERO HEADER BANNER ĐẲNG CẤP */}
-      <div className="relative overflow-hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-4 sm:p-6 transition-all">
-        <div className="absolute -top-16 -right-16 w-64 h-64 bg-teal-500/10 dark:bg-teal-500/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-16 -left-16 w-64 h-64 bg-cyan-500/10 dark:bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
-                <span className="w-2 h-2 rounded-full bg-teal-500 animate-pulse" />
-                Hệ thống Quản lý Đối tác & Chuỗi Cung Ứng May Mặc POLOMIMIN
-              </span>
-              {loading && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs text-teal-600 bg-teal-50 border border-teal-200 animate-pulse">
-                  <span className="w-3.5 h-3.5 border-2 border-teal-600 border-t-transparent rounded-full animate-spin" />
-                  Đang đồng bộ...
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-teal-600 via-teal-500 to-cyan-500 flex items-center justify-center text-white shadow-md shadow-teal-500/25">
-                <Building2 className="w-6 h-6" />
+      {/* ========================================================================= */}
+      {/* 1. HERO HEADER BANNER ĐẲNG CẤP (THẺ XANH CHUẨN NHÂN SỰ)                    */}
+      {/* ========================================================================= */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-teal-800 via-teal-700 to-cyan-800 p-5 md:p-6 text-white shadow-lg border border-teal-600/30">
+        <div className="relative z-10 flex flex-col gap-6">
+          {/* Top row: Tiêu đề + Hành động */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white backdrop-blur-md border border-white/20">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Quản Trị Nhà Cung Cấp · Chuỗi Cung Ứng May Mặc POLOMIMIN
               </div>
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Nhà cung cấp & Chuỗi cung ứng
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-                  Kiểm soát đối tác sợi, dệt nhuộm, bo cổ, phụ liệu may mặc, công nợ gối đầu và dòng tiền mua hàng
-                </p>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+                <Building2 className="w-7 h-7 text-teal-200" />
+                Nhà Cung Cấp & Chuỗi Cung Ứng
+              </h1>
+              <p className="text-xs md:text-sm text-teal-100 max-w-2xl leading-relaxed">
+                Kiểm soát đối tác sợi, dệt nhuộm, bo cổ, phụ liệu may mặc, công nợ gối đầu và dòng tiền mua hàng.
+              </p>
+            </div>
+
+            {/* Action buttons */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={handleExportCSV}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs md:text-sm backdrop-blur-md transition-all active:scale-95 shadow-sm cursor-pointer"
+                title="Xuất file Excel/CSV danh sách nhà cung cấp"
+              >
+                <FileText className="w-4 h-4 text-teal-200" />
+                Xuất CSV
+              </button>
+              <Link
+                href="/nha-cung-cap/cong-no-tong"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs md:text-sm backdrop-blur-md transition-all active:scale-95 shadow-sm"
+              >
+                <Wallet className="w-4 h-4 text-teal-200" />
+                Sổ Công Nợ
+                <ArrowUpRight className="w-3.5 h-3.5 text-teal-300" />
+              </Link>
+              <button
+                onClick={() => setShowForm({ mode: "add" })}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-teal-700 stroke-[3]" />
+                Thêm Nhà Cung Cấp
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom row: 5 Stat Cards kính mờ đồng nhất giao diện */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 md:gap-4 pt-1">
+            {/* Card 1: Tổng Đối Tác NCC */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4" /> Tổng đối tác
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Đối tác
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {list.length} <span className="text-sm font-semibold text-teal-200">đơn vị</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                100% đang liên kết hợp tác
               </div>
             </div>
 
-            {/* Quick Summary Badges */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                🏢 {list.length} đối tác NCC
-              </span>
-              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                tongCongNo > 0
-                  ? "bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800"
-                  : "bg-emerald-50 text-emerald-700 border-emerald-200"
-              }`}>
-                💳 Tổng nợ: {formatVND(tongCongNo)} ({dsCongNo.length} NCC đang nợ)
-              </span>
-              {dsVuotHanMuc.length > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 animate-pulse">
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-                  {dsVuotHanMuc.length} NCC vượt hạn mức
+            {/* Card 2: Tổng Công Nợ Phải Trả NCC */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <DollarSign className="w-4 h-4 text-rose-300" /> Tổng công nợ
                 </span>
-              )}
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-400/20 text-rose-200 font-medium border border-rose-300/30">
+                  Gối đầu
+                </span>
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-rose-200 mt-2 tabular-nums truncate">
+                {formatVND(tongCongNo)}
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                {dsCongNo.length} NCC đang có dư nợ
+              </div>
             </div>
-          </div>
 
-          {/* Action buttons */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm border border-slate-200 dark:border-slate-700 transition"
-              title="Xuất file Excel/CSV danh sách nhà cung cấp"
-            >
-              <FileText className="w-4 h-4 text-slate-500" />
-              Xuất CSV
-            </button>
-            <Link
-              href="/nha-cung-cap/cong-no-tong"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm border border-slate-200 dark:border-slate-700 transition"
-            >
-              <Wallet className="w-4 h-4 text-teal-600" />
-              Sổ Công Nợ Tổng
-              <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-            </Link>
-            <button
-              onClick={() => setShowForm({ mode: "add" })}
-              className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-teal-600 via-teal-500 to-cyan-600 hover:from-teal-700 hover:via-teal-600 hover:to-cyan-700 text-white font-bold text-xs sm:text-sm shadow-lg shadow-teal-500/25 hover:shadow-teal-500/40 hover:-translate-y-0.5 active:translate-y-0 transition cursor-pointer"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              Thêm Nhà Cung Cấp
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. DASHBOARD 5 THẺ KPI NGHIỆP VỤ CHUYÊN SÂU */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3.5">
-        {/* KPI 1: Tổng Đối Tác NCC */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md transition group">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Tổng đối tác</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center border border-blue-100 dark:border-blue-900/50 group-hover:scale-110 transition">
-              <Building2 className="w-4 h-4" />
+            {/* Card 3: Tổng Mua Hàng Tích Lũy */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <ShoppingBag className="w-4 h-4 text-emerald-300" /> Mua tích lũy
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Tích lũy
+                </span>
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-emerald-200 mt-2 tabular-nums truncate">
+                {tongGiaTriDaMua > 0 ? formatVNDShort(tongGiaTriDaMua) : "Theo phiếu kho"}
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Nhập vải & phụ liệu may mặc
+              </div>
             </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-            {list.length} <span className="text-xs font-bold text-slate-400 font-normal">đơn vị</span>
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-            <span>100% đang hợp tác</span>
-          </div>
-        </div>
 
-        {/* KPI 2: Tổng Công Nợ Phải Trả NCC */}
-        <div className={`card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border shadow-sm hover:shadow-md transition group ${
-          tongCongNo > 0
-            ? "border-rose-200/90 dark:border-rose-900/60 bg-rose-50/20 dark:bg-rose-950/10 hover:border-rose-400"
-            : "border-slate-200/80 dark:border-slate-800"
-        }`} title={`Tổng công nợ chính xác: ${formatVND(tongCongNo)}`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">Tổng công nợ</span>
-            <div className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-100 dark:border-rose-900/50 group-hover:scale-110 transition">
-              <DollarSign className="w-4 h-4" />
+            {/* Card 4: NCC Vải & Dệt Nhuộm */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-cyan-300" /> Vải & Dệt Nhuộm
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Vải mộc
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {nccDet.length + nccNhuom.length} <span className="text-sm font-semibold text-teal-200">đơn vị</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                {nccDet.length} dệt · {nccNhuom.length} nhuộm
+              </div>
             </div>
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-rose-600 dark:text-rose-400 tracking-tight truncate">
-            {formatVND(tongCongNo)}
-          </div>
-          <div className="text-[11px] text-rose-600 dark:text-rose-400 mt-1.5 flex items-center gap-1 font-semibold truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
-            <span>{dsCongNo.length} NCC đang nợ gối đầu</span>
-          </div>
-        </div>
 
-        {/* KPI 3: Tổng Mua Hàng Tích Lũy */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md hover:border-emerald-400 transition group">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Đã mua tích lũy</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-100 dark:border-emerald-900/50 group-hover:scale-110 transition">
-              <ShoppingBag className="w-4 h-4" />
+            {/* Card 5: NCC Phụ Liệu, Bo Cổ & Bao Bì */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm col-span-2 sm:col-span-1">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-purple-300" /> Bo Cổ & Phụ Liệu
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Phụ liệu
+                </span>
+              </div>
+              <div className="text-2xl font-black text-purple-200 mt-2 tabular-nums">
+                {nccBoCo.length + nccPhuLieu.length} <span className="text-sm font-semibold text-teal-200">đơn vị</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                {nccBoCo.length} bo cổ · {nccPhuLieu.length} phụ liệu
+              </div>
             </div>
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight truncate">
-            {tongGiaTriDaMua > 0 ? formatVNDShort(tongGiaTriDaMua) : "Theo phiếu kho"}
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-            <span>Nhập vải & phụ liệu</span>
-          </div>
-        </div>
-
-        {/* KPI 4: NCC Vải & Dệt Nhuộm */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md hover:border-teal-400 transition group">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">Vải & Dệt Nhuộm</span>
-            <div className="w-8 h-8 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center border border-teal-100 dark:border-teal-900/50 group-hover:scale-110 transition">
-              <Layers className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-teal-700 dark:text-teal-300 tracking-tight">
-            {nccDet.length + nccNhuom.length} <span className="text-xs font-bold text-slate-400 font-normal">đơn vị</span>
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0" />
-            <span>{nccDet.length} dệt · {nccNhuom.length} nhuộm</span>
-          </div>
-        </div>
-
-        {/* KPI 5: NCC Phụ Liệu, Bo Cổ & Bao Bì */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md hover:border-purple-400 transition group col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-purple-700 dark:text-purple-400">Bo Cổ & Phụ Liệu</span>
-            <div className="w-8 h-8 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center border border-purple-100 dark:border-purple-900/50 group-hover:scale-110 transition">
-              <Award className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-purple-700 dark:text-purple-300 tracking-tight">
-            {nccBoCo.length + nccPhuLieu.length} <span className="text-xs font-bold text-slate-400 font-normal">đơn vị</span>
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
-            <span>{nccBoCo.length} bo cổ · {nccPhuLieu.length} phụ liệu</span>
           </div>
         </div>
       </div>
@@ -509,25 +478,29 @@ export default function NhaCungCapPage() {
           </div>
         </div>
 
-        {/* ROW 2: TÌM KIẾM */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800/60">
-          <div className="relative w-full max-w-xl">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+        {/* ROW 2: TÌM KIẾM TOÀN NĂNG */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-col sm:flex-row items-center gap-3">
+          <div className="relative w-full flex-1">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-600 dark:text-teal-400" />
             <input
-              className="input pl-9 pr-8 w-full text-xs font-medium"
+              className="w-full pl-11 pr-10 py-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
               placeholder="Tìm theo tên nhà cung cấp, mã NCC, mã số thuế, số điện thoại, người liên hệ, STK ngân hàng..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
             {search && (
               <button
+                type="button"
                 onClick={() => setSearch("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600"
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
+          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap self-end sm:self-center">
+            Hiển thị: <b className="text-teal-700 dark:text-teal-400 font-mono">{filtered.length}</b> / {list.length} đối tác
+          </span>
         </div>
       </div>
 

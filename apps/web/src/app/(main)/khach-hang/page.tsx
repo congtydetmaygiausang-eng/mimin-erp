@@ -35,6 +35,7 @@ import { toast } from "sonner";
 import { formatVND, formatVNDShort } from "@/lib/data/real-data";
 import { Avatar } from "@/components/Avatar";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
+import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { useKhachHang, type KhachHangUI, formatLoaiKH, cleanCorruptedText } from "@/lib/data/khach-hang-store";
 import { scoreCustomer } from "@/components/ui/SearchableCustomerSelect";
 
@@ -256,195 +257,122 @@ export default function KhachHangPage() {
 
   return (
     <div className="space-y-6 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
-      {/* ========================================================================= */}
-      {/* 1. HERO COMMAND BANNER KHÁCH HÀNG (MÀU SÁNG, SANG TRỌNG, ĐẲNG CẤP)        */}
-      {/* ========================================================================= */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-white via-teal-50/70 to-emerald-50/80 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 p-6 md:p-7 shadow-sm border border-teal-200/90 dark:border-teal-800/80 group">
-        <div className="absolute -top-16 -right-16 w-64 h-64 bg-teal-400/10 rounded-full blur-2xl pointer-events-none"></div>
-        <div className="absolute -bottom-16 -left-16 w-64 h-64 bg-emerald-400/10 rounded-full blur-2xl pointer-events-none"></div>
+      {/* Tab navigation chuyển nhanh giữa các trang Danh Mục Dữ Liệu */}
+      <DanhMucDuLieuTabs />
 
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shadow-2xs">
-                <Users className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                Hệ thống Quản lý Đối tác & Khách Hàng Sỉ POLOMIMIN
-              </span>
-              {loading && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold text-teal-700 bg-teal-50 border border-teal-200 animate-pulse">
-                  Đang đồng bộ Cloud...
+      {/* ========================================================================= */}
+      {/* BANNER THẺ XANH CHUẨN NHÂN SỰ + 4 THẺ STAT CARDS KÍNH MỜ                   */}
+      {/* ========================================================================= */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-teal-800 via-teal-700 to-cyan-800 p-5 md:p-6 text-white shadow-lg border border-teal-600/30">
+        <div className="relative z-10 flex flex-col gap-6">
+          {/* Top row: Tiêu đề + Hành động */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white backdrop-blur-md border border-white/20">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Quản Trị Khách Hàng · Đối tác & Đại lý sỉ POLOMIMIN
+              </div>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+                <Users className="w-7 h-7 text-teal-200" />
+                Khách Hàng & Hệ Thống Đại Lý Sỉ
+              </h1>
+              <p className="text-xs md:text-sm text-teal-100 max-w-2xl leading-relaxed">
+                Quản lý hồ sơ đối tác sỉ, chuỗi thời trang, khách xưởng may, công nợ gối đầu và doanh thu tích lũy.
+              </p>
+            </div>
+
+            {/* Action buttons */}
+            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              <button
+                onClick={handleExportCSV}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs md:text-sm backdrop-blur-md transition-all active:scale-95 shadow-sm cursor-pointer"
+                title="Xuất file CSV danh sách khách hàng"
+              >
+                <FileText className="w-4 h-4 text-teal-200" />
+                Xuất CSV
+              </button>
+              <button
+                onClick={() => setShowForm({ mode: "add", initialLoai: "Đại lý cấp 1" })}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-teal-700 stroke-[3]" />
+                Thêm khách hàng
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom row: 4 Stat Cards kính mờ đồng nhất giao diện */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 pt-1">
+            {/* Card 1: Tổng khách hàng */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Users className="w-4 h-4" /> Tổng đối tác
                 </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-teal-600 via-teal-500 to-emerald-600 flex items-center justify-center text-white shadow-md shadow-teal-500/25">
-                <Users className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Khách Hàng & Hệ Thống Đại Lý Sỉ
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 font-medium mt-0.5">
-                  Quản lý hồ sơ đối tác sỉ, cửa hàng thời trang, khách xưởng may, công nợ gối đầu và doanh thu tích lũy
-                </p>
-              </div>
-            </div>
-
-            {/* Quick Summary Badges */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shadow-2xs">
-                👥 {counts.all} đối tác khách hàng
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shadow-2xs">
-                <Award className="w-3.5 h-3.5 text-amber-600" /> {counts.vip} khách hàng VIP
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shadow-2xs">
-                <TrendingUp className="w-3.5 h-3.5 text-emerald-600" /> Doanh thu: {formatVNDShort(tongDoanhThu)}
-              </span>
-              {tongCongNo > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shadow-2xs">
-                  <CreditCard className="w-3.5 h-3.5 text-rose-600" /> Công nợ KH: {formatVNDShort(tongCongNo)}
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Hệ thống
                 </span>
-              )}
-            </div>
-          </div>
-
-          {/* Action buttons */}
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-            <button
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 font-bold text-xs sm:text-sm border border-slate-200 dark:border-slate-700 transition active:scale-95 shadow-2xs cursor-pointer"
-              title="Xuất file Excel/CSV danh sách khách hàng"
-            >
-              <FileText className="w-4 h-4 text-teal-600" />
-              Xuất CSV
-            </button>
-            <button
-              onClick={() => setShowForm({ mode: "add", initialLoai: "Đại lý cấp 1" })}
-              className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-teal-600/20 hover:-translate-y-0.5 active:translate-y-0 transition cursor-pointer"
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              Thêm Khách Hàng
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* 2. BỐN TRỤ CỘT KPI KHÁCH HÀNG & KINH DOANH (GIÀU MÀU SẮC, RÕ RÀNG)        */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Tổng khách hàng */}
-        <div className="card p-5 bg-gradient-to-br from-teal-500/10 via-emerald-500/5 to-white dark:to-slate-900 border border-teal-300/80 dark:border-teal-800/80 rounded-3xl shadow-xs relative overflow-hidden group hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-teal-800 dark:text-teal-300 flex items-center gap-1.5 uppercase tracking-wide">
-              <div className="w-7 h-7 rounded-lg bg-teal-500/20 text-teal-700 dark:text-teal-300 flex items-center justify-center">
-                <Users className="w-4 h-4" />
               </div>
-              Tổng Khách Hàng
-            </span>
-            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-teal-500/20 text-teal-800 dark:text-teal-300 font-bold">
-              {counts.all} đối tác
-            </span>
-          </div>
-          <div className="mt-3">
-            <div className="text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white tabular-nums">
-              {counts.all} <span className="text-sm font-bold text-slate-500 font-sans">KH</span>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
-              <span>Đại lý sỉ: {counts.si}</span>
-              <span>Xưởng: {counts.xuong}</span>
-            </div>
-            <div className="mt-2 text-xs flex items-center justify-between bg-teal-50/80 dark:bg-slate-800/60 px-2.5 py-1 rounded-xl border border-teal-200 dark:border-teal-800">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Đang giao dịch:</span>
-              <span className="font-bold text-teal-700 dark:text-teal-300">100% kết nối</span>
-            </div>
-          </div>
-        </div>
-
-        {/* KPI 2: Khách hàng VIP */}
-        <div className="card p-5 bg-gradient-to-br from-amber-500/10 via-orange-500/5 to-white dark:to-slate-900 border border-amber-300/80 dark:border-amber-800/80 rounded-3xl shadow-xs relative overflow-hidden group hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5 uppercase tracking-wide">
-              <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center">
-                <Award className="w-4 h-4" />
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {counts.all} <span className="text-sm font-semibold text-teal-200">đối tác</span>
               </div>
-              Khách Hàng VIP
-            </span>
-            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 font-bold">
-              ≥ 4.5⭐
-            </span>
-          </div>
-          <div className="mt-3">
-            <div className="text-3xl font-black font-mono tracking-tight text-amber-700 dark:text-amber-400 tabular-nums">
-              {counts.vip} <span className="text-sm font-bold text-slate-500 font-sans">đối tác</span>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
-              <span>Đại lý cấp 1 & chuỗi shop</span>
-              <span className="text-amber-600 font-bold">Uy tín cao</span>
-            </div>
-            <div className="mt-2 text-xs flex items-center justify-between bg-amber-50/80 dark:bg-slate-800/60 px-2.5 py-1 rounded-xl border border-amber-200 dark:border-amber-800">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Doanh số ổn định:</span>
-              <span className="font-bold text-amber-700 dark:text-amber-300">Nhập hàng đều</span>
-            </div>
-          </div>
-        </div>
-
-        {/* KPI 3: Tổng doanh thu tích lũy */}
-        <div className="card p-5 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-white dark:to-slate-900 border border-emerald-300/80 dark:border-emerald-800/80 rounded-3xl shadow-xs relative overflow-hidden group hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wide">
-              <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-                <TrendingUp className="w-4 h-4" />
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Đại lý sỉ: {counts.si} · Xưởng: {counts.xuong}
               </div>
-              Tổng Doanh Thu
-            </span>
-            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-bold">
-              Tích lũy
-            </span>
-          </div>
-          <div className="mt-3">
-            <div className="text-3xl font-black font-mono tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
-              {formatVNDShort(tongDoanhThu)}
             </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
-              <span>Chốt theo đơn đặt hàng</span>
-              <span className="text-emerald-600 font-bold">Đã thu & ghi sổ</span>
-            </div>
-            <div className="mt-2 text-xs flex items-center justify-between bg-emerald-50/80 dark:bg-slate-800/60 px-2.5 py-1 rounded-xl border border-emerald-200 dark:border-emerald-800">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Chi tiết:</span>
-              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">{formatVND(tongDoanhThu)}</span>
-            </div>
-          </div>
-        </div>
 
-        {/* KPI 4: Tổng đơn hàng */}
-        <div className="card p-5 bg-gradient-to-br from-sky-500/10 via-indigo-500/5 to-white dark:to-slate-900 border border-sky-300/80 dark:border-sky-800/80 rounded-3xl shadow-xs relative overflow-hidden group hover:shadow-md transition-all">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-sky-800 dark:text-sky-300 flex items-center gap-1.5 uppercase tracking-wide">
-              <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-700 dark:text-sky-300 flex items-center justify-center">
-                <ShoppingCart className="w-4 h-4" />
+            {/* Card 2: Khách hàng VIP */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-amber-300" /> Khách hàng VIP
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-medium border border-amber-300/30">
+                  ≥ 4.5⭐
+                </span>
               </div>
-              Tổng Đơn Hàng
-            </span>
-            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-800 dark:text-sky-300 font-bold">
-              Thành phẩm
-            </span>
-          </div>
-          <div className="mt-3">
-            <div className="text-3xl font-black font-mono tracking-tight text-sky-700 dark:text-sky-400 tabular-nums">
-              {tongSoDon} <span className="text-sm font-bold text-slate-500 font-sans">đơn</span>
+              <div className="text-2xl font-black text-amber-300 mt-2 tabular-nums">
+                {counts.vip} <span className="text-sm font-semibold text-teal-200">đối tác</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Đại lý cấp 1 & chuỗi shop
+              </div>
             </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
-              <span>Trung bình / khách hàng</span>
-              <span className="text-sky-600 font-bold">
-                {counts.all > 0 ? (tongSoDon / counts.all).toFixed(1) : 0} đơn/KH
-              </span>
+
+            {/* Card 3: Doanh thu tích lũy */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 text-emerald-300" /> Doanh thu tích lũy
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Tích lũy
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {formatVNDShort(tongDoanhThu)}
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                {tongSoDon} đơn đặt hàng đã chốt
+              </div>
             </div>
-            <div className="mt-2 text-xs flex items-center justify-between bg-sky-50/80 dark:bg-slate-800/60 px-2.5 py-1 rounded-xl border border-sky-200 dark:border-sky-800">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Vận chuyển:</span>
-              <span className="font-bold text-sky-700 dark:text-sky-300">Giao hàng tận nơi</span>
+
+            {/* Card 4: Công nợ khách hàng */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <CreditCard className="w-4 h-4 text-rose-300" /> Công nợ khách hàng
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-400/20 text-rose-200 font-medium border border-rose-300/30">
+                  Gối đầu
+                </span>
+              </div>
+              <div className="text-2xl font-black text-rose-200 mt-2 tabular-nums">
+                {formatVNDShort(tongCongNo)}
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                {counts.no} đối tác đang có dư nợ
+              </div>
             </div>
           </div>
         </div>

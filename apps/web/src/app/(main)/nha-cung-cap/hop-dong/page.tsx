@@ -185,49 +185,70 @@ export default function HopDongPage() {
 
   return (
     <div className="space-y-6 animate-fade-in pb-10 w-full max-w-full overflow-x-hidden">
-      {/* 1. HERO COMMAND BANNER */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-white via-teal-50/70 to-emerald-50/80 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 p-6 md:p-7 shadow-sm border border-teal-200/90 dark:border-teal-800/80 group">
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shadow-2xs">
-              <FileText className="w-3.5 h-3.5 text-teal-600" />
-              Hồ Sơ Hợp Đồng & Pháp Lý Đối Tác
-            </span>
-
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-teal-600 via-teal-500 to-emerald-600 flex items-center justify-center text-white shadow-md shadow-teal-500/25">
-                <FileText className="w-6 h-6" />
+      {/* 1. HERO COMMAND BANNER (THẺ XANH CHUẨN NHÂN SỰ) */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-teal-800 via-teal-700 to-cyan-800 p-5 md:p-6 text-white shadow-lg border border-teal-600/30">
+        <div className="relative z-10 flex flex-col gap-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white backdrop-blur-md border border-white/20">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Quản Trị Hợp Đồng · Hồ Sơ Pháp Lý Đối Tác POLOMIMIN
               </div>
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Hợp Đồng NCC & Đối Tác Gia Công
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 font-medium mt-0.5">
-                  Theo dõi thời hạn, giá trị ký kết, điều khoản thanh toán và hồ sơ pháp lý đối tác chuỗi cung ứng
-                </p>
-              </div>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+                <FileText className="w-7 h-7 text-teal-200" />
+                Hợp Đồng NCC & Đối Tác Gia Công
+              </h1>
+              <p className="text-xs md:text-sm text-teal-100 max-w-2xl leading-relaxed">
+                Theo dõi thời hạn, giá trị ký kết, điều khoản thanh toán và hồ sơ pháp lý đối tác chuỗi cung ứng.
+              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 shadow-2xs">
-                📄 {stats.total} hợp đồng
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 shadow-2xs">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> {stats.active} đang hiệu lực
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border border-teal-200 shadow-2xs">
-                💰 Tổng giá trị: {formatVNDShort(stats.totalValue)}
-              </span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer self-start md:self-auto shrink-0"
+            >
+              <Plus className="w-4 h-4 text-teal-700 stroke-[3]" /> Thêm Hợp Đồng Mới
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 transition active:scale-95 cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" /> Thêm Hợp Đồng Mới
-          </button>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 pt-1">
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><FileText className="w-4 h-4" /> Tổng hợp đồng</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">Hồ sơ</span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">{stats.total} <span className="text-sm font-semibold text-teal-200">hồ sơ</span></div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">Tất cả giao kết pháp lý</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4 text-emerald-300" /> Đang hiệu lực</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 font-medium border border-emerald-300/30">Hiệu lực</span>
+              </div>
+              <div className="text-2xl font-black text-emerald-200 mt-2 tabular-nums">{stats.active} <span className="text-sm font-semibold text-teal-200">hợp đồng</span></div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">Đang thực hiện cam kết</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><Clock className="w-4 h-4 text-amber-300" /> Bản nháp</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-medium border border-amber-300/30">Dự thảo</span>
+              </div>
+              <div className="text-2xl font-black text-amber-200 mt-2 tabular-nums">{stats.draft} <span className="text-sm font-semibold text-teal-200">dự thảo</span></div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">Đang thương thảo điều khoản</div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5"><DollarSign className="w-4 h-4 text-cyan-300" /> Tổng giá trị</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">Giá trị</span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">{formatVNDShort(stats.totalValue)}</div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">Giá trị ký kết tích lũy</div>
+            </div>
+          </div>
         </div>
       </div>
 
