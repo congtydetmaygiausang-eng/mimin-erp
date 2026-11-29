@@ -60,7 +60,6 @@ import {
   Tag,
   History,
   GitBranch,
-  Layers,
 } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { canView, getDefaultLandingRoute, type Module } from "@/lib/permissions";
@@ -148,7 +147,6 @@ const NAV: NavItem[] = [
     subItems: [
       { href: "/ke-hoach-san-xuat", label: "Kế hoạch SX", icon: Calendar, iconColor: "text-teal-400", permModule: "ke-hoach-sx" },
       { href: "/lenh-cat", label: "Lệnh cắt", icon: Scissors, iconColor: "text-cyan-400", permModule: "lenh-cat" },
-      { href: "/dieu-phoi-lenh-cat", label: "Điều Phối Lệnh Cắt", icon: Layers, iconColor: "text-emerald-400", permModule: "lenh-cat" },
       { href: "/to-cat-work", label: "Tổ Cắt – Việc của tôi", icon: Scissors, iconColor: "text-sky-400", permModule: "to-cat" },
       { href: "/ui-intd", label: "In / Thêu – Việc của tôi", icon: Palette, iconColor: "text-violet-400", permModule: "to-in-theu" },
       { href: "/to-may-work", label: "Tổ May – Việc của tôi", icon: Shirt, iconColor: "text-green-400", permModule: "to-may" },
