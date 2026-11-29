@@ -100,14 +100,29 @@ export function chamCongRecordKey(maNV: string, ngay: string): string {
 
 /** Chuyển row snake_case từ Supabase về ChamCongRecord camelCase chính xác. */
 export function normalizeChamCongFromDB(row: Record<string, unknown>): ChamCongRecord {
+  const ngay = String(row.ngay ?? "").slice(0, 10);
+  let trangThai = (row.trang_thai ?? row.trangThai) as ChamCongRecord["trangThai"];
+  const gioVao = ((row.gio_vao ?? row.gioVao) ?? undefined) as string | undefined;
+
+  // Chuẩn hóa theo quy chế Chủ Nhật làm việc cách tuần (ca sáng 08:00 - 12:00 tính đủ 1 ngày công):
+  // 1. Nếu trên Chủ Nhật làm việc mà bản ghi bị lưu là "nua-cong" -> tự động quy về "di-lam" (1 công)
+  // 2. Nếu gioVao <= 08:00 mà bị ghi "di-tre" do mốc 07:30 cũ -> chuẩn hóa về "di-lam"
+  if (ngay && isWorkingSunday(ngay)) {
+    if (trangThai === "nua-cong") {
+      trangThai = "di-lam";
+    } else if (trangThai === "di-tre" && gioVao && gioVao.slice(0, 5) <= "08:00") {
+      trangThai = "di-lam";
+    }
+  }
+
   return {
     id: String(row.id ?? ""),
     maNV: String(row.ma_nv ?? row.maNV ?? "").trim().toUpperCase(),
     authUserId: ((row.auth_user_id ?? row.authUserId) ?? undefined) as string | undefined,
     boPhan: ((row.bo_phan ?? row.boPhan) ?? undefined) as string | undefined,
-    ngay: String(row.ngay ?? "").slice(0, 10),
-    trangThai: (row.trang_thai ?? row.trangThai) as ChamCongRecord["trangThai"],
-    gioVao: ((row.gio_vao ?? row.gioVao) ?? undefined) as string | undefined,
+    ngay,
+    trangThai,
+    gioVao,
     gioRa: ((row.gio_ra ?? row.gioRa) ?? undefined) as string | undefined,
     soGioTangCa: Number(row.so_gio_tang_ca ?? row.soGioTangCa ?? 0),
     ghiChu: ((row.ghi_chu ?? row.ghiChu) ?? undefined) as string | undefined,
@@ -269,9 +284,18 @@ export function mergeChamCongRecords(
   for (const p of localPending) {
     const key = chamCongRecordKey(p.maNV, p.ngay);
     const normalizedMaNV = p.maNV.trim().toUpperCase();
+    const isSunWork = Boolean(p.ngay && isWorkingSunday(p.ngay));
+    const normalizedPTrangThai: TrangThaiChamCong =
+      isSunWork && p.trangThai === "nua-cong" ? "di-lam" : p.trangThai;
+    const sanitizedP: ChamCongRecord = {
+      ...p,
+      maNV: normalizedMaNV,
+      trangThai: normalizedPTrangThai,
+    };
+
     const r = byKey.get(key);
     if (!r) {
-      byKey.set(key, { ...p, maNV: normalizedMaNV });
+      byKey.set(key, sanitizedP);
       continue;
     }
     const localNewer = p.updatedAt >= r.updatedAt;
@@ -279,9 +303,8 @@ export function mergeChamCongRecords(
     const localHasMoreCheckin = Boolean(p.gioVao && !r.gioVao);
     if (localNewer || localHasMoreCheckout || localHasMoreCheckin) {
       byKey.set(key, {
-        ...p,
+        ...sanitizedP,
         id: r.id || p.id,
-        maNV: r.maNV || normalizedMaNV,
         authUserId: r.authUserId || p.authUserId,
         gioVao: p.gioVao || r.gioVao,
         gioRa: p.gioRa || r.gioRa,

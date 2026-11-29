@@ -5,6 +5,7 @@ import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import { camelToSnake, useSupabaseRealtime } from "@/lib/supabase/sync-helper";
 import {
   chamCongRecordKey,
+  isWorkingSunday,
   mergeChamCongRecords,
   normalizeChamCongFromDB,
   upsertChamCongList,
@@ -30,7 +31,10 @@ function loadLocal(): ChamCongRecord[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as ChamCongRecord[]) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => normalizeChamCongFromDB(item as Record<string, unknown>));
   } catch {
     return [];
   }
@@ -49,9 +53,14 @@ function loadPendingMap(): Record<string, ChamCongRecord> {
     const raw = localStorage.getItem(PENDING_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, ChamCongRecord>)
-      : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const sanitized: Record<string, ChamCongRecord> = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (val && typeof val === "object") {
+        sanitized[key] = normalizeChamCongFromDB(val as Record<string, unknown>);
+      }
+    }
+    return sanitized;
   } catch {
     return {};
   }
@@ -223,7 +232,14 @@ export function useChamCong() {
     localStorageKey: STORAGE_KEY,
   });
 
-  const saveRecord = useCallback(async (record: ChamCongRecord): Promise<ChamCongSaveResult> => {
+  const saveRecord = useCallback(async (rawRecord: ChamCongRecord): Promise<ChamCongSaveResult> => {
+    // Đảm bảo không bao giờ lưu "nua-cong" trên ngày Chủ Nhật làm việc (vì CN làm nửa buổi tính đủ 1 ngày công)
+    const isSunWork = Boolean(rawRecord.ngay && isWorkingSunday(rawRecord.ngay));
+    const record: ChamCongRecord =
+      isSunWork && rawRecord.trangThai === "nua-cong"
+        ? { ...rawRecord, trangThai: "di-lam" }
+        : rawRecord;
+
     const key = chamCongRecordKey(record.maNV, record.ngay);
 
     // 1. Lưu ngay vào state + localStorage (chống mất dữ liệu nếu rớt mạng / F5)
