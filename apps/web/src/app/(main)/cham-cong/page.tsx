@@ -535,7 +535,7 @@ export default function ChamCongPage() {
     }
   };
 
-    const handleSaveOvertime = async (hours: number, ghiChu?: string): Promise<boolean> => {
+  const handleSaveOvertime = async (hours: number, ghiChu?: string): Promise<boolean> => {
     if (!tangCaTarget || !user || submittingPunch) return false;
     setSubmittingPunch(true);
     try {
@@ -544,10 +544,10 @@ export default function ChamCongPage() {
       const timestamp = now.toISOString();
       const normEmpCode = normalizeCode(employee.maNV);
       const existing = recordMap.get(chamCongRecordKey(employee.maNV, date))
-                    || recordMap.get(`${normEmpCode}__${date}`);
-      
+        || recordMap.get(`${normEmpCode}__${date}`);
+
       const targetHours = Math.max(0, Math.round((Number(hours) || 0) * 100) / 100);
-      
+
       // Đảm bảo dữ liệu chính xác:
       // Nếu nhân sự tăng ca nhưng chưa có giờ vào/ra, tự động gán ca chuẩn để không bị tính là nghỉ
       const gioVao = existing?.gioVao || (targetHours > 0 ? GIO_VAO_CA_CHUAN : undefined);
@@ -828,14 +828,14 @@ export default function ChamCongPage() {
                               : `Bấm để xem thống kê ngày ${ngay}`
                         }
                         className={`w-12 p-2 text-center cursor-pointer transition select-none ${isSelected
-                            ? "bg-teal-600 text-white font-bold shadow-xs"
-                            : isToday
-                              ? "bg-emerald-100/60 text-emerald-800 ring-1 ring-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
-                              : isWorkSun
-                                ? "bg-emerald-50/70 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300 hover:bg-emerald-100/70"
-                                : isOffSun
-                                  ? "text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                  : "hover:bg-slate-100 dark:hover:bg-slate-800"
+                          ? "bg-teal-600 text-white font-bold shadow-xs"
+                          : isToday
+                            ? "bg-emerald-100/60 text-emerald-800 ring-1 ring-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            : isWorkSun
+                              ? "bg-emerald-50/70 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300 hover:bg-emerald-100/70"
+                              : isOffSun
+                                ? "text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                : "hover:bg-slate-100 dark:hover:bg-slate-800"
                           }`}
                       >
                         <span className="block">{day.getDate()}</span>
@@ -864,8 +864,8 @@ export default function ChamCongPage() {
                     <tr
                       key={employee.maNV}
                       className={`border-b last:border-0 ${isNghiViec
-                          ? "bg-rose-50/25 dark:bg-rose-950/15 hover:bg-rose-50/40 opacity-85"
-                          : "hover:bg-white/40 dark:hover:bg-white/5"
+                        ? "bg-rose-50/25 dark:bg-rose-950/15 hover:bg-rose-50/40 opacity-85"
+                        : "hover:bg-white/40 dark:hover:bg-white/5"
                         }`}
                       style={{ borderColor: "var(--border)" }}
                     >
@@ -901,14 +901,14 @@ export default function ChamCongPage() {
                             onMouseEnter={(e) => handleCellMouseEnter(e, employee, day, record)}
                             onMouseLeave={handleCellMouseLeave}
                             className={`p-1 text-center transition-colors relative group ${isSelected
-                                ? "bg-teal-50/70 dark:bg-teal-950/30"
-                                : isToday
-                                  ? "bg-emerald-50/50 dark:bg-emerald-900/10"
-                                  : isWorkSun
-                                    ? "bg-emerald-50/30 dark:bg-emerald-950/10"
-                                    : isOffSun
-                                      ? "bg-red-50/40 dark:bg-red-950/10"
-                                      : ""
+                              ? "bg-teal-50/70 dark:bg-teal-950/30"
+                              : isToday
+                                ? "bg-emerald-50/50 dark:bg-emerald-900/10"
+                                : isWorkSun
+                                  ? "bg-emerald-50/30 dark:bg-emerald-950/10"
+                                  : isOffSun
+                                    ? "bg-red-50/40 dark:bg-red-950/10"
+                                    : ""
                               }`}
                           >
                             <div className="relative inline-flex items-center justify-center">
@@ -984,8 +984,8 @@ export default function ChamCongPage() {
                     <tr
                       key={employee.maNV}
                       className={`border-b last:border-0 ${isNghiViec
-                          ? "bg-rose-50/25 dark:bg-rose-950/15 hover:bg-rose-50/40 opacity-85"
-                          : "hover:bg-white/30 dark:hover:bg-white/5"
+                        ? "bg-rose-50/25 dark:bg-rose-950/15 hover:bg-rose-50/40 opacity-85"
+                        : "hover:bg-white/30 dark:hover:bg-white/5"
                         }`}
                       style={{ borderColor: "var(--border)" }}
                     >
