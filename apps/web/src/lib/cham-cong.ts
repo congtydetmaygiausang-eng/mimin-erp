@@ -4,6 +4,78 @@ export const TONG_GIO_CHUAN_THANG = CHUAN_NGAY_CONG_THANG * CHUAN_GIO_LAM_MOI_NG
 export const GIO_VAO_CA_CHUAN = "07:30:00";
 export const GIO_KET_THUC_CA_CHUAN = "17:30:00";
 
+// Quy chế ca làm việc Chủ Nhật (cách tuần làm nửa buổi, bắt đầu 08:00 sáng, tính trọn 1 ngày công):
+export const GIO_VAO_CA_CHU_NHAT = "08:00:00";
+export const GIO_KET_THUC_CA_CHU_NHAT = "12:00:00";
+export const NGAY_CHU_NHAT_MOC_LAM = "2026-11-29"; // Mốc bắt đầu tuần làm Chủ Nhật
+
+/**
+ * Kiểm tra xem một ngày có phải là Chủ Nhật làm việc (cách tuần) theo quy chế MIMIN hay không:
+ * - Mốc tham chiếu: Chủ Nhật ngày 29/11/2026 (làm nửa buổi).
+ * - Tuần tiếp theo: Chủ Nhật nghỉ (06/12/2026).
+ * - Tuần sau đó: Chủ Nhật làm (13/12/2026)... luân phiên cách tuần.
+ * - Ngày làm nửa buổi Chủ Nhật vẫn tính đủ 1 ngày công (không phải 0.5 công).
+ */
+export function isWorkingSunday(dateInput: Date | string): boolean {
+  if (!dateInput) return false;
+  let y: number, m: number, d: number;
+  if (typeof dateInput === "string") {
+    const parts = dateInput.slice(0, 10).split("-").map(Number);
+    if (parts.length !== 3 || isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2])) return false;
+    [y, m, d] = parts;
+  } else {
+    y = dateInput.getFullYear();
+    m = dateInput.getMonth() + 1;
+    d = dateInput.getDate();
+  }
+
+  // Sử dụng 12:00 trưa local để không bị ảnh hưởng bởi timezone
+  const targetDate = new Date(y, m - 1, d, 12, 0, 0);
+  if (targetDate.getDay() !== 0) return false; // Không phải Chủ Nhật
+
+  // Mốc tham chiếu: 29/11/2026 (Chủ Nhật làm việc)
+  const refDate = new Date(2026, 10, 29, 12, 0, 0); // Tháng 11 (0-indexed = 10)
+  const diffDays = Math.round((targetDate.getTime() - refDate.getTime()) / (24 * 60 * 60 * 1000));
+  const diffWeeks = Math.round(diffDays / 7);
+
+  // Cách tuần: tuần làm, tuần nghỉ (hiệu số tuần chẵn = tuần làm)
+  return Math.abs(diffWeeks) % 2 === 0;
+}
+
+/** Kiểm tra Chủ Nhật được nghỉ theo quy chế cách tuần. */
+export function isSundayOff(dateInput: Date | string): boolean {
+  if (!dateInput) return false;
+  let y: number, m: number, d: number;
+  if (typeof dateInput === "string") {
+    const parts = dateInput.slice(0, 10).split("-").map(Number);
+    if (parts.length !== 3 || isNaN(parts[0]) || isNaN(parts[1]) || isNaN(parts[2])) return false;
+    [y, m, d] = parts;
+  } else {
+    y = dateInput.getFullYear();
+    m = dateInput.getMonth() + 1;
+    d = dateInput.getDate();
+  }
+  const targetDate = new Date(y, m - 1, d, 12, 0, 0);
+  if (targetDate.getDay() !== 0) return false;
+  return !isWorkingSunday(dateInput);
+}
+
+/** Lấy giờ bắt đầu ca chuẩn: Chủ Nhật làm việc là 08:00, các ngày khác là 07:30. */
+export function getShiftStartTime(dateInput?: Date | string): string {
+  if (dateInput && isWorkingSunday(dateInput)) {
+    return GIO_VAO_CA_CHU_NHAT;
+  }
+  return GIO_VAO_CA_CHUAN;
+}
+
+/** Lấy giờ kết thúc ca chuẩn: Chủ Nhật làm việc nửa buổi là 12:00, các ngày khác là 17:30. */
+export function getShiftEndTime(dateInput?: Date | string): string {
+  if (dateInput && isWorkingSunday(dateInput)) {
+    return GIO_KET_THUC_CA_CHU_NHAT;
+  }
+  return GIO_KET_THUC_CA_CHUAN;
+}
+
 export type TrangThaiChamCong = "di-lam" | "nghi-phep" | "nghi-khong-phep" | "nua-cong" | "di-tre";
 
 export interface ChamCongRecord {
@@ -149,10 +221,19 @@ export function toIsoDate(date: Date): string {
 
 export function tongHopChamCong(records: ChamCongRecord[]): TongHopChamCong {
   return records.reduce<TongHopChamCong>((total, record) => {
-    if (record.trangThai === "di-lam" || record.trangThai === "di-tre") total.ngayCong += 1;
-    if (record.trangThai === "nua-cong") total.ngayCong += 0.5;
-    if (record.trangThai === "nghi-phep") total.ngayPhep += 1;
-    if (record.trangThai === "nghi-khong-phep") total.ngayKhongPhep += 1;
+    // Theo quy chế công ty: Chủ Nhật làm nửa buổi vẫn được tính đủ 1 ngày công (không phải 0.5 công)
+    const isSunWork = Boolean(record.ngay && isWorkingSunday(record.ngay));
+
+    if (record.trangThai === "di-lam" || record.trangThai === "di-tre") {
+      total.ngayCong += 1;
+    } else if (record.trangThai === "nua-cong") {
+      total.ngayCong += isSunWork ? 1 : 0.5;
+    } else if (record.trangThai === "nghi-phep") {
+      total.ngayPhep += 1;
+    } else if (record.trangThai === "nghi-khong-phep") {
+      total.ngayKhongPhep += 1;
+    }
+
     if (record.trangThai === "di-tre") total.soLanDiTre += 1;
     total.gioTangCa += record.soGioTangCa || 0;
     return total;

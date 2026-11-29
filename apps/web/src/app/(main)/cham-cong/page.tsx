@@ -8,6 +8,12 @@ import {
   CHUAN_GIO_LAM_MOI_NGAY,
   GIO_KET_THUC_CA_CHUAN,
   GIO_VAO_CA_CHUAN,
+  GIO_VAO_CA_CHU_NHAT,
+  GIO_KET_THUC_CA_CHU_NHAT,
+  isWorkingSunday,
+  isSundayOff,
+  getShiftStartTime,
+  getShiftEndTime,
   TRANG_THAI_CHAM_CONG,
   chamCongRecordKey,
   getDaysInMonth,
@@ -296,6 +302,33 @@ export default function ChamCongPage() {
     );
   }, [currentEmployee, records, today]);
 
+  // Tự động chuẩn hóa bản ghi Chủ Nhật làm việc (như hôm nay 2026-11-29):
+  // Theo quy chế công ty: Chủ Nhật làm nửa buổi vẫn được tính đủ 1 ngày công (chuyển nua-cong -> di-lam)
+  // và giờ vào ca bắt đầu từ 08:00 (nếu gioVao <= 08:00 mà bị ghi di-tre do mốc 07:30 cũ thì chuyển thành di-lam).
+  useEffect(() => {
+    if (!records || records.length === 0) return;
+    const recordsToFix = records.filter((r) => {
+      if (!r.ngay || !isWorkingSunday(r.ngay)) return false;
+      // 1. Nếu đang là nua-cong trên Chủ Nhật làm việc -> cần chuyển thành di-lam (1 ngày công)
+      if (r.trangThai === "nua-cong") return true;
+      // 2. Nếu gioVao <= 08:00:xx mà bị ghi di-tre -> chuyển thành di-lam
+      if (r.trangThai === "di-tre" && r.gioVao && r.gioVao.slice(0, 5) <= "08:00") return true;
+      return false;
+    });
+
+    if (recordsToFix.length > 0) {
+      recordsToFix.forEach((r) => {
+        const isLateSun = r.gioVao ? isLateArrival(r.gioVao, GIO_VAO_CA_CHU_NHAT) : false;
+        const newStatus: TrangThaiChamCong = isLateSun ? "di-tre" : "di-lam";
+        void saveRecord({
+          ...r,
+          trangThai: newStatus,
+          updatedAt: new Date().toISOString(),
+        });
+      });
+    }
+  }, [records, saveRecord]);
+
   // Chỉ Admin mới được sửa tay bảng lưới; toàn bộ nhân viên chỉ dùng Vào làm & Kết thúc
   const canEditGrid = isAdmin;
 
@@ -378,9 +411,17 @@ export default function ChamCongPage() {
       const now = new Date();
       const time = toLocalTime(now);
       const timestamp = now.toISOString();
-      const late = isLateArrival(time, GIO_VAO_CA_CHUAN);
-      // Nếu vào làm từ 12:30 trở đi: nhận diện ca chiều (tính nửa công 0.5)
-      const isAfternoon = time >= "12:30:00" || time >= "12:30";
+
+      // Kiểm tra quy chế ca làm việc:
+      // - Ngày thường: bắt đầu 07:30
+      // - Chủ Nhật làm việc (cách tuần): bắt đầu 08:00 sáng, nhân sự có thể chấm trước 08:00 và vẫn đúng giờ
+      const isSundayWork = isWorkingSunday(today);
+      const shiftStart = isSundayWork ? GIO_VAO_CA_CHU_NHAT : GIO_VAO_CA_CHUAN;
+      const late = isLateArrival(time, shiftStart);
+
+      // Nếu vào làm từ 12:30 trở đi ở ngày thường: nhận diện ca chiều (tính nửa công 0.5)
+      // Vào Chủ Nhật làm việc: làm nửa buổi sáng vẫn tính trọn 1 ngày công
+      const isAfternoon = !isSundayWork && (time >= "12:30:00" || time >= "12:30");
       const trangThai: TrangThaiChamCong = isAfternoon ? "nua-cong" : late ? "di-tre" : "di-lam";
 
       const res = await saveRecord({
@@ -406,7 +447,13 @@ export default function ChamCongPage() {
         toast.warning(`Đã lưu tạm giờ vào ${time.slice(0, 5)} trên máy. Hệ thống sẽ tự đồng bộ lên máy chủ khi ổn định.`);
         return;
       }
-      if (isAfternoon) {
+      if (isSundayWork) {
+        if (late) {
+          toast.warning(`Đã ghi nhận vào làm ca Chủ Nhật lúc ${time.slice(0, 5)} (đi trễ sau ${GIO_VAO_CA_CHU_NHAT.slice(0, 5)}).`);
+        } else {
+          toast.success(`Đã ghi nhận vào làm ca Chủ Nhật lúc ${time.slice(0, 5)} (ca sáng nửa buổi - tính đủ 1 ngày công).`);
+        }
+      } else if (isAfternoon) {
         toast.info(`Đã ghi nhận vào làm ca chiều lúc ${time.slice(0, 5)} (tính nửa công - 0.5 công).`);
       } else if (late) {
         toast.warning(`Đã ghi nhận vào làm lúc ${time.slice(0, 5)} (đi trễ sau ${GIO_VAO_CA_CHUAN.slice(0, 5)}).`);
@@ -432,19 +479,24 @@ export default function ChamCongPage() {
     try {
       const now = new Date();
       const time = toLocalTime(now);
+      const isSundayWork = isWorkingSunday(today);
+      const shiftEnd = isSundayWork ? GIO_KET_THUC_CA_CHU_NHAT : GIO_KET_THUC_CA_CHUAN;
       const clockAnomaly = Boolean(todayRecord.gioVao && time < todayRecord.gioVao);
-      const early = !clockAnomaly && isEarlyLeave(time, GIO_KET_THUC_CA_CHUAN);
+      const early = !clockAnomaly && isEarlyLeave(time, shiftEnd);
       const note = clockAnomaly
         ? [todayRecord.ghiChu, `Giờ kết thúc (${time.slice(0, 5)}) nhỏ hơn giờ vào (${todayRecord.gioVao.slice(0, 5)})`]
           .filter(Boolean)
           .join(" | ")
         : todayRecord.ghiChu;
 
-      // Tính tổng thời gian làm việc để nhận diện nửa công (nếu làm dưới 5 giờ hoặc về trước 12:30)
-      const [inH, inM] = (todayRecord.gioVao || "07:30").split(":").map(Number);
+      // Tính tổng thời gian làm việc để nhận diện nửa công:
+      // - Ngày thường: làm dưới 5 giờ hoặc về trước 12:30 -> tính nửa công (0.5)
+      // - Ngày Chủ Nhật làm việc: ca nửa buổi (08:00 - 12:00) VẪN TÍNH TRỌN 1 NGÀY CÔNG (không phải 0.5 công)
+      const defaultStart = isSundayWork ? "08:00" : "07:30";
+      const [inH, inM] = (todayRecord.gioVao || defaultStart).split(":").map(Number);
       const [outH, outM] = time.split(":").map(Number);
       const durationHours = !clockAnomaly ? (outH * 60 + outM - (inH * 60 + inM)) / 60 : 8;
-      const isHalfDay = !clockAnomaly && (durationHours < 5.0 || time < "12:30");
+      const isHalfDay = !isSundayWork && !clockAnomaly && (durationHours < 5.0 || time < "12:30");
 
       const finalTrangThai: TrangThaiChamCong =
         isHalfDay && (todayRecord.trangThai === "di-lam" || todayRecord.trangThai === "di-tre")
@@ -469,10 +521,12 @@ export default function ChamCongPage() {
       }
       if (clockAnomaly) {
         toast.warning(`Đã ghi nhận kết thúc lúc ${time.slice(0, 5)} (giờ nhỏ hơn giờ vào — vui lòng kiểm tra lại giờ thiết bị).`);
+      } else if (isSundayWork) {
+        toast.success(`Đã ghi nhận kết thúc ca Chủ Nhật lúc ${time.slice(0, 5)} (tính trọn 1 ngày công).`);
       } else if (isHalfDay) {
         toast.info(`Đã ghi nhận kết thúc lúc ${time.slice(0, 5)} (làm ${durationHours.toFixed(1)}h - tính nửa công).`);
       } else if (early) {
-        toast.info(`Đã ghi nhận kết thúc lúc ${time.slice(0, 5)} (về sớm trước ${GIO_KET_THUC_CA_CHUAN.slice(0, 5)}).`);
+        toast.info(`Đã ghi nhận kết thúc lúc ${time.slice(0, 5)} (về sớm trước ${shiftEnd.slice(0, 5)}).`);
       } else {
         toast.success(`Đã ghi nhận kết thúc lúc ${time.slice(0, 5)}.`);
       }
@@ -573,7 +627,7 @@ export default function ChamCongPage() {
             <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium opacity-90"><CalendarDays className="h-3.5 w-3.5" /> MIMIN ERP · Nhân sự</p>
             <h1 className="flex items-center gap-2.5 text-3xl font-extrabold md:text-4xl"><CalendarDays className="h-7 w-7" /> Chấm công</h1>
             <p className="mt-1.5 text-sm opacity-90">
-              Ca chuẩn {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Chuẩn {CHUAN_NGAY_CONG_THANG} ngày công/tháng (tính theo ngày công thực tế, nghỉ phép 0 công).
+              Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Chủ Nhật (làm cách tuần nửa buổi): {GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)} (vẫn tính trọn 1 ngày công) · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -758,22 +812,42 @@ export default function ChamCongPage() {
                     const ngay = toIsoDate(day);
                     const isToday = ngay === today;
                     const isSelected = ngay === selectedDate;
+                    const isSun = day.getDay() === 0;
+                    const isWorkSun = isSun && isWorkingSunday(day);
+                    const isOffSun = isSun && !isWorkSun;
+
                     return (
                       <th
                         key={day.getTime()}
                         onClick={() => setSelectedDate(ngay)}
-                        title={`Bấm để xem thống kê ngày ${ngay}`}
+                        title={
+                          isWorkSun
+                            ? `Chủ Nhật làm việc (nửa buổi từ 08:00, tính đủ 1 ngày công) - Bấm để xem ngày ${ngay}`
+                            : isOffSun
+                              ? `Chủ Nhật nghỉ tuần - Bấm để xem ngày ${ngay}`
+                              : `Bấm để xem thống kê ngày ${ngay}`
+                        }
                         className={`w-12 p-2 text-center cursor-pointer transition select-none ${isSelected
                             ? "bg-teal-600 text-white font-bold shadow-xs"
                             : isToday
                               ? "bg-emerald-100/60 text-emerald-800 ring-1 ring-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
-                              : day.getDay() === 0
-                                ? "text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                : "hover:bg-slate-100 dark:hover:bg-slate-800"
+                              : isWorkSun
+                                ? "bg-emerald-50/70 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300 hover:bg-emerald-100/70"
+                                : isOffSun
+                                  ? "text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  : "hover:bg-slate-100 dark:hover:bg-slate-800"
                           }`}
                       >
                         <span className="block">{day.getDate()}</span>
-                        <span className="font-normal opacity-70 text-[10px]">{isToday ? "Hôm nay" : day.getDay() === 0 ? "CN" : `T${day.getDay() + 1}`}</span>
+                        <span className="font-normal opacity-85 text-[10px]">
+                          {isToday
+                            ? "Hôm nay"
+                            : isWorkSun
+                              ? "CN (Làm)"
+                              : isOffSun
+                                ? "CN (Nghỉ)"
+                                : `T${day.getDay() + 1}`}
+                        </span>
                       </th>
                     );
                   })}
@@ -816,6 +890,9 @@ export default function ChamCongPage() {
                         const ngay = toIsoDate(day);
                         const isToday = ngay === today;
                         const isSelected = ngay === selectedDate;
+                        const isSun = day.getDay() === 0;
+                        const isWorkSun = isSun && isWorkingSunday(day);
+                        const isOffSun = isSun && !isWorkSun;
                         const record = recordMap.get(chamCongRecordKey(employee.maNV, ngay)) || recordMap.get(`${normalizeCode(employee.maNV)}__${ngay}`);
                         const status = TRANG_THAI_CHAM_CONG.find((item) => item.value === record?.trangThai);
                         return (
@@ -827,9 +904,11 @@ export default function ChamCongPage() {
                                 ? "bg-teal-50/70 dark:bg-teal-950/30"
                                 : isToday
                                   ? "bg-emerald-50/50 dark:bg-emerald-900/10"
-                                  : day.getDay() === 0
-                                    ? "bg-red-50/40 dark:bg-red-950/10"
-                                    : ""
+                                  : isWorkSun
+                                    ? "bg-emerald-50/30 dark:bg-emerald-950/10"
+                                    : isOffSun
+                                      ? "bg-red-50/40 dark:bg-red-950/10"
+                                      : ""
                               }`}
                           >
                             <div className="relative inline-flex items-center justify-center">

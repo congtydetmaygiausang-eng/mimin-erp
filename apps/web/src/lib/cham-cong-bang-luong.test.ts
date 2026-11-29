@@ -8,6 +8,12 @@ import {
   tinhTienTangCa,
   GIO_KET_THUC_CA_CHUAN,
   GIO_VAO_CA_CHUAN,
+  GIO_VAO_CA_CHU_NHAT,
+  GIO_KET_THUC_CA_CHU_NHAT,
+  isWorkingSunday,
+  isSundayOff,
+  getShiftStartTime,
+  getShiftEndTime,
   isEarlyLeave,
   isLateArrival,
   mergeChamCongRecords,
@@ -338,4 +344,64 @@ test("tinh tang ca tren co so 28 ngay cong / 1 thang chia 8.5 tieng moi ngay va 
   // Thuc nhan = tienCong + tienTangCa
   assert.equal(nv03.tienCong, 500_000);
   assert.equal(nv03.thucNhan, 500_000 + 5 * donGia7M);
+});
+
+test("quy che chu nhat cach tuan lam nua buoi (08:00 - 12:00) tinh tron 1 ngay cong", () => {
+  // 1. Kiem tra tinh cach tuan:
+  // Moc bat dau: 2026-11-29 (Chu Nhat tuan nay) -> LAM
+  assert.equal(isWorkingSunday("2026-11-29"), true);
+  assert.equal(isSundayOff("2026-11-29"), false);
+
+  // Tuan sau: 2026-12-06 -> NGHI
+  assert.equal(isWorkingSunday("2026-12-06"), false);
+  assert.equal(isSundayOff("2026-12-06"), true);
+
+  // Tuan sau nua: 2026-12-13 -> LAM
+  assert.equal(isWorkingSunday("2026-12-13"), true);
+  assert.equal(isSundayOff("2026-12-13"), false);
+
+  // Tuan sau nua: 2026-12-20 -> NGHI
+  assert.equal(isWorkingSunday("2026-12-20"), false);
+  assert.equal(isSundayOff("2026-12-20"), true);
+
+  // Tuan sau nua: 2026-12-27 -> LAM
+  assert.equal(isWorkingSunday("2026-12-27"), true);
+
+  // Nguoc ve qua khu:
+  assert.equal(isWorkingSunday("2026-11-22"), false); // Tuan truoc nghi
+  assert.equal(isWorkingSunday("2026-11-15"), true);  // Tuan truoc nua lam
+  assert.equal(isWorkingSunday("2026-11-08"), false); // Tuan truoc nua nghi
+  assert.equal(isWorkingSunday("2026-11-01"), true);  // Lam
+
+  // Cac ngay trong tuan (Thu 2 - Thu 7) khong bao gio la Chu Nhat lam viec
+  assert.equal(isWorkingSunday("2026-11-28"), false); // Thu 7
+  assert.equal(isWorkingSunday("2026-11-30"), false); // Thu 2
+  assert.equal(isWorkingSunday("2026-12-01"), false); // Thu 3
+
+  // 2. Gio vao ca Chu Nhat bat dau luc 08:00 (thay vi 07:30):
+  assert.equal(GIO_VAO_CA_CHU_NHAT, "08:00:00");
+  assert.equal(GIO_KET_THUC_CA_CHU_NHAT, "12:00:00");
+  assert.equal(getShiftStartTime("2026-11-29"), "08:00:00");
+  assert.equal(getShiftStartTime("2026-11-30"), "07:30:00");
+
+  // Nhan su co the cham truoc 8h sang Chu Nhat van tinh dung gio (khong tinh tre):
+  assert.equal(isLateArrival("07:30:00", GIO_VAO_CA_CHU_NHAT), false);
+  assert.equal(isLateArrival("07:45:00", GIO_VAO_CA_CHU_NHAT), false);
+  assert.equal(isLateArrival("07:59:00", GIO_VAO_CA_CHU_NHAT), false);
+  assert.equal(isLateArrival("08:00:00", GIO_VAO_CA_CHU_NHAT), false);
+  // Sau 08:00 moi tinh tre:
+  assert.equal(isLateArrival("08:01:00", GIO_VAO_CA_CHU_NHAT), true);
+  assert.equal(isLateArrival("08:15:00", GIO_VAO_CA_CHU_NHAT), true);
+
+  // 3. Chu Nhat lam nua buoi van duoc tinh tron 1 ngay cong (khong phai 0.5):
+  const recordsSun: ChamCongRecord[] = [
+    // Ngay thuong lam nua cong -> tinh 0.5
+    makeRecord("1", "NV03", "2026-11-27", "nua-cong"),
+    // Chu nhat lam nua buoi (du ghi nua-cong hay di-lam) -> tinh du 1.0 cong
+    makeRecord("2", "NV03", "2026-11-29", "nua-cong"),
+  ];
+
+  const summary = tongHopChamCong(recordsSun);
+  // 0.5 (ngay thuong) + 1.0 (Chu Nhat lam viec) = 1.5 cong
+  assert.equal(summary.ngayCong, 1.5);
 });
