@@ -114,6 +114,7 @@ export default function DanhMucSanPhamPage() {
   // này sau khi đã ở trang khác sẽ thấy dữ liệu cũ, phải F5 mới cập nhật.
   useEffect(() => {
     const fetchKhoData = () => {
+      refresh();
       Promise.all([layTonKhoTheoSanPham(), layDanhMucKhoThanhPham()])
         .then(([stock, catalog]) => {
           setTonKho(stock);

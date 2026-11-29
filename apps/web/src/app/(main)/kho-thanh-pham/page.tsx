@@ -486,19 +486,23 @@ export default function KhoThanhPhamPage() {
       thuongHieu?: string;
       tiLeSize?: string;
       chiTietSize?: Array<{ size: string; sl: number }>;
+      oldMaSP?: string;
     }
   ) => {
     const maSP = (maSPInput || "").trim();
     if (!maSP) return;
     const maSPNorm = maSP.toLowerCase();
+    const oldMaSPNorm = (extraInfo?.oldMaSP || "").trim().toLowerCase();
 
     // 1. Lấy tất cả biến thể của sản phẩm này trong kho
     const allRows = customKhoRows || dsSanPham;
     const spRows = allRows.filter((item) => (item.maSP || "").trim().toLowerCase() === maSPNorm);
 
-    // 2. Tìm sản phẩm trong dsDanhMuc
+    // 2. Tìm sản phẩm trong dsDanhMuc (tìm theo maSP hoặc oldMaSP nếu có đổi mã)
     const existingDM = dsDanhMuc.find(
-      (d) => (d.id || "").trim().toLowerCase() === maSPNorm || (d.maSP || "").trim().toLowerCase() === maSPNorm
+      (d) => (d.id || "").trim().toLowerCase() === maSPNorm || 
+             (d.maSP || "").trim().toLowerCase() === maSPNorm ||
+             (oldMaSPNorm && ((d.id || "").trim().toLowerCase() === oldMaSPNorm || (d.maSP || "").trim().toLowerCase() === oldMaSPNorm))
     );
 
     // Gom dữ liệu từ các dòng kho
@@ -621,6 +625,8 @@ export default function KhoThanhPhamPage() {
       await suaSP(
         existingDM.id,
         {
+          id: maSP,
+          maSP: maSP,
           tenSP,
           loaiSP: phanLoai,
           thuongHieu,
@@ -674,6 +680,9 @@ export default function KhoThanhPhamPage() {
         const { supabase } = await import("@/lib/supabase/client");
         const { buildDBPayload } = await import("@/lib/data/danh-muc-sp-store");
         if (supabase) {
+          if (extraInfo?.oldMaSP && extraInfo.oldMaSP.toUpperCase() !== maSP.toUpperCase()) {
+            await supabase.from("san_pham").delete().ilike("ma_sp", extraInfo.oldMaSP);
+          }
           const spToSave: any = {
             ...(existingDM || {}),
             id: maSP,
@@ -831,7 +840,20 @@ export default function KhoThanhPhamPage() {
     }
     const newSizeStr = hienThiDanhSachSize(sp.size || "", newChiTietSize);
     
-    const cleanVariant: SanPhamTP = { 
+    const oldMaSP = (editing?.maSP || "").trim().toUpperCase();
+    const newMaSP = (sp.maSP || "").trim().toUpperCase();
+    const isMaChanged = Boolean(oldMaSP && newMaSP && oldMaSP !== newMaSP);
+
+    const cleanVariantKey = (str: string) =>
+      (str || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .replace(/[^a-zA-Z0-9]/g, "")
+        .toUpperCase() || "DEFAULT";
+
+    let cleanVariant: SanPhamTP = { 
       ...sp, 
       size: newSizeStr,
       chiTietSize: newChiTietSize,
@@ -839,7 +861,30 @@ export default function KhoThanhPhamPage() {
       trangThai: newTrangThai 
     };
 
-    const updatedKho: SanPhamTP[] = dsSanPham.map((s) => (s.id === cleanVariant.id ? cleanVariant : s));
+    let updatedKho: SanPhamTP[];
+    if (isMaChanged) {
+      updatedKho = dsSanPham.map((s) => {
+        if ((s.maSP || "").trim().toUpperCase() === oldMaSP) {
+          const vKey = cleanVariantKey(s.mau);
+          return {
+            ...s,
+            maSP: newMaSP,
+            id: s.id.startsWith("TP-") ? `TP-${newMaSP}-${vKey}` : s.id,
+            tenSP: sp.tenSP || s.tenSP,
+            phanLoai: sp.phanLoai || s.phanLoai,
+          };
+        }
+        return s;
+      });
+      const vKeyClean = cleanVariantKey(cleanVariant.mau);
+      cleanVariant.maSP = newMaSP;
+      if (cleanVariant.id.startsWith("TP-")) {
+        cleanVariant.id = `TP-${newMaSP}-${vKeyClean}`;
+      }
+      updatedKho = updatedKho.map((s) => (s.id === cleanVariant.id || s.id === editing?.id ? cleanVariant : s));
+    } else {
+      updatedKho = dsSanPham.map((s) => (s.id === cleanVariant.id ? cleanVariant : s));
+    }
 
     // 1. Cập nhật state & localStorage
     update(updatedKho);
@@ -849,6 +894,9 @@ export default function KhoThanhPhamPage() {
       try {
         const { supabase } = await import("@/lib/supabase/client");
         if (supabase) {
+          if (isMaChanged) {
+            await supabase.from("kho_thanh_pham").update({ ma_sp: newMaSP }).ilike("ma_sp", oldMaSP);
+          }
           await supabase.from("kho_thanh_pham").upsert(toSupabaseRow(cleanVariant), { onConflict: "id" });
         }
       } catch (err) {
@@ -857,16 +905,17 @@ export default function KhoThanhPhamPage() {
     }
 
     if (__tempImage) {
-      setProductImages((prev) => ({ ...prev, [sp.id]: __tempImage }));
+      setProductImages((prev) => ({ ...prev, [sp.id]: __tempImage, [cleanVariant.id]: __tempImage }));
     }
 
     // 3. Tự động đồng bộ sang Danh mục sản phẩm (tồn kho từng màu, ảnh, tên, giá...)
     try {
-      await dongBoSangDanhMucSP(sp.maSP, updatedKho, {
+      await dongBoSangDanhMucSP(newMaSP || sp.maSP, updatedKho, {
         tenSP: sp.tenSP,
         phanLoai: sp.phanLoai,
         anhDaiDien: __tempImage || sp.hinhAnh?.[0],
         thuongHieu: sp.thuongHieu,
+        oldMaSP: isMaChanged ? oldMaSP : undefined,
       });
     } catch (dmErr) {
       console.warn("[KhoThanhPham] Lỗi đồng bộ Danh mục:", dmErr);
@@ -1050,12 +1099,17 @@ export default function KhoThanhPhamPage() {
     toast.success(`Đã lưu chi tiết màu ${cleanVariant.mau} & đồng bộ Danh mục sản phẩm`);
   };
 
-  const handleSaveSuaTong = async (updatedItems: SanPhamTP[], bgSelected?: Record<string, string>) => {
+  const handleSaveSuaTong = async (updatedItems: SanPhamTP[], bgSelected?: Record<string, string>, oldMaSPInput?: string) => {
     const maSP = updatedItems[0]?.maSP;
     if (!maSP) return;
+    const oldMaSP = (oldMaSPInput || maSP).trim();
+    const isMaChanged = Boolean(oldMaSP && oldMaSP.toUpperCase() !== maSP.toUpperCase());
     
-    // Merge into Kho Thành Phẩm
-    const otherItems = dsSanPham.filter(s => s.maSP !== maSP);
+    // Merge into Kho Thành Phẩm: loại bỏ cả maSP mới và oldMaSP để không bị duplicate/orphan
+    const otherItems = dsSanPham.filter(s => {
+      const sMa = (s.maSP || "").trim().toUpperCase();
+      return sMa !== maSP.toUpperCase() && sMa !== oldMaSP.toUpperCase();
+    });
     const updatedKho = [...updatedItems, ...otherItems];
     update(updatedKho);
 
@@ -1064,6 +1118,9 @@ export default function KhoThanhPhamPage() {
       try {
         const { supabase } = await import("@/lib/supabase/client");
         if (supabase) {
+          if (isMaChanged) {
+            await supabase.from("kho_thanh_pham").delete().ilike("ma_sp", oldMaSP);
+          }
           await supabase.from("kho_thanh_pham").upsert(updatedItems.map(toSupabaseRow), { onConflict: "id" });
         }
       } catch (err) {
@@ -1071,13 +1128,14 @@ export default function KhoThanhPhamPage() {
       }
     }
     
-    // Đồng bộ toàn diện sang Danh Mục SP (tồn kho, ảnh, giá, loại...)
+    // Đồng bộ toàn diện sang Danh Mục SP (tồn kho, ảnh, giá, loại, mã...)
     try {
       await dongBoSangDanhMucSP(maSP, updatedKho, { 
         tenSP: updatedItems[0].tenSP, 
         phanLoai: updatedItems[0].phanLoai,
         anhDaiDien: updatedItems[0].hinhAnh?.[0],
         thuongHieu: updatedItems[0].thuongHieu,
+        oldMaSP: isMaChanged ? oldMaSP : undefined,
       });
     } catch (dmErr) {
       console.warn("[KhoThanhPham] Lỗi đồng bộ Danh mục:", dmErr);

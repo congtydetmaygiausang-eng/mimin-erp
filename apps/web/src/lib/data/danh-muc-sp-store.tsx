@@ -396,7 +396,8 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
           const stableId = canonicalId;
           const donGia = Number(data.giaVonDuKien ?? fullUpdatedSP?.giaVonDuKien ?? existingRow?.donGia ?? 0);
 
-          newProductRows.push({
+            const vImg = m.img || fullUpdatedSP?.hinhAnh || existingRow?.hinhAnh?.[0] || "";
+            newProductRows.push({
             ...(existingRow || {}),
             id: stableId,
             maSP: targetId,
@@ -410,7 +411,7 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
             viTri: existingRow?.viTri || "Khu A1",
             phanLoai: data.loaiSP || fullUpdatedSP?.loaiSP || existingRow?.phanLoai || "BoTru",
             maSKU: m.maSKU || existingRow?.maSKU || `${targetId}-${m.ten.toUpperCase()}`,
-            hinhAnh: m.img ? [m.img, ...(m.hinhAnhChiTiet || [])] : (existingRow?.hinhAnh || []),
+            hinhAnh: vImg ? [vImg, ...(m.hinhAnhChiTiet || [])] : (existingRow?.hinhAnh || []),
             imgQuan: (m as any).imgQuan || existingRow?.imgQuan,
             video: m.video !== undefined ? m.video : existingRow?.video,
             donGia: donGia,
@@ -518,7 +519,8 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
                 gia_ban_si: data.giaBanSi ?? fullUpdatedSP?.giaBanSi ?? matchingRows[0]?.gia_ban_si ?? 0,
                 chi_tiet_size: calculatedSizes,
               };
-              if (m.img) rowData.hinh_anh = [m.img, ...(m.hinhAnhChiTiet || [])];
+              const vImgSupabase = m.img || fullUpdatedSP?.hinhAnh || matchingRows[0]?.hinh_anh?.[0] || "";
+              if (vImgSupabase) rowData.hinh_anh = [vImgSupabase, ...(m.hinhAnhChiTiet || [])];
               if ((m as any).imgQuan) rowData.img_quan = (m as any).imgQuan;
               if (m.video !== undefined) rowData.video = m.video;
 
