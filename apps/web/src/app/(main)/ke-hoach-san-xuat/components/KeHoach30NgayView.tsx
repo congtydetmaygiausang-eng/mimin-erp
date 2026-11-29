@@ -6,14 +6,18 @@ import { toast } from "sonner";
 import { CrudModal, type FieldDef } from "@/components/ui/CrudModal";
 import { Portal } from "@/components/ui/Portal";
 import {
+  coQuan,
   createKeHoach30Ngay,
   deleteKeHoach30Ngay,
   DINH_MUC_PHU_LIEU,
   fetchKeHoach30Ngay,
   fetchMauVaiOptions,
   fetchPhuLieuOptions,
+  gomTheoGiaiDoan,
+  gomTheoMau,
   KE_HOACH_30_NGAY_CHANGED_EVENT,
   QUY_DOI_KG_PHU_LIEU,
+  tinhVaiTP,
   updateKeHoach30Ngay,
   type KeHoach30NgayItem,
   type SelectOption,
@@ -42,23 +46,115 @@ function getColorHex(mau?: string): string {
   return "#dfe4ea";
 }
 
+function boDauTV(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .trim();
+}
+
+/** Bỏ tiền tố "Nút"/"-"/"·" khỏi tên phụ liệu để so khớp đúng tên màu, không dính chữ "Nút". */
+function boTienToTen(label: string): string {
+  return boDauTV(label)
+    .replace(/^nut\s*[-·]?\s*/i, "")
+    .replace(/[-·]/g, " ")
+    .trim();
+}
+
+/** Lọc danh sách Nút theo màu áo (vải chính): ưu tiên khớp tên màu CHÍNH XÁC, rồi tới mã số màu, rồi từ khóa. */
+function locPhuLieuTheoMau(options: SelectOption[], mau?: string): SelectOption[] {
+  if (!mau) return options;
+  const maMau = mau.match(/\d{2,3}/)?.[0];
+  const tenMau = boDauTV(mau.replace(/\d+/g, "").replace(/[.-]/g, " ").trim());
+  let matched: SelectOption[] = [];
+  if (maMau) {
+    matched = options.filter((o) => boDauTV(o.value).includes(maMau));
+  }
+  if (matched.length === 0 && tenMau) {
+    matched = options.filter((o) => boTienToTen(o.value) === tenMau);
+  }
+  if (matched.length === 0 && tenMau) {
+    const tuKhoa = tenMau.split(/\s+/).filter((w) => w.length >= 2);
+    matched = options.filter((o) => {
+      const label = boDauTV(o.value);
+      return tuKhoa.some((w) => label.includes(w));
+    });
+  }
+  return matched.length > 0 ? matched : options;
+}
+
 function fmtSo(n: number, soThapPhan = 0): string {
   return n.toLocaleString("vi-VN", { minimumFractionDigits: soThapPhan, maximumFractionDigits: soThapPhan });
 }
 
-function fmtTien(n?: number): string {
-  if (!n) return "–";
-  return n.toLocaleString("vi-VN") + "đ";
+const O_SELECT_CLS =
+  "w-full min-w-[84px] bg-transparent border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-emerald-500 focus:bg-white dark:focus:bg-slate-800 rounded px-1 py-1 text-xs cursor-pointer outline-none";
+const O_INPUT_CLS =
+  "w-full bg-transparent border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-emerald-500 focus:bg-white dark:focus:bg-slate-800 rounded px-1.5 py-1 text-xs outline-none";
+
+/** Ô chọn (select) chỉnh sửa trực tiếp trên bảng, kiểu sheet — đổi là lưu luôn. */
+function OSelect({
+  value, options, onChange, emptyLabel, className, mono,
+}: {
+  value?: string; options: SelectOption[]; onChange: (v: string) => void; emptyLabel?: string; className?: string; mono?: boolean;
+}) {
+  return (
+    <select
+      value={value || ""}
+      onChange={(e) => onChange(e.target.value)}
+      className={`${O_SELECT_CLS} ${mono ? "font-mono" : ""} ${className || ""}`}
+    >
+      {emptyLabel !== "" && <option value="">{emptyLabel ?? "— Không có —"}</option>}
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </select>
+  );
 }
 
-/** Hiển thị tên phụ liệu + số lượng tự tính theo định mức (vd: 2 cái/SP) ngay khi SL Kế Hoạch thay đổi. */
-function renderPhuLieuCell(ten: string | undefined, loai: keyof typeof DINH_MUC_PHU_LIEU, slKeHoach: number): string {
-  if (!ten) return "–";
+/** Ô nhập text/number/date chỉnh sửa trực tiếp trên bảng — lưu khi rời ô (blur) hoặc Enter. */
+function OInput({
+  value, onCommit, type = "text", className, step,
+}: {
+  value: string; onCommit: (v: string) => void; type?: string; className?: string; step?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  return (
+    <input
+      type={type}
+      step={step}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => { if (draft !== value) onCommit(draft); }}
+      onKeyDown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }}
+      className={`${O_INPUT_CLS} ${className || ""}`}
+    />
+  );
+}
+
+/** Ô phụ liệu: chọn tên (select) + hiển thị số lượng tự tính theo định mức ngay bên dưới. */
+function OPhuLieuCell({
+  value, options, loai, slKeHoach, apDung, onChange,
+}: {
+  value?: string; options: SelectOption[]; loai: keyof typeof DINH_MUC_PHU_LIEU; slKeHoach: number; apDung: boolean; onChange: (v: string) => void;
+}) {
+  if (!apDung) return <span className="text-slate-400 text-xs italic">Không áp dụng</span>;
   const dinhMuc = DINH_MUC_PHU_LIEU[loai];
   const soLuong = slKeHoach * dinhMuc;
   const quyDoi = QUY_DOI_KG_PHU_LIEU[loai];
-  const kg = quyDoi ? ` (≈${(soLuong / quyDoi).toFixed(2)}kg)` : "";
-  return `${ten} · ${fmtSo(soLuong)} cái${kg}`;
+  return (
+    <div className="flex flex-col gap-0.5 min-w-[140px]">
+      <OSelect value={value} options={options} onChange={onChange} />
+      {value ? (
+        <span className="text-[10px] text-slate-400 font-mono px-1">
+          {fmtSo(soLuong)} cái{quyDoi ? ` (≈${(soLuong / quyDoi).toFixed(2)}kg)` : ""}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function KeHoach30NgayView() {
@@ -73,8 +169,19 @@ export function KeHoach30NgayView() {
   const [nhanOptions, setNhanOptions] = useState<SelectOption[]>([]);
   const [theBaiOptions, setTheBaiOptions] = useState<SelectOption[]>([]);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
+  const [giaiDoanFilter, setGiaiDoanFilter] = useState<0 | 1 | 2 | 3>(0);
 
   const refresh = async () => setItems(await fetchKeHoach30Ngay());
+
+  /** Lưu 1 ô vừa sửa trực tiếp trên bảng (kiểu sheet) — gọi ngay khi đổi giá trị. */
+  const luuTruong = async (id: string, patch: Partial<Omit<KeHoach30NgayItem, "id" | "createdAt" | "updatedAt">>) => {
+    try {
+      await updateKeHoach30Ngay(id, patch);
+      await refresh();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Không lưu được thay đổi");
+    }
+  };
 
   useEffect(() => {
     void refresh();
@@ -94,14 +201,22 @@ export function KeHoach30NgayView() {
   }, []);
 
   const sorted = useMemo(() => [...items].sort((a, b) => a.thuTu - b.thuTu), [items]);
+  const hienThi = useMemo(
+    () => (giaiDoanFilter === 0 ? sorted : sorted.filter((i) => i.giaiDoan === giaiDoanFilter)),
+    [sorted, giaiDoanFilter]
+  );
 
-  const tongSP = sorted.reduce((s, i) => s + i.slKeHoach, 0);
-  const tongVai = sorted.reduce((s, i) => s + i.slKeHoach * i.dmVaiChinh, 0);
-  const tongBoCo = sorted.reduce((s, i) => s + i.slBoCo, 0);
+  const tongSP = hienThi.reduce((s, i) => s + i.slKeHoach, 0);
+  const tongVai = hienThi.reduce((s, i) => s + i.slKeHoach * i.dmVaiChinh, 0);
+  const tongBoCo = hienThi.reduce((s, i) => s + i.slBoCo, 0);
+  const tongVaiMocNhuom = hienThi.reduce((s, i) => s + tinhVaiTP(i).vaiMocNhuom, 0);
+
+  const theoGiaiDoan = useMemo(() => gomTheoGiaiDoan(sorted), [sorted]);
+  const theoMau = useMemo(() => gomTheoMau(sorted), [sorted]);
 
   const theoLoai = useMemo(() => {
     const map = new Map<string, { sl: number; vai: number; bo: number; dm: number }>();
-    sorted.forEach((i) => {
+    hienThi.forEach((i) => {
       const cur = map.get(i.loaiSP) || { sl: 0, vai: 0, bo: 0, dm: i.dmVaiChinh };
       cur.sl += i.slKeHoach;
       cur.vai += i.slKeHoach * i.dmVaiChinh;
@@ -109,7 +224,7 @@ export function KeHoach30NgayView() {
       map.set(i.loaiSP, cur);
     });
     return Array.from(map.entries()).map(([loaiSP, v]) => ({ loaiSP, ...v }));
-  }, [sorted]);
+  }, [hienThi]);
 
   const fields: FieldDef[] = useMemo(() => [
     { name: "maSP", label: "Mã SP", type: "text", required: true, placeholder: "B-14" },
@@ -118,10 +233,6 @@ export function KeHoach30NgayView() {
       options: LOAI_SP_OPTIONS.map((v) => ({ value: v, label: v })),
     },
     { name: "hinhAnh", label: "Hình Ảnh Sản Phẩm", type: "image" },
-    {
-      name: "mauChinh", label: "Màu Chính (đại diện)", type: "select",
-      options: [{ value: "", label: "— Không có —" }, ...mauVaiOptions],
-    },
     {
       name: "mauAo", label: "Màu Áo", type: "select",
       options: [{ value: "", label: "— Không có —" }, ...mauVaiOptions],
@@ -153,20 +264,36 @@ export function KeHoach30NgayView() {
       disabled: (values) => values.kieuBoCo === "theo" && !(values.mauAo || values.mauQuan),
       emptyLabel: "— Không có —",
     },
+    {
+      name: "giaiDoan", label: "Giai Đoạn", type: "select", required: true,
+      options: [
+        { value: "1", label: "Giai đoạn 1 (Ngày 01 – 10)" },
+        { value: "2", label: "Giai đoạn 2 (Ngày 11 – 20)" },
+        { value: "3", label: "Giai đoạn 3 (Ngày 21 – 30)" },
+      ],
+    },
     { name: "slKeHoach", label: "SL Kế Hoạch (SP)", type: "number", required: true, min: 0 },
     { name: "dmVaiChinh", label: "ĐM Vải Chính (kg/SP)", type: "number", required: true, min: 0, step: "any" },
+    { name: "dmBoCo", label: "ĐM Bo Cổ/Phối (kg/SP)", type: "number", min: 0, step: "any" },
+    { name: "hoaHutCat", label: "Hao Hụt Cắt (%)", type: "number", min: 0, step: "any" },
+    { name: "hoaHutNhuom", label: "Hao Hụt Nhuộm (%)", type: "number", min: 0, step: "any" },
     { name: "slBoCo", label: "SL Bo Cổ (cái)", type: "number", required: true, min: 0 },
     {
-      name: "lungThun", label: "Lưng Thun", type: "select",
+      name: "lungThun", label: "Lưng Thun (chỉ SP có quần)", type: "select",
       options: [{ value: "", label: "— Không có —" }, ...lungThunOptions],
+      disabled: (values) => !coQuan(values.loaiSP),
     },
     {
-      name: "dayKeo", label: "Dây Kéo", type: "select",
+      name: "dayKeo", label: "Dây Kéo (chỉ SP có quần)", type: "select",
       options: [{ value: "", label: "— Không có —" }, ...dayKeoOptions],
+      disabled: (values) => !coQuan(values.loaiSP),
     },
     {
-      name: "nut", label: "Nút", type: "select",
-      options: [{ value: "", label: "— Không có —" }, ...nutOptions],
+      name: "nut", label: "Nút (tự gợi ý theo màu áo)", type: "select",
+      options: (values) => {
+        const mau = values.mauAo || values.mauQuan;
+        return [{ value: "", label: "— Không có —" }, ...locPhuLieuTheoMau(nutOptions, mau)];
+      },
     },
     {
       name: "baoBi", label: "Bao Bì", type: "select",
@@ -182,7 +309,8 @@ export function KeHoach30NgayView() {
     },
     { name: "giaCongAo", label: "Giá Gia Công Áo (đ/sp)", type: "number", min: 0 },
     { name: "giaCongQuan", label: "Giá Gia Công Quần (đ/sp)", type: "number", min: 0 },
-    { name: "nhipGiao", label: "Nhịp Giao / Ra Hàng", type: "text", placeholder: "Ngày 01 – 08" },
+    { name: "ngayBatDau", label: "Ngày Bắt Đầu", type: "date" },
+    { name: "ngayKetThuc", label: "Ngày Kết Thúc", type: "date" },
     { name: "ghiChu", label: "Ghi chú", type: "textarea", rows: 2 },
   ], [mauVaiOptions, nutOptions, dayKeoOptions, lungThunOptions, baoBiOptions, nhanOptions, theBaiOptions]);
 
@@ -225,6 +353,24 @@ export function KeHoach30NgayView() {
         </div>
       </div>
 
+      {/* BỘ LỌC GIAI ĐOẠN */}
+      <div className="flex items-center gap-2 flex-wrap">
+        {([0, 1, 2, 3] as const).map((gd) => (
+          <button
+            key={gd}
+            type="button"
+            onClick={() => setGiaiDoanFilter(gd)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              giaiDoanFilter === gd
+                ? "bg-emerald-700 border-emerald-700 text-white shadow"
+                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            }`}
+          >
+            {gd === 0 ? "Tất cả (30 Ngày)" : `Giai Đoạn ${gd}`}
+          </button>
+        ))}
+      </div>
+
       {/* BẢNG CHÍNH */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
@@ -235,13 +381,14 @@ export function KeHoach30NgayView() {
                 <th className="py-2.5 px-3 text-center">Ảnh</th>
                 <th className="py-2.5 px-3">Mã SP</th>
                 <th className="py-2.5 px-3">Loại SP</th>
-                <th className="py-2.5 px-3">Màu Chính</th>
+                <th className="py-2.5 px-3 text-center">Giai Đoạn</th>
                 <th className="py-2.5 px-3">Màu Áo</th>
                 <th className="py-2.5 px-3">Màu Quần</th>
                 <th className="py-2.5 px-3">Màu Bo Cổ</th>
                 <th className="py-2.5 px-3 text-right">SL Kế Hoạch (SP)</th>
                 <th className="py-2.5 px-3 text-right">ĐM Vải Chính (kg/SP)</th>
                 <th className="py-2.5 px-3 text-right">Vải Chính Cần (kg)</th>
+                <th className="py-2.5 px-3 text-right">Vải Mộc Cần Nhuộm (kg)</th>
                 <th className="py-2.5 px-3 text-right">SL Bo Cổ (cái)</th>
                 <th className="py-2.5 px-3">Lưng Thun</th>
                 <th className="py-2.5 px-3">Dây Kéo</th>
@@ -251,19 +398,20 @@ export function KeHoach30NgayView() {
                 <th className="py-2.5 px-3">Thẻ Bài</th>
                 <th className="py-2.5 px-3 text-right">Giá GC Áo</th>
                 <th className="py-2.5 px-3 text-right">Giá GC Quần</th>
-                <th className="py-2.5 px-3">Nhịp Giao / Ra Hàng</th>
+                <th className="py-2.5 px-3 text-center">Ngày Bắt Đầu</th>
+                <th className="py-2.5 px-3 text-center">Ngày Kết Thúc</th>
                 <th className="py-2.5 px-3 text-center">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {sorted.length === 0 ? (
+              {hienThi.length === 0 ? (
                 <tr>
-                  <td colSpan={22} className="py-10 text-center text-slate-400">
+                  <td colSpan={24} className="py-10 text-center text-slate-400">
                     Chưa có dòng kế hoạch nào. Bấm "Thêm dòng" để bắt đầu.
                   </td>
                 </tr>
               ) : (
-                sorted.map((item, index) => (
+                hienThi.map((item, index) => (
                   <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
                     <td className="py-2 px-2.5 text-center font-bold text-slate-400">{index + 1}</td>
                     <td className="py-2 px-2.5 text-center">
@@ -278,39 +426,171 @@ export function KeHoach30NgayView() {
                         <span className="text-slate-300 text-[10px]">—</span>
                       )}
                     </td>
-                    <td className="py-2 px-3 font-mono font-bold text-emerald-700 dark:text-emerald-400">{item.maSP}</td>
-                    <td className="py-2 px-3 font-semibold">{item.loaiSP}</td>
-                    <td className="py-2 px-3">
-                      {item.mauChinh ? (
-                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                          <span
-                            className="w-3 h-3 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
-                            style={{ backgroundColor: getColorHex(item.mauChinh) }}
-                          />
-                          {item.mauChinh}
-                        </span>
-                      ) : (
-                        "–"
-                      )}
+                    <td className="py-1 px-1">
+                      <OInput
+                        value={item.maSP}
+                        onCommit={(v) => luuTruong(item.id, { maSP: v.trim() })}
+                        className="font-mono font-bold text-emerald-700 dark:text-emerald-400 min-w-[56px]"
+                      />
                     </td>
-                    <td className="py-2 px-3">{item.mauAo || "–"}</td>
-                    <td className="py-2 px-3">{item.mauQuan || "–"}</td>
-                    <td className="py-2 px-3">{item.mauBoCo || "–"}</td>
-                    <td className="py-2 px-3 text-right font-mono font-bold">{fmtSo(item.slKeHoach)}</td>
-                    <td className="py-2 px-3 text-right font-mono">{fmtSo(item.dmVaiChinh, 2)}</td>
+                    <td className="py-1 px-1">
+                      <OSelect
+                        value={item.loaiSP}
+                        options={LOAI_SP_OPTIONS.map((v) => ({ value: v, label: v }))}
+                        onChange={(v) => luuTruong(item.id, { loaiSP: v })}
+                        emptyLabel="— Chọn —"
+                      />
+                    </td>
+                    <td className="py-1 px-1 text-center">
+                      <OSelect
+                        value={String(item.giaiDoan || 1)}
+                        options={[{ value: "1", label: "GĐ1" }, { value: "2", label: "GĐ2" }, { value: "3", label: "GĐ3" }]}
+                        onChange={(v) => luuTruong(item.id, { giaiDoan: (Number(v) || 1) as 1 | 2 | 3 })}
+                        emptyLabel=""
+                        className="text-center font-bold"
+                      />
+                    </td>
+                    <td className="py-1 px-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-3 h-3 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
+                          style={{ backgroundColor: getColorHex(item.mauAo) }}
+                        />
+                        <OSelect
+                          value={item.mauAo}
+                          options={mauVaiOptions}
+                          onChange={(v) => luuTruong(item.id, { mauAo: v })}
+                        />
+                      </div>
+                    </td>
+                    <td className="py-1 px-1">
+                      <OSelect value={item.mauQuan} options={mauVaiOptions} onChange={(v) => luuTruong(item.id, { mauQuan: v })} />
+                    </td>
+                    <td className="py-1 px-1">
+                      <OSelect value={item.mauBoCo} options={mauVaiOptions} onChange={(v) => luuTruong(item.id, { mauBoCo: v })} />
+                    </td>
+                    <td className="py-1 px-1">
+                      <OInput
+                        type="number"
+                        value={String(item.slKeHoach)}
+                        onCommit={(v) => luuTruong(item.id, { slKeHoach: Number(v) || 0 })}
+                        className="text-right font-mono font-bold"
+                      />
+                    </td>
+                    <td className="py-1 px-1">
+                      <OInput
+                        type="number" step="0.01"
+                        value={String(item.dmVaiChinh)}
+                        onCommit={(v) => luuTruong(item.id, { dmVaiChinh: Number(v) || 0 })}
+                        className="text-right font-mono"
+                      />
+                    </td>
                     <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
                       {fmtSo(item.slKeHoach * item.dmVaiChinh, 1)}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono">{fmtSo(item.slBoCo)}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">{renderPhuLieuCell(item.lungThun, "lungThun", item.slKeHoach)}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">{renderPhuLieuCell(item.dayKeo, "dayKeo", item.slKeHoach)}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">{renderPhuLieuCell(item.nut, "nut", item.slKeHoach)}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">{renderPhuLieuCell(item.baoBi, "baoBi", item.slKeHoach)}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">{renderPhuLieuCell(item.nhan, "nhan", item.slKeHoach)}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">{renderPhuLieuCell(item.theBai, "theBai", item.slKeHoach)}</td>
-                    <td className="py-2 px-3 text-right font-mono">{fmtTien(item.giaCongAo)}</td>
-                    <td className="py-2 px-3 text-right font-mono">{fmtTien(item.giaCongQuan)}</td>
-                    <td className="py-2 px-3 whitespace-nowrap">{item.nhipGiao || "–"}</td>
+                    <td className="py-2 px-3 text-right font-mono font-bold text-teal-700 dark:text-teal-400">
+                      {fmtSo(tinhVaiTP(item).vaiMocNhuom, 1)}
+                    </td>
+                    <td className="py-1 px-1">
+                      <OInput
+                        type="number"
+                        value={String(item.slBoCo)}
+                        onCommit={(v) => luuTruong(item.id, { slBoCo: Number(v) || 0 })}
+                        className="text-right font-mono"
+                      />
+                    </td>
+                    <td className="py-1 px-1 whitespace-nowrap">
+                      <OPhuLieuCell
+                        value={item.lungThun}
+                        options={lungThunOptions}
+                        loai="lungThun"
+                        slKeHoach={item.slKeHoach}
+                        apDung={coQuan(item.loaiSP)}
+                        onChange={(v) => luuTruong(item.id, { lungThun: v })}
+                      />
+                    </td>
+                    <td className="py-1 px-1 whitespace-nowrap">
+                      <OPhuLieuCell
+                        value={item.dayKeo}
+                        options={dayKeoOptions}
+                        loai="dayKeo"
+                        slKeHoach={item.slKeHoach}
+                        apDung={coQuan(item.loaiSP)}
+                        onChange={(v) => luuTruong(item.id, { dayKeo: v })}
+                      />
+                    </td>
+                    <td className="py-1 px-1 whitespace-nowrap">
+                      <OPhuLieuCell
+                        value={item.nut}
+                        options={locPhuLieuTheoMau(nutOptions, item.mauAo)}
+                        loai="nut"
+                        slKeHoach={item.slKeHoach}
+                        apDung
+                        onChange={(v) => luuTruong(item.id, { nut: v })}
+                      />
+                    </td>
+                    <td className="py-1 px-1 whitespace-nowrap">
+                      <OPhuLieuCell
+                        value={item.baoBi}
+                        options={baoBiOptions}
+                        loai="baoBi"
+                        slKeHoach={item.slKeHoach}
+                        apDung
+                        onChange={(v) => luuTruong(item.id, { baoBi: v })}
+                      />
+                    </td>
+                    <td className="py-1 px-1 whitespace-nowrap">
+                      <OPhuLieuCell
+                        value={item.nhan}
+                        options={nhanOptions}
+                        loai="nhan"
+                        slKeHoach={item.slKeHoach}
+                        apDung
+                        onChange={(v) => luuTruong(item.id, { nhan: v })}
+                      />
+                    </td>
+                    <td className="py-1 px-1 whitespace-nowrap">
+                      <OPhuLieuCell
+                        value={item.theBai}
+                        options={theBaiOptions}
+                        loai="theBai"
+                        slKeHoach={item.slKeHoach}
+                        apDung
+                        onChange={(v) => luuTruong(item.id, { theBai: v })}
+                      />
+                    </td>
+                    <td className="py-1 px-1">
+                      <OInput
+                        type="number"
+                        value={String(item.giaCongAo ?? "")}
+                        onCommit={(v) => luuTruong(item.id, { giaCongAo: v ? Number(v) : undefined })}
+                        className="text-right font-mono"
+                      />
+                    </td>
+                    <td className="py-1 px-1">
+                      <OInput
+                        type="number"
+                        value={String(item.giaCongQuan ?? "")}
+                        onCommit={(v) => luuTruong(item.id, { giaCongQuan: v ? Number(v) : undefined })}
+                        className="text-right font-mono"
+                      />
+                    </td>
+                    <td className="py-1 px-1">
+                      <OInput
+                        type="date"
+                        value={item.ngayBatDau || ""}
+                        onCommit={(v) => luuTruong(item.id, { ngayBatDau: v })}
+                        className="text-center font-mono"
+                      />
+                    </td>
+                    <td className="py-1 px-1">
+                      <OInput
+                        type="date"
+                        value={item.ngayKetThuc || ""}
+                        onCommit={(v) => luuTruong(item.id, { ngayKetThuc: v })}
+                        className="text-center font-mono"
+                      />
+                    </td>
                     <td className="py-2 px-3">
                       <div className="flex items-center justify-center gap-1.5">
                         <button
@@ -344,16 +624,19 @@ export function KeHoach30NgayView() {
                 ))
               )}
             </tbody>
-            {sorted.length > 0 && (
+            {hienThi.length > 0 && (
               <tfoot className="bg-emerald-50 dark:bg-emerald-950/40 font-black text-xs border-t-2 border-emerald-200 dark:border-emerald-900">
                 <tr>
                   <td colSpan={8} className="py-3 px-4 text-emerald-900 dark:text-emerald-300">TỔNG</td>
                   <td className="py-3 px-3 text-right font-mono text-emerald-800 dark:text-emerald-300">{fmtSo(tongSP)}</td>
                   <td className="py-3 px-3 text-right text-slate-400">–</td>
                   <td className="py-3 px-3 text-right font-mono text-emerald-800 dark:text-emerald-300">{fmtSo(tongVai, 1)}</td>
+                  <td className="py-3 px-3 text-right font-mono text-teal-700 dark:text-teal-400">{fmtSo(tongVaiMocNhuom, 1)}</td>
                   <td className="py-3 px-3 text-right font-mono text-emerald-800 dark:text-emerald-300">{fmtSo(tongBoCo)}</td>
                   <td colSpan={8} className="py-3 px-3 text-slate-400">–</td>
-                  <td colSpan={2} className="py-3 px-3 text-emerald-700 dark:text-emerald-400">Trọn 30 Ngày</td>
+                  <td colSpan={3} className="py-3 px-3 text-emerald-700 dark:text-emerald-400">
+                    {giaiDoanFilter === 0 ? "Trọn 30 Ngày" : `Giai Đoạn ${giaiDoanFilter}`}
+                  </td>
                 </tr>
               </tfoot>
             )}
@@ -413,14 +696,106 @@ export function KeHoach30NgayView() {
                 <div className="text-2xl font-black text-emerald-700 dark:text-emerald-400 font-mono">{fmtSo(tongVai, 1)}</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">Vải chính cần (kg)</div>
               </div>
+              <div className="rounded-xl bg-teal-50 dark:bg-teal-950/30 p-3 text-center">
+                <div className="text-2xl font-black text-teal-700 dark:text-teal-400 font-mono">{fmtSo(tongVaiMocNhuom, 1)}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Vải mộc cần nhuộm (kg)</div>
+              </div>
               <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 p-3 text-center">
                 <div className="text-2xl font-black text-emerald-700 dark:text-emerald-400 font-mono">{fmtSo(tongBoCo)}</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">Bo cổ cần (cái)</div>
               </div>
-              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 p-3 text-center">
-                <div className="text-2xl font-black text-emerald-700 dark:text-emerald-400 font-mono">30</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Thời gian (ngày)</div>
-              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {sorted.length > 0 && (
+        <div className="grid md:grid-cols-2 gap-4">
+          {/* LỘ TRÌNH TỔNG THỂ 3 GIAI ĐOẠN */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 font-bold text-sm flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 text-emerald-600" /> Lộ Trình Tổng Thể 3 Giai Đoạn
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm">
+                <thead className="bg-slate-50 dark:bg-slate-800/40 text-slate-500">
+                  <tr>
+                    <th className="py-2 px-3 text-left">Giai Đoạn</th>
+                    <th className="py-2 px-3 text-right">Bộ Trụ/Tròn (SP)</th>
+                    <th className="py-2 px-3 text-right">Áo/Quần lẻ (SP)</th>
+                    <th className="py-2 px-3 text-right">Tổng SP</th>
+                    <th className="py-2 px-3 text-right">Tổng Vải TP (kg)</th>
+                    <th className="py-2 px-3 text-right">Vải Mộc Nhuộm (kg)</th>
+                    <th className="py-2 px-3 text-right">Lưng Thun (kg)</th>
+                    <th className="py-2 px-3 text-right">Dây Kéo (sợi)</th>
+                    <th className="py-2 px-3 text-right">Nút (hạt)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {theoGiaiDoan.map((r) => (
+                    <tr key={r.giaiDoan}>
+                      <td className="py-2 px-3 font-semibold">
+                        Giai đoạn {r.giaiDoan} <span className="text-slate-400 font-normal">(Ngày {(r.giaiDoan - 1) * 10 + 1}–{r.giaiDoan * 10})</span>
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.boTru)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.aoLe)}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold">{fmtSo(r.tongSP)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.tongVaiTP, 1)}</td>
+                      <td className="py-2 px-3 text-right font-mono text-teal-700 dark:text-teal-400">{fmtSo(r.vaiMocNhuom, 1)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.lungThun, 2)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.dayKeo)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.nut)}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-emerald-50 dark:bg-emerald-950/30 font-black">
+                    <td className="py-2 px-3">TỔNG CẢ THÁNG</td>
+                    <td className="py-2 px-3 text-right font-mono">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.boTru, 0))}</td>
+                    <td className="py-2 px-3 text-right font-mono">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.aoLe, 0))}</td>
+                    <td className="py-2 px-3 text-right font-mono">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.tongSP, 0))}</td>
+                    <td className="py-2 px-3 text-right font-mono">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.tongVaiTP, 0), 1)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-teal-700 dark:text-teal-400">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.vaiMocNhuom, 0), 1)}</td>
+                    <td className="py-2 px-3 text-right font-mono">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.lungThun, 0), 2)}</td>
+                    <td className="py-2 px-3 text-right font-mono">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.dayKeo, 0))}</td>
+                    <td className="py-2 px-3 text-right font-mono">{fmtSo(theoGiaiDoan.reduce((s, r) => s + r.nut, 0))}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* BẢNG GOM ĐẶT NHUỘM VẢI & ĐẶT NÚT THEO MÀU */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 font-bold text-sm flex items-center gap-2">
+              <Layers className="w-4 h-4 text-emerald-600" /> Gom Đặt Nhuộm Vải &amp; Đặt Nút Theo Màu
+            </div>
+            <div className="overflow-x-auto max-h-80 overflow-y-auto">
+              <table className="w-full text-xs sm:text-sm">
+                <thead className="bg-slate-50 dark:bg-slate-800/40 text-slate-500 sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3 text-left">Màu</th>
+                    <th className="py-2 px-3 text-right">Vải TP (kg)</th>
+                    <th className="py-2 px-3 text-right">Vải Mộc Nhuộm (kg)</th>
+                    <th className="py-2 px-3 text-right">Số Nút (hạt)</th>
+                    <th className="py-2 px-3 text-right">Số Kg Nút</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {theoMau.length === 0 ? (
+                    <tr><td colSpan={5} className="py-6 text-center text-slate-400">Chưa có dữ liệu</td></tr>
+                  ) : theoMau.map((r) => (
+                    <tr key={r.mau}>
+                      <td className="py-2 px-3 font-semibold flex items-center gap-1.5">
+                        <span className="w-3 h-3 rounded-full border border-slate-300 dark:border-slate-600 shrink-0" style={{ backgroundColor: getColorHex(r.mau) }} />
+                        {r.mau}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.tongVaiTP, 1)}</td>
+                      <td className="py-2 px-3 text-right font-mono text-teal-700 dark:text-teal-400">{fmtSo(r.vaiMocNhuom, 1)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.soNut)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{fmtSo(r.soKgNut, 2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -438,7 +813,6 @@ export function KeHoach30NgayView() {
                 maSP: editing.maSP,
                 loaiSP: editing.loaiSP,
                 hinhAnh: editing.hinhAnh || "",
-                mauChinh: editing.mauChinh || "",
                 mauAo: editing.mauAo || "",
                 mauQuan: editing.mauQuan || "",
                 kieuBoCo:
@@ -446,8 +820,12 @@ export function KeHoach30NgayView() {
                     ? "theo"
                     : "phoi",
                 mauBoCo: editing.mauBoCo || "",
+                giaiDoan: String(editing.giaiDoan || 1),
                 slKeHoach: String(editing.slKeHoach),
                 dmVaiChinh: String(editing.dmVaiChinh),
+                dmBoCo: String(editing.dmBoCo || 0),
+                hoaHutCat: String(editing.hoaHutCat ?? 5),
+                hoaHutNhuom: String(editing.hoaHutNhuom ?? 8),
                 slBoCo: String(editing.slBoCo),
                 lungThun: editing.lungThun || "",
                 dayKeo: editing.dayKeo || "",
@@ -457,10 +835,11 @@ export function KeHoach30NgayView() {
                 theBai: editing.theBai || "",
                 giaCongAo: editing.giaCongAo !== undefined ? String(editing.giaCongAo) : "",
                 giaCongQuan: editing.giaCongQuan !== undefined ? String(editing.giaCongQuan) : "",
-                nhipGiao: editing.nhipGiao || "",
+                ngayBatDau: editing.ngayBatDau || "",
+                ngayKetThuc: editing.ngayKetThuc || "",
                 ghiChu: editing.ghiChu || "",
               }
-            : {}
+            : { giaiDoan: "1", hoaHutCat: "5", hoaHutNhuom: "8" }
         }
         onSubmit={async (values) => {
           const payload = {
@@ -468,12 +847,15 @@ export function KeHoach30NgayView() {
             maSP: values.maSP.trim(),
             loaiSP: values.loaiSP.trim(),
             hinhAnh: values.hinhAnh || "",
-            mauChinh: values.mauChinh || "",
             mauAo: values.mauAo || "",
             mauQuan: values.mauQuan || "",
             mauBoCo: values.mauBoCo || "",
+            giaiDoan: (Number(values.giaiDoan) || 1) as 1 | 2 | 3,
             slKeHoach: Number(values.slKeHoach),
             dmVaiChinh: Number(values.dmVaiChinh),
+            dmBoCo: Number(values.dmBoCo) || 0,
+            hoaHutCat: values.hoaHutCat !== undefined && values.hoaHutCat !== "" ? Number(values.hoaHutCat) : 5,
+            hoaHutNhuom: values.hoaHutNhuom !== undefined && values.hoaHutNhuom !== "" ? Number(values.hoaHutNhuom) : 8,
             slBoCo: Number(values.slBoCo),
             lungThun: values.lungThun || "",
             dayKeo: values.dayKeo || "",
@@ -483,7 +865,8 @@ export function KeHoach30NgayView() {
             theBai: values.theBai || "",
             giaCongAo: values.giaCongAo ? Number(values.giaCongAo) : undefined,
             giaCongQuan: values.giaCongQuan ? Number(values.giaCongQuan) : undefined,
-            nhipGiao: values.nhipGiao || "",
+            ngayBatDau: values.ngayBatDau || "",
+            ngayKetThuc: values.ngayKetThuc || "",
             ghiChu: values.ghiChu || "",
           };
           if (editing) {
