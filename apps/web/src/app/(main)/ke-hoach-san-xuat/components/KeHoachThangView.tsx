@@ -80,14 +80,14 @@ export function KeHoachThangView() {
 
   // Lấy số lượng từ bảng "Kế hoạch sản xuất 30 ngày" (gộp theo 4 nhóm Áo tròn/Áo trụ/Bộ tròn/Bộ trụ)
   const handleLayTuKeHoach30Ngay = async (thongBao = true) => {
-    const items = await fetchKeHoach30Ngay();
+    const items = (await fetchKeHoach30Ngay()).filter((i) => i.trangThai === "chinh_thuc");
     if (items.length === 0) {
-      if (thongBao) toast.info("Chưa có dòng nào trong Kế hoạch sản xuất 30 ngày");
+      if (thongBao) toast.info("Chưa có dòng Chính Thức nào trong Kế hoạch sản xuất 30 ngày (dòng Dự Kiến chưa tính vào)");
       return;
     }
     const nhom = gomNhomTheoLoaiSP(items);
     if (nhom.tong === 0) {
-      if (thongBao) toast.info("Kế hoạch 30 ngày chưa có dòng nào khớp 4 nhóm Áo tròn/Áo trụ/Bộ tròn/Bộ trụ");
+      if (thongBao) toast.info("Kế hoạch 30 ngày (Chính Thức) chưa có dòng nào khớp 4 nhóm Áo tròn/Áo trụ/Bộ tròn/Bộ trụ");
       return;
     }
     setQuantities({ aoTron: nhom.aoTron, aoTru: nhom.aoTru, boTron: nhom.boTron, boTru: nhom.boTru });

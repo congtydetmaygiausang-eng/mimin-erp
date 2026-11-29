@@ -15,7 +15,6 @@ import { KeHoachSXFilterBar } from "./components/KeHoachSXFilterBar";
 import { KeHoachSXTableView } from "./components/KeHoachSXTableView";
 import { KeHoachSXCardView } from "./components/KeHoachSXCardView";
 import { KeHoachSXModal } from "./components/KeHoachSXModal";
-import { KeHoachSXTongHopView } from "./components/KeHoachSXTongHopView";
 
 export default function KeHoachSXPage() {
   const router = useRouter();
@@ -23,9 +22,6 @@ export default function KeHoachSXPage() {
   const { khsx, themKHSX, suaKHSX, xoaKHSX } = useKHSX();
   const { dsLenhCat, themLenhCat } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
-
-  // Tab chính: Kế hoạch sản xuất ("khsx") HOẶC Kế Hoạch SX Tổng Hợp ("tong_hop")
-  const [mainTab, setMainTab] = useState<"khsx" | "tong_hop">("khsx");
 
   // Chế độ xem: Mặc định Dạng Danh Sách (list)
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -366,85 +362,69 @@ export default function KeHoachSXPage() {
 
   return (
     <div className="space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden">
-      {/* 1. HEADER & KPI CARDS & TAB CHUYỂN ĐỔI TỔNG HỢP */}
+      {/* 1. HEADER & KPI CARDS */}
       <KeHoachSXHeader
         khsx={khsx}
-        activeTab={mainTab}
-        onChangeTab={setMainTab}
-        soLenhCanDieuPhoi={dsLenhCat.filter((lc) => lc.trangThai !== "HoanThanh").length}
         onOpenCreate={() => {
           setEditing(null);
           setShowForm(true);
         }}
       />
 
-      {/* 2. HIỂN THỊ NỘI DUNG THEO TAB */}
-      {mainTab === "tong_hop" ? (
-        /* GIAO DIỆN KẾ HOẠCH SX TỔNG HỢP: ĐIỀU PHỐI VẢI, BO, XƯỞNG, TIẾN ĐỘ TỪNG LỆNH CẮT */
-        <KeHoachSXTongHopView
+      {/* 2. THANH TÌM KIẾM, BỘ LỌC ĐA NĂNG & ĐIỀU HƯỚNG VIEW (DANH SÁCH / THẺ) */}
+      <KeHoachSXFilterBar
+        filterTrangThai={filterTrangThai}
+        setFilterTrangThai={setFilterTrangThai}
+        totalCount={khsx.length}
+        filteredCount={filteredKHSX.length}
+        counts={counts}
+        searchTerm={searchTerm}
+        setSearchTerm={setSearchTerm}
+        selectedLoaiSP={selectedLoaiSP}
+        setSelectedLoaiSP={setSelectedLoaiSP}
+        danhSachLoaiSP={danhSachLoaiSP}
+        selectedXuong={selectedXuong}
+        setSelectedXuong={setSelectedXuong}
+        danhSachXuong={danhSachXuong}
+        sortBy={sortBy}
+        setSortBy={setSortBy}
+        hasActiveFilters={hasActiveFilters}
+        onResetFilters={handleResetFilters}
+        viewMode={viewMode}
+        setViewMode={setViewMode}
+      />
+
+      {/* 3. NỘI DUNG DANH SÁCH HOẶC THẺ */}
+      {viewMode === "list" || viewMode === "table" ? (
+        <KeHoachSXTableView
+          list={filteredKHSX}
           dsLenhCat={dsLenhCat}
-          onZoomImg={(url) => setZoomImg({ url })}
+          dsSanPham={dsSanPham}
+          activeEditors={activeEditors}
+          onEdit={(item) => {
+            setEditing(item);
+            setShowForm(true);
+          }}
+          onDelete={handleDelete}
           onViewLenhCat={handleViewLenhCat}
+          onTaoLenhCat={taoLenhCat}
+          onZoomImg={(url, alt, badge) => setZoomImg({ url, alt, badge })}
         />
       ) : (
-        /* GIAO DIỆN KẾ HOẠCH SẢN XUẤT TRUYỀN THỐNG */
-        <>
-          {/* THANH TÌM KIẾM, BỘ LỌC ĐA NĂNG & ĐIỀU HƯỚNG VIEW (DANH SÁCH / THẺ) */}
-          <KeHoachSXFilterBar
-            filterTrangThai={filterTrangThai}
-            setFilterTrangThai={setFilterTrangThai}
-            totalCount={khsx.length}
-            filteredCount={filteredKHSX.length}
-            counts={counts}
-            searchTerm={searchTerm}
-            setSearchTerm={setSearchTerm}
-            selectedLoaiSP={selectedLoaiSP}
-            setSelectedLoaiSP={setSelectedLoaiSP}
-            danhSachLoaiSP={danhSachLoaiSP}
-            selectedXuong={selectedXuong}
-            setSelectedXuong={setSelectedXuong}
-            danhSachXuong={danhSachXuong}
-            sortBy={sortBy}
-            setSortBy={setSortBy}
-            hasActiveFilters={hasActiveFilters}
-            onResetFilters={handleResetFilters}
-            viewMode={viewMode}
-            setViewMode={setViewMode}
-          />
-
-          {/* NỘI DUNG DANH SÁCH HOẶC THẺ */}
-          {viewMode === "list" || viewMode === "table" ? (
-            <KeHoachSXTableView
-              list={filteredKHSX}
-              dsLenhCat={dsLenhCat}
-              dsSanPham={dsSanPham}
-              activeEditors={activeEditors}
-              onEdit={(item) => {
-                setEditing(item);
-                setShowForm(true);
-              }}
-              onDelete={handleDelete}
-              onViewLenhCat={handleViewLenhCat}
-              onTaoLenhCat={taoLenhCat}
-              onZoomImg={(url, alt, badge) => setZoomImg({ url, alt, badge })}
-            />
-          ) : (
-            <KeHoachSXCardView
-              list={filteredKHSX}
-              dsLenhCat={dsLenhCat}
-              dsSanPham={dsSanPham}
-              activeEditors={activeEditors}
-              onEdit={(item) => {
-                setEditing(item);
-                setShowForm(true);
-              }}
-              onDelete={handleDelete}
-              onViewLenhCat={handleViewLenhCat}
-              onTaoLenhCat={taoLenhCat}
-              onZoomImg={(url, alt, badge) => setZoomImg({ url, alt, badge })}
-            />
-          )}
-        </>
+        <KeHoachSXCardView
+          list={filteredKHSX}
+          dsLenhCat={dsLenhCat}
+          dsSanPham={dsSanPham}
+          activeEditors={activeEditors}
+          onEdit={(item) => {
+            setEditing(item);
+            setShowForm(true);
+          }}
+          onDelete={handleDelete}
+          onViewLenhCat={handleViewLenhCat}
+          onTaoLenhCat={taoLenhCat}
+          onZoomImg={(url, alt, badge) => setZoomImg({ url, alt, badge })}
+        />
       )}
 
       {/* 5. MODAL TẠO / SỬA KHSX (GIAO DIỆN CHUYÊN NGHIỆP, LOGIC CHÍNH XÁC) */}

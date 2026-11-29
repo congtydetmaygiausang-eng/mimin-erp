@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Calendar, Plus, Edit3, Trash2, Package, Layers, CalendarDays, Printer, X } from "lucide-react";
+import { Calendar, Plus, Edit3, Trash2, Package, Layers, CalendarDays, Printer, X, ArrowRightCircle } from "lucide-react";
 import { toast } from "sonner";
 import { CrudModal, type FieldDef } from "@/components/ui/CrudModal";
 import { Portal } from "@/components/ui/Portal";
 import {
+  chuyenMaSangChinhThuc,
   coQuan,
   createKeHoach30Ngay,
   deleteKeHoach30Ngay,
@@ -170,6 +171,7 @@ export function KeHoach30NgayView() {
   const [theBaiOptions, setTheBaiOptions] = useState<SelectOption[]>([]);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
   const [giaiDoanFilter, setGiaiDoanFilter] = useState<0 | 1 | 2 | 3>(0);
+  const [trangThaiTab, setTrangThaiTab] = useState<"du_kien" | "chinh_thuc">("chinh_thuc");
 
   const refresh = async () => setItems(await fetchKeHoach30Ngay());
 
@@ -200,11 +202,40 @@ export function KeHoach30NgayView() {
     fetchPhuLieuOptions({ tenChua: "Thẻ bài" }).then(setTheBaiOptions);
   }, []);
 
-  const sorted = useMemo(() => [...items].sort((a, b) => a.thuTu - b.thuTu), [items]);
+  const sorted = useMemo(
+    () => [...items].filter((i) => i.trangThai === trangThaiTab).sort((a, b) => a.thuTu - b.thuTu),
+    [items, trangThaiTab]
+  );
   const hienThi = useMemo(
     () => (giaiDoanFilter === 0 ? sorted : sorted.filter((i) => i.giaiDoan === giaiDoanFilter)),
     [sorted, giaiDoanFilter]
   );
+  const soDuKien = useMemo(() => items.filter((i) => i.trangThai === "du_kien").length, [items]);
+  const soChinhThuc = useMemo(() => items.filter((i) => i.trangThai === "chinh_thuc").length, [items]);
+
+  /** Nhóm các dòng Dự Kiến theo Mã SP — mỗi mã (nhiều màu) chuyển qua Chính Thức cùng lúc. */
+  const nhomDuKienTheoMa = useMemo(() => {
+    const map = new Map<string, { maSP: string; loaiSP: string; soDong: number; tongSL: number }>();
+    items
+      .filter((i) => i.trangThai === "du_kien")
+      .forEach((i) => {
+        const cur = map.get(i.maSP) || { maSP: i.maSP, loaiSP: i.loaiSP, soDong: 0, tongSL: 0 };
+        cur.soDong += 1;
+        cur.tongSL += i.slKeHoach;
+        map.set(i.maSP, cur);
+      });
+    return Array.from(map.values());
+  }, [items]);
+
+  const chuyenQuaChinhThuc = async (maSP: string) => {
+    try {
+      await chuyenMaSangChinhThuc(maSP);
+      await refresh();
+      toast.success(`Đã chuyển mã ${maSP} sang Kế Hoạch Chính Thức`);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Không chuyển được");
+    }
+  };
 
   const tongSP = hienThi.reduce((s, i) => s + i.slKeHoach, 0);
   const tongVai = hienThi.reduce((s, i) => s + i.slKeHoach * i.dmVaiChinh, 0);
@@ -352,6 +383,56 @@ export function KeHoach30NgayView() {
           </div>
         </div>
       </div>
+
+      {/* TAB DỰ KIẾN / CHÍNH THỨC */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          onClick={() => setTrangThaiTab("du_kien")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+            trangThaiTab === "du_kien"
+              ? "bg-amber-600 border-amber-600 text-white shadow"
+              : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          }`}
+        >
+          Dự Kiến Sản Xuất {soDuKien > 0 && `(${soDuKien})`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTrangThaiTab("chinh_thuc")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+            trangThaiTab === "chinh_thuc"
+              ? "bg-emerald-700 border-emerald-700 text-white shadow"
+              : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          }`}
+        >
+          Kế Hoạch Chính Thức {soChinhThuc > 0 && `(${soChinhThuc})`}
+        </button>
+      </div>
+
+      {/* BẢNG CHUYỂN DỰ KIẾN -> CHÍNH THỨC, THEO TỪNG MÃ SP */}
+      {trangThaiTab === "du_kien" && nhomDuKienTheoMa.length > 0 && (
+        <div className="bg-amber-50 dark:bg-amber-950/20 rounded-2xl border border-amber-200 dark:border-amber-900 p-3 space-y-2">
+          <div className="text-xs font-bold text-amber-800 dark:text-amber-300 px-1">
+            Khi dự kiến đã đủ, bấm "Chuyển qua Kế Hoạch" để đẩy cả mã (nhiều màu) sang Kế Hoạch Chính Thức
+          </div>
+          {nhomDuKienTheoMa.map((n) => (
+            <div key={n.maSP} className="flex items-center justify-between gap-3 bg-white dark:bg-slate-900 rounded-xl px-3 py-2 border border-amber-100 dark:border-amber-900/50">
+              <div className="text-xs">
+                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">{n.maSP}</span>
+                <span className="text-slate-500 ml-2">{n.loaiSP} · {n.soDong} màu · tổng {fmtSo(n.tongSL)} SP</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => chuyenQuaChinhThuc(n.maSP)}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <ArrowRightCircle className="w-3.5 h-3.5" /> Chuyển qua Kế Hoạch
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* BỘ LỌC GIAI ĐOẠN */}
       <div className="flex items-center gap-2 flex-wrap">
@@ -851,6 +932,7 @@ export function KeHoach30NgayView() {
             mauQuan: values.mauQuan || "",
             mauBoCo: values.mauBoCo || "",
             giaiDoan: (Number(values.giaiDoan) || 1) as 1 | 2 | 3,
+            trangThai: editing ? editing.trangThai : trangThaiTab,
             slKeHoach: Number(values.slKeHoach),
             dmVaiChinh: Number(values.dmVaiChinh),
             dmBoCo: Number(values.dmBoCo) || 0,
