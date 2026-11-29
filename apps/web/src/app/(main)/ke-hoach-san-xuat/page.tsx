@@ -16,6 +16,10 @@ import { KeHoachSXTableView } from "./components/KeHoachSXTableView";
 import { KeHoachSXCardView } from "./components/KeHoachSXCardView";
 import { KeHoachSXModal } from "./components/KeHoachSXModal";
 import { KeHoachSXTongHopView } from "./components/KeHoachSXTongHopView";
+import { KeHoach30NgayView } from "./components/KeHoach30NgayView";
+import { KeHoachThangView } from "./components/KeHoachThangView";
+
+export type MainTabKeHoachSX = "khsx" | "ke_hoach_30_ngay" | "ke_hoach_thang" | "tong_hop";
 
 export default function KeHoachSXPage() {
   const router = useRouter();
@@ -24,8 +28,8 @@ export default function KeHoachSXPage() {
   const { dsLenhCat, themLenhCat } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
 
-  // Tab chính: Kế hoạch sản xuất ("khsx") HOẶC Kế Hoạch SX Tổng Hợp ("tong_hop")
-  const [mainTab, setMainTab] = useState<"khsx" | "tong_hop">("khsx");
+  // Tab chính: Theo Mã / Kế Hoạch 30 Ngày / Kế Hoạch Tháng (MRP) / Điều Phối Lệnh Cắt
+  const [mainTab, setMainTab] = useState<MainTabKeHoachSX>("khsx");
 
   // Chế độ xem: Mặc định Dạng Danh Sách (list)
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -380,12 +384,16 @@ export default function KeHoachSXPage() {
 
       {/* 2. HIỂN THỊ NỘI DUNG THEO TAB */}
       {mainTab === "tong_hop" ? (
-        /* GIAO DIỆN KẾ HOẠCH SX TỔNG HỢP: ĐIỀU PHỐI VẢI, BO, XƯỞNG, TIẾN ĐỘ TỪNG LỆNH CẮT */
+        /* GIAO DIỆN ĐIỀU PHỐI TRIỂN KHAI LỆNH CẮT: ĐIỀU PHỐI VẢI, BO, XƯỞNG, TIẾN ĐỘ TỪNG LỆNH CẮT */
         <KeHoachSXTongHopView
           dsLenhCat={dsLenhCat}
           onZoomImg={(url) => setZoomImg({ url })}
           onViewLenhCat={handleViewLenhCat}
         />
+      ) : mainTab === "ke_hoach_30_ngay" ? (
+        <KeHoach30NgayView />
+      ) : mainTab === "ke_hoach_thang" ? (
+        <KeHoachThangView />
       ) : (
         /* GIAO DIỆN KẾ HOẠCH SẢN XUẤT TRUYỀN THỐNG */
         <>

@@ -1,5 +1,13 @@
 import { isSupabaseEnabled, supabase } from "@/lib/supabase/client";
 
+/** crypto.randomUUID() chỉ có trong secure context (https/localhost) — fallback an toàn khi mở qua http LAN trên điện thoại. */
+function taoIdAnToan(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export interface KeHoach30NgayItem {
   id: string;
   thuTu: number;
@@ -11,6 +19,7 @@ export interface KeHoach30NgayItem {
   mauQuan?: string;
   mauBoCo?: string;
   giaiDoan: 1 | 2 | 3;
+  trangThai: "du_kien" | "chinh_thuc";
   slKeHoach: number;
   dmVaiChinh: number;
   dmBoCo: number;
@@ -40,7 +49,7 @@ type Row = {
   id: string; thu_tu: number; ma_sp: string; loai_sp: string;
   mau_chinh: string | null; hinh_anh: string | null;
   mau_ao: string | null; mau_quan: string | null; mau_bo_co: string | null;
-  giai_doan: number; sl_ke_hoach: number; dm_vai_chinh: number; dm_bo_co: number;
+  giai_doan: number; trang_thai: string; sl_ke_hoach: number; dm_vai_chinh: number; dm_bo_co: number;
   hao_hut_cat: number; hao_hut_nhuom: number; sl_bo_co: number;
   lung_thun: string | null; day_keo: string | null; nut: string | null; bao_bi: string | null;
   nhan: string | null; the_bai: string | null;
@@ -56,6 +65,7 @@ function fromRow(row: Row): KeHoach30NgayItem {
     mauChinh: row.mau_chinh || "", hinhAnh: row.hinh_anh || "",
     mauAo: row.mau_ao || "", mauQuan: row.mau_quan || "", mauBoCo: row.mau_bo_co || "",
     giaiDoan: ((row.giai_doan === 2 || row.giai_doan === 3 ? row.giai_doan : 1) as 1 | 2 | 3),
+    trangThai: row.trang_thai === "du_kien" ? "du_kien" : "chinh_thuc",
     slKeHoach: Number(row.sl_ke_hoach), dmVaiChinh: Number(row.dm_vai_chinh),
     dmBoCo: Number(row.dm_bo_co || 0), hoaHutCat: Number(row.hao_hut_cat ?? 5), hoaHutNhuom: Number(row.hao_hut_nhuom ?? 8),
     slBoCo: Number(row.sl_bo_co),
@@ -76,6 +86,7 @@ function toRow(item: Omit<KeHoach30NgayItem, "id" | "createdAt" | "updatedAt">) 
     mau_chinh: item.mauChinh || null, hinh_anh: item.hinhAnh || null,
     mau_ao: item.mauAo || null, mau_quan: item.mauQuan || null, mau_bo_co: item.mauBoCo || null,
     giai_doan: item.giaiDoan || 1,
+    trang_thai: item.trangThai || "chinh_thuc",
     sl_ke_hoach: item.slKeHoach, dm_vai_chinh: item.dmVaiChinh, dm_bo_co: item.dmBoCo || 0,
     hao_hut_cat: item.hoaHutCat ?? 5, hao_hut_nhuom: item.hoaHutNhuom ?? 8,
     sl_bo_co: item.slBoCo,
@@ -123,13 +134,17 @@ export async function createKeHoach30Ngay(
       .insert(toRow(input))
       .select("*")
       .single();
-    if (!error && data) {
+    // Không nuốt lỗi: nếu ghi Supabase thất bại mà chỉ lưu localStorage thì lần
+    // fetch kế tiếp sẽ ghi đè localStorage bằng dữ liệu server -> dòng vừa tạo biến mất
+    // trong khi người dùng đã thấy thông báo "thành công".
+    if (error) throw new Error(error.message);
+    if (data) {
       const saved = fromRow(data as Row);
       saveLocal([...getLocal(), saved]);
       return saved;
     }
   }
-  const localItem: KeHoach30NgayItem = { ...input, id: crypto.randomUUID(), createdAt: now, updatedAt: now };
+  const localItem: KeHoach30NgayItem = { ...input, id: taoIdAnToan(), createdAt: now, updatedAt: now };
   saveLocal([...getLocal(), localItem]);
   return localItem;
 }
@@ -156,6 +171,25 @@ export async function deleteKeHoach30Ngay(id: string): Promise<void> {
     if (error) throw new Error(error.message);
   }
   saveLocal(getLocal().filter((i) => i.id !== id));
+}
+
+/** Chuyển toàn bộ dòng Dự Kiến cùng 1 Mã SP sang Chính Thức (mỗi mã nhiều màu tính là 1 mã). */
+export async function chuyenMaSangChinhThuc(maSP: string): Promise<void> {
+  if (isSupabaseEnabled && supabase) {
+    const { error } = await supabase
+      .from("ke_hoach_san_xuat_30_ngay")
+      .update({ trang_thai: "chinh_thuc" })
+      .eq("ma_sp", maSP)
+      .eq("trang_thai", "du_kien");
+    if (error) throw new Error(error.message);
+  }
+  saveLocal(
+    getLocal().map((i) =>
+      i.maSP === maSP && i.trangThai === "du_kien"
+        ? { ...i, trangThai: "chinh_thuc", updatedAt: new Date().toISOString() }
+        : i
+    )
+  );
 }
 
 export interface SelectOption {
@@ -321,8 +355,10 @@ export const QUY_DOI_KG_PHU_LIEU: Partial<Record<"lungThun" | "dayKeo" | "nut" |
 };
 
 /** SP có phần quần (dùng lưng thun + dây kéo) hay không — Áo lẻ/Phụ kiện thì không có. */
-export function coQuan(loaiSP: string): boolean {
-  return ["Bộ Trụ", "Bộ Tròn", "Quần"].includes(loaiSP);
+export function coQuan(loaiSP: string | undefined | null): boolean {
+  // Dùng startsWith để vẫn nhận diện đúng khi Loại SP có hậu tố phương pháp (vd "Bộ Trụ In", "Bộ Trụ Thêu").
+  if (!loaiSP) return false;
+  return ["Bộ Trụ", "Bộ Tròn", "Quần"].some((l) => loaiSP.startsWith(l));
 }
 
 /** Gộp vải chính + phụ liệu cần đặt từ danh sách kế hoạch 30 ngày, dùng cho phiếu đặt vật tư. */
