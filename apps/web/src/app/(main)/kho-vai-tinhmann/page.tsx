@@ -3,11 +3,11 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
   Package, AlertCircle, TrendingUp,
-  Scissors, Calculator, FileText, BarChart3, Plus, X,
+  Scissors, FileText, BarChart3, Plus, X,
   History, Search, ArrowDownToLine, ArrowUpFromLine, Filter,
-  Sparkles, Layers, Factory, CheckCircle2, ChevronRight,
+  Sparkles, Layers, CheckCircle2, ChevronRight,
   ShieldCheck, Zap, Info, RefreshCw, SlidersHorizontal,
-  LayoutGrid, List, Eye, Edit3, RotateCcw
+  LayoutGrid, List, Eye, Edit3, RotateCcw, Droplets
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
@@ -15,7 +15,7 @@ import { logAudit } from "@/lib/audit-log";
 import {
   getAllInventory, truTonKho, nhapKho, updateVaiInfo,
   getInventoryByMaVT, upsertInventoryItem, subscribeInventoryChanges,
-  tinhMan, parseSize, goiYVai, syncInventoryWithSupabase,
+  goiYVai, syncInventoryWithSupabase,
   baoCaoVaiTheoLSX, DINH_MUC_VAI, HAO_HUT_MAC_DINH,
   addNewVai, getVaiImages,
   type BaoCaoVai, type ThuongHieuVai, detectThuongHieuVai
@@ -26,7 +26,7 @@ import { ALL_REAL_PHIEU } from "@/lib/real-workflow-data";
 import { Portal } from "@/components/ui/Portal";
 import { useKho } from "@/lib/data/kho-store";
 import { uploadProductFile } from "@/lib/product-upload";
-import { FabricDyeLotZones } from "./components/fabric-dye-lot-zones";
+import { KeHoachNhuomTab } from "./components/KeHoachNhuomTab";
 import { VaiChinhSuaModal } from "./components/VaiChinhSuaModal";
 import {
   getChiTietGia3Khau, saveChiTietGia3Khau, PRESETS_VAI_MAU,
@@ -35,14 +35,6 @@ import {
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { getFabricSwatchImage } from "@/lib/fabric-swatches";
-
-const TINH_MAN_PHAN_LOAI = [
-  "Áo thun cotton",
-  "Áo trụ",
-  "Áo polo",
-  "Quần",
-  "Bộ trụ trơn",
-];
 
 const LOAI_VAI_OPTIONS = ["Cotton 100%", "Cá sấu", "Polyester 4 chiều"] as const;
 type KhoVaiWithImage = KhoVai & { imageUrl?: string };
@@ -97,11 +89,14 @@ export default function KhoVaiPage() {
     }
     return [];
   });
-  const [tab, setTab] = useState<"thanhpham" | "menhuom" | "moc" | "tinhman" | "baocao" | "danhmuc" | "lichsu">(() => {
+  const [tab, setTab] = useState<"thanhpham" | "kehoachnhuom" | "baocao" | "danhmuc" | "lichsu">(() => {
     if (typeof window !== "undefined") {
       try {
         const p = new URLSearchParams(window.location.search).get("tab");
-        if (p === "menhuom" || p === "thanhpham" || p === "moc" || p === "tinhman" || p === "baocao" || p === "danhmuc" || p === "lichsu") {
+        // "moc" gộp vào "kehoachnhuom" (bỏ tab Vải mộc riêng để khỏi trùng lặp với
+        // phần Mẻ Nhuộm Từ Quy Trình trong Kế Hoạch Nhuộm) — link cũ vẫn mở đúng chỗ.
+        if (p === "moc") return "kehoachnhuom";
+        if (p === "kehoachnhuom" || p === "thanhpham" || p === "baocao" || p === "danhmuc" || p === "lichsu") {
           return p as any;
         }
       } catch {}
@@ -112,9 +107,6 @@ export default function KhoVaiPage() {
   const [thuongHieuFilter, setThuongHieuFilter] = useState<"ALL" | "manpj" | "polomimin">("ALL");
   const [filterLoaiGD, setFilterLoaiGD] = useState<"TAT_CA" | "NHAP" | "XUAT">("TAT_CA");
   const [giaoDich, setGiaoDich] = useState<any[]>([]);
-  const [selected, setSelected] = useState<string>("Áo thun cotton");
-  const [soLuong, setSoLuong] = useState(500);
-  const [sizeStr, setSizeStr] = useState("M, L, XL, 2XL");
   const [baoCaoLenSX, setBaoCaoLenSX] = useState("LSX-2026-001");
   const [showNhap, setShowNhap] = useState<string | null>(null);
   const [showTaoMa, setShowTaoMa] = useState(false);
@@ -287,8 +279,6 @@ export default function KhoVaiPage() {
     );
   };
 
-  // Tính màn
-  const tinh = tinhMan(selected, parseSize(soLuong, sizeStr));
   const totalTonKho = useMemo(() => inventory.reduce((s, v) => s + v.tonKho, 0), [inventory]);
   const totalDonGia = useMemo(() => inventory.reduce((s, v) => s + v.tonKho * getValidDonGiaVai(v), 0), [inventory]);
   const nextVaiNumber = inventory.reduce((max, item) => {
@@ -579,9 +569,7 @@ export default function KhoVaiPage() {
           <div className="flex overflow-x-auto no-scrollbar tab-scroll-mobile gap-1.5 bg-black/20 backdrop-blur-md rounded-2xl p-1.5 mt-5 border border-white/15">
             {[
               { key: "thanhpham", label: "Vải thành phẩm", icon: <Package className="w-4 h-4" />, count: inventory.length },
-              { key: "menhuom", label: "Khu mẻ nhuộm", icon: <Layers className="w-4 h-4" /> },
-              { key: "moc", label: "Vải mộc", icon: <Factory className="w-4 h-4" />, count: vaiMoc.length },
-              { key: "tinhman", label: "Định mức vải", icon: <Calculator className="w-4 h-4" /> },
+              { key: "kehoachnhuom", label: "Kế Hoạch Nhuộm", icon: <Droplets className="w-4 h-4" /> },
               { key: "baocao", label: "Báo cáo vải", icon: <BarChart3 className="w-4 h-4" /> },
               { key: "lichsu", label: "Lịch sử GD", icon: <History className="w-4 h-4" />, count: giaoDich.length },
               { key: "danhmuc", label: "Danh mục vải", icon: <Plus className="w-4 h-4" /> },
@@ -1192,116 +1180,8 @@ export default function KhoVaiPage() {
           </>
         )}
 
-      {tab === "menhuom" && <FabricDyeLotZones inventory={inventory} />}
-
-      {tab === "moc" && (
-        <div className="space-y-4">
-          <div className="card p-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-slate-800">Kho vải mộc</h2>
-              <p className="text-sm text-slate-500">Nhận từ xưởng dệt · chờ nhuộm · theo dõi hao hụt và số cây</p>
-            </div>
-            <div className="text-right"><div className="text-2xl font-black text-teal-700">{vaiMoc.reduce((sum, item) => sum + item.soKg, 0).toLocaleString()} kg</div><div className="text-xs text-slate-500">{vaiMoc.length} lô mộc</div></div>
-          </div>
-          {vaiMoc.length === 0 ? (
-            <div className="card p-10 text-center text-sm text-slate-500">Chưa có vải mộc. Vải mộc sẽ xuất hiện sau khi nghiệm thu lệnh dệt.</div>
-          ) : (
-            <div className="card overflow-x-auto"><table className="w-full min-w-[700px] text-sm"><thead className="bg-slate-100 text-slate-600"><tr><th className="p-3 text-left">Mã lô mộc</th><th className="p-3 text-left">Lệnh dệt</th><th className="p-3 text-left">Loại vải</th><th className="p-3 text-right">Kg mộc</th><th className="p-3 text-right">Số cây</th><th className="p-3 text-right">Kg lỗi</th><th className="p-3 text-left">Trạng thái</th></tr></thead><tbody className="divide-y divide-slate-100">{vaiMoc.map(item => <tr key={item.id}><td className="p-3 font-mono font-bold text-teal-700">{item.maLoMoc || item.id}</td><td className="p-3">{item.maLenhDet || "-"}</td><td className="p-3">{item.loaiVai || "Vải mộc"}</td><td className="p-3 text-right font-bold">{item.soKg.toLocaleString()} kg</td><td className="p-3 text-right">{item.soCay}</td><td className="p-3 text-right text-rose-600">{item.soKgLoi}</td><td className="p-3"><span className="rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-700">{item.trangThai || "Chờ nhuộm"}</span></td></tr>)}</tbody></table></div>
-          )}
-        </div>
-      )}
-
-      {/* Tab: Tính màn */}
-      {tab === "tinhman" && (
-        <>
-          <div className="card p-4 space-y-3">
-            <h3 className="font-semibold flex items-center gap-2">
-              <Calculator className="w-5 h-5 text-violet-500" /> Tính định mức vải (m/cái)
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs opacity-70">Sản phẩm</label>
-                <select
-                  value={selected}
-                  onChange={(e) => setSelected(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {TINH_MAN_PHAN_LOAI.map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs opacity-70">Tổng SL giao</label>
-                <input
-                  type="number"
-                  value={soLuong}
-                  onChange={(e) => setSoLuong(parseInt(e.target.value) || 0)}
-                  className="w-full mt-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                />
-              </div>
-              <div>
-                <label className="text-xs opacity-70">Size (phân cách bằng , hoặc /)</label>
-                <input
-                  type="text"
-                  value={sizeStr}
-                  onChange={(e) => setSizeStr(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Kết quả */}
-          <div className="card p-4 space-y-3">
-            <h3 className="font-semibold">📊 Kết quả tính màn</h3>
-            {tinh.warning && (
-              <div className="p-3 rounded bg-amber-500/10 border border-amber-500/30 text-sm">
-                <AlertCircle className="w-4 h-4 inline mr-1" /> {tinh.warning}
-              </div>
-            )}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20">
-                <div className="text-xs opacity-70">Mét gốc</div>
-                <div className="text-2xl font-bold text-blue-600">{tinh.soMetGoc}m</div>
-              </div>
-              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20">
-                <div className="text-xs opacity-70">Hao hụt ({tinh.tyLeHaoHut}%)</div>
-                <div className="text-2xl font-bold text-amber-600">+{tinh.soMetHaoHut}m</div>
-              </div>
-              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20">
-                <div className="text-xs opacity-70">Tổng cần</div>
-                <div className="text-2xl font-bold text-emerald-600">{tinh.soMetCan}m</div>
-              </div>
-              <div className="p-3 rounded-lg bg-violet-50 dark:bg-violet-900/20">
-                <div className="text-xs opacity-70">Quy ra kg (×0.25)</div>
-                <div className="text-2xl font-bold text-violet-600">{(tinh.soMetCan * 0.25).toFixed(1)}kg</div>
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[800px] text-sm">
-                <thead className="bg-slate-100 dark:bg-slate-800">
-                  <tr>
-                    <th className="p-2 text-left">Size</th>
-                    <th className="p-2 text-right">SL</th>
-                    <th className="p-2 text-right">Định mức (m/cái)</th>
-                    <th className="p-2 text-right">Tổng (m)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tinh.chiTiet.map((c) => (
-                    <tr key={c.size} className="border-t border-slate-200 dark:border-slate-700">
-                      <td className="p-2 font-bold">{c.size}</td>
-                      <td className="p-2 text-right">{c.sl}</td>
-                      <td className="p-2 text-right">{c.dinhMuc}</td>
-                      <td className="p-2 text-right font-semibold text-emerald-600">{c.tong}m</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
+      {tab === "kehoachnhuom" && (
+        <KeHoachNhuomTab inventory={inventory} vaiMoc={vaiMoc} onReload={() => setInventory(getAllInventory())} nguoiDung={user} />
       )}
 
       {/* Tab: Báo cáo vải */}
