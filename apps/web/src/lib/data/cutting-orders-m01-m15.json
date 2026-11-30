@@ -1,5 +1,721 @@
 [
   {
+    "id": "LC-2026-0361",
+    "maSP": "NM 24",
+    "tenSP": "BỘ TRỤ MANPJ NM 24",
+    "loaiSP": "BoTru",
+    "loaiLenh": "HangNha",
+    "khachHang": "MANPJ",
+    "tongSL": 1000,
+    "tongSLThucTe": 1000,
+    "tongSLThucTeAo": 1000,
+    "tongSLThucTeQuan": 1000,
+    "tiLeSize": "1:2:2:1",
+    "hanHoanThanh": "2026-11-25",
+    "ngayTao": "2026-11-03",
+    "nguoiTao": "Hồ Minh Sang",
+    "phuTrachCat": "Bàn cắt 178 - Nguyễn Hoàng Giang",
+    "phuTrachSX": "NV08",
+    "phuTrachSoDo": "Nguyễn Hoàng Giang",
+    "trangThai": "DangCat",
+    "phienBanDinhMuc": 1,
+    "ghiChu": "Bàn cắt 178 | Phiếu giao nhận hàng gia công MANPJ. Tên gia công Áo: Anh Long (GC-ALL-01) - 1000 Áo | Tên gia công Quần: Chị Dung (GC-QUAN-001) - 1000 Quần. Ngày giao: 03/11/2026.",
+    "hinhAnh": "/product-models/NM24-ao.jpg",
+    "hinhMauInTheu": "/product-models/NM24.jpg",
+    "ghiChuInTheu": "Áo polo cổ trụ dệt bo trắng phối vai sườn trắng, quần short thun chạy sọc trắng 2 bên",
+    "dsMau": [
+      {
+        "ten": "Màu Đen",
+        "maSKU": "NM24-DEN",
+        "maVai": "VAI-THUN-CA-SAU-DEN",
+        "donGiaVai": 115000,
+        "dinhMuc": 0.28,
+        "slDuKien": 200,
+        "slThucTe": 100,
+        "kgThucTe": 28,
+        "haoHut": 1.5,
+        "ghiChu": "Bàn 178 - Đợt 1 cắt 100 cái",
+        "img": "/product-models/NM24-ao.jpg",
+        "maVaiQuan": "VAI-THUN-TT-DEN",
+        "donGiaVaiQuan": 95000,
+        "dinhMucQuan": 0.2,
+        "imgQuan": "/product-models/NM24-quan.jpg",
+        "phanBoSize": [
+          {
+            "size": "M",
+            "sl": 25
+          },
+          {
+            "size": "L",
+            "sl": 25
+          },
+          {
+            "size": "XL",
+            "sl": 25
+          },
+          {
+            "size": "2XL",
+            "sl": 25
+          }
+        ],
+        "phanBoSizeQuan": [
+          {
+            "size": "M",
+            "sl": 25
+          },
+          {
+            "size": "L",
+            "sl": 25
+          },
+          {
+            "size": "XL",
+            "sl": 25
+          },
+          {
+            "size": "2XL",
+            "sl": 25
+          }
+        ],
+        "tyLeSizeChiTiet": {
+          "cat": [
+            {
+              "size": "M",
+              "sl": 25
+            },
+            {
+              "size": "L",
+              "sl": 25
+            },
+            {
+              "size": "XL",
+              "sl": 25
+            },
+            {
+              "size": "2XL",
+              "sl": 25
+            }
+          ],
+          "may_ao": [
+            {
+              "size": "M",
+              "sl": 25
+            },
+            {
+              "size": "L",
+              "sl": 25
+            },
+            {
+              "size": "XL",
+              "sl": 25
+            },
+            {
+              "size": "2XL",
+              "sl": 25
+            }
+          ],
+          "may_quan": [
+            {
+              "size": "M",
+              "sl": 25
+            },
+            {
+              "size": "L",
+              "sl": 25
+            },
+            {
+              "size": "XL",
+              "sl": 25
+            },
+            {
+              "size": "2XL",
+              "sl": 25
+            }
+          ]
+        }
+      },
+      {
+        "ten": "Màu Xanh Đen",
+        "maSKU": "NM24-XANHDEN",
+        "maVai": "VAI-THUN-CA-SAU-XANHDEN",
+        "donGiaVai": 115000,
+        "dinhMuc": 0.28,
+        "slDuKien": 200,
+        "slThucTe": 200,
+        "kgThucTe": 56,
+        "haoHut": 1.5,
+        "ghiChu": "Bàn 178",
+        "img": "/product-models/NM24-ao.jpg",
+        "maVaiQuan": "VAI-THUN-TT-XANHDEN",
+        "donGiaVaiQuan": 95000,
+        "dinhMucQuan": 0.2,
+        "imgQuan": "/product-models/NM24-quan.jpg",
+        "phanBoSize": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "phanBoSizeQuan": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "tyLeSizeChiTiet": {
+          "cat": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_ao": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_quan": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ]
+        }
+      },
+      {
+        "ten": "Màu Da",
+        "maSKU": "NM24-DA",
+        "maVai": "VAI-THUN-CA-SAU-DA",
+        "donGiaVai": 115000,
+        "dinhMuc": 0.28,
+        "slDuKien": 200,
+        "slThucTe": 200,
+        "kgThucTe": 56,
+        "haoHut": 1.5,
+        "ghiChu": "Bàn 178",
+        "img": "/product-models/NM24-ao.jpg",
+        "maVaiQuan": "VAI-THUN-TT-DA",
+        "donGiaVaiQuan": 95000,
+        "dinhMucQuan": 0.2,
+        "imgQuan": "/product-models/NM24-quan.jpg",
+        "phanBoSize": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "phanBoSizeQuan": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "tyLeSizeChiTiet": {
+          "cat": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_ao": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_quan": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ]
+        }
+      },
+      {
+        "ten": "Màu Rêu",
+        "maSKU": "NM24-REU",
+        "maVai": "VAI-THUN-CA-SAU-REU",
+        "donGiaVai": 115000,
+        "dinhMuc": 0.28,
+        "slDuKien": 200,
+        "slThucTe": 200,
+        "kgThucTe": 56,
+        "haoHut": 1.5,
+        "ghiChu": "Bàn 178 - Mẫu chuẩn hình ảnh",
+        "img": "/product-models/NM24-ao.jpg",
+        "maVaiQuan": "VAI-THUN-TT-REU",
+        "donGiaVaiQuan": 95000,
+        "dinhMucQuan": 0.2,
+        "imgQuan": "/product-models/NM24-quan.jpg",
+        "phanBoSize": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "phanBoSizeQuan": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "tyLeSizeChiTiet": {
+          "cat": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_ao": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_quan": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ]
+        }
+      },
+      {
+        "ten": "Màu Xám",
+        "maSKU": "NM24-XAM",
+        "maVai": "VAI-THUN-CA-SAU-XAM",
+        "donGiaVai": 115000,
+        "dinhMuc": 0.28,
+        "slDuKien": 200,
+        "slThucTe": 200,
+        "kgThucTe": 56,
+        "haoHut": 1.5,
+        "ghiChu": "Bàn 178",
+        "img": "/product-models/NM24-ao.jpg",
+        "maVaiQuan": "VAI-THUN-TT-XAM",
+        "donGiaVaiQuan": 95000,
+        "dinhMucQuan": 0.2,
+        "imgQuan": "/product-models/NM24-quan.jpg",
+        "phanBoSize": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "phanBoSizeQuan": [
+          {
+            "size": "M",
+            "sl": 50
+          },
+          {
+            "size": "L",
+            "sl": 50
+          },
+          {
+            "size": "XL",
+            "sl": 50
+          },
+          {
+            "size": "2XL",
+            "sl": 50
+          }
+        ],
+        "tyLeSizeChiTiet": {
+          "cat": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_ao": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ],
+          "may_quan": [
+            {
+              "size": "M",
+              "sl": 50
+            },
+            {
+              "size": "L",
+              "sl": 50
+            },
+            {
+              "size": "XL",
+              "sl": 50
+            },
+            {
+              "size": "2XL",
+              "sl": 50
+            }
+          ]
+        }
+      }
+    ],
+    "dsPhuLieu": [],
+    "phanCong": [
+      {
+        "id": "cat",
+        "tenCongDoan": "Cắt (Bàn 178)",
+        "loaiNguoi": "noi_bo",
+        "nguoiMa": "NV08",
+        "nguoiTen": "Nguyễn Hoàng Giang",
+        "donGia": 1400,
+        "soLuong": 1000,
+        "thanhTien": 1400000,
+        "daThanhToan": 0,
+        "conLai": 1400000,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "dang_lam",
+        "ngayNhanViec": "2026-11-03",
+        "ghiChu": "Bàn cắt 178 thực hiện"
+      },
+      {
+        "id": "may_ao",
+        "tenCongDoan": "May Áo (Anh Long)",
+        "loaiNguoi": "xuong_ngoai",
+        "nguoiMa": "GC-ALL-01",
+        "nguoiTen": "Xưởng may anh Long",
+        "maXuong": "GC-ALL-01",
+        "donGia": 15000,
+        "soLuong": 1000,
+        "thanhTien": 15000000,
+        "daThanhToan": 0,
+        "conLai": 15000000,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "cho_giao",
+        "ngayNhanViec": "2026-11-03",
+        "ghiChu": "Phiếu MANPJ - Anh Long nhận gia công 1000 Áo"
+      },
+      {
+        "id": "may_quan",
+        "tenCongDoan": "May Quần (Chị Dung)",
+        "loaiNguoi": "xuong_ngoai",
+        "nguoiMa": "GC-QUAN-001",
+        "nguoiTen": "Xưởng may quần chị Dung",
+        "maXuong": "GC-QUAN-001",
+        "donGia": 9500,
+        "soLuong": 1000,
+        "thanhTien": 9500000,
+        "daThanhToan": 0,
+        "conLai": 9500000,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "cho_giao",
+        "ngayNhanViec": "2026-11-03",
+        "ghiChu": "Phiếu MANPJ - Chị Dung nhận gia công 1000 Quần"
+      },
+      {
+        "id": "khuy_nut",
+        "tenCongDoan": "Khuy nút",
+        "loaiNguoi": "noi_bo",
+        "nguoiMa": "TO_KHUY_NUT",
+        "nguoiTen": "Tổ Khuy Nút",
+        "donGia": 750,
+        "soLuong": 1000,
+        "thanhTien": 750000,
+        "daThanhToan": 0,
+        "conLai": 750000,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "chua_bat_dau"
+      },
+      {
+        "id": "qc",
+        "tenCongDoan": "Kiểm tra chất lượng (QC)",
+        "loaiNguoi": "noi_bo",
+        "nguoiMa": "TO_QC",
+        "nguoiTen": "Tổ QC",
+        "donGia": 500,
+        "soLuong": 1000,
+        "thanhTien": 500000,
+        "daThanhToan": 0,
+        "conLai": 500000,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "chua_bat_dau"
+      },
+      {
+        "id": "ui",
+        "tenCongDoan": "Ủi",
+        "loaiNguoi": "noi_bo",
+        "nguoiMa": "TO_UI",
+        "nguoiTen": "Tổ Ủi",
+        "donGia": 1500,
+        "soLuong": 1000,
+        "thanhTien": 1500000,
+        "daThanhToan": 0,
+        "conLai": 1500000,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "chua_bat_dau"
+      },
+      {
+        "id": "dong_goi",
+        "tenCongDoan": "Gấp xếp / Đóng gói",
+        "loaiNguoi": "noi_bo",
+        "nguoiMa": "TO_DONG_GOI",
+        "nguoiTen": "Tổ Đóng Gói",
+        "donGia": 1200,
+        "soLuong": 1000,
+        "thanhTien": 1200000,
+        "daThanhToan": 0,
+        "conLai": 1200000,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "chua_bat_dau"
+      },
+      {
+        "id": "nhap_kho",
+        "tenCongDoan": "Nhập kho",
+        "loaiNguoi": "noi_bo",
+        "nguoiMa": "KHO_THANH_PHAM",
+        "nguoiTen": "Kho thành phẩm",
+        "donGia": 0,
+        "soLuong": 1000,
+        "thanhTien": 0,
+        "daThanhToan": 0,
+        "conLai": 0,
+        "trangThaiTT": "chua_tra",
+        "trangThaiCD": "chua_bat_dau"
+      }
+    ],
+    "chiPhiCoDinh": {
+      "EPKEOTRU": 300,
+      "EPNHAN": 300,
+      "BAOBI_GIAY": 700,
+      "THEBAI": 700,
+      "DAYKEO": 1400,
+      "THUNQUAN": 1500
+    },
+    "bangCOGS": {
+      "taiLieuSanXuat": {
+        "hinhMauInTheu": "/product-models/NM24.jpg",
+        "ghiChuInTheu": "Áo polo cổ trụ dệt bo trắng phối vai sườn trắng, quần short thun chạy sọc trắng 2 bên"
+      },
+      "tongTienVai": 51200000,
+      "tongTienPhuLieu": 4900000,
+      "giaCong1SP": 30350,
+      "tongChiPhiCoDinh": 4900000,
+      "giaVonBinhQuan": 86450,
+      "giaVon1SP": 86450,
+      "tongGiaVon": 86450000
+    }
+  },
+  {
     "id": "LC-2026-0346",
     "maSP": "FCASA04",
     "tenSP": "BỘ BÓNG ĐÁ FCASA04 IN CHUYỂN NHIỆT",
