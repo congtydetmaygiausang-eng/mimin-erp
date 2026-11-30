@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { useRouter } from "next/navigation";
 import { Scissors } from "lucide-react";
 import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
-import { useLenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, generateLenhCatId, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useSession } from "@/components/session-provider";
 import { EmptyState, LenhCatTableView } from "@/components/ui";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
@@ -26,11 +25,10 @@ const DEFAULT_GIA_CONG = [
 ];
 
 export default function LenhCatPage() {
-  const router = useRouter();
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
   // đây không hề được lấy ra -> lưu tỷ lệ size hoặc giao việc là lỗi "suaLenhCat
   // is not defined" ngay tại chỗ.
-  const { dsLenhCat, xoaLenhCat, suaLenhCat, capNhatTrangThai, reset, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
+  const { dsLenhCat, themLenhCat, xoaLenhCat, suaLenhCat, capNhatTrangThai, reset, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
   const { user } = useSession();
   const { list: dsNhanSu } = useNhanSu();
 
@@ -207,10 +205,10 @@ export default function LenhCatPage() {
 
   // Handlers
   const handleEdit = (lc: (typeof dsLenhCat)[number]) => {
-    if (lc.trangThai === "ChuyenTiep") {
-      router.push(`/lenh-cat/${lc.id}`);
-      return;
-    }
+    // Trước đây lệnh đã "ChuyenTiep" (đã cắt/đã chuyển khâu) bị đẩy sang trang xem
+    // chi tiết chỉ-đọc (/lenh-cat/[id]) thay vì mở form sửa — nên "chỉnh sửa rồi lưu"
+    // không bao giờ tới được chỗ có nút Lưu. Giờ luôn mở form sửa như lệnh còn nháp;
+    // nút Lưu trong form (đã bỏ khóa cứng ở handleSave) sẽ lưu lại bình thường.
     setDraftData(null);
     setEditId(lc.id);
     setShowModal(true);
@@ -222,6 +220,63 @@ export default function LenhCatPage() {
     if (confirm(`Xoá ${id}? Hành động này không thể hoàn tác.`)) {
       xoaLenhCat(id, user!);
       toast.success(`Đã xoá ${id}`);
+    }
+  };
+
+  // Nhân bản lệnh cắt: giữ nguyên sản phẩm/màu/vải/định mức/công đoạn (giá, người phụ
+  // trách) để khỏi gõ lại từ đầu cho đơn hàng lặp lại — nhưng reset về Bản nháp và xoá
+  // sạch mọi tiến độ thực tế (số lượng đã làm, trạng thái từng công đoạn, thanh toán,
+  // tỉ lệ size đã cắt thật...) vì đây là 1 lệnh cắt MỚI, chưa ai làm gì cả.
+  const handleDuplicate = async (lc: LenhCat) => {
+    const homNay = new Date().toISOString().slice(0, 10);
+    const newId = generateLenhCatId(dsLenhCat);
+    const banSao: LenhCat = {
+      ...lc,
+      id: newId,
+      trangThai: "Nhap",
+      ngayTao: homNay,
+      ngayBatDau: homNay,
+      tongSLThucTe: undefined,
+      tongSLThucTeAo: undefined,
+      tongSLThucTeQuan: undefined,
+      dsMau: (lc.dsMau || []).map((mau) => ({
+        ...mau,
+        slThucTe: undefined,
+        kgThucTe: undefined,
+        haoHut: undefined,
+        tyLeSizeChiTiet: undefined,
+        aoDuTheoSize: undefined,
+        quanDuTheoSize: undefined,
+      })),
+      phanCong: (lc.phanCong || []).map((pc) => ({
+        ...pc,
+        soLuong: 0,
+        thanhTien: 0,
+        daThanhToan: 0,
+        conLai: 0,
+        trangThaiTT: "chua_tra",
+        trangThaiCD: "cho_giao",
+        soLuongHoanThanh: undefined,
+        soLuongLoi: undefined,
+        lyDoLoi: undefined,
+        ngayNhanViec: undefined,
+        ngayHoanThanh: undefined,
+        ngayThanhToan: undefined,
+        chiTietMau: undefined,
+        catChiTiet: pc.catChiTiet ? {
+          nhanLieu: pc.catChiTiet.nhanLieu === "khong_can" ? "khong_can" : "cho_lam",
+          traiVai: pc.catChiTiet.traiVai === "khong_can" ? "khong_can" : "cho_lam",
+          catHang: pc.catChiTiet.catHang === "khong_can" ? "khong_can" : "cho_lam",
+          epNhan: pc.catChiTiet.epNhan === "khong_can" ? "khong_can" : "cho_lam",
+          epKeo: pc.catChiTiet.epKeo === "khong_can" ? "khong_can" : "cho_lam",
+        } : undefined,
+      })),
+    };
+    try {
+      await themLenhCat(banSao, user!);
+      toast.success(`Đã nhân bản thành ${newId} (Bản nháp) — giữ nguyên sản phẩm/màu/vải/công đoạn, chưa có tiến độ`);
+    } catch (err: any) {
+      toast.error("Không nhân bản được: " + (err?.message || err));
     }
   };
   const handleReset = () => {
@@ -302,6 +357,7 @@ export default function LenhCatPage() {
               lc={lc}
               onEdit={() => handleEdit(lc)}
               onDelete={() => handleDelete(lc.id)}
+              onDuplicate={() => handleDuplicate(lc)}
               onChangeStatus={async (tt) => {
                 await capNhatTrangThai(lc.id, tt, user);
                 if (tt === "DangCat") {
