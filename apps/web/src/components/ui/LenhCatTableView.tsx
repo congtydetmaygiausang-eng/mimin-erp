@@ -5,11 +5,14 @@ import {
   Scissors, Package, Calendar, CheckCircle2, Clock,
   AlertTriangle, Eye, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
-  ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User
+  ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
+  Trash2
 } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
-import { LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useSession } from "@/components/session-provider";
+import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { DateDisplay } from "./DateDisplay";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
@@ -33,6 +36,7 @@ interface Props {
   onTyLeClick?: (lc: LenhCat) => void;
   onGiaCongClick?: (lc: LenhCat, type?: "ao" | "quan") => void;
   onActionClick?: (lc: LenhCat) => void;
+  onDeleteClick?: (lc: LenhCat) => void;
   getStagePC?: (lc: LenhCat) => any;
   renderExpandedRow?: (lc: LenhCat) => React.ReactNode;
 }
@@ -146,9 +150,29 @@ export function LenhCatListView({
   onTyLeClick,
   onGiaCongClick,
   onActionClick,
+  onDeleteClick,
   getStagePC,
   renderExpandedRow,
 }: Props) {
+  const { xoaLenhCat } = useLenhCat();
+  let currentUser: any = null;
+  try {
+    const session = useSession();
+    currentUser = session?.user;
+  } catch {}
+
+  const handleDelete = (lc: LenhCat) => {
+    if (onDeleteClick) {
+      onDeleteClick(lc);
+      return;
+    }
+    const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
+    if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
+      xoaLenhCat(lc.id, currentUser);
+      toast.success(`Đã xoá lệnh cắt ${lc.id}`);
+    }
+  };
+
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [printModalLC, setPrintModalLC] = useState<LenhCat | null>(null);
@@ -829,6 +853,15 @@ export function LenhCatListView({
                           >
                             <CheckSquare className="w-3.5 h-3.5" />
                             <span>Nhập SL</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleDelete(lc)}
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95"
+                            title={`Xóa lệnh cắt ${lc.id}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            <span>Xóa</span>
                           </button>
 
                           <button

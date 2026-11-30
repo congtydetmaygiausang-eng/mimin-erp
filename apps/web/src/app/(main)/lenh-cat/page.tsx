@@ -387,6 +387,7 @@ export default function LenhCatPage() {
           list={filteredLC}
           onActionClick={(lc) => handleEdit(lc)}
           onTyLeClick={(lc) => handleEdit(lc)}
+          onDeleteClick={(lc) => handleDelete(lc.id)}
         />
       )}
 
