@@ -113,7 +113,7 @@ export default function CustomerAddToCartModal({
                 <span className="text-xs text-cyan-600 font-semibold cursor-pointer hover:underline">Bảng size</span>
               </div>
               <div className="flex flex-wrap gap-3">
-                {sp.bangSize?.sizes.map((s) => (
+                {(sp.bangSize?.sizes || []).map((s) => (
                   <button
                     key={s}
                     onClick={() => setSelectedSize(s)}

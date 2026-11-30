@@ -159,7 +159,7 @@ export default function AddToCartModal({ sp, onClose, onConfirm }: Props) {
                 <div>
                   <div className="font-bold text-cyan-800">Quy đổi 1 Ri = {tong1Ri} áo</div>
                   <div className="text-cyan-700 mt-1">
-                    {sp.bangSize?.sizes.map((s, idx) => `${s}: ${sp.bangSize!.ratios[idx]}`).join(" | ")}
+                    {(sp.bangSize?.sizes || []).map((s, idx) => `${s}: ${sp.bangSize?.ratios?.[idx] ?? 1}`).join(" | ")}
                   </div>
                 </div>
               </div>
@@ -168,7 +168,7 @@ export default function AddToCartModal({ sp, onClose, onConfirm }: Props) {
             <div>
                <label className="block text-sm font-bold text-slate-700 mb-2">Nhập số lượng từng Size</label>
                <div className="grid grid-cols-2 gap-2">
-                 {sp.bangSize?.sizes.map((s) => (
+                 {(sp.bangSize?.sizes || []).map((s) => (
                    <div key={s} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 border border-slate-100">
                      <span className="font-bold text-slate-700">{s}</span>
                      <input 

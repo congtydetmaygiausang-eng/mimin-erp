@@ -235,9 +235,9 @@ export default function DanhMucSanPhamPage() {
           return colors;
         })(),
 
-        bangSize: current?.bangSize?.sizes?.length
+        bangSize: (current?.bangSize && Array.isArray(current.bangSize.sizes) && current.bangSize.sizes.length)
           ? current.bangSize
-          : (sizes.length ? { sizes, ratios: sizes.map(() => 1), riSo: sizes.length } : { sizes: [], ratios: [], riSo: 1 }),
+          : (sizes.length ? { sizes, ratios: sizes.map(() => 1), riSo: sizes.length } : { sizes: ["L", "XL", "2XL", "3XL"], ratios: [1, 1, 1, 1], riSo: 4 }),
         giaVonDuKien: item.giaVon || current?.giaVonDuKien || 0,
         giaBanDuKien: current?.giaBanDuKien || item.giaBanLe || item.giaBanSi || item.giaBanLo || 0,
         giaBanLe: item.giaBanLe || current?.giaBanLe || 0,
@@ -252,7 +252,7 @@ export default function DanhMucSanPhamPage() {
           const currentRealImg = current?.hinhAnh && !current.hinhAnh.startsWith("/product-models/") ? current.hinhAnh : "";
           const itemHinhAnh = item.hinhAnh && !item.hinhAnh.startsWith("/product-models/") ? item.hinhAnh : "";
           const anyKhoImg = colors.find(c => c.img)?.img;
-          const fallbackImg = current?.hinhAnh || (item.maSP && /^M\d{2}$/i.test(item.maSP) ? `/product-models/${item.maSP}.png` : "");
+          const fallbackImg = current?.hinhAnh || (item.maSP ? `/product-models/${item.maSP}.png` : "");
           return inStockRealImg || anyRealImg || currentRealImg || itemHinhAnh || anyKhoImg || fallbackImg;
         })(),
       });
