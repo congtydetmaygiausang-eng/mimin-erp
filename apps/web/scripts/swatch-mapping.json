@@ -25,7 +25,7 @@
   },
   "VAI-05": {
     "name": "ĐẬU (BEIGE SW7036)",
-    "title": "ĐẬU (BEIGE 7036)",
+    "title": "ĐẬU (BEIGE SW7036)",
     "supabaseUrl": "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-05.jpg",
     "localUrl": "/swatches/vai-05.jpg"
   },
@@ -120,7 +120,7 @@
     "localUrl": "/swatches/vai-20.jpg"
   },
   "VAI-21": {
-    "name": "Ca Cao",
+    "name": "CA CAO 063",
     "title": "CA CAO 063",
     "supabaseUrl": "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-21.jpg",
     "localUrl": "/swatches/vai-21.jpg"
@@ -144,7 +144,7 @@
     "localUrl": "/swatches/vai-24.jpg"
   },
   "VAI-25": {
-    "name": "XÁM NHẠT",
+    "name": "XÁM NHẠT 81",
     "title": "XÁM NHẠT 81",
     "supabaseUrl": "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-25.jpg",
     "localUrl": "/swatches/vai-25.jpg"
@@ -156,13 +156,13 @@
     "localUrl": "/swatches/vai-26.jpg"
   },
   "VAI-27": {
-    "name": "Trắng · Bột 100",
+    "name": "TRẮNG BỘT 100",
     "title": "TRẮNG BỘT 100",
     "supabaseUrl": "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-27.jpg",
     "localUrl": "/swatches/vai-27.jpg"
   },
   "VAI-28": {
-    "name": "Trắng In",
+    "name": "TRẮNG IN",
     "title": "TRẮNG IN",
     "supabaseUrl": "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-28.jpg",
     "localUrl": "/swatches/vai-28.jpg"

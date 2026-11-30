@@ -137,6 +137,16 @@ export function InventoryGrid({
                       alt={v.tenVT}
                       className="w-full h-full object-cover cursor-zoom-in group-hover/img:scale-105 transition-transform duration-300"
                       onClick={() => setZoomImg({ src: imageUrl, alt: v.tenVT })}
+                      onError={(e) => {
+                        const target = e.currentTarget;
+                        const num = v.maVT.match(/\d+/)?.[0];
+                        if (num) {
+                          const local = `/swatches/vai-${num.padStart(2, "0")}.jpg`;
+                          if (target.src !== local && !target.src.endsWith(local)) {
+                            target.src = local;
+                          }
+                        }
+                      }}
                     />
                   ) : (
                     <div
