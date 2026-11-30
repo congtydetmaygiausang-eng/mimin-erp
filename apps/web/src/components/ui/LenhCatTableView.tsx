@@ -372,7 +372,7 @@ export function LenhCatListView({
                       {stage === "cat" ? "Cắt TT" : "SL Đạt"}
                     </div>
                     <div className="font-mono font-black text-emerald-700 text-sm mt-0.5">
-                      {currentDone.toLocaleString()}
+                      {currentDone > 0 ? currentDone.toLocaleString() : "-"}
                     </div>
                   </div>
                   <div>
