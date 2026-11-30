@@ -408,7 +408,7 @@ const DEFAULT_MAU_CHI_PHI: MauChiPhiItem[] = [];
 
 const STORAGE_KEY_MCD = "mimin_mau_cong_doan";
 const STORAGE_KEY_MCP = "mimin_mau_chi_phi";
-const STORAGE_KEY = "mimin_lenh_cat_v3";
+const STORAGE_KEY = "mimin_lenh_cat_v4";
 
 export function generateLenhCatId(existing: LenhCat[]): string {
   const year = new Date().getFullYear();
@@ -486,10 +486,51 @@ export const normalizeDateStr = (val: any): string => {
   return s;
 };
 
+export function sanitizeLenhCat(item: LenhCat): LenhCat {
+  if (!item) return item;
+  let res = { ...item };
+
+  // Đảm bảo trạng thái lệnh cắt luôn là DangCat (Đang làm), loại bỏ hoàn toàn HoanThanh
+  if (res.trangThai === "HoanThanh" || !res.trangThai) {
+    res.trangThai = "DangCat";
+  }
+
+  // Chuẩn hóa toàn bộ phanCong: khâu cắt là dang_lam, các khâu khác là cho_giao. Reset toàn bộ số lượng hoàn thành về 0
+  if (Array.isArray(res.phanCong)) {
+    res.phanCong = res.phanCong.map((p) => {
+      const isCat = p.id === "cat" || p.tenCongDoan?.toLowerCase().includes("cắt");
+      return {
+        ...p,
+        trangThaiCD: isCat ? "dang_lam" : "cho_giao",
+        soLuongHoanThanh: 0,
+        soLuongDatCuoi: 0,
+        soLuongLoi: 0,
+        soLuongPhePham: 0,
+        soLuongSuaXong: 0,
+        catChiTiet: isCat ? {
+          nhanLieu: "cho_lam",
+          traiVai: "cho_lam",
+          catHang: "cho_lam",
+          epNhan: "cho_lam",
+          epKeo: "khong_can"
+        } : p.catChiTiet,
+        chiTietMau: Array.isArray(p.chiTietMau) ? p.chiTietMau.map((m: any) => ({
+          ...m,
+          soLuongNhan: 0,
+          soLuongDat: 0,
+          soLuongLoi: 0,
+        })) : p.chiTietMau,
+      };
+    });
+  }
+
+  return res;
+}
+
 const mapLenhCatFromDB = (item: any): LenhCat => {
   const tl = item.bang_cogs?.taiLieuSanXuat || item.bangCogs?.taiLieuSanXuat || item.bangCOGS?.taiLieuSanXuat || {};
   const dateStr = normalizeDateStr(item.ngay_bat_dau || item.ngayBatDau || item.ngay_tao || item.ngayTao || item.created_at);
-  return {
+  const raw: LenhCat = {
     id: item.id,
     loaiLenh: item.loai_lenh || item.loaiLenh,
     khachHang: item.khach_hang || item.khachHang,
@@ -542,10 +583,11 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     ghiChuKyThuat: item.ghi_chu_ky_thuat || item.ghiChuKyThuat || tl.ghiChuKyThuat,
     hinhAnh: item.hinh_anh || item.hinhAnh || tl.hinhAnh || (item.ds_mau?.[0]?.img) || (item.dsMau?.[0]?.img),
   } as LenhCat;
+  return sanitizeLenhCat(raw);
 };
 
 export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhCat {
-  if (!defaultVer) return item;
+  if (!defaultVer) return sanitizeLenhCat(item);
   let res = { ...item };
 
   // Đảm bảo trạng thái lệnh cắt luôn là DangCat (Đang làm), không giữ HoanThanh cũ từ cache
@@ -695,7 +737,7 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
     }
   }
 
-  return res;
+  return sanitizeLenhCat(res);
 }
 
 export function LenhCatProvider({ children }: { children: ReactNode }) {
@@ -704,6 +746,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   const [dsLenhCat, setDsLenhCat] = useState<LenhCat[]>(() => {
     if (typeof window !== "undefined") {
       try {
+        localStorage.removeItem("mimin_lenh_cat_v3");
         localStorage.removeItem("mimin_lenh_cat_v2");
         localStorage.removeItem("mimin_lenh_cat");
         const stored = localStorage.getItem(STORAGE_KEY);
@@ -712,14 +755,14 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           if (Array.isArray(parsed) && parsed.length > 0) {
             const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
             const existingIds = new Set(parsed.map((item) => item.id));
-            const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id));
-            const updated = parsed.map((item) => syncOrderWithDefault(item, dummyMap.get(item.id)));
+            const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id)).map(sanitizeLenhCat);
+            const updated = parsed.map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
             return [...missingFromDummy, ...updated];
           }
         }
       } catch {}
     }
-    return DUMMY_DATA;
+    return DUMMY_DATA.map(sanitizeLenhCat);
   });
   const [dsMauCongDoan, setDsMauCongDoan] = useState<MauCongDoanItem[]>([]);
   const [dsMauChiPhi, setDsMauChiPhi] = useState<MauChiPhiItem[]>([]);
@@ -744,22 +787,32 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   // Nạp lại cache local nếu lúc SSR chưa đọc được
   useEffect(() => {
     try {
+      localStorage.removeItem("mimin_lenh_cat_v3");
+      localStorage.removeItem("mimin_lenh_cat_v2");
+      localStorage.removeItem("mimin_lenh_cat");
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as LenhCat[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
           const existingIds = new Set(parsed.map((item) => item.id));
-          const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id));
-          const merged = parsed.map((item) => syncOrderWithDefault(item, dummyMap.get(item.id)));
+          const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id)).map(sanitizeLenhCat);
+          const merged = parsed.map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
           const fullMerged = [...missingFromDummy, ...merged];
           setDsLenhCat(fullMerged);
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(fullMerged));
           } catch {}
           setLoading(false);
+          return;
         }
       }
+      const initialSanitized = DUMMY_DATA.map(sanitizeLenhCat);
+      setDsLenhCat(initialSanitized);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(initialSanitized));
+      } catch {}
+      setLoading(false);
     } catch {}
   }, []);
 
@@ -788,16 +841,16 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             const remoteIds = new Set(mapped.map((r) => r.id));
             setDsLenhCat((prev) => {
               const allExisting = new Set([...mapped.map((r) => r.id), ...prev.map((x) => x.id)]);
-              const missingDummy = DUMMY_DATA.filter((d) => !allExisting.has(d.id));
+              const missingDummy = DUMMY_DATA.filter((d) => !allExisting.has(d.id)).map(sanitizeLenhCat);
               const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
               const prevMap = new Map(prev.map((p) => [p.id, p]));
               const combined = [
                 ...missingDummy,
                 ...(mapped as LenhCat[]).map(item => {
-                  const synced = syncOrderWithDefault(item, dummyMap.get(item.id));
+                  const synced = sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id)));
                   const local = prevMap.get(item.id);
                   if (!local) return synced;
-                  return {
+                  return sanitizeLenhCat({
                     ...synced,
                     loaiSoDoPhoi: synced.loaiSoDoPhoi || local.loaiSoDoPhoi,
                     daiSoDoAo: synced.daiSoDoAo || local.daiSoDoAo,
@@ -820,9 +873,9 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
                     ghiChuInTheu: synced.ghiChuInTheu || local.ghiChuInTheu,
                     ghiChuKyThuat: synced.ghiChuKyThuat || local.ghiChuKyThuat,
                     phuTrachSoDo: synced.phuTrachSoDo || local.phuTrachSoDo,
-                  };
+                  });
                 }),
-                ...prev.filter((x) => !remoteIds.has(x.id)).map(item => syncOrderWithDefault(item, dummyMap.get(item.id))),
+                ...prev.filter((x) => !remoteIds.has(x.id)).map(item => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id)))),
               ];
               try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(combined));
