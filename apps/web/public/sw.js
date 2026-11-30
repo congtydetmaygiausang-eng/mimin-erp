@@ -1,7 +1,7 @@
 // MIMIN ERP Service Worker
 // Handles: caching, offline, push notifications
 
-const CACHE_NAME = "mimin-erp-v1796013825075";
+const CACHE_NAME = "mimin-erp-v1796016096406";
 const VAPID_PUBLIC_KEY = "BLc4xRzKlKORKG0LZ4W3c-OMmFhbS3rRnZYzLgJs1aL9MVp1EihP4o2jAgMTxb5-B6h0QFyTbApdRRG3eFcALXs";
 
 // Static assets to pre-cache
@@ -15,7 +15,7 @@ const STATIC_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS).catch(() => { }))
   );
   self.skipWaiting();
 });
