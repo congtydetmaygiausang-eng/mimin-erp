@@ -15,6 +15,7 @@ import { ChiTietNhanSuModal } from "./components/DetailModal";
 import { BangLuongNV } from "./components/LuongModal";
 import { ImagePreviewModal } from "./components/ImagePreviewModal";
 import { NhanSuTabs } from "@/components/nhan-su-tabs";
+import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 
 export default function NhanSuPage() {
@@ -264,6 +265,9 @@ export default function NhanSuPage() {
 
   return (
     <div className="space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden pb-10">
+      {/* Tab navigation chuyển nhanh giữa các trang Danh Mục Dữ Liệu */}
+      <DanhMucDuLieuTabs />
+
       {/* 1. Tabs chuyển đổi Hồ sơ nhân sự / Chấm công */}
       <NhanSuTabs />
 

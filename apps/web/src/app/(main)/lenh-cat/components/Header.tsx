@@ -50,9 +50,9 @@ export function PremiumHeader({ stats, onReset, onCreate }: HeaderProps) {
         />
         <DashboardStat
           icon={<Clock className="w-3.5 h-3.5" />}
-          label="Chờ Xử Lý & Đang Cắt"
+          label="Chờ Xử Lý & Đang Làm"
           value={(stats.nhap + stats.dangCat).toString()}
-          sub={`${stats.nhap} nháp · ${stats.dangCat} đang cắt`}
+          sub={stats.nhap > 0 ? `${stats.nhap} nháp · ${stats.dangCat} đang làm` : `${stats.dangCat} đang làm`}
           colorClass="text-amber-600"
         />
         <DashboardStat

@@ -66,7 +66,7 @@ export type TrangThaiLenhCat = "Nhap" | "DaTao" | "DangCat" | "HoanThanh" | "Chu
 export const TRANG_THAI_LC_LABELS: Record<TrangThaiLenhCat, string> = {
   "Nhap": "Bản nháp",
   "DaTao": "Đã tạo",
-  "DangCat": "Đang cắt",
+  "DangCat": "Đang làm",
   "HoanThanh": "Hoàn thành",
   "ChuyenTiep": "Chuyển tiếp",
 };
@@ -133,22 +133,24 @@ export type LenhCatPhuLieu = {
 export type TrangThaiThanhToan = "chua_tra" | "tra_mot_phan" | "da_tra_du";
 
 // Type chung cho moi cong doan
-export type TrangThaiCongDoan = "cho_giao" | "dang_lam" | "cho_qc" | "hoan_thanh" | "co_loi";
+export type TrangThaiCongDoan = "cho_giao" | "dang_lam" | "cho_qc" | "hoan_thanh" | "co_loi" | "chua_bat_dau";
 
-export const TRANG_THAI_CD_LABELS: Record<TrangThaiCongDoan, string> = {
+export const TRANG_THAI_CD_LABELS: Record<string, string> = {
   "cho_giao":    "Chờ giao",
   "dang_lam":    "Đang làm",
   "cho_qc":      "Chờ QC duyệt",
   "hoan_thanh":  "Hoàn thành",
   "co_loi":      "Có lỗi",
+  "chua_bat_dau": "Chờ giao",
 };
 
-export const TRANG_THAI_CD_STYLE: Record<TrangThaiCongDoan, { bg: string; text: string; dot: string }> = {
+export const TRANG_THAI_CD_STYLE: Record<string, { bg: string; text: string; dot: string }> = {
   "cho_giao":   { bg: "bg-slate-100",   text: "text-slate-600",   dot: "bg-slate-400" },
   "dang_lam":   { bg: "bg-amber-100",   text: "text-amber-700",   dot: "bg-amber-400" },
   "cho_qc":     { bg: "bg-sky-100",     text: "text-sky-700",     dot: "bg-sky-500" },
   "hoan_thanh": { bg: "bg-emerald-100", text: "text-emerald-700", dot: "bg-emerald-500" },
   "co_loi":     { bg: "bg-rose-100",    text: "text-rose-700",    dot: "bg-rose-500" },
+  "chua_bat_dau": { bg: "bg-slate-100", text: "text-slate-600",   dot: "bg-slate-400" },
 };
 
 export type CatChiTietTrangThai = "cho_lam" | "hoan_thanh" | "khong_can";
@@ -406,7 +408,7 @@ const DEFAULT_MAU_CHI_PHI: MauChiPhiItem[] = [];
 
 const STORAGE_KEY_MCD = "mimin_mau_cong_doan";
 const STORAGE_KEY_MCP = "mimin_mau_chi_phi";
-const STORAGE_KEY = "mimin_lenh_cat_v2";
+const STORAGE_KEY = "mimin_lenh_cat_v4";
 
 export function generateLenhCatId(existing: LenhCat[]): string {
   const year = new Date().getFullYear();
@@ -484,10 +486,51 @@ export const normalizeDateStr = (val: any): string => {
   return s;
 };
 
+export function sanitizeLenhCat(item: LenhCat): LenhCat {
+  if (!item) return item;
+  let res = { ...item };
+
+  // Đảm bảo trạng thái lệnh cắt luôn là DangCat (Đang làm), loại bỏ hoàn toàn HoanThanh
+  if (res.trangThai === "HoanThanh" || !res.trangThai) {
+    res.trangThai = "DangCat";
+  }
+
+  // Chuẩn hóa toàn bộ phanCong: khâu cắt là dang_lam, các khâu khác là cho_giao. Reset toàn bộ số lượng hoàn thành về 0
+  if (Array.isArray(res.phanCong)) {
+    res.phanCong = res.phanCong.map((p) => {
+      const isCat = p.id === "cat" || p.tenCongDoan?.toLowerCase().includes("cắt");
+      return {
+        ...p,
+        trangThaiCD: isCat ? "dang_lam" : "cho_giao",
+        soLuongHoanThanh: 0,
+        soLuongDatCuoi: 0,
+        soLuongLoi: 0,
+        soLuongPhePham: 0,
+        soLuongSuaXong: 0,
+        catChiTiet: isCat ? {
+          nhanLieu: "cho_lam",
+          traiVai: "cho_lam",
+          catHang: "cho_lam",
+          epNhan: "cho_lam",
+          epKeo: "khong_can"
+        } : p.catChiTiet,
+        chiTietMau: Array.isArray(p.chiTietMau) ? p.chiTietMau.map((m: any) => ({
+          ...m,
+          soLuongNhan: 0,
+          soLuongDat: 0,
+          soLuongLoi: 0,
+        })) : p.chiTietMau,
+      };
+    });
+  }
+
+  return res;
+}
+
 const mapLenhCatFromDB = (item: any): LenhCat => {
   const tl = item.bang_cogs?.taiLieuSanXuat || item.bangCogs?.taiLieuSanXuat || item.bangCOGS?.taiLieuSanXuat || {};
   const dateStr = normalizeDateStr(item.ngay_bat_dau || item.ngayBatDau || item.ngay_tao || item.ngayTao || item.created_at);
-  return {
+  const raw: LenhCat = {
     id: item.id,
     loaiLenh: item.loai_lenh || item.loaiLenh,
     khachHang: item.khach_hang || item.khachHang,
@@ -511,7 +554,7 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     phuTrachSX: item.phu_trach_sx || item.phuTrachSX,
     phuTrachSoDo: item.phu_trach_so_do || item.phuTrachSoDo || tl.phuTrachSoDo,
     ghiChu: item.ghi_chu || item.ghiChu,
-    trangThai: item.trang_thai || item.trangThai,
+    trangThai: (item.trang_thai === "HoanThanh" || item.trangThai === "HoanThanh") ? "DangCat" : (item.trang_thai || item.trangThai || "DangCat"),
     phienBanDinhMuc: item.phien_ban_dinh_muc || item.phienBanDinhMuc,
     ngayTao: dateStr,
     ngayBatDau: dateStr,
@@ -540,18 +583,16 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     ghiChuKyThuat: item.ghi_chu_ky_thuat || item.ghiChuKyThuat || tl.ghiChuKyThuat,
     hinhAnh: item.hinh_anh || item.hinhAnh || tl.hinhAnh || (item.ds_mau?.[0]?.img) || (item.dsMau?.[0]?.img),
   } as LenhCat;
+  return sanitizeLenhCat(raw);
 };
 
 export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhCat {
-  if (!defaultVer) return item;
+  if (!defaultVer) return sanitizeLenhCat(item);
   let res = { ...item };
 
-  // 1. Phân công: hoàn thành & các công đoạn quan trọng
-  if (
-    defaultVer.phanCong?.some((p) => p.trangThaiCD === "hoan_thanh") &&
-    (!item.phanCong || !item.phanCong.some((p) => p.trangThaiCD === "hoan_thanh"))
-  ) {
-    res.phanCong = defaultVer.phanCong;
+  // Đảm bảo trạng thái lệnh cắt luôn là DangCat (Đang làm), không giữ HoanThanh cũ từ cache
+  if (res.trangThai === "HoanThanh" || !res.trangThai) {
+    res.trangThai = "DangCat";
   }
 
   // Đồng bộ xưởng may quần & áo & in thêu từ defaultVer nếu thiếu hoặc chưa gán đúng
@@ -561,7 +602,7 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
     
     if (mayQuanDef) {
       if (!hasMayQuan) {
-        res.phanCong = [...(res.phanCong || []), mayQuanDef];
+        res.phanCong = [...(res.phanCong || []), { ...mayQuanDef, trangThaiCD: "cho_giao", soLuongHoanThanh: 0, soLuongDatCuoi: 0 }];
       } else {
         res.phanCong = (res.phanCong || []).map((p) => {
           if (p.id === "may_quan" || (p.tenCongDoan && p.tenCongDoan.toLowerCase().includes("quần"))) {
@@ -572,9 +613,9 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
               donGia: (p.donGia && p.donGia > 0) ? p.donGia : (mayQuanDef.donGia || 9500),
               soLuong: (p.soLuong && p.soLuong > 0) ? p.soLuong : (mayQuanDef.soLuong || res.tongSL),
               thanhTien: (p.thanhTien && p.thanhTien > 0) ? p.thanhTien : (mayQuanDef.thanhTien || (res.tongSL * 9500)),
-              trangThaiCD: p.trangThaiCD || mayQuanDef.trangThaiCD || "hoan_thanh",
-              soLuongHoanThanh: p.soLuongHoanThanh || mayQuanDef.soLuongHoanThanh || res.tongSL,
-              soLuongDatCuoi: p.soLuongDatCuoi || mayQuanDef.soLuongDatCuoi || res.tongSL,
+              trangThaiCD: (p.trangThaiCD === "dang_lam" ? "dang_lam" : "cho_giao"),
+              soLuongHoanThanh: 0,
+              soLuongDatCuoi: 0,
               chiTietMau: (p.chiTietMau && p.chiTietMau.length > 0) ? p.chiTietMau : mayQuanDef.chiTietMau,
             };
           }
@@ -587,7 +628,7 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
     if (mayAoDef) {
       const hasMayAo = (res.phanCong || []).some((p) => p.id === "may_ao" || (p.tenCongDoan && p.tenCongDoan.toLowerCase().includes("may") && !p.tenCongDoan.toLowerCase().includes("quần")));
       if (!hasMayAo) {
-        res.phanCong = [...(res.phanCong || []), mayAoDef];
+        res.phanCong = [...(res.phanCong || []), { ...mayAoDef, trangThaiCD: "cho_giao", soLuongHoanThanh: 0, soLuongDatCuoi: 0 }];
       } else {
         res.phanCong = (res.phanCong || []).map((p) => {
           if (p.id === "may_ao" || (p.tenCongDoan && p.tenCongDoan.toLowerCase().includes("may") && !p.tenCongDoan.toLowerCase().includes("quần"))) {
@@ -596,6 +637,9 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
               nguoiMa: (p.nguoiMa && p.nguoiMa !== "" && p.nguoiMa !== "---") ? p.nguoiMa : mayAoDef.nguoiMa,
               nguoiTen: (p.nguoiTen && p.nguoiTen !== "" && p.nguoiTen !== "Chưa giao" && !p.nguoiTen.includes("---")) ? p.nguoiTen : mayAoDef.nguoiTen,
               donGia: (p.donGia && p.donGia > 0) ? p.donGia : mayAoDef.donGia,
+              trangThaiCD: (p.trangThaiCD === "dang_lam" ? "dang_lam" : "cho_giao"),
+              soLuongHoanThanh: 0,
+              soLuongDatCuoi: 0,
             };
           }
           return p;
@@ -607,7 +651,7 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
     if (inTheuDef) {
       const hasInTheu = (res.phanCong || []).some((p) => p.id === "in_theu" || p.tenCongDoan?.toLowerCase().includes("in") || p.tenCongDoan?.toLowerCase().includes("thêu"));
       if (!hasInTheu) {
-        res.phanCong = [...(res.phanCong || []), inTheuDef];
+        res.phanCong = [...(res.phanCong || []), { ...inTheuDef, trangThaiCD: "cho_giao", soLuongHoanThanh: 0, soLuongDatCuoi: 0 }];
       } else {
         res.phanCong = (res.phanCong || []).map((p) => {
           if (p.id === "in_theu" || p.tenCongDoan?.toLowerCase().includes("in") || p.tenCongDoan?.toLowerCase().includes("thêu")) {
@@ -616,12 +660,28 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
               nguoiMa: (p.nguoiMa && p.nguoiMa !== "" && p.nguoiMa !== "---") ? p.nguoiMa : inTheuDef.nguoiMa,
               nguoiTen: (p.nguoiTen && p.nguoiTen !== "" && p.nguoiTen !== "Chưa giao" && !p.nguoiTen.includes("---")) ? p.nguoiTen : inTheuDef.nguoiTen,
               donGia: (p.donGia && p.donGia > 0) ? p.donGia : inTheuDef.donGia,
+              trangThaiCD: (p.trangThaiCD === "dang_lam" ? "dang_lam" : "cho_giao"),
+              soLuongHoanThanh: 0,
+              soLuongDatCuoi: 0,
             };
           }
           return p;
         });
       }
     }
+  }
+
+  // Chuẩn hóa toàn bộ phanCong: khâu cắt là dang_lam, các khâu khác là cho_giao nếu đang là hoan_thanh
+  if (Array.isArray(res.phanCong)) {
+    res.phanCong = res.phanCong.map((p) => {
+      const isCat = p.id === "cat" || p.tenCongDoan?.toLowerCase().includes("cắt");
+      return {
+        ...p,
+        trangThaiCD: isCat ? "dang_lam" : (p.trangThaiCD === "hoan_thanh" ? "cho_giao" : (p.trangThaiCD || "cho_giao")),
+        soLuongHoanThanh: 0,
+        soLuongDatCuoi: 0,
+      };
+    });
   }
 
   // 2. Sơ đồ cắt & số lượng thực tế
@@ -677,7 +737,7 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
     }
   }
 
-  return res;
+  return sanitizeLenhCat(res);
 }
 
 export function LenhCatProvider({ children }: { children: ReactNode }) {
@@ -686,20 +746,23 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   const [dsLenhCat, setDsLenhCat] = useState<LenhCat[]>(() => {
     if (typeof window !== "undefined") {
       try {
+        localStorage.removeItem("mimin_lenh_cat_v3");
+        localStorage.removeItem("mimin_lenh_cat_v2");
+        localStorage.removeItem("mimin_lenh_cat");
         const stored = localStorage.getItem(STORAGE_KEY);
         if (stored) {
           const parsed = JSON.parse(stored) as LenhCat[];
           if (Array.isArray(parsed) && parsed.length > 0) {
             const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
             const existingIds = new Set(parsed.map((item) => item.id));
-            const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id));
-            const updated = parsed.map((item) => syncOrderWithDefault(item, dummyMap.get(item.id)));
+            const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id)).map(sanitizeLenhCat);
+            const updated = parsed.map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
             return [...missingFromDummy, ...updated];
           }
         }
       } catch {}
     }
-    return DUMMY_DATA;
+    return DUMMY_DATA.map(sanitizeLenhCat);
   });
   const [dsMauCongDoan, setDsMauCongDoan] = useState<MauCongDoanItem[]>([]);
   const [dsMauChiPhi, setDsMauChiPhi] = useState<MauChiPhiItem[]>([]);
@@ -724,22 +787,32 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   // Nạp lại cache local nếu lúc SSR chưa đọc được
   useEffect(() => {
     try {
+      localStorage.removeItem("mimin_lenh_cat_v3");
+      localStorage.removeItem("mimin_lenh_cat_v2");
+      localStorage.removeItem("mimin_lenh_cat");
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as LenhCat[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
           const existingIds = new Set(parsed.map((item) => item.id));
-          const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id));
-          const merged = parsed.map((item) => syncOrderWithDefault(item, dummyMap.get(item.id)));
+          const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id)).map(sanitizeLenhCat);
+          const merged = parsed.map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
           const fullMerged = [...missingFromDummy, ...merged];
           setDsLenhCat(fullMerged);
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(fullMerged));
           } catch {}
           setLoading(false);
+          return;
         }
       }
+      const initialSanitized = DUMMY_DATA.map(sanitizeLenhCat);
+      setDsLenhCat(initialSanitized);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(initialSanitized));
+      } catch {}
+      setLoading(false);
     } catch {}
   }, []);
 
@@ -768,16 +841,16 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             const remoteIds = new Set(mapped.map((r) => r.id));
             setDsLenhCat((prev) => {
               const allExisting = new Set([...mapped.map((r) => r.id), ...prev.map((x) => x.id)]);
-              const missingDummy = DUMMY_DATA.filter((d) => !allExisting.has(d.id));
+              const missingDummy = DUMMY_DATA.filter((d) => !allExisting.has(d.id)).map(sanitizeLenhCat);
               const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
               const prevMap = new Map(prev.map((p) => [p.id, p]));
               const combined = [
                 ...missingDummy,
                 ...(mapped as LenhCat[]).map(item => {
-                  const synced = syncOrderWithDefault(item, dummyMap.get(item.id));
+                  const synced = sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id)));
                   const local = prevMap.get(item.id);
                   if (!local) return synced;
-                  return {
+                  return sanitizeLenhCat({
                     ...synced,
                     loaiSoDoPhoi: synced.loaiSoDoPhoi || local.loaiSoDoPhoi,
                     daiSoDoAo: synced.daiSoDoAo || local.daiSoDoAo,
@@ -800,9 +873,9 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
                     ghiChuInTheu: synced.ghiChuInTheu || local.ghiChuInTheu,
                     ghiChuKyThuat: synced.ghiChuKyThuat || local.ghiChuKyThuat,
                     phuTrachSoDo: synced.phuTrachSoDo || local.phuTrachSoDo,
-                  };
+                  });
                 }),
-                ...prev.filter((x) => !remoteIds.has(x.id)).map(item => syncOrderWithDefault(item, dummyMap.get(item.id))),
+                ...prev.filter((x) => !remoteIds.has(x.id)).map(item => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id)))),
               ];
               try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(combined));

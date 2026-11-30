@@ -226,6 +226,72 @@ function mapSanPhamFromDB(item: any, localData: SanPham[]): SanPham {
     else loaiSP = "BoTru";
   }
 
+  // Chuẩn hóa bangSize an toàn tuyệt đối
+  let rawBangSize = item.bangSize || item.bang_size;
+  if (typeof rawBangSize === "string") {
+    try { rawBangSize = JSON.parse(rawBangSize); } catch { rawBangSize = null; }
+  }
+  let normalizedBangSize: BangSize;
+  if (Array.isArray(rawBangSize)) {
+    normalizedBangSize = {
+      sizes: rawBangSize,
+      ratios: rawBangSize.map(() => 1),
+      riSo: rawBangSize.length || 1,
+    };
+  } else if (rawBangSize && typeof rawBangSize === "object" && Array.isArray(rawBangSize.sizes)) {
+    normalizedBangSize = {
+      sizes: rawBangSize.sizes,
+      ratios: Array.isArray(rawBangSize.ratios) ? rawBangSize.ratios : rawBangSize.sizes.map(() => 1),
+      riSo: Number(rawBangSize.riSo) || rawBangSize.sizes.length || 1,
+    };
+  } else if (local?.bangSize && Array.isArray(local.bangSize.sizes)) {
+    normalizedBangSize = local.bangSize;
+  } else {
+    normalizedBangSize = { sizes: ["L", "XL", "2XL", "3XL"], ratios: [1, 1, 1, 1], riSo: 4 };
+  }
+
+  // Chuẩn hóa hinhAnh
+  const defaultProductImg = item.hinhAnh || item.hinh_anh || local?.hinhAnh || (maSp && /^M\d+/i.test(maSp) ? `/product-models/${maSp}.png` : "");
+
+  // Chuẩn hóa dsMau an toàn tuyệt đối (hỗ trợ cả mảng chuỗi tên màu lẫn mảng object)
+  let rawDsMau = item.dsMau || item.ds_mau;
+  if (typeof rawDsMau === "string") {
+    try { rawDsMau = JSON.parse(rawDsMau); } catch { rawDsMau = []; }
+  }
+  const rawMauArray = Array.isArray(rawDsMau) ? rawDsMau : [];
+  let normalizedDsMau: MauTieuChuan[] = [];
+  if (rawMauArray.length > 0) {
+    normalizedDsMau = rawMauArray.map((m: any, idx: number) => {
+      if (typeof m === "string") {
+        const ten = m.replace(/^Màu\s+/i, "").trim() || m.trim();
+        const localMau = local?.dsMau?.find((x: any) => (x.ten || "").toLowerCase() === ten.toLowerCase() || (x.ten || "").toLowerCase().includes(ten.toLowerCase()));
+        return {
+          ten,
+          maSKU: localMau?.maSKU || `${maSp || "SP"}-${cleanVariantKey(ten)}`,
+          dinhMuc: localMau?.dinhMuc ?? 0.26,
+          img: localMau?.img || defaultProductImg,
+          soLuongKho: localMau?.soLuongKho ?? 0,
+        };
+      }
+      if (m && typeof m === "object") {
+        const ten = m.ten || m.name || `Màu ${idx + 1}`;
+        const localMau = local?.dsMau?.find((x: any) => (x.ten || "").toLowerCase() === ten.toLowerCase());
+        return {
+          ...m,
+          ten,
+          maSKU: m.maSKU || m.sku || localMau?.maSKU || `${maSp || "SP"}-${cleanVariantKey(ten)}`,
+          dinhMuc: Number(m.dinhMuc) || localMau?.dinhMuc || 0.26,
+          img: m.img || m.image || localMau?.img || defaultProductImg,
+          soLuongKho: Number(m.soLuongKho ?? m.so_luong_kho ?? localMau?.soLuongKho ?? 0),
+        };
+      }
+      return null;
+    }).filter(Boolean) as MauTieuChuan[];
+  }
+  if (normalizedDsMau.length === 0 && local?.dsMau && local.dsMau.length > 0) {
+    normalizedDsMau = local.dsMau;
+  }
+
   return {
     id: maSp || item.id, // Application ID (ma_sp string)
     maSP: maSp || item.id,
@@ -240,11 +306,11 @@ function mapSanPhamFromDB(item: any, localData: SanPham[]): SanPham {
     giaTikTok: item.giaTikTok ?? item.gia_tiktok ?? 0,
     giaShopee: item.giaShopee ?? item.gia_shopee ?? 0,
     tiLeSize: item.tiLeSize || item.ti_le_size || "1:2:2:2:1",
-    bangSize: item.bangSize || item.bang_size || { sizes: [], ratios: [], riSo: 1 },
-    dsMau: (typeof (item.dsMau || item.ds_mau) === 'string' ? (function () { try { return JSON.parse(item.dsMau || item.ds_mau); } catch (e) { return []; } })() : (item.dsMau || item.ds_mau)) || [],
+    bangSize: normalizedBangSize,
+    dsMau: normalizedDsMau,
     ghiChu: item.ghiChu || item.ghi_chu || "",
     ngayTao: item.createdAt || item.created_at ? (item.createdAt || item.created_at).split("T")[0] : new Date().toISOString().split("T")[0],
-    hinhAnh: item.hinhAnh || item.hinh_anh || local?.hinhAnh || (maSp && /^M\d{2}$/i.test(maSp) ? `/product-models/${maSp}.png` : ""),
+    hinhAnh: defaultProductImg,
     trangThai: item.trangThai || item.trang_thai || "con-hang",
     ncc: (item.ncc === "Man PJ" || item.ncc === "Polomimin" ? item.ncc : local?.thuongHieu || local?.ncc) || (((maSp || item.id || "").toUpperCase().includes("BPJ") || (tenSP || "").toUpperCase().includes("MANPJ")) ? "Man PJ" : "Polomimin"),
     thuongHieu: (item.ncc === "Man PJ" || item.ncc === "Polomimin" ? item.ncc : local?.thuongHieu || local?.ncc) || (((maSp || item.id || "").toUpperCase().includes("BPJ") || (tenSP || "").toUpperCase().includes("MANPJ")) ? "Man PJ" : "Polomimin"),
@@ -396,7 +462,8 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
           const stableId = canonicalId;
           const donGia = Number(data.giaVonDuKien ?? fullUpdatedSP?.giaVonDuKien ?? existingRow?.donGia ?? 0);
 
-          newProductRows.push({
+            const vImg = m.img || fullUpdatedSP?.hinhAnh || existingRow?.hinhAnh?.[0] || "";
+            newProductRows.push({
             ...(existingRow || {}),
             id: stableId,
             maSP: targetId,
@@ -410,7 +477,7 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
             viTri: existingRow?.viTri || "Khu A1",
             phanLoai: data.loaiSP || fullUpdatedSP?.loaiSP || existingRow?.phanLoai || "BoTru",
             maSKU: m.maSKU || existingRow?.maSKU || `${targetId}-${m.ten.toUpperCase()}`,
-            hinhAnh: m.img ? [m.img, ...(m.hinhAnhChiTiet || [])] : (existingRow?.hinhAnh || []),
+            hinhAnh: vImg ? [vImg, ...(m.hinhAnhChiTiet || [])] : (existingRow?.hinhAnh || []),
             imgQuan: (m as any).imgQuan || existingRow?.imgQuan,
             video: m.video !== undefined ? m.video : existingRow?.video,
             donGia: donGia,
@@ -518,7 +585,8 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
                 gia_ban_si: data.giaBanSi ?? fullUpdatedSP?.giaBanSi ?? matchingRows[0]?.gia_ban_si ?? 0,
                 chi_tiet_size: calculatedSizes,
               };
-              if (m.img) rowData.hinh_anh = [m.img, ...(m.hinhAnhChiTiet || [])];
+              const vImgSupabase = m.img || fullUpdatedSP?.hinhAnh || matchingRows[0]?.hinh_anh?.[0] || "";
+              if (vImgSupabase) rowData.hinh_anh = [vImgSupabase, ...(m.hinhAnhChiTiet || [])];
               if ((m as any).imgQuan) rowData.img_quan = (m as any).imgQuan;
               if (m.video !== undefined) rowData.video = m.video;
 

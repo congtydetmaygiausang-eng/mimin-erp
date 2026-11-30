@@ -5,11 +5,14 @@ import {
   Scissors, Package, Calendar, CheckCircle2, Clock,
   AlertTriangle, Eye, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
-  ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User
+  ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
+  Trash2
 } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
-import { LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useSession } from "@/components/session-provider";
+import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { DateDisplay } from "./DateDisplay";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
@@ -33,6 +36,7 @@ interface Props {
   onTyLeClick?: (lc: LenhCat) => void;
   onGiaCongClick?: (lc: LenhCat, type?: "ao" | "quan") => void;
   onActionClick?: (lc: LenhCat) => void;
+  onDeleteClick?: (lc: LenhCat) => void;
   getStagePC?: (lc: LenhCat) => any;
   renderExpandedRow?: (lc: LenhCat) => React.ReactNode;
 }
@@ -146,9 +150,29 @@ export function LenhCatListView({
   onTyLeClick,
   onGiaCongClick,
   onActionClick,
+  onDeleteClick,
   getStagePC,
   renderExpandedRow,
 }: Props) {
+  const { xoaLenhCat } = useLenhCat();
+  let currentUser: any = null;
+  try {
+    const session = useSession();
+    currentUser = session?.user;
+  } catch {}
+
+  const handleDelete = (lc: LenhCat) => {
+    if (onDeleteClick) {
+      onDeleteClick(lc);
+      return;
+    }
+    const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
+    if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
+      xoaLenhCat(lc.id, currentUser);
+      toast.success(`Đã xoá lệnh cắt ${lc.id}`);
+    }
+  };
+
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [printModalLC, setPrintModalLC] = useState<LenhCat | null>(null);
@@ -169,11 +193,11 @@ export function LenhCatListView({
       if (stage === "ui") return p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi");
       if (stage === "dong-goi") return p.id === "dong_goi" || p.tenCongDoan?.toLowerCase().includes("đóng gói");
       if (stage === "lenh-cat") {
-        const dongGoi = (lc.phanCong || []).find((pItem: any) => pItem.id === "dong_goi" || pItem.id === "dongGoi" || pItem.tenCongDoan?.toLowerCase().includes("đóng gói"));
-        if (dongGoi) return p.id === dongGoi.id;
-        const lastActive = (lc.phanCong || []).slice().reverse().find((pItem: any) => pItem.trangThaiCD === "dang_lam" || pItem.trangThaiCD === "hoan_thanh");
+        const inProgress = (lc.phanCong || []).find((pItem: any) => pItem.trangThaiCD === "dang_lam");
+        if (inProgress) return p.id === inProgress.id;
+        const lastActive = (lc.phanCong || []).slice().reverse().find((pItem: any) => pItem.trangThaiCD === "hoan_thanh");
         if (lastActive) return p.id === lastActive.id;
-        return true;
+        return (lc.phanCong || [])[0] ? p.id === (lc.phanCong || [])[0].id : true;
       }
       return false;
     });
@@ -195,7 +219,22 @@ export function LenhCatListView({
       ? ((lc as any).phuTrachSX || (lc as any).phuTrachCat || pc?.nguoiTen || "Xưởng nhà")
       : (pc?.nguoiTen || (pc as any)?.nguoiPhuTrach?.ten || "Chưa phân công");
     const nguoiTen = resolveTenNhanSu(rawNguoiTen, dsNhanSu);
-    const tt = (pc?.trangThaiCD as TrangThaiCongDoan) || (lc.trangThai === "HoanThanh" ? "hoan_thanh" : "cho_giao");
+    let tt: TrangThaiCongDoan = "cho_giao";
+    if (stage === "lenh-cat") {
+      if (lc.trangThai === "DangCat") tt = "dang_lam";
+      else if (lc.trangThai === "HoanThanh") tt = "hoan_thanh";
+      else if (lc.trangThai === "ChuyenTiep") tt = "dang_lam";
+      else tt = "cho_giao";
+    } else {
+      const rawTT = pc?.trangThaiCD as any;
+      if (rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao") {
+        tt = rawTT;
+      } else if (rawTT === "chua_bat_dau") {
+        tt = "cho_giao";
+      } else {
+        tt = lc.trangThai === "HoanThanh" ? "hoan_thanh" : (lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao");
+      }
+    }
 
     return {
       pc,
@@ -357,7 +396,7 @@ export function LenhCatListView({
                       {stage === "cat" ? "Cắt TT" : "SL Đạt"}
                     </div>
                     <div className="font-mono font-black text-emerald-700 text-sm mt-0.5">
-                      {currentDone.toLocaleString()}
+                      {currentDone > 0 ? currentDone.toLocaleString() : "-"}
                     </div>
                   </div>
                   <div>
@@ -814,6 +853,15 @@ export function LenhCatListView({
                           >
                             <CheckSquare className="w-3.5 h-3.5" />
                             <span>Nhập SL</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleDelete(lc)}
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95"
+                            title={`Xóa lệnh cắt ${lc.id}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            <span>Xóa</span>
                           </button>
 
                           <button

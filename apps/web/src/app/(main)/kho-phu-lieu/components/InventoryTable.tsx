@@ -187,6 +187,16 @@ export function InventoryTable({
                                   src={imageUrl}
                                   alt={item.tenVT}
                                   className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    const target = e.currentTarget;
+                                    const num = item.maVT.match(/\d+/)?.[0];
+                                    if (num) {
+                                      const local = `/swatches/vai-${num.padStart(2, "0")}.jpg`;
+                                      if (target.src !== local && !target.src.endsWith(local)) {
+                                        target.src = local;
+                                      }
+                                    }
+                                  }}
                                 />
                               ) : (
                                 <Boxes className="w-5 h-5 text-slate-300 group-hover/img:text-teal-500 transition-colors" />

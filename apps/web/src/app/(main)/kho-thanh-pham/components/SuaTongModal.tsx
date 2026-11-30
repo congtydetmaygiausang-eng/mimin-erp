@@ -13,6 +13,16 @@ interface ProductGroup {
   items: SanPhamTP[];
 }
 
+function cleanVariantKey(str: string): string {
+  return (str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .toUpperCase() || "DEFAULT";
+}
+
 export function SuaTongModal({
   group,
   onClose,
@@ -20,7 +30,7 @@ export function SuaTongModal({
 }: {
   group: ProductGroup;
   onClose: () => void;
-  onSave: (updatedItems: SanPhamTP[], bgSelected?: Record<string, string>) => void;
+  onSave: (updatedItems: SanPhamTP[], bgSelected?: Record<string, string>, oldMaSP?: string) => void;
 }) {
   const phanLoaiInit = group.items[0]?.phanLoai || "";
   const isValidKey = Object.keys(LOAI_SP_LABELS).includes(phanLoaiInit);
@@ -29,6 +39,7 @@ export function SuaTongModal({
   const [bangGiaSelected, setBangGiaSelected] = useState<Record<string, string>>({});
 
   const [form, setForm] = useState({
+    maSP: group.maSP || "",
     tenSP: group.tenSP || "",
     phanLoai: detectedPhanLoai || "BoTru",
     lsx: group.items[0] ? layMaLoTonKho(group.items[0]) : "",
@@ -43,6 +54,11 @@ export function SuaTongModal({
   const [saving, setSaving] = useState(false);
 
   const handleSubmit = () => {
+    const newMaSP = form.maSP.trim().toUpperCase();
+    if (!newMaSP) {
+      toast.error("Vui lòng nhập Mã sản phẩm");
+      return;
+    }
     if (!form.tenSP.trim()) {
       toast.error("Vui lòng nhập tên SP");
       return;
@@ -52,20 +68,26 @@ export function SuaTongModal({
     
     // Giả lập chút delay để hiển thị state loading xịn
     setTimeout(() => {
-      const updatedItems = group.items.map((item) => ({
-        ...item,
-        tenSP: form.tenSP.trim(),
-        phanLoai: form.phanLoai.trim(),
-        lsx: form.lsx.trim(),
-        giaVon: form.giaVon,
-        giaBanSi: form.giaBanSi,
-        giaBanLe: form.giaBanLe,
-        giaBanLo: form.giaBanLo,
-        giaTikTok: form.giaTikTok,
-        giaShopee: form.giaShopee,
-      }));
+      const isMaChanged = newMaSP !== group.maSP.trim().toUpperCase();
+      const updatedItems = group.items.map((item) => {
+        const vKey = cleanVariantKey(item.mau);
+        return {
+          ...item,
+          maSP: newMaSP,
+          id: isMaChanged && item.id.startsWith("TP-") ? `TP-${newMaSP}-${vKey}` : item.id,
+          tenSP: form.tenSP.trim(),
+          phanLoai: form.phanLoai.trim(),
+          lsx: form.lsx.trim(),
+          giaVon: form.giaVon,
+          giaBanSi: form.giaBanSi,
+          giaBanLe: form.giaBanLe,
+          giaBanLo: form.giaBanLo,
+          giaTikTok: form.giaTikTok,
+          giaShopee: form.giaShopee,
+        };
+      });
   
-      onSave(updatedItems, bangGiaSelected);
+      onSave(updatedItems, bangGiaSelected, group.maSP);
       setSaving(false);
     }, 300);
   };
@@ -114,7 +136,16 @@ export function SuaTongModal({
             </h3>
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="md:col-span-2">
+              <div>
+                <label className="text-xs font-bold text-slate-700 mb-1.5 block">Mã sản phẩm *</label>
+                <input 
+                  value={form.maSP} 
+                  onChange={(e) => setForm({ ...form, maSP: e.target.value.toUpperCase() })} 
+                  className="w-full px-4 py-3 border-2 border-slate-200 rounded-xl text-sm focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all bg-slate-50 hover:bg-white focus:bg-white text-slate-800 font-mono font-bold shadow-sm uppercase"
+                  placeholder="VD: M15, TPJ-330..."
+                />
+              </div>
+              <div>
                 <label className="text-xs font-bold text-slate-700 mb-1.5 block">Tên SP mẹ *</label>
                 <input 
                   value={form.tenSP} 

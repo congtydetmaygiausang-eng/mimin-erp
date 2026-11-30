@@ -66,7 +66,7 @@ export default function ProductLibraryCard({
         const entry = Object.entries(tonKhoTheoMau).find(([k]) => k.trim().toLowerCase() === mauNorm);
         if (entry) tonMau = entry[1];
       }
-      let tongMau = (tonMau || []).reduce((s, x) => s + (x.sl || 0), 0);
+      let tongMau = (Array.isArray(tonMau) ? tonMau : []).reduce((s, x) => s + (x.sl || 0), 0);
       if (tongMau === 0 && mau.soLuongKho !== undefined && Number(mau.soLuongKho) > 0) {
         tongMau = Number(mau.soLuongKho);
       }
@@ -129,7 +129,8 @@ export default function ProductLibraryCard({
 
   const realVariantImg = sp.dsMau?.find((m) => m.img && !m.img.startsWith("/product-models/"))?.img;
   const hasRealMainImg = sp.hinhAnh && !sp.hinhAnh.startsWith("/product-models/");
-  const displayImage = (hasRealMainImg ? sp.hinhAnh : (realVariantImg || sp.hinhAnh)) || sp.dsMau?.find((m) => m.img)?.img || sp.dsMau?.[0]?.img || "";
+  const fallbackModelImg = sp.id ? `/product-models/${sp.id}.png` : "";
+  const displayImage = (hasRealMainImg ? sp.hinhAnh : (realVariantImg || sp.hinhAnh)) || sp.dsMau?.find((m) => m.img)?.img || sp.dsMau?.[0]?.img || fallbackModelImg || "";
 
   return (
     <div 
@@ -150,6 +151,19 @@ export default function ProductLibraryCard({
             loading="lazy"
             decoding="async"
             className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+            onError={(e) => {
+              const target = e.currentTarget;
+              const spCode = (sp.id || (sp as any).maSP || "").trim();
+              if (spCode && !target.dataset.triedPng) {
+                target.dataset.triedPng = "1";
+                target.src = `/product-models/${spCode}.png`;
+              } else if (spCode && !target.dataset.triedJpg) {
+                target.dataset.triedJpg = "1";
+                target.src = `/product-models/${spCode}.jpg`;
+              } else {
+                target.style.display = "none";
+              }
+            }}
           />
         ) : null}
 
@@ -261,7 +275,7 @@ export default function ProductLibraryCard({
                   const entry = Object.entries(tonKhoTheoMau).find(([k]) => k.trim().toLowerCase() === mauNorm);
                   if (entry) tonMau = entry[1];
                 }
-                let tongMau = (tonMau || []).reduce((s, x) => s + (x.sl || 0), 0);
+                let tongMau = (Array.isArray(tonMau) ? tonMau : []).reduce((s, x) => s + (x.sl || 0), 0);
                 if (tongMau === 0 && mau.soLuongKho !== undefined && Number(mau.soLuongKho) > 0) {
                   tongMau = Number(mau.soLuongKho);
                 }

@@ -68,105 +68,113 @@ export default function CongNoTongPage() {
 
   return (
     <div className="space-y-6 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
-      {/* 1. HERO COMMAND BANNER */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-white via-teal-50/70 to-emerald-50/80 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 p-6 md:p-7 shadow-sm border border-teal-200/90 dark:border-teal-800/80 group">
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shadow-2xs">
-              <Wallet className="w-3.5 h-3.5 text-teal-600" />
-              Sổ Quản Lý Công Nợ Phải Trả Nhà Cung Cấp
-            </span>
-
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-rose-600 via-rose-500 to-amber-500 flex items-center justify-center text-white shadow-md shadow-rose-500/25">
-                <Wallet className="w-6 h-6" />
+      {/* ========================================================================= */}
+      {/* 1. HERO HEADER BANNER ĐẲNG CẤP (THẺ XANH CHUẨN NHÂN SỰ)                    */}
+      {/* ========================================================================= */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-teal-800 via-teal-700 to-cyan-800 p-5 md:p-6 text-white shadow-lg border border-teal-600/30">
+        <div className="relative z-10 flex flex-col gap-6">
+          {/* Top row: Tiêu đề + Hành động */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white backdrop-blur-md border border-white/20">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Quản Trị Công Nợ · Sổ Quản Lý Công Nợ Phải Trả NCC POLOMIMIN
               </div>
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Công Nợ Tổng Nhà Cung Cấp
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 font-medium mt-0.5">
-                  Đối soát dư nợ gối đầu, kiểm soát hạn mức tín dụng và lên kế hoạch thanh toán cho các đối tác chuỗi may mặc
-                </p>
-              </div>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+                <Wallet className="w-7 h-7 text-teal-200" />
+                Công Nợ Tổng Nhà Cung Cấp
+              </h1>
+              <p className="text-xs md:text-sm text-teal-100 max-w-2xl leading-relaxed">
+                Đối soát dư nợ gối đầu, kiểm soát hạn mức tín dụng và lên kế hoạch thanh toán cho các đối tác chuỗi may mặc.
+              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 shadow-2xs">
-                💳 Tổng nợ phải trả: {formatVND(stats.totalDebt)}
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 shadow-2xs">
-                🏢 {stats.inDebtCount} NCC đang nợ gối đầu
-              </span>
-              {stats.overLimitCount > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" /> {stats.overLimitCount} NCC vượt hạn mức
+            {/* Action buttons */}
+            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              <Link
+                href="/nha-cung-cap/thanh-toan"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <CreditCard className="w-4 h-4 text-teal-700 stroke-[2.5]" />
+                Lập Phiếu Thanh Toán
+              </Link>
+            </div>
+          </div>
+
+          {/* Bottom row: 4 Stat Cards kính mờ đồng nhất giao diện */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 pt-1">
+            {/* Card 1: Tổng Dư Nợ */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <DollarSign className="w-4 h-4 text-rose-300" /> Tổng dư nợ
                 </span>
-              )}
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-400/20 text-rose-200 font-medium border border-rose-300/30">
+                  Phải trả
+                </span>
+              </div>
+              <div className="text-2xl font-black text-rose-200 mt-2 tabular-nums">
+                {formatVNDShort(stats.totalDebt)}
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                {formatVND(stats.totalDebt)}
+              </div>
+            </div>
+
+            {/* Card 2: NCC Đang Nợ */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-amber-300" /> NCC đang nợ
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-medium border border-amber-300/30">
+                  Gối đầu
+                </span>
+              </div>
+              <div className="text-2xl font-black text-amber-200 mt-2 tabular-nums">
+                {stats.inDebtCount} <span className="text-sm font-semibold text-teal-200">NCC</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Trên tổng {suppliers.length} đối tác
+              </div>
+            </div>
+
+            {/* Card 3: Hết Công Nợ */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Hết công nợ
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 font-medium border border-emerald-300/30">
+                  Tất toán
+                </span>
+              </div>
+              <div className="text-2xl font-black text-emerald-200 mt-2 tabular-nums">
+                {stats.noDebtCount} <span className="text-sm font-semibold text-teal-200">NCC</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Đã thanh toán 100%
+              </div>
+            </div>
+
+            {/* Card 4: Hạn Mức Cấp */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-cyan-300" /> Hạn mức tín dụng
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Tín dụng
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {formatVNDShort(stats.totalLimit)}
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                {stats.overLimitCount > 0 ? `${stats.overLimitCount} NCC vượt hạn mức` : "An toàn hạn mức"}
+              </div>
             </div>
           </div>
-
-          <Link
-            href="/nha-cung-cap/thanh-toan"
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 transition active:scale-95 cursor-pointer shrink-0"
-          >
-            <CreditCard className="w-4 h-4" /> Lập Phiếu Thanh Toán
-          </Link>
-        </div>
-      </div>
-
-      {/* 2. DASHBOARD 4 KPI CÔNG NỢ */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="card p-5 bg-gradient-to-br from-rose-500/10 via-amber-500/5 to-white dark:to-slate-900 border border-rose-300/80 dark:border-rose-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-rose-800 dark:text-rose-300 uppercase tracking-wide">Tổng Dư Nợ</span>
-            <div className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-700 dark:text-rose-300 flex items-center justify-center">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-rose-600 dark:text-rose-400 mt-2 tabular-nums">
-            {formatVNDShort(stats.totalDebt)}
-          </div>
-          <div className="text-xs text-slate-500 mt-1 truncate">{formatVND(stats.totalDebt)}</div>
-        </div>
-
-        <div className="card p-5 bg-gradient-to-br from-amber-500/10 via-orange-500/5 to-white dark:to-slate-900 border border-amber-300/80 dark:border-amber-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wide">NCC Đang Nợ</span>
-            <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center">
-              <Building2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-amber-700 dark:text-amber-400 mt-2 tabular-nums">
-            {stats.inDebtCount} <span className="text-sm font-bold text-slate-500 font-sans">NCC</span>
-          </div>
-          <div className="text-xs text-slate-500 mt-1">Trên tổng số {suppliers.length} NCC</div>
-        </div>
-
-        <div className="card p-5 bg-gradient-to-br from-teal-500/10 via-emerald-500/5 to-white dark:to-slate-900 border border-teal-300/80 dark:border-teal-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wide">Hết Công Nợ</span>
-            <div className="w-7 h-7 rounded-lg bg-teal-500/20 text-teal-700 dark:text-teal-300 flex items-center justify-center">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-teal-700 dark:text-teal-400 mt-2 tabular-nums">
-            {stats.noDebtCount} <span className="text-sm font-bold text-slate-500 font-sans">NCC</span>
-          </div>
-          <div className="text-xs text-slate-500 mt-1">Đã tất toán toàn bộ</div>
-        </div>
-
-        <div className="card p-5 bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-white dark:to-slate-900 border border-indigo-300/80 dark:border-indigo-800/80 rounded-3xl shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-indigo-800 dark:text-indigo-300 uppercase tracking-wide">Hạn Mức Cấp</span>
-            <div className="w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 flex items-center justify-center">
-              <ShieldAlert className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-3xl font-black font-mono tracking-tight text-indigo-700 dark:text-indigo-400 mt-2 tabular-nums">
-            {formatVNDShort(stats.totalLimit)}
-          </div>
-          <div className="text-xs text-slate-500 mt-1">Tổng mức tín dụng gối đầu</div>
         </div>
       </div>
 

@@ -72,6 +72,7 @@ const ALL_USERS = [
   { email: "duy@mimin.vn",       name: "Hồ Lê Khánh Duy (NV-012 - Chấm công)",  role: "attendance" },
   { email: "nhung@mimin.vn",     name: "Dương Tuyết Nhung (NV-013 - Chấm công)", role: "attendance" },
   { email: "tu@mimin.vn",        name: "Nguyễn Tuấn Tú (NV-014 - Chấm công)",   role: "attendance" },
+  { email: "vi@mimin.vn",        name: "Phạm Quốc Vĩ (NV-017 - Chấm công)",      role: "attendance" },
   // Partner (NCC gia công)
   { email: "gc-gc-in-001@mimin.vn",  name: "Bảo Ngân (IN-001)",     role: "partner" },
   { email: "gc-gc-in-002@mimin.vn",  name: "Hạnh (IN-002)",         role: "partner" },

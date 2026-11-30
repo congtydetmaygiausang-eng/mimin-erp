@@ -28,6 +28,7 @@ interface Props {
   onTyLeClick?: (lc: LenhCat) => void;
   onGiaCongClick?: (lc: LenhCat, type?: "ao" | "quan") => void;
   onActionClick?: (lc: LenhCat) => void;
+  onDeleteClick?: (lc: LenhCat) => void;
   extraTabs?: ExtraTabItem[];
 }
 
@@ -45,6 +46,7 @@ export function StageWorkList({
   onTyLeClick,
   onGiaCongClick,
   onActionClick,
+  onDeleteClick,
   extraTabs,
 }: Props) {
   const [activeTab, setActiveTab] = useState("dang_lam");
@@ -438,6 +440,7 @@ export function StageWorkList({
             onTyLeClick={onTyLeClick}
             onGiaCongClick={onGiaCongClick}
             onActionClick={onActionClick}
+            onDeleteClick={onDeleteClick}
             getStagePC={getStagePC || findPhanCong}
             renderExpandedRow={(lc) => (
               <div className="p-2 bg-white rounded-xl border border-slate-200 shadow-2xs">

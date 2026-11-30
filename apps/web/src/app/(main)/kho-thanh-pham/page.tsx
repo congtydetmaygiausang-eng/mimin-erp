@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useSession } from "@/components/session-provider";
 import { logCRUD } from "@/lib/audit-log";
-import { useDanhMucSP, isMatchingProduct, type MauTieuChuan } from "@/lib/data/danh-muc-sp-store";
+import { useDanhMucSP, isMatchingProduct, addDeletedDanhMucSPId, type MauTieuChuan } from "@/lib/data/danh-muc-sp-store";
 import { supabaseFetchAllRaw, supabaseUpsertRaw, supabaseDelete, checkSupabase, useSupabaseRealtime } from "@/lib/supabase/sync-helper";
 import { STORAGE_KEY, KHO_TP_CHANGED_EVENT, generateSanPhamFromWorkflow, taoSanPhamKhoTuLenhCat, fromSupabaseRow, toSupabaseRow, chuanHoaSanPhamKho, taoMaLoTonKhoTheoDong, layMaLoTonKho, hienThiDanhSachSize, type SanPhamTP } from "./data";
 import { StatsHeader, StatsByType } from "./components/StatsPanel";
@@ -116,19 +116,54 @@ export default function KhoThanhPhamPage() {
     let deletedIds = new Set<string>();
     try {
       const rawDel = localStorage.getItem("mimin_kho_tp_deleted_ids");
-      if (rawDel) deletedIds = new Set(JSON.parse(rawDel));
+      if (rawDel) {
+        const arr = JSON.parse(rawDel);
+        if (Array.isArray(arr)) {
+          arr.forEach((x: any) => {
+            const s = String(x || "").trim();
+            if (s) {
+              deletedIds.add(s);
+              deletedIds.add(s.toUpperCase());
+            }
+          });
+        }
+      }
+      const rawDm = localStorage.getItem("mimin_danh_muc_deleted_ids");
+      if (rawDm) {
+        const arrDm = JSON.parse(rawDm);
+        if (Array.isArray(arrDm)) {
+          arrDm.forEach((x: any) => {
+            const s = String(x || "").trim();
+            if (s) {
+              deletedIds.add(s);
+              deletedIds.add(s.toUpperCase());
+            }
+          });
+        }
+      }
     } catch {}
 
     // Loại bỏ vĩnh viễn các dòng biến thể tự sinh không mong muốn khỏi kho thành phẩm
     deletedIds.add("TP-LC-2026-0015-M15-XANH-NHT");
     deletedIds.add("TP-LC-2026-0015-M15-DEN-CM");
 
+    const isDeletedKhoItem = (r: { id?: string; lsx?: string; maSP?: string }) => {
+      const idUpper = String(r.id || "").trim().toUpperCase();
+      const lsxUpper = String(r.lsx || "").trim().toUpperCase();
+      const maUpper = String(r.maSP || "").trim().toUpperCase();
+      return (
+        (Boolean(idUpper) && (deletedIds.has(r.id!) || deletedIds.has(idUpper))) ||
+        (Boolean(lsxUpper) && (deletedIds.has(r.lsx!) || deletedIds.has(lsxUpper))) ||
+        (Boolean(maUpper) && (deletedIds.has(r.maSP!) || deletedIds.has(maUpper)))
+      );
+    };
+
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as SanPhamTP[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          localRows = parsed.map(chuanHoaSanPhamKho).filter(r => !deletedIds.has(r.id) && !deletedIds.has(r.lsx) && !r.id.startsWith("TP-LC-2026-0015-"));
+          localRows = parsed.map(chuanHoaSanPhamKho).filter(r => !isDeletedKhoItem(r) && !r.id.startsWith("TP-LC-2026-0015-"));
           setDsSanPhamState(localRows);
         }
       }
@@ -141,7 +176,7 @@ export default function KhoThanhPhamPage() {
         if (checkSupabase()) {
           const rows = await supabaseFetchAllRaw<any>("kho_thanh_pham");
           if (!mounted) return;
-          remoteRows = rows.map(fromSupabaseRow).filter(r => !deletedIds.has(r.id) && !deletedIds.has(r.lsx) && !r.id.startsWith("TP-LC-2026-0015-"));
+          remoteRows = rows.map(fromSupabaseRow).filter(r => !isDeletedKhoItem(r) && !r.id.startsWith("TP-LC-2026-0015-"));
         }
 
         // Tự động kiểm tra và sinh tồn kho cho các Lệnh Cắt đã Hoàn Thành (hoặc hoàn thành đóng gói)
@@ -159,7 +194,7 @@ export default function KhoThanhPhamPage() {
           taoSanPhamKhoTuLenhCat(lc, {
             layGiaFn: (kenh: KenhBanBangGia, maSP: string, sku?: string, sl?: number) => layGia(kenh, maSP, sku, sl),
           })
-        ).filter(r => !deletedIds.has(r.id) && !deletedIds.has(r.lsx) && !r.id.startsWith("TP-LC-2026-0015-"));
+        ).filter(r => !isDeletedKhoItem(r) && !r.id.startsWith("TP-LC-2026-0015-"));
 
         // NGUYÊN TẮC QUAN TRỌNG:
         // Các sản phẩm đã có trong Kho thành phẩm (được người dùng nhập hoặc có sẵn trên remote/local)
@@ -173,7 +208,7 @@ export default function KhoThanhPhamPage() {
         });
 
         const safeAutoLCRows = autoLCRows.filter((r) => {
-          if (deletedIds.has(r.id) || (r.lsx && deletedIds.has(r.lsx))) return false;
+          if (isDeletedKhoItem(r)) return false;
           if (r.id.startsWith("TP-LC-2026-0015-")) return false;
           const maUpper = String(r.maSP || "").trim().toUpperCase();
           // Nếu sản phẩm đã được quản lý trong kho thì không tự ý chèn thêm màu từ Lệnh Cắt
@@ -183,7 +218,7 @@ export default function KhoThanhPhamPage() {
 
         // Loại bỏ triệt để các dòng TP-LC-* cũ nếu sản phẩm đó đã có các dòng do người dùng nhập
         localRows = localRows.filter((r) => {
-          if (deletedIds.has(r.id) || (r.lsx && deletedIds.has(r.lsx))) return false;
+          if (isDeletedKhoItem(r)) return false;
           if (r.id.startsWith("TP-LC-2026-0015-")) return false;
           const maUpper = String(r.maSP || "").trim().toUpperCase();
           if (coveredProductCodes.has(maUpper) && r.id.startsWith("TP-LC-")) return false;
@@ -193,17 +228,17 @@ export default function KhoThanhPhamPage() {
         // Hợp nhất dữ liệu: safeAutoLCRows (nền) + localRows + remoteRows (ưu tiên cao nhất)
         const mergedMap = new Map<string, SanPhamTP>();
         safeAutoLCRows.forEach((r) => {
-          if (!deletedIds.has(r.id) && !deletedIds.has(r.lsx)) mergedMap.set(r.id, r);
+          if (!isDeletedKhoItem(r)) mergedMap.set(r.id, r);
         });
         localRows.forEach((r) => {
-          if (!deletedIds.has(r.id) && !deletedIds.has(r.lsx)) mergedMap.set(r.id, r);
+          if (!isDeletedKhoItem(r)) mergedMap.set(r.id, r);
         });
         remoteRows.forEach((r) => {
-          if (!deletedIds.has(r.id) && !deletedIds.has(r.lsx)) mergedMap.set(r.id, r);
+          if (!isDeletedKhoItem(r)) mergedMap.set(r.id, r);
         });
 
         let finalMerged = Array.from(mergedMap.values()).filter(r => {
-          if (deletedIds.has(r.id) || (r.lsx && deletedIds.has(r.lsx))) return false;
+          if (isDeletedKhoItem(r)) return false;
           if (r.id.startsWith("TP-LC-2026-0015-")) return false;
           const maUpper = String(r.maSP || "").trim().toUpperCase();
           const hasManualRows = remoteRows.some(x => String(x.maSP || "").trim().toUpperCase() === maUpper && !x.id.startsWith("TP-LC-"));
@@ -211,7 +246,7 @@ export default function KhoThanhPhamPage() {
           return true;
         });
         if (finalMerged.length === 0) {
-          finalMerged = generateSanPhamFromWorkflow();
+          finalMerged = generateSanPhamFromWorkflow().filter(r => !isDeletedKhoItem(r));
         }
 
         if (mounted && finalMerged.length > 0) {
@@ -486,19 +521,23 @@ export default function KhoThanhPhamPage() {
       thuongHieu?: string;
       tiLeSize?: string;
       chiTietSize?: Array<{ size: string; sl: number }>;
+      oldMaSP?: string;
     }
   ) => {
     const maSP = (maSPInput || "").trim();
     if (!maSP) return;
     const maSPNorm = maSP.toLowerCase();
+    const oldMaSPNorm = (extraInfo?.oldMaSP || "").trim().toLowerCase();
 
     // 1. Lấy tất cả biến thể của sản phẩm này trong kho
     const allRows = customKhoRows || dsSanPham;
     const spRows = allRows.filter((item) => (item.maSP || "").trim().toLowerCase() === maSPNorm);
 
-    // 2. Tìm sản phẩm trong dsDanhMuc
+    // 2. Tìm sản phẩm trong dsDanhMuc (tìm theo maSP hoặc oldMaSP nếu có đổi mã)
     const existingDM = dsDanhMuc.find(
-      (d) => (d.id || "").trim().toLowerCase() === maSPNorm || (d.maSP || "").trim().toLowerCase() === maSPNorm
+      (d) => (d.id || "").trim().toLowerCase() === maSPNorm || 
+             (d.maSP || "").trim().toLowerCase() === maSPNorm ||
+             (oldMaSPNorm && ((d.id || "").trim().toLowerCase() === oldMaSPNorm || (d.maSP || "").trim().toLowerCase() === oldMaSPNorm))
     );
 
     // Gom dữ liệu từ các dòng kho
@@ -621,6 +660,8 @@ export default function KhoThanhPhamPage() {
       await suaSP(
         existingDM.id,
         {
+          id: maSP,
+          maSP: maSP,
           tenSP,
           loaiSP: phanLoai,
           thuongHieu,
@@ -674,6 +715,9 @@ export default function KhoThanhPhamPage() {
         const { supabase } = await import("@/lib/supabase/client");
         const { buildDBPayload } = await import("@/lib/data/danh-muc-sp-store");
         if (supabase) {
+          if (extraInfo?.oldMaSP && extraInfo.oldMaSP.toUpperCase() !== maSP.toUpperCase()) {
+            await supabase.from("san_pham").delete().ilike("ma_sp", extraInfo.oldMaSP);
+          }
           const spToSave: any = {
             ...(existingDM || {}),
             id: maSP,
@@ -831,7 +875,20 @@ export default function KhoThanhPhamPage() {
     }
     const newSizeStr = hienThiDanhSachSize(sp.size || "", newChiTietSize);
     
-    const cleanVariant: SanPhamTP = { 
+    const oldMaSP = (editing?.maSP || "").trim().toUpperCase();
+    const newMaSP = (sp.maSP || "").trim().toUpperCase();
+    const isMaChanged = Boolean(oldMaSP && newMaSP && oldMaSP !== newMaSP);
+
+    const cleanVariantKey = (str: string) =>
+      (str || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .replace(/[^a-zA-Z0-9]/g, "")
+        .toUpperCase() || "DEFAULT";
+
+    let cleanVariant: SanPhamTP = { 
       ...sp, 
       size: newSizeStr,
       chiTietSize: newChiTietSize,
@@ -839,7 +896,30 @@ export default function KhoThanhPhamPage() {
       trangThai: newTrangThai 
     };
 
-    const updatedKho: SanPhamTP[] = dsSanPham.map((s) => (s.id === cleanVariant.id ? cleanVariant : s));
+    let updatedKho: SanPhamTP[];
+    if (isMaChanged) {
+      updatedKho = dsSanPham.map((s) => {
+        if ((s.maSP || "").trim().toUpperCase() === oldMaSP) {
+          const vKey = cleanVariantKey(s.mau);
+          return {
+            ...s,
+            maSP: newMaSP,
+            id: s.id.startsWith("TP-") ? `TP-${newMaSP}-${vKey}` : s.id,
+            tenSP: sp.tenSP || s.tenSP,
+            phanLoai: sp.phanLoai || s.phanLoai,
+          };
+        }
+        return s;
+      });
+      const vKeyClean = cleanVariantKey(cleanVariant.mau);
+      cleanVariant.maSP = newMaSP;
+      if (cleanVariant.id.startsWith("TP-")) {
+        cleanVariant.id = `TP-${newMaSP}-${vKeyClean}`;
+      }
+      updatedKho = updatedKho.map((s) => (s.id === cleanVariant.id || s.id === editing?.id ? cleanVariant : s));
+    } else {
+      updatedKho = dsSanPham.map((s) => (s.id === cleanVariant.id ? cleanVariant : s));
+    }
 
     // 1. Cập nhật state & localStorage
     update(updatedKho);
@@ -849,6 +929,9 @@ export default function KhoThanhPhamPage() {
       try {
         const { supabase } = await import("@/lib/supabase/client");
         if (supabase) {
+          if (isMaChanged) {
+            await supabase.from("kho_thanh_pham").update({ ma_sp: newMaSP }).ilike("ma_sp", oldMaSP);
+          }
           await supabase.from("kho_thanh_pham").upsert(toSupabaseRow(cleanVariant), { onConflict: "id" });
         }
       } catch (err) {
@@ -857,16 +940,17 @@ export default function KhoThanhPhamPage() {
     }
 
     if (__tempImage) {
-      setProductImages((prev) => ({ ...prev, [sp.id]: __tempImage }));
+      setProductImages((prev) => ({ ...prev, [sp.id]: __tempImage, [cleanVariant.id]: __tempImage }));
     }
 
     // 3. Tự động đồng bộ sang Danh mục sản phẩm (tồn kho từng màu, ảnh, tên, giá...)
     try {
-      await dongBoSangDanhMucSP(sp.maSP, updatedKho, {
+      await dongBoSangDanhMucSP(newMaSP || sp.maSP, updatedKho, {
         tenSP: sp.tenSP,
         phanLoai: sp.phanLoai,
         anhDaiDien: __tempImage || sp.hinhAnh?.[0],
         thuongHieu: sp.thuongHieu,
+        oldMaSP: isMaChanged ? oldMaSP : undefined,
       });
     } catch (dmErr) {
       console.warn("[KhoThanhPham] Lỗi đồng bộ Danh mục:", dmErr);
@@ -912,7 +996,11 @@ export default function KhoThanhPhamPage() {
       const rawDel = localStorage.getItem("mimin_kho_tp_deleted_ids");
       const delSet = new Set<string>(rawDel ? JSON.parse(rawDel) : []);
       delSet.add(id);
-      if (spToDelete.lsx) delSet.add(spToDelete.lsx);
+      delSet.add(id.toUpperCase());
+      if (spToDelete.lsx) {
+        delSet.add(spToDelete.lsx);
+        delSet.add(spToDelete.lsx.toUpperCase());
+      }
       localStorage.setItem("mimin_kho_tp_deleted_ids", JSON.stringify(Array.from(delSet)));
     } catch {}
 
@@ -944,17 +1032,28 @@ export default function KhoThanhPhamPage() {
   const handleDeleteGroup = async (group: { maSP: string; tenSP: string; items: SanPhamTP[] }) => {
     if (!confirm(`Bạn có chắc chắn muốn xóa toàn bộ sản phẩm "${group.tenSP || group.maSP}" không?\n\nTất cả ${group.items.length} biến thể sẽ bị xóa khỏi Kho thành phẩm.`)) return;
 
+    const maSPClean = (group.maSP || "").trim();
+    const maUpper = maSPClean.toUpperCase();
+
     // 1. Cập nhật kho thành phẩm: xóa tất cả sản phẩm thuộc mã này
-    const remainingKho = dsSanPham.filter((s) => s.maSP !== group.maSP);
+    const remainingKho = dsSanPham.filter((s) => (s.maSP || "").trim().toUpperCase() !== maUpper);
     update(remainingKho);
 
     // 2. Lưu vào danh sách đã xóa để F5/reload không bị nạp lại từ cache cũ
     try {
       const rawDel = localStorage.getItem("mimin_kho_tp_deleted_ids");
       const delSet = new Set<string>(rawDel ? JSON.parse(rawDel) : []);
+      delSet.add(maSPClean);
+      delSet.add(maUpper);
       group.items.forEach((it) => {
-        if (it.id) delSet.add(it.id);
-        if (it.lsx) delSet.add(it.lsx);
+        if (it.id) {
+          delSet.add(it.id);
+          delSet.add(it.id.toUpperCase());
+        }
+        if (it.lsx) {
+          delSet.add(it.lsx);
+          delSet.add(it.lsx.toUpperCase());
+        }
       });
       localStorage.setItem("mimin_kho_tp_deleted_ids", JSON.stringify(Array.from(delSet)));
     } catch {}
@@ -963,13 +1062,23 @@ export default function KhoThanhPhamPage() {
     try {
       const { supabase } = await import("@/lib/supabase/client");
       if (supabase) {
-        await supabase.from("kho_thanh_pham").delete().eq("ma_sp", group.maSP);
+        await supabase.from("kho_thanh_pham").delete().or(`ma_sp.eq.${maSPClean},ma_sp.ilike.${maSPClean}`);
       }
     } catch (e) {
       console.error("Lỗi xóa kho_thanh_pham group:", e);
     }
 
-    // 3. Phát sự kiện
+    // 4. Đồng bộ xóa sang Danh mục sản phẩm (cả state, localStorage, và Supabase)
+    try {
+      addDeletedDanhMucSPId(maSPClean, maUpper, group.tenSP || "");
+      if (xoaSP) {
+        await xoaSP(maSPClean, user);
+      }
+    } catch (dmErr) {
+      console.warn("Lỗi đồng bộ xóa sang Danh mục:", dmErr);
+    }
+
+    // 5. Phát sự kiện
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(KHO_TP_CHANGED_EVENT));
       window.dispatchEvent(new CustomEvent("mimin:danh-muc-sp-changed"));
@@ -1050,12 +1159,17 @@ export default function KhoThanhPhamPage() {
     toast.success(`Đã lưu chi tiết màu ${cleanVariant.mau} & đồng bộ Danh mục sản phẩm`);
   };
 
-  const handleSaveSuaTong = async (updatedItems: SanPhamTP[], bgSelected?: Record<string, string>) => {
+  const handleSaveSuaTong = async (updatedItems: SanPhamTP[], bgSelected?: Record<string, string>, oldMaSPInput?: string) => {
     const maSP = updatedItems[0]?.maSP;
     if (!maSP) return;
+    const oldMaSP = (oldMaSPInput || maSP).trim();
+    const isMaChanged = Boolean(oldMaSP && oldMaSP.toUpperCase() !== maSP.toUpperCase());
     
-    // Merge into Kho Thành Phẩm
-    const otherItems = dsSanPham.filter(s => s.maSP !== maSP);
+    // Merge into Kho Thành Phẩm: loại bỏ cả maSP mới và oldMaSP để không bị duplicate/orphan
+    const otherItems = dsSanPham.filter(s => {
+      const sMa = (s.maSP || "").trim().toUpperCase();
+      return sMa !== maSP.toUpperCase() && sMa !== oldMaSP.toUpperCase();
+    });
     const updatedKho = [...updatedItems, ...otherItems];
     update(updatedKho);
 
@@ -1064,6 +1178,9 @@ export default function KhoThanhPhamPage() {
       try {
         const { supabase } = await import("@/lib/supabase/client");
         if (supabase) {
+          if (isMaChanged) {
+            await supabase.from("kho_thanh_pham").delete().ilike("ma_sp", oldMaSP);
+          }
           await supabase.from("kho_thanh_pham").upsert(updatedItems.map(toSupabaseRow), { onConflict: "id" });
         }
       } catch (err) {
@@ -1071,13 +1188,14 @@ export default function KhoThanhPhamPage() {
       }
     }
     
-    // Đồng bộ toàn diện sang Danh Mục SP (tồn kho, ảnh, giá, loại...)
+    // Đồng bộ toàn diện sang Danh Mục SP (tồn kho, ảnh, giá, loại, mã...)
     try {
       await dongBoSangDanhMucSP(maSP, updatedKho, { 
         tenSP: updatedItems[0].tenSP, 
         phanLoai: updatedItems[0].phanLoai,
         anhDaiDien: updatedItems[0].hinhAnh?.[0],
         thuongHieu: updatedItems[0].thuongHieu,
+        oldMaSP: isMaChanged ? oldMaSP : undefined,
       });
     } catch (dmErr) {
       console.warn("[KhoThanhPham] Lỗi đồng bộ Danh mục:", dmErr);

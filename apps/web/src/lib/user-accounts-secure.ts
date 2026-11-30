@@ -46,7 +46,9 @@ export const USER_ACCOUNTS_SECURE: UserAccount[] = [
   { id: "u24", email: "phuong@mimin.vn", passwordHash: PRECOMPUTED_HASHES["phuong123"], name: "Võ Thị Phương", role: "sewing", nhom: "gap", phongBan: "hoan-thien", maNV: "NV010", chucVu: "CN Gấp - Xếp", trangThai: "active" },
   { id: "u25", email: "tim@mimin.vn", passwordHash: PRECOMPUTED_HASHES["tim123"], name: "Tím", role: "sewing", nhom: "gap", phongBan: "hoan-thien", maNV: "NV015", chucVu: "CN Phân loại - Bao", trangThai: "active" },
   { id: "u26", email: "phien@mimin.vn", passwordHash: PRECOMPUTED_HASHES["phien123"], name: "Trần Thị Bé Phiên", role: "sewing", nhom: "gap", phongBan: "hoan-thien", maNV: "NV016", chucVu: "CN Gấp - Tem - Đóng bao", trangThai: "active" },
-  { id: "u27", email: "long@mimin.vn", passwordHash: PRECOMPUTED_HASHES["123456789"], name: "Dương Hoàng Long", role: "attendance", nhom: "cham-cong", phongBan: "Hành chính", maNV: "NV-016", chucVu: "Nhân sự", trangThai: "active" },];
+  { id: "u27", email: "long@mimin.vn", passwordHash: PRECOMPUTED_HASHES["123456789"], name: "Dương Hoàng Long", role: "attendance", nhom: "cham-cong", phongBan: "Hành chính", maNV: "NV-016", chucVu: "Nhân sự", trangThai: "active" },
+  { id: "u28", email: "vi@mimin.vn", passwordHash: PRECOMPUTED_HASHES["123456789"], name: "Phạm Quốc Vĩ", role: "attendance", nhom: "cham-cong", phongBan: "to-may", maNV: "NV-017", chucVu: "Nhân viên", trangThai: "active" },
+];
 // Verify helper
 export async function findUserByEmail(email: string, password: string): Promise<UserAccount | null> {
   const { verifyPasswordHash } = await import("./password-hash");
