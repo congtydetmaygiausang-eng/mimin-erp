@@ -169,11 +169,11 @@ export function LenhCatListView({
       if (stage === "ui") return p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi");
       if (stage === "dong-goi") return p.id === "dong_goi" || p.tenCongDoan?.toLowerCase().includes("đóng gói");
       if (stage === "lenh-cat") {
-        const dongGoi = (lc.phanCong || []).find((pItem: any) => pItem.id === "dong_goi" || pItem.id === "dongGoi" || pItem.tenCongDoan?.toLowerCase().includes("đóng gói"));
-        if (dongGoi) return p.id === dongGoi.id;
-        const lastActive = (lc.phanCong || []).slice().reverse().find((pItem: any) => pItem.trangThaiCD === "dang_lam" || pItem.trangThaiCD === "hoan_thanh");
+        const inProgress = (lc.phanCong || []).find((pItem: any) => pItem.trangThaiCD === "dang_lam");
+        if (inProgress) return p.id === inProgress.id;
+        const lastActive = (lc.phanCong || []).slice().reverse().find((pItem: any) => pItem.trangThaiCD === "hoan_thanh");
         if (lastActive) return p.id === lastActive.id;
-        return true;
+        return (lc.phanCong || [])[0] ? p.id === (lc.phanCong || [])[0].id : true;
       }
       return false;
     });
@@ -195,7 +195,22 @@ export function LenhCatListView({
       ? ((lc as any).phuTrachSX || (lc as any).phuTrachCat || pc?.nguoiTen || "Xưởng nhà")
       : (pc?.nguoiTen || (pc as any)?.nguoiPhuTrach?.ten || "Chưa phân công");
     const nguoiTen = resolveTenNhanSu(rawNguoiTen, dsNhanSu);
-    const tt = (pc?.trangThaiCD as TrangThaiCongDoan) || (lc.trangThai === "HoanThanh" ? "hoan_thanh" : "cho_giao");
+    let tt: TrangThaiCongDoan = "cho_giao";
+    if (stage === "lenh-cat") {
+      if (lc.trangThai === "DangCat") tt = "dang_lam";
+      else if (lc.trangThai === "HoanThanh") tt = "hoan_thanh";
+      else if (lc.trangThai === "ChuyenTiep") tt = "dang_lam";
+      else tt = "cho_giao";
+    } else {
+      const rawTT = pc?.trangThaiCD as any;
+      if (rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao") {
+        tt = rawTT;
+      } else if (rawTT === "chua_bat_dau") {
+        tt = "cho_giao";
+      } else {
+        tt = lc.trangThai === "HoanThanh" ? "hoan_thanh" : (lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao");
+      }
+    }
 
     return {
       pc,
