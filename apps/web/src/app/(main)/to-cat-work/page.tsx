@@ -23,7 +23,7 @@ import { canAccessStage } from "@/lib/account-access";
 import { can } from "@/lib/permissions";
 
 export default function CongViecCatPage() {
-  const { dsLenhCat, capNhatCongDoan, capNhatTrangThai, suaLenhCat } = useLenhCat();
+  const { dsLenhCat, capNhatCongDoan, capNhatTrangThai, suaLenhCat, xoaLenhCat } = useLenhCat();
   const { themPhanCong } = usePhanCong();
   const { themGiaoDich } = useKho();
   const { user } = useSession();
@@ -250,6 +250,13 @@ export default function CongViecCatPage() {
         onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
         onGiaCongClick={(lc, type) => setModalGiaCong({ id: lc.id, type: type || "ao" })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
+        onDeleteClick={(lc) => {
+          const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
+          if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
+            xoaLenhCat(lc.id, user!);
+            toast.success(`Đã xoá lệnh cắt ${lc.id}`);
+          }
+        }}
         emptyMessage="Chưa có lệnh cắt nào được giao"
         renderCard={(lc) => {
           const pc = getPhanCongCat(lc) as any;

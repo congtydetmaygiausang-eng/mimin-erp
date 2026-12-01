@@ -130,6 +130,18 @@ export const USERS: UserAccount[] = [
     laCongNhan: false,
     sdt: "",
   },
+  {
+    id: "vi",
+    maNV: "NV-017",
+    email: "vi@mimin.vn",
+    name: "Phạm Quốc Vĩ",
+    role: "attendance",
+    chucVu: "Nhân viên",
+    phongBan: "to-may",
+    nhom: "cham-cong",
+    laCongNhan: true,
+    sdt: "0329776613",
+  },
 ];
 
 // ============ HELPER FUNCTIONS ============

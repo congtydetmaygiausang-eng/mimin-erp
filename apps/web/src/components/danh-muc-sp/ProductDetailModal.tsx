@@ -33,7 +33,7 @@ export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddTo
     let slFromMauMap = 0;
     if (tonKhoTheoMau && Object.keys(tonKhoTheoMau).length > 0) {
       slFromMauMap = Object.values(tonKhoTheoMau).reduce(
-        (sum, tonMau) => sum + (tonMau || []).reduce((s, row) => s + (row.sl || 0), 0),
+        (sum, tonMau) => sum + (Array.isArray(tonMau) ? tonMau : []).reduce((s, row) => s + (row.sl || 0), 0),
         0
       );
     }
@@ -89,7 +89,22 @@ export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddTo
               <video ref={videoRef} src={selectedVideo} autoPlay loop muted playsInline controls className="absolute inset-0 w-full h-full object-cover" />
             ) : selectedImage ? (
               <div className="absolute inset-0 w-full h-full cursor-zoom-in" onClick={() => setShowFullScreen(true)}>
-                <img src={selectedImage} alt={sp.tenSP} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.05]" />
+                <img
+                  src={selectedImage}
+                  alt={sp.tenSP}
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.05]"
+                  onError={(e) => {
+                    const target = e.currentTarget;
+                    const spCode = (sp.id || (sp as any).maSP || "").trim();
+                    if (spCode && !target.dataset.triedFallback) {
+                      target.dataset.triedFallback = "1";
+                      target.src = `/product-models/${spCode}.png`;
+                    } else if (target.src.endsWith(".png") && !target.dataset.triedJpg) {
+                      target.dataset.triedJpg = "1";
+                      target.src = `/product-models/${spCode}.jpg`;
+                    }
+                  }}
+                />
                 <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center pointer-events-none">
                     <Maximize2 className="w-12 h-12 text-white opacity-0 group-hover:opacity-100 transition-all scale-75 group-hover:scale-100 drop-shadow-lg" />
                 </div>
@@ -305,16 +320,20 @@ export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddTo
               <div className="bg-gradient-to-br from-white to-slate-50 rounded-[24px] p-6 shadow-sm border border-slate-200/60 flex flex-col">
                 <div className="text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] mb-5">Thông số Size & Tỉ lệ</div>
                 <div className="flex flex-wrap gap-4 items-center justify-center flex-1">
-                  {sp.bangSize?.sizes.map((s, idx) => (
-                    <div key={s} className="flex flex-col items-center group">
-                      <div className="w-14 h-14 rounded-[16px] bg-white border-2 border-slate-200 flex items-center justify-center font-black text-xl text-slate-700 shadow-sm transition-all group-hover:border-cyan-400 group-hover:text-cyan-600 group-hover:-translate-y-1 mb-2">
-                        {s}
+                  {(sp.bangSize?.sizes || []).length > 0 ? (
+                    (sp.bangSize?.sizes || []).map((s, idx) => (
+                      <div key={s} className="flex flex-col items-center group">
+                        <div className="w-14 h-14 rounded-[16px] bg-white border-2 border-slate-200 flex items-center justify-center font-black text-xl text-slate-700 shadow-sm transition-all group-hover:border-cyan-400 group-hover:text-cyan-600 group-hover:-translate-y-1 mb-2">
+                          {s}
+                        </div>
+                        <div className="text-xs font-bold text-slate-400 bg-slate-100 px-3 py-1 rounded-full border border-slate-200 group-hover:bg-cyan-50 group-hover:text-cyan-600 group-hover:border-cyan-200 transition-colors">
+                          TL: {sp.bangSize?.ratios?.[idx] ?? 1}
+                        </div>
                       </div>
-                      <div className="text-xs font-bold text-slate-400 bg-slate-100 px-3 py-1 rounded-full border border-slate-200 group-hover:bg-cyan-50 group-hover:text-cyan-600 group-hover:border-cyan-200 transition-colors">
-                        TL: {sp.bangSize?.ratios[idx]}
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  ) : (
+                    <div className="text-sm font-semibold text-slate-400 italic">Tiêu chuẩn S, M, L, XL, 2XL</div>
+                  )}
                 </div>
               </div>
             </div>
@@ -338,7 +357,7 @@ export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddTo
                     const entry = Object.entries(tonKhoTheoMau).find(([k]) => k.trim().toLowerCase() === mauNorm);
                     if (entry) tonMau = entry[1];
                   }
-                  let tongMau = (tonMau || []).reduce((s, x) => s + (x.sl || 0), 0);
+                  let tongMau = (Array.isArray(tonMau) ? tonMau : []).reduce((s, x) => s + (x.sl || 0), 0);
                   if (tongMau === 0 && m.soLuongKho !== undefined && Number(m.soLuongKho) > 0) {
                     tongMau = Number(m.soLuongKho);
                   }

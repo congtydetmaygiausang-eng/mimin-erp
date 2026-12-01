@@ -5,11 +5,14 @@ import {
   Scissors, Package, Calendar, CheckCircle2, Clock,
   AlertTriangle, Eye, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
-  ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User
+  ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
+  Trash2
 } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
-import { LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useSession } from "@/components/session-provider";
+import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { DateDisplay } from "./DateDisplay";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
@@ -33,6 +36,7 @@ interface Props {
   onTyLeClick?: (lc: LenhCat) => void;
   onGiaCongClick?: (lc: LenhCat, type?: "ao" | "quan") => void;
   onActionClick?: (lc: LenhCat) => void;
+  onDeleteClick?: (lc: LenhCat) => void;
   getStagePC?: (lc: LenhCat) => any;
   renderExpandedRow?: (lc: LenhCat) => React.ReactNode;
 }
@@ -146,9 +150,29 @@ export function LenhCatListView({
   onTyLeClick,
   onGiaCongClick,
   onActionClick,
+  onDeleteClick,
   getStagePC,
   renderExpandedRow,
 }: Props) {
+  const { xoaLenhCat } = useLenhCat();
+  let currentUser: any = null;
+  try {
+    const session = useSession();
+    currentUser = session?.user;
+  } catch {}
+
+  const handleDelete = (lc: LenhCat) => {
+    if (onDeleteClick) {
+      onDeleteClick(lc);
+      return;
+    }
+    const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
+    if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
+      xoaLenhCat(lc.id, currentUser);
+      toast.success(`Đã xoá lệnh cắt ${lc.id}`);
+    }
+  };
+
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [printModalLC, setPrintModalLC] = useState<LenhCat | null>(null);
@@ -169,11 +193,11 @@ export function LenhCatListView({
       if (stage === "ui") return p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi");
       if (stage === "dong-goi") return p.id === "dong_goi" || p.tenCongDoan?.toLowerCase().includes("đóng gói");
       if (stage === "lenh-cat") {
-        const dongGoi = (lc.phanCong || []).find((pItem: any) => pItem.id === "dong_goi" || pItem.id === "dongGoi" || pItem.tenCongDoan?.toLowerCase().includes("đóng gói"));
-        if (dongGoi) return p.id === dongGoi.id;
-        const lastActive = (lc.phanCong || []).slice().reverse().find((pItem: any) => pItem.trangThaiCD === "dang_lam" || pItem.trangThaiCD === "hoan_thanh");
+        const inProgress = (lc.phanCong || []).find((pItem: any) => pItem.trangThaiCD === "dang_lam");
+        if (inProgress) return p.id === inProgress.id;
+        const lastActive = (lc.phanCong || []).slice().reverse().find((pItem: any) => pItem.trangThaiCD === "hoan_thanh");
         if (lastActive) return p.id === lastActive.id;
-        return true;
+        return (lc.phanCong || [])[0] ? p.id === (lc.phanCong || [])[0].id : true;
       }
       return false;
     });
@@ -195,7 +219,22 @@ export function LenhCatListView({
       ? ((lc as any).phuTrachSX || (lc as any).phuTrachCat || pc?.nguoiTen || "Xưởng nhà")
       : (pc?.nguoiTen || (pc as any)?.nguoiPhuTrach?.ten || "Chưa phân công");
     const nguoiTen = resolveTenNhanSu(rawNguoiTen, dsNhanSu);
-    const tt = (pc?.trangThaiCD as TrangThaiCongDoan) || (lc.trangThai === "HoanThanh" ? "hoan_thanh" : "cho_giao");
+    let tt: TrangThaiCongDoan = "cho_giao";
+    if (stage === "lenh-cat") {
+      if (lc.trangThai === "DangCat") tt = "dang_lam";
+      else if (lc.trangThai === "HoanThanh") tt = "hoan_thanh";
+      else if (lc.trangThai === "ChuyenTiep") tt = "dang_lam";
+      else tt = "cho_giao";
+    } else {
+      const rawTT = pc?.trangThaiCD as any;
+      if (rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao") {
+        tt = rawTT;
+      } else if (rawTT === "chua_bat_dau") {
+        tt = "cho_giao";
+      } else {
+        tt = lc.trangThai === "HoanThanh" ? "hoan_thanh" : (lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao");
+      }
+    }
 
     return {
       pc,
@@ -357,7 +396,7 @@ export function LenhCatListView({
                       {stage === "cat" ? "Cắt TT" : "SL Đạt"}
                     </div>
                     <div className="font-mono font-black text-emerald-700 text-sm mt-0.5">
-                      {currentDone.toLocaleString()}
+                      {currentDone > 0 ? currentDone.toLocaleString() : "-"}
                     </div>
                   </div>
                   <div>
@@ -455,6 +494,13 @@ export function LenhCatListView({
                       Nhập SL
                     </button>
                     <button
+                      onClick={() => handleDelete(lc)}
+                      className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200"
+                      title={`Xóa lệnh cắt ${lc.id}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                    <button
                       onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
                       className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600"
                     >
@@ -502,22 +548,22 @@ export function LenhCatListView({
       {/* ===== DESKTOP LIST VIEW (>= md) ===== */}
       {/* Tách cột Mã SP và In/Thêu riêng, ảnh rõ nét bấm vào xem to, chữ rõ ràng dễ đọc */}
       <div className="hidden md:block overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs min-w-[1250px] table-fixed">
+        <table className="w-full text-left border-collapse text-xs min-w-[1450px] table-fixed">
           <colgroup>
-            <col style={{ width: "38px" }} />  {/* STT */}
-            <col style={{ width: "65px" }} />  {/* Cột Ảnh (Bấm để xem to) */}
-            <col style={{ width: "80px" }} />  {/* CỘT RIÊNG: Mã Sản Phẩm */}
-            <col style={{ width: "105px" }} /> {/* CỘT RIÊNG: Loại Sản Phẩm */}
-            <col style={{ width: "215px" }} /> {/* Lệnh & Tên SP */}
-            <col style={{ width: "105px" }} /> {/* Hạn Giao */}
-            <col style={{ width: "85px" }} />  {/* Kế Hoạch */}
-            <col style={{ width: "90px" }} />  {/* SL Đạt */}
-            <col style={{ width: "80px" }} />  {/* Lỗi/Hụt */}
-            <col style={{ width: "145px" }} /> {/* Người phụ trách */}
-            <col style={{ width: "110px" }} /> {/* Trạng Thái */}
-            <col style={{ width: "115px" }} /> {/* Màu sắc */}
-            <col style={{ width: "85px" }} />  {/* CỘT RIÊNG: Logo In/Thêu */}
-            <col style={{ width: "170px" }} /> {/* Thao tác */}
+            <col style={{ width: "36px" }} />  {/* STT */}
+            <col style={{ width: "56px" }} />  {/* Cột Ảnh (Bấm để xem to) */}
+            <col style={{ width: "75px" }} />  {/* CỘT RIÊNG: Mã Sản Phẩm */}
+            <col style={{ width: "95px" }} />  {/* CỘT RIÊNG: Loại Sản Phẩm */}
+            <col style={{ width: "195px" }} /> {/* Lệnh & Tên SP */}
+            <col style={{ width: "95px" }} />  {/* Hạn Giao */}
+            <col style={{ width: "75px" }} />  {/* Kế Hoạch */}
+            <col style={{ width: "75px" }} />  {/* SL Đạt */}
+            <col style={{ width: "68px" }} />  {/* Lỗi/Hụt */}
+            <col style={{ width: "135px" }} /> {/* Người phụ trách */}
+            <col style={{ width: "105px" }} /> {/* Trạng Thái */}
+            <col style={{ width: "110px" }} /> {/* Màu sắc */}
+            <col style={{ width: "75px" }} />  {/* CỘT RIÊNG: Logo In/Thêu */}
+            <col style={{ width: "255px" }} /> {/* Thao tác - chuẩn 5 nút thẳng hàng, không tràn */}
           </colgroup>
           <thead>
             <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600 tracking-wider">
@@ -786,40 +832,54 @@ export function LenhCatListView({
 
                       {/* Thao tác */}
                       <td className="py-2.5 px-2 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5 flex-nowrap">
+                          {/* Sửa */}
                           <button
                             onClick={() => onActionClick?.(lc)}
-                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
                             title="Xem và chỉnh sửa Lệnh Cắt"
                           >
                             <Edit2 className="w-3.5 h-3.5 text-slate-600" />
                             <span>Sửa</span>
                           </button>
 
+                          {/* In phiếu */}
                           <button
                             onClick={() => setPrintModalLC(lc)}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors"
+                            className="inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors shrink-0"
                             title="In phiếu A4 (Lệnh Cắt / Kiểm Đếm)"
                           >
                             <Printer className="w-4 h-4" />
                           </button>
 
+                          {/* Nhập SL */}
                           <button
                             onClick={() => {
                               if (onTyLeClick) onTyLeClick(lc);
                               else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0]);
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap flex items-center gap-1 active:scale-95"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
                             title="Nhập số lượng & tỷ lệ size"
                           >
                             <CheckSquare className="w-3.5 h-3.5" />
                             <span>Nhập SL</span>
                           </button>
 
+                          {/* Xóa */}
+                          <button
+                            onClick={() => handleDelete(lc)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
+                            title={`Xóa lệnh cắt ${lc.id}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            <span>Xóa</span>
+                          </button>
+
+                          {/* Mở rộng chi tiết màu */}
                           <button
                             onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
-                            title={isExpanded ? "Thu gọn" : "Xem chi tiết"}
+                            className="inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors shrink-0"
+                            title={isExpanded ? "Thu gọn" : "Xem chi tiết màu"}
                           >
                             {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                           </button>

@@ -11,6 +11,7 @@ import {
   normalizeChamCongFromDB,
   tinhLuongTheoNgayCong,
   tinhPhanTramNgayCong,
+  tinhBuCongChuNhatNghi,
   tongHopChamCong,
   type ChamCongRecord,
 } from "@/lib/cham-cong";
@@ -88,10 +89,13 @@ export function BangLuongNV({ nv, luongSP, onClose }: { nv: NhanSuExt; luongSP: 
     (r) => r.maNV.trim().toUpperCase() === nv.maNV.trim().toUpperCase()
   );
   const attSummary = tongHopChamCong(empRecords);
-  const tyLeCong = tinhPhanTramNgayCong(attSummary.ngayCong, CHUAN_NGAY_CONG_THANG);
+  const nowDate = new Date();
+  const ngayChuNhatNghi = tinhBuCongChuNhatNghi(nowDate.getFullYear(), nowDate.getMonth() + 1, empRecords, attSummary);
+  const congTinhLuong = attSummary.ngayCong + ngayChuNhatNghi;
+  const tyLeCong = tinhPhanTramNgayCong(congTinhLuong, CHUAN_NGAY_CONG_THANG);
   const luongCoBanThang = nv.luongCung || 0;
   const luongTheoCong = hasAttendance
-    ? tinhLuongTheoNgayCong(luongCoBanThang, attSummary.ngayCong, CHUAN_NGAY_CONG_THANG)
+    ? tinhLuongTheoNgayCong(luongCoBanThang, congTinhLuong, CHUAN_NGAY_CONG_THANG)
     : luongCoBanThang;
   const baoHiem = luongCoBanThang * 0.105;
   const thucNhan = Math.max(0, luongTheoCong - baoHiem + (luongSP || 0));
@@ -111,10 +115,10 @@ export function BangLuongNV({ nv, luongSP, onClose }: { nv: NhanSuExt; luongSP: 
             <div>
               <div className="text-xs opacity-70">Ngày công ({CHUAN_NGAY_CONG_THANG} chuẩn)</div>
               <div className="text-lg font-bold text-teal-700">
-                {attSummary.ngayCong}/{CHUAN_NGAY_CONG_THANG}
+                {congTinhLuong}/{CHUAN_NGAY_CONG_THANG}
               </div>
               <div className="text-[11px] opacity-70">
-                {hasAttendance ? `${tyLeCong}% · Phép ${attSummary.ngayPhep}` : "Chưa có chấm công"}
+                {hasAttendance ? `${tyLeCong}%${ngayChuNhatNghi > 0 ? ` · +${ngayChuNhatNghi}CN` : ""} · Phép ${attSummary.ngayPhep}` : "Chưa có chấm công"}
               </div>
             </div>
             <div>

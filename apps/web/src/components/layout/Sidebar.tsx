@@ -201,6 +201,7 @@ const NAV: NavItem[] = [
     color: "border-violet-400", iconColor: "text-violet-300",
     ...cardStyle("from-violet-500", "to-purple-600", "from-violet-50", "to-purple-50", "text-violet-900"),
     subItems: [
+      { href: "/danh-muc-du-lieu", label: "Tổng quan danh mục", icon: LayoutDashboard, iconColor: "text-teal-300", permModule: "nha-cung-cap" },
       { href: "/danh-muc-sp", label: "Danh mục sản phẩm", icon: Shirt, iconColor: "text-violet-400", permModule: "danh-muc-sp" },
       { href: "/nhan-su", label: "Nhân sự", icon: Users, iconColor: "text-blue-400", permModule: "nhan-su" },
       { href: "/khach-hang", label: "Khách hàng", icon: Users, iconColor: "text-emerald-400", permModule: "khach-hang" },

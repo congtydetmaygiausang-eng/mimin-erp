@@ -230,7 +230,8 @@ export default function KhoPhuLieuPage() {
       const standard28Nut = KHO_VAT_TU.filter((item) => /^NUT-(0[1-9]|[12][0-9])$/.test(item.maVT));
 
       const newBoList: KhoVai[] = standard28Bo.map((defaultBo, idx) => {
-        const vaiItem = dsVai[idx];
+        const vaiSku = defaultBo.maVT.replace("BO-", "VAI-");
+        const vaiItem = dsVai.find((v) => v.sku === vaiSku) || dsVai[idx];
         const colorName = vaiItem?.mau_sac || vaiItem?.ten_vt || defaultBo.mauSac;
         const img = vaiItem?.hinh_anh || readSharedImage(vaiItem?.ghi_chu) || defaultBo.hinhAnh;
         return {
@@ -238,12 +239,13 @@ export default function KhoPhuLieuPage() {
           tenVT: `Bo Cổ Trơn - ${colorName}`,
           mauSac: colorName,
           hinhAnh: img,
-          ghiChu: `Đồng bộ từ vải ${vaiItem?.sku || `VAI-${String(idx + 1).padStart(2, "0")}`} (${colorName})`,
+          ghiChu: `Đồng bộ từ vải ${vaiSku} (${colorName})`,
         };
       });
 
       const newNutList: KhoVai[] = standard28Nut.map((defaultNut, idx) => {
-        const vaiItem = dsVai[idx];
+        const vaiSku = defaultNut.maVT.replace("NUT-", "VAI-");
+        const vaiItem = dsVai.find((v) => v.sku === vaiSku) || dsVai[idx];
         const colorName = vaiItem?.mau_sac || vaiItem?.ten_vt || defaultNut.mauSac;
         const img = vaiItem?.hinh_anh || readSharedImage(vaiItem?.ghi_chu) || defaultNut.hinhAnh;
         return {
@@ -251,7 +253,7 @@ export default function KhoPhuLieuPage() {
           tenVT: `Nút - ${colorName}`,
           mauSac: colorName,
           hinhAnh: img,
-          ghiChu: `Đồng bộ từ vải ${vaiItem?.sku || `VAI-${String(idx + 1).padStart(2, "0")}`} (${colorName})`,
+          ghiChu: `Đồng bộ từ vải ${vaiSku} (${colorName})`,
         };
       });
 

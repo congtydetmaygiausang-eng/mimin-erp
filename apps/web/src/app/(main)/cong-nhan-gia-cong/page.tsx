@@ -20,6 +20,7 @@ import {
 import { usePermission } from "@/components/PermissionGuard";
 import { useSession } from "@/components/session-provider";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
+import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { toast } from "sonner";
 
 const LOAI_TABS: { key: LoaiHang | "ALL"; label: string; emoji: string; color: string }[] = [
@@ -85,94 +86,132 @@ export default function CongNhanGiaCongPage() {
   }
 
   return (
-    <div className="space-y-5 animate-fade-in">
-      {/* Executive Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl p-5 md:p-6 bg-gradient-to-r from-amber-500/10 via-teal-500/10 to-emerald-500/10 border border-teal-500/20 backdrop-blur-sm shadow-sm">
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
-                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                Lực Lượng Dự Phòng & Thầu Phụ
-              </span>
-              <span className="text-xs text-slate-500 font-medium">27 Xưởng & Thợ Chờ Việc</span>
+    <div className="space-y-5 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
+      {/* Tab navigation chuyển nhanh giữa các trang Danh Mục Dữ Liệu */}
+      <DanhMucDuLieuTabs />
+
+      {/* ========================================================================= */}
+      {/* 1. HERO HEADER BANNER ĐẲNG CẤP (THẺ XANH CHUẨN NHÂN SỰ)                    */}
+      {/* ========================================================================= */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-teal-800 via-teal-700 to-cyan-800 p-5 md:p-6 text-white shadow-lg border border-teal-600/30">
+        <div className="relative z-10 flex flex-col gap-6">
+          {/* Top row: Tiêu đề + Hành động */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white backdrop-blur-md border border-white/20">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Quản Trị Nhân Công · Lực Lượng Dự Phòng & Thầu Phụ May Mặc
+              </div>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+                <Hammer className="w-7 h-7 text-teal-200" />
+                Công Nhân Gia Công Dự Phòng
+              </h1>
+              <p className="text-xs md:text-sm text-teal-100 max-w-2xl leading-relaxed">
+                Hồ sơ {stats.tong} công nhân & xưởng may backup · <b className="text-emerald-200 font-bold">{stats.sanSang} sẵn sàng nhận việc</b> · Chi viện đơn hàng gấp & xử lý quá tải.
+              </p>
             </div>
-            <h1 className="text-2xl md:text-3xl font-black tracking-tight text-slate-800 dark:text-white flex items-center gap-2.5">
-              <Hammer className="w-7 h-7 text-amber-600 dark:text-amber-400" />
-              Công Nhân Gia Công Dự Phòng
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              {stats.tong} công nhân / xưởng · <b className="text-emerald-600 font-bold">{stats.sanSang} sẵn sàng nhận đơn</b> · {stats.tamNgung} tạm ngưng · {stats.hetViec} hết việc
-            </p>
+
+            {/* Action buttons */}
+            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              <button
+                onClick={() => setShowForm({ mode: "add" })}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-teal-700 stroke-[3]" />
+                Thêm Công Nhân / Xưởng
+              </button>
+            </div>
           </div>
-          <button
-            onClick={() => setShowForm({ mode: "add" })}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-amber-600 to-teal-600 hover:from-amber-700 hover:to-teal-700 text-white shadow-md shadow-amber-500/20 transition hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0"
-          >
-            <Plus className="w-4 h-4" /> Thêm Công Nhân / Xưởng
-          </button>
+
+          {/* Bottom row: 4 Stat Cards kính mờ đồng nhất giao diện */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 pt-1">
+            {/* Card 1: Tổng công nhân / xưởng */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Users className="w-4 h-4" /> Tổng đơn vị
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Backup
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {stats.tong} <span className="text-sm font-semibold text-teal-200">đơn vị</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Toàn bộ danh bạ backup
+              </div>
+            </div>
+
+            {/* Card 2: Đang sẵn sàng nhận việc */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Sẵn sàng nhận việc
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 font-medium border border-emerald-300/30">
+                  Sẵn sàng
+                </span>
+              </div>
+              <div className="text-2xl font-black text-emerald-200 mt-2 tabular-nums">
+                {stats.sanSang} <span className="text-sm font-semibold text-teal-200">đơn vị</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Có thể điều phối ngay lập tức
+              </div>
+            </div>
+
+            {/* Card 3: Tổng thợ may sẵn có */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Briefcase className="w-4 h-4 text-amber-300" /> Tổng thợ may
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-medium border border-amber-300/30">
+                  Nhân lực
+                </span>
+              </div>
+              <div className="text-2xl font-black text-amber-200 mt-2 tabular-nums">
+                {stats.tongTho} <span className="text-sm font-semibold text-teal-200">thợ</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Năng lực chi viện tối đa
+              </div>
+            </div>
+
+            {/* Card 4: Chuyên môn may */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Shirt className="w-4 h-4 text-cyan-300" /> Chuyên môn may
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Chuyên môn
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {Object.keys(stats.theoLoai).length} <span className="text-sm font-semibold text-teal-200">phân loại</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Cổ tròn, trụ, polo, thun...
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* Info Callout */}
-      <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 p-3.5 shadow-sm">
+      <div className="rounded-2xl border border-amber-200/80 bg-amber-50/60 dark:bg-amber-950/30 dark:border-amber-900/60 p-4 shadow-xs">
         <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
           <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 flex-shrink-0" />
-          <div>
+          <div className="leading-relaxed">
             <span className="font-bold text-amber-800 dark:text-amber-300">Khác với 35 Đối tác Gia công chính thức:</span> Đây là danh sách các xưởng nhỏ, thợ may rảnh tay, dùng để backup khi 35 đối tác chính thức kín lịch hoặc cần chi viện gấp cho đơn hàng tiến độ nhanh. Dùng để tra cứu nhanh SĐT, Zalo, chuyên môn và số lượng thợ.
           </div>
         </div>
       </div>
 
-      {/* 4 KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-slate-200/80 bg-white/90 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Tổng công nhân / xưởng</span>
-            <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-600">
-              <Users className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-slate-800">{stats.tong}</div>
-          <div className="mt-1 text-xs text-slate-500 font-medium">Toàn bộ danh bạ backup</div>
-        </div>
-
-        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-emerald-700">Đang sẵn sàng nhận việc</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-600">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-emerald-700">{stats.sanSang}</div>
-          <div className="mt-1 text-xs text-emerald-600 font-semibold">Có thể điều phối ngay</div>
-        </div>
-
-        <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-amber-700">Tổng thợ may sẵn có</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600">
-              <Briefcase className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">{stats.tongTho} thợ</div>
-          <div className="mt-1 text-xs text-amber-700 font-medium">Năng lực chi viện tối đa</div>
-        </div>
-
-        <div className="rounded-xl border border-teal-200/80 bg-teal-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-teal-700">Chuyên môn may</span>
-            <div className="w-8 h-8 rounded-lg bg-teal-100 flex items-center justify-center text-teal-600">
-              <Shirt className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-teal-700">{Object.keys(stats.theoLoai).length} phân loại</div>
-          <div className="mt-1 text-xs text-teal-700 font-medium">Cổ tròn, trụ, polo, thun...</div>
-        </div>
-      </div>
-
       {/* Filters & Search */}
-      <div className="rounded-xl border border-slate-200/80 bg-white/90 p-4 shadow-sm space-y-3">
+      <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5 flex-1">
             {LOAI_TABS.map((tab) => {
@@ -182,15 +221,15 @@ export default function CongNhanGiaCongPage() {
                 <button
                   key={tab.key}
                   onClick={() => setLoaiFilter(tab.key)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                     active
-                      ? "bg-amber-600 text-white shadow-sm"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      ? "bg-teal-600 text-white shadow-xs"
+                      : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
                   }`}
                 >
                   <span>{tab.emoji}</span>
                   {tab.label}
-                  <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${active ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}>
+                  <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${active ? "bg-white/20 text-white" : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300"}`}>
                     {count}
                   </span>
                 </button>
@@ -202,7 +241,7 @@ export default function CongNhanGiaCongPage() {
             <select
               value={trangThaiFilter}
               onChange={(e) => setTrangThaiFilter(e.target.value as any)}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500"
             >
               <option value="ALL">Tất cả trạng thái</option>
               <option value="san_sang">🟢 Sẵn sàng</option>
@@ -213,22 +252,29 @@ export default function CongNhanGiaCongPage() {
           </div>
         </div>
 
-        <div className="relative max-w-md">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            className="w-full pl-9 pr-8 py-2 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-            placeholder="Tìm tên thợ, xưởng, SĐT, địa chỉ, ghi chú..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button
-              onClick={() => setSearch("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+        {/* Thanh tìm kiếm toàn năng */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-col sm:flex-row items-center gap-3">
+          <div className="relative w-full flex-1">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-600 dark:text-teal-400" />
+            <input
+              className="w-full pl-11 pr-10 py-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
+              placeholder="Tìm tên thợ, xưởng, SĐT, địa chỉ, ghi chú..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap self-end sm:self-center">
+            Hiển thị: <b className="text-teal-700 dark:text-teal-400 font-mono">{filtered.length}</b> / {dsCongNhan.length} công nhân
+          </span>
         </div>
       </div>
 

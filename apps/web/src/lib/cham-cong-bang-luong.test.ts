@@ -26,7 +26,7 @@ import {
   type ChamCongRecord,
   type TrangThaiChamCong,
 } from "./cham-cong";
-import { tinhBangLuongThang } from "./bang-luong-engine";
+import { tinhBangLuongThang, tinhChiTietNghiPhieuLuong } from "./bang-luong-engine";
 import { canView, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, type Role } from "./permissions";
 
 const TS = "2026-11-12T00:00:00.000Z";
@@ -444,4 +444,110 @@ test("quy che chu nhat cach tuan lam nua buoi (08:00 - 12:00) tinh tron 1 ngay c
   assert.equal(workingSunCount, 3); // Ngay 1, 15, 29
   assert.equal(offSunCount, 2);     // Ngay 8, 22
   assert.equal(weekdaysCount + workingSunCount, CHUAN_NGAY_CONG_THANG); // 25 + 3 = 28 cong chuan
+});
+
+test("tinhChiTietNghiPhieuLuong chi bao khong phep theo du lieu cham cong that, khong suy dien tu 28 - ngayCong", () => {
+  // Truong hop NV09 di lam 26 ngay (25 T2-T7 + CN 29/11), khong co ngay nao bi cham nghi-khong-phep hay nghi-phep
+  // Thang 11/2026 truoc moc 29/11 co 26 ngay mo xuong -> bu 2 ngay CN nghi huong luong = 28/28 cong (100%)
+  const daysNov = getDaysInMonth("2026-11");
+  const records26: ChamCongRecord[] = daysNov
+    .filter((d) => d.getDay() !== 0 || d.getDate() === 29)
+    .map((d, idx) => {
+      const iso = `2026-11-${String(d.getDate()).padStart(2, "0")}`;
+      return makeRecord(`NV09-${idx + 1}`, "NV09", iso, "di-lam", {
+        soGioTangCa: idx === 0 ? 13 : 0,
+      });
+    });
+  const employees = [
+    { ma: "NV09", ten: "Lê Tuấn Thành", boPhan: "Sản xuất", donGia: 0, luongCung: 10_000_000 },
+  ];
+
+  const payroll = tinhBangLuongThang(11, 2026, [], employees, records26);
+  const nv09 = payroll.find((r) => r.maNV === "NV09")!;
+
+  assert.equal(nv09.ngayCongThucTe, 26);
+  assert.equal(nv09.ngayChuNhatNghi, 2);
+  assert.equal(nv09.ngayCongHuongLuong, 28);
+  assert.equal(nv09.tyLeNgayCong, 100);
+  assert.equal(nv09.tienCong, 10_000_000);
+  assert.equal(nv09.tienTangCa, 546_221);
+  assert.equal(nv09.thucNhan, 10_546_221);
+  assert.equal(nv09.ngayPhep, 0);
+  assert.equal(nv09.ngayKhongPhep, 0);
+
+  const detail = tinhChiTietNghiPhieuLuong(nv09);
+  assert.equal(detail.soNgayNghiKhongPhep, 0);
+  assert.equal(detail.soNgayNghiPhep, 0);
+  assert.equal(detail.soNgayChuaChamHoacNghiChuNhat, 0);
+  assert.equal(detail.diLamDu, true);
+
+  // Truong hop co cham nghi-khong-phep that (1 ngay) + 27 ngay di lam
+  const detailKP = tinhChiTietNghiPhieuLuong({
+    ngayCongHuongLuong: 27,
+    ngayCongThucTe: 27,
+    ngayCongChuan: 28,
+    ngayPhep: 0,
+    ngayKhongPhep: 1,
+    coDuLieuChamCong: true,
+  });
+  assert.equal(detailKP.soNgayNghiKhongPhep, 1);
+  assert.equal(detailKP.soNgayChuaChamHoacNghiChuNhat, 0);
+  assert.equal(detailKP.diLamDu, false);
+
+  // Truong hop thang 2/2027 (28 ngay: 24 T2-T7 + 2 CN lam = 26 ngay mo xuong, 2 CN nghi)
+  const daysFeb = getDaysInMonth("2027-02");
+  const recordsFebFull: ChamCongRecord[] = daysFeb
+    .filter((d) => {
+      const iso = `2027-02-${String(d.getDate()).padStart(2, "0")}`;
+      return d.getDay() !== 0 || isWorkingSunday(iso);
+    })
+    .map((d, idx) =>
+      makeRecord(`FEB-${idx + 1}`, "NV09", `2027-02-${String(d.getDate()).padStart(2, "0")}`, "di-lam")
+    );
+  assert.equal(recordsFebFull.length, 26);
+  const febPayroll = tinhBangLuongThang(2, 2027, [], employees, recordsFebFull);
+  const febNv09 = febPayroll[0];
+  assert.equal(febNv09.ngayCongThucTe, 26);
+  assert.equal(febNv09.ngayChuNhatNghi, 2);
+  assert.equal(febNv09.ngayCongHuongLuong, 28);
+  assert.equal(febNv09.tienCong, 10_000_000);
+
+  // Truong hop thang 4/2027 (30 ngay: 26 T2-T7 + 2 CN lam = 28 ngay mo xuong, 2 CN nghi) -> khong cong doi len 30/28
+  const daysApr = getDaysInMonth("2027-04");
+  const recordsAprFull: ChamCongRecord[] = daysApr
+    .filter((d) => {
+      const iso = `2027-04-${String(d.getDate()).padStart(2, "0")}`;
+      return d.getDay() !== 0 || isWorkingSunday(iso);
+    })
+    .map((d, idx) =>
+      makeRecord(`APR-${idx + 1}`, "NV09", `2027-04-${String(d.getDate()).padStart(2, "0")}`, "di-lam")
+    );
+  assert.equal(recordsAprFull.length, 28);
+  const aprPayroll = tinhBangLuongThang(4, 2027, [], employees, recordsAprFull);
+  assert.equal(aprPayroll[0].ngayCongThucTe, 28);
+  assert.equal(aprPayroll[0].ngayChuNhatNghi, 0);
+  assert.equal(aprPayroll[0].ngayCongHuongLuong, 28);
+  assert.equal(aprPayroll[0].tienCong, 10_000_000);
+
+  // Thang 4/2027 nghi 1 ngay khong phep (27 di lam + 1 KP) -> phai bi tru dung 1 ngay (27/28), khong duoc bu CN nghi
+  const recordsApr1KP = recordsAprFull.map((r, idx) =>
+    idx === 0 ? { ...r, trangThai: "nghi-khong-phep" as const } : r
+  );
+  const apr1KPPayroll = tinhBangLuongThang(4, 2027, [], employees, recordsApr1KP);
+  assert.equal(apr1KPPayroll[0].ngayCongThucTe, 27);
+  assert.equal(apr1KPPayroll[0].ngayKhongPhep, 1);
+  assert.equal(apr1KPPayroll[0].ngayChuNhatNghi, 0);
+  assert.equal(apr1KPPayroll[0].ngayCongHuongLuong, 27);
+
+  // Truong hop thang chua co du lieu cham cong
+  const detailNoCC = tinhChiTietNghiPhieuLuong({
+    ngayCongHuongLuong: 0,
+    ngayCongThucTe: 0,
+    ngayCongChuan: 28,
+    ngayPhep: 0,
+    ngayKhongPhep: 0,
+    coDuLieuChamCong: false,
+  });
+  assert.equal(detailNoCC.soNgayNghiKhongPhep, 0);
+  assert.equal(detailNoCC.soNgayChuaChamHoacNghiChuNhat, 0);
 });

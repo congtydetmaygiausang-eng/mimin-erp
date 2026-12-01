@@ -560,7 +560,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
     sdt: nv.sdt,
   }));
   const { data: khachHangs } = useSupabaseSync<any>("mimin_khach_hang", "khach_hang");
-  const { dsLenhCat, themLenhCat, suaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi } = useLenhCat();
+  const { dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
   const [khoVaiReals, setKhoVaiReals] = useState<KhoVai[]>([]);
   const [isKhoVaiLoading, setIsKhoVaiLoading] = useState(true);
@@ -4620,6 +4620,23 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
             >
               <Printer className="w-4 h-4" /> In phiếu
             </button>
+
+            {editId && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${editId}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
+                    xoaLenhCat(editId, user!);
+                    toast.success(`Đã xoá lệnh cắt ${editId}`);
+                    onClose();
+                  }
+                }}
+                className="px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-semibold text-sm text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-100 hover:border-rose-300 transition-all flex items-center gap-1.5"
+                title="Xoá lệnh cắt này"
+              >
+                <Trash2 className="w-4 h-4" /> Xoá lệnh
+              </button>
+            )}
             
             <div className="relative">
               <button

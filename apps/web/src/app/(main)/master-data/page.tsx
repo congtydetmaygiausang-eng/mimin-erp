@@ -5,6 +5,7 @@ import {
   Phone, Mail, MapPin, DollarSign, Award, AlertCircle, X, FileText, TrendingUp,
   Truck, Package, ChevronRight, FileSpreadsheet, PhoneCall, CheckCircle2, Clock,
 } from "lucide-react";
+import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { NCC_FULL, KH_SI_FULL, XUONG_GIA_CONG, MASTER_DATA_SUMMARY } from "@/lib/master-data-full";
 
 type Tab = "ncc" | "kh" | "xuong";
@@ -47,123 +48,163 @@ export default function MasterDataPage() {
   const loaiXuongSet = Array.from(new Set(XUONG_GIA_CONG.map((x) => x.loai)));
 
   return (
-    <div className="space-y-5 animate-fade-in">
-      {/* Executive Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl p-5 md:p-6 bg-gradient-to-r from-indigo-500/10 via-blue-500/10 to-teal-500/10 border border-indigo-500/20 backdrop-blur-sm shadow-sm">
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
-                <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
-                Dữ Liệu Nguồn Cốt Lõi · MIMIN OS
-              </span>
-              <span className="text-xs text-slate-500 font-medium">Khởi tạo kế hoạch & lệnh SX</span>
-            </div>
-            <h1 className="text-2xl md:text-3xl font-black tracking-tight text-slate-800 dark:text-white flex items-center gap-2.5">
-              <Building2 className="w-7 h-7 text-indigo-600 dark:text-indigo-400" />
-              Master Data - Nhà Cung Cấp, Khách Hàng & Xưởng
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              Tổng hợp {MASTER_DATA_SUMMARY.tongNCC} NCC · {MASTER_DATA_SUMMARY.tongKHSi} KH sỉ · {MASTER_DATA_SUMMARY.tongXuong} xưởng nội bộ · {MASTER_DATA_SUMMARY.tongDoiTac} đối tác gia công outside
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="space-y-5 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
+      {/* Tab navigation chuyển nhanh giữa các trang Danh Mục Dữ Liệu */}
+      <DanhMucDuLieuTabs />
 
-      {/* Overview Stats Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-blue-700">Nhà cung cấp</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-blue-600">
-              <Building2 className="w-4 h-4" />
+      {/* ========================================================================= */}
+      {/* 1. HERO HEADER BANNER ĐẲNG CẤP (THẺ XANH CHUẨN NHÂN SỰ)                    */}
+      {/* ========================================================================= */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-teal-800 via-teal-700 to-cyan-800 p-5 md:p-6 text-white shadow-lg border border-teal-600/30">
+        <div className="relative z-10 flex flex-col gap-6">
+          {/* Top row: Tiêu đề */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white backdrop-blur-md border border-white/20">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Quản Trị Nguồn Dữ Liệu · Dữ Liệu Nguồn Cốt Lõi MIMIN OS
+              </div>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+                <Building2 className="w-7 h-7 text-teal-200" />
+                Master Data - Nhà Cung Cấp, Khách Hàng & Xưởng
+              </h1>
+              <p className="text-xs md:text-sm text-teal-100 max-w-2xl leading-relaxed">
+                Tổng hợp {MASTER_DATA_SUMMARY.tongNCC} NCC · {MASTER_DATA_SUMMARY.tongKHSi} KH sỉ · {MASTER_DATA_SUMMARY.tongXuong} xưởng nội bộ · {MASTER_DATA_SUMMARY.tongDoiTac} đối tác gia công outside.
+              </p>
             </div>
           </div>
-          <div className="mt-2 text-2xl font-black text-blue-700">{MASTER_DATA_SUMMARY.tongNCC}</div>
-          <div className="mt-1 text-xs text-slate-500 font-medium">Vải & phụ liệu</div>
-        </div>
 
-        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-emerald-700">Khách hàng sỉ</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-600">
-              <Users className="w-4 h-4" />
+          {/* Bottom row: 5 Stat Cards kính mờ đồng nhất giao diện */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4 pt-1">
+            {/* Card 1: NCC */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4" /> Nhà cung cấp
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Vật tư
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {MASTER_DATA_SUMMARY.tongNCC} <span className="text-sm font-semibold text-teal-200">NCC</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Vải & phụ liệu
+              </div>
             </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-emerald-700">{MASTER_DATA_SUMMARY.tongKHSi}</div>
-          <div className="mt-1 text-xs text-slate-500 font-medium">Đại lý & đối tác</div>
-        </div>
 
-        <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-amber-700">Xưởng sản xuất</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600">
-              <Factory className="w-4 h-4" />
+            {/* Card 2: Khách hàng sỉ */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-300" /> Khách hàng sỉ
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 font-medium border border-emerald-300/30">
+                  Đại lý
+                </span>
+              </div>
+              <div className="text-2xl font-black text-emerald-200 mt-2 tabular-nums">
+                {MASTER_DATA_SUMMARY.tongKHSi} <span className="text-sm font-semibold text-teal-200">đối tác</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Đại lý & chuỗi shop
+              </div>
             </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-amber-700">{MASTER_DATA_SUMMARY.tongXuong}</div>
-          <div className="mt-1 text-xs text-slate-500 font-medium">Xưởng may nội bộ</div>
-        </div>
 
-        <div className="rounded-xl border border-violet-200/80 bg-violet-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-violet-700">Đối tác gia công</span>
-            <div className="w-8 h-8 rounded-lg bg-violet-100 flex items-center justify-center text-violet-600">
-              <Truck className="w-4 h-4" />
+            {/* Card 3: Xưởng sản xuất */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Factory className="w-4 h-4 text-amber-300" /> Xưởng sản xuất
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-medium border border-amber-300/30">
+                  Nội bộ
+                </span>
+              </div>
+              <div className="text-2xl font-black text-amber-200 mt-2 tabular-nums">
+                {MASTER_DATA_SUMMARY.tongXuong} <span className="text-sm font-semibold text-teal-200">xưởng</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Xưởng may & tổ sản xuất
+              </div>
             </div>
-          </div>
-          <div className="mt-2 text-2xl font-black text-violet-700">{MASTER_DATA_SUMMARY.tongDoiTac}</div>
-          <div className="mt-1 text-xs text-slate-500 font-medium">Outside liên kết</div>
-        </div>
 
-        <div className="rounded-xl border border-teal-200/80 bg-teal-50/40 p-4 shadow-sm hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-teal-700">Tài khoản nhân sự</span>
-            <div className="w-8 h-8 rounded-lg bg-teal-100 flex items-center justify-center text-teal-600">
-              <Award className="w-4 h-4" />
+            {/* Card 4: Đối tác gia công */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Truck className="w-4 h-4 text-cyan-300" /> Đối tác gia công
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-white font-medium border border-white/10">
+                  Outside
+                </span>
+              </div>
+              <div className="text-2xl font-black text-white mt-2 tabular-nums">
+                {MASTER_DATA_SUMMARY.tongDoiTac} <span className="text-sm font-semibold text-teal-200">đối tác</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Vệ tinh liên kết
+              </div>
+            </div>
+
+            {/* Card 5: Nhân sự */}
+            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+              <div className="flex items-center justify-between text-teal-200 text-xs">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-purple-300" /> Tài khoản nhân sự
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-400/20 text-purple-200 font-medium border border-purple-300/30">
+                  Nhân sự
+                </span>
+              </div>
+              <div className="text-2xl font-black text-purple-200 mt-2 tabular-nums">
+                {MASTER_DATA_SUMMARY.tongUser} <span className="text-sm font-semibold text-teal-200">người</span>
+              </div>
+              <div className="text-[11px] text-teal-200/80 mt-1 truncate">
+                Nhân sự phân xưởng & VP
+              </div>
             </div>
           </div>
-          <div className="mt-2 text-2xl font-black text-teal-700">{MASTER_DATA_SUMMARY.tongUser}</div>
-          <div className="mt-1 text-xs text-slate-500 font-medium">Nhân sự nội bộ</div>
         </div>
       </div>
 
       {/* Financial Health Ribbon */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="rounded-xl border border-amber-200/70 bg-gradient-to-r from-amber-50 to-orange-50/40 p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-amber-200/70 bg-gradient-to-r from-amber-50 to-orange-50/40 dark:from-amber-950/20 dark:to-orange-950/10 dark:border-amber-900/60 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-amber-800">Tổng công nợ Khách Hàng</span>
-            <DollarSign className="w-4 h-4 text-amber-600" />
+            <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">Tổng công nợ Khách Hàng</span>
+            <DollarSign className="w-4 h-4 text-amber-600 dark:text-amber-400" />
           </div>
-          <div className="mt-1 text-xl font-black text-amber-700">{fmtVND(MASTER_DATA_SUMMARY.tongCongNoKH)}</div>
-          <div className="text-[11px] text-amber-600/80 mt-0.5">Tiền hàng khách cần thanh toán</div>
+          <div className="mt-1 text-xl font-black text-amber-700 dark:text-amber-300">{fmtVND(MASTER_DATA_SUMMARY.tongCongNoKH)}</div>
+          <div className="text-[11px] text-amber-600/80 dark:text-amber-400/80 mt-0.5">Tiền hàng khách cần thanh toán</div>
         </div>
 
-        <div className="rounded-xl border border-rose-200/70 bg-gradient-to-r from-rose-50 to-red-50/40 p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-rose-200/70 bg-gradient-to-r from-rose-50 to-red-50/40 dark:from-rose-950/20 dark:to-red-950/10 dark:border-rose-900/60 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-rose-800">Tổng công nợ Nhà Cung Cấp</span>
-            <DollarSign className="w-4 h-4 text-rose-600" />
+            <span className="text-xs font-semibold text-rose-800 dark:text-rose-300">Tổng công nợ Nhà Cung Cấp</span>
+            <DollarSign className="w-4 h-4 text-rose-600 dark:text-rose-400" />
           </div>
-          <div className="mt-1 text-xl font-black text-rose-700">{fmtVND(MASTER_DATA_SUMMARY.tongCongNoNCC)}</div>
-          <div className="text-[11px] text-rose-600/80 mt-0.5">Tiền nguyên phụ liệu còn nợ NCC</div>
+          <div className="mt-1 text-xl font-black text-rose-700 dark:text-rose-300">{fmtVND(MASTER_DATA_SUMMARY.tongCongNoNCC)}</div>
+          <div className="text-[11px] text-rose-600/80 dark:text-rose-400/80 mt-0.5">Tiền nguyên phụ liệu còn nợ NCC</div>
         </div>
 
-        <div className="rounded-xl border border-emerald-200/70 bg-gradient-to-r from-emerald-50 to-teal-50/40 p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-emerald-200/70 bg-gradient-to-r from-emerald-50 to-teal-50/40 dark:from-emerald-950/20 dark:to-teal-950/10 dark:border-emerald-900/60 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-emerald-800">Doanh số khách hàng / năm</span>
-            <TrendingUp className="w-4 h-4 text-emerald-600" />
+            <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Doanh số khách hàng / năm</span>
+            <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div className="mt-1 text-xl font-black text-emerald-700">{(MASTER_DATA_SUMMARY.tongDoanhSoKH / 1_000_000_000).toFixed(1)} tỷ VNĐ</div>
-          <div className="text-[11px] text-emerald-600/80 mt-0.5">Tổng giá trị đơn hàng thực hiện</div>
+          <div className="mt-1 text-xl font-black text-emerald-700 dark:text-emerald-300">{(MASTER_DATA_SUMMARY.tongDoanhSoKH / 1_000_000_000).toFixed(1)} tỷ VNĐ</div>
+          <div className="text-[11px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5">Tổng giá trị đơn hàng thực hiện</div>
         </div>
       </div>
 
       {/* Tabs */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {[
-          { id: "ncc" as Tab, label: "Nhà Cung Cấp", sub: "Vải chính, bo cổ, phụ liệu", count: MASTER_DATA_SUMMARY.tongNCC, icon: Building2, color: "text-blue-600", activeBg: "bg-blue-600 text-white" },
-          { id: "kh" as Tab, label: "Khách Hàng Sỉ", sub: "Đại lý, chuỗi thời trang", count: MASTER_DATA_SUMMARY.tongKHSi, icon: Users, color: "text-emerald-600", activeBg: "bg-emerald-600 text-white" },
-          { id: "xuong" as Tab, label: "Xưởng Sản Xuất", sub: "Xưởng may & liên kết", count: MASTER_DATA_SUMMARY.tongXuong, icon: Factory, color: "text-amber-600", activeBg: "bg-amber-600 text-white" },
+          { id: "ncc" as Tab, label: "Nhà Cung Cấp", sub: "Vải chính, bo cổ, phụ liệu", count: MASTER_DATA_SUMMARY.tongNCC, icon: Building2, color: "text-blue-600", activeBg: "bg-teal-700 text-white" },
+          { id: "kh" as Tab, label: "Khách Hàng Sỉ", sub: "Đại lý, chuỗi thời trang", count: MASTER_DATA_SUMMARY.tongKHSi, icon: Users, color: "text-emerald-600", activeBg: "bg-teal-700 text-white" },
+          { id: "xuong" as Tab, label: "Xưởng Sản Xuất", sub: "Xưởng may & liên kết", count: MASTER_DATA_SUMMARY.tongXuong, icon: Factory, color: "text-amber-600", activeBg: "bg-teal-700 text-white" },
         ].map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -171,10 +212,10 @@ export default function MasterDataPage() {
             <button
               key={t.id}
               onClick={() => { setTab(t.id); setFilterLoai(""); }}
-              className={`p-4 rounded-xl text-left transition border ${
+              className={`p-4 rounded-2xl text-left transition border cursor-pointer ${
                 active
-                  ? `${t.activeBg} border-transparent shadow-md scale-[1.01]`
-                  : "bg-white border-slate-200/80 hover:bg-slate-50 text-slate-800"
+                  ? `${t.activeBg} border-teal-600 shadow-md`
+                  : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200"
               }`}
             >
               <div className="flex items-center justify-between">
@@ -182,29 +223,29 @@ export default function MasterDataPage() {
                   <Icon className={`w-5 h-5 ${active ? "text-white" : t.color}`} />
                   <span className="font-bold text-sm">{t.label}</span>
                 </div>
-                <span className={`text-xl font-black ${active ? "text-white" : "text-slate-800"}`}>{t.count}</span>
+                <span className={`text-xl font-black ${active ? "text-white" : "text-slate-800 dark:text-white"}`}>{t.count}</span>
               </div>
-              <div className={`text-xs mt-1 ${active ? "text-white/80" : "text-slate-500"}`}>{t.sub}</div>
+              <div className={`text-xs mt-1 ${active ? "text-white/80" : "text-slate-500 dark:text-slate-400"}`}>{t.sub}</div>
             </button>
           );
         })}
       </div>
 
       {/* Search + Filter */}
-      <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm flex flex-col md:flex-row items-center gap-3">
+      <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm flex flex-col md:flex-row items-center gap-3">
         <div className="flex-1 relative w-full">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-600 dark:text-teal-400" />
           <input
             type="text"
             placeholder={`Tìm theo tên, mã, người liên hệ của ${tab === "ncc" ? "NCC" : tab === "kh" ? "khách hàng" : "xưởng"}...`}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-8 py-2 text-sm border border-slate-200 bg-slate-50/50 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full pl-11 pr-10 py-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
           />
           {search && (
             <button
               onClick={() => setSearch("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
             >
               <X className="w-4 h-4" />
             </button>
@@ -213,7 +254,7 @@ export default function MasterDataPage() {
         <select
           value={filterLoai}
           onChange={(e) => setFilterLoai(e.target.value)}
-          className="px-3.5 py-2 text-xs font-semibold border border-slate-200 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 w-full md:w-auto"
+          className="px-3.5 py-2.5 text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-700 dark:text-slate-300 w-full md:w-auto"
         >
           <option value="">-- Tất cả phân loại --</option>
           {tab === "ncc" && loaiNCCSet.map((l) => <option key={l} value={l}>{l}</option>)}

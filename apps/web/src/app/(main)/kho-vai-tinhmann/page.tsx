@@ -887,7 +887,21 @@ export default function KhoVaiPage() {
                                     title="Bấm để phóng to ảnh hoặc tải ảnh mới"
                                   >
                                     {imgUrl ? (
-                                      <img src={imgUrl} alt={v.mauSac} className="w-full h-full object-cover" />
+                                      <img
+  src={imgUrl}
+  alt={v.mauSac}
+  className="w-full h-full object-cover"
+  onError={(e) => {
+    const target = e.currentTarget;
+    const num = v.maVT.match(/\d+/)?.[0];
+    if (num) {
+      const local = `/swatches/vai-${num.padStart(2, "0")}.jpg`;
+      if (target.src !== local && !target.src.endsWith(local)) {
+        target.src = local;
+      }
+    }
+  }}
+/>
                                     ) : (
                                       <span className="text-[9px] font-bold text-white/90 drop-shadow-sm">+ Ảnh</span>
                                     )}
@@ -1082,7 +1096,21 @@ export default function KhoVaiPage() {
                             title="Bấm để xem ảnh lớn hoặc tải ảnh mới"
                           >
                             {imgUrl ? (
-                              <img src={imgUrl} alt={v.mauSac} className="w-full h-full object-cover" />
+                              <img
+  src={imgUrl}
+  alt={v.mauSac}
+  className="w-full h-full object-cover"
+  onError={(e) => {
+    const target = e.currentTarget;
+    const num = v.maVT.match(/\d+/)?.[0];
+    if (num) {
+      const local = `/swatches/vai-${num.padStart(2, "0")}.jpg`;
+      if (target.src !== local && !target.src.endsWith(local)) {
+        target.src = local;
+      }
+    }
+  }}
+/>
                             ) : (
                               <span className="text-xs text-white/90 font-bold drop-shadow-md">+ Thêm ảnh</span>
                             )}
@@ -1680,22 +1708,45 @@ export default function KhoVaiPage() {
 // ============ HELPER COLOR SWATCH ============
 function getColorHex(mau: string) {
   if (!mau) return "#ccc";
-  const m = mau.toLowerCase();
-  if (m.includes("trắng")) return "#f1f2f6";
-  if (m.includes("đen")) return "#2f3542";
-  if (m.includes("xám chì")) return "#57606f";
-  if (m.includes("xám")) return "#a4b0be";
-  if (m.includes("rêu")) return "#4b6584"; // Hoặc rêu lá: #3e5128
-  if (m.includes("nâu")) return "#8b5a2b";
-  if (m.includes("xanh đen")) return "#0c2461";
-  if (m.includes("đỏ")) return "#ff4757";
-  if (m.includes("vàng")) return "#eccc68";
-  if (m.includes("xanh chuối")) return "#7bed9f";
-  if (m.includes("tím")) return "#9b59b6";
-  if (m.includes("hồng")) return "#ff9ff3";
-  if (m.includes("xanh dương") || m.includes("xanh bích")) return "#1e90ff";
-  if (m.includes("cam")) return "#ffa502";
-  return "#dfe4ea"; // default
+  const m = mau.toLowerCase().trim();
+  if (m.includes("trắng in") || m.includes("trang in")) return "#f1f5f9";
+  if (m.includes("trắng bột") || m.includes("trang bot") || m.includes("bột 100")) return "#f8fafc";
+  if (m.includes("xám trắng") || m.includes("xam trang")) return "#e2e8f0";
+  if (m.includes("trắng") || m.includes("trang") || m.includes("white")) return "#ffffff";
+  if (m.includes("kem vàng") || m.includes("kem vang")) return "#fef3c7";
+  if (m.includes("kem") || m.includes("cream")) return "#fef9c3";
+  if (m.includes("gừng") || m.includes("gung") || m.includes("040")) return "#c28135";
+  if (m.includes("7036") || m.includes("đậu") || m.includes("dau") || m.includes("beige")) return "#cfbe9b";
+  if (m.includes("xám 005") || m.includes("xam 005") || m.includes("005")) return "#69727d";
+  if (m.includes("bò 027") || m.includes("bo 027") || m.includes("027")) return "#965b2d";
+  if (m.includes("bò 068") || m.includes("bo 068") || m.includes("068")) return "#b56932";
+  if (m.includes("bò") || m.includes("bo")) return "#a05e2d";
+  if (m.includes("rêu 036") || m.includes("reu 036") || m.includes("036")) return "#415132";
+  if (m.includes("rêu") || m.includes("reu")) return "#4a5b3a";
+  if (m.includes("xám chì 035") || m.includes("xam chi 035") || m.includes("035")) return "#434b54";
+  if (m.includes("xám chì 066") || m.includes("xam chi 066") || m.includes("066")) return "#383f47";
+  if (m.includes("xám chì") || m.includes("xam chi")) return "#434b54";
+  if (m.includes("cổ vịt") || m.includes("co vit") || m.includes("012")) return "#1a4d52";
+  if (m.includes("xanh đen cm") || m.includes("xanh den cm")) return "#131b26";
+  if (m.includes("xanh đen") || m.includes("xanh den")) return "#161f2e";
+  if (m.includes("đen cm") || m.includes("den cm") || m.includes("030")) return "#111113";
+  if (m.includes("đen thường") || m.includes("den thuong") || m.includes("đen") || m.includes("den")) return "#1c1d21";
+  if (m.includes("xanh đá") || m.includes("xanh da") || m.includes("08")) return "#536b78";
+  if (m.includes("cà phê") || m.includes("ca phe") || m.includes("cafe")) return "#4a3528";
+  if (m.includes("cỏ úa") || m.includes("co ua") || m.includes("044")) return "#61683d";
+  if (m.includes("xám lợt 06") || m.includes("xam lot 06") || m.includes("xám lợt") || m.includes("xam lot")) return "#a8b0b8";
+  if (m.includes("ca cao") || m.includes("cacao") || m.includes("063")) return "#6e4732";
+  if (m.includes("xanh nhớt") || m.includes("xanh nhot") || m.includes("069")) return "#3b4731";
+  if (m.includes("xám nhạt 81") || m.includes("xam nhat 81") || m.includes("81")) return "#b8bfc7";
+  if (m.includes("xám nhạt") || m.includes("xam nhat")) return "#b8bfc7";
+  if (m.includes("nâu 11") || m.includes("nau 11") || m.includes("nâu") || m.includes("nau")) return "#664228";
+  if (m.includes("xám xanh") || m.includes("xam xanh") || m.includes("111")) return "#5d6b75";
+  if (m.includes("xám môn") || m.includes("xam mon") || m.includes("109")) return "#99929e";
+  if (m.includes("xanh bích") || m.includes("xanh bich") || m.includes("bích")) return "#1d4ed8";
+  if (m.includes("xanh ngọc") || m.includes("xanh ngoc")) return "#0d9488";
+  if (m.includes("đỏ") || m.includes("do")) return "#b91c1c";
+  if (m.includes("xám") || m.includes("xam")) return "#94a3b8";
+  return "#dfe4ea";
 }
 
 // ============ MODAL NHẬP KHO VẢI (QUY ĐỔI NGUỒN GIÁ 3 KHÂU: SỢI - DỆT - NHUỘM) ============
