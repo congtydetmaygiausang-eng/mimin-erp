@@ -8,25 +8,19 @@ import {
   nhapKhoSoi_V2,
   taoLenhDet,
   taoMeNhuom,
-  nghiemThuDet_V2,
-  nghiemThuMau_V2,
-  nhapKhoVaiTP,
-  type LoVaiTP,
 } from "@/lib/yarn-production-chain";
 import { themCongNo } from "@/lib/master-data";
 import { thuocNhomSanXuatVai, useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
+import { saveLenhSX, fetchLenhSXList } from "@/lib/data/lenh-sx-soi-det-nhuom-store";
+import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { type KhoVai } from "@/lib/data/real-data";
+import { getChiTietGia3Khau } from "@/lib/fabric-cost-breakdown";
 import {
   getAllInventory,
-  getInventoryByMaVT,
   getVaiImages,
-  nhapKho,
   subscribeInventoryChanges,
   syncInventoryWithSupabase,
-  updateVaiInfo,
-  upsertInventoryItem,
 } from "@/lib/inventory-engine";
-import { KHU_ME_NHUOM, createFabricDyeLot, type KhuMeNhuom } from "@/lib/data/fabric-dye-lots";
 import { Card, F, Modal } from "./ui-blocks";
 import PhieuNhapSoiPrint from "./PhieuNhapSoiPrint";
 import PhieuGiaoDetPrint from "./PhieuGiaoDetPrint";
@@ -38,10 +32,11 @@ import { DanhSachLenhTong } from "./DanhSachLenhTong";
 type MauNhuomInput = {
   maVai: string;
   mau: string;
+  /** Số kg vải thành phẩm DỰ KIẾN theo kế hoạch nhuộm (chưa phải số thực nhận — số thực nhận được
+   * xác nhận ở tab Quy Trình khi nghiệm thu màu, vì lúc lập lệnh chưa nhuộm xong). */
   soKg: number;
   soCay?: number;
   donGiaNhuom: number;
-  chiPhiHoaChat: number;
   vat?: number;
 };
 
@@ -68,20 +63,35 @@ type PhieuSanXuatVai = {
   tongKgSoi: number;
   donGiaDet: number;
   tongCong: number;
-  khu: KhuMeNhuom;
-  ke: string;
   anhChungTuGiaoDet?: UploadedFile[];
   anhChungTuGiaoNhuom?: UploadedFile[];
-  anhChungTuGiaoKhoTP?: UploadedFile[];
 };
 
 type KhoVaiWithImage = KhoVai & { imageUrl?: string };
 
 const tenMauTuVai = (vai?: KhoVai) => vai?.mauChuan || vai?.mauSac || vai?.tenChuan || vai?.tenVT || "";
-const lamTronTheo100Dong = (value: number) => Math.round(value / 100) * 100;
+
+/** Đơn giá nhuộm mặc định lấy từ Cấu thành giá 3 khâu đã khai báo cho mã vải này
+ * trong Kho Vải Thành Phẩm (cùng nguồn với VaiChinhSuaModal) — không bịa 12.000đ/kg. */
+const giaNhuomTuKhoVai = (vai?: KhoVai): number => {
+  if (!vai) return 0;
+  const chiTiet = getChiTietGia3Khau(vai.maVT, vai.donGia, vai.tenVT, vai.mauSac);
+  return chiTiet.giaNhuom || 0;
+};
+
+/** Nhóm vật tư trong phiếu đặt NCC được coi là "vải mộc cần nhuộm" — khớp với
+ * TachVatTuPanel (Kế Hoạch 30 Ngày) và lệnh nhuộm tạo tay ở tab Kế Hoạch Nhuộm. */
+const NHOM_PHIEU_NHUOM = ["Vải Chính", "Vải Bo / Phối", "Nhuộm Ngoài Kế Hoạch"];
+const TRANG_THAI_PHIEU_DA_XONG = ["Hoàn thành", "Đã giao", "Đã hủy"];
 
 export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: () => void }) {
   const { list: danhBa, loading } = useNhaCungCap();
+  const { orders: dsPhieuDatNcc, updateStatus: capNhatTrangThaiPhieuDat } = usePhieuDatNcc();
+  const dsPhieuChoNhuom = useMemo(
+    () => dsPhieuDatNcc.filter((p) => NHOM_PHIEU_NHUOM.includes(p.quyCach) && !TRANG_THAI_PHIEU_DA_XONG.includes(p.trangThai)),
+    [dsPhieuDatNcc]
+  );
+  const [phieuNhuomDaChon, setPhieuNhuomDaChon] = useState<string[]>([]);
   const nccs = useMemo(
     () => danhBa.filter((item) => thuocNhomSanXuatVai(item, "soi")),
     [danhBa],
@@ -110,10 +120,6 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
   const [anhVaiCu, setAnhVaiCu] = useState<Record<string, string>>(() => getVaiImages());
   const [danhSachMau, setDanhSachMau] = useState<MauNhuomInput[]>([]);
 
-  const kho = "Kho vải thành phẩm";
-  const [khu, setKhu] = useState<KhuMeNhuom>("C");
-  const [ke, setKe] = useState("C01");
-  const [nhapKhoNgay, setNhapKhoNgay] = useState(true);
   const [daTaoLenh, setDaTaoLenh] = useState(false);
   const [hienPhieu, setHienPhieu] = useState(false);
   const [hienPhieuNhapSoi, setHienPhieuNhapSoi] = useState(false);
@@ -124,18 +130,15 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
   const [soLuongLenh, setSoLuongLenh] = useState(0);
   const [selectedLenhId, setSelectedLenhId] = useState<string | undefined>(undefined);
 
-  // Đọc số lượng lệnh từ localStorage để cập nhật huy hiệu
+  // Đọc số lượng lệnh (từ Supabase) để cập nhật huy hiệu
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("mimin_lenh_tong_list");
-      if (raw) setSoLuongLenh(JSON.parse(raw).length);
-    } catch {}
+    fetchLenhSXList().then((list) => setSoLuongLenh(list.length));
   }, [daTaoLenh, activeTab]);
 
-  // Ảnh chứng từ 3 khâu (Sợi giao dệt, Dệt giao nhuộm, Nhuộm giao kho vải TP)
+  // Ảnh chứng từ 2 khâu lập ở Bước 1 (Sợi giao dệt, Dệt giao nhuộm). Ảnh chứng từ
+  // nhuộm giao kho vải TP thuộc khâu nghiệm thu thực tế — chuyển sang tab Quy Trình.
   const [anhChungTuGiaoDet, setAnhChungTuGiaoDet] = useState<UploadedFile[]>([]);
   const [anhChungTuGiaoNhuom, setAnhChungTuGiaoNhuom] = useState<UploadedFile[]>([]);
-  const [anhChungTuGiaoKhoTP, setAnhChungTuGiaoKhoTP] = useState<UploadedFile[]>([]);
   const [lightboxImages, setLightboxImages] = useState<string[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
@@ -149,90 +152,30 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
   );
   const chiSoiCoVAT = chiSoi + vatSoi;
 
-  // 2. Khâu DỆT
+  // 2. Khâu DỆT — chi phí DỰ KIẾN theo đơn giá, chưa trừ hao hụt (hao hụt thực tế chỉ
+  // biết được khi xưởng dệt nghiệm thu mộc thật — xác nhận ở tab Quy Trình).
   const chiDet = tongKgSoi * donGiaDet;
   const vatDetTien = (chiDet * vatDet) / 100;
   const chiDetCoVAT = chiDet + vatDetTien;
   const donGiaDetCoVAT = donGiaDet * (1 + vatDet / 100);
 
-  // 3. Khâu NHUỘM & HÓA CHẤT
+  // 3. Khâu NHUỘM — chi phí DỰ KIẾN theo kế hoạch phân bổ màu (số kg là số dự kiến,
+  // số thực nhận + hao hụt thật được xác nhận ở tab Quy Trình khi nghiệm thu màu).
   const chiNhuom = danhSachMau.reduce((sum, item) => sum + Math.max(item.soKg, 0) * Math.max(item.donGiaNhuom, 0), 0);
-  const chiHoaChat = danhSachMau.reduce((sum, item) => sum + Math.max(item.chiPhiHoaChat, 0), 0);
   const vatNhuomTien = danhSachMau.reduce((sum, item) => {
-    const tongTienMau = Math.max(item.soKg, 0) * Math.max(item.donGiaNhuom, 0) + Math.max(item.chiPhiHoaChat, 0);
-    return sum + (tongTienMau * (item.vat ?? vatNhuomChung)) / 100;
+    const tienMau = Math.max(item.soKg, 0) * Math.max(item.donGiaNhuom, 0);
+    return sum + (tienMau * (item.vat ?? vatNhuomChung)) / 100;
   }, 0);
-  const chiNhuomCoVAT = chiNhuom + chiHoaChat + vatNhuomTien;
+  const chiNhuomCoVAT = chiNhuom + vatNhuomTien;
 
-  // TỔNG HỢP CHI PHÍ & VAT 3 KHÂU
-  const tongCong = chiSoi + chiDet + chiNhuom + chiHoaChat; // Chưa VAT
+  // TỔNG HỢP CHI PHÍ DỰ KIẾN & VAT 3 KHÂU (chỉ mang tính dự toán ở Bước lập lệnh)
+  const tongCong = chiSoi + chiDet + chiNhuom; // Chưa VAT
   const tongVAT = vatSoi + vatDetTien + vatNhuomTien; // Tổng tiền VAT từng khâu
   const tongChiPhiCoVAT = tongCong + tongVAT; // Có VAT
   const vatBinhQuanPt = tongCong > 0 ? (tongVAT / tongCong) * 100 : 0; // % VAT bình quân
 
-  const tongKgVaiTP = danhSachMau.reduce((sum, item) => sum + Math.max(item.soKg, 0), 0);
-  const tongCayVaiTP = danhSachMau.reduce((sum, item) => sum + (item.soCay || (item.soKg > 0 ? Math.max(1, Math.ceil(item.soKg / 20)) : 0)), 0);
-  const haoHutTongKg = tongKgSoi - tongKgVaiTP;
-  const haoHutTongPt = tongKgSoi > 0 ? (haoHutTongKg / tongKgSoi) * 100 : 0;
-
-  // ===== TÍNH GIÁ VỐN 1 KG VẢI THÀNH PHẨM (có trừ hao hụt + VAT từng khâu) =====
-  // Giá vốn 1 kg vải TP = Tổng chi phí / số kg TP thực nhận (hao hụt đã hấp thụ)
-  const giaVon1KgTP_chuaVAT = tongKgVaiTP > 0 ? tongCong / tongKgVaiTP : 0;
-  const giaVon1KgTP_coVAT = tongKgVaiTP > 0 ? tongChiPhiCoVAT / tongKgVaiTP : 0;
-  // Chi phí trung bình trên 1 kg sợi đầu vào
-  const chiPhi1KgSoi = tongKgSoi > 0 ? tongCong / tongKgSoi : 0;
-  // Hệ số hao hụt (sợi gốc → vải TP): dùng để quy đổi giá gốc sang giá sau hao hụt
-  const heSoHaoHut = tongKgVaiTP > 0 ? tongKgSoi / tongKgVaiTP : 1;
-
-  const giaVonTheoMau = useMemo(() => {
-    const tongKg = danhSachMau.reduce((sum, item) => sum + Math.max(item.soKg, 0), 0);
-    let chiSoiDaPhanBo = 0;
-    let vatSoiDaPhanBo = 0;
-    let chiDetDaPhanBo = 0;
-    let vatDetDaPhanBo = 0;
-
-    return danhSachMau.map((item, index) => {
-      const laMauCuoi = index === danhSachMau.length - 1;
-      const tyTrong = tongKg > 0 ? Math.max(item.soKg, 0) / tongKg : 0;
-
-      const chiSoiPhanBo = tongKg <= 0 ? 0 : laMauCuoi ? chiSoi - chiSoiDaPhanBo : Math.round(chiSoi * tyTrong);
-      const vatSoiPhanBo = tongKg <= 0 ? 0 : laMauCuoi ? vatSoi - vatSoiDaPhanBo : Math.round(vatSoi * tyTrong);
-
-      const chiDetPhanBo = tongKg <= 0 ? 0 : laMauCuoi ? chiDet - chiDetDaPhanBo : Math.round(chiDet * tyTrong);
-      const vatDetPhanBo = tongKg <= 0 ? 0 : laMauCuoi ? vatDetTien - vatDetDaPhanBo : Math.round(vatDetTien * tyTrong);
-
-      chiSoiDaPhanBo += chiSoiPhanBo;
-      vatSoiDaPhanBo += vatSoiPhanBo;
-      chiDetDaPhanBo += chiDetPhanBo;
-      vatDetDaPhanBo += vatDetPhanBo;
-
-      const tienNhuom = item.soKg * item.donGiaNhuom;
-      const vatMauRate = item.vat ?? vatNhuomChung;
-      const vatNhuomPhanBo = ((tienNhuom + item.chiPhiHoaChat) * vatMauRate) / 100;
-
-      const tongGiaVon = chiSoiPhanBo + chiDetPhanBo + tienNhuom + item.chiPhiHoaChat;
-      const tongVATMau = vatSoiPhanBo + vatDetPhanBo + vatNhuomPhanBo;
-      const tongGiaVonCoVAT = tongGiaVon + tongVATMau;
-
-      const giaVonMoiKg = item.soKg > 0 ? tongGiaVon / item.soKg : 0;
-      const giaVonMoiKgCoVAT = item.soKg > 0 ? tongGiaVonCoVAT / item.soKg : 0;
-
-      return {
-        ...item,
-        chiSoiPhanBo,
-        vatSoiPhanBo,
-        chiDetPhanBo,
-        vatDetPhanBo,
-        tienNhuom,
-        vatNhuomPhanBo,
-        tongGiaVon,
-        tongVATMau,
-        tongGiaVonCoVAT,
-        giaVonMoiKg,
-        giaVonMoiKgCoVAT,
-      };
-    });
-  }, [chiDet, chiSoi, danhSachMau, vatSoi, vatDetTien, vatNhuomChung]);
+  const tongKgMauKeHoach = danhSachMau.reduce((sum, item) => sum + Math.max(item.soKg, 0), 0);
+  const tongCayMauKeHoach = danhSachMau.reduce((sum, item) => sum + (item.soCay || (item.soKg > 0 ? Math.max(1, Math.ceil(item.soKg / 20)) : 0)), 0);
 
   useEffect(() => {
     if (!nccId && nccs[0]) setNccId(nccs[0].id);
@@ -290,9 +233,11 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
 
   const chonMaVai = (index: number, maVai: string) => {
     const vai = danhSachVaiKho.find((item) => item.maVT === maVai);
+    const giaNhuom = giaNhuomTuKhoVai(vai);
     capNhatMau(index, {
       maVai,
       mau: tenMauTuVai(vai) || danhSachMau[index]?.mau || "",
+      ...(giaNhuom > 0 ? { donGiaNhuom: giaNhuom } : {}),
     });
   };
 
@@ -305,11 +250,6 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
 
     if (danhSachSoi.length === 0 || danhSachSoi.some((item) => !item.loaiSoi.trim() || !item.maLoSoi.trim() || item.soKg <= 0 || item.donGia < 0)) {
       toast.error("Vui lòng nhập đầy đủ loại sợi, mã lô, số kg và đơn giá");
-      return;
-    }
-
-    if (nhapKhoNgay && danhSachMau.length === 0) {
-      toast.error("Vui lòng thêm ít nhất một mã màu nhuộm để nhập kho thành phẩm");
       return;
     }
 
@@ -367,46 +307,44 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
       nguoiPhuTrach: user?.name || "Admin",
       ghiChu: `${danhSachSoi.length} loại sợi: ${danhSachSoi.map((item) => `${item.loaiSoi} ${item.soKg}kg`).join(", ")}`,
       chungTuXuatNhanSoi: anhChungTuGiaoDet,
-    }, user);
+    }, user, danhSachSoi.map((item) => ({ maLoSoi: item.maLoSoi, soKg: item.soKg })));
 
     if (!r2.ok) {
       toast.error(r2.message || "Chưa tạo được lệnh dệt gia công");
       return;
     }
 
-    themCongNo({
-      ngayPhatSinh: new Date().toISOString().slice(0, 10),
-      doiTuongId: xDet.id,
-      tenDoiTuong: xDet.ten_ncc,
-      loai: "Xưởng dệt",
-      maPhieuGoc: r2.lenh?.id || "",
-      moTa: `Dệt ${tongKgSoi}kg từ ${danhSachSoi.length} loại sợi → ${xDet.ten_ncc}${vatDet ? ` (VAT ${vatDet}%)` : ""}`,
-      phatSinh: Math.round(chiDetCoVAT),
-      thanhToan: 0,
-    });
+    // Công nợ xưởng dệt KHÔNG chốt ở đây nữa — số kg giao chỉ là kế hoạch, số kg mộc
+    // thực nhận + hao hụt dệt thật chỉ biết khi xưởng dệt nghiệm thu (tab Quy Trình:
+    // NghiemThuMocStep gọi nghiemThuDet_V2, nơi công nợ xưởng dệt được chốt đúng số thật).
+
+    // Chi phí sợi+dệt dự kiến trên 1kg — dùng để ước tính giá vốn màu TRƯỚC khi có
+    // số liệu thực nhận (chỉ mang tính tham khảo, không khóa giá vốn thật).
+    const chiPhiSoiDetMoiKgDuKien = tongKgSoi > 0 ? (chiSoi + chiDet) / tongKgSoi : 0;
 
     let r3MeNhuom: any = null;
 
     if (danhSachMau.length > 0) {
+      // Lên kế hoạch mẻ nhuộm dự kiến — maLoMoc phải đúng quy ước "LM-<id lệnh dệt>"
+      // để NghiemThuMocStep (tab Quy Trình) tự tìm và liên kết đúng mẻ này khi nghiệm
+      // thu mộc thật. Công nợ xưởng nhuộm cũng KHÔNG chốt ở đây — chốt khi nghiệm thu
+      // màu thật (NghiemThuMauStep gọi nghiemThuMau_V2).
       const r3 = taoMeNhuom({
         ngayGiao: new Date().toISOString().slice(0, 10),
         ngayDuKienNhan: new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10),
         xuongNhuom: xNhuom.ten_ncc,
         maLoMoc: `LM-${r2.lenh?.id}`,
-        danhSachMau: danhSachMau.map((m, index) => ({
+        danhSachMau: danhSachMau.map((m) => ({
           maMau: danhSachVaiKho.find((vai) => vai.maVT === m.maVai)?.maMoi || m.maVai,
           mau: m.mau,
           soKg: m.soKg,
           soCay: m.soCay || (m.soKg > 0 ? Math.max(1, Math.ceil(m.soKg / 20)) : 1),
           donGiaNhuom: m.donGiaNhuom,
-          giaVonDuKien: giaVonTheoMau[index]?.giaVonMoiKgCoVAT || giaVonTheoMau[index]?.giaVonMoiKg || 0,
+          giaVonDuKien: Math.round(chiPhiSoiDetMoiKgDuKien + m.donGiaNhuom),
         })),
         nguoiPhuTrach: user?.name || "Admin",
         chungTuNhanMoc: anhChungTuGiaoNhuom,
-        ghiChu: [
-          `Mã vải TP: ${danhSachMau.map((m) => `${m.maVai}-${m.mau}`).join(", ")}`,
-          `Vị trí dự kiến: ${kho} · Khu ${khu} - ${KHU_ME_NHUOM[khu].ten} · Kệ ${ke || "chưa xếp"}`,
-        ].join(" | "),
+        ghiChu: `Mã vải TP (kế hoạch): ${danhSachMau.map((m) => `${m.maVai}-${m.mau}`).join(", ")}`,
       }, user);
 
       if (!r3.ok) {
@@ -415,156 +353,6 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
       }
 
       r3MeNhuom = r3;
-
-      themCongNo({
-        ngayPhatSinh: new Date().toISOString().slice(0, 10),
-        doiTuongId: xNhuom.id,
-        tenDoiTuong: xNhuom.ten_ncc,
-        loai: "Xưởng nhuộm",
-        maPhieuGoc: r3.me?.id || "",
-        moTa: `Nhuộm ${danhSachMau.length} màu → ${xNhuom.ten_ncc} (gồm VAT)`,
-        phatSinh: Math.round(chiNhuomCoVAT),
-        thanhToan: 0,
-      });
-
-      // ============ TỰ ĐỘNG NGHIỆM THU & NHẬP KHO THÀNH PHẨM (GIAI ĐOẠN 1) ============
-      if (nhapKhoNgay && r2.lenh && r3.me) {
-        // 1. Tự động nghiệm thu lệnh dệt vải mộc
-        const tongKgMoc = tongKgSoi;
-        const soCayMoc = Math.max(1, Math.ceil(tongKgMoc / 20));
-        const danhSachCayMoc = Array.from({ length: soCayMoc }, (_, idx) => ({
-          maCay: `MOC-${r2.lenh!.id}-${String(idx + 1).padStart(2, "0")}`,
-          kg: Number((tongKgMoc / soCayMoc).toFixed(2)),
-        }));
-
-        nghiemThuDet_V2(r2.lenh.id, {
-          soKgMocNhan: tongKgMoc,
-          soCayMoc,
-          danhSachCayMoc,
-          soKgLoi: 0,
-          chiPhiPhatSinh: 0,
-          daThanhToan: 0,
-          khoMocNhap: "Kho Vải Mộc",
-          ketQuaKiemTra: "Đạt chuẩn",
-          chungTuBanGiaoMoc: anhChungTuGiaoNhuom,
-        }, user);
-
-        // 2. Tự động nghiệm thu vải màu cho mẻ nhuộm
-        const nghiemThuData = danhSachMau.map((m) => {
-          const soCay = m.soCay || (m.soKg > 0 ? Math.max(1, Math.ceil(m.soKg / 20)) : 1);
-          return {
-            mau: m.mau,
-            soKgMocGiao: m.soKg,
-            soKgMauNhan: m.soKg,
-            soCayNhan: soCay,
-            soKgLoi: 0,
-            donGiaNhuom: m.donGiaNhuom,
-            chiPhiHoaChat: m.chiPhiHoaChat,
-            chiPhiHoanThien: 0,
-            chiPhiPhatSinh: 0,
-            daThanhToan: 0,
-          };
-        });
-
-        const rNghiemThu = nghiemThuMau_V2(
-          r3.me.id,
-          nghiemThuData,
-          user?.name || "Admin",
-          user,
-          anhChungTuGiaoKhoTP
-        );
-
-        // 3. Tự động nhập kho thành phẩm chi tiết và đồng bộ tồn kho sang module Khu mẻ nhuộm
-        const trangThaiTheoKhuMap: Record<string, TrangThaiMeNhuom> = {
-          A: "DANG_SU_DUNG",
-          B: "ME_KE_TIEP",
-          C: "CHO_KIEM",
-          D: "GIU_RIENG",
-          E: "CHO_TRA",
-        };
-        const trangThaiKhu: TrangThaiMeNhuom = trangThaiTheoKhuMap[khu] || (khu === "A" ? "DANG_SU_DUNG" : "CHO_KIEM");
-        const viTriKe = ke || (khu === "A" ? "K02" : "C01");
-
-        for (let idx = 0; idx < danhSachMau.length; idx++) {
-          const m = danhSachMau[idx];
-          const vaiKho = danhSachVaiKho.find((vai) => vai.maVT === m.maVai);
-
-          const soCay = m.soCay || (m.soKg > 0 ? Math.max(1, Math.ceil(m.soKg / 20)) : 1);
-          const kgMoiCay = Number((m.soKg / soCay).toFixed(2));
-          const giaVon = Math.round(giaVonTheoMau[idx]?.giaVonMoiKgCoVAT || giaVonTheoMau[idx]?.giaVonMoiKg || m.donGiaNhuom || 140000);
-          const maVatTu = vaiKho?.maVT || m.maVai || `VAI-TP-${idx + 1}`;
-
-          // Tạo Dye Lot đồng bộ trực tiếp sang module Vải thành phẩm khu mẻ nhuộm (/kho-vai-tinhmann)
-          try {
-            await createFabricDyeLot({
-              maMe: `${r3.me.id}-${m.maVai || idx + 1}`,
-              sku: maVatTu,
-              mauSac: m.mau,
-              ngayNhap: new Date().toISOString().slice(0, 10),
-              xuongNhuom: xNhuom.ten_ncc,
-              donGia: giaVon,
-              soKgNhap: m.soKg,
-              tonKg: m.soKg,
-              soCay,
-              khu,
-              ke: viTriKe,
-              tang: "",
-              o: "",
-              trangThai: trangThaiKhu,
-              ghiChu: `Tự động nhập từ Lệnh tổng SX ${r2.lenh.id} / Mẻ ${r3.me.id} (Khu ${khu} - Kệ ${viTriKe})`,
-            });
-          } catch (err) {
-            console.warn("[LenhTongForm] createFabricDyeLot skipped/fallback:", err);
-          }
-
-          // Tạo lô vải thành phẩm cây chi tiết
-          nhapKhoVaiTP({
-            ngayNhap: new Date().toISOString().slice(0, 10),
-            meNhuomId: r3.me.id,
-            nghiemThuMauId: rNghiemThu.phieu?.id || `NTM_${r3.me.id}`,
-            loaiVai: "Vải thành phẩm",
-            mau: m.mau,
-            maMau: vaiKho?.maMoi || m.maVai,
-            maLo: `${r3.me.id}-${idx + 1}`,
-            danhSachCay: Array.from({ length: soCay }, (_, cIdx) => ({
-              stt: cIdx + 1,
-              kg: kgMoiCay,
-            })),
-            giaVonPerKg: giaVon,
-            kho: "Kho Vải TP",
-            khu: `Khu ${khu}`,
-            ke: viTriKe,
-            tang: "",
-            viTri: `Khu ${khu} - Kệ ${viTriKe}`,
-            trangThaiChatLuong: khu === "A" ? "Đạt chuẩn" : "Chờ kiểm",
-            nguoiPhuTrach: user?.name || "Admin",
-            ghiChu: `Nhập từ Lệnh tổng SX (Sợi ➔ Dệt ➔ Nhuộm ${m.mau})`,
-            chungTuNhapKho: anhChungTuGiaoKhoTP,
-          }, user);
-
-          // Cập nhật tồn kho và số cây
-          if (vaiKho) {
-            nhapKho(vaiKho.maVT, m.soKg, user, `Nhập từ Lệnh tổng SX Vải (Mẻ ${r3.me.id})`, {
-              ngay: new Date().toISOString().slice(0, 10),
-              donGia: giaVon,
-              nguonNhap: xNhuom.ten_ncc,
-              nguoiThucHien: user?.name || "Admin",
-            });
-
-            const tonKhoHienTai = getInventoryByMaVT(vaiKho.maVT);
-            updateVaiInfo(vaiKho.maVT, {
-              tonCay: (tonKhoHienTai?.tonCay || 0) + soCay,
-              soCayNhap: (tonKhoHienTai?.soCayNhap || 0) + soCay,
-              donGia: giaVon,
-            });
-
-            const vaiDaCapNhat = getInventoryByMaVT(vaiKho.maVT);
-            if (vaiDaCapNhat) {
-              await upsertInventoryItem(vaiDaCapNhat);
-            }
-          }
-        }
-      }
 
       setPhieuDaTao({
         maLenhDet: r2.lenh?.id || "",
@@ -578,88 +366,95 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
         tongKgSoi,
         donGiaDet,
         tongCong,
-        khu,
-        ke,
         anhChungTuGiaoDet,
         anhChungTuGiaoNhuom,
-        anhChungTuGiaoKhoTP,
       });
 
-      // Lưu trữ đầy đủ vòng đời các bước vào danh sách Lệnh Tổng (mimin_lenh_tong_list)
-      const maLenhMoi = `LSX-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}-${String(Date.now()).slice(-3)}`;
-      const lenhMoiRecord = {
-        id: maLenhMoi,
-        ngayTao: new Date().toISOString(),
-        trangThai: (nhapKhoNgay ? "Hoàn thành" : "Đang sản xuất") as "Hoàn thành" | "Đang sản xuất",
-        nhapKhoNgay,
-        maLenhDet: r2.lenh?.id || "",
-        maMeNhuom: r3.me?.id || "",
-        // 1. Sợi
-        nccId: ncc.id,
-        tenNccSoi: ncc.ten_ncc,
-        danhSachSoi: danhSachSoi.map((s) => ({ ...s, thanhTien: s.soKg * s.donGia })),
-        tongKgSoi,
-        chiSoi,
-        vatSoi,
-        chiSoiCoVAT,
-        // 2. Dệt
-        xuongDetId: xDet.id,
-        tenXuongDet: xDet.ten_ncc,
-        thongSoDet: { ...thongSoDet },
-        donGiaDet,
-        vatDet,
-        chiDet,
-        chiDetCoVAT,
-        anhChungTuGiaoDet,
-        // 3. Mộc
-        tongKgMoc: tongKgSoi,
-        soCayMoc: Math.max(1, Math.ceil(tongKgSoi / 20)),
-        haoHutDetThucTe: thongSoDet.haoHutDet || 3,
-        // 4. Nhuộm
-        xuongNhuomId: xNhuom.id,
-        tenXuongNhuom: xNhuom.ten_ncc,
-        anhChungTuGiaoNhuom,
-        chiNhuom,
-        vatNhuom,
-        chiNhuomCoVAT,
-        // 5. Màu
-        danhSachMau: danhSachMau.map((m, idx) => ({
-          ...m,
-          giaVon: giaVonTheoMau[idx]?.giaVonMoiKgCoVAT || giaVonTheoMau[idx]?.giaVonMoiKg || 0,
-        })),
-        tongKgMau,
-        // 6. Kho TP
-        kho,
-        khu,
-        ke,
-        tongKgVaiTP,
-        tongCayVaiTP,
-        anhChungTuGiaoKhoTP,
-        // 7. Giá vốn
-        giaVonTheoMau: giaVonTheoMau.map((g) => ({ ...g })),
-        tongCong,
-      };
-
-      try {
-        const raw = localStorage.getItem("mimin_lenh_tong_list");
-        const prev = raw ? JSON.parse(raw) : [];
-        const next = [lenhMoiRecord, ...prev.filter((x: any) => x.id !== maLenhMoi)];
-        localStorage.setItem("mimin_lenh_tong_list", JSON.stringify(next));
-        setSoLuongLenh(next.length);
-        setSelectedLenhId(maLenhMoi);
-      } catch (err) {
-        console.error("Lỗi lưu mimin_lenh_tong_list:", err);
+      // Đóng vòng: phiếu đặt nhuộm đã lấy kế hoạch màu vào lệnh này (Kế Hoạch 30 Ngày
+      // hoặc Lệnh Nhuộm Ngoài Kế Hoạch) chuyển sang "Đang dệt" — CHƯA đánh dấu Hoàn
+      // thành vì vải chưa thật sự về kho (việc đó xác nhận ở tab Quy Trình).
+      if (phieuNhuomDaChon.length > 0) {
+        for (const phieuId of phieuNhuomDaChon) {
+          try {
+            await capNhatTrangThaiPhieuDat(phieuId, "Đang dệt", user?.name || "MIMIN", `Đã lập kế hoạch nhuộm qua Lệnh SX ${r2.lenh?.id}`);
+          } catch (err) {
+            console.error("Lỗi cập nhật phiếu đặt nhuộm:", err);
+          }
+        }
+        setPhieuNhuomDaChon([]);
       }
+    } else {
+      setPhieuDaTao({
+        maLenhDet: r2.lenh?.id || "",
+        maMeNhuom: "",
+        ngayTao: new Date().toISOString().slice(0, 10),
+        tenNccSoi: ncc.ten_ncc,
+        tenXuongDet: xDet.ten_ncc,
+        tenXuongNhuom: xNhuom.ten_ncc,
+        danhSachSoi: danhSachSoi.map((item) => ({ ...item })),
+        danhSachMau: [],
+        tongKgSoi,
+        donGiaDet,
+        tongCong,
+        anhChungTuGiaoDet,
+        anhChungTuGiaoNhuom,
+      });
+    }
+
+    // Lưu bản kế hoạch tóm tắt vào danh sách Lệnh Tổng (Supabase: lenh_sx_soi_det_nhuom).
+    // CHỈ lưu số liệu KẾ HOẠCH của Bước 1 (sợi, giá dệt, kế hoạch màu) — số liệu THỰC TẾ
+    // (mộc thực nhận, hao hụt dệt/nhuộm thật, số kg/cây vải TP, giá vốn thật) được xác
+    // nhận từng khâu ở tab Quy Trình, không gõ/tính trước ở đây.
+    const maLenhMoi = `LSX-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}-${String(Date.now()).slice(-3)}`;
+    const lenhMoiRecord = {
+      id: maLenhMoi,
+      ngayTao: new Date().toISOString(),
+      trangThai: "Đang sản xuất" as const,
+      maLenhDet: r2.lenh?.id || "",
+      maMeNhuom: r3MeNhuom?.me?.id || "",
+      // 1. Sợi
+      nccId: ncc.id,
+      tenNccSoi: ncc.ten_ncc,
+      danhSachSoi: danhSachSoi.map((s) => ({ ...s, thanhTien: s.soKg * s.donGia })),
+      tongKgSoi,
+      chiSoi,
+      vatSoi,
+      chiSoiCoVAT,
+      // 2. Dệt (dự kiến — giao bao nhiêu kg sợi, đơn giá bao nhiêu; mộc thực nhận xác nhận ở Quy Trình)
+      xuongDetId: xDet.id,
+      tenXuongDet: xDet.ten_ncc,
+      donGiaDet,
+      vatDet,
+      chiDet,
+      chiDetCoVAT,
+      anhChungTuGiaoDet,
+      // 3. Nhuộm (kế hoạch — xưởng nhuộm nào, dự kiến bao nhiêu màu/kg; TP thực nhận xác nhận ở Quy Trình)
+      xuongNhuomId: xNhuom.id,
+      tenXuongNhuom: xNhuom.ten_ncc,
+      anhChungTuGiaoNhuom,
+      chiNhuom,
+      vatNhuom: vatNhuomChung,
+      chiNhuomCoVAT,
+      // 4. Kế hoạch màu
+      danhSachMau: danhSachMau.map((m) => ({ ...m })),
+      tongKgMau: tongKgMauKeHoach,
+      tongCong,
+    };
+
+    try {
+      await saveLenhSX(lenhMoiRecord);
+      const next = await fetchLenhSXList();
+      setSoLuongLenh(next.length);
+      setSelectedLenhId(maLenhMoi);
+    } catch (err) {
+      console.error("Lỗi lưu lệnh SX:", err);
+      toast.error(err instanceof Error ? `Không lưu được lệnh: ${err.message}` : "Không lưu được lệnh SX");
     }
 
     setDaTaoLenh(true);
-    if (nhapKhoNgay) {
-      toast.success(
-        `Đã tạo lệnh & tự động nhập kho TP: ${tongKgVaiTP.toLocaleString()}kg (${tongCayVaiTP} cây) vào Khu ${khu}! Tổ Cắt có thể lấy vải cắt ngay.`
-      );
-    } else {
-      toast.success(`Đã lưu và tạo lệnh thành công. Tổng: ${tongCong.toLocaleString()}đ | ${danhSachSoi.length + 2} công nợ đã tạo`);
-    }
+    toast.success(
+      `Đã tạo lệnh: giao ${tongKgSoi.toLocaleString("vi-VN")}kg sợi cho ${xDet.ten_ncc}${danhSachMau.length > 0 ? ` · kế hoạch nhuộm ${tongKgMauKeHoach.toLocaleString("vi-VN")}kg` : ""}. Xác nhận số lượng thực nhận từng khâu ở tab Quy Trình.`
+    );
   };
 
   return (
@@ -940,7 +735,7 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
             <span className="text-[10px] text-violet-600 ml-1.5">(Chưa VAT: {donGiaDet.toLocaleString("vi-VN")}đ/kg)</span>
           </div>
           <div>
-            Tiền dệt chưa VAT: <b>{chiDet.toLocaleString("vi-VN")}đ</b>
+            Tiền dệt (dự kiến, chưa hao hụt thật): <b>{Math.round(chiDet).toLocaleString("vi-VN")}đ</b>
             {vatDet > 0 && (
               <>
                 <span className="mx-1.5 text-violet-300">|</span>
@@ -979,7 +774,7 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
         <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-rose-600 text-xs font-bold text-white shadow-sm">3</span>
-            <h3 className="font-bold text-slate-800 text-sm">NHUỘM MÀU HOÀN TẤT</h3>
+            <h3 className="font-bold text-slate-800 text-sm">KẾ HOẠCH NHUỘM MÀU (DỰ KIẾN)</h3>
           </div>
           <div className="flex items-center gap-1.5 bg-rose-50 rounded-xl px-2 py-1 border border-rose-200">
             <span className="text-xs font-bold text-rose-900">% VAT Nhuộm mặc định:</span>
@@ -1022,13 +817,15 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
           </select>
         </div>
 
+        <div className="mt-2 text-[11px] text-rose-700 bg-rose-50/70 border border-rose-100 rounded-lg px-2.5 py-1.5">
+          Số kg/số cây dưới đây là <b>kế hoạch dự kiến</b> để lập mẻ nhuộm — số kg vải TP <b>thực nhận</b> và hao hụt nhuộm thật được xác nhận ở tab <b>Quy Trình</b> khi nghiệm thu màu.
+        </div>
         <div className="grid grid-cols-12 gap-1 text-[10px] font-semibold opacity-70 mt-3 mb-1">
           <div className="col-span-3">Mã màu kho TP</div>
           <div className="col-span-2">Màu</div>
-          <div className="col-span-1 text-right">Số kg TP</div>
+          <div className="col-span-2 text-right">Số kg TP (dự kiến)</div>
           <div className="col-span-1 text-right">Số cây</div>
           <div className="col-span-2 text-right">Đơn giá nhuộm</div>
-          <div className="col-span-1 text-right">Hóa chất</div>
           <div className="col-span-1 text-center">% VAT</div>
           <div className="col-span-1 text-center">Xóa</div>
         </div>
@@ -1060,8 +857,9 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
                     soCay: m.soCay && m.soCay > 0 ? m.soCay : (newKg > 0 ? Math.max(1, Math.ceil(newKg / 20)) : 0),
                   });
                 }}
-                className="col-span-1 px-1.5 py-1 rounded border text-right font-bold text-slate-800"
-                placeholder="Số kg"
+                className="col-span-2 px-1.5 py-1 rounded border text-right font-bold text-slate-800"
+                placeholder="Số kg dự kiến"
+                title="Số kg vải TP DỰ KIẾN theo kế hoạch — số thực nhận xác nhận ở tab Quy Trình"
               />
               <input
                 type="number"
@@ -1069,19 +867,13 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
                 onChange={(e) => capNhatMau(i, { soCay: Number(e.target.value) })}
                 className="col-span-1 px-1 py-1 rounded border text-right font-black text-emerald-700 bg-emerald-50/50"
                 placeholder="Cây"
-                title="Số cây thành phẩm thực nhận"
+                title="Số cây dự kiến"
               />
               <input
                 type="number"
                 value={m.donGiaNhuom}
                 onChange={(e) => capNhatMau(i, { donGiaNhuom: Number(e.target.value) })}
                 className="col-span-2 px-2 py-1 rounded border text-right"
-              />
-              <input
-                type="number"
-                value={m.chiPhiHoaChat}
-                onChange={(e) => capNhatMau(i, { chiPhiHoaChat: Number(e.target.value) })}
-                className="col-span-1 px-1 py-1 rounded border text-right text-[11px]"
               />
               <input
                 type="number"
@@ -1105,7 +897,7 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
 
             {(() => {
               const vatMau = m.vat ?? vatNhuomChung;
-              const tienNhuomChuaVat = m.soKg * m.donGiaNhuom + m.chiPhiHoaChat;
+              const tienNhuomChuaVat = m.soKg * m.donGiaNhuom;
               const vatTienMau = (tienNhuomChuaVat * vatMau) / 100;
               const tienNhuomCoVat = tienNhuomChuaVat + vatTienMau;
               const donGiaNhuomCoVat = m.donGiaNhuom * (1 + vatMau / 100);
@@ -1116,7 +908,7 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
                     {vatMau > 0 && <span className="text-[10px] text-rose-600 ml-1">(gồm {vatMau}% VAT)</span>}
                   </div>
                   <div>
-                    Tiền nhuộm+HC: <b>{tienNhuomChuaVat.toLocaleString("vi-VN")}đ</b>
+                    Tiền nhuộm dự kiến: <b>{Math.round(tienNhuomChuaVat).toLocaleString("vi-VN")}đ</b>
                     {vatMau > 0 && (
                       <>
                         <span className="mx-1 text-rose-300">|</span>
@@ -1152,101 +944,79 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
             })()}
           </div>
         ))}
-        <button
-          type="button"
-          onClick={() => {
-            const vai = danhSachVaiKho[0];
-            setDanhSachMau([
-              ...danhSachMau,
-              {
-                maVai: vai?.maVT || "",
-                mau: tenMauTuVai(vai),
-                soKg: 0,
-                soCay: 0,
-                donGiaNhuom: 12000,
-                chiPhiHoaChat: 1000000,
-              },
-            ]);
-          }}
-          className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 mt-1"
-        >
-          <Plus className="w-3.5 h-3.5 inline" /> Thêm mã màu nhuộm
-        </button>
+        <div className="flex flex-wrap items-center gap-3 mt-1">
+          <button
+            type="button"
+            onClick={() => {
+              const vai = danhSachVaiKho[0];
+              setDanhSachMau([
+                ...danhSachMau,
+                {
+                  maVai: vai?.maVT || "",
+                  mau: tenMauTuVai(vai),
+                  soKg: 0,
+                  soCay: 0,
+                  donGiaNhuom: giaNhuomTuKhoVai(vai) || 12000,
+                },
+              ]);
+            }}
+            className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800"
+          >
+            <Plus className="w-3.5 h-3.5 inline" /> Thêm mã màu nhuộm
+          </button>
 
-        {/* Ô upload ảnh chứng từ nhuộm giao kho vải TP */}
-        <div className="mt-4 border-t border-rose-100 pt-3">
-          <ChungTuUploaderCompact
-            files={anhChungTuGiaoKhoTP}
-            onChange={setAnhChungTuGiaoKhoTP}
-            title="Ảnh chứng từ nhuộm giao kho vải thành phẩm"
-            subTitle="Phiếu xuất xưởng nhuộm, biên bản bàn giao kiểm phẩm nhập kho vải TP"
-            themeColor="rose"
-          />
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 md:p-5 shadow-sm backdrop-blur-md">
-        <div className="mb-3 flex items-center gap-2.5 border-b border-slate-100 pb-3">
-          <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-emerald-600 text-xs font-bold text-white shadow-sm">4</span>
-          <h3 className="font-bold text-slate-800 text-sm">NHẬP KHO VẢI THÀNH PHẨM</h3>
-        </div>
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-          <div>
-            <label className="text-xs font-semibold opacity-70">Kho</label>
-            <div className="mt-0.5 rounded-lg border bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
-              {kho}
-            </div>
-          </div>
-          <div>
-            <label className="text-xs font-semibold opacity-70">Khu mẻ nhuộm</label>
+          {dsPhieuChoNhuom.length > 0 && (
             <select
-              value={khu}
-              onChange={(event) => {
-                const nextKhu = event.target.value as KhuMeNhuom;
-                setKhu(nextKhu);
-                setKe((current) => current.replace(/^[A-E]/, nextKhu));
+              value=""
+              onChange={(e) => {
+                const phieu = dsPhieuChoNhuom.find((p) => p.id === e.target.value);
+                if (!phieu) return;
+                const items = phieu.items && phieu.items.length > 0
+                  ? phieu.items
+                  : [{ id: phieu.id, tenVatTu: phieu.tenVatTu, soLuong: phieu.soLuong, donGiaMua: phieu.donGiaMua }];
+                const dongMoi = items.map((it) => {
+                  const vai = danhSachVaiKho.find(
+                    (v) => v.tenVT.trim().toLowerCase() === it.tenVatTu.trim().toLowerCase() || v.mauSac?.trim().toLowerCase() === it.tenVatTu.trim().toLowerCase()
+                  );
+                  return {
+                    maVai: vai?.maVT || "",
+                    mau: it.tenVatTu,
+                    soKg: it.soLuong,
+                    soCay: Math.max(1, Math.ceil(it.soLuong / 20)),
+                    donGiaNhuom: it.donGiaMua || giaNhuomTuKhoVai(vai) || 12000,
+                  };
+                });
+                setDanhSachMau([...danhSachMau, ...dongMoi]);
+                setPhieuNhuomDaChon((prev) => [...prev, phieu.id]);
+                // Tự chọn luôn xưởng nhuộm trùng NCC của phiếu nếu có trong danh bạ
+                const xuong = dsXuongNhuom.find((x) => x.ma_ncc === phieu.maNcc);
+                if (xuong) setXuongNhuomId(xuong.id);
+                toast.success(`Đã điền ${dongMoi.length} màu từ phiếu ${phieu.maPhieu} (${phieu.quyCach})`);
               }}
-              className="mt-0.5 w-full rounded-lg border bg-white px-3 py-2 text-sm font-semibold"
+              className="px-2.5 py-1.5 rounded-lg border border-violet-300 bg-violet-50 text-violet-800 text-xs font-bold outline-none"
+              title="Lấy màu nhuộm từ phiếu đã đặt NCC (Kế Hoạch 30 Ngày hoặc Lệnh Nhuộm Ngoài Kế Hoạch)"
             >
-              {(Object.keys(KHU_ME_NHUOM) as KhuMeNhuom[]).map((maKhu) => (
-                <option key={maKhu} value={maKhu}>
-                  Khu {maKhu} - {KHU_ME_NHUOM[maKhu].ten}
+              <option value="">↓ Chọn từ Kế Hoạch Nhuộm ({dsPhieuChoNhuom.length})</option>
+              {dsPhieuChoNhuom.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.maPhieu} · {p.quyCach} · {(p.items?.reduce((s, i) => s + i.soLuong, 0) || p.soLuong).toLocaleString("vi-VN")}kg
                 </option>
               ))}
             </select>
+          )}
+        </div>
+        {phieuNhuomDaChon.length > 0 && (
+          <div className="text-[11px] text-violet-700 mt-1">
+            Khi lưu lệnh, {phieuNhuomDaChon.length} phiếu đặt nhuộm liên kết sẽ chuyển trạng thái "Đang dệt" (đánh dấu Hoàn thành thật khi nghiệm thu màu ở tab Quy Trình).
           </div>
-          <F label="Kệ" v={ke} on={setKe} />
-        </div>
-
-        {/* Tùy chọn Vận hành Giai đoạn 1 */}
-        <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50/90 p-3.5 shadow-sm">
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={nhapKhoNgay}
-              onChange={(e) => setNhapKhoNgay(e.target.checked)}
-              className="mt-1 h-4 w-4 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
-            />
-            <div>
-              <div className="text-xs font-black text-emerald-950 flex flex-wrap items-center gap-2">
-                <span className="inline-block px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider">
-                  Giai đoạn 1
-                </span>
-                TỰ ĐỘNG NGHIỆM THU & CẬP NHẬT KHO THÀNH PHẨM NGAY
-              </div>
-              <p className="mt-1 text-[11px] text-emerald-800 leading-relaxed font-medium">
-                Khi kích hoạt, hệ thống sẽ tự động hoàn tất khâu Dệt, Mẻ Nhuộm, sinh mã lô mẻ (<code className="font-mono font-bold text-emerald-950">LTP_...</code>), đưa vào Khu {khu} và cộng tồn kho vải (số kg, số cây, khóa giá vốn) để <b>Tổ Cắt có thể lấy vải cắt ngay</b> mà không cần thao tác thủ công từng bước ở tab Quy trình.
-              </p>
-            </div>
-          </label>
-        </div>
+        )}
       </div>
 
-      <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-5 shadow-sm backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 mb-3">
+      <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 md:p-5 shadow-sm backdrop-blur-md">
+        <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2 font-bold text-slate-800 text-sm">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-            Bảng Tính Giá Vốn & Dự Toán Chi Phí
+            Dự Toán Chi Phí (Kế Hoạch)
           </div>
           <div className="text-right">
             <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Tổng chi phí dự toán (chưa VAT)</span>
@@ -1254,174 +1024,15 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
           </div>
         </div>
 
-        {/* Thanh tóm tắt hao hụt Sợi ➔ Vải TP */}
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100/90 p-3 border border-slate-200/80">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-700">Hao hụt tổng (Sợi ➔ Vải TP):</span>
-            <span className="text-sm font-black text-slate-900">{haoHutTongKg.toLocaleString("vi-VN")} kg</span>
-            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-black ${
-              haoHutTongPt >= 7 && haoHutTongPt <= 13
-                ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                : haoHutTongPt > 13
-                ? "bg-rose-100 text-rose-800 border border-rose-300"
-                : "bg-amber-100 text-amber-800 border border-amber-300"
-            }`}>
-              {haoHutTongPt.toFixed(1)}% {haoHutTongPt >= 7 && haoHutTongPt <= 13 ? "(Đạt chuẩn 7-13%)" : haoHutTongPt > 13 ? "(Cảnh báo hao hụt cao)" : ""}
-            </span>
-            {tongKgSoi > 0 && tongKgVaiTP > 0 && (
-              <span className="text-[10px] text-slate-500 font-medium">Hệ số hao hụt: ×{heSoHaoHut.toFixed(3)}</span>
-            )}
-          </div>
-          <div className="text-xs font-semibold text-slate-600">
-            Tổng vải TP nhận: <b className="text-emerald-700 font-black">{tongKgVaiTP.toLocaleString("vi-VN")} kg</b> · <b className="text-emerald-700 font-black">{tongCayVaiTP} cây</b>
-          </div>
-        </div>
-
-        {/* ===== GIÁ VỐN 1 KG VẢI TP ===== */}
-        <div className="mb-4 rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50 p-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-            <div className="font-black text-amber-900 text-sm uppercase tracking-wide flex items-center gap-1.5">
-              <span>🧮</span>
-              <span>Giá Vốn 1 kg Vải Thành Phẩm (Đã trừ hao hụt & VAT từng khâu)</span>
-            </div>
-            <div className="text-xs font-bold text-amber-900 bg-amber-100/80 px-2.5 py-1 rounded-lg border border-amber-300">
-              Tổng VAT 3 khâu: <b className="text-amber-950">+{Math.round(tongVAT).toLocaleString("vi-VN")}đ</b> (Bình quân {vatBinhQuanPt.toFixed(1)}%)
-            </div>
-          </div>
-
-          {/* Công thức hiển thị */}
-          <div className="mb-3 rounded-xl bg-white/90 border border-amber-200 p-3 text-[11px] leading-relaxed text-slate-700 shadow-inner">
-            <div className="font-bold text-amber-900 mb-1.5 font-sans text-xs flex items-center gap-1">
-              <span>📐</span>
-              <span>Chi tiết 2 công thức tính đối chiếu (Kết quả tương đương 100%):</span>
-            </div>
-
-            {/* Công thức 1 */}
-            <div className="rounded-lg bg-amber-50/60 p-2 border border-amber-100 mb-2 font-mono">
-              <div className="font-sans font-bold text-slate-800 text-[11px] mb-0.5">
-                Cách 1: Tính trực tiếp trên sản lượng vải TP thực nhận
-              </div>
-              <div className="text-slate-600">
-                Giá vốn/kg (chưa VAT) = <span className="font-bold text-blue-700">Tổng chi phí</span> ÷ <span className="font-bold text-emerald-700">Số kg vải TP thực thu</span>
-              </div>
-              <div className="mt-0.5 text-slate-800 font-semibold">
-                = {tongCong.toLocaleString("vi-VN")}đ ÷ {tongKgVaiTP.toLocaleString("vi-VN")} kg = <span className="text-amber-800 font-black">{Math.round(giaVon1KgTP_chuaVAT).toLocaleString("vi-VN")} đ/kg</span>
-              </div>
-            </div>
-
-            {/* Công thức 2 */}
-            <div className="rounded-lg bg-orange-50/60 p-2 border border-orange-100 mb-2 font-mono">
-              <div className="font-sans font-bold text-slate-800 text-[11px] mb-0.5">
-                Cách 2: Tính theo chi phí 1 kg sợi đầu vào trừ % hao hụt
-              </div>
-              <div className="text-slate-600">
-                Giá vốn/kg (chưa VAT) = <span className="font-bold text-blue-700">Chi phí trên 1kg sợi gốc</span> ÷ <span className="font-bold text-rose-700">(1 - % Hao hụt)</span>
-              </div>
-              <div className="mt-0.5 text-slate-800 font-semibold">
-                = {Math.round(chiPhi1KgSoi).toLocaleString("vi-VN")} đ/kg sợi ÷ (1 - {haoHutTongPt.toFixed(1)}%)
-                {tongKgSoi > 0 && tongKgVaiTP > 0 && ` = ${Math.round(chiPhi1KgSoi).toLocaleString("vi-VN")} ÷ ${(tongKgVaiTP / tongKgSoi).toFixed(4)}`}
-                = <span className="text-amber-800 font-black">{Math.round(giaVon1KgTP_chuaVAT).toLocaleString("vi-VN")} đ/kg</span>
-              </div>
-            </div>
-
-            {/* Chi tiết VAT từng khâu */}
-            <div className="rounded-lg bg-emerald-50/60 p-2 border border-emerald-100 font-mono">
-              <div className="font-sans font-bold text-emerald-900 text-[11px] mb-0.5">
-                Cộng dồn Thuế VAT từ từng khâu (Sợi + Dệt + Nhuộm):
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 my-1 text-[11px]">
-                <div className="rounded bg-white/80 px-2 py-0.5 border border-blue-200 text-blue-900">VAT Sợi: <b>+{Math.round(vatSoi).toLocaleString("vi-VN")}đ</b></div>
-                <div className="rounded bg-white/80 px-2 py-0.5 border border-violet-200 text-violet-900">VAT Dệt: <b>+{Math.round(vatDetTien).toLocaleString("vi-VN")}đ</b></div>
-                <div className="rounded bg-white/80 px-2 py-0.5 border border-rose-200 text-rose-900">VAT Nhuộm+HC: <b>+{Math.round(vatNhuomTien).toLocaleString("vi-VN")}đ</b></div>
-              </div>
-              <div className="mt-0.5 font-bold text-emerald-950">
-                Giá vốn 1 kg vải TP (Có VAT từng khâu) = {Math.round(tongChiPhiCoVAT).toLocaleString("vi-VN")}đ ÷ {tongKgVaiTP.toLocaleString("vi-VN")} kg = <span className="text-orange-700 font-black text-xs">{Math.round(giaVon1KgTP_coVAT).toLocaleString("vi-VN")} đ/kg</span>
-              </div>
-            </div>
-
-            <div className="mt-2 text-[10px] text-slate-500 font-sans italic">
-              ℹ️ Ghi chú: Xuất {tongKgSoi.toLocaleString("vi-VN")} kg sợi, thu về {tongKgVaiTP.toLocaleString("vi-VN")} kg vải TP (hao hụt {haoHutTongPt.toFixed(1)}% = {haoHutTongKg.toFixed(1)} kg). Toàn bộ hao hụt và VAT từng khâu đã được tự động phân bổ vào từng kg vải thành phẩm.
-            </div>
-          </div>
-
-          {/* Kết quả lớn */}
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            <div className="rounded-xl bg-amber-100/90 border border-amber-300 p-3 shadow-xs">
-              <div className="text-[10px] font-bold text-amber-800 uppercase tracking-wider">Giá vốn 1 kg vải TP (Chưa VAT)</div>
-              <div className="text-2xl font-black text-amber-900 mt-1">
-                {tongKgVaiTP > 0 ? Math.round(giaVon1KgTP_chuaVAT).toLocaleString("vi-VN") : "—"}
-                <span className="text-sm font-bold text-amber-700"> đ/kg</span>
-              </div>
-              <div className="text-[11px] text-amber-700 mt-0.5">
-                Tổng chi phí: <b>{tongCong.toLocaleString("vi-VN")}đ</b> ÷ <b>{tongKgVaiTP.toLocaleString("vi-VN")} kg</b> vải TP
-              </div>
-            </div>
-            <div className="rounded-xl border p-3 shadow-xs bg-orange-100/90 border-orange-300">
-              <div className="text-[10px] font-bold text-orange-800 uppercase tracking-wider">Giá vốn 1 kg vải TP (Có VAT từng khâu)</div>
-              <div className="text-2xl font-black text-orange-900 mt-1">
-                {tongKgVaiTP > 0 ? Math.round(giaVon1KgTP_coVAT).toLocaleString("vi-VN") : "—"}
-                <span className="text-sm font-bold text-orange-700"> đ/kg</span>
-              </div>
-              <div className="text-[11px] text-orange-700 mt-0.5">
-                Gồm VAT: <b>+{Math.round(tongVAT).toLocaleString("vi-VN")}đ</b> ({vatBinhQuanPt.toFixed(1)}%) | Tổng có VAT: <b>{Math.round(tongChiPhiCoVAT).toLocaleString("vi-VN")}đ</b>
-              </div>
-            </div>
-          </div>
+        <div className="mb-3 text-[11px] text-slate-500 italic">
+          Số liệu dưới đây chỉ là dự toán theo kế hoạch Bước 1 — chưa trừ hao hụt thật. Giá vốn thật và hao hụt thật từng khâu được xác nhận ở tab Quy Trình khi nghiệm thu mộc/màu.
         </div>
 
         <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-4">
           <Card label="Chi sợi" v={chiSoi} c="blue" sub={`VAT: +${Math.round(vatSoi).toLocaleString("vi-VN")}đ`} />
-          <Card label="Chi dệt" v={chiDet} c="violet" sub={`VAT: +${Math.round(vatDetTien).toLocaleString("vi-VN")}đ`} />
-          <Card label="Chi nhuộm+HC" v={chiNhuom + chiHoaChat} c="rose" sub={`VAT: +${Math.round(vatNhuomTien).toLocaleString("vi-VN")}đ`} />
+          <Card label="Chi dệt (dự kiến)" v={chiDet} c="violet" sub={`VAT: +${Math.round(vatDetTien).toLocaleString("vi-VN")}đ`} />
+          <Card label="Chi nhuộm (dự kiến)" v={chiNhuom} c="rose" sub={`VAT: +${Math.round(vatNhuomTien).toLocaleString("vi-VN")}đ`} />
           <Card label="Tổng VAT 3 khâu" v={tongVAT} c="amber" sub={`Bình quân ${vatBinhQuanPt.toFixed(1)}%`} />
-        </div>
-
-        <div className="mt-4 border-t border-slate-100 pt-3">
-          <h4 className="mb-2 text-xs font-bold text-slate-700 uppercase tracking-wide">Giá vốn phân bổ theo từng màu vải</h4>
-          <div className="space-y-2">
-            {giaVonTheoMau.map((item, index) => {
-              const vai = danhSachVaiKho.find((record) => record.maVT === item.maVai);
-              return (
-                <div key={`${item.maVai}-${index}-gia-von`} className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 hover:bg-slate-50 transition-colors">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-slate-900">{vai?.maMoi || item.maVai} - {item.mau}</div>
-                      <div className="text-[11px] text-slate-500">{vai?.tenChuan || vai?.tenVT || "Mã vải thành phẩm"} · {item.soKg.toLocaleString("vi-VN")} kg ({item.soCay || (item.soKg > 0 ? Math.max(1, Math.ceil(item.soKg / 20)) : 0)} cây)</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-base font-black text-amber-700">{lamTronTheo100Dong(item.tongGiaVon).toLocaleString("vi-VN")}đ</div>
-                      <div className="text-xs font-bold text-emerald-700">
-                        {lamTronTheo100Dong(item.giaVonMoiKg).toLocaleString("vi-VN")}đ/kg
-                      </div>
-                      {item.tongVATMau > 0 && (
-                        <div className="text-[10px] font-semibold text-orange-600">
-                          (Có VAT: {lamTronTheo100Dong(item.giaVonMoiKgCoVAT).toLocaleString("vi-VN")}đ/kg)
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-1 text-[11px] text-slate-600 md:grid-cols-4">
-                    <div className="rounded-lg bg-blue-50/80 border border-blue-100 px-2.5 py-1">
-                      Sợi: <b>{lamTronTheo100Dong(item.chiSoiPhanBo).toLocaleString("vi-VN")}đ</b>
-                      {item.vatSoiPhanBo > 0 && <span className="text-[10px] text-blue-600 block">(VAT: +{lamTronTheo100Dong(item.vatSoiPhanBo).toLocaleString("vi-VN")}đ)</span>}
-                    </div>
-                    <div className="rounded-lg bg-violet-50/80 border border-violet-100 px-2.5 py-1">
-                      Dệt: <b>{lamTronTheo100Dong(item.chiDetPhanBo).toLocaleString("vi-VN")}đ</b>
-                      {item.vatDetPhanBo > 0 && <span className="text-[10px] text-violet-600 block">(VAT: +{lamTronTheo100Dong(item.vatDetPhanBo).toLocaleString("vi-VN")}đ)</span>}
-                    </div>
-                    <div className="rounded-lg bg-rose-50/80 border border-rose-100 px-2.5 py-1">
-                      Nhuộm+HC: <b>{lamTronTheo100Dong(item.tienNhuom + item.chiPhiHoaChat).toLocaleString("vi-VN")}đ</b>
-                      {item.vatNhuomPhanBo > 0 && <span className="text-[10px] text-rose-600 block">(VAT: +{lamTronTheo100Dong(item.vatNhuomPhanBo).toLocaleString("vi-VN")}đ)</span>}
-                    </div>
-                    <div className="rounded-lg bg-orange-50/80 border border-orange-100 px-2.5 py-1">
-                      Tổng VAT màu: <b>+{lamTronTheo100Dong(item.tongVATMau).toLocaleString("vi-VN")}đ</b>
-                      <span className="text-[10px] text-orange-600 block">Tổng có VAT: {lamTronTheo100Dong(item.tongGiaVonCoVAT).toLocaleString("vi-VN")}đ</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </div>
       </div>
 
@@ -1537,7 +1148,6 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
               <div><span className="text-slate-500">NCC sợi:</span> <b>{phieuDaTao.tenNccSoi}</b></div>
               <div><span className="text-slate-500">Xưởng dệt:</span> <b>{phieuDaTao.tenXuongDet}</b></div>
               <div><span className="text-slate-500">Xưởng nhuộm:</span> <b>{phieuDaTao.tenXuongNhuom}</b></div>
-              <div><span className="text-slate-500">Kho dự kiến:</span> <b>Khu {phieuDaTao.khu} · Kệ {phieuDaTao.ke}</b></div>
             </div>
 
             <h3 className="mt-4 rounded bg-[#307082] px-3 py-2 font-bold text-white">1. DANH SÁCH SỢI – TỔNG {phieuDaTao.tongKgSoi.toLocaleString("vi-VN")} KG</h3>
@@ -1550,20 +1160,19 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
               </table>
             </div>
 
-            <h3 className="mt-4 rounded bg-[#EA990C] px-3 py-2 font-bold text-white">2. DANH SÁCH MÀU NHUỘM</h3>
+            <h3 className="mt-4 rounded bg-[#EA990C] px-3 py-2 font-bold text-white">2. KẾ HOẠCH MÀU NHUỘM (DỰ KIẾN)</h3>
             <div className="mt-2 overflow-x-auto">
               <table className="w-full border-collapse text-sm">
-                <thead><tr className="bg-slate-100"><th className="border p-2 text-left">Mã vải</th><th className="border p-2">Màu</th><th className="border p-2 text-right">Số kg</th><th className="border p-2 text-right">Số cây</th><th className="border p-2 text-right">Đơn giá nhuộm</th><th className="border p-2 text-right">Hóa chất</th></tr></thead>
+                <thead><tr className="bg-slate-100"><th className="border p-2 text-left">Mã vải</th><th className="border p-2">Màu</th><th className="border p-2 text-right">Số kg (dự kiến)</th><th className="border p-2 text-right">Số cây</th><th className="border p-2 text-right">Đơn giá nhuộm</th></tr></thead>
                 <tbody>{phieuDaTao.danhSachMau.map((item, index) => (
-                  <tr key={`${item.maVai}-${index}`}><td className="border p-2">{item.maVai}</td><td className="border p-2 text-center">{item.mau}</td><td className="border p-2 text-right font-bold">{item.soKg.toLocaleString("vi-VN")}</td><td className="border p-2 text-right text-emerald-700 font-bold">{item.soCay || (item.soKg > 0 ? Math.max(1, Math.ceil(item.soKg / 20)) : 0)}</td><td className="border p-2 text-right">{item.donGiaNhuom.toLocaleString("vi-VN")}đ</td><td className="border p-2 text-right">{item.chiPhiHoaChat.toLocaleString("vi-VN")}đ</td></tr>
+                  <tr key={`${item.maVai}-${index}`}><td className="border p-2">{item.maVai}</td><td className="border p-2 text-center">{item.mau}</td><td className="border p-2 text-right font-bold">{item.soKg.toLocaleString("vi-VN")}</td><td className="border p-2 text-right text-emerald-700 font-bold">{item.soCay || (item.soKg > 0 ? Math.max(1, Math.ceil(item.soKg / 20)) : 0)}</td><td className="border p-2 text-right">{item.donGiaNhuom.toLocaleString("vi-VN")}đ</td></tr>
                 ))}</tbody>
               </table>
             </div>
 
             {/* 3. CHỨNG TỪ & BIÊN BẢN BÀN GIAO ĐÍNH KÈM */}
             {((phieuDaTao.anhChungTuGiaoDet && phieuDaTao.anhChungTuGiaoDet.length > 0) ||
-              (phieuDaTao.anhChungTuGiaoNhuom && phieuDaTao.anhChungTuGiaoNhuom.length > 0) ||
-              (phieuDaTao.anhChungTuGiaoKhoTP && phieuDaTao.anhChungTuGiaoKhoTP.length > 0)) && (
+              (phieuDaTao.anhChungTuGiaoNhuom && phieuDaTao.anhChungTuGiaoNhuom.length > 0)) && (
               <div className="mt-4">
                 <h3 className="rounded bg-slate-700 px-3 py-2 font-bold text-white text-xs uppercase tracking-wider">
                   3. CHỨNG TỪ & BIÊN BẢN BÀN GIAO ĐÍNH KÈM
@@ -1608,30 +1217,6 @@ export function LenhTongForm({ user, onChuyenTiep }: { user: any; onChuyenTiep: 
                               setLightboxIndex(i);
                             }}
                             className="w-16 h-16 rounded-lg border border-violet-300 overflow-hidden cursor-pointer hover:opacity-80 transition bg-white"
-                            title="Bấm để xem phóng to"
-                          >
-                            <img src={f.dataUrl} alt={f.name} className="w-full h-full object-cover" />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {phieuDaTao.anhChungTuGiaoKhoTP && phieuDaTao.anhChungTuGiaoKhoTP.length > 0 && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-2.5">
-                      <div className="font-bold text-xs text-rose-900 mb-1.5 flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-rose-600" />
-                        Nhuộm giao kho vải TP ({phieuDaTao.anhChungTuGiaoKhoTP.length} ảnh)
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {phieuDaTao.anhChungTuGiaoKhoTP.map((f, i) => (
-                          <div
-                            key={f.id || i}
-                            onClick={() => {
-                              setLightboxImages(phieuDaTao.anhChungTuGiaoKhoTP!.map((x) => x.dataUrl));
-                              setLightboxIndex(i);
-                            }}
-                            className="w-16 h-16 rounded-lg border border-rose-300 overflow-hidden cursor-pointer hover:opacity-80 transition bg-white"
                             title="Bấm để xem phóng to"
                           >
                             <img src={f.dataUrl} alt={f.name} className="w-full h-full object-cover" />

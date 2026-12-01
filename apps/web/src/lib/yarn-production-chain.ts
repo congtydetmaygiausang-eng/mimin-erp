@@ -192,7 +192,14 @@ function getLD(): LenhDet[] {
 }
 function saveLD(data: LenhDet[]) { localStorage.setItem(LD_KEY, JSON.stringify(data)); }
 
-export function taoLenhDet(data: Omit<LenhDet, "id" | "trangThai">, user: any): { ok: boolean; lenh?: LenhDet; message: string } {
+export function taoLenhDet(
+  data: Omit<LenhDet, "id" | "trangThai">,
+  user: any,
+  /** Khi 1 lệnh gồm nhiều dòng sợi (sợi chính + Spandex...), data.maLoSoi là chuỗi
+   * gộp "LOT1 + LOT2" không khớp đúng mã lô nào — truyền danh sách này để trừ tồn
+   * kho đúng từng lô theo đúng số kg của dòng đó, thay vì chỉ trừ lô đầu tiên. */
+  danhSachLoSoi?: { maLoSoi: string; soKg: number }[]
+): { ok: boolean; lenh?: LenhDet; message: string } {
   const list = getLD();
   const lenh: LenhDet = {
     ...data, id: `LD_${Date.now().toString().slice(-6)}`,
@@ -203,14 +210,23 @@ export function taoLenhDet(data: Omit<LenhDet, "id" | "trangThai">, user: any): 
   list.unshift(lenh);
   saveLD(list);
 
-  // Giảm tồn kho sợi
+  // Giảm tồn kho sợi — trừ đúng từng lô theo danh sách thật nếu có, không thì fallback
+  // về cách cũ (1 lô duy nhất khớp đúng data.maLoSoi).
   const loSois = getLoSoi();
-  const loSoi = loSois.find((l: any) => l.maLoSoi === data.maLoSoi);
-  if (loSoi) {
-    const truoc = loSoi.soKgConLai;
-    loSoi.soKgConLai -= data.soKgGiao;
-    if (loSoi.soKgConLai <= 0) loSoi.trangThai = "Đã xuất hết";
-  }
+  const dsCanTru = danhSachLoSoi && danhSachLoSoi.length > 0
+    ? danhSachLoSoi
+    : [{ maLoSoi: data.maLoSoi, soKg: data.soKgGiao }];
+  let tongTruocKg = 0;
+  let tongSauKg = 0;
+  dsCanTru.forEach(({ maLoSoi, soKg }) => {
+    const loSoi = loSois.find((l: any) => l.maLoSoi === maLoSoi);
+    if (loSoi) {
+      tongTruocKg += loSoi.soKgConLai;
+      loSoi.soKgConLai -= soKg;
+      if (loSoi.soKgConLai <= 0) loSoi.trangThai = "Đã xuất hết";
+      tongSauKg += loSoi.soKgConLai;
+    }
+  });
   localStorage.setItem("mimin_lo_soi", JSON.stringify(loSois));
 
   ghiLog({
@@ -218,8 +234,8 @@ export function taoLenhDet(data: Omit<LenhDet, "id" | "trangThai">, user: any): 
     maLo: data.maLoSoi, soKg: data.soKgGiao,
     tuKho: "Kho Sợi", denKho: data.xuongDet,
     nguoiThucHien: user?.name || "system", ghiChu: `Lệnh dệt ${lenh.id}`,
-    truocKg: loSoi ? loSoi.soKgConLai + data.soKgGiao : 0,
-    sauKg: loSoi?.soKgConLai || 0,
+    truocKg: tongTruocKg,
+    sauKg: tongSauKg,
   });
 
   logAudit({
@@ -513,7 +529,7 @@ export function nghiemThuMau_V2(
   nguoiPhuTrach: string,
   user: any,
   chungTu: ChungTuSanXuat[] = []
-): { ok: boolean; phieu?: PhieuNghiemThuMau; message: string; chiTiet: any[] } {
+): { ok: boolean; phieu?: PhieuNghiemThuMau; message: string; chiTiet: any[]; daXongTatCa: boolean } {
   // Tính từng màu
   const chiTiet = danhSachMau.map((m) => {
     const haoHutKg = m.soKgMocGiao - m.soKgMauNhan;
@@ -536,17 +552,33 @@ export function nghiemThuMau_V2(
   list.unshift(phieu);
   saveNTM(list);
 
-  // Update trạng thái mẻ nhuộm
+  // Mẻ nhuộm chỉ "Hoàn thành" khi đã nghiệm thu đủ TẤT CẢ màu trong kế hoạch — cộng dồn qua nhiều
+  // lần gọi hàm này (mỗi lần có thể chỉ nghiệm thu 1 màu), để màu nào nhuộm xong trước có thể nhập
+  // kho bán ngay mà không phải chờ đủ cả mẻ. Khi còn màu chưa nghiệm thu, giữ "Đang nhuộm".
   const listMN = getMN();
-  saveMN(listMN.map((m) => m.id === meNhuomId ? { ...m, trangThai: "Hoàn thành" as const } : m));
+  const me = listMN.find((m) => m.id === meNhuomId);
+  let daXongTatCa = false;
+  if (me) {
+    const mauDaNghiemThu = new Set(
+      getNTM()
+        .filter((p) => p.meNhuomId === meNhuomId)
+        .flatMap((p) => p.danhSachMau.map((m) => m.mau))
+    );
+    const mauKeHoach = Array.from(new Set(me.danhSachMau.map((m) => m.mau)));
+    daXongTatCa = mauKeHoach.length > 0 && mauKeHoach.every((mau) => mauDaNghiemThu.has(mau));
+    saveMN(listMN.map((m) => m.id === meNhuomId ? { ...m, trangThai: daXongTatCa ? "Hoàn thành" as const : "Đang nhuộm" as const } : m));
+  }
 
   logAudit({
     user, action: "update", module: "kho-soi",
-    description: `Nghiệm thu nhuộm ${meNhuomId}: ${danhSachMau.length} màu. Tổng chi phí ${tongCong.toLocaleString()}đ, công nợ ${congNo.toLocaleString()}đ`,
+    description: `Nghiệm thu nhuộm ${meNhuomId}: ${danhSachMau.length} màu${daXongTatCa ? " (đã đủ cả mẻ)" : " (còn màu khác chưa nghiệm thu)"}. Tổng chi phí ${tongCong.toLocaleString()}đ, công nợ ${congNo.toLocaleString()}đ`,
     resourceId: phieu.id, success: true,
   });
 
-  return { ok: true, phieu, chiTiet, message: `✅ Nghiệm thu ${danhSachMau.length} màu. Tổng chi phí: ${tongCong.toLocaleString()}đ, còn nợ: ${congNo.toLocaleString()}đ` };
+  return {
+    ok: true, phieu, chiTiet, daXongTatCa,
+    message: `✅ Nghiệm thu ${danhSachMau.length} màu. Tổng chi phí: ${tongCong.toLocaleString()}đ, còn nợ: ${congNo.toLocaleString()}đ${daXongTatCa ? "" : " · Mẻ còn màu khác chưa nhuộm xong"}`,
+  };
 }
 
 // ============ BƯỚC 6: GIÁ VỐN VẢI THÀNH PHẨM (TÍNH RIÊNG TỪNG MÀU) ============

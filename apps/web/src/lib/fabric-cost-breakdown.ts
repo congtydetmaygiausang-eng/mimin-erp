@@ -37,6 +37,18 @@ export interface ChiTietGia3Khau {
   ghiChu?: string;
 }
 
+// === ĐƠN GIÁ CHUẨN POLOMIMIN (chốt 11/2026) — sửa ở đây là đổi toàn hệ thống ===
+/** Giá sợi (đ/kg) — NCC Sammoon, chưa gồm VAT. */
+export const GIA_SOI_CHUAN = 46000;
+/** Thuế VAT khâu sợi (%). */
+export const VAT_SOI_CHUAN = 8;
+/** Đơn giá dệt gia công (đ/kg vải mộc) — Dệt May Hải Dương. */
+export const GIA_DET_CHUAN = 10500;
+/** Hao hụt khâu dệt (%) — cộng thêm vào tiền công dệt. */
+export const HAO_HUT_DET_CHUAN = 5;
+/** Hao hụt khâu nhuộm (%). */
+export const HAO_HUT_NHUOM_CHUAN = 4;
+
 export interface PresetVaiMau {
   id: string;
   tenPreset: string;
@@ -80,19 +92,22 @@ export const PRESETS_VAI_MAU: PresetVaiMau[] = [
     khauSoi: {
       nccSoi: "CT TNHH TM Quốc tế Sammoon",
       loaiSoi: "Sợi 30s Poly Spandex (Sammoon)",
-      giaSoi: 42000,
+      giaSoi: GIA_SOI_CHUAN,
       dinhMucSoi: 1.0,
+      vatSoi: VAT_SOI_CHUAN,
     },
     khauDet: {
       nccDet: "CT TNHH SX TM Dệt May Hải Dương",
       kieuDet: "Cá sấu 4 chiều (Pique)",
-      giaDet: 10000,
+      giaDet: GIA_DET_CHUAN,
+      haoHutDet: HAO_HUT_DET_CHUAN,
     },
     khauNhuom: {
       nccNhuom: "CT TNHH MTV Dệt Nhuộm Thái Thành",
       kieuNhuom: "Nhuộm cao áp OZ chống nhiễm màu",
-      giaNhuom: 22000,
+      giaNhuom: 20000,
       phuPhiNhuom: 0,
+      haoHutNhuom: HAO_HUT_NHUOM_CHUAN,
     },
   },
   {
@@ -259,12 +274,20 @@ export function getChiTietGia3Khau(
     }
   }
 
-  // Khâu Dệt: CT TNHH SX TM Dệt May Hải Dương - Đơn giá dệt chuẩn trong hệ thống là 10.000 đ/kg
-  const giaDet = 10000;
-  // Khâu Sợi: CT TNHH TM Quốc tế Sammoon - Đơn giá sợi chuẩn là 42.000 đ/kg (hoặc phân bổ ~57%)
-  const giaSoi = baseGia === 74000 ? 42000 : Math.round(Math.max(30000, (baseGia - giaDet) * 0.65) / 1000) * 1000;
-  // Khâu Nhuộm: CT TNHH MTV Dệt Nhuộm Thái Thành - Phần còn lại
-  const giaNhuom = Math.max(0, baseGia - giaSoi - giaDet);
+  // === ĐƠN GIÁ THỰC TẾ POLOMIMIN (chốt 11/2026) ===
+  // Giá vải = Sợi 46.000 x (1 + 8% VAT) + Dệt 10.500 x (1 + 5% hao hụt) + Nhuộm x (1 + 4% hao hụt)
+  // Giá nhuộm thay đổi theo từng màu (xem bảng bang_gia_mau_vai), ở đây suy ngược từ
+  // đơn giá vải đang lưu trong Kho để tổng 3 khâu luôn khớp.
+  const giaSoi = GIA_SOI_CHUAN;
+  const vatSoi = VAT_SOI_CHUAN;
+  const giaDet = GIA_DET_CHUAN;
+  const haoHutDet = HAO_HUT_DET_CHUAN;
+  const haoHutNhuom = HAO_HUT_NHUOM_CHUAN;
+
+  const chiPhiSoi = Math.round(giaSoi * (1 + vatSoi / 100));
+  const chiPhiDet = Math.round(giaDet * (1 + haoHutDet / 100));
+  const giaNhuom = Math.max(0, Math.round((baseGia - chiPhiSoi - chiPhiDet) / (1 + haoHutNhuom / 100)));
+  const chiPhiNhuom = Math.round(giaNhuom * (1 + haoHutNhuom / 100));
 
   const initialRecord: ChiTietGia3Khau = {
     maVT,
@@ -272,25 +295,25 @@ export function getChiTietGia3Khau(
     mauSac: mauSac || "",
     nccSoi: "CT TNHH TM Quốc tế Sammoon",
     loaiSoi: "Sợi 30s Poly Spandex (Sammoon)",
-    giaSoi: giaSoi || 42000,
+    giaSoi,
     dinhMucSoi: 1.0,
     haoHutSoi: 0,
-    vatSoi: 0,
-    chiPhiSoi: giaSoi || 42000,
+    vatSoi,
+    chiPhiSoi,
     nccDet: "CT TNHH SX TM Dệt May Hải Dương",
     kieuDet: "Cá sấu 4 chiều",
-    giaDet: giaDet,
-    haoHutDet: 0,
+    giaDet,
+    haoHutDet,
     vatDet: 0,
-    chiPhiDet: giaDet,
+    chiPhiDet,
     nccNhuom: "CT TNHH MTV Dệt Nhuộm Thái Thành",
     kieuNhuom: "Nhuộm cao áp OZ chống nhiễm",
-    giaNhuom: giaNhuom || 22000,
+    giaNhuom,
     phuPhiNhuom: 0,
-    haoHutNhuom: 0,
+    haoHutNhuom,
     vatNhuom: 0,
-    chiPhiNhuom: giaNhuom || 22000,
-    donGiaQuyDoi: (giaSoi || 42000) + giaDet + (giaNhuom || 22000),
+    chiPhiNhuom,
+    donGiaQuyDoi: chiPhiSoi + chiPhiDet + chiPhiNhuom,
     ngayCapNhat: new Date().toISOString().split("T")[0],
     ghiChu: "Quy đổi theo NCC và đơn giá thực tế MIMIN ERP",
   };

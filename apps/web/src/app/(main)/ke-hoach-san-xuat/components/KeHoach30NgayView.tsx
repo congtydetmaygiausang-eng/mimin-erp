@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Calendar, Plus, Edit3, Trash2, Package, Layers, CalendarDays, Printer, X } from "lucide-react";
+import { Plus, Edit3, Trash2, Layers, CalendarDays, Printer, X, ArrowRightCircle, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { CrudModal, type FieldDef } from "@/components/ui/CrudModal";
 import { Portal } from "@/components/ui/Portal";
 import {
+  chuyenMaSangChinhThuc,
   coQuan,
   createKeHoach30Ngay,
   deleteKeHoach30Ngay,
@@ -24,6 +25,8 @@ import {
 } from "@/lib/data/ke-hoach-30-ngay-store";
 import { inPhieuDatVatTu } from "@/lib/phieu-dat-vat-tu-print";
 import { uploadProductFile } from "@/lib/product-upload";
+import { KeHoach30NgayQuickGenModal } from "./KeHoach30NgayQuickGenModal";
+import { TachVatTuPanel } from "./TachVatTuPanel";
 
 const LOAI_SP_OPTIONS = ["Bộ Trụ", "Áo Trụ lẻ", "Bộ Tròn", "Áo Tròn lẻ", "Quần", "Phụ kiện"];
 
@@ -87,6 +90,12 @@ function locPhuLieuTheoMau(options: SelectOption[], mau?: string): SelectOption[
 
 function fmtSo(n: number, soThapPhan = 0): string {
   return n.toLocaleString("vi-VN", { minimumFractionDigits: soThapPhan, maximumFractionDigits: soThapPhan });
+}
+
+/** Ước tính 1 cây vải ~ 20kg, dùng để quy đổi số kg sang số cây cho dễ đặt hàng. */
+const KG_MOI_CAY_VAI = 20;
+function soCayVai(kg: number): number {
+  return kg / KG_MOI_CAY_VAI;
 }
 
 const O_SELECT_CLS =
@@ -169,7 +178,9 @@ export function KeHoach30NgayView() {
   const [nhanOptions, setNhanOptions] = useState<SelectOption[]>([]);
   const [theBaiOptions, setTheBaiOptions] = useState<SelectOption[]>([]);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
-  const [giaiDoanFilter, setGiaiDoanFilter] = useState<0 | 1 | 2 | 3>(0);
+  const [locTrangThai, setLocTrangThai] = useState<"tat_ca" | "du_kien" | "chinh_thuc">("tat_ca");
+  const [openQuickGen, setOpenQuickGen] = useState(false);
+  const [openTachVatTu, setOpenTachVatTu] = useState(false);
 
   const refresh = async () => setItems(await fetchKeHoach30Ngay());
 
@@ -200,11 +211,40 @@ export function KeHoach30NgayView() {
     fetchPhuLieuOptions({ tenChua: "Thẻ bài" }).then(setTheBaiOptions);
   }, []);
 
+  // 1 bảng duy nhất: Dự Kiến + Chính Thức chung, phân biệt bằng cột Trạng Thái.
+  // `locTrangThai` chỉ là bộ lọc xem nhanh, không tách dữ liệu thành 2 bảng.
   const sorted = useMemo(() => [...items].sort((a, b) => a.thuTu - b.thuTu), [items]);
   const hienThi = useMemo(
-    () => (giaiDoanFilter === 0 ? sorted : sorted.filter((i) => i.giaiDoan === giaiDoanFilter)),
-    [sorted, giaiDoanFilter]
+    () => (locTrangThai === "tat_ca" ? sorted : sorted.filter((i) => i.trangThai === locTrangThai)),
+    [sorted, locTrangThai]
   );
+  const dongChinhThuc = useMemo(() => sorted.filter((i) => i.trangThai === "chinh_thuc"), [sorted]);
+  const soDuKien = useMemo(() => items.filter((i) => i.trangThai === "du_kien").length, [items]);
+  const soChinhThuc = useMemo(() => items.filter((i) => i.trangThai === "chinh_thuc").length, [items]);
+
+  /** Nhóm các dòng Dự Kiến theo Mã SP — mỗi mã (nhiều màu) chuyển qua Chính Thức cùng lúc. */
+  const nhomDuKienTheoMa = useMemo(() => {
+    const map = new Map<string, { maSP: string; loaiSP: string; soDong: number; tongSL: number }>();
+    items
+      .filter((i) => i.trangThai === "du_kien")
+      .forEach((i) => {
+        const cur = map.get(i.maSP) || { maSP: i.maSP, loaiSP: i.loaiSP, soDong: 0, tongSL: 0 };
+        cur.soDong += 1;
+        cur.tongSL += i.slKeHoach;
+        map.set(i.maSP, cur);
+      });
+    return Array.from(map.values());
+  }, [items]);
+
+  const chuyenQuaChinhThuc = async (maSP: string) => {
+    try {
+      await chuyenMaSangChinhThuc(maSP);
+      await refresh();
+      toast.success(`Đã chuyển mã ${maSP} sang Kế Hoạch Chính Thức`);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Không chuyển được");
+    }
+  };
 
   const tongSP = hienThi.reduce((s, i) => s + i.slKeHoach, 0);
   const tongVai = hienThi.reduce((s, i) => s + i.slKeHoach * i.dmVaiChinh, 0);
@@ -316,60 +356,98 @@ export function KeHoach30NgayView() {
 
   return (
     <div className="space-y-4 animate-fade-in w-full">
-      {/* HEADER THƯƠNG HIỆU */}
-      <div className="bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-700 rounded-3xl p-5 md:p-6 text-white shadow-lg border border-emerald-600/30">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-emerald-200/90 mb-1 flex items-center gap-1.5">
-              <Package className="w-3.5 h-3.5" /> MIMIN ERP · POLOMIMIN
-            </div>
-            <h1 className="text-xl md:text-2xl font-black">Kế Hoạch Sản Xuất 30 Ngày</h1>
-            <p className="text-xs sm:text-sm text-emerald-100/90 mt-1">
-              Bảng kế hoạch đơn giản: Định mức vải chính (kg), Bo cổ tính theo số lượng (cái)
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="px-3.5 py-2 rounded-xl bg-white/15 border border-white/25 text-xs font-bold flex items-center gap-1.5">
-              <Calendar className="w-4 h-4" /> Thời gian kế hoạch: 30 Ngày
-            </div>
+      {/* THANH ĐIỀU KHIỂN: lọc nhanh theo trạng thái (vẫn 1 bảng) + các hành động */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-2 shadow-2xs">
+        <div className="flex items-center gap-1">
+          {([
+            { key: "tat_ca", nhan: "Tất cả", dem: items.length, mau: "bg-slate-700 border-slate-700" },
+            { key: "du_kien", nhan: "Dự Kiến", dem: soDuKien, mau: "bg-amber-500 border-amber-500" },
+            { key: "chinh_thuc", nhan: "Chính Thức", dem: soChinhThuc, mau: "bg-emerald-700 border-emerald-700" },
+          ] as const).map((t) => (
             <button
+              key={t.key}
               type="button"
-              onClick={() => {
-                if (sorted.length === 0) { toast.info("Chưa có dòng kế hoạch nào để in"); return; }
-                inPhieuDatVatTu(sorted);
-              }}
-              className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              onClick={() => setLocTrangThai(t.key)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                locTrangThai === t.key
+                  ? `${t.mau} text-white shadow-sm`
+                  : "bg-transparent border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
             >
-              <Printer className="w-4 h-4" /> In Phiếu Đặt Vật Tư
+              {t.nhan} {t.dem > 0 && `(${t.dem})`}
             </button>
-            <button
-              type="button"
-              onClick={() => { setEditing(null); setOpen(true); }}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 font-bold text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
-            >
-              <Plus className="w-4 h-4" /> Thêm dòng
-            </button>
-          </div>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenQuickGen((v) => !v)}
+            className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" /> Lập Kế Hoạch Nhanh
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenTachVatTu((v) => !v)}
+            className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Layers className="w-4 h-4" /> Tách Vật Tư &amp; Đặt NCC
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (dongChinhThuc.length === 0) { toast.info("Chưa có dòng Chính Thức nào để in"); return; }
+              inPhieuDatVatTu(dongChinhThuc);
+            }}
+            className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Printer className="w-4 h-4" /> In Phiếu
+          </button>
+          <button
+            type="button"
+            onClick={() => { setEditing(null); setOpen(true); }}
+            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Thêm dòng
+          </button>
         </div>
       </div>
 
-      {/* BỘ LỌC GIAI ĐOẠN */}
-      <div className="flex items-center gap-2 flex-wrap">
-        {([0, 1, 2, 3] as const).map((gd) => (
-          <button
-            key={gd}
-            type="button"
-            onClick={() => setGiaiDoanFilter(gd)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-              giaiDoanFilter === gd
-                ? "bg-emerald-700 border-emerald-700 text-white shadow"
-                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-            }`}
-          >
-            {gd === 0 ? "Tất cả (30 Ngày)" : `Giai Đoạn ${gd}`}
-          </button>
-        ))}
-      </div>
+      {/* CHUYỂN NGUYÊN MÃ DỰ KIẾN -> CHÍNH THỨC: mỗi mã 1 chip, bấm là chuyển */}
+      {nhomDuKienTheoMa.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Làm xong, chuyển qua Chính Thức:</span>
+          {nhomDuKienTheoMa.map((n) => (
+            <button
+              key={n.maSP}
+              type="button"
+              onClick={() => chuyenQuaChinhThuc(n.maSP)}
+              title={`Chuyển cả mã ${n.maSP} (${n.soDong} màu) sang Kế Hoạch Chính Thức`}
+              className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <ArrowRightCircle className="w-3.5 h-3.5" />
+              <span className="font-mono">{n.maSP}</span>
+              <span className="font-normal opacity-75">· {n.soDong} màu · {fmtSo(n.tongSL)} SP</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* LẬP KẾ HOẠCH NHANH — tạo nhanh các dòng Dự Kiến */}
+      {openQuickGen && (
+        <KeHoach30NgayQuickGenModal
+          open={openQuickGen}
+          onClose={() => setOpenQuickGen(false)}
+          onDone={refresh}
+          existingCount={items.length}
+        />
+      )}
+
+      {/* TÁCH VẬT TƯ & CHUYỂN LỆNH ĐẶT NCC — chỉ bóc tách từ dòng Chính Thức */}
+      {openTachVatTu && (
+        <TachVatTuPanel open={openTachVatTu} onClose={() => setOpenTachVatTu(false)} items={dongChinhThuc} />
+      )}
 
       {/* BẢNG CHÍNH */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
@@ -380,6 +458,7 @@ export function KeHoach30NgayView() {
                 <th className="py-2.5 px-2.5 text-center">STT</th>
                 <th className="py-2.5 px-3 text-center">Ảnh</th>
                 <th className="py-2.5 px-3">Mã SP</th>
+                <th className="py-2.5 px-3 text-center">Trạng Thái</th>
                 <th className="py-2.5 px-3">Loại SP</th>
                 <th className="py-2.5 px-3 text-center">Giai Đoạn</th>
                 <th className="py-2.5 px-3">Màu Áo</th>
@@ -388,7 +467,9 @@ export function KeHoach30NgayView() {
                 <th className="py-2.5 px-3 text-right">SL Kế Hoạch (SP)</th>
                 <th className="py-2.5 px-3 text-right">ĐM Vải Chính (kg/SP)</th>
                 <th className="py-2.5 px-3 text-right">Vải Chính Cần (kg)</th>
+                <th className="py-2.5 px-3 text-right">Số Cây Vải Chính</th>
                 <th className="py-2.5 px-3 text-right">Vải Mộc Cần Nhuộm (kg)</th>
+                <th className="py-2.5 px-3 text-right">Số Cây Vải Mộc</th>
                 <th className="py-2.5 px-3 text-right">SL Bo Cổ (cái)</th>
                 <th className="py-2.5 px-3">Lưng Thun</th>
                 <th className="py-2.5 px-3">Dây Kéo</th>
@@ -406,7 +487,7 @@ export function KeHoach30NgayView() {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {hienThi.length === 0 ? (
                 <tr>
-                  <td colSpan={24} className="py-10 text-center text-slate-400">
+                  <td colSpan={27} className="py-10 text-center text-slate-400">
                     Chưa có dòng kế hoạch nào. Bấm "Thêm dòng" để bắt đầu.
                   </td>
                 </tr>
@@ -433,10 +514,26 @@ export function KeHoach30NgayView() {
                         className="font-mono font-bold text-emerald-700 dark:text-emerald-400 min-w-[56px]"
                       />
                     </td>
+                    <td className="py-1 px-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          luuTruong(item.id, { trangThai: item.trangThai === "du_kien" ? "chinh_thuc" : "du_kien" })
+                        }
+                        title={item.trangThai === "du_kien" ? "Bấm để chuyển sang Chính Thức" : "Bấm để trả về Dự Kiến"}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap cursor-pointer transition border ${
+                          item.trangThai === "du_kien"
+                            ? "bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-500 hover:text-white hover:border-amber-500 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-400"
+                            : "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-700 hover:text-white hover:border-emerald-700 dark:bg-emerald-950/30 dark:border-emerald-900 dark:text-emerald-400"
+                        }`}
+                      >
+                        {item.trangThai === "du_kien" ? "Dự Kiến" : "Chính Thức"}
+                      </button>
+                    </td>
                     <td className="py-1 px-1">
                       <OSelect
                         value={item.loaiSP}
-                        options={LOAI_SP_OPTIONS.map((v) => ({ value: v, label: v }))}
+                        options={(LOAI_SP_OPTIONS.includes(item.loaiSP) ? LOAI_SP_OPTIONS : [item.loaiSP, ...LOAI_SP_OPTIONS]).map((v) => ({ value: v, label: v }))}
                         onChange={(v) => luuTruong(item.id, { loaiSP: v })}
                         emptyLabel="— Chọn —"
                       />
@@ -488,8 +585,14 @@ export function KeHoach30NgayView() {
                     <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
                       {fmtSo(item.slKeHoach * item.dmVaiChinh, 1)}
                     </td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-500 dark:text-slate-400">
+                      ≈{fmtSo(soCayVai(item.slKeHoach * item.dmVaiChinh), 1)} cây
+                    </td>
                     <td className="py-2 px-3 text-right font-mono font-bold text-teal-700 dark:text-teal-400">
                       {fmtSo(tinhVaiTP(item).vaiMocNhuom, 1)}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-500 dark:text-slate-400">
+                      ≈{fmtSo(soCayVai(tinhVaiTP(item).vaiMocNhuom), 1)} cây
                     </td>
                     <td className="py-1 px-1">
                       <OInput
@@ -627,15 +730,17 @@ export function KeHoach30NgayView() {
             {hienThi.length > 0 && (
               <tfoot className="bg-emerald-50 dark:bg-emerald-950/40 font-black text-xs border-t-2 border-emerald-200 dark:border-emerald-900">
                 <tr>
-                  <td colSpan={8} className="py-3 px-4 text-emerald-900 dark:text-emerald-300">TỔNG</td>
+                  <td colSpan={9} className="py-3 px-4 text-emerald-900 dark:text-emerald-300">TỔNG</td>
                   <td className="py-3 px-3 text-right font-mono text-emerald-800 dark:text-emerald-300">{fmtSo(tongSP)}</td>
                   <td className="py-3 px-3 text-right text-slate-400">–</td>
                   <td className="py-3 px-3 text-right font-mono text-emerald-800 dark:text-emerald-300">{fmtSo(tongVai, 1)}</td>
+                  <td className="py-3 px-3 text-right font-mono text-slate-500">≈{fmtSo(soCayVai(tongVai), 1)} cây</td>
                   <td className="py-3 px-3 text-right font-mono text-teal-700 dark:text-teal-400">{fmtSo(tongVaiMocNhuom, 1)}</td>
+                  <td className="py-3 px-3 text-right font-mono text-slate-500">≈{fmtSo(soCayVai(tongVaiMocNhuom), 1)} cây</td>
                   <td className="py-3 px-3 text-right font-mono text-emerald-800 dark:text-emerald-300">{fmtSo(tongBoCo)}</td>
                   <td colSpan={8} className="py-3 px-3 text-slate-400">–</td>
                   <td colSpan={3} className="py-3 px-3 text-emerald-700 dark:text-emerald-400">
-                    {giaiDoanFilter === 0 ? "Trọn 30 Ngày" : `Giai Đoạn ${giaiDoanFilter}`}
+                    Trọn 30 Ngày
                   </td>
                 </tr>
               </tfoot>
@@ -851,6 +956,7 @@ export function KeHoach30NgayView() {
             mauQuan: values.mauQuan || "",
             mauBoCo: values.mauBoCo || "",
             giaiDoan: (Number(values.giaiDoan) || 1) as 1 | 2 | 3,
+            trangThai: editing ? editing.trangThai : (locTrangThai === "chinh_thuc" ? "chinh_thuc" : "du_kien"),
             slKeHoach: Number(values.slKeHoach),
             dmVaiChinh: Number(values.dmVaiChinh),
             dmBoCo: Number(values.dmBoCo) || 0,

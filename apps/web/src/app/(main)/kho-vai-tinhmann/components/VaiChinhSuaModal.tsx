@@ -13,6 +13,7 @@ import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { updateVaiInfo, getInventoryByMaVT, upsertInventoryItem, type ThuongHieuVai } from "@/lib/inventory-engine";
 import {
   getChiTietGia3Khau, saveChiTietGia3Khau, PRESETS_VAI_MAU,
+  GIA_SOI_CHUAN, GIA_DET_CHUAN,
   type ChiTietGia3Khau, type PresetVaiMau
 } from "@/lib/fabric-cost-breakdown";
 
@@ -87,7 +88,7 @@ export function VaiChinhSuaModal({
   // 1. Khâu Sợi (Sammoon / Lucky Avanti)
   const [nccSoi, setNccSoi] = useState(initialGia3Khau.nccSoi || "CT TNHH TM Quốc tế Sammoon");
   const [loaiSoi, setLoaiSoi] = useState(initialGia3Khau.loaiSoi || "Sợi 30s Poly Spandex (Sammoon)");
-  const [giaSoi, setGiaSoi] = useState<number>(initialGia3Khau.giaSoi || 42000);
+  const [giaSoi, setGiaSoi] = useState<number>(initialGia3Khau.giaSoi || GIA_SOI_CHUAN);
   const [dinhMucSoi, setDinhMucSoi] = useState<number>(initialGia3Khau.dinhMucSoi || 1.0);
   const [haoHutSoi, setHaoHutSoi] = useState<number>(initialGia3Khau.haoHutSoi || 0);
   const [vatSoi, setVatSoi] = useState<number>(initialGia3Khau.vatSoi || 0);
@@ -95,7 +96,7 @@ export function VaiChinhSuaModal({
   // 2. Khâu Dệt vải mộc (Dệt May Hải Dương)
   const [nccDet, setNccDet] = useState(initialGia3Khau.nccDet || "CT TNHH SX TM Dệt May Hải Dương");
   const [kieuDet, setKieuDet] = useState(initialGia3Khau.kieuDet || (vt?.loai || "Cá sấu 4 chiều (Pique)"));
-  const [giaDet, setGiaDet] = useState<number>(initialGia3Khau.giaDet || 10000);
+  const [giaDet, setGiaDet] = useState<number>(initialGia3Khau.giaDet || GIA_DET_CHUAN);
   const [haoHutDet, setHaoHutDet] = useState<number>(initialGia3Khau.haoHutDet || 0);
   const [vatDet, setVatDet] = useState<number>(initialGia3Khau.vatDet || 0);
 
@@ -167,14 +168,14 @@ export function VaiChinhSuaModal({
   const handleResetChuan = () => {
     setNccSoi("CT TNHH TM Quốc tế Sammoon");
     setLoaiSoi("Sợi 30s Poly Spandex (Sammoon)");
-    setGiaSoi(42000);
+    setGiaSoi(GIA_SOI_CHUAN);
     setDinhMucSoi(1.0);
     setHaoHutSoi(0);
     setVatSoi(0);
 
     setNccDet("CT TNHH SX TM Dệt May Hải Dương");
     setKieuDet("Cá sấu 4 chiều (Pique)");
-    setGiaDet(10000);
+    setGiaDet(GIA_DET_CHUAN);
     setHaoHutDet(0);
     setVatDet(0);
 
@@ -488,7 +489,7 @@ export function VaiChinhSuaModal({
                             const val = e.target.value;
                             setNccSoi(val);
                             if (val.includes("Sammoon")) {
-                              setGiaSoi(42000);
+                              setGiaSoi(GIA_SOI_CHUAN);
                               setLoaiSoi("Sợi 30s Poly Spandex (Sammoon)");
                             } else if (val.includes("Lucky Avanti")) {
                               setGiaSoi(45000);
@@ -622,7 +623,7 @@ export function VaiChinhSuaModal({
                             const val = e.target.value;
                             setNccDet(val);
                             if (val.includes("Hải Dương")) {
-                              setGiaDet(10000);
+                              setGiaDet(GIA_DET_CHUAN);
                             }
                           }}
                         >

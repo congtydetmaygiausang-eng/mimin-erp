@@ -10,6 +10,7 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { ghepAoQuanTheoSize } from "@/lib/data/cong-doan-helper";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatModal } from "@/components/LenhCatModal";
 import { applyStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
 import { useSession } from "@/components/session-provider";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
@@ -24,6 +25,7 @@ const KHAU_GAY_LOI_OPTIONS = ["Tổ Cắt", "Xưởng In/Thêu", "Tổ May", "Kh
 export default function UiQCPage() {
   const [selection, setSelectedMau] = useState<{lc: LenhCat, mau: MauVai} | null>(null);
   const { dsLenhCat, capNhatCongDoan, suaLenhCat } = useLenhCat();
+  const [viewDetailId, setViewDetailId] = useState<string | null>(null);
   const { themPhanCong } = usePhanCong();
   const { user } = useSession();
   const liveLC = selection && (dsLenhCat.find(lc => lc.id === selection.lc.id) || selection.lc);
@@ -460,6 +462,7 @@ export default function UiQCPage() {
         stageKeyword="qc"
         getStagePC={(lc) => lc.phanCong?.find((p: any) => p.id === "qc")}
         onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        onActionClick={(lc) => setViewDetailId(lc.id)}
         emptyMessage="Chưa có lô nào cần kiểm tra QC"
         renderCard={(lc) => {
 
@@ -468,8 +471,9 @@ export default function UiQCPage() {
             return (
               <LenhCatCardV2 
                 key={lc.id} 
-                lc={lc} 
+                lc={lc}
                 onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onXemChiTiet={() => setViewDetailId(lc.id)}
                 bangChungSlot={
                   (() => {
                     if (!qcPC || (!qcPC.bangChungURLs?.length && !qcPC.chuKy)) return null;
@@ -974,6 +978,10 @@ export default function UiQCPage() {
           existingUrls={uploadModal?.lc?.qcBangChungURLs}
           existingChuKy={uploadModal?.lc?.qcChuKy}
         />
+      )}
+
+      {viewDetailId && (
+        <LenhCatModal isOpen editId={viewDetailId} onClose={() => setViewDetailId(null)} />
       )}
     </div>
   );

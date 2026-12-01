@@ -17,6 +17,7 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { kiemTraTruocHoanThanh, thongKeLoiLenhCat } from "@/lib/data/cong-doan-helper";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatModal } from "@/components/LenhCatModal";
 import { useSession } from "@/components/session-provider";
 import { DoiSoatModal } from "@/components/DoiSoatModal";
 import { supabaseUpsertRaw } from "@/lib/supabase/sync-helper";
@@ -26,6 +27,7 @@ import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 export default function UiHoanThienPage() {
   const { selectedMau, setSelectedMau, handleSaveColorBatch } = useStageColorInput();
   const [selectedDoiSoatLc, setSelectedDoiSoatLc] = useState<LenhCat | null>(null);
+  const [viewDetailId, setViewDetailId] = useState<string | null>(null);
   const { dsLenhCat, capNhatCongDoan, capNhatTrangThai, suaLenhCat } = useLenhCat();
   const { dongBoToanBoCongNoTuLenhCat } = usePhanCong();
   const { dsSanPham, themSP } = useDanhMucSP();
@@ -308,6 +310,7 @@ export default function UiHoanThienPage() {
         stageKeyword="ui"
         getStagePC={(lc) => getHTPC(lc)?.[0]}
         onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        onActionClick={(lc) => setViewDetailId(lc.id)}
         emptyMessage="Chưa có lô nào cần hoàn thiện"
         renderCard={(lc) => {
 
@@ -320,6 +323,7 @@ export default function UiHoanThienPage() {
                 key={lc.id}
                 lc={lc}
                 onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
                   isLCDone ? (
                     <span className="text-xs bg-emerald-500 text-white font-bold px-3 py-1 rounded-full flex items-center gap-1">
@@ -402,6 +406,10 @@ export default function UiHoanThienPage() {
         lc={selectedDoiSoatLc}
         onNhapKho={handleNhapKho}
       />
+
+      {viewDetailId && (
+        <LenhCatModal isOpen editId={viewDetailId} onClose={() => setViewDetailId(null)} />
+      )}
     </div>
   );
 }

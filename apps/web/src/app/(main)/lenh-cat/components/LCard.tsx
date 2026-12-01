@@ -2,7 +2,7 @@
 // Tach tu page.tsx (2026-08-05 - toi uu B.7)
 
 import React, { ReactNode } from "react";
-import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Eye, EyeOff } from "lucide-react";
+import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy, Eye, EyeOff } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
 import { DateDisplay } from "@/components/ui";
 import { TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, LOAI_SP_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
@@ -54,10 +54,11 @@ export function StatCard({ icon, label, value, sub, color }: {
   );
 }
 
-export function LenhCatCard({ lc, onEdit, onDelete, onChangeStatus, onSaveGiaCong, onSaveTyLe, selected, onToggleSelect, onToggleHide }: {
+export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus, onSaveGiaCong, onSaveTyLe, selected, onToggleSelect, onToggleHide }: {
   lc: LenhCat;
   onEdit?: () => void;
   onDelete?: () => void;
+  onDuplicate?: () => void;
   onChangeStatus?: (tt: TrangThaiLenhCat) => void;
   selected?: boolean;
   onToggleSelect?: () => void;
@@ -131,8 +132,18 @@ export function LenhCatCard({ lc, onEdit, onDelete, onChangeStatus, onSaveGiaCon
             </select>
           )}
           {onEdit && (
-            <button onClick={onEdit} className="p-2.5 rounded-lg bg-white/50 border border-slate-200 hover:bg-white text-slate-700 transition-all shadow-sm group" title={isTransferred ? "Xem chi tiết" : "Xem/Sửa"}>
+            <button onClick={onEdit} className="p-2.5 rounded-lg bg-white/50 border border-slate-200 hover:bg-white text-slate-700 transition-all shadow-sm group" title="Xem/Sửa">
               <Edit3 className="w-5 h-5 group-hover:text-sky-600" />
+            </button>
+          )}
+          {onDuplicate && (
+            <button
+              type="button"
+              onClick={onDuplicate}
+              className="p-2.5 rounded-lg bg-white/50 border border-slate-200 hover:bg-white text-slate-700 transition-all shadow-sm group"
+              title="Nhân bản lệnh cắt (giữ sản phẩm/màu/vải/công đoạn, reset về Bản nháp)"
+            >
+              <Copy className="w-5 h-5 group-hover:text-violet-600" />
             </button>
           )}
           <button

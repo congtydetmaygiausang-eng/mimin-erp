@@ -1270,8 +1270,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
 
     const mauHienTai = dsMau[idx];
     const donGiaKho = vai.donGia || 0;
+    // Tự cập nhật tên màu theo mã vải/SKU vừa chọn — chỉ điền khi ô tên màu còn trống,
+    // để không ghi đè tên màu đã gõ tay trước đó.
+    const tenMauTuVai = vai.mauChuan || vai.mauSac || vai.tenChuan || vai.tenVT || "";
     const mauMoi: MauVai = {
       ...mauHienTai,
+      ...(!mauHienTai.ten?.trim() && tenMauTuVai ? { ten: tenMauTuVai } : {}),
       ...(phan === "quan"
         ? { maVaiQuan: maVai, donGiaVaiQuan: donGiaKho }
         : { maVai, donGiaVai: donGiaKho }),
@@ -1409,14 +1413,17 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
     return dai / 190 / soSpTrongSoDo;
   }, [daiSoDoQuan, soSpTrongSoDo]);
 
-  // Tự áp định mức áo tính từ sơ đồ vào tất cả các màu (mỗi màu vẫn sửa tay được sau đó)
+  // Tự áp định mức áo tính từ sơ đồ — CHỈ điền vào các màu chưa có định mức (0/trống),
+  // không đụng tới màu đã có giá trị (dù là gõ tay hay mẻ áp tự động trước đó). Trước
+  // đây effect này stamp lại TẤT CẢ các màu mỗi khi sơ đồ đổi, nên mở 1 lệnh cắt đã lưu
+  // (có định mức khác nhau từng màu) là bị san bằng về 1 số ngay lập tức.
   useEffect(() => {
     if (!dinhMucAoTuDong) return;
     const rounded = Math.round(dinhMucAoTuDong * 10000) / 10000;
     setDsMau(prev => {
       let changed = false;
       const next = prev.map(mau => {
-        if (mau.dinhMuc === rounded) return mau;
+        if (mau.dinhMuc) return mau;
         changed = true;
         return { ...mau, dinhMuc: rounded };
       });
@@ -1424,14 +1431,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
     });
   }, [dinhMucAoTuDong]);
 
-  // Tự áp định mức quần tính từ sơ đồ vào tất cả các màu (Bộ)
+  // Tự áp định mức quần tính từ sơ đồ (Bộ) — cùng nguyên tắc: chỉ điền màu chưa có.
   useEffect(() => {
     if (!dinhMucQuanTuDong) return;
     const rounded = Math.round(dinhMucQuanTuDong * 10000) / 10000;
     setDsMau(prev => {
       let changed = false;
       const next = prev.map(mau => {
-        if (mau.dinhMucQuan === rounded) return mau;
+        if (mau.dinhMucQuan) return mau;
         changed = true;
         return { ...mau, dinhMucQuan: rounded };
       });
@@ -1589,29 +1596,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
     }
   }, [loaiLenh, khachHang, loaiSP, maSP, tenSP, tongSL, tongSLThucTe, ngayBatDau, sdtLienHe, hanHoanThanh, phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat, tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, chiPhiCoDinh, loaiSoDoPhoi, daiSoDoAo, soDoAo, hinhAnhSoDoAo, daiSoDoQuan, soDoQuan, hinhAnhSoDoQuan, soDoChinh, pdfSoDoChinh, khoSoDoChinh, daiSoDoChinh, soDoPhoiAo, soDoPhoiQuan, pdfSoDoPhoi, khoSoDoPhoi, daiSoDoPhoi, ghiChuSoDoChinh, ghiChuSoDoPhoi, daCoSoDo, hinhMauInTheu, fileGocInTheu, ghiChuInTheu, editId, draftLoaded]);
 
-  // Sync default phanCong and chiPhiCoDinh when templates are loaded
-  useEffect(() => {
-    if (editId) return; // Không ghi đè khi đang sửa lệnh cắt đã có
-    if (dsMauCongDoan.length > 0 && (!phanCong || phanCong.length === 0)) {
-      const templateId = getTemplateIdForProduct(loaiSP);
-      const defaultCD = dsMauCongDoan.find(x => x.id === templateId) || dsMauCongDoan.find(x => x.id === "MCD-AO-TRON") || dsMauCongDoan[0];
-      if (defaultCD) {
-        setMauCongDoan(defaultCD.id);
-        setPhanCong(applyAutoGiaCong(defaultCD.giaCong, maSP, tenSP, loaiSP));
-      }
-    }
-  }, [dsMauCongDoan, phanCong, editId, loaiSP, maSP, tenSP]);
-
-  useEffect(() => {
-    if (editId) return; // Không ghi đè khi đang sửa lệnh cắt đã có
-    if (dsMauCongDoan.length === 0) return;
-    const templateId = getTemplateIdForProduct(loaiSP);
-    const template = dsMauCongDoan.find(item => item.id === templateId);
-    if (template && template.id !== mauCongDoan) {
-      setMauCongDoan(template.id);
-      setPhanCong(applyAutoGiaCong(template.giaCong, maSP, tenSP, loaiSP));
-    }
-  }, [loaiSP, dsMauCongDoan, editId, maSP, tenSP]);
+  // GIA CÔNG SẢN XUẤT (công đoạn gia công) KHÔNG còn tự động điền mẫu mặc định khi
+  // tạo lệnh cắt mới — bảng để trắng, anh tự bấm chọn mẫu công đoạn (dropdown) hoặc
+  // tự thêm từng công đoạn. (Trước đây 2 effect ở đây tự áp 1 trong 4 mẫu công đoạn
+  // cứng (xưởng/đơn giá có sẵn) ngay khi tạo lệnh mới hoặc đổi loại SP — gỡ bỏ theo
+  // yêu cầu "bảng trắng tự chọn, không mặc định gia công khi tạo lệnh cắt".)
 
   // Tự động phân công xưởng theo mã M01..M15 hoặc mặc định khi người dùng chọn/nhập Mã SP
   useEffect(() => {
@@ -1843,16 +1832,30 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
       toast.info("Ảnh đang được tải lên, vui lòng đợi trong giây lát rồi bấm lưu...");
       return;
     }
-    if (editing?.trangThai === "ChuyenTiep") {
-      toast.error("Lệnh cắt đã chuyển khâu, chỉ được phép xem");
+    // Trước đây lệnh cắt đã "ChuyenTiep" (đã cắt/đã chuyển khâu) bị khóa cứng,
+    // bấm nút lưu nào cũng báo "chỉ được phép xem" — không sửa/lưu lại được nữa dù
+    // chỉ là sửa thông tin/bổ sung. Bỏ khóa này: vẫn cho sửa & lưu lại bình thường;
+    // trạng thái hiện có được giữ nguyên khi bấm "Lưu nháp" (xem dòng ~1925 bên dưới),
+    // không bị hạ ngược về "Nhap".
+    // "Lưu nháp" chỉ cần có Mã SP/Tên SP để còn tìm lại được — không bắt buộc Tổng SL
+    // như lúc "Hoàn tất lệnh"/"Chuyển khâu", vì mục đích của nháp là lưu tạm khi chưa
+    // nhập xong để làm tiếp sau.
+    if (!maSP || !tenSP) {
+      toast.error("Vui lòng điền ít nhất Mã SP và Tên SP để lưu nháp!");
       return;
     }
-    if (!maSP || !tenSP || !tongSL) {
+    if (status !== "Nhap" && !tongSL) {
       toast.error("Vui lòng điền đầy đủ Mã SP, Tên SP và Tổng SL!");
       return;
     }
 
     if (status === "ChuyenTiep") {
+      // Bảng công đoạn giờ để trắng tự chọn (không còn mặc định) — phải chặn chuyển
+      // khâu nếu chưa chọn công đoạn nào, chứ không để lọt qua vì danh sách rỗng.
+      if (visiblePhanCong.length === 0) {
+        toast.error('Chưa thể chuyển khâu: chưa chọn mẫu công đoạn gia công nào ở mục "1. GIA CÔNG SẢN XUẤT".');
+        return;
+      }
       const congDoanChuaPhanCong = getCongDoanChuaPhanCong();
       const congDoanChuaDonGia = getCongDoanChuaDonGia();
       if (congDoanChuaPhanCong.length > 0 || congDoanChuaDonGia.length > 0) {
