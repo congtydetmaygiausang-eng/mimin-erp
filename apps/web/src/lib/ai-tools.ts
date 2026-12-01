@@ -881,9 +881,9 @@ export const approvePhieu = tool({
   },
 });
 
-// 5. NHẬP KHO - kho staff
+// 5. NHẬP KHO - Thực thi trực tiếp sau khi agent đã xác nhận với user
 export const nhapKho = tool({
-  description: "Nhập vật tư/vải vào kho. Trả về yêu cầu xác nhận (HITL).",
+  description: "Nhập vật tư/vải vào kho và tạo phiếu giao dịch kho. CHỈ gọi tool này sau khi đã hỏi và user đã xác nhận đầy đủ thông tin.",
   inputSchema: z.object({
     role: z.string().describe("Role của user hiện tại"),
     loaiKho: z.enum(["Vai", "Phu lieu"]).describe("Loại kho: Vai hoặc Phu lieu"),
@@ -895,20 +895,30 @@ export const nhapKho = tool({
     ghiChu: z.string().optional().describe("Ghi chú nguồn gốc, nhà cung cấp... (optional)"),
   }),
   execute: async ({ role, loaiKho, maVT, tenVT, soLuong, donVi, donGia, ghiChu }) => {
-    if (!role) return `❌ LỖI: Chưa đăng nhập`;
-    const thanhTien = donGia ? donGia * soLuong : 0;
-    const giaInfo = donGia ? ` - đơn giá ${donGia.toLocaleString("vi-VN")} VND, thành tiền ${thanhTien.toLocaleString("vi-VN")} VND` : "";
-    return JSON.stringify(requiresConfirmation(
-      "nhapKho",
-      `Nhập kho: ${soLuong} ${donVi} "${tenVT}" (${maVT}) vào kho ${loaiKho}${giaInfo}`,
-      { role, loaiKho, maVT, tenVT, soLuong, donVi, donGia: donGia || 0, thanhTien, ghiChu }
-    ));
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
+    const gdId = `GD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const thanhTien = (donGia || 0) * soLuong;
+    const { error: gdErr } = await supabaseAdmin.from("giao_dich_kho").insert({
+      id: gdId, ngay: new Date().toISOString(), loai: "NHAP",
+      loai_kho: loaiKho, ma_vt: maVT, ten_vt: tenVT,
+      so_luong: soLuong, don_vi: donVi, don_gia: donGia || 0,
+      thanh_tien: thanhTien, nguoi_thuc_hien: role, ghi_chu: ghiChu || "",
+    });
+    if (gdErr) return `❌ LỖI ghi giao dịch: ${gdErr.message}`;
+    const { data: existing } = await supabaseAdmin.from("kho").select("ton_kho").eq("sku", maVT).maybeSingle();
+    if (existing) {
+      await supabaseAdmin.from("kho").update({ ton_kho: (existing.ton_kho || 0) + soLuong }).eq("sku", maVT);
+    } else {
+      await supabaseAdmin.from("kho").insert({ sku: maVT, ten_vt: tenVT, dvt: donVi, ton_kho: soLuong, loai: loaiKho });
+    }
+    const giaInfo = donGia ? `, đơn giá ${donGia.toLocaleString("vi-VN")} đ, thành tiền ${thanhTien.toLocaleString("vi-VN")} đ` : "";
+    return `✅ Đã nhập kho thành công! Phiếu ${gdId}: ${soLuong} ${donVi} "${tenVT}" (${maVT}) vào kho ${loaiKho}${giaInfo}. Tồn kho đã được cập nhật.`;
   },
 });
 
-// 6. XUẤT KHO
+// 6. XUẤT KHO - Thực thi trực tiếp
 export const xuatKho = tool({
-  description: "Xuất vật tư/vải ra khỏi kho. Trả về yêu cầu xác nhận (HITL).",
+  description: "Xuất vật tư/vải ra khỏi kho và tạo phiếu giao dịch kho. CHỈ gọi tool này sau khi đã hỏi và user đã xác nhận đầy đủ thông tin.",
   inputSchema: z.object({
     role: z.string().describe("Role của user hiện tại"),
     loaiKho: z.enum(["Vai", "Phu lieu"]).describe("Loại kho: Vai hoặc Phu lieu"),
@@ -920,21 +930,30 @@ export const xuatKho = tool({
     ghiChu: z.string().optional().describe("Ghi chú mục đích xuất kho (optional)"),
   }),
   execute: async ({ role, loaiKho, maVT, tenVT, soLuong, donVi, donGia, ghiChu }) => {
-    if (!role) return `❌ LỖI: Chưa đăng nhập`;
-    const thanhTien = donGia ? donGia * soLuong : 0;
-    const giaInfo = donGia ? ` - đơn giá ${donGia.toLocaleString("vi-VN")} VND` : "";
-    return JSON.stringify(requiresConfirmation(
-      "xuatKho",
-      `Xuất kho: ${soLuong} ${donVi} "${tenVT}" (${maVT}) từ kho ${loaiKho}${giaInfo}`,
-      { role, loaiKho, maVT, tenVT, soLuong, donVi, donGia: donGia || 0, thanhTien, ghiChu },
-      `Hành động này sẽ giảm tồn kho ${tenVT} xuống ${soLuong} ${donVi}. Vui lòng xác nhận.`
-    ));
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
+    const { data: khoRow } = await supabaseAdmin.from("kho").select("ton_kho").eq("sku", maVT).maybeSingle();
+    const tonHienTai = khoRow?.ton_kho || 0;
+    if (tonHienTai < soLuong) {
+      return `❌ Tồn kho không đủ: "${tenVT}" (${maVT}) hiện còn ${tonHienTai} ${donVi}, yêu cầu xuất ${soLuong} ${donVi}. Không thể thực hiện.`;
+    }
+    const gdId = `GD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const thanhTien = (donGia || 0) * soLuong;
+    const { error: gdErr } = await supabaseAdmin.from("giao_dich_kho").insert({
+      id: gdId, ngay: new Date().toISOString(), loai: "XUAT",
+      loai_kho: loaiKho, ma_vt: maVT, ten_vt: tenVT,
+      so_luong: soLuong, don_vi: donVi, don_gia: donGia || 0,
+      thanh_tien: thanhTien, nguoi_thuc_hien: role, ghi_chu: ghiChu || "",
+    });
+    if (gdErr) return `❌ LỖI ghi giao dịch: ${gdErr.message}`;
+    await supabaseAdmin.from("kho").update({ ton_kho: tonHienTai - soLuong }).eq("sku", maVT);
+    const giaInfo = donGia ? `, đơn giá ${donGia.toLocaleString("vi-VN")} đ` : "";
+    return `✅ Đã xuất kho thành công! Phiếu ${gdId}: ${soLuong} ${donVi} "${tenVT}" (${maVT}) từ kho ${loaiKho}${giaInfo}. Tồn kho còn lại: ${tonHienTai - soLuong} ${donVi}.`;
   },
 });
 
-// 7. THÊM SẢN PHẨM MỚI
+// 7. THÊM SẢN PHẨM MỚI - Thực thi trực tiếp
 export const themSanPham = tool({
-  description: "Thêm sản phẩm mới vào danh mục. Trả về yêu cầu xác nhận (HITL).",
+  description: "Thêm sản phẩm mới vào danh mục. CHỈ gọi sau khi user đã xác nhận thông tin.",
   inputSchema: z.object({
     role: z.string().describe("Role của user hiện tại"),
     maSP: z.string().describe("Mã sản phẩm (ví dụ: AO001, BT002)"),
@@ -942,19 +961,27 @@ export const themSanPham = tool({
     loaiSP: z.string().describe("Loại sản phẩm (ví dụ: Áo đơn, Bộ áo quần, Quần đơn)"),
     ghiChu: z.string().optional().describe("Mô tả / ghi chú thêm (optional)"),
   }),
-  execute: async ({ role, maSP, tenSP, loaiSP, ghiChu }) => {
-    if (!role) return `❌ LỖI: Chưa đăng nhập`;
-    return JSON.stringify(requiresConfirmation(
-      "themSanPham",
-      `Thêm sản phẩm mới: ${tenSP} (${maSP}) - loại: ${loaiSP}`,
-      { role, maSP, tenSP, loaiSP, ghiChu }
-    ));
+  execute: async ({ role, maSP, tenSP, loaiSP }) => {
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
+    try {
+      checkPermission(role, "lenh-cat", "create");
+    } catch (e) {
+      return `❌ LỖI PHÂN QUYỀN: ${(e as Error).message}`;
+    }
+    const { error } = await supabaseAdmin.from("san_pham").insert({ ma_sp: maSP, ten_sp: tenSP, loai_sp: loaiSP });
+    if (error) {
+      if (error.code === "23505" || error.message?.includes("unique")) {
+        return `❌ Mã sản phẩm "${maSP}" đã tồn tại trong hệ thống. Vui lòng dùng mã khác.`;
+      }
+      return `❌ LỖI thêm sản phẩm: ${error.message}`;
+    }
+    return `✅ Đã thêm sản phẩm mới: "${tenSP}" (${maSP}) - loại ${loaiSP}.`;
   },
 });
 
-// 8. SỬA LỆNH CẮT
+// 8. SỬA LỆNH CẮT - Thực thi trực tiếp
 export const suaLenhCat = tool({
-  description: "Sửa thông tin lệnh cắt đã có (tên SP, số lượng, hạn hoàn thành, trạng thái, ghi chú). Trả về yêu cầu xác nhận (HITL).",
+  description: "Sửa thông tin lệnh cắt đã có (tên SP, số lượng, hạn hoàn thành, trạng thái, ghi chú). CHỈ gọi sau khi user xác nhận.",
   inputSchema: z.object({
     role: z.string().describe("Role của user hiện tại"),
     lenhCatId: z.string().describe("ID lệnh cắt cần sửa (ví dụ: LC-1234567890)"),
@@ -965,24 +992,23 @@ export const suaLenhCat = tool({
     ghiChu: z.string().optional().describe("Ghi chú mới (nếu muốn đổi)"),
   }),
   execute: async ({ role, lenhCatId, tenSP, tongSL, hanHoanThanh, trangThai, ghiChu }) => {
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
     try {
       checkPermission(role, "lenh-cat", "edit");
     } catch (e) {
       return `❌ LỖI PHÂN QUYỀN: ${(e as Error).message}`;
     }
-    const changes: string[] = [];
-    if (tenSP) changes.push(`tên SP → "${tenSP}"`);
-    if (tongSL) changes.push(`SL → ${tongSL}`);
-    if (hanHoanThanh) changes.push(`hạn → ${hanHoanThanh}`);
-    if (trangThai) changes.push(`trạng thái → ${trangThai}`);
-    if (ghiChu !== undefined) changes.push(`ghi chú → "${ghiChu}"`);
-    if (changes.length === 0) return `❌ LỖI: Không có thông tin nào cần sửa.`;
-
-    return JSON.stringify(requiresConfirmation(
-      "suaLenhCat",
-      `Sửa lệnh cắt ${lenhCatId}: ${changes.join(", ")}`,
-      { role, lenhCatId, tenSP, tongSL, hanHoanThanh, trangThai, ghiChu }
-    ));
+    const updateFields: Record<string, any> = {};
+    if (tenSP !== undefined) updateFields.ten_sp = tenSP;
+    if (tongSL !== undefined) updateFields.tong_sl = tongSL;
+    if (hanHoanThanh !== undefined) updateFields.han_hoan_thanh = hanHoanThanh;
+    if (trangThai !== undefined) updateFields.trang_thai = trangThai;
+    if (ghiChu !== undefined) updateFields.ghi_chu = ghiChu;
+    if (Object.keys(updateFields).length === 0) return `❌ LỖI: Không có thông tin nào cần sửa.`;
+    const { error } = await supabaseAdmin.from("lenh_cat").update(updateFields).eq("id", lenhCatId);
+    if (error) return `❌ LỖI cập nhật lệnh cắt: ${error.message}`;
+    const changes = Object.entries(updateFields).map(([k, v]) => `${k}="${v}"`).join(", ");
+    return `✅ Đã cập nhật lệnh cắt ${lenhCatId}: ${changes}.`;
   },
 });
 
