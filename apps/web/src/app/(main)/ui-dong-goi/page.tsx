@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { kiemTraTruocHoanThanh } from "@/lib/data/cong-doan-helper";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
@@ -32,6 +33,7 @@ export default function UiDongGoiPage() {
   const [uploadModal, setUploadModal] = useState<{ lc: any; pc: any } | null>(null);
   const [editingPC, setEditingPC] = useState<string | null>(null);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const [viewDetailId, setViewDetailId] = useState<string | null>(null);
   const { dsLenhCat, capNhatCongDoan, capNhatTrangThai, suaLenhCat } = useLenhCat();
   const { upsertTuLenhCat } = usePhanCong();
   const { giaoDich } = useKho();
@@ -146,6 +148,7 @@ export default function UiDongGoiPage() {
         stageKeyword="dong_goi"
         getStagePC={(lc) => getHTPC(lc)?.[0]}
         onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        onActionClick={(lc) => setViewDetailId(lc.id)}
         emptyMessage="Không có việc Đóng Gói nào"
         renderCard={(lc) => {
 
@@ -158,6 +161,7 @@ export default function UiDongGoiPage() {
                 key={lc.id}
                 lc={lc}
                 onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
                   isLCDone ? (
                     <span className="text-xs bg-emerald-500 text-white font-bold px-3 py-1 rounded-full flex items-center gap-1">
@@ -585,6 +589,10 @@ export default function UiDongGoiPage() {
       {/* Lightbox for Evidence Images */}
       {zoomImage && (
         <ImageLightbox src={zoomImage} onClose={() => setZoomImage(null)} />
+      )}
+
+      {viewDetailId && (
+        <LenhCatModal isOpen editId={viewDetailId} onClose={() => setViewDetailId(null)} />
       )}
     </div>
   );

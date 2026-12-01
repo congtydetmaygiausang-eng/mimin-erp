@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { kiemTraTruocHoanThanh } from "@/lib/data/cong-doan-helper";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
@@ -31,6 +32,7 @@ export default function UiInTheuPage() {
   const { dsLenhCat, capNhatCongDoan, suaLenhCat } = useLenhCat();
   const { user } = useSession();
   const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const [viewDetailId, setViewDetailId] = useState<string | null>(null);
 
   function getIntdPC(lc: any) {
     return lc.phanCong?.filter((pc: any) => {
@@ -134,6 +136,7 @@ export default function UiInTheuPage() {
         stageKeyword="in"
         getStagePC={(lc) => getIntdPC(lc)?.[0]}
         onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        onActionClick={(lc) => setViewDetailId(lc.id)}
         emptyMessage="Tuyệt vời! Bạn đã hoàn thành tất cả công việc In / Thêu"
         extraTabs={[
           {
@@ -154,6 +157,7 @@ export default function UiInTheuPage() {
                 key={lc.id}
                 lc={lc}
                 onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
                   !catDone ? (
                     <div className="px-3 py-1 bg-amber-50 border border-amber-200 text-xs text-amber-700 font-bold flex items-center gap-1.5 rounded-full">
@@ -349,6 +353,10 @@ export default function UiInTheuPage() {
       {/* Lightbox for Evidence Images */}
       {zoomImage && (
         <ImageLightbox src={zoomImage} onClose={() => setZoomImage(null)} />
+      )}
+
+      {viewDetailId && (
+        <LenhCatModal isOpen editId={viewDetailId} onClose={() => setViewDetailId(null)} />
       )}
     </div>
   );
