@@ -11,11 +11,13 @@ import type { UploadedFile } from "@/components/ui/ImageUploader";
 // ─── Types ───────────────────────────────────────────────────────────────────
 type MainStep = "soi" | "detmoc" | "nhuom" | "khotp";
 
-interface KhoItem { sku: string; ten_vt: string; dvt: string; ton_kho: number; loai: string; hex_mau?: string; gia_nhuom_mac_dinh?: number; mo_ta?: string }
+interface KhoItem { sku: string; ten_vt: string; dvt: string; ton_kho: number; loai: string; hex_mau?: string; gia_nhuom_mac_dinh?: number; mo_ta?: string; don_gia?: number }
 interface LenhDN {
   id: string; ma_lo_soi: string; ten_soi: string; so_kg_soi: number;
   so_cay_moc?: number; so_kg_det_thuc_te?: number; gia_det?: number;
+  ncc_det_id?: string; ten_ncc_det?: string;
   ncc_nhuom_id?: string; ten_ncc_nhuom?: string;
+  gia_soi_binh_quan?: number; tong_chi_phi?: number | null; gia_von_vai?: number | null;
   xuong_det: string; xuong_nhuom: string; mau_nhuom: string;
   so_kg_vai_tp: number | null; trang_thai: string; ghi_chu: string;
   ngay_tao: string; nguoi_tao: string;
@@ -47,6 +49,96 @@ function guessHex(name: string): string {
   if (n.includes("nâu") || n.includes("brown")) return "#795548";
   return "#90a4ae";
 }
+interface CongNoRow { id: string; lenh_id: string; ncc_id: string; ten_ncc: string; loai: string; so_kg: number; don_gia: number; so_tien: number; so_tien_da_tra: number; trang_thai: string; }
+
+// In phiếu lệnh dệt-nhuộm — dùng chung cho mọi giai đoạn (đang dệt/mộc chờ nhuộm/đang nhuộm/đã hoàn thành)
+function inPhieuLenh(lenh: LenhDN, maus: NhuomMau[] = [], congNo: CongNoRow[] = []) {
+  const win = window.open("", "_blank", "width=800,height=600");
+  if (!win) return;
+  const rows = maus.map((m) => `
+    <tr>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee">
+        <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${(m as any).ghi_chu || guessHex(m.ten_mau)};border:1px solid #ccc;margin-right:6px;vertical-align:middle"></span>
+        ${m.ten_mau} <span style="color:#999;font-size:11px">${m.vai_sku || ""}</span>
+      </td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.so_kg_du_kien.toLocaleString()} kg</td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.so_kg_thuc_te?.toLocaleString() ?? "—"} kg</td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.gia_nhuom.toLocaleString()}đ/kg</td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.so_kg_thuc_te ? (m.so_kg_thuc_te * m.gia_nhuom).toLocaleString() : "—"}đ</td>
+    </tr>`).join("");
+  const tongTP = maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0), 0);
+  const tongTien = maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0) * m.gia_nhuom, 0);
+  const chiPhiSoi = lenh.so_kg_soi * (lenh.gia_soi_binh_quan || 0);
+  const chiPhiDet = lenh.so_kg_soi * (lenh.gia_det || 0);
+  const coGiaVon = lenh.tong_chi_phi != null;
+  const congNoRows = congNo.map((c) => `
+    <tr>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee">${c.loai === "Det" ? "Gia công dệt" : "Gia công nhuộm"} — ${c.ten_ncc}</td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${c.so_tien.toLocaleString()}đ</td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${c.trang_thai === "DaThanhToan" ? "Đã trả" : c.trang_thai === "DaThanhToanMotPhan" ? "Trả 1 phần" : "Chưa trả"}</td>
+    </tr>`).join("");
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phiếu lệnh ${lenh.id}</title>
+    <style>body{font-family:Arial,sans-serif;padding:24px;font-size:13px}h1{font-size:18px;margin:0 0 4px}
+    h2{font-size:13px;margin:18px 0 6px;color:#555}
+    table{width:100%;border-collapse:collapse}th{background:#f5f5f5;padding:6px 8px;text-align:left;font-size:12px}
+    .meta{display:flex;flex-wrap:wrap;gap:20px 24px;margin:12px 0;padding:12px;background:#f9f9f9;border-radius:4px}
+    .meta span{display:flex;flex-direction:column}.meta b{font-size:11px;color:#888;font-weight:normal;margin-bottom:2px}
+    .giavon{margin:12px 0;padding:12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:4px;display:flex;justify-content:space-between;align-items:center}
+    .giavon b{font-size:20px;color:#047857}
+    .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:bold;color:white;background:${SC[lenh.trang_thai] ? "#7c3aed" : "#888"}}
+    .footer{margin-top:16px;padding-top:12px;border-top:1px solid #ddd;font-size:11px;color:#888}
+    @media print{button{display:none}}</style></head><body>
+    <div style="display:flex;justify-content:space-between;align-items:start">
+      <div><h1>MIMIN ERP – Phiếu Lệnh Dệt Nhuộm</h1><div style="color:#888;font-size:11px">${new Date().toLocaleDateString("vi-VN")}</div></div>
+      <button onclick="window.print()" style="padding:8px 16px;background:#6d28d9;color:white;border:none;border-radius:6px;cursor:pointer;font-size:13px">🖨 In phiếu</button>
+    </div>
+    <div class="meta">
+      <span><b>Mã lệnh</b>${lenh.id}</span>
+      <span><b>Trạng thái</b><span class="badge">${SL[lenh.trang_thai] || lenh.trang_thai}</span></span>
+      <span><b>Sợi</b>${lenh.ten_soi || lenh.ma_lo_soi}</span>
+      <span><b>Kg sợi xuất</b>${lenh.so_kg_soi.toLocaleString()} kg</span>
+      <span><b>Mộc</b>${lenh.so_kg_det_thuc_te?.toLocaleString() ?? "?"} kg</span>
+      ${lenh.so_cay_moc != null && lenh.so_cay_moc > 0 ? `<span><b>Số cây</b>${lenh.so_cay_moc} cây</span>` : ""}
+      <span><b>Vải TP</b>${lenh.so_kg_vai_tp?.toLocaleString() ?? "Chưa có"} kg</span>
+      ${lenh.ten_ncc_det ? `<span><b>NCC dệt</b>${lenh.ten_ncc_det}</span>` : lenh.xuong_det ? `<span><b>Xưởng dệt</b>${lenh.xuong_det}</span>` : ""}
+      ${lenh.ten_ncc_nhuom ? `<span><b>NCC nhuộm</b>${lenh.ten_ncc_nhuom}</span>` : ""}
+    </div>
+
+    <h2>Chi tiết màu nhuộm</h2>
+    <table><thead><tr>
+      <th>Màu</th><th style="text-align:right">Kg DK</th><th style="text-align:right">Kg TP</th>
+      <th style="text-align:right">Giá nhuộm</th><th style="text-align:right">Thành tiền</th>
+    </tr></thead><tbody>${rows}</tbody>
+    <tfoot><tr>
+      <td colspan="2" style="padding:6px 8px;font-weight:bold">Tổng</td>
+      <td style="padding:6px 8px;text-align:right;font-weight:bold">${tongTP.toLocaleString()} kg</td>
+      <td></td><td style="padding:6px 8px;text-align:right;font-weight:bold">${tongTien.toLocaleString()}đ</td>
+    </tr></tfoot></table>
+
+    ${coGiaVon ? `
+    <h2>Cấu thành giá vốn (sau hao hụt dệt + nhuộm)</h2>
+    <table><tbody>
+      <tr><td style="padding:6px 8px;border-bottom:1px solid #eee">Chi phí sợi (${lenh.so_kg_soi.toLocaleString()}kg × ${Math.round(lenh.gia_soi_binh_quan || 0).toLocaleString()}đ)</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${Math.round(chiPhiSoi).toLocaleString()}đ</td></tr>
+      <tr><td style="padding:6px 8px;border-bottom:1px solid #eee">Chi phí dệt (${lenh.so_kg_soi.toLocaleString()}kg × ${(lenh.gia_det || 0).toLocaleString()}đ)</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${Math.round(chiPhiDet).toLocaleString()}đ</td></tr>
+      <tr><td style="padding:6px 8px;border-bottom:1px solid #eee">Chi phí nhuộm (${tongTP.toLocaleString()}kg, các màu)</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${Math.round(tongTien).toLocaleString()}đ</td></tr>
+    </tbody></table>
+    <div class="giavon">
+      <span>Tổng chi phí: <b style="color:#111">${Math.round(lenh.tong_chi_phi || 0).toLocaleString()}đ</b></span>
+      <span>Giá vốn / kg vải TP: <b>${Math.round(lenh.gia_von_vai || 0).toLocaleString()}đ/kg</b></span>
+    </div>` : `<p style="color:#999;font-size:12px;margin-top:12px">Giá vốn sẽ tính khi lệnh hoàn thành tất cả màu nhuộm.</p>`}
+
+    ${congNo.length > 0 ? `<h2>Công nợ gia công (tự động ghi khi hoàn thành)</h2>
+    <table><thead><tr><th>Khoản</th><th style="text-align:right">Số tiền</th><th style="text-align:right">Trạng thái</th></tr></thead>
+    <tbody>${congNoRows}</tbody></table>` : ""}
+
+    <div class="footer">Ngày tạo lệnh: ${new Date(lenh.ngay_tao).toLocaleDateString("vi-VN")} · Người tạo: ${lenh.nguoi_tao}</div>
+    </body></html>`);
+  win.document.close();
+}
+
 interface KeHoachSoi {
   id: string; ten_soi: string; loai_soi: string;
   so_kg_du_kien: number; ncc_du_kien: string;
@@ -110,7 +202,7 @@ function Badge({ status }: { status: string }) {
   );
 }
 
-function LenhRow({ lenh, children }: { lenh: LenhDN; children?: React.ReactNode }) {
+function LenhRow({ lenh, maus, children }: { lenh: LenhDN; maus?: NhuomMau[]; children?: React.ReactNode }) {
   return (
     <div className="rounded-lg border border-slate-100 bg-white p-3 text-xs shadow-sm">
       <div className="mb-1 flex items-start justify-between gap-2">
@@ -119,7 +211,13 @@ function LenhRow({ lenh, children }: { lenh: LenhDN; children?: React.ReactNode 
           <span className="ml-2 text-slate-500">{lenh.ten_soi || lenh.ma_lo_soi}</span>
           {lenh.mau_nhuom && <span className="ml-1 text-slate-400">· {lenh.mau_nhuom}</span>}
         </div>
-        <Badge status={lenh.trang_thai} />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Badge status={lenh.trang_thai} />
+          <button onClick={() => inPhieuLenh(lenh, maus || [])}
+            className="rounded border border-violet-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-50">
+            🖨 In phiếu
+          </button>
+        </div>
       </div>
       <div className="text-slate-400">
         Sợi: {lenh.so_kg_soi.toLocaleString()}kg
@@ -217,11 +315,16 @@ function SoiNhapKho({ user }: { user: any }) {
         ghi_chu: ncc ? `NCC: ${ncc.ten_ncc}` : "",
       });
       if (error) { toast.error(error.message); setLoading(false); return; }
-      const { data: existing, error: selErr } = await sb.from("kho").select("ton_kho").eq("sku", soi.maLoSoi).maybeSingle();
+      const { data: existing, error: selErr } = await sb.from("kho").select("ton_kho,don_gia").eq("sku", soi.maLoSoi).maybeSingle();
       if (selErr) { toast.error(`Lỗi đọc kho: ${selErr.message}`); setLoading(false); return; }
+      // Giá bình quân gia quyền theo kg (dùng để tính giá vốn vải khi hoàn thành)
+      const tonCu = existing?.ton_kho || 0;
+      const giaCu = existing?.don_gia || 0;
+      const tonMoi = tonCu + soi.soKg;
+      const giaBinhQuan = tonMoi > 0 ? (tonCu * giaCu + soi.soKg * donGiaCoVat) / tonMoi : donGiaCoVat;
       const khoOp = existing
-        ? await sb.from("kho").update({ ton_kho: (existing.ton_kho || 0) + soi.soKg }).eq("sku", soi.maLoSoi)
-        : await sb.from("kho").insert({ sku: soi.maLoSoi, ten_vt: `Sợi ${soi.loaiSoi}`, dvt: "kg", ton_kho: soi.soKg, loai: "Soi" });
+        ? await sb.from("kho").update({ ton_kho: tonMoi, don_gia: giaBinhQuan }).eq("sku", soi.maLoSoi)
+        : await sb.from("kho").insert({ sku: soi.maLoSoi, ten_vt: `Sợi ${soi.loaiSoi}`, dvt: "kg", ton_kho: soi.soKg, loai: "Soi", don_gia: donGiaCoVat });
       if (khoOp.error) { toast.error(`Lỗi cập nhật kho: ${khoOp.error.message}`); setLoading(false); return; }
     }
     toast.success(`Đã nhập ${tongKgSoi.toLocaleString()}kg sợi vào kho`);
@@ -516,7 +619,8 @@ function DetKeHoach({ user }: { user: any }) {
 
   const resetForm = () => {
     setSelSoiSkus([]); setSoKgXuat(""); setSoKgDet(""); setSoCayMoc("");
-    setKgPerCay(20); setGiaDet(""); setXuongDet(""); setNccNhuomId(""); setTenNccNhuom("");
+    setKgPerCay(20); setGiaDet(""); setXuongDet("");
+    setNccDetId(""); setTenNccDet(""); setNccNhuomId(""); setTenNccNhuom("");
     setMauRows([newMauRow()]);
   };
 
@@ -554,12 +658,19 @@ function DetKeHoach({ user }: { user: any }) {
     const maLoSoiStr = selectedSoi.map((s) => s.sku).join(",");
     const tenSoiStr = selectedSoi.map((s) => s.ten_vt).join(" + ");
 
+    // Giá sợi bình quân gia quyền (theo kg xuất của từng loại) — dùng để tính giá vốn vải khi hoàn thành
+    const giaSoiBinhQuan = tongKgSelected > 0
+      ? selectedSoi.reduce((s, k) => s + (k.don_gia || 0) * k.ton_kho, 0) / tongKgSelected
+      : 0;
+
     const { error } = await sb.from("lenh_det_nhuom").insert({
       id, ma_lo_soi: maLoSoiStr, ten_soi: tenSoiStr, so_kg_soi: soKgSoi,
       so_kg_det_thuc_te: soKgDetTT, so_cay_moc: parseInt(soCayMoc) || 0,
       gia_det: parseFloat(giaDet) || 0,
       xuong_det: xuongDet,
+      ncc_det_id: nccDetId, ten_ncc_det: tenNccDet,
       ncc_nhuom_id: nccNhuomId, ten_ncc_nhuom: tenNccNhuom,
+      gia_soi_binh_quan: giaSoiBinhQuan,
       mau_nhuom: mauTomTat, xuong_nhuom: "",
       trang_thai: "Dang_det", nguoi_tao: user?.email || "system",
     });
@@ -879,10 +990,16 @@ function DetKeHoach({ user }: { user: any }) {
                   <span className="font-mono font-bold text-violet-700">{lenh.id}</span>
                   <Badge status={lenh.trang_thai} />
                 </div>
-                <button onClick={() => setConfirmLenh(confirmLenh?.id === lenh.id ? null : lenh)}
-                  className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-600">
-                  ✓ Hoàn thành dệt
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button onClick={() => inPhieuLenh(lenh)}
+                    className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-xs font-semibold text-violet-700 hover:bg-violet-50">
+                    🖨 In phiếu
+                  </button>
+                  <button onClick={() => setConfirmLenh(confirmLenh?.id === lenh.id ? null : lenh)}
+                    className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-600">
+                    ✓ Hoàn thành dệt
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-x-4 text-slate-600 mb-1">
                 <span>Sợi: <b>{lenh.ten_soi || lenh.ma_lo_soi}</b> · {lenh.so_kg_soi.toLocaleString()}kg</span>
@@ -1035,6 +1152,10 @@ function NhuomKeHoach({ user }: { user: any }) {
                       {lenh.ten_ncc_nhuom && <span>NCC: <b>{lenh.ten_ncc_nhuom}</b></span>}
                     </div>
                   </div>
+                  <button onClick={() => inPhieuLenh(lenh, maus)}
+                    className="shrink-0 rounded-lg border border-violet-200 bg-white px-2 py-1 font-semibold text-violet-700 hover:bg-violet-50">
+                    🖨 In phiếu
+                  </button>
                 </div>
                 {/* Màu sắc */}
                 {maus.length > 0 && (
@@ -1133,13 +1254,46 @@ function NhuomDangNhuom({ user }: { user: any }) {
     if (khoOp.error) { toast.error(khoOp.error.message); setLoading((p) => ({ ...p, [mau.id]: false })); return; }
 
     // Kiểm tra nếu tất cả màu hoàn thành → lệnh Hoan_thanh
-    const { data: allMau } = await sb.from("lenh_nhuom_mau").select("trang_thai,so_kg_thuc_te").eq("lenh_id", lenh.id);
+    const { data: allMau } = await sb.from("lenh_nhuom_mau").select("trang_thai,so_kg_thuc_te,gia_nhuom").eq("lenh_id", lenh.id);
     const allDone = (allMau || []).every((m: any) => m.trang_thai === "HoanThanh");
     if (allDone) {
       const tongKg = (allMau || []).reduce((s: number, m: any) => s + (m.so_kg_thuc_te || 0), 0);
-      const { error: doneErr } = await sb.from("lenh_det_nhuom").update({ trang_thai: "Hoan_thanh", so_kg_vai_tp: tongKg }).eq("id", lenh.id);
+      const chiPhiNhuom = (allMau || []).reduce((s: number, m: any) => s + (m.so_kg_thuc_te || 0) * (m.gia_nhuom || 0), 0);
+      const chiPhiSoi = lenh.so_kg_soi * (lenh.gia_soi_binh_quan || 0);
+      const chiPhiDet = lenh.so_kg_soi * (lenh.gia_det || 0);
+      const tongChiPhi = chiPhiSoi + chiPhiDet + chiPhiNhuom;
+      const giaVonVai = tongKg > 0 ? tongChiPhi / tongKg : 0;
+
+      const { error: doneErr } = await sb.from("lenh_det_nhuom").update({
+        trang_thai: "Hoan_thanh", so_kg_vai_tp: tongKg,
+        tong_chi_phi: tongChiPhi, gia_von_vai: giaVonVai,
+      }).eq("id", lenh.id);
       if (doneErr) { toast.error(doneErr.message); setLoading((p) => ({ ...p, [mau.id]: false })); return; }
-      toast.success(`🎉 Lệnh ${lenh.id} hoàn thành! Tất cả ${(allMau?.length || 0)} màu đã nhuộm xong.`);
+
+      // Tự động ghi công nợ cho NCC dệt + NCC nhuộm
+      const congNoRows: any[] = [];
+      if (chiPhiDet > 0) {
+        congNoRows.push({
+          id: `CNV-${uid()}`, lenh_id: lenh.id,
+          ncc_id: lenh.ncc_det_id || "", ten_ncc: lenh.ten_ncc_det || lenh.xuong_det || "Xưởng dệt",
+          loai: "Det", so_kg: lenh.so_kg_soi, don_gia: lenh.gia_det || 0, so_tien: chiPhiDet,
+          ghi_chu: `Gia công dệt lệnh ${lenh.id} · ${lenh.so_kg_soi.toLocaleString()}kg sợi`,
+        });
+      }
+      if (chiPhiNhuom > 0) {
+        congNoRows.push({
+          id: `CNV-${uid()}`, lenh_id: lenh.id,
+          ncc_id: lenh.ncc_nhuom_id || "", ten_ncc: lenh.ten_ncc_nhuom || lenh.xuong_nhuom || "Xưởng nhuộm",
+          loai: "Nhuom", so_kg: tongKg, don_gia: tongKg > 0 ? chiPhiNhuom / tongKg : 0, so_tien: chiPhiNhuom,
+          ghi_chu: `Gia công nhuộm lệnh ${lenh.id} · ${(allMau || []).length} màu · ${tongKg.toLocaleString()}kg vải TP`,
+        });
+      }
+      if (congNoRows.length > 0) {
+        const { error: cnErr } = await sb.from("cong_no_gia_cong_vai").insert(congNoRows);
+        if (cnErr) toast.error(`Lệnh hoàn thành nhưng lỗi ghi công nợ: ${cnErr.message}`);
+      }
+
+      toast.success(`🎉 Lệnh ${lenh.id} hoàn thành! Giá vốn ${Math.round(giaVonVai).toLocaleString()}đ/kg · ${tongKg.toLocaleString()}kg vải TP.`);
     } else {
       toast.success(`Nhập kho ${kg.toLocaleString()}kg màu ${mau.ten_mau} thành công`);
     }
@@ -1170,9 +1324,15 @@ function NhuomDangNhuom({ user }: { user: any }) {
                     <span className="font-mono font-bold text-rose-700">{lenh.id}</span>
                     <Badge status={lenh.trang_thai} />
                   </div>
-                  <span className="text-xs font-semibold text-slate-500">
-                    {done}/{maus.length} màu xong
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-500">
+                      {done}/{maus.length} màu xong
+                    </span>
+                    <button onClick={() => inPhieuLenh(lenh, maus)}
+                      className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-xs font-semibold text-violet-700 hover:bg-violet-50">
+                      🖨 In phiếu
+                    </button>
+                  </div>
                 </div>
                 <div className="text-slate-600 space-x-3">
                   <span>Sợi: <b>{lenh.ten_soi || lenh.ma_lo_soi}</b></span>
@@ -1245,16 +1405,10 @@ function NhuomDangNhuom({ user }: { user: any }) {
 }
 
 function LenhHoanThanh({ user }: { user: any }) {
-  const { list: danhBa } = useNhaCungCap();
-  const nccNhuomList = useMemo(() => danhBa.filter((n) => thuocNhomSanXuatVai(n, "nhuom") || thuocNhomSanXuatVai(n, "soi")), [danhBa]);
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [mauMap, setMauMap] = useState<Record<string, NhuomMau[]>>({});
+  const [congNoMap, setCongNoMap] = useState<Record<string, CongNoRow[]>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [congNoShow, setCongNoShow] = useState<string | null>(null);
-  const [congNoNcc, setCongNoNcc]   = useState("");
-  const [congNoAmt, setCongNoAmt]   = useState("");
-  const [congNoNote, setCongNoNote] = useState("");
-  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     if (!sb) return;
@@ -1263,90 +1417,26 @@ function LenhHoanThanh({ user }: { user: any }) {
     setLenhs(ls);
     if (ls.length > 0) {
       const ids = ls.map((l) => l.id);
-      const { data: mData } = await sb.from("lenh_nhuom_mau").select("*").in("lenh_id", ids).order("ngay_tao");
+      const [mRes, cnRes] = await Promise.all([
+        sb.from("lenh_nhuom_mau").select("*").in("lenh_id", ids).order("ngay_tao"),
+        sb.from("cong_no_gia_cong_vai").select("*").in("lenh_id", ids),
+      ]);
       const map: Record<string, NhuomMau[]> = {};
-      for (const m of (mData || [])) {
+      for (const m of (mRes.data || [])) {
         if (!map[m.lenh_id]) map[m.lenh_id] = [];
         map[m.lenh_id].push(m);
       }
       setMauMap(map);
+      const cnMap: Record<string, CongNoRow[]> = {};
+      for (const c of (cnRes.data || [])) {
+        if (!cnMap[c.lenh_id]) cnMap[c.lenh_id] = [];
+        cnMap[c.lenh_id].push(c);
+      }
+      setCongNoMap(cnMap);
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
-
-  const inPhieu = (lenh: LenhDN, maus: NhuomMau[]) => {
-    const win = window.open("", "_blank", "width=800,height=600");
-    if (!win) return;
-    const rows = maus.map((m) => `
-      <tr>
-        <td style="padding:6px 8px;border-bottom:1px solid #eee">${m.ten_mau}</td>
-        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.so_kg_du_kien.toLocaleString()} kg</td>
-        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.so_kg_thuc_te?.toLocaleString() ?? "—"} kg</td>
-        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.gia_nhuom.toLocaleString()}đ/kg</td>
-        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${m.so_kg_thuc_te ? (m.so_kg_thuc_te * m.gia_nhuom).toLocaleString() : "—"}đ</td>
-      </tr>`).join("");
-    const tongTP = maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0), 0);
-    const tongTien = maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0) * m.gia_nhuom, 0);
-    win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phiếu lệnh ${lenh.id}</title>
-      <style>body{font-family:Arial,sans-serif;padding:24px;font-size:13px}h1{font-size:18px;margin:0 0 4px}
-      table{width:100%;border-collapse:collapse}th{background:#f5f5f5;padding:6px 8px;text-align:left;font-size:12px}
-      .meta{display:flex;gap:24px;margin:12px 0;padding:12px;background:#f9f9f9;border-radius:4px}
-      .meta span{display:flex;flex-direction:column}.meta b{font-size:11px;color:#888;font-weight:normal;margin-bottom:2px}
-      .footer{margin-top:16px;padding-top:12px;border-top:1px solid #ddd;font-size:11px;color:#888}
-      @media print{button{display:none}}</style></head><body>
-      <div style="display:flex;justify-content:space-between;align-items:start">
-        <div><h1>MIMIN ERP – Phiếu Lệnh Dệt Nhuộm</h1><div style="color:#888;font-size:11px">${new Date().toLocaleDateString("vi-VN")}</div></div>
-        <button onclick="window.print()" style="padding:8px 16px;background:#6d28d9;color:white;border:none;border-radius:6px;cursor:pointer;font-size:13px">🖨 In phiếu</button>
-      </div>
-      <div class="meta">
-        <span><b>Mã lệnh</b>${lenh.id}</span>
-        <span><b>Sợi</b>${lenh.ten_soi || lenh.ma_lo_soi}</span>
-        <span><b>Kg sợi</b>${lenh.so_kg_soi.toLocaleString()} kg</span>
-        <span><b>Mộc</b>${lenh.so_kg_det_thuc_te?.toLocaleString() ?? "?"} kg</span>
-        ${lenh.so_cay_moc != null && lenh.so_cay_moc > 0 ? `<span><b>Số cây</b>${lenh.so_cay_moc} cây</span>` : ""}
-        <span><b>Vải TP</b>${lenh.so_kg_vai_tp?.toLocaleString() ?? "?"} kg</span>
-        ${lenh.ten_ncc_nhuom ? `<span><b>NCC nhuộm</b>${lenh.ten_ncc_nhuom}</span>` : ""}
-      </div>
-      <table><thead><tr>
-        <th>Màu</th><th style="text-align:right">Kg DK</th><th style="text-align:right">Kg TP</th>
-        <th style="text-align:right">Giá nhuộm</th><th style="text-align:right">Thành tiền</th>
-      </tr></thead><tbody>${rows}</tbody>
-      <tfoot><tr>
-        <td colspan="2" style="padding:6px 8px;font-weight:bold">Tổng</td>
-        <td style="padding:6px 8px;text-align:right;font-weight:bold">${tongTP.toLocaleString()} kg</td>
-        <td></td><td style="padding:6px 8px;text-align:right;font-weight:bold">${tongTien.toLocaleString()}đ</td>
-      </tr></tfoot></table>
-      <div class="footer">Ngày tạo lệnh: ${new Date(lenh.ngay_tao).toLocaleDateString("vi-VN")} · Người tạo: ${lenh.nguoi_tao}</div>
-      </body></html>`);
-    win.document.close();
-  };
-
-  const congCongNo = async (lenh: LenhDN) => {
-    if (!sb || !congNoNcc) { toast.error("Chọn NCC"); return; }
-    const amount = parseFloat(congNoAmt);
-    if (!amount || amount <= 0) { toast.error("Nhập số tiền công nợ"); return; }
-    setSaving(true);
-    const ncc = nccNhuomList.find((n: any) => n.id === congNoNcc) as any;
-    try {
-      await (sb as any).from("cong_no_gia_cong").insert({
-        id: `CN-${uid()}`,
-        ncc_id: congNoNcc,
-        ten_ncc: ncc?.ten_ncc || ncc?.ten || "",
-        loai: "NHAP_HANG",
-        so_tien: amount,
-        ghi_chu: congNoNote || `Công nợ nhuộm vải lệnh ${lenh.id}`,
-        tham_chieu: lenh.id,
-        ngay_giao_dich: new Date().toISOString().slice(0, 10),
-        trang_thai: "ChuaThanhToan",
-      });
-      toast.success(`✅ Đã ghi công nợ ${amount.toLocaleString()}đ với ${ncc?.ten_ncc || "NCC"}`);
-    } catch {
-      toast.info(`Ghi nhận công nợ ${amount.toLocaleString()}đ với ${ncc?.ten_ncc || "NCC"} (xem tab Công nợ để theo dõi)`);
-    }
-    setCongNoShow(null); setCongNoNcc(""); setCongNoAmt(""); setCongNoNote("");
-    setSaving(false);
-  };
 
   return (
     <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
@@ -1357,8 +1447,8 @@ function LenhHoanThanh({ user }: { user: any }) {
         <div className="space-y-3">
           {lenhs.map((lenh) => {
             const maus = mauMap[lenh.id] || [];
+            const congNo = congNoMap[lenh.id] || [];
             const isExpanded = expanded === lenh.id;
-            const showCN = congNoShow === lenh.id;
             return (
               <div key={lenh.id} className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-3 text-xs space-y-2">
                 {/* Header */}
@@ -1373,6 +1463,9 @@ function LenhHoanThanh({ user }: { user: any }) {
                       {lenh.so_kg_vai_tp != null && <span>Vải TP: <b className="text-emerald-700">{lenh.so_kg_vai_tp.toLocaleString()}kg</b></span>}
                       {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <span>Cây: <b>{lenh.so_cay_moc}</b></span>}
                       {lenh.ten_ncc_nhuom && <span>NCC: <b>{lenh.ten_ncc_nhuom}</b></span>}
+                      {lenh.gia_von_vai != null && lenh.gia_von_vai > 0 && (
+                        <span>Giá vốn: <b className="text-amber-700">{Math.round(lenh.gia_von_vai).toLocaleString()}đ/kg</b></span>
+                      )}
                     </div>
                   </div>
                   {/* Actions */}
@@ -1381,82 +1474,72 @@ function LenhHoanThanh({ user }: { user: any }) {
                       className="rounded-lg border border-emerald-200 bg-white px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-50">
                       {isExpanded ? "Thu gọn" : "Xem"}
                     </button>
-                    <button onClick={() => inPhieu(lenh, maus)}
+                    <button onClick={() => inPhieuLenh(lenh, maus, congNo)}
                       className="rounded-lg border border-violet-200 bg-white px-2 py-1 font-semibold text-violet-700 hover:bg-violet-50">
                       🖨 In phiếu
-                    </button>
-                    <button onClick={() => { setCongNoShow(showCN ? null : lenh.id); setCongNoNcc(lenh.ncc_nhuom_id || ""); }}
-                      className="rounded-lg border border-blue-200 bg-white px-2 py-1 font-semibold text-blue-700 hover:bg-blue-50">
-                      Cộng CN
                     </button>
                   </div>
                 </div>
 
                 {/* Expand chi tiết */}
                 {isExpanded && (
-                  <div className="rounded-lg border border-emerald-100 bg-white overflow-hidden">
-                    <div className="grid grid-cols-5 gap-0 text-[10px] font-bold text-slate-500 bg-slate-50 px-2.5 py-1.5 border-b border-slate-100">
-                      <span>Màu</span><span className="text-right">Kg DK</span><span className="text-right">Kg TP</span>
-                      <span className="text-right">Giá nhuộm</span><span className="text-right">Thành tiền</span>
-                    </div>
-                    {maus.map((m) => (
-                      <div key={m.id} className="grid grid-cols-5 gap-0 px-2.5 py-1.5 text-xs border-b border-slate-50 last:border-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-block h-4 w-4 rounded-full border border-slate-200 shrink-0"
-                            style={{ backgroundColor: (m as any).ghi_chu || guessHex(m.ten_mau) }} />
-                          {m.ten_mau}
-                        </div>
-                        <span className="text-right text-slate-500">{m.so_kg_du_kien.toLocaleString()}</span>
-                        <span className="text-right font-semibold text-emerald-700">{m.so_kg_thuc_te?.toLocaleString() ?? "—"}</span>
-                        <span className="text-right text-slate-500">{m.gia_nhuom.toLocaleString()}đ</span>
-                        <span className="text-right font-semibold">{m.so_kg_thuc_te ? (m.so_kg_thuc_te * m.gia_nhuom).toLocaleString() : "—"}đ</span>
+                  <div className="space-y-2">
+                    <div className="rounded-lg border border-emerald-100 bg-white overflow-hidden">
+                      <div className="grid grid-cols-5 gap-0 text-[10px] font-bold text-slate-500 bg-slate-50 px-2.5 py-1.5 border-b border-slate-100">
+                        <span>Màu</span><span className="text-right">Kg DK</span><span className="text-right">Kg TP</span>
+                        <span className="text-right">Giá nhuộm</span><span className="text-right">Thành tiền</span>
                       </div>
-                    ))}
-                    <div className="grid grid-cols-5 gap-0 px-2.5 py-1.5 text-xs font-bold bg-emerald-50 border-t border-emerald-100">
-                      <span>Tổng</span><span></span>
-                      <span className="text-right text-emerald-700">{maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0), 0).toLocaleString()} kg</span>
-                      <span></span>
-                      <span className="text-right text-emerald-700">{maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0) * m.gia_nhuom, 0).toLocaleString()}đ</span>
+                      {maus.map((m) => (
+                        <div key={m.id} className="grid grid-cols-5 gap-0 px-2.5 py-1.5 text-xs border-b border-slate-50 last:border-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-block h-4 w-4 rounded-full border border-slate-200 shrink-0"
+                              style={{ backgroundColor: (m as any).ghi_chu || guessHex(m.ten_mau) }} />
+                            {m.ten_mau}
+                          </div>
+                          <span className="text-right text-slate-500">{m.so_kg_du_kien.toLocaleString()}</span>
+                          <span className="text-right font-semibold text-emerald-700">{m.so_kg_thuc_te?.toLocaleString() ?? "—"}</span>
+                          <span className="text-right text-slate-500">{m.gia_nhuom.toLocaleString()}đ</span>
+                          <span className="text-right font-semibold">{m.so_kg_thuc_te ? (m.so_kg_thuc_te * m.gia_nhuom).toLocaleString() : "—"}đ</span>
+                        </div>
+                      ))}
+                      <div className="grid grid-cols-5 gap-0 px-2.5 py-1.5 text-xs font-bold bg-emerald-50 border-t border-emerald-100">
+                        <span>Tổng</span><span></span>
+                        <span className="text-right text-emerald-700">{maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0), 0).toLocaleString()} kg</span>
+                        <span></span>
+                        <span className="text-right text-emerald-700">{maus.reduce((s, m) => s + (m.so_kg_thuc_te || 0) * m.gia_nhuom, 0).toLocaleString()}đ</span>
+                      </div>
                     </div>
-                  </div>
-                )}
 
-                {/* Cộng công nợ form */}
-                {showCN && (
-                  <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 space-y-2">
-                    <div className="text-xs font-bold text-blue-700">Ghi công nợ với NCC nhuộm</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="text-xs font-medium text-slate-700">
-                        Nhà cung cấp
-                        <select className="mt-1 w-full rounded-lg border px-2 py-1.5 text-sm bg-white"
-                          value={congNoNcc} onChange={(e) => setCongNoNcc(e.target.value)}>
-                          <option value="">— Chọn NCC —</option>
-                          {nccNhuomList.map((n: any) => (
-                            <option key={n.id} value={n.id}>{n.ten_ncc || n.ten} ({n.ma_ncc || n.id})</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="text-xs font-medium text-slate-700">
-                        Số tiền công nợ (đ)
-                        <input type="number" min={0} className="mt-1 w-full rounded-lg border px-2 py-1.5 text-sm"
-                          placeholder="Tổng tiền gia công nhuộm"
-                          value={congNoAmt} onChange={(e) => setCongNoAmt(e.target.value)} />
-                      </label>
-                    </div>
-                    <label className="text-xs font-medium text-slate-700">
-                      Ghi chú
-                      <input className="mt-1 w-full rounded-lg border px-2 py-1.5 text-sm"
-                        placeholder={`Công nợ nhuộm vải lệnh ${lenh.id}`}
-                        value={congNoNote} onChange={(e) => setCongNoNote(e.target.value)} />
-                    </label>
-                    <div className="flex gap-2">
-                      <button onClick={() => setCongNoShow(null)}
-                        className="flex-1 rounded-lg border border-slate-300 py-1.5 text-slate-600 hover:bg-white">Huỷ</button>
-                      <button disabled={saving} onClick={() => congCongNo(lenh)}
-                        className="flex-1 rounded-lg bg-blue-600 py-1.5 font-bold text-white disabled:opacity-50 hover:bg-blue-700">
-                        {saving ? "Đang lưu..." : "✓ Ghi công nợ"}
-                      </button>
-                    </div>
+                    {/* Giá vốn */}
+                    {lenh.tong_chi_phi != null && (
+                      <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2">
+                        <span className="text-amber-800">Tổng chi phí (sợi + dệt + nhuộm, sau hao hụt)</span>
+                        <div className="text-right">
+                          <div className="font-bold text-amber-800">{Math.round(lenh.tong_chi_phi).toLocaleString()}đ</div>
+                          <div className="text-[10px] text-amber-600">{Math.round(lenh.gia_von_vai || 0).toLocaleString()}đ/kg vải TP</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Công nợ tự động */}
+                    {congNo.length > 0 && (
+                      <div className="rounded-lg border border-blue-100 bg-blue-50/40 overflow-hidden">
+                        <div className="px-2.5 py-1.5 text-[10px] font-bold text-blue-700 bg-blue-50 border-b border-blue-100">
+                          Công nợ gia công (tự động)
+                        </div>
+                        {congNo.map((c) => (
+                          <div key={c.id} className="flex items-center justify-between px-2.5 py-1.5 text-xs border-b border-blue-50 last:border-0">
+                            <span>{c.loai === "Det" ? "🧵 Dệt" : "🎨 Nhuộm"} — <b>{c.ten_ncc}</b></span>
+                            <div className="flex items-center gap-2">
+                              <b>{c.so_tien.toLocaleString()}đ</b>
+                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${c.trang_thai === "DaThanhToan" ? "bg-emerald-500" : c.trang_thai === "DaThanhToanMotPhan" ? "bg-amber-500" : "bg-rose-500"}`}>
+                                {c.trang_thai === "DaThanhToan" ? "Đã trả" : c.trang_thai === "DaThanhToanMotPhan" ? "Trả 1 phần" : "Chưa trả"}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1526,12 +1609,21 @@ function KhoTPTonKho() {
             return (
               <div key={item.sku}
                 className={`flex items-center justify-between rounded-lg border p-2.5 text-sm ${het ? "border-slate-100 bg-slate-50 opacity-60" : "border-emerald-100 bg-emerald-50/50"}`}>
-                <div>
-                  <span className={`font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</span>
-                  <span className="ml-2 text-slate-600">{item.ten_vt}</span>
-                  {het && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">Hết hàng</span>}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="h-6 w-6 shrink-0 rounded-full border-2 border-white shadow ring-1 ring-slate-200"
+                    style={{ backgroundColor: item.hex_mau || guessHex(item.ten_vt) }} />
+                  <div className="min-w-0">
+                    <div>
+                      <span className={`font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</span>
+                      <span className="ml-2 text-slate-600">{item.ten_vt}</span>
+                      {het && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">Hết hàng</span>}
+                    </div>
+                    {!!item.gia_nhuom_mac_dinh && (
+                      <div className="text-[10px] text-slate-400">Giá nhuộm mặc định: {item.gia_nhuom_mac_dinh.toLocaleString()}đ/kg</div>
+                    )}
+                  </div>
                 </div>
-                <span className={`font-bold ${het ? "text-slate-400" : "text-emerald-800"}`}>
+                <span className={`shrink-0 font-bold ${het ? "text-slate-400" : "text-emerald-800"}`}>
                   {item.ton_kho.toLocaleString()} {item.dvt}
                 </span>
               </div>
