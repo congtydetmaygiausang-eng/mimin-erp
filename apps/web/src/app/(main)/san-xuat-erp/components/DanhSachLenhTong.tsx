@@ -20,6 +20,7 @@ import {
   type KhuMeNhuom,
   type TrangThaiMeNhuom,
 } from "@/lib/data/fabric-dye-lots";
+import { fetchLenhSXList, saveLenhSX, deleteLenhSX, type LenhSXRecord } from "@/lib/data/lenh-sx-soi-det-nhuom-store";
 
 // Ảnh mẫu Biên bản bàn giao sợi cho xưởng dệt
 const ANH_CHUNG_TU_MAU_GIAO_DET = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000">
@@ -201,84 +202,7 @@ export function dongBoLenhVaoKhoMeNhuom(lenh: LenhSXRecord): { count: number; to
   }
 }
 
-export interface LenhSXRecord {
-  id: string;
-  ngayTao: string;
-  trangThai: "Hoàn thành" | "Đang sản xuất" | "Chờ xử lý";
-  nhapKhoNgay?: boolean;
-  maLenhDet: string;
-  maMeNhuom: string;
-  
-  // 1. Sợi
-  nccId?: string;
-  tenNccSoi: string;
-  danhSachSoi: {
-    id?: string;
-    loaiSoi: string;
-    maLoSoi: string;
-    soKg: number;
-    donGia: number;
-    vat?: number;
-    thanhTien?: number;
-  }[];
-  tongKgSoi: number;
-  chiSoi?: number;
-  vatSoi?: number;
-  chiSoiCoVAT?: number;
-
-  // 2. Dệt
-  xuongDetId?: string;
-  tenXuongDet: string;
-  thongSoDet?: {
-    loaiVaiDet?: string;
-    khoVai?: number;
-    trongLuongGSM?: number;
-    haoHutDet?: number;
-  };
-  donGiaDet: number;
-  vatDet?: number;
-  chiDet?: number;
-  chiDetCoVAT?: number;
-  anhChungTuGiaoDet?: any[];
-
-  // 3. Mộc
-  tongKgMoc?: number;
-  soCayMoc?: number;
-  haoHutDetThucTe?: number;
-
-  // 4. Nhuộm
-  xuongNhuomId?: string;
-  tenXuongNhuom: string;
-  anhChungTuGiaoNhuom?: any[];
-  chiNhuom?: number;
-  vatNhuom?: number;
-  chiNhuomCoVAT?: number;
-
-  // 5. Màu
-  danhSachMau: {
-    maVai: string;
-    mau: string;
-    soKg: number;
-    soCay?: number;
-    donGiaNhuom: number;
-    chiPhiHoaChat?: number;
-    vat?: number;
-    giaVonDuKien?: number;
-  }[];
-  tongKgMau?: number;
-
-  // 6. Kho TP
-  kho?: string;
-  khu?: string;
-  ke?: string;
-  tongKgVaiTP?: number;
-  tongCayVaiTP?: number;
-  anhChungTuGiaoKhoTP?: any[];
-
-  // 7. Tổng kết giá vốn & chi phí
-  giaVonTheoMau?: any[];
-  tongCong: number;
-}
+export type { LenhSXRecord };
 
 interface Props {
   onTaoLenhMoi?: () => void;
@@ -301,11 +225,11 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   // Load danh sách lệnh
-  const loadDanhSach = () => {
+  const loadDanhSach = async () => {
     try {
-      const data = localStorage.getItem("mimin_lenh_tong_list");
-      if (data) {
-        let parsed = JSON.parse(data);
+      const danhSachTuSupabase = await fetchLenhSXList();
+      {
+        let parsed = danhSachTuSupabase;
         if (Array.isArray(parsed) && parsed.length > 0) {
           // Tự động kiểm tra và bổ sung ảnh chứng từ mẫu cho lệnh LSX-20261015-001 nếu đang bị rỗng
           let coThayDoi = false;
@@ -377,7 +301,8 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
           });
 
           if (coThayDoi) {
-            localStorage.setItem("mimin_lenh_tong_list", JSON.stringify(parsed));
+            const daDoi = parsed.find((x: LenhSXRecord) => x.id === "LSX-20261015-001");
+            if (daDoi) saveLenhSX(daDoi).catch((e) => console.error("Lỗi lưu lệnh SX:", e));
           }
 
           setDanhSach(parsed);
@@ -457,7 +382,7 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
             soKg: 500,
             soCay: 25,
             donGiaNhuom: 26000,
-            chiPhiHoaChat: 1500000,
+            kgMocGiao: 520,
             giaVon: 132400,
           },
           {
@@ -466,7 +391,7 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
             soKg: 470,
             soCay: 24,
             donGiaNhuom: 24000,
-            chiPhiHoaChat: 1000000,
+            kgMocGiao: 489,
             giaVon: 129800,
           },
         ],
@@ -531,13 +456,13 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
       };
 
       setDanhSach([mauMauRecord]);
-      localStorage.setItem("mimin_lenh_tong_list", JSON.stringify([mauMauRecord]));
+      saveLenhSX(mauMauRecord).catch((e) => console.error("Lỗi lưu lệnh SX mẫu:", e));
       dongBoLenhVaoKhoMeNhuom(mauMauRecord);
       if (selectedLenhId === mauMauRecord.id) {
         setSelectedLenh(mauMauRecord);
       }
     } catch (e) {
-      console.error("Lỗi đọc mimin_lenh_tong_list:", e);
+      console.error("Lỗi đọc danh sách lệnh SX:", e);
     }
   };
 
@@ -576,7 +501,8 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
             }
             return item;
           });
-          localStorage.setItem("mimin_lenh_tong_list", JSON.stringify(next));
+          const daDoi = next.find((item) => item.id === lenhId);
+          if (daDoi) saveLenhSX(daDoi).catch((err) => console.error("Lỗi lưu ảnh chứng từ:", err));
           return next;
         });
         setSelectedLenh((prev) => {
@@ -614,7 +540,8 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
         }
         return item;
       });
-      localStorage.setItem("mimin_lenh_tong_list", JSON.stringify(next));
+      const daDoi = next.find((item) => item.id === lenhId);
+      if (daDoi) saveLenhSX(daDoi).catch((err) => console.error("Lỗi xoá ảnh chứng từ:", err));
       return next;
     });
 
@@ -638,7 +565,7 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
     if (confirm(`Bạn có chắc muốn xóa lệnh sản xuất "${id}" khỏi danh sách hiển thị? (Không xóa dữ liệu tồn kho đã nhập)`)) {
       const newList = danhSach.filter((x) => x.id !== id);
       setDanhSach(newList);
-      localStorage.setItem("mimin_lenh_tong_list", JSON.stringify(newList));
+      deleteLenhSX(id).catch((err) => toast.error(err instanceof Error ? err.message : "Không xoá được lệnh"));
       if (selectedLenh?.id === id) setSelectedLenh(null);
     }
   };
@@ -1378,7 +1305,7 @@ export function DanhSachLenhTong({ onTaoLenhMoi, selectedLenhId }: Props) {
                         const soKg = Number(g.soKg) || 1;
                         const tienSoi = Number(g.chiSoiPhanBo ?? g.tienSoiPhanBo ?? 0);
                         const tienDet = Number(g.chiDetPhanBo ?? g.tienDetPhanBo ?? 0);
-                        const tienNhuomVaHC = Number(g.tienNhuom ?? (soKg * (g.donGiaNhuom || 0))) + Number(g.chiPhiHoaChat || 0);
+                        const tienNhuomVaHC = Number(g.tienNhuom ?? (soKg * (g.donGiaNhuom || 0))) + Number(g.haoHutNhuomTien ?? g.chiPhiHoaChat ?? 0);
 
                         const donGiaSoi = Math.round(tienSoi / soKg);
                         const donGiaDet = Math.round(tienDet / soKg);

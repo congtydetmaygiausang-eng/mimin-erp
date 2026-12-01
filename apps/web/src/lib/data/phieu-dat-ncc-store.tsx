@@ -25,7 +25,9 @@ const mapOut = (order: PhieuDatNccPhuLieu) => ({
   id: order.id,
   ma_phieu: order.maPhieu,
   ngay_dat: order.ngayDat,
-  ngay_giao: order.ngayGiao,
+  // Cột ngay_giao la date NOT NULL - "" se bi Postgres tu choi (invalid input
+  // syntax for type date). Chua co ngay giao cu the thi tam dung ngay dat.
+  ngay_giao: order.ngayGiao || order.ngayDat,
   nguoi_tao: order.nguoiTao || "",
   ma_khach_hang: order.maKhachHang || null,
   ma_ncc: order.maNcc,

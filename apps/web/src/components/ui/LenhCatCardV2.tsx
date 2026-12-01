@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2 } from "lucide-react";
+import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2, Eye } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
@@ -18,9 +18,13 @@ interface Props {
   renderStatus?: React.ReactNode;
   bangChungSlot?: React.ReactNode;
   children?: React.ReactNode;
+  /** Mở lại đúng form Lệnh Cắt đầy đủ (giống bên Danh Sách Lệnh Cắt) để xem/sửa toàn bộ
+   * thông tin — các trang "Việc của tôi" trước đây chỉ có nút xem size/tiến độ công đoạn,
+   * không có cách nào xem lại chi tiết đầy đủ lệnh cắt (sản phẩm, vải, sơ đồ, gia công...). */
+  onXemChiTiet?: () => void;
 }
 
-export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangChungSlot }: Props) {
+export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangChungSlot, onXemChiTiet }: Props) {
   const [zoomLogo, setZoomLogo] = useState<string | null>(null);
   const { list: dsNhanSu } = useNhanSu();
   const { giaoDich } = useKho();
@@ -102,6 +106,16 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                 {lc.id}
               </span>
               {renderStatus}
+              {onXemChiTiet && (
+                <button
+                  type="button"
+                  onClick={onXemChiTiet}
+                  className="flex items-center gap-1.5 py-1.5 px-3 bg-sky-50 border border-sky-200/80 text-sky-700 rounded-full shadow-2xs hover:shadow hover:bg-sky-100 hover:border-sky-300 transition-all cursor-pointer text-[11px] font-bold"
+                  title="Xem chi tiết đầy đủ lệnh cắt (sản phẩm, vải, sơ đồ, gia công...)"
+                >
+                  <Eye className="w-3.5 h-3.5" /> Xem chi tiết
+                </button>
+              )}
             </div>
 
             <button

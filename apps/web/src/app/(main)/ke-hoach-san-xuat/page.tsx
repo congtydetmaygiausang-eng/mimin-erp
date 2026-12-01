@@ -17,9 +17,8 @@ import { KeHoachSXCardView } from "./components/KeHoachSXCardView";
 import { KeHoachSXModal } from "./components/KeHoachSXModal";
 import { KeHoachSXTongHopView } from "./components/KeHoachSXTongHopView";
 import { KeHoach30NgayView } from "./components/KeHoach30NgayView";
-import { KeHoachThangView } from "./components/KeHoachThangView";
 
-export type MainTabKeHoachSX = "khsx" | "ke_hoach_30_ngay" | "ke_hoach_thang" | "tong_hop";
+export type MainTabKeHoachSX = "khsx" | "ke_hoach_30_ngay" | "tong_hop";
 
 export default function KeHoachSXPage() {
   const router = useRouter();
@@ -392,8 +391,6 @@ export default function KeHoachSXPage() {
         />
       ) : mainTab === "ke_hoach_30_ngay" ? (
         <KeHoach30NgayView />
-      ) : mainTab === "ke_hoach_thang" ? (
-        <KeHoachThangView />
       ) : (
         /* GIAO DIỆN KẾ HOẠCH SẢN XUẤT TRUYỀN THỐNG */
         <>

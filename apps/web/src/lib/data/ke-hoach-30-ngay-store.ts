@@ -369,6 +369,100 @@ export interface TongHopVatTu {
   soLuongKg?: number;
 }
 
+/** 1 dòng vật tư đã bóc tách, kèm nhóm để gom lệnh đặt theo từng nhà cung cấp. */
+export interface DongVatTuTachRa {
+  nhom: string;
+  ten: string;
+  soLuong: number;
+  donVi: string;
+  soLuongKg?: number;
+}
+
+export interface NhomVatTuTachRa {
+  nhom: string;
+  donViChinh: string;
+  danhSach: DongVatTuTachRa[];
+}
+
+/**
+ * Bóc tách toàn bộ vật tư cần đặt theo TỪNG LOẠI (Vải chính, Vải bo/phối, Lưng thun,
+ * Dây kéo, Nút, Bao bì, Nhãn, Thẻ bài) từ danh sách kế hoạch — dùng cho bước
+ * "Tách nguyên vật tư" trước khi chuyển lệnh đặt cho từng nhà cung cấp.
+ */
+export function gomVatTuTheoNhom(items: KeHoach30NgayItem[]): NhomVatTuTachRa[] {
+  const vaiChinh = new Map<string, number>();
+  const vaiBo = new Map<string, number>();
+  const phuLieu = new Map<string, Map<string, number>>();
+
+  const congPhuLieu = (nhom: string, ten: string | undefined, sl: number) => {
+    if (!ten || sl <= 0) return;
+    if (!phuLieu.has(nhom)) phuLieu.set(nhom, new Map());
+    const m = phuLieu.get(nhom)!;
+    m.set(ten, (m.get(ten) || 0) + sl);
+  };
+
+  items.forEach((i) => {
+    const { vaiChinhTP, vaiBoPhoiTP } = tinhVaiTP(i);
+    const mauVaiChinh = i.mauAo || i.mauQuan;
+    if (mauVaiChinh && vaiChinhTP > 0) {
+      vaiChinh.set(mauVaiChinh, (vaiChinh.get(mauVaiChinh) || 0) + vaiChinhTP);
+    }
+    if (i.mauBoCo && vaiBoPhoiTP > 0) {
+      vaiBo.set(i.mauBoCo, (vaiBo.get(i.mauBoCo) || 0) + vaiBoPhoiTP);
+    }
+    if (coQuan(i.loaiSP)) {
+      congPhuLieu("Lưng Thun", i.lungThun, i.slKeHoach * DINH_MUC_PHU_LIEU.lungThun);
+      congPhuLieu("Dây Kéo", i.dayKeo, i.slKeHoach * DINH_MUC_PHU_LIEU.dayKeo);
+    }
+    congPhuLieu("Nút", i.nut, i.slKeHoach * DINH_MUC_PHU_LIEU.nut);
+    congPhuLieu("Bao Bì", i.baoBi, i.slKeHoach * DINH_MUC_PHU_LIEU.baoBi);
+    congPhuLieu("Nhãn", i.nhan, i.slKeHoach * DINH_MUC_PHU_LIEU.nhan);
+    congPhuLieu("Thẻ Bài", i.theBai, i.slKeHoach * DINH_MUC_PHU_LIEU.theBai);
+  });
+
+  const lamTronKg = (n: number) => Math.round(n * 10) / 10;
+  const ketQua: NhomVatTuTachRa[] = [];
+
+  if (vaiChinh.size > 0) {
+    ketQua.push({
+      nhom: "Vải Chính",
+      donViChinh: "kg",
+      danhSach: Array.from(vaiChinh.entries()).map(([ten, kg]) => ({
+        nhom: "Vải Chính", ten, soLuong: lamTronKg(kg), donVi: "kg",
+      })),
+    });
+  }
+  if (vaiBo.size > 0) {
+    ketQua.push({
+      nhom: "Vải Bo / Phối",
+      donViChinh: "kg",
+      danhSach: Array.from(vaiBo.entries()).map(([ten, kg]) => ({
+        nhom: "Vải Bo / Phối", ten, soLuong: lamTronKg(kg), donVi: "kg",
+      })),
+    });
+  }
+
+  const quyDoiTheoNhom: Record<string, number | undefined> = {
+    "Lưng Thun": QUY_DOI_KG_PHU_LIEU.lungThun,
+    "Nút": QUY_DOI_KG_PHU_LIEU.nut,
+  };
+  (["Lưng Thun", "Dây Kéo", "Nút", "Bao Bì", "Nhãn", "Thẻ Bài"] as const).forEach((nhom) => {
+    const m = phuLieu.get(nhom);
+    if (!m || m.size === 0) return;
+    const quyDoi = quyDoiTheoNhom[nhom];
+    ketQua.push({
+      nhom,
+      donViChinh: "cái",
+      danhSach: Array.from(m.entries()).map(([ten, sl]) => ({
+        nhom, ten, soLuong: sl, donVi: "cái",
+        soLuongKg: quyDoi ? Math.round((sl / quyDoi) * 100) / 100 : undefined,
+      })),
+    });
+  });
+
+  return ketQua;
+}
+
 export function gomVatTuCanDat(items: KeHoach30NgayItem[]): { vai: TongHopVatTu[]; phuLieu: TongHopVatTu[] } {
   const vaiMap = new Map<string, number>();
   items.forEach((i) => {

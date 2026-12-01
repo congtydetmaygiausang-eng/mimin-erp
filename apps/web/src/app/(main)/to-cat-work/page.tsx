@@ -13,6 +13,7 @@ import { usePhanCong } from "@/lib/data/cong-no-store";
 import { useKho } from "@/lib/data/kho-store";
 import { KHO_VAI, KHO_VAT_TU } from "@/lib/data/real-data";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
 import { useSession } from "@/components/session-provider";
@@ -29,6 +30,7 @@ export default function CongViecCatPage() {
 
   const [modalGiaCong, setModalGiaCong] = useState<{ id: string, type: "ao" | "quan" } | null>(null);
   const [modalTyLeMau, setModalTyLeMau] = useState<{ id: string, mauIdx: number } | null>(null);
+  const [viewDetailId, setViewDetailId] = useState<string | null>(null);
   const { selectedMau, setSelectedMau, handleSaveColorBatch } = useStageColorInput();
 
   function getPhanCongCat(lc: any) {
@@ -247,6 +249,7 @@ export default function CongViecCatPage() {
         isStageAccessible={isPhanCongCatAccessible}
         onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
         onGiaCongClick={(lc, type) => setModalGiaCong({ id: lc.id, type: type || "ao" })}
+        onActionClick={(lc) => setViewDetailId(lc.id)}
         onDeleteClick={(lc) => {
           const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
           if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
@@ -280,6 +283,7 @@ export default function CongViecCatPage() {
               key={lc.id}
               lc={lc}
               onColorClick={(mau) => setSelectedMau({ lc, mau })}
+              onXemChiTiet={() => setViewDetailId(lc.id)}
               bangChungSlot={
                 (pc?.bangChungURLs?.length > 0 || pc?.chuKy) && (
                   <div className="mt-3 pt-3 border-t border-slate-100 flex gap-4">
@@ -567,6 +571,10 @@ export default function CongViecCatPage() {
           historyStage="cat"
           onNextColor={(nextMau) => setSelectedMau(prev => prev ? { lc: prev.lc, mau: prev.lc.dsMau?.find(mau => mau.ten === nextMau.ten) || nextMau } : null)}
         />
+      )}
+
+      {viewDetailId && (
+        <LenhCatModal isOpen editId={viewDetailId} onClose={() => setViewDetailId(null)} />
       )}
 
     </div>

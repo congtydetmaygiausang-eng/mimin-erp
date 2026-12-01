@@ -4,7 +4,7 @@
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import {
-  getAllLenhDet, getAllMeNhuom, getAllLoVaiTP,
+  getAllLenhDet, getAllMeNhuom, getAllLoVaiTP, getAllPhieuNghiemThuMau,
   nghiemThuDet_V2, nghiemThuMau_V2, nhapKhoVaiTP,
   xacNhanXuongDetNhanSoi, xacNhanNhuomNhanMoc,
   type LenhDet, type MeNhuom, type MauNhuom,
@@ -24,6 +24,7 @@ import {
 } from "@/lib/inventory-engine";
 import type { KhoVai } from "@/lib/data/real-data";
 import { createFabricDyeLot } from "@/lib/data/fabric-dye-lots";
+import { capNhatSoThatTheoMau } from "@/lib/data/lenh-sx-soi-det-nhuom-store";
 
 type KhoVaiWithImage = KhoVai & { imageUrl?: string };
 
@@ -267,7 +268,7 @@ function taoNhanMocDraft(me: MeNhuom): NhanMocDraft {
   };
 }
 
-function MeNhuomStep({ user, onChuyenTiep }: { user: any; onChuyenTiep: () => void }) {
+export function MeNhuomStep({ user, onChuyenTiep }: { user: any; onChuyenTiep: () => void }) {
   const [mns, setMns] = useState(getAllMeNhuom());
   const [drafts, setDrafts] = useState<Record<string, NhanMocDraft>>({});
   const [chungTu, setChungTu] = useState<Record<string, UploadedFile[]>>({});
@@ -447,113 +448,156 @@ function MeNhuomStep({ user, onChuyenTiep }: { user: any; onChuyenTiep: () => vo
   );
 }
 
-function NghiemThuMauStep({ user, onNhapKho }: { user: any; onNhapKho: () => void }) {
+export function NghiemThuMauStep({ user, onNhapKho }: { user: any; onNhapKho: () => void }) {
   const [mns, setMns] = useState(getAllMeNhuom().filter((m) => m.trangThai !== "Hoàn thành"));
   const [thucNhan, setThucNhan] = useState<Record<string, Array<{ kg: number; cay: number }>>>({});
   const [chungTu, setChungTu] = useState<Record<string, UploadedFile[]>>({});
+  const [dangXuLy, setDangXuLy] = useState<string | null>(null);
+  // Bump sau mỗi lần xác nhận 1 màu để tính lại danh sách màu đã nghiệm thu của từng mẻ.
+  const [ntmTick, setNtmTick] = useState(0);
   const rowsOf = (me: MeNhuom) => thucNhan[me.id] || me.danhSachMau.map((item) => ({ kg: Math.floor(item.soKg * 0.95), cay: item.soCay || Math.max(Math.round(item.soKg / 20), 1) }));
+  const mauDaXongCuaMe = (meId: string) => {
+    void ntmTick;
+    return new Set(getAllPhieuNghiemThuMau().filter((p) => p.meNhuomId === meId).flatMap((p) => p.danhSachMau.map((x) => x.mau)));
+  };
+
+  const xacNhanMotMau = async (m: MeNhuom, index: number) => {
+    const x = m.danhSachMau[index];
+    const row = rowsOf(m)[index];
+    const key = `${m.id}-${index}`;
+    if (!(chungTu[m.id]?.length)) { toast.error("Vui lòng thêm ảnh chứng từ nhuộm và nhập kho"); return; }
+    if (!row || row.kg <= 0 || row.cay <= 0) { toast.error(`Nhập đầy đủ kg và số cây thành phẩm cho màu ${x.mau}`); return; }
+    const vaiKho = getAllInventory().find((vai) =>
+      (x.maMau && (vai.maMoi || vai.maVT) === x.maMau) || (!x.maMau && (vai.mauChuan || vai.mauSac) === x.mau),
+    );
+    if (!vaiKho) { toast.error(`Mã màu ${x.maMau || x.mau} chưa có trong Kho vải thành phẩm`); return; }
+
+    setDangXuLy(key);
+    try {
+      const nghiemThu = [{
+        mau: x.mau, soKgMocGiao: x.soKg, soKgMauNhan: row.kg,
+        soCayNhan: row.cay, soKgLoi: 0, donGiaNhuom: x.donGiaNhuom,
+        chiPhiHoaChat: 0, chiPhiHoanThien: 0, chiPhiPhatSinh: 0, daThanhToan: 0,
+      }];
+      const result = nghiemThuMau_V2(m.id, nghiemThu, user?.name || "system", user, chungTu[m.id]);
+      if (!result.ok || !result.phieu) { toast.error(result.message); return; }
+
+      const soCay = row.cay;
+      const kgMoiCay = row.kg / soCay;
+      try {
+        await createFabricDyeLot({
+          maMe: `${m.id}-${x.maMau || index + 1}`,
+          sku: vaiKho.maVT,
+          mauSac: x.mau,
+          ngayNhap: new Date().toISOString().slice(0, 10),
+          xuongNhuom: m.xuongNhuom,
+          donGia: x.giaVonDuKien || x.donGiaNhuom,
+          soKgNhap: row.kg,
+          tonKg: row.kg,
+          soCay,
+          khu: "C",
+          ke: "",
+          tang: "",
+          o: "",
+          trangThai: "CHO_KIEM",
+          ghiChu: `Tự động nhập từ nghiệm thu mẻ ${m.id} (màu ${x.mau})`,
+        });
+      } catch (error: unknown) {
+        toast.error(error instanceof Error ? error.message : "Chưa tạo được mẻ chờ kiểm tại Khu C");
+        return;
+      }
+      const ketQuaLo = nhapKhoVaiTP({
+        ngayNhap: new Date().toISOString().slice(0, 10), meNhuomId: m.id, nghiemThuMauId: result.phieu.id,
+        loaiVai: "Vải thành phẩm", mau: x.mau, maMau: x.maMau || x.mau.toUpperCase().replace(/\s+/g, "-"), maLo: `${m.id}-${index + 1}`,
+        danhSachCay: Array.from({ length: soCay }, (_, cayIndex) => ({ stt: cayIndex + 1, kg: kgMoiCay })),
+        giaVonPerKg: x.giaVonDuKien || x.donGiaNhuom, kho: "Kho Vải TP", khu: "Khu C", ke: "Chưa xếp", tang: "",
+        viTri: "Chờ sắp xếp", trangThaiChatLuong: "Chờ kiểm", nguoiPhuTrach: user?.name || "system", ghiChu: `Từ mẻ ${m.id}`,
+        chungTuNhapKho: chungTu[m.id],
+      }, user);
+      if (!ketQuaLo.ok) { toast.error(ketQuaLo.message); return; }
+      const ketQuaTon = nhapKho(vaiKho.maVT, row.kg, user, `Nhập từ mẻ nhuộm ${m.id} (màu ${x.mau})`, {
+        ngay: new Date().toISOString().slice(0, 10),
+        donGia: x.giaVonDuKien || x.donGiaNhuom,
+        nguonNhap: m.xuongNhuom,
+        nguoiThucHien: user?.name || "system",
+      });
+      if (!ketQuaTon.ok) { toast.error(ketQuaTon.message); return; }
+      const tonKhoHienTai = getInventoryByMaVT(vaiKho.maVT);
+      updateVaiInfo(vaiKho.maVT, {
+        tonCay: (tonKhoHienTai?.tonCay || 0) + soCay,
+        soCayNhap: (tonKhoHienTai?.soCayNhap || 0) + soCay,
+      });
+      const vaiDaCapNhat = getInventoryByMaVT(vaiKho.maVT);
+      if (vaiDaCapNhat) await upsertInventoryItem(vaiDaCapNhat);
+
+      // Nối ngược số thật vừa nhập kho về đúng lệnh trong Danh Sách Lệnh (Lệnh SX vải) —
+      // để card lệnh không còn kẹt ở số kế hoạch gõ lúc lập lệnh (có thể là 0kg).
+      try {
+        await capNhatSoThatTheoMau(
+          m.id, x.mau,
+          { soKg: row.kg, soCay: row.cay, giaVon: x.giaVonDuKien || x.donGiaNhuom },
+          result.daXongTatCa
+        );
+      } catch (error: unknown) {
+        console.error("Lỗi cập nhật số thật về Danh Sách Lệnh:", error);
+      }
+
+      toast.success(`Đã nghiệm thu & nhập kho màu ${x.mau} (${row.kg}kg/${soCay} cây)${result.daXongTatCa ? " · Mẻ đã hoàn tất tất cả màu" : " · Có thể bán ngay, các màu khác của mẻ chưa xong vẫn tiếp tục nhuộm"}`);
+      setNtmTick((n) => n + 1);
+      if (result.daXongTatCa) {
+        setMns(getAllMeNhuom().filter((item) => item.trangThai !== "Hoàn thành"));
+        onNhapKho();
+      }
+    } finally {
+      setDangXuLy(null);
+    }
+  };
+
   return (
     <div className="card p-3 bg-pink-50 dark:bg-pink-900/20">
       <h3 className="font-bold text-pink-700 mb-2">🎨 NT màu ({mns.length})</h3>
-      {mns.map((m) => (
-        <div key={m.id} className="p-2 mb-1 rounded bg-white dark:bg-slate-800 text-xs">
-          <div className="font-mono font-bold">{m.id}</div>
-          <div className="mt-2 overflow-x-auto">
-            <div className="grid min-w-[580px] grid-cols-[1fr_110px_110px_110px_110px] gap-2 rounded bg-pink-100 p-2 font-bold">
-              <span>Màu</span><span>Kg mộc</span><span>Cây giao</span><span>Kg TP nhận</span><span>Cây TP</span>
-            </div>
-            {m.danhSachMau.map((x, index) => (
-              <div key={`${x.mau}-${index}`} className="grid min-w-[580px] grid-cols-[1fr_110px_110px_110px_110px] items-center gap-2 border-b p-2">
-                <strong>{x.mau}</strong><span>{x.soKg}</span><span>{x.soCay || 0}</span>
-                <input type="number" min={0} max={x.soKg} value={rowsOf(m)[index]?.kg || 0} onChange={(event) => {
-                  const rows = rowsOf(m).map((item) => ({ ...item })); rows[index].kg = Number(event.target.value); setThucNhan((prev) => ({ ...prev, [m.id]: rows }));
-                }} className="rounded border px-2 py-1" />
-                <input type="number" min={0} max={x.soCay || undefined} value={rowsOf(m)[index]?.cay || 0} onChange={(event) => {
-                  const rows = rowsOf(m).map((item) => ({ ...item })); rows[index].cay = Number(event.target.value); setThucNhan((prev) => ({ ...prev, [m.id]: rows }));
-                }} className="rounded border px-2 py-1" />
+      {mns.map((m) => {
+        const mauDaXong = mauDaXongCuaMe(m.id);
+        return (
+          <div key={m.id} className="p-2 mb-1 rounded bg-white dark:bg-slate-800 text-xs">
+            <div className="font-mono font-bold">{m.id}</div>
+            <div className="mt-2 overflow-x-auto">
+              <div className="grid min-w-[700px] grid-cols-[1fr_100px_100px_110px_100px_170px] gap-2 rounded bg-pink-100 p-2 font-bold">
+                <span>Màu</span><span>Kg mộc</span><span>Cây giao</span><span>Kg TP nhận</span><span>Cây TP</span><span />
               </div>
-            ))}
+              {m.danhSachMau.map((x, index) => {
+                const daXong = mauDaXong.has(x.mau);
+                const dangXuLyDong = dangXuLy === `${m.id}-${index}`;
+                return (
+                  <div key={`${x.mau}-${index}`} className="grid min-w-[700px] grid-cols-[1fr_100px_100px_110px_100px_170px] items-center gap-2 border-b p-2">
+                    <strong>{x.mau}</strong><span>{x.soKg}</span><span>{x.soCay || 0}</span>
+                    {daXong ? (
+                      <span className="col-span-2 font-semibold text-emerald-700">✅ Đã nhập kho</span>
+                    ) : (
+                      <>
+                        <input type="number" min={0} max={x.soKg} value={rowsOf(m)[index]?.kg || 0} onChange={(event) => {
+                          const rows = rowsOf(m).map((item) => ({ ...item })); rows[index].kg = Number(event.target.value); setThucNhan((prev) => ({ ...prev, [m.id]: rows }));
+                        }} className="rounded border px-2 py-1" />
+                        <input type="number" min={0} max={x.soCay || undefined} value={rowsOf(m)[index]?.cay || 0} onChange={(event) => {
+                          const rows = rowsOf(m).map((item) => ({ ...item })); rows[index].cay = Number(event.target.value); setThucNhan((prev) => ({ ...prev, [m.id]: rows }));
+                        }} className="rounded border px-2 py-1" />
+                      </>
+                    )}
+                    <button
+                      disabled={daXong || dangXuLyDong}
+                      onClick={() => xacNhanMotMau(m, index)}
+                      className="rounded bg-pink-600 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 font-bold text-white"
+                    >
+                      {daXong ? "Đã xong" : dangXuLyDong ? "Đang xử lý..." : "Xác nhận & nhập kho"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-2"><ImageUploader files={chungTu[m.id] || []} onChange={(files) => setChungTu((prev) => ({ ...prev, [m.id]: files.slice(-1) }))} category={`Nhuộm-xuất-kho-${m.id}`} accept="image/*,.pdf" maxSize={600 * 1024} label="Ảnh phiếu nhuộm hoàn thành / phiếu nhập kho TP (dùng chung cho các màu của mẻ này)" hint="01 ảnh/PDF, tối đa 600KB" /></div>
           </div>
-          <div className="mt-2 rounded bg-amber-50 p-2 font-semibold text-amber-800">
-            Hao hụt nhuộm: {Math.max(m.danhSachMau.reduce((sum, item) => sum + item.soKg, 0) - rowsOf(m).reduce((sum, item) => sum + item.kg, 0), 0).toFixed(1)}kg
-          </div>
-          <div className="mt-2"><ImageUploader files={chungTu[m.id] || []} onChange={(files) => setChungTu((prev) => ({ ...prev, [m.id]: files.slice(-1) }))} category={`Nhuộm-xuất-kho-${m.id}`} accept="image/*,.pdf" maxSize={600 * 1024} label="Ảnh phiếu nhuộm hoàn thành / phiếu nhập kho TP" hint="01 ảnh/PDF, tối đa 600KB" /></div>
-          <button onClick={async () => {
-            if (!(chungTu[m.id]?.length)) { toast.error("Vui lòng thêm ảnh chứng từ nhuộm và nhập kho"); return; }
-            const rows = rowsOf(m);
-            if (rows.some((item) => item.kg <= 0 || item.cay <= 0)) { toast.error("Nhập đầy đủ kg và số cây thành phẩm cho tất cả màu"); return; }
-            const danhMucKho = getAllInventory();
-            const vaiKhoTheoMau = m.danhSachMau.map((item) => danhMucKho.find((vai) =>
-              (item.maMau && (vai.maMoi || vai.maVT) === item.maMau)
-              || (!item.maMau && (vai.mauChuan || vai.mauSac) === item.mau),
-            ));
-            const mauChuaCoTrongKho = m.danhSachMau.find((_, index) => !vaiKhoTheoMau[index]);
-            if (mauChuaCoTrongKho) { toast.error(`Mã màu ${mauChuaCoTrongKho.maMau || mauChuaCoTrongKho.mau} chưa có trong Kho vải thành phẩm`); return; }
-            const nghiemThu = m.danhSachMau.map((x, index) => ({
-              mau: x.mau, soKgMocGiao: x.soKg, soKgMauNhan: rows[index].kg,
-              soCayNhan: rows[index].cay, soKgLoi: 0, donGiaNhuom: x.donGiaNhuom,
-              chiPhiHoaChat: 0, chiPhiHoanThien: 0, chiPhiPhatSinh: 0, daThanhToan: 0,
-            }));
-            const result = nghiemThuMau_V2(m.id, nghiemThu, user?.name || "system", user, chungTu[m.id]);
-            if (!result.ok || !result.phieu) { toast.error(result.message); return; }
-            const ketQuaNhapKho = await Promise.all(m.danhSachMau.map(async (x, index) => {
-              const soCay = rows[index].cay;
-              const kgMoiCay = rows[index].kg / soCay;
-              const vaiKho = vaiKhoTheoMau[index]!;
-              try {
-                await createFabricDyeLot({
-                  maMe: `${m.id}-${x.maMau || index + 1}`,
-                  sku: vaiKho.maVT,
-                  mauSac: x.mau,
-                  ngayNhap: new Date().toISOString().slice(0, 10),
-                  xuongNhuom: m.xuongNhuom,
-                  donGia: x.giaVonDuKien || x.donGiaNhuom,
-                  soKgNhap: rows[index].kg,
-                  tonKg: rows[index].kg,
-                  soCay,
-                  khu: "C",
-                  ke: "",
-                  tang: "",
-                  o: "",
-                  trangThai: "CHO_KIEM",
-                  ghiChu: `Tự động nhập từ nghiệm thu mẻ ${m.id}`,
-                });
-              } catch (error: unknown) {
-                return { ok: false, message: error instanceof Error ? error.message : "Chưa tạo được mẻ chờ kiểm tại Khu C" };
-              }
-              const ketQuaLo = nhapKhoVaiTP({
-                ngayNhap: new Date().toISOString().slice(0, 10), meNhuomId: m.id, nghiemThuMauId: result.phieu!.id,
-                loaiVai: "Vải thành phẩm", mau: x.mau, maMau: x.maMau || x.mau.toUpperCase().replace(/\s+/g, "-"), maLo: `${m.id}-${index + 1}`,
-                danhSachCay: Array.from({ length: soCay }, (_, cayIndex) => ({ stt: cayIndex + 1, kg: kgMoiCay })),
-                giaVonPerKg: x.giaVonDuKien || x.donGiaNhuom, kho: "Kho Vải TP", khu: "Khu C", ke: "Chưa xếp", tang: "",
-                viTri: "Chờ sắp xếp", trangThaiChatLuong: "Chờ kiểm", nguoiPhuTrach: user?.name || "system", ghiChu: `Từ mẻ ${m.id}`,
-                chungTuNhapKho: chungTu[m.id],
-              }, user);
-              if (!ketQuaLo.ok) return ketQuaLo;
-              const ketQuaTon = nhapKho(vaiKho.maVT, rows[index].kg, user, `Nhập từ mẻ nhuộm ${m.id}`, {
-                ngay: new Date().toISOString().slice(0, 10),
-                donGia: x.giaVonDuKien || x.donGiaNhuom,
-                nguonNhap: m.xuongNhuom,
-                nguoiThucHien: user?.name || "system",
-              });
-              if (!ketQuaTon.ok) return ketQuaTon;
-              const tonKhoHienTai = getInventoryByMaVT(vaiKho.maVT);
-              updateVaiInfo(vaiKho.maVT, {
-                tonCay: (tonKhoHienTai?.tonCay || 0) + soCay,
-                soCayNhap: (tonKhoHienTai?.soCayNhap || 0) + soCay,
-              });
-              const vaiDaCapNhat = getInventoryByMaVT(vaiKho.maVT);
-              if (vaiDaCapNhat) await upsertInventoryItem(vaiDaCapNhat);
-              return ketQuaLo;
-            }));
-            const loiNhapKho = ketQuaNhapKho.find((item) => !item.ok);
-            if (loiNhapKho) { toast.error(loiNhapKho.message); return; }
-            toast.success(`Đã nghiệm thu và nhập kho ${m.danhSachMau.length} màu`);
-            setMns(getAllMeNhuom().filter((item) => item.trangThai !== "Hoàn thành"));
-            onNhapKho();
-          }} className="mt-2 w-full rounded bg-pink-600 py-2 font-bold text-white">Xác nhận nhuộm & nhập kho thành phẩm</button>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

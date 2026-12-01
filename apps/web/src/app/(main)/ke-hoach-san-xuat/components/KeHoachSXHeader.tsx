@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, Target, Scissors, CheckCircle2, AlertCircle, Plus, Layers, Sparkles, TrendingUp } from "lucide-react";
+import { Calendar, Target, Scissors, CheckCircle2, AlertCircle, Plus, Layers, TrendingUp } from "lucide-react";
 import type { KHSX } from "@/lib/data/khsx-store";
 import type { MainTabKeHoachSX } from "../page";
 
@@ -28,9 +28,9 @@ export function KeHoachSXHeader({
   const treHanCount = khsx.filter((x) => x.trangThai === "Trễ hạn").length;
   const lenKHCount = khsx.filter((x) => x.trangThai === "Lên kế hoạch").length;
 
-  // Nhóm chính: "du_kien" (Kế Hoạch 30 Ngày + Kế Hoạch Tháng) hoặc "dang_san_xuat" (Theo Mã + Điều Phối Lệnh Cắt)
+  // Nhóm chính: "du_kien" (Kế Hoạch 30 Ngày) hoặc "dang_san_xuat" (Theo Mã + Điều Phối Lệnh Cắt)
   const nhomChinh: "du_kien" | "dang_san_xuat" =
-    activeTab === "ke_hoach_30_ngay" || activeTab === "ke_hoach_thang" ? "du_kien" : "dang_san_xuat";
+    activeTab === "ke_hoach_30_ngay" ? "du_kien" : "dang_san_xuat";
 
   return (
     <div className="space-y-3.5">
@@ -48,7 +48,7 @@ export function KeHoachSXHeader({
               <span>
                 {activeTab === "tong_hop"
                   ? "MIMIN ERP · ĐIỀU PHỐI SẢN XUẤT TỔNG HỢP"
-                  : activeTab === "ke_hoach_30_ngay" || activeTab === "ke_hoach_thang"
+                  : activeTab === "ke_hoach_30_ngay"
                   ? "MIMIN ERP · LẬP KẾ HOẠCH SẢN XUẤT"
                   : "MIMIN ERP · KẾ HOẠCH SẢN XUẤT & ĐIỀU HÀNH"}
               </span>
@@ -59,7 +59,7 @@ export function KeHoachSXHeader({
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400/20 to-teal-600/30 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shadow-inner">
                 {activeTab === "tong_hop" ? (
                   <Layers className="w-5 h-5" />
-                ) : activeTab === "ke_hoach_30_ngay" || activeTab === "ke_hoach_thang" ? (
+                ) : activeTab === "ke_hoach_30_ngay" ? (
                   <Calendar className="w-5 h-5" />
                 ) : (
                   <Scissors className="w-5 h-5" />
@@ -70,8 +70,6 @@ export function KeHoachSXHeader({
                   ? "Kế Hoạch Sản Xuất Tổng Hợp"
                   : activeTab === "ke_hoach_30_ngay"
                   ? "Kế Hoạch Sản Xuất 30 Ngày"
-                  : activeTab === "ke_hoach_thang"
-                  ? "Kế Hoạch Tháng & Dự Trù Vật Tư"
                   : "Kế Hoạch Sản Xuất"}
               </span>
             </h1>
@@ -81,9 +79,7 @@ export function KeHoachSXHeader({
               {activeTab === "tong_hop"
                 ? `Điều phối bóc tách định mức Vải, Bo, Phụ liệu cho ${soLenhCanDieuPhoi} lệnh cắt đang chuẩn bị.`
                 : activeTab === "ke_hoach_30_ngay"
-                ? "Lập kế hoạch sản xuất theo chu kỳ 30 ngày, chia giai đoạn và vật tư cần đặt."
-                : activeTab === "ke_hoach_thang"
-                ? "Bóc tách định mức vật tư (MRP) tự động từ kế hoạch 30 ngày."
+                ? "Lập kế hoạch 30 ngày, tách vật tư và chuyển lệnh đặt cho từng nhà cung cấp."
                 : `Quản lý ${khsx.length} kế hoạch sản xuất · Tổng dự kiến: ${tongSL.toLocaleString("vi-VN")} SP · Đã hoàn thành: ${tongXong.toLocaleString("vi-VN")} SP.`}
             </p>
 
@@ -170,13 +166,13 @@ export function KeHoachSXHeader({
             </button>
           </div>
 
-          {/* 2 nút con theo đúng nhóm chính đang chọn */}
+          {/* Nút con theo đúng nhóm chính đang chọn */}
           {nhomChinh === "du_kien" ? (
-            <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xs">
+            <div className="p-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xs">
               <button
                 type="button"
                 onClick={() => onChangeTab("ke_hoach_30_ngay")}
-                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
                   activeTab === "ke_hoach_30_ngay"
                     ? "bg-emerald-700 text-white shadow-sm"
                     : "text-slate-600 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/30"
@@ -184,19 +180,6 @@ export function KeHoachSXHeader({
               >
                 <Calendar className={`w-4 h-4 shrink-0 ${activeTab === "ke_hoach_30_ngay" ? "text-emerald-200" : "text-emerald-600"}`} />
                 <span>Kế Hoạch Sản Xuất 30 Ngày</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onChangeTab("ke_hoach_thang")}
-                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                  activeTab === "ke_hoach_thang"
-                    ? "bg-emerald-700 text-white shadow-sm"
-                    : "text-slate-600 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/30"
-                }`}
-              >
-                <Sparkles className={`w-4 h-4 shrink-0 ${activeTab === "ke_hoach_thang" ? "text-emerald-200" : "text-amber-500"}`} />
-                <span>Kế Hoạch Tháng & Dự Trù Vật Tư</span>
               </button>
             </div>
           ) : (
