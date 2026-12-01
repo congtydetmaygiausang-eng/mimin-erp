@@ -369,13 +369,18 @@ export const getAllTools = () => {
     getDebtStatus,
     getStaffList,
     getSystemConfig,
-    // 4 Action tools với HITL (Human-in-the-Loop) - 2026-08-05
+    // Action tools với HITL (Human-in-the-Loop)
     createLenhCat,
     updateCongDoan,
     deletePhieu,
     approvePhieu,
-    // Add missing createDonHang
     createDonHang,
+    // Kho tools
+    nhapKho,
+    xuatKho,
+    // Sản phẩm + lệnh cắt
+    themSanPham,
+    suaLenhCat,
   };
 };
 
@@ -489,6 +494,76 @@ export const getToolsForDomain = (domains: string[]) => {
   }
 
   // Action Tools (HITL)
+  // Kho tools: nhập/xuất kho
+  if (hasAll || domains.includes("ton-kho") || hasProduction) {
+    tools.push(
+      {
+        type: "function",
+        function: {
+          name: "nhapKho",
+          description: "Nhập vật tư/vải vào kho. Trả về yêu cầu xác nhận (HITL).",
+          parameters: {
+            type: "object",
+            properties: {
+              role: { type: "string", description: "Role của user hiện tại" },
+              loaiKho: { type: "string", enum: ["Vai", "Phu lieu"], description: "Loại kho" },
+              maVT: { type: "string", description: "Mã vật tư (SKU)" },
+              tenVT: { type: "string", description: "Tên vật tư" },
+              soLuong: { type: "number", description: "Số lượng nhập" },
+              donVi: { type: "string", description: "Đơn vị tính" },
+              donGia: { type: "number", description: "Đơn giá (optional)" },
+              ghiChu: { type: "string", description: "Ghi chú (optional)" },
+            },
+            required: ["role", "loaiKho", "maVT", "tenVT", "soLuong", "donVi"]
+          }
+        }
+      },
+      {
+        type: "function",
+        function: {
+          name: "xuatKho",
+          description: "Xuất vật tư/vải ra khỏi kho. Trả về yêu cầu xác nhận (HITL).",
+          parameters: {
+            type: "object",
+            properties: {
+              role: { type: "string", description: "Role của user hiện tại" },
+              loaiKho: { type: "string", enum: ["Vai", "Phu lieu"], description: "Loại kho" },
+              maVT: { type: "string", description: "Mã vật tư (SKU)" },
+              tenVT: { type: "string", description: "Tên vật tư" },
+              soLuong: { type: "number", description: "Số lượng xuất" },
+              donVi: { type: "string", description: "Đơn vị tính" },
+              donGia: { type: "number", description: "Đơn giá (optional)" },
+              ghiChu: { type: "string", description: "Ghi chú mục đích xuất (optional)" },
+            },
+            required: ["role", "loaiKho", "maVT", "tenVT", "soLuong", "donVi"]
+          }
+        }
+      }
+    );
+  }
+
+  // Thêm sản phẩm mới
+  if (hasAll || hasProduction || hasAnalytical) {
+    tools.push({
+      type: "function",
+      function: {
+        name: "themSanPham",
+        description: "Thêm sản phẩm mới vào danh mục. Trả về yêu cầu xác nhận (HITL).",
+        parameters: {
+          type: "object",
+          properties: {
+            role: { type: "string", description: "Role của user hiện tại" },
+            maSP: { type: "string", description: "Mã sản phẩm" },
+            tenSP: { type: "string", description: "Tên sản phẩm" },
+            loaiSP: { type: "string", description: "Loại sản phẩm (Áo đơn, Bộ áo quần, ...)" },
+            ghiChu: { type: "string", description: "Ghi chú (optional)" },
+          },
+          required: ["role", "maSP", "tenSP", "loaiSP"]
+        }
+      }
+    });
+  }
+
   if (hasAll || domains.includes("don-hang")) {
     tools.push({
       type: "function",
@@ -591,13 +666,20 @@ export const getToolsForDomain = (domains: string[]) => {
       {
         type: "function",
         function: {
-          name: "getLenhCatList",
-          description: "Lấy danh sách lệnh cắt từ hệ thống.",
+          name: "suaLenhCat",
+          description: "Sửa thông tin lệnh cắt đã có. Trả về yêu cầu xác nhận (HITL).",
           parameters: {
             type: "object",
             properties: {
-              trangThai: { type: "string", description: "Trạng thái lệnh cắt cần lọc" }
-            }
+              role: { type: "string", description: "Role của user hiện tại" },
+              lenhCatId: { type: "string", description: "ID lệnh cắt cần sửa" },
+              tenSP: { type: "string", description: "Tên sản phẩm mới (nếu đổi)" },
+              tongSL: { type: "number", description: "Tổng số lượng mới (nếu đổi)" },
+              hanHoanThanh: { type: "string", description: "Hạn hoàn thành mới YYYY-MM-DD (nếu đổi)" },
+              trangThai: { type: "string", enum: ["Moi", "Dang cat", "Hoan thanh", "Tam dung", "Da giao"], description: "Trạng thái mới (nếu đổi)" },
+              ghiChu: { type: "string", description: "Ghi chú mới (nếu đổi)" },
+            },
+            required: ["role", "lenhCatId"]
           }
         }
       }
@@ -641,12 +723,21 @@ export const getAllToolsForDomain = (domains: string[]) => {
     tools.createDonHang = createDonHang;
   }
 
+  if (hasAll || domains.includes("ton-kho") || hasProduction) {
+    tools.nhapKho = nhapKho;
+    tools.xuatKho = xuatKho;
+  }
+
+  if (hasAll || hasProduction || hasAnalytical) {
+    tools.themSanPham = themSanPham;
+  }
+
   if (hasProduction) {
     tools.createLenhCat = createLenhCat;
     tools.updateCongDoan = updateCongDoan;
     tools.deletePhieu = deletePhieu;
     tools.approvePhieu = approvePhieu;
-    // tools.getLenhCatList = getLenhCatList;
+    tools.suaLenhCat = suaLenhCat;
   }
 
   return tools;
@@ -690,12 +781,11 @@ export const createLenhCat = tool({
       return `❌ LỖI PHÂN QUYỀN: ${(e as Error).message}`;
     }
 
-    // Đã cấu hình Tự động Gửi Thông Báo
-    return JSON.stringify({
-      success: true,
-      message: `✅ Đã tạo lệnh cắt mới: ${tenSP} - ${tongSL} cái (KH: ${maKH}) thành công!\n🔔 Hệ thống đã tự động gửi thông báo (Push/Lark) đến:\n- Quản đốc xưởng (chuẩn bị sản xuất)\n- Thủ kho nguyên liệu (chuẩn bị xuất vải/phụ liệu).`,
-      data: { role, maKH, tenSP, tongSL, hanHoanThanh, ghiChu }
-    });
+    return JSON.stringify(requiresConfirmation(
+      "createLenhCat",
+      `Tạo lệnh cắt: ${tenSP} - ${tongSL} cái (KH: ${maKH}), hạn ${hanHoanThanh}`,
+      { role, maKH, tenSP, tongSL, hanHoanThanh, ghiChu }
+    ));
   },
 });
 
@@ -791,7 +881,138 @@ export const approvePhieu = tool({
   },
 });
 
-// 5. TẠO ĐƠN HÀNG - ban-hang
+// 5. NHẬP KHO - Thực thi trực tiếp sau khi agent đã xác nhận với user
+export const nhapKho = tool({
+  description: "Nhập vật tư/vải vào kho và tạo phiếu giao dịch kho. CHỈ gọi tool này sau khi đã hỏi và user đã xác nhận đầy đủ thông tin.",
+  inputSchema: z.object({
+    role: z.string().describe("Role của user hiện tại"),
+    loaiKho: z.enum(["Vai", "Phu lieu"]).describe("Loại kho: Vai hoặc Phu lieu"),
+    maVT: z.string().describe("Mã vật tư (SKU)"),
+    tenVT: z.string().describe("Tên vật tư"),
+    soLuong: z.number().positive().describe("Số lượng nhập"),
+    donVi: z.string().describe("Đơn vị tính (ví dụ: kg, m, cái)"),
+    donGia: z.number().nonnegative().optional().describe("Đơn giá (optional)"),
+    ghiChu: z.string().optional().describe("Ghi chú nguồn gốc, nhà cung cấp... (optional)"),
+  }),
+  execute: async ({ role, loaiKho, maVT, tenVT, soLuong, donVi, donGia, ghiChu }) => {
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
+    const gdId = `GD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const thanhTien = (donGia || 0) * soLuong;
+    const { error: gdErr } = await supabaseAdmin.from("giao_dich_kho").insert({
+      id: gdId, ngay: new Date().toISOString(), loai: "NHAP",
+      loai_kho: loaiKho, ma_vt: maVT, ten_vt: tenVT,
+      so_luong: soLuong, don_vi: donVi, don_gia: donGia || 0,
+      thanh_tien: thanhTien, nguoi_thuc_hien: role, ghi_chu: ghiChu || "",
+    });
+    if (gdErr) return `❌ LỖI ghi giao dịch: ${gdErr.message}`;
+    const { data: existing } = await supabaseAdmin.from("kho").select("ton_kho").eq("sku", maVT).maybeSingle();
+    if (existing) {
+      await supabaseAdmin.from("kho").update({ ton_kho: (existing.ton_kho || 0) + soLuong }).eq("sku", maVT);
+    } else {
+      await supabaseAdmin.from("kho").insert({ sku: maVT, ten_vt: tenVT, dvt: donVi, ton_kho: soLuong, loai: loaiKho });
+    }
+    const giaInfo = donGia ? `, đơn giá ${donGia.toLocaleString("vi-VN")} đ, thành tiền ${thanhTien.toLocaleString("vi-VN")} đ` : "";
+    return `✅ Đã nhập kho thành công! Phiếu ${gdId}: ${soLuong} ${donVi} "${tenVT}" (${maVT}) vào kho ${loaiKho}${giaInfo}. Tồn kho đã được cập nhật.`;
+  },
+});
+
+// 6. XUẤT KHO - Thực thi trực tiếp
+export const xuatKho = tool({
+  description: "Xuất vật tư/vải ra khỏi kho và tạo phiếu giao dịch kho. CHỈ gọi tool này sau khi đã hỏi và user đã xác nhận đầy đủ thông tin.",
+  inputSchema: z.object({
+    role: z.string().describe("Role của user hiện tại"),
+    loaiKho: z.enum(["Vai", "Phu lieu"]).describe("Loại kho: Vai hoặc Phu lieu"),
+    maVT: z.string().describe("Mã vật tư (SKU)"),
+    tenVT: z.string().describe("Tên vật tư"),
+    soLuong: z.number().positive().describe("Số lượng xuất"),
+    donVi: z.string().describe("Đơn vị tính"),
+    donGia: z.number().nonnegative().optional().describe("Đơn giá xuất kho (optional)"),
+    ghiChu: z.string().optional().describe("Ghi chú mục đích xuất kho (optional)"),
+  }),
+  execute: async ({ role, loaiKho, maVT, tenVT, soLuong, donVi, donGia, ghiChu }) => {
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
+    const { data: khoRow } = await supabaseAdmin.from("kho").select("ton_kho").eq("sku", maVT).maybeSingle();
+    const tonHienTai = khoRow?.ton_kho || 0;
+    if (tonHienTai < soLuong) {
+      return `❌ Tồn kho không đủ: "${tenVT}" (${maVT}) hiện còn ${tonHienTai} ${donVi}, yêu cầu xuất ${soLuong} ${donVi}. Không thể thực hiện.`;
+    }
+    const gdId = `GD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const thanhTien = (donGia || 0) * soLuong;
+    const { error: gdErr } = await supabaseAdmin.from("giao_dich_kho").insert({
+      id: gdId, ngay: new Date().toISOString(), loai: "XUAT",
+      loai_kho: loaiKho, ma_vt: maVT, ten_vt: tenVT,
+      so_luong: soLuong, don_vi: donVi, don_gia: donGia || 0,
+      thanh_tien: thanhTien, nguoi_thuc_hien: role, ghi_chu: ghiChu || "",
+    });
+    if (gdErr) return `❌ LỖI ghi giao dịch: ${gdErr.message}`;
+    await supabaseAdmin.from("kho").update({ ton_kho: tonHienTai - soLuong }).eq("sku", maVT);
+    const giaInfo = donGia ? `, đơn giá ${donGia.toLocaleString("vi-VN")} đ` : "";
+    return `✅ Đã xuất kho thành công! Phiếu ${gdId}: ${soLuong} ${donVi} "${tenVT}" (${maVT}) từ kho ${loaiKho}${giaInfo}. Tồn kho còn lại: ${tonHienTai - soLuong} ${donVi}.`;
+  },
+});
+
+// 7. THÊM SẢN PHẨM MỚI - Thực thi trực tiếp
+export const themSanPham = tool({
+  description: "Thêm sản phẩm mới vào danh mục. CHỈ gọi sau khi user đã xác nhận thông tin.",
+  inputSchema: z.object({
+    role: z.string().describe("Role của user hiện tại"),
+    maSP: z.string().describe("Mã sản phẩm (ví dụ: AO001, BT002)"),
+    tenSP: z.string().describe("Tên sản phẩm"),
+    loaiSP: z.string().describe("Loại sản phẩm (ví dụ: Áo đơn, Bộ áo quần, Quần đơn)"),
+    ghiChu: z.string().optional().describe("Mô tả / ghi chú thêm (optional)"),
+  }),
+  execute: async ({ role, maSP, tenSP, loaiSP }) => {
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
+    try {
+      checkPermission(role, "lenh-cat", "create");
+    } catch (e) {
+      return `❌ LỖI PHÂN QUYỀN: ${(e as Error).message}`;
+    }
+    const { error } = await supabaseAdmin.from("san_pham").insert({ ma_sp: maSP, ten_sp: tenSP, loai_sp: loaiSP });
+    if (error) {
+      if (error.code === "23505" || error.message?.includes("unique")) {
+        return `❌ Mã sản phẩm "${maSP}" đã tồn tại trong hệ thống. Vui lòng dùng mã khác.`;
+      }
+      return `❌ LỖI thêm sản phẩm: ${error.message}`;
+    }
+    return `✅ Đã thêm sản phẩm mới: "${tenSP}" (${maSP}) - loại ${loaiSP}.`;
+  },
+});
+
+// 8. SỬA LỆNH CẮT - Thực thi trực tiếp
+export const suaLenhCat = tool({
+  description: "Sửa thông tin lệnh cắt đã có (tên SP, số lượng, hạn hoàn thành, trạng thái, ghi chú). CHỈ gọi sau khi user xác nhận.",
+  inputSchema: z.object({
+    role: z.string().describe("Role của user hiện tại"),
+    lenhCatId: z.string().describe("ID lệnh cắt cần sửa (ví dụ: LC-1234567890)"),
+    tenSP: z.string().optional().describe("Tên sản phẩm mới (nếu muốn đổi)"),
+    tongSL: z.number().int().positive().optional().describe("Tổng số lượng mới (nếu muốn đổi)"),
+    hanHoanThanh: z.string().optional().describe("Hạn hoàn thành mới YYYY-MM-DD (nếu muốn đổi)"),
+    trangThai: z.enum(["Moi", "Dang cat", "Hoan thanh", "Tam dung", "Da giao"]).optional().describe("Trạng thái mới (nếu muốn đổi)"),
+    ghiChu: z.string().optional().describe("Ghi chú mới (nếu muốn đổi)"),
+  }),
+  execute: async ({ role, lenhCatId, tenSP, tongSL, hanHoanThanh, trangThai, ghiChu }) => {
+    if (!supabaseAdmin) return "❌ LỖI: Supabase Admin chưa cấu hình";
+    try {
+      checkPermission(role, "lenh-cat", "edit");
+    } catch (e) {
+      return `❌ LỖI PHÂN QUYỀN: ${(e as Error).message}`;
+    }
+    const updateFields: Record<string, any> = {};
+    if (tenSP !== undefined) updateFields.ten_sp = tenSP;
+    if (tongSL !== undefined) updateFields.tong_sl = tongSL;
+    if (hanHoanThanh !== undefined) updateFields.han_hoan_thanh = hanHoanThanh;
+    if (trangThai !== undefined) updateFields.trang_thai = trangThai;
+    if (ghiChu !== undefined) updateFields.ghi_chu = ghiChu;
+    if (Object.keys(updateFields).length === 0) return `❌ LỖI: Không có thông tin nào cần sửa.`;
+    const { error } = await supabaseAdmin.from("lenh_cat").update(updateFields).eq("id", lenhCatId);
+    if (error) return `❌ LỖI cập nhật lệnh cắt: ${error.message}`;
+    const changes = Object.entries(updateFields).map(([k, v]) => `${k}="${v}"`).join(", ");
+    return `✅ Đã cập nhật lệnh cắt ${lenhCatId}: ${changes}.`;
+  },
+});
+
+// 9. TẠO ĐƠN HÀNG - ban-hang
 export const createDonHang = tool({
   description: "Tạo đơn hàng mới cho khách hàng. Thực thi ngay và tự động gửi thông báo cho các bộ phận liên quan.",
   inputSchema: z.object({

@@ -7,8 +7,7 @@ import { useSession } from "@/components/session-provider";
 import { TABS, type Tab } from "./data";
 import { Dashboard } from "./components/Dashboard";
 import { MasterData } from "./components/MasterData";
-import { LenhTongForm } from "./components/LenhTongForm";
-import { FlowQuick } from "./components/FlowQuick";
+import { FlowSimple } from "./components/FlowSimple";
 import { CongNoView, BaoCaoView } from "./components/Views";
 
 function SanXuatERPContent() {
@@ -17,7 +16,7 @@ function SanXuatERPContent() {
   const router = useRouter();
 
   const tabParam = searchParams.get("tab") as Tab | null;
-  const validTabs: Tab[] = ["dashboard", "master", "lenhtong", "flow", "congno", "baocao"];
+  const validTabs: Tab[] = ["dashboard", "master", "flow", "congno", "baocao"];
   const initialTab = tabParam && validTabs.includes(tabParam) ? tabParam : "dashboard";
 
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -85,10 +84,9 @@ function SanXuatERPContent() {
 
         {/* Active Screen Content */}
         <div>
-          {tab === "dashboard" && <Dashboard onChuyenSangLenhTong={() => handleSelectTab("lenhtong")} />}
+          {tab === "dashboard" && <Dashboard />}
           {tab === "master" && <MasterData />}
-          {tab === "lenhtong" && <LenhTongForm user={user} onChuyenTiep={() => handleSelectTab("flow")} />}
-          {tab === "flow" && <FlowQuick user={user} />}
+          {tab === "flow" && <FlowSimple user={user} />}
           {tab === "congno" && <CongNoView />}
           {tab === "baocao" && <BaoCaoView />}
         </div>

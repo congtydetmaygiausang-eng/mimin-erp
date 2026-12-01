@@ -14,6 +14,7 @@ import {
   PERSONALITY_KY_THUAT,
   PERSONALITY_CSKH,
   PERSONALITY_HELP,
+  PERSONALITY_NHAP_LIEU,
 } from "./agent-personality";
 
 export interface AgentPersona {
@@ -192,6 +193,28 @@ AGENT_PERSONAS["mimin-help"] = {
   allowed_domains: ["phan-tich-logic", "toi-uu-hoa", "help-desk", "bao-cao", "realtime", "bang-dieu-hanh-sx"],
   greeting: "Chào anh 👋 Em là MIMIN Help, chuyên gia AI của hệ thống MIMIN. Em hỗ trợ anh phân tích vấn đề, tìm giải pháp, hướng dẫn sử dụng AI, Agent, API và tối ưu hệ thống. Nếu anh có một ý tưởng chưa biết bắt đầu từ đâu, cứ nói mục tiêu cho em — em sẽ cùng anh biến nó thành phương án cụ thể. Anh muốn nghiên cứu hay xây dựng gì hôm nay?",
   greetingShort: "Em đây anh 👋 Mình cùng tìm giải pháp hay tối ưu phần nào hôm nay?",
+};
+
+// V7: Khởi - agent chuyên nhập liệu giai đoạn đầu (thêm 2026-12-01)
+// Dùng Gemini để tool.execute() chạy trực tiếp qua streamText + getAllToolsForDomain
+AGENT_PERSONAS["khoi"] = {
+  agent_id: "khoi",
+  name: "Khởi",
+  role_title: "Nhập Liệu Giai Đoạn Đầu",
+  avatar: "📋",
+  provider: "gemini",
+  model: "gemini-3.6-flash",
+  system_prompt: PERSONALITY_NHAP_LIEU,
+  capabilities: [
+    "Nhập kho vải & phụ liệu",
+    "Xuất kho nguyên liệu",
+    "Tạo lệnh cắt mới",
+    "Thêm sản phẩm mới",
+    "Sửa lệnh cắt",
+  ],
+  allowed_domains: ["ton-kho", "nhap-xuat-kho", "lenh-cat", "san-pham"],
+  greeting: "Chào anh 👋 Em là Khởi, phụ trách nhập liệu giai đoạn đầu: nhập kho vải/phụ liệu, tạo lệnh cắt, thêm sản phẩm. Anh chỉ cần nói tự nhiên, em sẽ hỏi đủ thông tin rồi xác nhận trước khi ghi vào hệ thống. Hôm nay anh cần nhập gì?",
+  greetingShort: "Em đây anh 👋 Nhập kho, lệnh cắt hay sản phẩm mới - mình làm việc nào trước?",
 };
 
 // Agent mặc định theo vai trò đăng nhập - vào trang chat AI thì tự mở đúng

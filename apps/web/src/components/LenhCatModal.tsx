@@ -1718,9 +1718,29 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
   };
 
 
+  // ============ Vật tư mặc định theo loại SP ============
+  const VATU_MAC_DINH_MAP = {
+    "AoTru":    [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"ao", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"ao", soLuongX:2 }],
+    "BoTru":    [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
+    "AoCoTron": [{ ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"ao", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"ao", soLuongX:2 }],
+    "BoCoTron": [{ ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
+    "AoPolo":   [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }],
+    "PhuKien":  [{ ma:"BAOBI_GIAY", apDungCho:"quan", soLuongX:1 }, { ma:"THEBAI", apDungCho:"quan", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
+  };
+  const vatTuMacDinhLoaiSP = (VATU_MAC_DINH_MAP as any)[loaiSP] || [];
+  const handleDienVatTuMacDinh = () => {
+    const sl = (tongSL as number) || 0;
+    const rows = vatTuMacDinhLoaiSP.map(item => {
+      const kho = khoPhuLieuReals.find(v => v.maVT === item.ma);
+      return kho
+        ? { maPL: kho.maVT, tenPL: kho.tenVT, soLuong: sl * (item.soLuongX || 1), donGia: kho.donGia || 0, dvt: kho.dvt || "cái", apDungCho: item.apDungCho }
+        : { maPL: `PL-MOI-${Date.now()}-${item.ma}`, tenPL: item.ma, soLuong: sl * (item.soLuongX || 1), donGia: 0, dvt: "cái", apDungCho: item.apDungCho };
+    });
+    if (dsPhuLieu.length > 0 && !window.confirm(`Thay thế ${dsPhuLieu.length} vật tư hiện có bằng bộ mặc định cho ${LOAI_SP_LABELS[loaiSP as keyof typeof LOAI_SP_LABELS] || loaiSP}?`)) return;
+    setDsPhuLieu(rows);
+  };
+
   // ============ Calculate Auto Values ============
-  const validTongSL = (tongSL || 1) as number;
-  
   let tongTienVai = 0;
   dsMau.forEach(m => {
     if (m.maVai && m.slDuKien && m.dinhMuc) {
@@ -1748,8 +1768,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
 
   const tongChiPhiCoDinh = Object.values(chiPhiCoDinh).reduce((a, b) => a + b, 0);
   const validTongSL_Colors = Math.max(1, dsMau.reduce((s, m) => s + (m.slDuKien || 0), 0));
-  const binhQuanVai = tongTienVai / validTongSL_Colors;
-  const giaVonBinhQuan = binhQuanVai + (tongTienPhuLieu / validTongSL) + giaCong1SP + tongChiPhiCoDinh;
+  const binhQuanVai = tongTienVai / validTongSL_Colors_Colors;
+  const giaVonBinhQuan = binhQuanVai + (tongTienPhuLieu / validTongSL_Colors_Colors) + giaCong1SP + tongChiPhiCoDinh;
 
   // ============ IN PHIẾU LỆNH CẮT & KIỂM ĐẾM CHUẨN A4 ============
   const currentPrintData = useMemo(() => ({
@@ -3523,77 +3543,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
 
 
                     {/* Thêm vật tư nhanh ngay tại card màu này (trước đây chỉ có 1 nút chung ở cuối form, phải cuộn xa) */}
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => themVatTuTheoMau(idx, "ao")}
-                        className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 bg-[#2B4C3E] text-white text-xs font-bold rounded hover:bg-[#2B4C3E]/80 transition"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Vật tư áo
-                      </button>
-                    </div>
-
-                    {/* Vật tư đã gắn với ĐÚNG màu này - hiện ngay tại đây để bên gia công
-                        biết chính xác vật tư nào đi với màu nào, không phải đoán ở danh
-                        sách chung cuối form. */}
-                    {(() => {
-                      const vtCuaMau = dsPhuLieu
-                        .map((p, i) => ({ p, i }))
-                        .filter(({ p }) => p.mauIdx === idx && (!isBo || p.apDungCho === "ao" || !p.apDungCho));
-                      if (vtCuaMau.length === 0) return null;
-                      return (
-                        <div className="flex flex-col gap-1 bg-white/70 rounded-lg border border-slate-200 p-2">
-                          <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">
-                            {isBo ? "Vật tư của áo" : "Vật tư của màu này"}
-                          </div>
-                          {vtCuaMau.map(({ p, i }) => (
-                            <div key={i} className="flex items-center justify-between gap-1.5 text-[11px] bg-slate-50 rounded px-1.5 py-1">
-                              <span className={`shrink-0 px-1 rounded text-white font-bold ${p.apDungCho === "quan" ? "bg-teal-700" : "bg-[#2B4C3E]"}`}>
-                                {p.apDungCho === "quan" ? "Q" : "A"}
-                              </span>
-                              <select 
-                                className="flex-1 font-medium text-slate-700 bg-transparent border-b border-slate-300 outline-none hover:border-[#2B4C3E] focus:border-[#2B4C3E] w-24 text-[11px]"
-                                value={p.maPL}
-                                onChange={e => {
-                                  const v = khoPhuLieuReals.find(x => x.maVT === e.target.value);
-                                  if(v) {
-                                    setDsPhuLieu(prev => {
-                                      const next = [...prev];
-                                      next[i] = { ...next[i], maPL: v.maVT, tenPL: v.tenVT, donGia: v.donGia || 0, dvt: v.dvt || "cái" };
-                                      return next;
-                                    });
-                                  }
-                                }}
-                              >
-                                {khoPhuLieuReals.map(v => <option key={v.maVT} value={v.maVT} className="text-black bg-white">{v.tenChuan || v.tenVT}{v.maMoi ? ` (${v.maMoi})` : ""}</option>)}
-                              </select>
-                              <div className="flex items-center shrink-0">
-                                <input 
-                                  type="number" 
-                                  className="w-10 text-right text-slate-600 bg-transparent border-b border-slate-300 outline-none hover:border-[#2B4C3E] focus:border-[#2B4C3E] text-[11px]" 
-                                  value={p.soLuong} 
-                                  onChange={e => {
-                                    setDsPhuLieu(prev => {
-                                      const next = [...prev];
-                                      next[i] = { ...next[i], soLuong: parseInt(e.target.value) || 0 };
-                                      return next;
-                                    });
-                                  }} 
-                                />
-                                <span className="text-slate-500 ml-0.5">{p.dvt}</span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setDsPhuLieu(prev => prev.filter((_, pi) => pi !== i))}
-                                className="shrink-0 text-rose-400 hover:text-rose-600"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })()}
                   </div>
 
                   {/* Right: Details & Sizes */}
@@ -3900,8 +3849,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                   return nextDs.reduce((sum, m) => sum + (m.slDuKien || 0), 0);
                                 });
                                 
-                                // Cập nhật số lượng vật tư của màu này
-                                setDsPhuLieu(prev => prev.map(p => p.mauIdx === idx ? { ...p, soLuong: finalVal } : p));
                               }}
                               onBlur={(e) => {
                                 const rawVal = parseInt(e.target.value, 10);
@@ -3912,7 +3859,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                     const nextDs = dsMau.map((m, i) => i === idx ? { ...m, slDuKien: safeVal } : m);
                                     return nextDs.reduce((sum, m) => sum + (m.slDuKien || 0), 0);
                                   });
-                                  setDsPhuLieu(prev => prev.map(p => p.mauIdx === idx ? { ...p, soLuong: safeVal } : p));
                                 }
                               }}
                             />
@@ -3928,7 +3874,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                       const nextDs = dsMau.map((m, i) => i === idx ? { ...m, slDuKien: duoi } : m);
                                       return nextDs.reduce((sum, m) => sum + (m.slDuKien || 0), 0);
                                     });
-                                    setDsPhuLieu(prev => prev.map(p => p.mauIdx === idx ? { ...p, soLuong: duoi } : p));
                                   }} className="px-2 py-0.5 rounded bg-white border border-amber-400 font-bold hover:bg-amber-100">{duoi}</button>
                                   <button type="button" onClick={() => { 
                                     setDsMau(prev => prev.map((m, i) => i === idx ? { ...m, slDuKien: tren } : m));
@@ -3936,7 +3881,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                       const nextDs = dsMau.map((m, i) => i === idx ? { ...m, slDuKien: tren } : m);
                                       return nextDs.reduce((sum, m) => sum + (m.slDuKien || 0), 0);
                                     });
-                                    setDsPhuLieu(prev => prev.map(p => p.mauIdx === idx ? { ...p, soLuong: tren } : p));
                                   }} className="px-2 py-0.5 rounded bg-white border border-amber-400 font-bold hover:bg-amber-100">{tren}</button>
                                 </div>
                               );
@@ -4043,69 +3987,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                               </div>
 
                               {/* Nút + Vật tư quần */}
-                              <button
-                                type="button"
-                                onClick={() => themVatTuTheoMau(idx, "quan")}
-                                className="w-full flex items-center justify-center gap-1 px-2 py-1.5 bg-teal-700 text-white text-xs font-bold rounded hover:bg-teal-800 transition shadow-2xs cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5" /> Vật tư quần
-                              </button>
-
-                              {/* Danh sách vật tư của quần */}
-                              {(() => {
-                                const vtQuan = dsPhuLieu
-                                  .map((p, i) => ({ p, i }))
-                                  .filter(({ p }) => p.mauIdx === idx && p.apDungCho === "quan");
-                                if (vtQuan.length === 0) return null;
-                                return (
-                                  <div className="flex flex-col gap-1 bg-teal-50/70 rounded-lg border border-teal-200 p-2">
-                                    <div className="text-[10px] font-bold text-teal-800 uppercase tracking-wide">Vật tư của quần</div>
-                                    {vtQuan.map(({ p, i }) => (
-                                      <div key={i} className="flex items-center justify-between gap-1.5 text-[11px] bg-white rounded px-1.5 py-1 border border-teal-100 shadow-2xs">
-                                        <span className="shrink-0 px-1 rounded text-white font-bold bg-teal-700 text-[10px]">Q</span>
-                                        <select 
-                                          className="flex-1 font-medium text-slate-700 bg-transparent border-b border-slate-300 outline-none hover:border-teal-700 focus:border-teal-700 w-20 text-[11px]"
-                                          value={p.maPL}
-                                          onChange={e => {
-                                            const v = khoPhuLieuReals.find(x => x.maVT === e.target.value);
-                                            if (v) {
-                                              setDsPhuLieu(prev => {
-                                                const next = [...prev];
-                                                next[i] = { ...next[i], maPL: v.maVT, tenPL: v.tenVT, donGia: v.donGia || 0, dvt: v.dvt || "cái" };
-                                                return next;
-                                              });
-                                            }
-                                          }}
-                                        >
-                                          {khoPhuLieuReals.map(v => <option key={v.maVT} value={v.maVT} className="text-black bg-white">{v.tenChuan || v.tenVT}{v.maMoi ? ` (${v.maMoi})` : ""}</option>)}
-                                        </select>
-                                        <div className="flex items-center shrink-0">
-                                          <input 
-                                            type="number" 
-                                            className="w-9 text-right text-slate-600 bg-transparent border-b border-slate-300 outline-none hover:border-teal-700 focus:border-teal-700 text-[11px]" 
-                                            value={p.soLuong} 
-                                            onChange={e => {
-                                              setDsPhuLieu(prev => {
-                                                const next = [...prev];
-                                                next[i] = { ...next[i], soLuong: parseInt(e.target.value) || 0 };
-                                                return next;
-                                              });
-                                            }} 
-                                          />
-                                          <span className="text-slate-500 ml-0.5 text-[10px]">{p.dvt}</span>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          onClick={() => setDsPhuLieu(prev => prev.filter((_, pi) => pi !== i))}
-                                          className="shrink-0 text-rose-400 hover:text-rose-600"
-                                        >
-                                          <Trash2 className="w-3 h-3" />
-                                        </button>
-                                      </div>
-                                    ))}
-                                  </div>
-                                );
-                              })()}
                             </div>
 
                             {/* Cột con 2: KHO VẢI QUẦN + GHI CHÚ + THÀNH TIỀN */}
@@ -4276,17 +4157,56 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
               })}
             </div>
 
-            {/* Nguyên Phụ Liệu - tách theo Áo/Quần, không còn là 1 bảng gộp chung */}
-            <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm space-y-4">
+            {/* Nguyên Phụ Liệu - tách theo Áo/Quần, không còn là 1 bảng gộp chung.
+                Khi hàng Bộ (có cả Áo + Quần): 2 khối đặt song song trái/phải cho gọn,
+                mỗi khối có khung + màu riêng để phân biệt ngay, đỡ phải cuộn dài. */}
+            <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+              {/* Nút điền vật tư mặc định theo loại SP */}
+              {vatTuMacDinhLoaiSP.length > 0 && (
+                <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+                  <span className="text-xs text-slate-500">Vật tư nguyên phụ liệu cho lệnh cắt</span>
+                  <button
+                    type="button"
+                    onClick={handleDienVatTuMacDinh}
+                    className="flex items-center gap-1 px-3 py-1.5 bg-emerald-700 text-white text-xs rounded-lg font-bold hover:bg-emerald-800 transition shadow-sm"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" /> Điền mặc định ({LOAI_SP_LABELS[loaiSP as keyof typeof LOAI_SP_LABELS] || loaiSP})
+                  </button>
+                </div>
+              )}
+              <div className={`grid grid-cols-1 gap-4 ${isBo ? "lg:grid-cols-2" : ""}`}>
               {([["ao", "👕 Vật tư ÁO (bo cổ, bo tay, nút, nhãn...)"], ...(isBo ? [["quan", "👖 Vật tư QUẦN (thun/dây rút, nhãn...)"]] as const : [])] as const).map(([nhom, tieuDe]) => {
                 const dsNhom = dsPhuLieu.filter(p => (nhom === "ao" ? (p.apDungCho || "ao") === "ao" : p.apDungCho === "quan"));
+                const theme = nhom === "ao"
+                  ? { box: "border-sky-200 bg-sky-50/40", head: "border-sky-200" }
+                  : { box: "border-violet-200 bg-violet-50/40", head: "border-violet-200" };
                 return (
-                  <div key={nhom}>
-                    <div className="flex items-center justify-between mb-3">
+                  <div key={nhom} className={`rounded-xl border ${theme.box} p-3`}>
+                    <div className={`flex items-center justify-between mb-3 pb-2 border-b ${theme.head}`}>
                       <h3 className="font-bold text-slate-800 text-sm">{tieuDe}</h3>
                       <button
                         onClick={() => {
-                          setDsPhuLieu(prev => [...prev, { maPL: `PL-MOI-${Date.now()}`, tenPL: "", soLuong: (tongSL as number) || 500, donGia: 0, dvt: "cái", apDungCho: nhom }]);
+                          // Lần đầu bấm cho nhóm QUẦN (chưa có vật tư nào) — tự thêm sẵn
+                          // Thun quần + Dây kéo (lấy đúng mã trong Kho phụ liệu), số lượng
+                          // mặc định = 2 × tổng số lượng cắt (mỗi quần dùng 2 đơn vị thun/dây
+                          // kéo — eo + gấu, hoặc theo định mức xưởng đang dùng).
+                          if (nhom === "quan" && dsNhom.length === 0) {
+                            const soLuongMacDinh = ((tongSL as number) || 0) * 2;
+                            const timPL = (ma: string) => khoPhuLieuReals.find(v => v.maVT === ma);
+                            const thunQuan = timPL("THUNQUAN");
+                            const dayKeo = timPL("DAYKEO");
+                            setDsPhuLieu(prev => [
+                              ...prev,
+                              thunQuan
+                                ? { maPL: thunQuan.maVT, tenPL: thunQuan.tenVT, soLuong: soLuongMacDinh, donGia: thunQuan.donGia || 0, dvt: thunQuan.dvt || "sp", apDungCho: "quan" as const }
+                                : { maPL: `PL-MOI-${Date.now()}`, tenPL: "Thun quần", soLuong: soLuongMacDinh, donGia: 0, dvt: "sp", apDungCho: "quan" as const },
+                              dayKeo
+                                ? { maPL: dayKeo.maVT, tenPL: dayKeo.tenVT, soLuong: soLuongMacDinh, donGia: dayKeo.donGia || 0, dvt: dayKeo.dvt || "sp", apDungCho: "quan" as const }
+                                : { maPL: `PL-MOI-${Date.now() + 1}`, tenPL: "Dây kéo", soLuong: soLuongMacDinh, donGia: 0, dvt: "sp", apDungCho: "quan" as const },
+                            ]);
+                            return;
+                          }
+                          setDsPhuLieu(prev => [...prev, { maPL: `PL-MOI-${Date.now()}`, tenPL: "", soLuong: (tongSL as number) || 0, donGia: 0, dvt: "cái", apDungCho: nhom }]);
                         }}
                         className="px-3 py-1 bg-white border-2 border-[#2B4C3E] text-[#2B4C3E] text-xs rounded hover:bg-[#2B4C3E]/10 transition flex items-center gap-1"
                       >
@@ -4294,34 +4214,26 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                       </button>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-1">
+                      {/* Header */}
+                      {dsNhom.length > 0 && (
+                        <div className="hidden xl:grid xl:grid-cols-11 gap-2 px-2 pb-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                          <div className="col-span-5">Tên nguyên liệu</div>
+                          <div className="col-span-2 text-center">Số lượng (tổng lệnh)</div>
+                          <div className="col-span-1 text-center">ĐVT</div>
+                          <div className="col-span-2 text-center">Đơn giá</div>
+                          <div className="col-span-1 text-right">Thành tiền</div>
+                        </div>
+                      )}
                       {dsNhom.length === 0 && <div className="text-xs text-slate-400 italic px-1">Chưa có vật tư nào</div>}
                       {dsNhom.map((p) => {
                         const idx = dsPhuLieu.indexOf(p);
                         const laNguyenLieuMoi = !khoPhuLieuReals.some(v => v.maVT === p.maPL);
                         return (
-                          <div key={idx} className="flex flex-col sm:grid sm:grid-cols-13 gap-2 sm:items-center bg-white p-2 rounded shadow-sm">
-                            <select
-                              className={`sm:col-span-2 text-[11px] p-1.5 border rounded font-semibold ${p.mauIdx !== undefined ? "border-[#2B4C3E] text-[#2B4C3E]" : "border-slate-200 text-slate-400"}`}
-                              value={p.mauIdx ?? ""}
-                              title="Vật tư này đi với màu nào - hiển thị ngay trong card màu tương ứng"
-                              onChange={e => {
-                                const next = [...dsPhuLieu];
-                                const mauIdxMoi = e.target.value === "" ? undefined : Number(e.target.value);
-                                next[idx] = {
-                                  ...next[idx],
-                                  mauIdx: mauIdxMoi,
-                                  ...(mauIdxMoi === undefined ? {} : { soLuong: dsMau[mauIdxMoi]?.slDuKien || 0 }),
-                                };
-                                setDsPhuLieu(next);
-                              }}
-                            >
-                              <option value="">Dùng chung</option>
-                              {dsMau.map((m, mi) => <option key={mi} value={mi}>Màu {mi + 1}{m.ten ? `: ${m.ten}` : ""}</option>)}
-                            </select>
+                          <div key={idx} className="flex flex-col xl:grid xl:grid-cols-11 gap-2 xl:items-center bg-white p-2 rounded shadow-sm">
                             {laNguyenLieuMoi ? (
                               <input
-                                className="sm:col-span-3 text-sm p-1.5 border-2 border-amber-300 rounded"
+                                className="xl:col-span-5 text-sm p-1.5 border-2 border-amber-300 rounded"
                                 placeholder="Tên nguyên liệu mới..."
                                 value={p.tenPL}
                                 onChange={e => {
@@ -4329,7 +4241,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                 }}
                               />
                             ) : (
-                              <select className="sm:col-span-3 text-sm p-1.5 border rounded" value={p.maPL} onChange={e => {
+                              <select className="xl:col-span-5 text-sm p-1.5 border rounded" value={p.maPL} onChange={e => {
                                 const v = khoPhuLieuReals.find(x => x.maVT === e.target.value);
                                 if(v) {
                                   const next = [...dsPhuLieu];
@@ -4340,32 +4252,40 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                 {khoPhuLieuReals.map(v => <option key={v.maVT} value={v.maVT} className="text-black bg-white">{v.tenChuan || v.tenVT}{v.maMoi ? ` (${v.maMoi})` : ""}</option>)}
                               </select>
                             )}
-                            <div className="flex gap-2 sm:contents">
-                              <input type="number" className="flex-1 sm:col-span-2 text-sm p-1.5 border rounded min-w-0" value={p.soLuong} onChange={e => {
+                            <div className="flex gap-2 xl:contents">
+                              <input type="number" className="flex-1 xl:col-span-2 text-sm p-1.5 border rounded min-w-0 text-center" value={p.soLuong} onChange={e => {
                                 const next = [...dsPhuLieu]; next[idx].soLuong = parseInt(e.target.value) || 0; setDsPhuLieu(next);
                               }} placeholder="Số lượng..." />
                               {laNguyenLieuMoi ? (
-                                <input className="w-16 sm:w-auto sm:col-span-1 text-xs p-1 border rounded text-center" value={p.dvt} placeholder="ĐVT" onChange={e => {
+                                <input className="w-16 xl:w-auto xl:col-span-1 text-xs p-1 border rounded text-center" value={p.dvt} placeholder="ĐVT" onChange={e => {
                                   const next = [...dsPhuLieu]; next[idx].dvt = e.target.value; setDsPhuLieu(next);
                                 }} />
                               ) : (
-                                <div className="w-16 sm:w-auto sm:col-span-1 text-xs text-center text-slate-500 flex items-center justify-center">{p.dvt}</div>
+                                <div className="w-16 xl:w-auto xl:col-span-1 text-xs text-center text-slate-500 flex items-center justify-center">{p.dvt}</div>
                               )}
                             </div>
-                            <div className="flex gap-2 items-center sm:contents">
-                              <input type="number" className="flex-1 sm:col-span-2 text-sm p-1.5 border rounded min-w-0" value={p.donGia} onChange={e => {
+                            <div className="flex gap-2 items-center xl:contents">
+                              <input type="number" className="flex-1 xl:col-span-2 text-sm p-1.5 border rounded min-w-0 text-center" value={p.donGia} onChange={e => {
                                 const next = [...dsPhuLieu]; next[idx].donGia = parseInt(e.target.value) || 0; setDsPhuLieu(next);
                               }} placeholder="Đơn giá..." />
-                              <div className="sm:col-span-2 text-right text-sm font-bold text-emerald-600 whitespace-nowrap">{formatVNDShort(p.soLuong * p.donGia)}</div>
-                              <button onClick={() => setDsPhuLieu(prev => prev.filter((_, i) => i !== idx))} className="sm:col-span-1 text-rose-500 p-1 flex justify-center shrink-0"><Trash2 className="w-4 h-4"/></button>
+                              <div className="xl:col-span-1 text-right text-sm font-bold text-emerald-600 whitespace-nowrap">{formatVNDShort(p.soLuong * p.donGia)}</div>
+                              <button onClick={() => setDsPhuLieu(prev => prev.filter((_, i) => i !== idx))} className="text-rose-500 p-1 flex justify-center shrink-0"><Trash2 className="w-4 h-4"/></button>
                             </div>
                           </div>
                         );
                       })}
+                      {/* Footer tổng */}
+                      {dsNhom.length > 0 && (
+                        <div className="flex justify-between items-center pt-2 border-t border-slate-200 mt-1 px-2 text-xs font-semibold text-slate-600">
+                          <span>{dsNhom.length} khoản mục</span>
+                          <span className="text-emerald-700 text-sm">{formatVNDShort(dsNhom.reduce((s, p) => s + p.soLuong * p.donGia, 0))} tổng</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               })}
+              </div>
             </div>
 
               {/* BẢNG THỐNG KÊ VẢI VÀ PHỤ LIỆU */}
@@ -4374,7 +4294,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                   <div className="absolute inset-0 bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
                   <div className="text-center text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">Tổng chi phí vải / SP</div>
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
-                    {formatVND(tongTienVai / validTongSL)}
+                    {formatVND(tongTienVai / validTongSL_Colors)}
                   </div>
                   <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex justify-between items-center relative z-10">
                      <div><span className="opacity-70">Tổng tiền vải:</span> <span className="text-slate-100 ml-1">{formatVND(tongTienVai)}</span></div>
@@ -4386,7 +4306,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                   <div className="absolute inset-0 bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
                   <div className="text-center text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">Tổng chi phí phụ liệu / SP</div>
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
-                    {formatVND(tongTienPhuLieu / validTongSL)}
+                    {formatVND(tongTienPhuLieu / validTongSL_Colors)}
                   </div>
                   <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex justify-between items-center relative z-10">
                      <div><span className="opacity-70">Tổng phụ liệu:</span> <span className="text-slate-100 ml-1">{formatVND(tongTienPhuLieu)}</span></div>
@@ -4567,7 +4487,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                </div>
                <div className="mt-8 pt-5 border-t border-white/20 flex flex-wrap justify-center gap-x-12 gap-y-6 relative z-10">
                  <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Giá vải</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(binhQuanVai)}</span></div>
-                 <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Nguyên liệu</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(tongTienPhuLieu / validTongSL)}</span></div>
+                 <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Nguyên liệu</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(tongTienPhuLieu / validTongSL_Colors)}</span></div>
                  <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Gia công</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(giaCong1SP)}</span></div>
                  <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Cố định</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(tongChiPhiCoDinh)}</span></div>
                </div>

@@ -41,6 +41,10 @@ export async function POST(req: NextRequest) {
       "updateCongDoan": "lenh-cat",
       "deletePhieu": "lenh-cat", // default, override by loaiPhieu
       "approvePhieu": "lenh-cat",
+      "suaLenhCat": "lenh-cat",
+      "nhapKho": "lenh-cat",
+      "xuatKho": "lenh-cat",
+      "themSanPham": "lenh-cat",
     };
 
     let moduleCheck: Module = modMap[action] || "lenh-cat";
@@ -60,8 +64,8 @@ export async function POST(req: NextRequest) {
 
     // Check action type
     let hasPerm = false;
-    if (action === "createLenhCat") hasPerm = canCreate(role, moduleCheck);
-    else if (action === "updateCongDoan" || action === "approvePhieu") hasPerm = canEdit(role, moduleCheck);
+    if (action === "createLenhCat" || action === "nhapKho" || action === "xuatKho" || action === "themSanPham") hasPerm = canCreate(role, moduleCheck);
+    else if (action === "updateCongDoan" || action === "approvePhieu" || action === "suaLenhCat") hasPerm = canEdit(role, moduleCheck);
     else if (action === "deletePhieu") hasPerm = canDelete(role, moduleCheck);
 
     if (!hasPerm) {
@@ -133,6 +137,107 @@ export async function POST(req: NextRequest) {
           description: `AI xoa ${payload.loaiPhieu} ${payload.phieuId}. Ly do: ${payload.lyDo}`,
           success: true,
         });
+        break;
+      }
+
+      case "nhapKho": {
+        const gdId = `GD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const { error: gdErr } = await supabaseAdmin.from("giao_dich_kho").insert({
+          id: gdId,
+          ngay: new Date().toISOString(),
+          loai: "NHAP",
+          loai_kho: payload.loaiKho,
+          ma_vt: payload.maVT,
+          ten_vt: payload.tenVT,
+          so_luong: payload.soLuong,
+          don_vi: payload.donVi,
+          don_gia: payload.donGia || 0,
+          thanh_tien: payload.thanhTien || 0,
+          nguoi_thuc_hien: auth.caller.email,
+          ghi_chu: payload.ghiChu || "",
+        });
+        if (gdErr) throw new Error(gdErr.message);
+
+        // Cập nhật tồn kho
+        const { data: existing } = await supabaseAdmin.from("kho").select("ton_kho").eq("sku", payload.maVT).maybeSingle();
+        if (existing) {
+          await supabaseAdmin.from("kho").update({ ton_kho: (existing.ton_kho || 0) + payload.soLuong }).eq("sku", payload.maVT);
+        } else {
+          await supabaseAdmin.from("kho").insert({ sku: payload.maVT, ten_vt: payload.tenVT, dvt: payload.donVi, ton_kho: payload.soLuong, loai: payload.loaiKho });
+        }
+
+        result = { id: gdId, loai: "NHAP", maVT: payload.maVT, soLuong: payload.soLuong };
+        logAudit({ user: logUser, action: "create", module: "ai-agent", description: `AI nhap kho ${payload.soLuong} ${payload.donVi} ${payload.maVT}`, success: true });
+        break;
+      }
+
+      case "xuatKho": {
+        // Kiểm tra tồn kho đủ không
+        const { data: khoRow } = await supabaseAdmin.from("kho").select("ton_kho").eq("sku", payload.maVT).maybeSingle();
+        const tonHienTai = khoRow?.ton_kho || 0;
+        if (tonHienTai < payload.soLuong) {
+          return NextResponse.json({ error: `Tồn kho không đủ: hiện còn ${tonHienTai} ${payload.donVi}, yêu cầu xuất ${payload.soLuong}` }, { status: 400 });
+        }
+
+        const gdIdX = `GD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const { error: gdErrX } = await supabaseAdmin.from("giao_dich_kho").insert({
+          id: gdIdX,
+          ngay: new Date().toISOString(),
+          loai: "XUAT",
+          loai_kho: payload.loaiKho,
+          ma_vt: payload.maVT,
+          ten_vt: payload.tenVT,
+          so_luong: payload.soLuong,
+          don_vi: payload.donVi,
+          don_gia: payload.donGia || 0,
+          thanh_tien: payload.thanhTien || 0,
+          nguoi_thuc_hien: auth.caller.email,
+          ghi_chu: payload.ghiChu || "",
+        });
+        if (gdErrX) throw new Error(gdErrX.message);
+
+        await supabaseAdmin.from("kho").update({ ton_kho: tonHienTai - payload.soLuong }).eq("sku", payload.maVT);
+
+        result = { id: gdIdX, loai: "XUAT", maVT: payload.maVT, soLuong: payload.soLuong };
+        logAudit({ user: logUser, action: "create", module: "ai-agent", description: `AI xuat kho ${payload.soLuong} ${payload.donVi} ${payload.maVT}`, success: true });
+        break;
+      }
+
+      case "themSanPham": {
+        const { data: spData, error: spErr } = await supabaseAdmin.from("san_pham").insert({
+          ma_sp: payload.maSP,
+          ten_sp: payload.tenSP,
+          loai_sp: payload.loaiSP,
+          ghi_chu: payload.ghiChu || "",
+          nguoi_tao: auth.caller.email,
+          ngay_tao: new Date().toISOString(),
+        }).select().single();
+        if (spErr) throw new Error(spErr.message);
+        result = spData;
+        logAudit({ user: logUser, action: "create", module: "ai-agent", description: `AI them san pham ${payload.maSP}: ${payload.tenSP}`, success: true });
+        break;
+      }
+
+      case "suaLenhCat": {
+        const updateFields: Record<string, any> = {};
+        if (payload.tenSP !== undefined) updateFields.ten_sp = payload.tenSP;
+        if (payload.tongSL !== undefined) updateFields.tong_sl = payload.tongSL;
+        if (payload.hanHoanThanh !== undefined) updateFields.han_hoan_thanh = payload.hanHoanThanh;
+        if (payload.trangThai !== undefined) updateFields.trang_thai = payload.trangThai;
+        if (payload.ghiChu !== undefined) updateFields.ghi_chu = payload.ghiChu;
+        if (Object.keys(updateFields).length === 0) {
+          return NextResponse.json({ error: "Không có trường nào cần cập nhật" }, { status: 400 });
+        }
+
+        const { data: lcData, error: lcErr } = await supabaseAdmin
+          .from("lenh_cat")
+          .update(updateFields)
+          .eq("id", payload.lenhCatId)
+          .select()
+          .single();
+        if (lcErr) throw new Error(lcErr.message);
+        result = lcData;
+        logAudit({ user: logUser, action: "update", module: "ai-agent", description: `AI sua lenh cat ${payload.lenhCatId}`, success: true });
         break;
       }
 

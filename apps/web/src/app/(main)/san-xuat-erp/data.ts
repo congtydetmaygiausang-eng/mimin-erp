@@ -1,17 +1,16 @@
 // ============ TABS + TYPES ============
 // Tach tu page.tsx (2026-08-05 - toi uu B.4)
 
-import { BarChart3, Users, Plus, GitBranch, CreditCard, FileText } from "lucide-react";
+import { BarChart3, Users, GitBranch, CreditCard, FileText } from "lucide-react";
 
-export type Tab = "dashboard" | "master" | "lenhtong" | "flow" | "congno" | "baocao";
+export type Tab = "dashboard" | "master" | "flow" | "congno" | "baocao";
 
 export const TABS: { key: Tab; label: string; icon: any; color: string }[] = [
-  { key: "dashboard", label: "Tổng", icon: BarChart3, color: "blue" },
-  { key: "master", label: "Danh bạ", icon: Users, color: "slate" },
-  { key: "lenhtong", label: "Lệnh SX vải", icon: Plus, color: "emerald" },
-  { key: "flow", label: "Quy trình", icon: GitBranch, color: "violet" },
-  { key: "congno", label: "Công nợ", icon: CreditCard, color: "rose" },
-  { key: "baocao", label: "Báo cáo", icon: FileText, color: "amber" },
+  { key: "dashboard", label: "Tổng quan",   icon: BarChart3,  color: "blue"   },
+  { key: "master",    label: "Danh bạ NCC", icon: Users,      color: "slate"  },
+  { key: "flow",      label: "Quy trình",   icon: GitBranch,  color: "violet" },
+  { key: "congno",    label: "Công nợ",     icon: CreditCard, color: "rose"   },
+  { key: "baocao",    label: "Báo cáo",     icon: FileText,   color: "amber"  },
 ];
 
 export type FlowStep = "khosoi" | "lenhdet" | "nghiemthumoc" | "menhuom" | "nghiemthumau" | "khotp";
