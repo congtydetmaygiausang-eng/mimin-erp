@@ -309,18 +309,19 @@ export default function KeHoachSXPage() {
         ngayTao: now,
       };
 
-      await themLenhCat(newLenhCat, user as any);
+      const savedLenh = await themLenhCat(newLenhCat, user as any);
+      const savedId = savedLenh?.id || newId;
 
       if (supabase) {
         const { data: updateData } = await supabase
           .from("khsx")
-          .update({ lenhCatId: newId })
+          .update({ lenhCatId: savedId })
           .eq("id", item.id)
           .or('lenhCatId.is.null,lenhCatId.eq.""')
           .select();
 
         if (!updateData || updateData.length === 0) {
-          await supabase.from("lenh_cat").delete().eq("id", newId);
+          await supabase.from("lenh_cat").delete().eq("id", savedId);
           const { data: checkData } = await supabase.from("khsx").select("lenhCatId").eq("id", item.id).single();
           const existingLenhCatId = checkData && checkData.lenhCatId !== "" ? checkData.lenhCatId : null;
 
@@ -332,9 +333,9 @@ export default function KeHoachSXPage() {
         }
       }
 
-      suaKHSX(item.id, { lenhCatId: newId }, user as any);
-      toast.success(`Đã chuyển ${item.maSP || item.sanPham} thành Lệnh cắt ${newId}`);
-      localStorage.setItem("mimin_edit_lenh_cat_id", newId);
+      suaKHSX(item.id, { lenhCatId: savedId }, user as any);
+      toast.success(`Đã chuyển ${item.maSP || item.sanPham} thành Lệnh cắt ${savedId}`);
+      localStorage.setItem("mimin_edit_lenh_cat_id", savedId);
       router.push("/lenh-cat");
     } catch (err: any) {
       if (err.message && err.message.includes("đã tồn tại")) {

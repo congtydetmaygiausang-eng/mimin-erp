@@ -628,6 +628,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
 
   const [activeEditor, setActiveEditor] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (!editId || !supabase) {
@@ -1836,6 +1838,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
     .map((congDoan) => congDoan.tenCongDoan);
 
   const handleSave = async (status: TrangThaiLenhCat) => {
+    if (savingRef.current) return;
     if (uploadingColor) {
       toast.info("Ảnh đang được tải lên, vui lòng đợi trong giây lát rồi bấm lưu...");
       return;
@@ -1874,6 +1877,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
       }
     }
 
+    savingRef.current = true;
+    setIsSaving(true);
+    try {
     const cogsData = {
       tongTienVai,
       tongTienPhuLieu,
@@ -1960,14 +1966,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
         return; // Dừng lại, không đóng modal nếu Supabase lỗi
       }
     } else {
-      // Dùng generateLenhCatId (max số hiện có + 1) thay vì dsLenhCat.length + 1:
-      // đếm theo length sẽ sinh mã TRÙNG với lệnh đang tồn tại ngay khi có 1 lệnh
-      // cũ bị xóa ở giữa (VD xóa 0002 trong 0001-0003 -> length=2 -> sinh lại 0003),
-      // và themLenhCat upsert theo id nên sẽ GHI ĐÈ mất lệnh cũ.
-      const newId = generateLenhCatId(dsLenhCat);
+      const candidateId = generateLenhCatId(dsLenhCat);
+      let finalId = candidateId;
       try {
-      await themLenhCat({
-        id: newId,
+      const savedLenh = await themLenhCat({
+        id: candidateId,
         loaiLenh,
         khachHang: loaiLenh === "HangDat" ? khachHang : undefined,
         loaiSP,
@@ -2013,18 +2016,19 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
         ghiChuInTheu,
         nguoiTao: user?.name || "Nguyễn Thị Ngọc Giàu"
       }, user || getFallbackUser());
+      finalId = savedLenh?.id || candidateId;
       } catch (e: any) {
         // Giữ nguyên modal + dữ liệu đang nhập để không mất công nhập lại.
         toast.error(e?.message || "Không tạo được lệnh cắt. Vui lòng thử lại.");
         return;
       }
 
-      toast.success(`Đã tạo thành công Lệnh Cắt mới: ${newId} với trạng thái: ${status === "DaTao" ? "Đã tạo" : status === "Nhap" ? "Bản nháp" : "Chuyển tiếp"}`);
+      toast.success(`Đã tạo thành công Lệnh Cắt mới: ${finalId} với trạng thái: ${status === "DaTao" ? "Đã tạo" : status === "Nhap" ? "Bản nháp" : "Chuyển tiếp"}`);
       // Tự động đồng bộ dsMau sang Kế hoạch sản xuất tương ứng
       try {
         const { supabase } = await import("@/lib/supabase/client");
         if (supabase) {
-          await supabase.from("khsx").update({ dsMau, lenhCatId: newId }).eq("maSP", maSP);
+          await supabase.from("khsx").update({ dsMau, lenhCatId: finalId }).eq("maSP", maSP);
         }
       } catch (e) {
         console.warn("Lỗi đồng bộ dsMau sang khsx:", e);
@@ -2032,6 +2036,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
       localStorage.removeItem("lenhCatDraft");
     }
     onClose();
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
   };
 
   const handleInPhieuGiaCong = () => {
@@ -4574,21 +4582,21 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 md:gap-3 order-1 md:order-2 w-full md:w-auto">
             {/* Tam cap 2: xac nhan lenh da du dieu kien */}
             <button
-              className={`flex-1 md:flex-none px-5 py-2 md:py-2.5 rounded-lg font-bold text-sm text-blue-700 bg-blue-50 border border-blue-200 transition-all text-center justify-center ${isLocked ? "opacity-50 cursor-not-allowed" : "hover:bg-blue-100 hover:border-blue-300"}`}
+              className={`flex-1 md:flex-none px-5 py-2 md:py-2.5 rounded-lg font-bold text-sm text-blue-700 bg-blue-50 border border-blue-200 transition-all text-center justify-center ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-blue-100 hover:border-blue-300"}`}
               onClick={() => handleSave("DaTao")}
-              disabled={isLocked}
+              disabled={isLocked || isSaving}
             >
-              Hoàn tất lệnh
+              {isSaving ? "Đang lưu..." : "Hoàn tất lệnh"}
             </button>
 
             {/* Tam cap 1 (CTA chinh): chuyen sang khau san xuat tiep theo */}
             <button
-              className={`flex-1 md:flex-none px-5 py-2 md:py-2.5 rounded-lg font-bold text-sm text-white bg-[#F0A619] transition-all flex items-center justify-center gap-2 ${isLocked ? "opacity-50 cursor-not-allowed" : "hover:bg-[#d9930f] shadow-md shadow-[#F0A619]/30 hover:shadow-lg hover:shadow-[#F0A619]/40 hover:-translate-y-0.5"}`}
+              className={`flex-1 md:flex-none px-5 py-2 md:py-2.5 rounded-lg font-bold text-sm text-white bg-[#F0A619] transition-all flex items-center justify-center gap-2 ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-[#d9930f] shadow-md shadow-[#F0A619]/30 hover:shadow-lg hover:shadow-[#F0A619]/40 hover:-translate-y-0.5"}`}
               onClick={() => handleSave("ChuyenTiep")}
-              disabled={isLocked}
+              disabled={isLocked || isSaving}
             >
               <Send className="w-4 h-4" />
-              Lưu & chuyển khâu
+              {isSaving ? "Đang lưu..." : "Lưu & chuyển khâu"}
             </button>
           </div>
 
@@ -4604,11 +4612,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
             <span className="hidden md:block w-px h-6 bg-slate-200 mx-1" />
             
             <button
-              className={`px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-semibold text-sm text-slate-500 bg-transparent border border-slate-300 transition-all ${isLocked ? "opacity-50 cursor-not-allowed" : "hover:bg-slate-50 hover:border-slate-400"}`}
+              className={`px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-semibold text-sm text-slate-500 bg-transparent border border-slate-300 transition-all ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-slate-50 hover:border-slate-400"}`}
               onClick={() => handleSave("Nhap")}
-              disabled={isLocked}
+              disabled={isLocked || isSaving}
             >
-              Lưu nháp
+              {isSaving ? "Đang lưu..." : "Lưu nháp"}
             </button>
             
             <button
