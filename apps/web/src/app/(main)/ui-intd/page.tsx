@@ -50,7 +50,7 @@ export default function UiInTheuPage() {
 
   // Ổ KHÓA: Chỉ hiển thị Lệnh cắt có In/Thêu, và Cắt ĐÃ XONG
   const lcCoIntd = dsLenhCat.filter(lc =>
-    ["DangCat", "HoanThanh", "ChuyenTiep"].includes(lc.trangThai)
+    !lc.daAn && ["DangCat", "HoanThanh", "ChuyenTiep"].includes(lc.trangThai)
   ).filter(lc => {
     const intdPCs = getIntdPC(lc);
     if (intdPCs.length === 0) return false;

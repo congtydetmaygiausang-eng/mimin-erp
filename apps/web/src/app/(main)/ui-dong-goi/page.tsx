@@ -59,6 +59,7 @@ export default function UiDongGoiPage() {
 
   // LC chờ Đóng gói: Ủi đã xong
   const lcHT = dsLenhCat.filter(lc => {
+    if (lc.daAn) return false;
     // 1. Phải có công đoạn Đóng gói của TÔI
     const htPCs = getHTPC(lc);
     if (htPCs.length === 0) return false;

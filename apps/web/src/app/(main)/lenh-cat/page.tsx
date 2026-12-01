@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Scissors } from "lucide-react";
+import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X } from "lucide-react";
 import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { useLenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
@@ -13,6 +13,7 @@ import { PremiumHeader } from "./components/Header";
 import { FilterBar, MauSection } from "./components/FilterBar";
 import { LenhCatCard } from "./components/LCard";
 import { MauCDModal, MauCPModal } from "./components/MauModals";
+import { type FilterLenhCatTab } from "./data";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 
 const DEFAULT_GIA_CONG = [
@@ -30,7 +31,7 @@ export default function LenhCatPage() {
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
   // đây không hề được lấy ra -> lưu tỷ lệ size hoặc giao việc là lỗi "suaLenhCat
   // is not defined" ngay tại chỗ.
-  const { dsLenhCat, xoaLenhCat, suaLenhCat, capNhatTrangThai, reset, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
+  const { dsLenhCat, xoaLenhCat, xoaNhieuLenhCat, anNhieuLenhCat, suaLenhCat, capNhatTrangThai, reset, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
   const { user } = useSession();
   const { list: dsNhanSu } = useNhanSu();
 
@@ -44,7 +45,9 @@ export default function LenhCatPage() {
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [draftData, setDraftData] = useState<any>(null);
-  const [filterTrangThai, setFilterTrangThai] = useState<"ALL" | TrangThaiLenhCat>("ALL");
+  const [filterTrangThai, setFilterTrangThai] = useState<FilterLenhCatTab>("ALL");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
   // Mặc định luôn là Dạng Danh Sách theo yêu cầu của anh Cường
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [expandedMauCD, setExpandedMauCD] = useState<string | null>(null);
@@ -83,18 +86,21 @@ export default function LenhCatPage() {
     }
   }, []);
 
-  // KPIs
+  const activeLenhCat = useMemo(() => dsLenhCat.filter((l) => !l.daAn), [dsLenhCat]);
+  const hiddenLenhCat = useMemo(() => dsLenhCat.filter((l) => Boolean(l.daAn)), [dsLenhCat]);
+
+  // KPIs (chỉ tính trên các lệnh cắt đang hiển thị, không tính lệnh đã ẩn)
   const stats = {
-    tongLC: dsLenhCat.length,
-    nhap: dsLenhCat.filter((l) => l.trangThai === "Nhap").length,
-    daTao: dsLenhCat.filter((l) => l.trangThai === "DaTao").length,
-    dangCat: dsLenhCat.filter((l) => l.trangThai === "DangCat").length,
-    hoanThanh: dsLenhCat.filter((l) => l.trangThai === "HoanThanh").length,
-    chuyenTiep: dsLenhCat.filter((l) => l.trangThai === "ChuyenTiep").length,
-    tongSL: dsLenhCat.reduce((s, l) => s + l.tongSL, 0),
-    tongGiaVon: dsLenhCat.reduce((s, l) => s + ((l.bangCOGS as any)?.tongGiaVon ?? (l.bangCOGS as any)?.giaVonBinhQuan ?? 0) * l.tongSL, 0),
+    tongLC: activeLenhCat.length,
+    nhap: activeLenhCat.filter((l) => l.trangThai === "Nhap").length,
+    daTao: activeLenhCat.filter((l) => l.trangThai === "DaTao").length,
+    dangCat: activeLenhCat.filter((l) => l.trangThai === "DangCat").length,
+    hoanThanh: activeLenhCat.filter((l) => l.trangThai === "HoanThanh").length,
+    chuyenTiep: activeLenhCat.filter((l) => l.trangThai === "ChuyenTiep").length,
+    tongSL: activeLenhCat.reduce((s, l) => s + l.tongSL, 0),
+    tongGiaVon: activeLenhCat.reduce((s, l) => s + ((l.bangCOGS as any)?.tongGiaVon ?? (l.bangCOGS as any)?.giaVonBinhQuan ?? 0) * l.tongSL, 0),
     giaVonTBSP: (() => {
-      const valid = dsLenhCat.filter((l) => l.tongSL > 0 && l.bangCOGS);
+      const valid = activeLenhCat.filter((l) => l.tongSL > 0 && l.bangCOGS);
       if (valid.length === 0) return 0;
       return valid.reduce((s, l) => s + l.tongSL * ((l.bangCOGS as any)?.giaVon1SP ?? (l.bangCOGS as any)?.giaVonBinhQuan ?? 0), 0) /
         valid.reduce((s, l) => s + l.tongSL, 0);
@@ -104,19 +110,22 @@ export default function LenhCatPage() {
   const filterCounts: Record<string, number> = {
     Nhap: stats.nhap, DaTao: stats.daTao, DangCat: stats.dangCat,
     HoanThanh: stats.hoanThanh, ChuyenTiep: stats.chuyenTiep,
+    DA_AN: hiddenLenhCat.length,
   };
+
+  const sourceList = filterTrangThai === "DA_AN" ? hiddenLenhCat : activeLenhCat;
 
   // Thu thập danh sách Loại SP
   const danhSachLoaiSP = useMemo(() => {
     const set = new Set<string>();
-    dsLenhCat.forEach(lc => { if (lc.loaiSP) set.add(lc.loaiSP); });
+    sourceList.forEach(lc => { if (lc.loaiSP) set.add(lc.loaiSP); });
     return Array.from(set);
-  }, [dsLenhCat]);
+  }, [sourceList]);
 
   // Thu thập danh sách Người phụ trách / Gia công
   const danhSachGiaCong = useMemo(() => {
     const set = new Set<string>();
-    dsLenhCat.forEach(lc => {
+    sourceList.forEach(lc => {
       const ptSX = (lc as any).phuTrachSX?.trim();
       if (ptSX) set.add(resolveTenNhanSu(ptSX, dsNhanSu));
       const ptCat = (lc as any).phuTrachCat?.trim();
@@ -128,12 +137,12 @@ export default function LenhCatPage() {
       });
     });
     return Array.from(set).filter(Boolean).sort((a, b) => a.localeCompare(b, "vi"));
-  }, [dsLenhCat, dsNhanSu]);
+  }, [sourceList, dsNhanSu]);
 
   const filteredLC = useMemo(() => {
-    let result = dsLenhCat.filter((l) => {
+    let result = sourceList.filter((l) => {
       // 1. Filter Trạng thái
-      if (filterTrangThai !== "ALL" && l.trangThai !== filterTrangThai) return false;
+      if (filterTrangThai !== "ALL" && filterTrangThai !== "DA_AN" && l.trangThai !== filterTrangThai) return false;
 
       // 2. Filter Từ khóa (Mã LC, Mã SP, Tên SP, Tên gia công, Tên màu)
       if (searchTerm.trim()) {
@@ -194,7 +203,18 @@ export default function LenhCatPage() {
     });
 
     return result;
-  }, [dsLenhCat, filterTrangThai, searchTerm, selectedLoaiSP, selectedGiaCong, sortBy]);
+  }, [sourceList, filterTrangThai, searchTerm, selectedLoaiSP, selectedGiaCong, sortBy, dsNhanSu]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [filterTrangThai]);
+
+  const visibleSelectedIds = useMemo(
+    () => filteredLC.filter((l) => selectedIds.has(l.id)).map((l) => l.id),
+    [filteredLC, selectedIds]
+  );
+  const selectedIdSet = useMemo(() => new Set(visibleSelectedIds), [visibleSelectedIds]);
+  const allVisibleSelected = filteredLC.length > 0 && visibleSelectedIds.length === filteredLC.length;
 
   const hasActiveFilters = searchTerm !== "" || selectedLoaiSP !== "ALL" || selectedGiaCong !== "ALL" || sortBy !== "id_desc";
 
@@ -221,7 +241,68 @@ export default function LenhCatPage() {
   const handleDelete = (id: string) => {
     if (confirm(`Xoá ${id}? Hành động này không thể hoàn tác.`)) {
       xoaLenhCat(id, user!);
+      setSelectedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       toast.success(`Đã xoá ${id}`);
+    }
+  };
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const handleToggleSelectAll = (checked: boolean) => {
+    if (!checked) {
+      setSelectedIds(new Set());
+      return;
+    }
+    setSelectedIds(new Set(filteredLC.map((l) => l.id)));
+  };
+  const handleToggleHideOne = async (lc: (typeof dsLenhCat)[number]) => {
+    const nextAn = !lc.daAn;
+    await anNhieuLenhCat([lc.id], nextAn, user!);
+    setSelectedIds((prev) => {
+      if (!prev.has(lc.id)) return prev;
+      const next = new Set(prev);
+      next.delete(lc.id);
+      return next;
+    });
+    toast.success(nextAn ? `Đã ẩn lệnh cắt ${lc.id}` : `Đã hiện lại lệnh cắt ${lc.id}`);
+  };
+  const handleBulkHide = async (an: boolean) => {
+    if (visibleSelectedIds.length === 0 || isBulkProcessing) return;
+    setIsBulkProcessing(true);
+    try {
+      await anNhieuLenhCat(visibleSelectedIds, an, user!);
+      toast.success(
+        an
+          ? `Đã ẩn ${visibleSelectedIds.length} lệnh cắt`
+          : `Đã hiện lại ${visibleSelectedIds.length} lệnh cắt`
+      );
+      setSelectedIds(new Set());
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+  const handleBulkDelete = async () => {
+    if (visibleSelectedIds.length === 0 || isBulkProcessing) return;
+    if (!confirm(`Xoá vĩnh viễn ${visibleSelectedIds.length} lệnh cắt đã chọn? Hành động này không thể hoàn tác.`)) {
+      return;
+    }
+    setIsBulkProcessing(true);
+    try {
+      await xoaNhieuLenhCat(visibleSelectedIds, user!);
+      toast.success(`Đã xoá ${visibleSelectedIds.length} lệnh cắt`);
+      setSelectedIds(new Set());
+    } finally {
+      setIsBulkProcessing(false);
     }
   };
   const handleReset = () => {
@@ -276,10 +357,78 @@ export default function LenhCatPage() {
         onDeleteCP={(id) => { xoaMauChiPhi(id); toast.success("Đã xoá bảng giá"); }}
       />
 
-      <div className="flex justify-between items-center mb-2 px-1">
-        <span className="text-xs font-bold text-slate-500">
-          Hiển thị: <b className="text-teal-700">{filteredLC.length}</b> / {stats.tongLC} lệnh cắt
-        </span>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2 px-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-500">
+            Hiển thị: <b className="text-teal-700">{filteredLC.length}</b> / {filterTrangThai === "DA_AN" ? hiddenLenhCat.length : stats.tongLC} lệnh cắt
+            {filterTrangThai === "DA_AN" ? " (đang ẩn)" : ""}
+          </span>
+
+          {filteredLC.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleToggleSelectAll(!allVisibleSelected)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
+            >
+              {allVisibleSelected ? (
+                <CheckSquare className="w-3.5 h-3.5 text-teal-600" />
+              ) : (
+                <Square className="w-3.5 h-3.5 text-slate-400" />
+              )}
+              {allVisibleSelected ? "Bỏ chọn tất cả" : `Chọn tất cả (${filteredLC.length})`}
+            </button>
+          )}
+
+          {visibleSelectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-xl bg-teal-50/90 border border-teal-200 shadow-xs">
+              <span className="text-xs font-bold text-teal-800 mr-1">
+                Đã chọn {visibleSelectedIds.length} lệnh
+              </span>
+
+              {filterTrangThai === "DA_AN" ? (
+                <button
+                  type="button"
+                  disabled={isBulkProcessing}
+                  onClick={() => handleBulkHide(false)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  Hiện lại ({visibleSelectedIds.length})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isBulkProcessing}
+                  onClick={() => handleBulkHide(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  Ẩn ({visibleSelectedIds.length})
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={isBulkProcessing}
+                onClick={handleBulkDelete}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Xóa ({visibleSelectedIds.length})
+              </button>
+
+              <button
+                type="button"
+                disabled={isBulkProcessing}
+                onClick={() => setSelectedIds(new Set())}
+                title="Bỏ chọn"
+                className="p-1 rounded-md text-slate-500 hover:text-slate-700 hover:bg-white/80 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
         <DataViewToggle value={viewMode} onChange={setViewMode} />
       </div>
 
@@ -290,9 +439,9 @@ export default function LenhCatPage() {
         </div>
       ) : filteredLC.length === 0 ? (
         <EmptyState
-          icon={<Scissors className="w-7 h-7 text-violet-500 opacity-60" />}
-          title="Chưa có lệnh cắt nào"
-          description="Bấm 'Tạo lệnh cắt' để bắt đầu"
+          icon={filterTrangThai === "DA_AN" ? <EyeOff className="w-7 h-7 text-amber-500 opacity-70" /> : <Scissors className="w-7 h-7 text-violet-500 opacity-60" />}
+          title={filterTrangThai === "DA_AN" ? "Chưa có lệnh cắt nào bị ẩn" : "Chưa có lệnh cắt nào"}
+          description={filterTrangThai === "DA_AN" ? "Chọn lệnh cắt ở tab Tất cả và bấm Ẩn để chuyển vào đây" : "Bấm 'Tạo lệnh cắt' để bắt đầu"}
         />
       ) : viewMode === "card" ? (
         <div className="flex flex-col gap-3">
@@ -300,6 +449,9 @@ export default function LenhCatPage() {
             <LenhCatCard
               key={lc.id}
               lc={lc}
+              selected={selectedIdSet.has(lc.id)}
+              onToggleSelect={() => handleToggleSelect(lc.id)}
+              onToggleHide={() => handleToggleHideOne(lc)}
               onEdit={() => handleEdit(lc)}
               onDelete={() => handleDelete(lc.id)}
               onChangeStatus={async (tt) => {
@@ -388,6 +540,10 @@ export default function LenhCatPage() {
           onActionClick={(lc) => handleEdit(lc)}
           onTyLeClick={(lc) => handleEdit(lc)}
           onDeleteClick={(lc) => handleDelete(lc.id)}
+          onToggleHideClick={(lc) => handleToggleHideOne(lc)}
+          selectedIds={selectedIdSet}
+          onToggleSelect={handleToggleSelect}
+          onToggleSelectAll={handleToggleSelectAll}
         />
       )}
 

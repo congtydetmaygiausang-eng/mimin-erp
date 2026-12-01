@@ -330,6 +330,7 @@ export type LenhCat = RecordAssignment & {
   ngayTao: string;
   ngayBatDau?: string;
   nguoiTao?: string;
+  daAn?: boolean;
 };
 
 
@@ -409,6 +410,29 @@ const DEFAULT_MAU_CHI_PHI: MauChiPhiItem[] = [];
 const STORAGE_KEY_MCD = "mimin_mau_cong_doan";
 const STORAGE_KEY_MCP = "mimin_mau_chi_phi";
 const STORAGE_KEY = "mimin_lenh_cat_v4";
+const DELETED_STORAGE_KEY = "mimin_lenh_cat_deleted_v4";
+
+function loadDeletedLenhCatIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(DELETED_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function addDeletedLenhCatIds(ids: string[]): Set<string> {
+  const current = loadDeletedLenhCatIds();
+  ids.forEach((id) => { if (id) current.add(id); });
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify(Array.from(current)));
+    } catch {}
+  }
+  return current;
+}
 
 function isAutoLenhCatId(id?: string): boolean {
   if (!id) return false;
@@ -454,6 +478,8 @@ interface LenhCatStore {
   themLenhCat: (lenh: LenhCat, nguoiTao: AppUser) => Promise<LenhCat>;
   suaLenhCat: (id: string, lenh: Partial<LenhCat>, nguoiSua: AppUser) => void;
   xoaLenhCat: (id: string, nguoiXoa: AppUser) => void;
+  anNhieuLenhCat: (ids: string[], an: boolean, nguoiThucHien: AppUser) => Promise<void>;
+  xoaNhieuLenhCat: (ids: string[], nguoiXoa: AppUser) => Promise<void>;
   dsMauCongDoan: MauCongDoanItem[];
   themMauCongDoan: (mau: MauCongDoanItem) => void;
   xoaMauCongDoan: (id: string) => void;
@@ -607,6 +633,7 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     ghiChuInTheu: item.ghi_chu_in_theu || item.ghiChuInTheu || tl.ghiChuInTheu,
     ghiChuKyThuat: item.ghi_chu_ky_thuat || item.ghiChuKyThuat || tl.ghiChuKyThuat,
     hinhAnh: item.hinh_anh || item.hinhAnh || tl.hinhAnh || (item.ds_mau?.[0]?.img) || (item.dsMau?.[0]?.img),
+    daAn: Boolean(item.da_an ?? item.daAn ?? tl.daAn ?? false),
   } as LenhCat;
   return sanitizeLenhCat(raw);
 };
@@ -777,17 +804,19 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         const stored = localStorage.getItem(STORAGE_KEY);
         if (stored) {
           const parsed = JSON.parse(stored) as LenhCat[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
+            const deletedIds = loadDeletedLenhCatIds();
             const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
             const existingIds = new Set(parsed.map((item) => item.id));
-            const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id)).map(sanitizeLenhCat);
-            const updated = parsed.map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
+            const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id) && !deletedIds.has(d.id)).map(sanitizeLenhCat);
+            const updated = parsed.filter((item) => !deletedIds.has(item.id)).map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
             return [...missingFromDummy, ...updated];
           }
         }
       } catch {}
     }
-    return DUMMY_DATA.map(sanitizeLenhCat);
+    const deletedIds = loadDeletedLenhCatIds();
+    return DUMMY_DATA.filter((d) => !deletedIds.has(d.id)).map(sanitizeLenhCat);
   });
   const [dsMauCongDoan, setDsMauCongDoan] = useState<MauCongDoanItem[]>([]);
   const [dsMauChiPhi, setDsMauChiPhi] = useState<MauChiPhiItem[]>([]);
@@ -822,11 +851,12 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as LenhCat[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
+          const deletedIds = loadDeletedLenhCatIds();
           const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
           const existingIds = new Set(parsed.map((item) => item.id));
-          const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id)).map(sanitizeLenhCat);
-          const merged = parsed.map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
+          const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id) && !deletedIds.has(d.id)).map(sanitizeLenhCat);
+          const merged = parsed.filter((item) => !deletedIds.has(item.id)).map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
           const fullMerged = [...missingFromDummy, ...merged];
           setDsLenhCat(fullMerged);
           try {
@@ -836,7 +866,8 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           return;
         }
       }
-      const initialSanitized = DUMMY_DATA.map(sanitizeLenhCat);
+      const deletedIds = loadDeletedLenhCatIds();
+      const initialSanitized = DUMMY_DATA.filter((d) => !deletedIds.has(d.id)).map(sanitizeLenhCat);
       setDsLenhCat(initialSanitized);
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(initialSanitized));
@@ -847,12 +878,12 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
 
   // Luôn đồng bộ dữ liệu Lệnh cắt xuống localStorage cache để lần sau mở trang có ngay
   useEffect(() => {
-    if (dsLenhCat.length > 0) {
+    if (isLoaded) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(dsLenhCat));
       } catch {}
     }
-  }, [dsLenhCat]);
+  }, [dsLenhCat, isLoaded]);
 
   // Âm thầm fetch Lệnh Cắt từ Supabase ở background (Revalidate)
   useEffect(() => {
@@ -868,9 +899,10 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             const mapped = data.map(mapLenhCatFromDB);
             // Merge: ưu tiên bản ghi Supabase (nguồn sự thật), giữ lại lệnh chỉ có ở local
             const remoteIds = new Set(mapped.map((r) => r.id));
+            const deletedIds = loadDeletedLenhCatIds();
             setDsLenhCat((prev) => {
               const allExisting = new Set([...mapped.map((r) => r.id), ...prev.map((x) => x.id)]);
-              const missingDummy = DUMMY_DATA.filter((d) => !allExisting.has(d.id)).map(sanitizeLenhCat);
+              const missingDummy = DUMMY_DATA.filter((d) => !allExisting.has(d.id) && !deletedIds.has(d.id)).map(sanitizeLenhCat);
               const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
               const prevMap = new Map(prev.map((p) => [p.id, p]));
               const combined = [
@@ -983,8 +1015,8 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     const shouldAutoResolve = !preferredId || isAutoLenhCatId(preferredId);
 
     // Đóng gói tài liệu sản xuất & sơ đồ vào bang_cogs (JSONB) để lưu trữ bền vững trên Supabase
-    const existingCogs = (typeof lenh.bangCOGS === "object" && lenh.bangCOGS !== null) ? lenh.bangCOGS : {};
-    const cogsWithDocs = {
+    const existingCogs = ((typeof lenh.bangCOGS === "object" && lenh.bangCOGS !== null) ? lenh.bangCOGS : {}) as BangCOGS;
+    const cogsWithDocs: BangCOGS & { taiLieuSanXuat: Record<string, unknown> } = {
       ...existingCogs,
       taiLieuSanXuat: {
         loaiSoDoPhoi: lenh.loaiSoDoPhoi,
@@ -1008,6 +1040,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         ghiChuInTheu: lenh.ghiChuInTheu,
         ghiChuKyThuat: lenh.ghiChuKyThuat,
         phuTrachSoDo: lenh.phuTrachSoDo,
+        daAn: Boolean(lenh.daAn),
       }
     };
     const dateStr = normalizeDateStr(lenh.ngayTao || (lenh as any).ngayBatDau) || new Date().toISOString().slice(0, 10);
@@ -1146,7 +1179,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     setDsLenhCat((prev) => {
       currentItem = prev.find((item) => item.id === id);
       const targetCogs = lenh.bangCOGS !== undefined ? lenh.bangCOGS : currentItem?.bangCOGS;
-      const existingCogsObj = (typeof targetCogs === "object" && targetCogs !== null) ? targetCogs : {};
+      const existingCogsObj = ((typeof targetCogs === "object" && targetCogs !== null) ? targetCogs : {}) as BangCOGS;
       const existingTaiLieu = (existingCogsObj as any).taiLieuSanXuat || {};
       const updatedTaiLieu = {
         loaiSoDoPhoi: lenh.loaiSoDoPhoi !== undefined ? lenh.loaiSoDoPhoi : (currentItem?.loaiSoDoPhoi ?? existingTaiLieu.loaiSoDoPhoi),
@@ -1170,6 +1203,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
         ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
         phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
+        daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
       };
       return prev.map((item) => item.id === id ? { 
         ...item, 
@@ -1179,7 +1213,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         bangCOGS: {
           ...existingCogsObj,
           taiLieuSanXuat: updatedTaiLieu,
-        }
+        } as BangCOGS
       } : item);
     });
     logWorkflow(u, "update", `Cập nhật lệnh cắt ${id}`, id, { module: "lenh-cat" });
@@ -1235,6 +1269,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
         ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
         phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
+        daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
       };
 
       updateData.bang_cogs = {
@@ -1252,6 +1287,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const xoaLenhCat = useCallback(async (id: string, u: AppUser) => {
+    addDeletedLenhCatIds([id]);
     setDsLenhCat((prev) => {
       const deletedItem = prev.find((item) => item.id === id);
       if (deletedItem) {
@@ -1259,12 +1295,110 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       } else {
         logWorkflow(u, "delete", `Xoá lệnh cắt ${id}`, id, { module: "lenh-cat" });
       }
-      return prev.filter((item) => item.id !== id);
+      const next = prev.filter((item) => item.id !== id);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
     });
+    if (LOCAL_ACCOUNT_MODE) return;
     try {
       const { supabase } = await import("@/lib/supabase/client");
       if (supabase) await supabase!.from("lenh_cat").delete().eq("id", id);
     } catch(e) { console.error(e); }
+  }, []);
+
+  const anNhieuLenhCat = useCallback(async (ids: string[], an: boolean, u: AppUser) => {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return;
+    const idSet = new Set(uniqueIds);
+    const updatedCogsById = new Map<string, any>();
+
+    for (const item of dsLenhCatRef.current) {
+      if (!idSet.has(item.id)) continue;
+      const existingCogsObj = (typeof item.bangCOGS === "object" && item.bangCOGS !== null) ? item.bangCOGS : {};
+      const existingTaiLieu = (existingCogsObj as any).taiLieuSanXuat || {};
+      updatedCogsById.set(item.id, {
+        ...existingCogsObj,
+        taiLieuSanXuat: {
+          ...existingTaiLieu,
+          daAn: an,
+        },
+      });
+    }
+
+    setDsLenhCat((prev) => {
+      const next = prev.map((item) => {
+        if (!idSet.has(item.id)) return item;
+        const nextCogs = updatedCogsById.get(item.id) || item.bangCOGS;
+        return {
+          ...item,
+          daAn: an,
+          bangCOGS: nextCogs as BangCOGS,
+        };
+      });
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    logWorkflow(
+      u,
+      "update",
+      `${an ? "Ẩn" : "Hiện lại"} ${uniqueIds.length} lệnh cắt (${uniqueIds.join(", ")})`,
+      uniqueIds[0],
+      { module: "lenh-cat" }
+    );
+
+    if (LOCAL_ACCOUNT_MODE) return;
+    try {
+      const { supabase } = await import("@/lib/supabase/client");
+      if (supabase) {
+        await Promise.all(
+          uniqueIds.map((id) => {
+            const nextCogs = updatedCogsById.get(id);
+            if (!nextCogs) return Promise.resolve();
+            return supabase.from("lenh_cat").update({ bang_cogs: nextCogs }).eq("id", id);
+          })
+        );
+      }
+    } catch (e) {
+      console.error("[LenhCat] Đồng bộ ẩn/hiện hàng loạt lên Supabase lỗi:", e);
+    }
+  }, []);
+
+  const xoaNhieuLenhCat = useCallback(async (ids: string[], u: AppUser) => {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return;
+    const idSet = new Set(uniqueIds);
+    addDeletedLenhCatIds(uniqueIds);
+
+    setDsLenhCat((prev) => {
+      const deletedItems = prev.filter((item) => idSet.has(item.id));
+      logWorkflow(
+        u,
+        "delete",
+        `Xoá ${uniqueIds.length} lệnh cắt (${uniqueIds.join(", ")})`,
+        uniqueIds[0],
+        { module: "lenh-cat", oldValue: deletedItems.map((d) => d.id) }
+      );
+      const next = prev.filter((item) => !idSet.has(item.id));
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    if (LOCAL_ACCOUNT_MODE) return;
+    try {
+      const { supabase } = await import("@/lib/supabase/client");
+      if (supabase) {
+        await supabase.from("lenh_cat").delete().in("id", uniqueIds);
+      }
+    } catch (e) {
+      console.error("[LenhCat] Xóa hàng loạt trên Supabase lỗi:", e);
+    }
   }, []);
   
   const themMauCongDoan = useCallback((mau: MauCongDoanItem) => {
@@ -1442,7 +1576,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   if (!isLoaded || !isSupabaseDone) return null;
 
   return (
-    <LenhCatContext.Provider value={{ dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, reset, loading }}>
+    <LenhCatContext.Provider value={{ dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, anNhieuLenhCat, xoaNhieuLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, reset, loading }}>
       {children}
     </LenhCatContext.Provider>
   );
@@ -1473,6 +1607,19 @@ export function useLenhCat() {
       xoaLenhCat: async (...args: Parameters<typeof ctx.xoaLenhCat>) => {
         if (!canManageLocalOrder(getOrder(args[0])) || !hasAccountPermission(localActiveAccount(), "lenh-cat", "delete", can)) throw new Error("Không có quyền xóa lệnh");
         return ctx.xoaLenhCat(...args);
+      },
+      anNhieuLenhCat: async (ids: string[], an: boolean, u: AppUser) => {
+        for (const id of ids) {
+          if (!canManageLocalOrder(getOrder(id))) throw new Error("Không có quyền ẩn/hiện lệnh");
+        }
+        return ctx.anNhieuLenhCat(ids, an, u);
+      },
+      xoaNhieuLenhCat: async (ids: string[], u: AppUser) => {
+        if (!hasAccountPermission(localActiveAccount(), "lenh-cat", "delete", can)) throw new Error("Không có quyền xóa lệnh");
+        for (const id of ids) {
+          if (!canManageLocalOrder(getOrder(id))) throw new Error("Không có quyền xóa lệnh");
+        }
+        return ctx.xoaNhieuLenhCat(ids, u);
       },
       capNhatCongDoan: (...args: Parameters<typeof ctx.capNhatCongDoan>) => {
         const stage = getOrder(args[0]).phanCong.find(item => item.id === args[1]);

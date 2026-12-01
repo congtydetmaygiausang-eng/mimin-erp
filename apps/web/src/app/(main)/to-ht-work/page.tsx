@@ -54,6 +54,7 @@ export default function UiHoanThienPage() {
 
   // LC chờ hoàn thiện: Lệnh cắt có chứa công đoạn Hoàn Thiện
   const lcHT = dsLenhCat.filter(lc => {
+    if (lc.daAn) return false;
     // 1. Phải có công đoạn HT của TÔI (nếu là quản lý thì thấy tất cả HT)
     const htPCs = getHTPC(lc);
     if (htPCs.length === 0) return false;

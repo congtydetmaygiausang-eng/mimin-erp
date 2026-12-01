@@ -74,6 +74,7 @@ export default function CongViecCatPage() {
   };
 
   const lcCoCat = dsLenhCat.filter(lc => {
+    if (lc.daAn) return false;
     const pcCat = lc.phanCong?.find(isPhanCongCatAccessible) || (
       // Fallback for missing pcCat if legacy order
       (LOCAL_ACCOUNT_MODE ? undefined : (user?.laCongNhan && lc.phuTrachCat && lc.phuTrachCat !== user.id && lc.phuTrachCat !== user.maNV) ? undefined : true)

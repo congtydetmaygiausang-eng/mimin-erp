@@ -3,4 +3,6 @@
 
 import type { TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 
-export const FILTER_STATUSES: ("ALL" | TrangThaiLenhCat)[] = ["ALL", "Nhap", "DaTao", "DangCat", "HoanThanh", "ChuyenTiep"];
+export type FilterLenhCatTab = "ALL" | TrangThaiLenhCat | "DA_AN";
+
+export const FILTER_STATUSES: FilterLenhCatTab[] = ["ALL", "Nhap", "DaTao", "DangCat", "HoanThanh", "ChuyenTiep", "DA_AN"];

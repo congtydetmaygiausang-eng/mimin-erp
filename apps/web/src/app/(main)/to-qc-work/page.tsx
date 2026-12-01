@@ -54,7 +54,8 @@ export default function UiQCPage() {
   }
 
   // LC có công đoạn may đang chờ QC hoặc đang có lỗi, HOẶC đã xong hết nhưng chưa bấm ghép bộ QC
-  const lcChoQC = dsLenhCat.filter(lc => {
+  const activeLenhCat = dsLenhCat.filter(lc => !lc.daAn);
+  const lcChoQC = activeLenhCat.filter(lc => {
     const mayPCs = getMayPC(lc);
     if (mayPCs.length === 0) return false;
 
@@ -71,18 +72,18 @@ export default function UiQCPage() {
   const tongSPChoKiem = lcChoQC.reduce((s, lc) => s + (lc.tongSL || 0), 0);
   const today = new Date().toISOString().slice(0, 10);
 
-  const tongDatHomNay = dsLenhCat.reduce((s, lc) =>
+  const tongDatHomNay = activeLenhCat.reduce((s, lc) =>
     s + (lc.phanCong || []).reduce((ss: number, pc: any) => {
       return ss + ((pc.lichSuQC || []).filter((h: LichSuQCItem) => h.ngay === today && h.ketQua !== "tra_lai").reduce((sss: number, h: LichSuQCItem) => sss + h.slDat, 0));
     }, 0), 0);
 
-  const tongTraLaiHomNay = dsLenhCat.reduce((s, lc) =>
+  const tongTraLaiHomNay = activeLenhCat.reduce((s, lc) =>
     s + (lc.phanCong || []).reduce((ss: number, pc: any) => {
       return ss + ((pc.lichSuQC || []).filter((h: LichSuQCItem) => h.ngay === today && h.ketQua === "tra_lai").reduce((sss: number, h: LichSuQCItem) => sss + h.slLoi, 0));
     }, 0), 0);
 
   // Tổng SL đạt tạm toàn hệ thống (đang chờ vòng sửa lỗi kết thúc)
-  const tongDatTam = dsLenhCat.reduce((s, lc) =>
+  const tongDatTam = activeLenhCat.reduce((s, lc) =>
     s + (lc.phanCong || []).reduce((ss: number, pc: any) => {
       if (pc.trangThaiCD !== "co_loi") return ss;
       return ss + tinhSlDatTam(pc.lichSuQC || []);
