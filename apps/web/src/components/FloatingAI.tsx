@@ -19,13 +19,15 @@ interface ChatMessage {
   timestamp: number;
 }
 
-const MINH_ROUTES = ["san-xuat", "lenh-", "to-", "-cl", "qc", "may", "tien-cong", "san-luong", "gia-cong", "hoan-thien", "cong-doan"];
+// Khởi: nhập liệu giai đoạn đầu - hiện trên kho vải, kho PL, lệnh cắt, danh mục SP
+const KHOI_ROUTES = ["kho-vai", "kho-phu-lieu", "nhap-kho", "lenh-cat", "danh-muc-sp"];
+const MINH_ROUTES = ["san-xuat", "to-", "-cl", "qc", "may", "tien-cong", "san-luong", "gia-cong", "hoan-thien", "cong-doan", "ke-hoach-san-xuat"];
 const LAN_ROUTES = ["-kho", "kho-", "khach-hang", "lo-hang"];
 const HA_ROUTES = ["nha-cung-cap", "nhan-su", "cong-no", "tai-chinh", "luong"];
 const VY_ROUTES = ["mang-luoi-san-xuat", "huong-dan-vai-tro", "so-do-chien-luoc", "cong-thuc-dinh-muc", "bang-tin", "mau-da-thich"];
 const HELP_ROUTES = ["audit-log", "realtime", "workflow", "he-thong", "cai-dat", "test-", "phan-quyen"];
 
-type RouteMode = "lan" | "vy" | "minh" | "ha" | "mimin-help" | "mavis";
+type RouteMode = "khoi" | "lan" | "vy" | "minh" | "ha" | "mimin-help" | "mavis";
 
 interface ModeTheme {
   agentId: string;
@@ -46,6 +48,23 @@ interface ModeTheme {
 }
 
 const THEME: Record<RouteMode, ModeTheme> = {
+  khoi: {
+    agentId: "khoi",
+    botName: "Khởi (Nhập Liệu)",
+    subtitle: "Nhập kho · Lệnh cắt · Sản phẩm",
+    BubbleIcon: MessageSquare,
+    iconTextClass: "text-white",
+    bubbleGradient: "from-violet-600 via-purple-600 to-violet-700 shadow-violet-500/40",
+    pulseGradient: "from-violet-500 to-purple-500",
+    headerBg: "linear-gradient(135deg, #7c3aed 0%, #9333ea 50%, #7c3aed 100%)",
+    badgeGradient: "from-violet-500 to-purple-600",
+    userBubbleClass: "bg-gradient-to-r from-violet-600 to-purple-600 text-white rounded-br-md",
+    accentTextClass: "text-violet-700 dark:text-violet-400",
+    loaderClass: "text-violet-500",
+    ringClass: "focus:ring-violet-500",
+    sendBtnClass: "bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 shadow-violet-500/20",
+    welcomeText: "👋 Chào anh! Em là **Khởi**, phụ trách nhập liệu giai đoạn đầu.\n\nAnh nói tự nhiên: \"nhập kho 50kg V001\", \"tạo lệnh cắt áo polo 500 cái\" hay \"thêm sản phẩm mới\" — em sẽ hỏi đủ thông tin, xác nhận rồi ghi vào hệ thống. 📋",
+  },
   lan: {
     agentId: "lan",
     botName: "Lan (Kho & Bán Hàng)",
@@ -170,6 +189,7 @@ export function FloatingAI() {
   const pathname = usePathname();
   const { user } = useSession();
 
+  const isKhoiRoute = KHOI_ROUTES.some((r) => pathname?.includes(r));
   const isMinhRoute = MINH_ROUTES.some((r) => pathname?.includes(r)) && !pathname?.includes("mang-luoi-san-xuat");
   const isLanRoute = LAN_ROUTES.some((r) => pathname?.includes(r));
   const isHaRoute = HA_ROUTES.some((r) => pathname?.includes(r));
@@ -177,7 +197,8 @@ export function FloatingAI() {
   const isHelpRoute = HELP_ROUTES.some((r) => pathname?.includes(r));
 
   let mode: RouteMode = "mavis";
-  if (isMinhRoute) mode = "minh";
+  if (isKhoiRoute) mode = "khoi"; // Khởi nhập liệu: ưu tiên cao nhất trên các trang kho/lệnh cắt/SP
+  else if (isMinhRoute) mode = "minh";
   else if (isLanRoute) mode = "lan";
   else if (isHaRoute) mode = "ha";
   else if (isVyRoute) mode = "vy";
