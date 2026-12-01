@@ -255,6 +255,82 @@ export function tongHopChamCong(records: ChamCongRecord[]): TongHopChamCong {
   }, { ngayCong: 0, ngayPhep: 0, ngayKhongPhep: 0, soLanDiTre: 0, gioTangCa: 0 });
 }
 
+export interface LichCongThangInfo {
+  soNgayTrongThang: number;
+  soNgayThuong: number;
+  chuNhatLamDates: string[];
+  chuNhatNghiDates: string[];
+  soNgayMoXuong: number;
+}
+
+/**
+ * Thống kê lịch công chuẩn của 1 tháng theo quy chế MIMIN:
+ * - Ngày thường (T2–T7): 1 công/ngày.
+ * - Chủ Nhật làm việc cách tuần (từ mốc 29/11/2026 trở đi): nửa buổi sáng tính đủ 1 công/ngày.
+ * - Chủ Nhật nghỉ cách tuần (và các CN trước mốc 29/11/2026): ngày nghỉ được hưởng lương.
+ */
+export function thongKeLichCongThang(nam: number, thang: number): LichCongThangInfo {
+  const monthKey = `${nam}-${String(thang).padStart(2, "0")}`;
+  const days = getDaysInMonth(monthKey);
+  let soNgayThuong = 0;
+  const chuNhatLamDates: string[] = [];
+  const chuNhatNghiDates: string[] = [];
+
+  for (const day of days) {
+    const iso = toIsoDate(day);
+    if (day.getDay() !== 0) {
+      soNgayThuong += 1;
+    } else if (iso >= NGAY_CHU_NHAT_MOC_LAM && isWorkingSunday(iso)) {
+      chuNhatLamDates.push(iso);
+    } else {
+      chuNhatNghiDates.push(iso);
+    }
+  }
+
+  return {
+    soNgayTrongThang: days.length,
+    soNgayThuong,
+    chuNhatLamDates,
+    chuNhatNghiDates,
+    soNgayMoXuong: soNgayThuong + chuNhatLamDates.length,
+  };
+}
+
+/**
+ * Tính số ngày Chủ Nhật nghỉ được cộng bù hưởng lương (giữ chuẩn 28 công/tháng):
+ * - Nếu tháng có ít hơn 28 ngày mở xưởng (VD: tháng 2 có 26 ngày, hoặc T11/2026 trước mốc 29/11 có 26 ngày),
+ *   nhân sự đi làm đầy đủ sẽ được cộng bù phần Chủ Nhật nghỉ để đủ 28/28 = 100% lương.
+ * - Tháng 30-31 ngày đã có >= 28 ngày mở xưởng sẽ không cộng dôi vượt 28 công chuẩn.
+ */
+export function tinhBuCongChuNhatNghi(
+  nam: number,
+  thang: number,
+  records: ChamCongRecord[],
+  summary?: TongHopChamCong
+): number {
+  if (!records || records.length === 0) return 0;
+  const att = summary ?? tongHopChamCong(records);
+  const lich = thongKeLichCongThang(nam, thang);
+  const soNgayThieuTuLich = Math.max(0, CHUAN_NGAY_CONG_THANG - lich.soNgayMoXuong);
+  if (soNgayThieuTuLich <= 0) return 0;
+
+  const congCoBan = att.ngayCong + (att.ngayPhep || 0);
+  if (congCoBan >= CHUAN_NGAY_CONG_THANG) return 0;
+
+  const tongNgayCoMatHoacNghi = att.ngayCong + (att.ngayPhep || 0) + (att.ngayKhongPhep || 0);
+  const nguongCaThang = Math.max(20, lich.soNgayMoXuong - 5);
+  if (tongNgayCoMatHoacNghi < nguongCaThang) return 0;
+
+  const recordedDates = new Set(records.map((r) => r.ngay.slice(0, 10)));
+  const soCNNghiKhongDiLam = lich.chuNhatNghiDates.filter((d) => !recordedDates.has(d)).length;
+
+  return Math.min(
+    soNgayThieuTuLich,
+    soCNNghiKhongDiLam,
+    Math.max(0, CHUAN_NGAY_CONG_THANG - congCoBan)
+  );
+}
+
 /** Cập nhật hoặc thêm 1 bản ghi vào mảng, chống trùng lặp theo id hoặc (maNV, ngay). */
 export function upsertChamCongList(current: ChamCongRecord[], record: ChamCongRecord): ChamCongRecord[] {
   const key = chamCongRecordKey(record.maNV, record.ngay);
