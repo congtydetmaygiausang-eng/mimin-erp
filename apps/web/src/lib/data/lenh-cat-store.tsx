@@ -6,7 +6,7 @@
 // CRUD: themLenhCat, suaLenhCat, xoaLenhCat
 // 2026-08-03: Thêm sync Supabase (sếp Sang bật lại schema)
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { logWorkflow } from "../audit-log";
 import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
 import { supabaseUpsert, supabaseDelete, supabaseFetchAll, isSupabaseEnabled } from "@/lib/supabase/client";
@@ -410,23 +410,48 @@ const STORAGE_KEY_MCD = "mimin_mau_cong_doan";
 const STORAGE_KEY_MCP = "mimin_mau_chi_phi";
 const STORAGE_KEY = "mimin_lenh_cat_v4";
 
-export function generateLenhCatId(existing: LenhCat[]): string {
+function isAutoLenhCatId(id?: string): boolean {
+  if (!id) return false;
+  return /^LC-\d{4}-\d+$/.test(id.trim());
+}
+
+export function generateLenhCatId(
+  existing: Array<Pick<LenhCat, "id"> | string>,
+  extraOccupiedIds?: Iterable<string>
+): string {
   const year = new Date().getFullYear();
   const yearPrefix = `LC-${year}-`;
-  const yearItems = existing.filter((l) => l.id.startsWith(yearPrefix));
-  const maxNum = yearItems.reduce((max, l) => {
-    const n = parseInt(l.id.replace(yearPrefix, ""), 10);
-    return isNaN(n) ? max : Math.max(max, n);
-  }, 0);
-  const nextNum = (maxNum + 1).toString().padStart(4, "0");
-  return `${yearPrefix}${nextNum}`;
+  const allIds = new Set<string>();
+  for (const item of existing) {
+    const id = typeof item === "string" ? item : item?.id;
+    if (id) allIds.add(id);
+  }
+  if (extraOccupiedIds) {
+    for (const id of extraOccupiedIds) {
+      if (id) allIds.add(id);
+    }
+  }
+  let maxNum = 0;
+  for (const id of allIds) {
+    if (id.startsWith(yearPrefix)) {
+      const n = parseInt(id.replace(yearPrefix, ""), 10);
+      if (!isNaN(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let next = maxNum + 1;
+  let candidate = `${yearPrefix}${String(next).padStart(4, "0")}`;
+  while (allIds.has(candidate)) {
+    next += 1;
+    candidate = `${yearPrefix}${String(next).padStart(4, "0")}`;
+  }
+  return candidate;
 }
 
 // Bỏ hàm tính COGS tĩnh, sẽ tính động trong component và lưu lúc submit
 
 interface LenhCatStore {
   dsLenhCat: LenhCat[];
-  themLenhCat: (lenh: LenhCat, nguoiTao: AppUser) => Promise<void>;
+  themLenhCat: (lenh: LenhCat, nguoiTao: AppUser) => Promise<LenhCat>;
   suaLenhCat: (id: string, lenh: Partial<LenhCat>, nguoiSua: AppUser) => void;
   xoaLenhCat: (id: string, nguoiXoa: AppUser) => void;
   dsMauCongDoan: MauCongDoanItem[];
@@ -783,6 +808,10 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   });
 
   const [isSupabaseDone, setIsSupabaseDone] = useState(false);
+  const dsLenhCatRef = useRef<LenhCat[]>(dsLenhCat);
+  useEffect(() => {
+    dsLenhCatRef.current = dsLenhCat;
+  }, [dsLenhCat]);
 
   // Nạp lại cache local nếu lúc SSR chưa đọc được
   useEffect(() => {
@@ -946,16 +975,12 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     setIsLoaded(true);
   }, []);
 
-  const themLenhCat = useCallback(async (lenh: LenhCat, u: AppUser) => {
-    {
-      const { supabase: sb } = await import("@/lib/supabase/client");
-      if (sb) {
-        const { data: trung } = await sb.from("lenh_cat").select("id").eq("id", lenh.id).limit(1).maybeSingle();
-        if (trung) {
-          throw new Error(`Mã lệnh cắt ${lenh.id} đã tồn tại. Vui lòng tải lại trang rồi tạo lại để lấy mã mới.`);
-        }
-      }
-    }
+  const themLenhCat = useCallback(async (lenh: LenhCat, u: AppUser): Promise<LenhCat> => {
+    const year = new Date().getFullYear();
+    const yearPrefix = `LC-${year}-`;
+    const localIds = new Set(dsLenhCatRef.current.map((item) => item.id).filter(Boolean));
+    const preferredId = lenh.id?.trim() || "";
+    const shouldAutoResolve = !preferredId || isAutoLenhCatId(preferredId);
 
     // Đóng gói tài liệu sản xuất & sơ đồ vào bang_cogs (JSONB) để lưu trữ bền vững trên Supabase
     const existingCogs = (typeof lenh.bangCOGS === "object" && lenh.bangCOGS !== null) ? lenh.bangCOGS : {};
@@ -986,30 +1011,132 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       }
     };
     const dateStr = normalizeDateStr(lenh.ngayTao || (lenh as any).ngayBatDau) || new Date().toISOString().slice(0, 10);
+
+    if (LOCAL_ACCOUNT_MODE) {
+      const resolvedId =
+        preferredId && !localIds.has(preferredId)
+          ? preferredId
+          : generateLenhCatId(dsLenhCatRef.current);
+      const fullLenh: LenhCat = {
+        ...lenh,
+        id: resolvedId,
+        hanHoanThanh: normalizeDateStr(lenh.hanHoanThanh),
+        ngayTao: dateStr,
+        ngayBatDau: dateStr,
+        bangCOGS: cogsWithDocs,
+      };
+      setDsLenhCat((prev) => (prev.some((x) => x.id === fullLenh.id) ? prev : [fullLenh, ...prev]));
+      logWorkflow(u, "create", `Tạo lệnh cắt ${fullLenh.id}`, fullLenh.id, { module: "lenh-cat" });
+      return fullLenh;
+    }
+
+    const { supabase } = await import("@/lib/supabase/client");
+    if (!supabase) throw new Error("Supabase chưa kết nối");
+
+    const fetchOccupiedIds = async (): Promise<Set<string>> => {
+      const occupied = new Set<string>(localIds);
+      const { data: remoteRows } = await supabase
+        .from("lenh_cat")
+        .select("id")
+        .like("id", `${yearPrefix}%`)
+        .limit(5000);
+      if (Array.isArray(remoteRows)) {
+        for (const row of remoteRows) {
+          if (row?.id) occupied.add(String(row.id));
+        }
+      }
+      return occupied;
+    };
+
+    const occupiedIds = await fetchOccupiedIds();
+    let candidateId = preferredId;
+
+    if (!candidateId || occupiedIds.has(candidateId)) {
+      if (!shouldAutoResolve && candidateId) {
+        const { data: exactDup } = await supabase
+          .from("lenh_cat")
+          .select("id")
+          .eq("id", candidateId)
+          .limit(1)
+          .maybeSingle();
+        if (exactDup) {
+          candidateId = generateLenhCatId(dsLenhCatRef.current, occupiedIds);
+        }
+      } else {
+        candidateId = generateLenhCatId(dsLenhCatRef.current, occupiedIds);
+      }
+    }
+
+    // Bảo đảm kiểm tra trực tiếp candidateId trên Supabase (tránh trường hợp ngoài prefix năm hiện tại hoặc RLS)
+    let savedId = candidateId;
+    const maxAttempts = 20;
+    let lastError: unknown = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const { error } = await supabase.from("lenh_cat").insert({
+        id: savedId,
+        loai_lenh: lenh.loaiLenh,
+        khach_hang: lenh.khachHang,
+        loai_sp: lenh.loaiSP,
+        ma_sp: lenh.maSP,
+        ten_sp: lenh.tenSP,
+        tong_sl: lenh.tongSL,
+        tong_sl_thuc_te: lenh.tongSLThucTe,
+        han_hoan_thanh: normalizeDateStr(lenh.hanHoanThanh),
+        ti_le_size: lenh.tiLeSize,
+        ds_mau: lenh.dsMau,
+        ds_phu_lieu: lenh.dsPhuLieu,
+        mau_cong_doan: lenh.mauCongDoan,
+        phan_cong: lenh.phanCong,
+        mau_chi_phi: lenh.mauChiPhi,
+        chi_phi_co_dinh: lenh.chiPhiCoDinh,
+        bang_cogs: cogsWithDocs,
+        phu_trach_cat: lenh.phuTrachCat,
+        phu_trach_sx: lenh.phuTrachSX,
+        ghi_chu: lenh.ghiChu,
+        trang_thai: lenh.trangThai,
+        phien_ban_dinh_muc: lenh.phienBanDinhMuc,
+        ngay_tao: dateStr,
+        nguoi_tao: lenh.nguoiTao,
+      });
+
+      if (!error) {
+        lastError = null;
+        break;
+      }
+
+      const errCode = (error as { code?: string })?.code;
+      const errMsg = String((error as { message?: string })?.message || "");
+      const isDuplicate =
+        errCode === "23505" ||
+        errMsg.toLowerCase().includes("duplicate") ||
+        errMsg.toLowerCase().includes("unique");
+
+      if (isDuplicate && attempt < maxAttempts - 1) {
+        occupiedIds.add(savedId);
+        const latestOccupied = await fetchOccupiedIds();
+        for (const id of latestOccupied) occupiedIds.add(id);
+        savedId = generateLenhCatId(dsLenhCatRef.current, occupiedIds);
+        lastError = error;
+        continue;
+      }
+
+      throw error;
+    }
+
+    if (lastError) throw lastError;
+
     const fullLenh: LenhCat = {
       ...lenh,
+      id: savedId,
       hanHoanThanh: normalizeDateStr(lenh.hanHoanThanh),
       ngayTao: dateStr,
       ngayBatDau: dateStr,
       bangCOGS: cogsWithDocs,
     };
-    setDsLenhCat((prev) => [fullLenh, ...prev]);
-    logWorkflow(u, "create", `Tạo lệnh cắt ${lenh.id}`, lenh.id, { module: "lenh-cat" });
-    if (LOCAL_ACCOUNT_MODE) return;
-    const { supabase } = await import("@/lib/supabase/client");
-    if (!supabase) throw new Error("Supabase chưa kết nối");
-
-    const { error } = await supabase!.from("lenh_cat").upsert({
-      id: lenh.id, loai_lenh: lenh.loaiLenh, khach_hang: lenh.khachHang, loai_sp: lenh.loaiSP, ma_sp: lenh.maSP,
-      ten_sp: lenh.tenSP, tong_sl: lenh.tongSL, tong_sl_thuc_te: lenh.tongSLThucTe,
-      han_hoan_thanh: normalizeDateStr(lenh.hanHoanThanh), ti_le_size: lenh.tiLeSize, ds_mau: lenh.dsMau, ds_phu_lieu: lenh.dsPhuLieu,
-      mau_cong_doan: lenh.mauCongDoan, phan_cong: lenh.phanCong, mau_chi_phi: lenh.mauChiPhi,
-      chi_phi_co_dinh: lenh.chiPhiCoDinh, bang_cogs: cogsWithDocs, phu_trach_cat: lenh.phuTrachCat,
-      phu_trach_sx: lenh.phuTrachSX, ghi_chu: lenh.ghiChu, 
-      trang_thai: lenh.trangThai,
-      phien_ban_dinh_muc: lenh.phienBanDinhMuc, ngay_tao: dateStr, nguoi_tao: lenh.nguoiTao,
-    });
-    if (error) throw error;
+    setDsLenhCat((prev) => (prev.some((x) => x.id === fullLenh.id) ? prev : [fullLenh, ...prev]));
+    logWorkflow(u, "create", `Tạo lệnh cắt ${fullLenh.id}`, fullLenh.id, { module: "lenh-cat" });
+    return fullLenh;
   }, []);
 
   const suaLenhCat = useCallback(async (id: string, lenh: Partial<LenhCat>, u: AppUser) => {
