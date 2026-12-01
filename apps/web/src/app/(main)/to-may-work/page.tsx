@@ -55,7 +55,7 @@ export default function UiMayPage() {
   
   // Lọc LC có công đoạn may CỦA TÔI
   const lcCoMay = dsLenhCat.filter(lc =>
-    ["DangCat", "HoanThanh", "ChuyenTiep"].includes(lc.trangThai)
+    !lc.daAn && ["DangCat", "HoanThanh", "ChuyenTiep"].includes(lc.trangThai)
   ).filter(lc => {
     const mayPCs = getMayPC(lc);
     if (mayPCs.length === 0) return false;

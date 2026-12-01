@@ -55,21 +55,23 @@ function BangDieuHanhContent() {
 
   const todayStr = useMemo(() => new Date().toISOString().split("T")[0], []);
 
-  // Tính toán KPI real-time trực tiếp từ dsLenhCat (Data thật 100%)
-  const kpi = useMemo(() => {
-    const tongLC = dsLenhCat.length;
-    const dangSX = dsLenhCat.filter((l) => l.trangThai !== "HoanThanh" && l.trangThai !== "Nhap").length;
-    const hoanThanh = dsLenhCat.filter((l) => l.trangThai === "HoanThanh").length;
-    const treHan = dsLenhCat.filter((l) => l.trangThai !== "HoanThanh" && l.hanHoanThanh && l.hanHoanThanh < todayStr).length;
+  const activeLenhCat = useMemo(() => dsLenhCat.filter((l) => !l.daAn), [dsLenhCat]);
 
-    const tongSLKeHoach = dsLenhCat.reduce((acc, l) => acc + (l.tongSL || 0), 0);
-    const tongSLCatThucTe = dsLenhCat.reduce((acc, l) => acc + (l.tongSLThucTe || l.tongSL || 0), 0);
+  // Tính toán KPI real-time trực tiếp từ activeLenhCat (Data thật 100%, bỏ qua lệnh đã ẩn)
+  const kpi = useMemo(() => {
+    const tongLC = activeLenhCat.length;
+    const dangSX = activeLenhCat.filter((l) => l.trangThai !== "HoanThanh" && l.trangThai !== "Nhap").length;
+    const hoanThanh = activeLenhCat.filter((l) => l.trangThai === "HoanThanh").length;
+    const treHan = activeLenhCat.filter((l) => l.trangThai !== "HoanThanh" && l.hanHoanThanh && l.hanHoanThanh < todayStr).length;
+
+    const tongSLKeHoach = activeLenhCat.reduce((acc, l) => acc + (l.tongSL || 0), 0);
+    const tongSLCatThucTe = activeLenhCat.reduce((acc, l) => acc + (l.tongSLThucTe || l.tongSL || 0), 0);
 
     let phieuDangLam = 0;
     let phieuCoLoi = 0;
     let tongTienGiaCong = 0;
 
-    dsLenhCat.forEach((l) => {
+    activeLenhCat.forEach((l) => {
       (l.phanCong || []).forEach((pc: any) => {
         if (pc.trangThaiCD === "dang_lam" || pc.trangThaiCD === "cho_qc") phieuDangLam++;
         if (pc.trangThaiCD === "co_loi" || (pc.soLuongLoi || 0) > 0) phieuCoLoi++;
@@ -88,11 +90,11 @@ function BangDieuHanhContent() {
       phieuCoLoi,
       tongTienGiaCong,
     };
-  }, [dsLenhCat, todayStr]);
+  }, [activeLenhCat, todayStr]);
 
   // Danh sách Lệnh Cắt đã lọc
   const filteredLenhCat = useMemo(() => {
-    return dsLenhCat.filter((lc) => {
+    return activeLenhCat.filter((lc) => {
       const q = search.trim().toLowerCase();
       if (q) {
         const match =
@@ -117,7 +119,7 @@ function BangDieuHanhContent() {
       }
       return true;
     });
-  }, [dsLenhCat, search, filter, todayStr]);
+  }, [activeLenhCat, search, filter, todayStr]);
 
   // Phẳng hóa các phiếu công đoạn cho view 'phan-cong-cd'
   const flatCongDoanList = useMemo(() => {
@@ -131,7 +133,7 @@ function BangDieuHanhContent() {
       pc: CongDoanItem;
     }> = [];
 
-    dsLenhCat.forEach((lc) => {
+    activeLenhCat.forEach((lc) => {
       (lc.phanCong || []).forEach((pc) => {
         list.push({
           lcId: lc.id,

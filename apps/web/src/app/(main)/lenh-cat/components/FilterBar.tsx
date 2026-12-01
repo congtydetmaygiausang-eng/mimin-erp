@@ -2,14 +2,14 @@
 // Tach tu page.tsx (2026-08-05 - toi uu B.7)
 
 import { useState } from "react";
-import { Edit3, Trash2, Search, X, Layers, Building2, User, ArrowUpDown, RotateCcw, Filter } from "lucide-react";
+import { Edit3, Trash2, Search, X, Layers, Building2, User, ArrowUpDown, RotateCcw, Filter, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 import { TRANG_THAI_LC_LABELS, LOAI_SP_LABELS, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
-import { FILTER_STATUSES } from "../data";
+import { FILTER_STATUSES, type FilterLenhCatTab } from "../data";
 
 interface FilterBarProps {
-  filterTrangThai: "ALL" | TrangThaiLenhCat;
-  setFilterTrangThai: (v: "ALL" | TrangThaiLenhCat) => void;
+  filterTrangThai: FilterLenhCatTab;
+  setFilterTrangThai: (v: FilterLenhCatTab) => void;
   totalCount: number;
   counts: Record<string, number>;
   onCreateCD: () => void;
@@ -57,18 +57,29 @@ export function FilterBar({
           {FILTER_STATUSES.map((tt) => {
             const count = tt === "ALL" ? totalCount : counts[tt] || 0;
             const active = filterTrangThai === tt;
+            const isHiddenTab = tt === "DA_AN";
+            const label = tt === "ALL" ? "Tất cả" : isHiddenTab ? "Đã ẩn" : TRANG_THAI_LC_LABELS[tt as TrangThaiLenhCat];
             return (
               <button
                 key={tt}
                 onClick={() => setFilterTrangThai(tt)}
-                className={`relative px-3.5 sm:px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-300 shrink-0 ${
+                className={`relative px-3.5 sm:px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-300 shrink-0 inline-flex items-center ${
                   active 
-                    ? "bg-white text-teal-700 shadow-[0_2px_8px_rgba(0,0,0,0.08)]" 
-                    : "text-slate-500 hover:text-slate-700 hover:bg-slate-200/50"
+                    ? isHiddenTab
+                      ? "bg-white text-amber-700 shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
+                      : "bg-white text-teal-700 shadow-[0_2px_8px_rgba(0,0,0,0.08)]" 
+                    : isHiddenTab
+                      ? "text-amber-700/80 hover:text-amber-800 hover:bg-amber-100/50"
+                      : "text-slate-500 hover:text-slate-700 hover:bg-slate-200/50"
                 }`}
               >
-                {tt === "ALL" ? "Tất cả" : TRANG_THAI_LC_LABELS[tt as TrangThaiLenhCat]}
-                <span className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] ${active ? "bg-teal-50 text-teal-600" : "bg-slate-200 text-slate-500"}`}>
+                {isHiddenTab && <EyeOff className="w-3.5 h-3.5 mr-1 shrink-0" />}
+                {label}
+                <span className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] ${
+                  active
+                    ? isHiddenTab ? "bg-amber-50 text-amber-700" : "bg-teal-50 text-teal-600"
+                    : isHiddenTab ? "bg-amber-100/80 text-amber-700" : "bg-slate-200 text-slate-500"
+                }`}>
                   {count}
                 </span>
               </button>

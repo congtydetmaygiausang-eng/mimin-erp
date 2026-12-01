@@ -93,9 +93,10 @@ export function StageWorkList({
     });
   };
 
-  // Filter data that actually belongs to this stage
+  // Filter data that actually belongs to this stage (exclude hidden orders)
   const stageData = useMemo(() => {
     return data.filter(lc => {
+      if (lc.daAn) return false;
       const pc = findPhanCong(lc);
       return pc !== undefined && pc !== null && (Array.isArray(pc) ? pc.length > 0 : true);
     });
