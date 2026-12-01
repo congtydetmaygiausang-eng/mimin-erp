@@ -20,6 +20,7 @@ import {
   isEarlyLeave,
   isLateArrival,
   tinhPhanTramNgayCong,
+  tinhBuCongChuNhatNghi,
   toIsoDate,
   toLocalTime,
   tongHopChamCong,
@@ -273,21 +274,29 @@ export default function ChamCongPage() {
     return map;
   }, [monthRecords]);
 
-  const summary = useMemo(
-    () =>
-      new Map(
-        employees.map((employee) => [
+  const summary = useMemo(() => {
+    const [yearNum, monthNum] = monthKey.split("-").map(Number);
+    return new Map(
+      employees.map((employee) => {
+        const empRecords = monthRecords.filter((record) =>
+          record.maNV.trim().toUpperCase() === employee.maNV.trim().toUpperCase() ||
+          normalizeCode(record.maNV) === normalizeCode(employee.maNV)
+        );
+        const rawSummary = tongHopChamCong(empRecords);
+        const ngayChuNhatNghi = yearNum && monthNum
+          ? tinhBuCongChuNhatNghi(yearNum, monthNum, empRecords, rawSummary)
+          : 0;
+        return [
           employee.maNV,
-          tongHopChamCong(
-            monthRecords.filter((record) =>
-              record.maNV.trim().toUpperCase() === employee.maNV.trim().toUpperCase() ||
-              normalizeCode(record.maNV) === normalizeCode(employee.maNV)
-            )
-          ),
-        ])
-      ),
-    [employees, monthRecords]
-  );
+          {
+            ...rawSummary,
+            ngayChuNhatNghi,
+            congHuongLuong: rawSummary.ngayCong + ngayChuNhatNghi,
+          },
+        ];
+      })
+    );
+  }, [employees, monthRecords, monthKey]);
   const totals = useMemo(() => tongHopChamCong(monthRecords), [monthRecords]);
 
   const today = toIsoDate(new Date());
@@ -627,7 +636,7 @@ export default function ChamCongPage() {
             <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium opacity-90"><CalendarDays className="h-3.5 w-3.5" /> MIMIN ERP · Nhân sự</p>
             <h1 className="flex items-center gap-2.5 text-3xl font-extrabold md:text-4xl"><CalendarDays className="h-7 w-7" /> Chấm công</h1>
             <p className="mt-1.5 text-sm opacity-90">
-              Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Chủ Nhật (làm cách tuần nửa buổi): {GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)} (vẫn tính trọn 1 ngày công) · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
+              Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Chủ Nhật: 2 tuần làm nửa buổi ({GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)}, tính trọn 1 công) & 2 tuần nghỉ vẫn hưởng lương đầy đủ · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -861,7 +870,7 @@ export default function ChamCongPage() {
               <tbody>
                 {visibleEmployees.map((employee) => {
                   const empSummary = summary.get(employee.maNV);
-                  const ngayCong = empSummary?.ngayCong || 0;
+                  const ngayCong = empSummary?.congHuongLuong ?? empSummary?.ngayCong ?? 0;
                   const tyLe = tinhPhanTramNgayCong(ngayCong, CHUAN_NGAY_CONG_THANG);
                   const isNghiViec = employee.trangThai === "nghi_viec";
                   return (
@@ -964,7 +973,9 @@ export default function ChamCongPage() {
                       })}
                       <td className="p-2 text-center">
                         <span className="block font-bold text-emerald-600">{ngayCong}</span>
-                        <span className="text-[10px] opacity-65">{tyLe}%</span>
+                        <span className="text-[10px] opacity-65">
+                          {tyLe}%{empSummary?.ngayChuNhatNghi ? ` (+${empSummary.ngayChuNhatNghi}CN)` : ""}
+                        </span>
                       </td>
                     </tr>
                   );
@@ -986,7 +997,7 @@ export default function ChamCongPage() {
               <tbody>
                 {visibleEmployees.map((employee) => {
                   const total = summary.get(employee.maNV);
-                  const ngayCong = total?.ngayCong || 0;
+                  const ngayCong = total?.congHuongLuong ?? total?.ngayCong ?? 0;
                   const tyLe = tinhPhanTramNgayCong(ngayCong, CHUAN_NGAY_CONG_THANG);
                   const isNghiViec = employee.trangThai === "nghi_viec";
                   return (
@@ -1010,7 +1021,14 @@ export default function ChamCongPage() {
                         </div>
                       </td>
                       <td className="p-3">{employee.boPhan}</td>
-                      <td className="p-3 text-center font-bold text-emerald-600">{ngayCong} / {CHUAN_NGAY_CONG_THANG}</td>
+                      <td className="p-3 text-center font-bold text-emerald-600">
+                        {ngayCong} / {CHUAN_NGAY_CONG_THANG}
+                        {total?.ngayChuNhatNghi ? (
+                          <span className="block text-[10px] font-normal text-slate-500">
+                            ({total.ngayCong}c + {total.ngayChuNhatNghi} CN nghỉ)
+                          </span>
+                        ) : null}
+                      </td>
                       <td className="p-3 text-center font-semibold text-teal-600">{tyLe}%</td>
                       <td className="p-3 text-center text-sky-600">{total?.ngayPhep || 0}</td>
                       <td className="p-3 text-center text-red-600">{total?.ngayKhongPhep || 0}</td>

@@ -162,7 +162,7 @@ export default function BangLuongAutoPage() {
                       </span>
                     </td>
                     <td className="px-2 py-1.5 text-center">
-                      <span className="font-semibold text-teal-700">{bl.ngayCongThucTe}/{bl.ngayCongChuan}</span>
+                      <span className="font-semibold text-teal-700">{bl.ngayCongHuongLuong ?? bl.ngayCongThucTe}/{bl.ngayCongChuan}</span>
                       <span className="block text-[10px] text-slate-500">
                         {bl.coDuLieuChamCong ? `${bl.tyLeNgayCong}%` : "Chưa CC"}
                       </span>

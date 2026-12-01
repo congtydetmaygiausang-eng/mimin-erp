@@ -19,6 +19,7 @@ import {
   tinhLuongTheoNgayCong,
   tinhPhanTramNgayCong,
   tongHopChamCong,
+  tinhBuCongChuNhatNghi,
   type ChamCongRecord,
 } from "./cham-cong";
 import type { GiaoDichThuChi } from "./data/thu-chi";
@@ -154,8 +155,9 @@ export interface BangLuongNV {
   donVi: string;            // cái/sp
   luongCung: number;        // Lương cơ bản tháng (mức chuẩn 28 công)
   isLuongSP: boolean;      // true = lương sản phẩm, false = lương theo ngày công
-  ngayCongThucTe: number;  // Số công thực tế đi làm (đi-làm/đi-trễ=1, nửa-ngày=0.5)
-  ngayCongHuongLuong: number; // Tổng số công tính lương = ngayCongThucTe + ngayPhep
+  ngayCongThucTe: number;  // Số công thực tế đi làm (đi-làm/đi-trễ=1, nửa-ngày=0.5, CN làm=1)
+  ngayChuNhatNghi: number; // Số ngày Chủ Nhật nghỉ cách tuần được tính bù hưởng lương
+  ngayCongHuongLuong: number; // Tổng số công tính lương = ngayCongThucTe + ngayPhep + ngayChuNhatNghi
   ngayCongChuan: number;   // Chuẩn 28 ngày công/tháng
   tyLeNgayCong: number;    // % tính lương so với chuẩn 28 công (không giới hạn trần)
   ngayPhep: number;        // Số ngày nghỉ phép hưởng lương (được tính vào lương)
@@ -292,8 +294,9 @@ export function tinhBangLuongThang(
     const attSummary = tongHopChamCong(myAttendance);
     const ngayCongChuan = CHUAN_NGAY_CONG_THANG;
     const ngayCongThucTe = attSummary.ngayCong;
-    // Nghỉ phép năm (có phép) được hưởng nguyên lương: công hưởng lương = công đi làm + ngày phép
-    const ngayCongHuongLuong = ngayCongThucTe + (attSummary.ngayPhep || 0);
+    const ngayChuNhatNghi = tinhBuCongChuNhatNghi(nam, thang, myAttendance, attSummary);
+    // Nghỉ phép năm (có phép) + Chủ Nhật nghỉ quy chế được hưởng nguyên lương
+    const ngayCongHuongLuong = ngayCongThucTe + (attSummary.ngayPhep || 0) + ngayChuNhatNghi;
     const tyLeNgayCong = tinhPhanTramNgayCong(ngayCongHuongLuong, ngayCongChuan);
 
     // Lấy tasks của NV trong tháng
@@ -374,6 +377,7 @@ export function tinhBangLuongThang(
       luongCung,
       isLuongSP,
       ngayCongThucTe,
+      ngayChuNhatNghi,
       ngayCongHuongLuong,
       ngayCongChuan,
       tyLeNgayCong,
@@ -466,6 +470,52 @@ export function tongKetBangLuong(blList: BangLuongNV[]): TongKetBangLuong {
       tongNV: d.count,
       thucNhan: d.total,
     })),
+  };
+}
+
+export interface ChiTietNghiPhieuLuong {
+  congHuongLuong: number;
+  soNgayNghiPhep: number;
+  soNgayNghiKhongPhep: number;
+  soNgayChuaChamHoacNghiChuNhat: number;
+  diLamDu: boolean;
+}
+
+/**
+ * Tính chi tiết ngày nghỉ hiển thị trên Phiếu Lương từ dữ liệu chấm công thật:
+ * - Không suy diễn phần công còn thiếu so với chuẩn 28 ngày là "Nghỉ không phép".
+ * - Chỉ tính nghỉ không phép theo đúng số ngày có trạng thái "nghi-khong-phep".
+ */
+export function tinhChiTietNghiPhieuLuong(
+  slip: Pick<
+    BangLuongNV,
+    | "ngayCongHuongLuong"
+    | "ngayCongThucTe"
+    | "ngayCongChuan"
+    | "ngayPhep"
+    | "ngayKhongPhep"
+    | "coDuLieuChamCong"
+  >
+): ChiTietNghiPhieuLuong {
+  const congChuan = slip.ngayCongChuan || CHUAN_NGAY_CONG_THANG;
+  const congHuongLuong = slip.ngayCongHuongLuong ?? slip.ngayCongThucTe ?? 0;
+  const soNgayNghiPhep = Math.max(0, slip.ngayPhep || 0);
+  const soNgayNghiKhongPhep = Math.max(0, slip.ngayKhongPhep || 0);
+  const soNgayChuaChamHoacNghiChuNhat = slip.coDuLieuChamCong
+    ? Math.max(0, Math.round((congChuan - congHuongLuong - soNgayNghiKhongPhep) * 10) / 10)
+    : 0;
+  const diLamDu =
+    Boolean(slip.coDuLieuChamCong) &&
+    soNgayNghiPhep === 0 &&
+    soNgayNghiKhongPhep === 0 &&
+    congHuongLuong >= congChuan;
+
+  return {
+    congHuongLuong,
+    soNgayNghiPhep,
+    soNgayNghiKhongPhep,
+    soNgayChuaChamHoacNghiChuNhat,
+    diLamDu,
   };
 }
 

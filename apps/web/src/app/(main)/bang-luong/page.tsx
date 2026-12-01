@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  tinhBangLuongThang, tongKetBangLuong, fmtVND, fmtVNDFull,
+  tinhBangLuongThang, tongKetBangLuong, tinhChiTietNghiPhieuLuong, fmtVND, fmtVNDFull,
   type BangLuongNV, type TongKetBangLuong
 } from "@/lib/bang-luong-engine";
 import { CHUAN_NGAY_CONG_THANG } from "@/lib/cham-cong";
@@ -427,7 +427,7 @@ export default function BangLuongPage() {
       b.maNV,
       b.tenNV,
       b.boPhan,
-      b.ngayCongThucTe,
+      b.ngayCongHuongLuong ?? b.ngayCongThucTe,
       b.ngayCongChuan,
       `${b.tyLeNgayCong}%`,
       b.ngayPhep,
@@ -478,10 +478,10 @@ export default function BangLuongPage() {
   const nextMonthYear = thang === 12 ? nam + 1 : nam;
   const ngayChiTra = `10/${String(nextMonthNum).padStart(2, "0")}/${nextMonthYear}`;
 
-  // Tính trung bình ngày công
+  // Tính trung bình ngày công hưởng lương
   const avgNgayCong = useMemo(() => {
     if (!bangLuong.length) return "0.0";
-    const sum = bangLuong.reduce((s, b) => s + b.ngayCongThucTe, 0);
+    const sum = bangLuong.reduce((s, b) => s + (b.ngayCongHuongLuong ?? b.ngayCongThucTe), 0);
     return (sum / bangLuong.length).toFixed(1);
   }, [bangLuong]);
 
@@ -1187,10 +1187,11 @@ export default function BangLuongPage() {
                           </td>
                           <td className="px-3.5 py-3 text-center">
                             <div className="font-bold text-teal-700 dark:text-teal-400">
-                              {b.ngayCongThucTe}/{b.ngayCongChuan}
+                              {b.ngayCongHuongLuong ?? b.ngayCongThucTe}/{b.ngayCongChuan}
                             </div>
                             <div className="text-[11px] text-slate-500">
                               {b.coDuLieuChamCong ? `${b.tyLeNgayCong}%` : "Chưa có CC"}
+                              {b.ngayChuNhatNghi > 0 ? ` · ${b.ngayCongThucTe}c + ${b.ngayChuNhatNghi} CN` : ""}
                               {b.ngayPhep > 0 ? ` · Phép: ${b.ngayPhep}` : ""}
                             </div>
                           </td>
@@ -1326,7 +1327,7 @@ export default function BangLuongPage() {
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-slate-500 font-medium">Chấm công tháng:</span>
                           <b className="text-teal-700 dark:text-teal-400">
-                            {b.ngayCongThucTe}/{b.ngayCongChuan} công ({b.tyLeNgayCong}%)
+                            {b.ngayCongHuongLuong ?? b.ngayCongThucTe}/{b.ngayCongChuan} công ({b.tyLeNgayCong}%)
                           </b>
                         </div>
                         <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
@@ -1444,7 +1445,7 @@ export default function BangLuongPage() {
                       </span>
                     </div>
                     <div className="text-xs text-slate-500 mt-1 flex items-center flex-wrap gap-2">
-                      <span>Công: <b>{b.ngayCongThucTe}/{b.ngayCongChuan}</b></span>
+                      <span>Công: <b>{b.ngayCongHuongLuong ?? b.ngayCongThucTe}/{b.ngayCongChuan}</b></span>
                       <span>·</span>
                       <span>Tiền công: <b>{fmtVND(b.tienCong)}</b></span>
                       {b.tamUng > 0 && (
@@ -1809,8 +1810,13 @@ export default function BangLuongPage() {
 
               {/* Thông tin nhân viên & Chấm công tháng */}
               {(() => {
-                const congHuongLuong = selectedSlipNV.ngayCongHuongLuong || selectedSlipNV.ngayCongThucTe || 0;
-                const soNgayNghiKhongPhep = Math.max(0, (selectedSlipNV.ngayCongChuan || 28) - congHuongLuong);
+                const {
+                  congHuongLuong,
+                  soNgayNghiPhep,
+                  soNgayNghiKhongPhep,
+                  soNgayChuaChamHoacNghiChuNhat,
+                  diLamDu,
+                } = tinhChiTietNghiPhieuLuong(selectedSlipNV);
                 return (
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs">
                     <div>
@@ -1841,25 +1847,40 @@ export default function BangLuongPage() {
                         {congHuongLuong}/{selectedSlipNV.ngayCongChuan} công ({selectedSlipNV.tyLeNgayCong}%)
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
-                        Đi làm: {selectedSlipNV.ngayCongThucTe}c · Phép: {selectedSlipNV.ngayPhep || 0}
+                        Đi làm: {selectedSlipNV.ngayCongThucTe}c{selectedSlipNV.ngayChuNhatNghi > 0 ? ` · CN nghỉ: ${selectedSlipNV.ngayChuNhatNghi}c` : ""} · Phép: {soNgayNghiPhep}
                       </div>
                     </div>
                     <div>
                       <span className="text-slate-500 text-[10px] block uppercase font-medium">Nghỉ phép / Nghỉ việc:</span>
                       <div className="font-bold text-xs mt-0.5">
-                        {selectedSlipNV.ngayPhep > 0 && (
-                          <span className="text-indigo-600 block text-[11px]">
-                            Phép: {selectedSlipNV.ngayPhep} ngày (hưởng lương)
-                          </span>
-                        )}
-                        {soNgayNghiKhongPhep > 0 ? (
-                          <span className="text-rose-600 block text-[11px]">
-                            Không phép: {soNgayNghiKhongPhep} ngày (trừ công)
-                          </span>
+                        {!selectedSlipNV.coDuLieuChamCong ? (
+                          <span className="text-slate-400 font-medium">Chưa có dữ liệu CC</span>
                         ) : (
-                          selectedSlipNV.ngayPhep === 0 && (
-                            <span className="text-emerald-700 font-bold">Đi làm đủ (0 ngày nghỉ)</span>
-                          )
+                          <>
+                            {soNgayNghiPhep > 0 && (
+                              <span className="text-indigo-600 block text-[11px]">
+                                Phép: {soNgayNghiPhep} ngày (hưởng lương)
+                              </span>
+                            )}
+                            {soNgayNghiKhongPhep > 0 && (
+                              <span className="text-rose-600 block text-[11px]">
+                                Không phép: {soNgayNghiKhongPhep} ngày (trừ công)
+                              </span>
+                            )}
+                            {soNgayNghiPhep === 0 && soNgayNghiKhongPhep === 0 && diLamDu && (
+                              <span className="text-emerald-700 font-bold">Đi làm đủ (0 ngày nghỉ)</span>
+                            )}
+                            {soNgayNghiPhep === 0 && soNgayNghiKhongPhep === 0 && !diLamDu && (
+                              <span className="text-emerald-700 block text-[11px]">
+                                Không nghỉ (0 phép · 0 KP)
+                              </span>
+                            )}
+                            {soNgayChuaChamHoacNghiChuNhat > 0 && (
+                              <span className="text-amber-700 font-medium block text-[10px]">
+                                Chưa chấm / CN nghỉ: {soNgayChuaChamHoacNghiChuNhat} ngày
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1910,7 +1931,7 @@ export default function BangLuongPage() {
                       <td className="py-2 px-3 text-center border-r border-slate-200">
                         {selectedSlipNV.isLuongSP
                           ? `${selectedSlipNV.soLuongDat} sp đạt`
-                          : `${selectedSlipNV.ngayCongThucTe} ngày đi làm${selectedSlipNV.ngayPhep > 0 ? ` + ${selectedSlipNV.ngayPhep} ngày phép` : ""} / ${selectedSlipNV.ngayCongChuan} công chuẩn (Hưởng lương: ${selectedSlipNV.ngayCongHuongLuong || selectedSlipNV.ngayCongThucTe} công)`}
+                          : `${selectedSlipNV.ngayCongThucTe} ngày đi làm${selectedSlipNV.ngayChuNhatNghi > 0 ? ` + ${selectedSlipNV.ngayChuNhatNghi} CN nghỉ` : ""}${selectedSlipNV.ngayPhep > 0 ? ` + ${selectedSlipNV.ngayPhep} ngày phép` : ""} / ${selectedSlipNV.ngayCongChuan} công chuẩn (Hưởng lương: ${selectedSlipNV.ngayCongHuongLuong || selectedSlipNV.ngayCongThucTe} công)`}
                       </td>
                       <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200">
                         {selectedSlipNV.isLuongSP
@@ -2310,7 +2331,7 @@ export default function BangLuongPage() {
                         <td className="py-1.5 px-3 font-bold text-slate-900 border-r border-slate-200">{b.tenNV}</td>
                         <td className="py-1.5 px-2 text-slate-700 border-r border-slate-200">{b.boPhan}</td>
                         <td className="py-1.5 px-2 text-center border-r border-slate-200">
-                          {b.ngayCongThucTe}/{b.ngayCongChuan}
+                          {b.ngayCongHuongLuong ?? b.ngayCongThucTe}/{b.ngayCongChuan}
                         </td>
                         <td className="py-1.5 px-3 text-right font-semibold border-r border-slate-200">{fmtVND(b.tienCong)}</td>
                         <td className="py-1.5 px-2 text-right text-amber-800 font-semibold border-r border-slate-200">
