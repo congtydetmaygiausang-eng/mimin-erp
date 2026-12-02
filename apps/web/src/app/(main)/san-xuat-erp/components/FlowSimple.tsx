@@ -44,9 +44,9 @@ interface NhuomMau {
   so_kg_du_kien: number; gia_nhuom: number;
   so_kg_thuc_te: number | null; trang_thai: string;
 }
-interface MauRow { id: string; vaiSku: string; tenMau: string; soCay: string; giaNhuom: string; hexMau: string; }
+interface MauRow { id: string; vaiSku: string; tenMau: string; soCay: string; giaNhuom: string; hexMau: string; xuong: string; }
 function newMauRow(): MauRow {
-  return { id: crypto.randomUUID(), vaiSku: "", tenMau: "", soCay: "", giaNhuom: "", hexMau: "#ffffff" };
+  return { id: crypto.randomUUID(), vaiSku: "", tenMau: "", soCay: "", giaNhuom: "", hexMau: "#ffffff", xuong: "" };
 }
 // Đoán màu hex từ tên màu phổ biến
 function guessHex(name: string): string {
@@ -1286,7 +1286,7 @@ function DetKeHoach({ user }: { user: any }) {
       so_kg_du_kien: (parseInt(r.soCay) || 0) * (binhQuanKgPerCay ?? 0),
       gia_nhuom: parseFloat(r.giaNhuom) || 0,
       trang_thai: "ChuaNhuom",
-      ghi_chu: JSON.stringify({ hex: r.hexMau || "#90a4ae", so_cay: parseInt(r.soCay) || 0 }),
+      ghi_chu: JSON.stringify({ hex: r.hexMau || "#90a4ae", so_cay: parseInt(r.soCay) || 0, xuong: r.xuong || "" }),
     }));
     try { await sb.from("lenh_nhuom_mau").insert(mauInserts); } catch { /* chạy SQL migration trước */ }
 
@@ -1537,6 +1537,11 @@ function DetKeHoach({ user }: { user: any }) {
                       value={row.giaNhuom}
                       onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, giaNhuom: e.target.value } : r))} />
                   </div>
+                  <input
+                    className="w-full rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none focus:ring-2 focus:ring-orange-100 placeholder:text-orange-300"
+                    placeholder="Xưởng nhuộm (Minh, NCC Gigatex...) — để trống nếu dùng NCC mặc định của lệnh"
+                    value={row.xuong}
+                    onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, xuong: e.target.value } : r))} />
                 </div>
               ))}
             </div>
@@ -2066,10 +2071,12 @@ function NhuomDangNhuom({ user }: { user: any }) {
                         : "";
                       let mauHexColor = guessHex(mau.ten_mau);
                       let mauSoCayDK: number | null = null;
+                      let mauXuong = "";
                       try {
                         const gc = JSON.parse((mau as any).ghi_chu || "");
                         mauHexColor = gc.hex || mauHexColor;
                         mauSoCayDK = gc.so_cay || null;
+                        mauXuong = gc.xuong || "";
                       } catch { mauHexColor = (mau as any).ghi_chu || mauHexColor; }
                       const haoHutKgPct = mau.so_kg_du_kien > 0 && mau.so_kg_thuc_te != null
                         ? ((mau.so_kg_du_kien - mau.so_kg_thuc_te) / mau.so_kg_du_kien * 100) : null;
@@ -2084,7 +2091,9 @@ function NhuomDangNhuom({ user }: { user: any }) {
                                   <div className={`text-sm font-bold ${isDone ? "text-emerald-700" : "text-slate-800"}`}>
                                     {isDone ? "✅" : "⏳"} {mau.ten_mau}
                                   </div>
-                                  <div className="text-[10px] text-slate-400 font-mono">{mau.vai_sku}</div>
+                                  <div className="text-[10px] text-slate-400 font-mono">{mau.vai_sku}
+                                    {mauXuong && <span className="ml-1.5 rounded bg-orange-100 px-1 py-0.5 text-orange-700 font-semibold">{mauXuong}</span>}
+                                  </div>
                                 </div>
                                 <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-700">
                                   {mauSoCayDK != null ? `${mauSoCayDK} cây DK` : `${mau.so_kg_du_kien.toFixed(1)} kg DK`}
