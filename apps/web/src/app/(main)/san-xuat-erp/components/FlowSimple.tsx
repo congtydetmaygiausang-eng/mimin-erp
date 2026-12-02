@@ -1169,7 +1169,6 @@ function DetKeHoach({ user }: { user: any }) {
   const [soKgXuat, setSoKgXuat]       = useState("");
   const [soKgDet, setSoKgDet]         = useState("");
   const [soCayMoc, setSoCayMoc]       = useState("");
-  const [kgPerCay, setKgPerCay]       = useState(20);
   const [giaDet, setGiaDet]           = useState("");
   const [xuongDet, setXuongDet]       = useState("");
   const [nccDetId, setNccDetId]       = useState("");
@@ -1188,16 +1187,18 @@ function DetKeHoach({ user }: { user: any }) {
 
   const resetForm = () => {
     setSelSoiSkus([]); setSoKgXuat(""); setSoKgDet(""); setSoCayMoc("");
-    setKgPerCay(20); setGiaDet(""); setXuongDet("");
+    setGiaDet(""); setXuongDet("");
     setNccDetId(""); setTenNccDet(""); setNccNhuomId(""); setTenNccNhuom("");
     setMauRows([newMauRow()]);
   };
 
-  // Auto-tính số cây khi kg mộc hoặc kg/cây thay đổi
-  useEffect(() => {
+  // Bình quân kg/cây — tự tính khi có đủ 2 giá trị
+  const binhQuanKgPerCay = useMemo(() => {
+    const cay = parseInt(soCayMoc);
     const kg = parseFloat(soKgDet);
-    if (kg > 0 && kgPerCay > 0) setSoCayMoc(String(Math.ceil(kg / kgPerCay)));
-  }, [soKgDet, kgPerCay]);
+    if (!cay || !kg || cay <= 0) return null;
+    return kg / cay;
+  }, [soCayMoc, soKgDet]);
 
   const load = useCallback(async () => {
     if (!sb) return;
@@ -1400,18 +1401,16 @@ function DetKeHoach({ user }: { user: any }) {
               </label>
               <div>
                 <div className="text-sm font-medium text-slate-700 mb-1.5">Số cây mộc</div>
-                <div className="flex gap-1.5 mb-2">
-                  {[19, 20, 21].map((kg) => (
-                    <button key={kg} type="button"
-                      onClick={() => setKgPerCay(kg)}
-                      className={`flex-1 rounded-lg border py-2 text-xs font-bold transition-colors ${kgPerCay === kg ? "bg-violet-600 border-violet-600 text-white" : "border-slate-200 text-slate-500 hover:border-violet-300"}`}>
-                      {kg}kg/cây
-                    </button>
-                  ))}
-                </div>
                 <input type="number" min={0}
                   className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base bg-violet-50 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
+                  placeholder="Nhập số cây..."
                   value={soCayMoc} onChange={(e) => setSoCayMoc(e.target.value)} />
+                {binhQuanKgPerCay !== null && (
+                  <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-700">
+                    <span>Bình quân:</span>
+                    <span className="text-sm font-black">{binhQuanKgPerCay.toFixed(2)} kg/cây</span>
+                  </div>
+                )}
               </div>
               <label className="text-sm font-medium text-slate-700">
                 Giá dệt / kg (đ)
@@ -1420,12 +1419,19 @@ function DetKeHoach({ user }: { user: any }) {
                   value={giaDet} onChange={(e) => setGiaDet(e.target.value)} />
               </label>
             </div>
-            {/* Hao hụt auto-calc */}
+            {/* Hao hụt + công thức */}
             {soKgXuat && soKgDet && (
-              <div className={`mt-2 rounded-lg px-3 py-2 text-xs font-semibold flex gap-4 ${haoHutPt > 10 ? "bg-rose-50 text-rose-700 border border-rose-100" : haoHutPt > 5 ? "bg-amber-50 text-amber-700 border border-amber-100" : "bg-emerald-50 text-emerald-700 border border-emerald-100"}`}>
-                <span>Hao hụt: <b>{haoHutKg.toFixed(1)} kg</b></span>
-                <span>Tỷ lệ: <b>{haoHutPt.toFixed(1)}%</b></span>
-                {parseFloat(giaDet) > 0 && <span>Chi phí dệt: <b>{(parseFloat(soKgXuat) * parseFloat(giaDet)).toLocaleString("vi-VN")}đ</b></span>}
+              <div className={`mt-2 rounded-xl px-4 py-3 text-xs font-semibold space-y-1 ${haoHutPt > 10 ? "bg-rose-50 text-rose-700 border border-rose-200" : haoHutPt > 5 ? "bg-amber-50 text-amber-700 border border-amber-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}`}>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <span className="font-mono">{parseFloat(soKgXuat).toLocaleString("vi-VN")} kg sợi</span>
+                  <span>−</span>
+                  <span className="font-mono">{parseFloat(soKgDet).toLocaleString("vi-VN")} kg vải mộc</span>
+                  <span>=</span>
+                  <span className="font-black text-sm">{haoHutKg.toFixed(1)} kg hao hụt ({haoHutPt.toFixed(1)}%)</span>
+                </div>
+                {parseFloat(giaDet) > 0 && (
+                  <div className="opacity-80">Chi phí dệt: <b>{(parseFloat(soKgXuat) * parseFloat(giaDet)).toLocaleString("vi-VN")}đ</b></div>
+                )}
               </div>
             )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
