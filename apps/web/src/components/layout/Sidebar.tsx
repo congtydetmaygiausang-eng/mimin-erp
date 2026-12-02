@@ -133,7 +133,6 @@ const NAV: NavItem[] = [
     ...cardStyle("from-orange-500", "to-amber-600", "from-orange-50", "to-amber-50", "text-orange-900"),
     subItems: [
       { href: "/san-xuat-erp?tab=dashboard", label: "Tổng quan điều hành", icon: BarChart3, iconColor: "text-blue-400", permModule: "bang-dieu-hanh-sx" },
-      { href: "/san-xuat-erp?tab=lenhtong", label: "Lệnh SX vải (Mộc/Màu)", icon: FileText, iconColor: "text-emerald-400", permModule: "bang-dieu-hanh-sx" },
       { href: "/san-xuat-erp?tab=flow", label: "Quy trình Sợi - Dệt - Nhuộm", icon: GitBranch, iconColor: "text-violet-400", permModule: "bang-dieu-hanh-sx" },
       { href: "/san-xuat-erp?tab=congno", label: "Công nợ gia công vải", icon: CreditCard, iconColor: "text-rose-400", permModule: "bang-dieu-hanh-sx" },
       { href: "/san-xuat-erp?tab=baocao", label: "Báo cáo sản lượng & lỗi", icon: BarChart3, iconColor: "text-amber-400", permModule: "bang-dieu-hanh-sx" },
