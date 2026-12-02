@@ -1109,6 +1109,20 @@ function DetKeHoach({ user }: { user: any }) {
 
   useEffect(() => { void load(); }, [load]);
 
+  // Realtime: dropdown khoVai tự cập nhật khi kho vải thêm/sửa màu
+  useEffect(() => {
+    const client = sb;
+    if (!client) return;
+    const ch = client.channel("kho-vai-dropdown-rt")
+      .on("postgres_changes", { event: "*", schema: "public", table: "kho", filter: "loai=eq.Vai" },
+        () => {
+          client.from("kho").select("*").eq("loai", "Vai").order("ten_vt")
+            .then(({ data }) => { if (data) setKhoVai(data); });
+        }
+      ).subscribe();
+    return () => { client.removeChannel(ch); };
+  }, []);
+
   const activeLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai === "Dang_det"), [lenhs]);
   const historyLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai !== "Dang_det"), [lenhs]);
   const viewLenh = lenhs.find((l) => l.id === viewing) || null;
@@ -2128,6 +2142,7 @@ function KhoTPTonKho() {
   const [editingSku, setEditingSku] = useState<string | null>(null);
   const [priceInput, setPriceInput] = useState("");
   const [saving, setSaving] = useState(false);
+  const [khoModal, setKhoModal] = useState<{ open: boolean; mode: "add" | "edit"; item: Partial<KhoItem> }>({ open: false, mode: "add", item: {} });
 
   const load = useCallback(async () => {
     if (!sb) return;
@@ -2136,6 +2151,17 @@ function KhoTPTonKho() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Realtime: tự cập nhật khi kho vải thay đổi
+  useEffect(() => {
+    const client = sb;
+    if (!client) return;
+    const ch = client.channel("khotp-tonkho-rt")
+      .on("postgres_changes", { event: "*", schema: "public", table: "kho", filter: "loai=eq.Vai" },
+        () => { void load(); }
+      ).subscribe();
+    return () => { client.removeChannel(ch); };
+  }, [load]);
 
   const luuGiaNhuom = async (sku: string) => {
     if (!sb) return;
@@ -2148,6 +2174,30 @@ function KhoTPTonKho() {
     setKho((p) => p.map((k) => k.sku === sku ? { ...k, gia_nhuom_mac_dinh: gia } : k));
     setEditingSku(null);
     toast.success(`Đã cập nhật giá nhuộm ${sku}: ${gia.toLocaleString()}đ/kg`);
+  };
+
+  const saveVai = async () => {
+    if (!sb) return;
+    const { item, mode } = khoModal;
+    if (!item.sku?.trim() || !item.ten_vt?.trim()) { toast.error("Nhập mã SKU và tên vải"); return; }
+    const sku = item.sku.trim().toUpperCase();
+    const payload = { ten_vt: item.ten_vt.trim(), dvt: item.dvt || "kg", ton_kho: Number(item.ton_kho) || 0, don_gia: Number(item.don_gia) || 0, gia_nhuom_mac_dinh: Number(item.gia_nhuom_mac_dinh) || null, loai: "Vai" };
+    const { error } = mode === "add"
+      ? await sb.from("kho").insert({ sku, ...payload })
+      : await sb.from("kho").update(payload).eq("sku", sku);
+    if (error) { toast.error(error.message); return; }
+    toast.success(mode === "add" ? "Đã thêm mã vải mới" : "Đã cập nhật");
+    setKhoModal({ open: false, mode: "add", item: {} });
+    await load();
+  };
+
+  const deleteVai = async (sku: string, tenVt: string, tonKho: number) => {
+    if (!sb) return;
+    if (tonKho > 0) { toast.error(`Không thể xóa ${sku} — còn ${tonKho.toLocaleString()}kg trong kho`); return; }
+    if (!window.confirm(`Xóa mã vải "${sku} · ${tenVt}" khỏi kho vải TP?`)) return;
+    const { error } = await sb.from("kho").delete().eq("sku", sku);
+    if (error) { toast.error(error.message); return; }
+    toast.success("Đã xóa"); await load();
   };
 
   const conHang  = kho.filter((x) => x.ton_kho > 0);
@@ -2164,7 +2214,13 @@ function KhoTPTonKho() {
             {hetHang.length > 0 && <span>Hết hàng: <b className="text-slate-400">{hetHang.length} loại</b></span>}
           </div>
         </div>
-        <DataViewToggle onChange={setViewMode} />
+        <div className="flex items-center gap-2">
+          <button onClick={() => setKhoModal({ open: true, mode: "add", item: { dvt: "kg", loai: "Vai" } })}
+            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">
+            ➕ Thêm màu
+          </button>
+          <DataViewToggle onChange={setViewMode} />
+        </div>
       </div>
 
       {kho.length === 0 ? (
@@ -2190,8 +2246,18 @@ function KhoTPTonKho() {
                   )}
                 </div>
                 <div className="p-3">
-                  <div className={`font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</div>
-                  <div className="truncate text-sm text-slate-600">{item.ten_vt}</div>
+                  <div className="flex items-start justify-between gap-1">
+                    <div>
+                      <div className={`font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</div>
+                      <div className="truncate text-sm text-slate-600">{item.ten_vt}</div>
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item, ton_kho: item.ton_kho, don_gia: item.don_gia } })}
+                        className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] hover:bg-slate-200" title="Sửa">✏️</button>
+                      <button onClick={() => deleteVai(item.sku, item.ten_vt, item.ton_kho)}
+                        className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] hover:bg-red-100" title="Xóa (chỉ khi hết hàng)">🗑️</button>
+                    </div>
+                  </div>
 
                   <div className="mt-2 flex items-center justify-between text-xs">
                     <span className="text-slate-400">Giá nhuộm</span>
@@ -2242,6 +2308,7 @@ function KhoTPTonKho() {
                 <th className="px-3 py-2 text-right">Giá nhuộm</th>
                 <th className="px-3 py-2 text-right">Tồn kho</th>
                 <th className="px-3 py-2 text-center">Trạng thái</th>
+                <th className="px-3 py-2"></th>
               </tr>
             </thead>
             <tbody>
@@ -2269,11 +2336,77 @@ function KhoTPTonKho() {
                         ? <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">Hết hàng</span>
                         : <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">Còn hàng</span>}
                     </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex gap-1 justify-center">
+                        <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
+                          className="rounded bg-slate-100 px-2 py-1 text-xs hover:bg-slate-200" title="Sửa">✏️</button>
+                        <button onClick={() => deleteVai(item.sku, item.ten_vt, item.ton_kho)}
+                          className="rounded bg-red-50 px-2 py-1 text-xs hover:bg-red-100" title="Xóa (chỉ khi hết hàng)">🗑️</button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Modal Thêm / Sửa mã vải */}
+      {khoModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <h3 className="mb-4 font-bold text-emerald-700">
+              {khoModal.mode === "add" ? "➕ Thêm mã vải mới" : `✏️ Sửa ${khoModal.item.sku}`}
+            </h3>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Mã SKU *</label>
+                  <input disabled={khoModal.mode === "edit"}
+                    value={khoModal.item.sku || ""}
+                    onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, sku: e.target.value } }))}
+                    placeholder="VAI-21"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono uppercase disabled:bg-slate-50" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Đơn vị</label>
+                  <input value={khoModal.item.dvt || "kg"}
+                    onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, dvt: e.target.value } }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Tên vải / màu *</label>
+                <input value={khoModal.item.ten_vt || ""}
+                  onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, ten_vt: e.target.value } }))}
+                  placeholder="VD: TRẮNG SỮA, XÁM CHÌ 035..."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Tồn kho (kg)</label>
+                  <input type="number" min={0} value={khoModal.item.ton_kho ?? ""}
+                    onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, ton_kho: Number(e.target.value) } }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Giá nhuộm (đ/kg)</label>
+                  <input type="number" min={0} value={khoModal.item.gia_nhuom_mac_dinh ?? ""}
+                    onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, gia_nhuom_mac_dinh: Number(e.target.value) } }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right" />
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button onClick={() => setKhoModal({ open: false, mode: "add", item: {} })}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm hover:bg-slate-50">Huỷ</button>
+              <button onClick={saveVai}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700">
+                {khoModal.mode === "add" ? "Thêm vào kho" : "Lưu"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
