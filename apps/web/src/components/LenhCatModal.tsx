@@ -1768,8 +1768,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
 
   const tongChiPhiCoDinh = Object.values(chiPhiCoDinh).reduce((a, b) => a + b, 0);
   const validTongSL_Colors = Math.max(1, dsMau.reduce((s, m) => s + (m.slDuKien || 0), 0));
-  const binhQuanVai = tongTienVai / validTongSL_Colors_Colors;
-  const giaVonBinhQuan = binhQuanVai + (tongTienPhuLieu / validTongSL_Colors_Colors) + giaCong1SP + tongChiPhiCoDinh;
+  const binhQuanVai = tongTienVai / validTongSL_Colors;
+  const giaVonBinhQuan = binhQuanVai + (tongTienPhuLieu / validTongSL_Colors) + giaCong1SP + tongChiPhiCoDinh;
 
   // ============ IN PHIẾU LỆNH CẮT & KIỂM ĐẾM CHUẨN A4 ============
   const currentPrintData = useMemo(() => ({
