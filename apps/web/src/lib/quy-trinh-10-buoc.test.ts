@@ -1,0 +1,541 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  productionStageRank,
+  isCuttingStage,
+  isInTheuStage,
+  isMayStage,
+  isQCStage,
+  isKhuyNutStage,
+  isUiStage,
+  isDongGoiStage,
+  isNhapKhoStage,
+} from "./production-stage-order";
+import {
+  buildChiTietMauFromSizes,
+  congDoanKeTiep,
+  congDoanTienQuyet,
+  congDoanTruoc,
+  ghepAoQuanTheoSize,
+  kiemTraKhopBo,
+  kiemTraTruocHoanThanh,
+  laHangBo,
+  sanSangChoCongDoan,
+  scaleChiTietMauByTarget,
+  sortPhanCongTheoQuyTrinh,
+  thongKeLoiLenhCat,
+  tinhTongKetCuoiLenhCat,
+  tongHopChuyenKhauTheoMau,
+  tranSoLuong,
+} from "./data/cong-doan-helper";
+import { prepareStageTransfer } from "./stage-transition";
+import { applyStageColorEntries } from "./stage-color-input";
+import type { LenhCat, CongDoanItem } from "./data/lenh-cat-store";
+
+function makeStage(
+  id: string,
+  tenCongDoan: string,
+  overrides: Record<string, unknown> = {}
+): CongDoanItem {
+  return {
+    id,
+    tenCongDoan,
+    loaiNguoi: "noi_bo",
+    nguoiMa: "NV001",
+    nguoiTen: "Nhân sự test",
+    donGia: 5000,
+    soLuong: 500,
+    thanhTien: 2500000,
+    daThanhToan: 0,
+    conLai: 2500000,
+    trangThaiTT: "chua_tra",
+    trangThaiCD: "cho_giao",
+    ...overrides,
+  } as CongDoanItem;
+}
+
+function makeOrder(overrides: Partial<LenhCat> = {}): LenhCat {
+  return {
+    id: "LC-TEST-001",
+    loaiLenh: "HangNha",
+    khachHang: "Nội bộ",
+    loaiSP: "AoTru",
+    maSP: "AT-001",
+    tenSP: "Áo Trụ Test",
+    tongSL: 500,
+    tongSLThucTe: 500,
+    hanHoanThanh: "2026-12-31",
+    tiLeSize: "S:M:L",
+    dsMau: [
+      {
+        ten: "Đen",
+        maVai: "V-DEN",
+        dinhMuc: 0.25,
+        slDuKien: 300,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [
+          { size: "S", sl: 100 },
+          { size: "M", sl: 100 },
+          { size: "L", sl: 100 },
+        ],
+      },
+      {
+        ten: "Trắng",
+        maVai: "V-TRANG",
+        dinhMuc: 0.25,
+        slDuKien: 200,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [
+          { size: "S", sl: 50 },
+          { size: "M", sl: 100 },
+          { size: "L", sl: 50 },
+        ],
+      },
+    ],
+    dsPhuLieu: [],
+    phanCong: [],
+    chiPhiCoDinh: {},
+    phuTrachCat: "NV006",
+    phuTrachSX: "NV008",
+    ghiChu: "",
+    trangThai: "DangCat",
+    phienBanDinhMuc: 1,
+    ngayTao: "2026-12-01",
+    nguoiTao: "Admin",
+    ...overrides,
+  };
+}
+
+test("1. Stage rank & matchers lock strict 10-step workflow even when phanCong array is shuffled", () => {
+  const cat = makeStage("cat", "Cắt");
+  const dap = makeStage("dap", "Dập");
+  const theu = makeStage("theu", "Thêu");
+  const mayAo = makeStage("mayAo", "May Áo");
+  const mayQuan = makeStage("mayQuan", "May Quần");
+  const qc = makeStage("qc", "QC (Kiểm tra chất lượng)");
+  const khuyNut = makeStage("khuyNut", "Khuy nút");
+  const ui = makeStage("ui", "Ủi");
+  const dongGoi = makeStage("dongGoi", "Đóng gói");
+  const nhapKho = makeStage("nhapKho", "Nhập kho");
+
+  assert.equal(isCuttingStage(cat), true);
+  assert.equal(isInTheuStage(dap), true);
+  assert.equal(isInTheuStage(theu), true);
+  assert.equal(isMayStage(mayAo), true);
+  assert.equal(isMayStage(mayQuan), true);
+  assert.equal(isQCStage(qc), true);
+  assert.equal(isKhuyNutStage(khuyNut), true);
+  assert.equal(isUiStage(ui), true);
+  assert.equal(isDongGoiStage(dongGoi), true);
+  assert.equal(isNhapKhoStage(nhapKho), true);
+
+  // Shuffle order (simulating UI preset ordering bugs like Khuy nút before QC)
+  const shuffled = [dongGoi, khuyNut, nhapKho, mayQuan, qc, ui, cat, theu, mayAo, dap];
+  const sorted = sortPhanCongTheoQuyTrinh(shuffled);
+  const ranks = sorted.map((s) => productionStageRank(s));
+  assert.deepEqual(ranks, [0, 1, 1, 2, 2, 3, 4, 5, 6, 7]);
+
+  const lc = makeOrder({ loaiSP: "BoTru", phanCong: shuffled });
+  const prereqOfUi = congDoanTienQuyet(lc, ui).map((s) => s.id);
+  assert.deepEqual(prereqOfUi, ["khuyNut"]);
+
+  const prereqOfQc = congDoanTienQuyet(lc, qc).map((s) => s.id).sort();
+  assert.deepEqual(prereqOfQc, ["mayAo", "mayQuan"]);
+});
+
+test("2. Full 10-step calculation audit on 500-SP shirt order with parallel In+Theu and progressive defects", () => {
+  const cat = makeStage("cat", "Cắt", { trangThaiCD: "hoan_thanh" });
+  const stageIn = makeStage("in", "In", {
+    trangThaiCD: "hoan_thanh",
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 305, soLuongDat: 302, soLuongLoi: 3 },
+      { mau: "Trắng", soLuongNhan: 205, soLuongDat: 203, soLuongLoi: 2 },
+    ],
+  });
+  const stageTheu = makeStage("theu", "Thêu", {
+    trangThaiCD: "hoan_thanh",
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 305, soLuongDat: 300, soLuongLoi: 5 },
+      { mau: "Trắng", soLuongNhan: 205, soLuongDat: 202, soLuongLoi: 3 },
+    ],
+  });
+  const may = makeStage("may_ao", "May áo");
+  const qc = makeStage("qc", "QC Kiểm tra chất lượng");
+  const khuy = makeStage("khuy_nut", "Khuy nút");
+  const ui = makeStage("ui", "Tổ Ủi");
+  const dongGoi = makeStage("dong_goi", "Đóng gói");
+  const nhapKho = makeStage("nhap_kho", "Nhập kho");
+
+  const lc = makeOrder({
+    tongSL: 500,
+    tongSLThucTe: 510,
+    dsMau: [
+      {
+        ten: "Đen",
+        maVai: "V-DEN",
+        dinhMuc: 0.25,
+        slDuKien: 300,
+        slThucTe: 305,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [{ size: "S", sl: 100 }, { size: "M", sl: 100 }, { size: "L", sl: 100 }],
+        tyLeSizeChiTiet: {
+          cat: [{ size: "S", sl: 102 }, { size: "M", sl: 103 }, { size: "L", sl: 100 }],
+        },
+      },
+      {
+        ten: "Trắng",
+        maVai: "V-TRANG",
+        dinhMuc: 0.25,
+        slDuKien: 200,
+        slThucTe: 205,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [{ size: "S", sl: 50 }, { size: "M", sl: 100 }, { size: "L", sl: 50 }],
+        tyLeSizeChiTiet: {
+          cat: [{ size: "S", sl: 52 }, { size: "M", sl: 103 }, { size: "L", sl: 50 }],
+        },
+      },
+    ],
+    phanCong: [cat, stageIn, stageTheu, may, qc, khuy, ui, dongGoi, nhapKho],
+  });
+
+  // Step 3: Tổ Cắt derives color totals accurately from TyLeSizeModal (510 SP)
+  const catChiTiet = buildChiTietMauFromSizes(lc, "cat");
+  assert.deepEqual(
+    catChiTiet.map((c) => ({ mau: c.mau, dat: c.soLuongDat })),
+    [
+      { mau: "Đen", dat: 305 },
+      { mau: "Trắng", dat: 205 },
+    ]
+  );
+  cat.chiTietMau = catChiTiet;
+  assert.equal(kiemTraTruocHoanThanh(lc, cat).slDat, 510);
+
+  // Step 4 -> 5: May sees bottleneck from min(In=505, Theu=502) = 502 (NOT 505!)
+  assert.equal(congDoanTruoc(lc, may)?.id, "theu");
+  assert.equal(tranSoLuong(lc, may), 502);
+
+  // Reject if May tries to report 505 (exceeding Thêu's 502)
+  may.chiTietMau = [
+    { mau: "Đen", soLuongNhan: 305, soLuongDat: 305, soLuongLoi: 0 },
+    { mau: "Trắng", soLuongNhan: 200, soLuongDat: 200, soLuongLoi: 0 },
+  ];
+  assert.equal(kiemTraTruocHoanThanh(lc, may).ok, false);
+
+  // Valid May: 498 good + 4 defect = 502
+  may.chiTietMau = [
+    { mau: "Đen", soLuongNhan: 300, soLuongDat: 298, soLuongLoi: 2 },
+    { mau: "Trắng", soLuongNhan: 202, soLuongDat: 200, soLuongLoi: 2 },
+  ];
+  may.trangThaiCD = "hoan_thanh";
+  may.soLuongHoanThanh = 498;
+  assert.equal(kiemTraTruocHoanThanh(lc, may).ok, true);
+
+  // Step 6: QC approves 485 good & rejects 13 defect; color breakdown MUST sum to exactly 485 & 13
+  const scaledQC = scaleChiTietMauByTarget(may.chiTietMau, 485, 13, lc.dsMau);
+  assert.equal(scaledQC.reduce((s, m) => s + m.soLuongDat, 0), 485);
+  assert.equal(scaledQC.reduce((s, m) => s + m.soLuongLoi, 0), 13);
+  qc.chiTietMau = scaledQC;
+  qc.trangThaiCD = "hoan_thanh";
+  qc.soLuongHoanThanh = 485;
+  qc.soLuongDatCuoi = 485;
+  qc.soLuongLoi = 13;
+
+  // Step 7: Khuy nút cannot start before QC, can start once QC done; receives max 485
+  assert.equal(sanSangChoCongDoan(lc, khuy), true);
+  assert.equal(tranSoLuong(lc, khuy), 485);
+  khuy.chiTietMau = scaleChiTietMauByTarget(qc.chiTietMau, 482, 3, lc.dsMau);
+  assert.equal(kiemTraTruocHoanThanh(lc, khuy).ok, true);
+  khuy.trangThaiCD = "hoan_thanh";
+  khuy.soLuongHoanThanh = 482;
+
+  // Step 8: Ủi receives max 482
+  assert.equal(tranSoLuong(lc, ui), 482);
+  ui.chiTietMau = scaleChiTietMauByTarget(khuy.chiTietMau, 480, 2, lc.dsMau);
+  assert.equal(kiemTraTruocHoanThanh(lc, ui).ok, true);
+  ui.trangThaiCD = "hoan_thanh";
+  ui.soLuongHoanThanh = 480;
+
+  // Step 9: Đóng gói receives max 480, delivers 478 good + 2 defect
+  assert.equal(tranSoLuong(lc, dongGoi), 480);
+  dongGoi.chiTietMau = scaleChiTietMauByTarget(ui.chiTietMau, 478, 2, lc.dsMau);
+  assert.equal(kiemTraTruocHoanThanh(lc, dongGoi).ok, true);
+  dongGoi.trangThaiCD = "hoan_thanh";
+  dongGoi.soLuongHoanThanh = 478;
+
+  // Step 10: Hoàn Thiện summary math
+  const summary = tinhTongKetCuoiLenhCat(lc);
+  assert.equal(summary.catThucTe, 510);
+  assert.equal(summary.tongDat, 478);
+  assert.equal(summary.haoHutThucTe, 32); // 510 - 478 = 32
+  assert.equal(summary.finalStage?.id, "dong_goi");
+  assert.equal(summary.daHoanThanhCuoi, true);
+
+  const loiReport = thongKeLoiLenhCat(lc);
+  assert.equal(loiReport.tongSLCat, 510);
+  assert.equal(loiReport.khauLoiNhieuNhat?.congDoanId, "qc");
+  assert.equal(loiReport.khauLoiNhieuNhat?.slLoi, 13);
+});
+
+test("3. Set (Hàng Bộ) QC size-pairing & leftover prevention", () => {
+  const cat = makeStage("cat", "Cắt", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 400,
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 240, soLuongDat: 240, soLuongLoi: 0 },
+      { mau: "Navy", soLuongNhan: 160, soLuongDat: 160, soLuongLoi: 0 },
+    ],
+  });
+  const mayAo = makeStage("may_ao", "May áo", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 398,
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 240, soLuongDat: 238, soLuongLoi: 2 },
+      { mau: "Navy", soLuongNhan: 160, soLuongDat: 160, soLuongLoi: 0 },
+    ],
+  });
+  const mayQuan = makeStage("may_quan", "May quần", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 390,
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 240, soLuongDat: 235, soLuongLoi: 5 },
+      { mau: "Navy", soLuongNhan: 160, soLuongDat: 155, soLuongLoi: 5 },
+    ],
+  });
+  const qc = makeStage("qc", "QC (Kiểm tra chất lượng)");
+  const khuy = makeStage("khuy_nut", "Khuy nút");
+
+  // Note: loaiLenh is HangNha (never "bo"), loaiSP is BoTru -> laHangBo MUST return true!
+  const lc = makeOrder({
+    loaiLenh: "HangNha",
+    loaiSP: "BoTru",
+    tongSL: 400,
+    tongSLThucTe: 400,
+    phanCong: [cat, mayAo, mayQuan, qc, khuy],
+  });
+  assert.equal(laHangBo(lc), true);
+
+  // QC itself is allowed even when May Áo (398) !== May Quần (390)
+  assert.equal(kiemTraKhopBo(lc, qc).ok, true);
+  assert.equal(tranSoLuong(lc, qc), 390);
+
+  // Khuy nút CANNOT start until QC finishes
+  assert.equal(sanSangChoCongDoan(lc, khuy), false);
+
+  // Size-based set pairing at QC:
+  const denPair = ghepAoQuanTheoSize(
+    [{ size: "S", sl: 60 }, { size: "M", sl: 118 }, { size: "L", sl: 60 }],
+    [{ size: "S", sl: 59 }, { size: "M", sl: 120 }, { size: "L", sl: 56 }]
+  );
+  assert.equal(denPair.tongGhep, 233); // min(60,59)=59 + min(118,120)=118 + min(60,56)=56
+  assert.deepEqual(denPair.aoDuSizes, [{ size: "S", sl: 1 }, { size: "L", sl: 4 }]);
+  assert.deepEqual(denPair.quanDuSizes, [{ size: "M", sl: 2 }]);
+
+  const navyPair = ghepAoQuanTheoSize(
+    [{ size: "S", sl: 40 }, { size: "M", sl: 80 }, { size: "L", sl: 40 }],
+    [{ size: "S", sl: 38 }, { size: "M", sl: 77 }, { size: "L", sl: 40 }]
+  );
+  assert.equal(navyPair.tongGhep, 155); // 38 + 77 + 40
+
+  const tongBoQC = denPair.tongGhep + navyPair.tongGhep; // 388 Bộ (NOT 390 naive total!)
+  assert.equal(tongBoQC, 388);
+
+  qc.trangThaiCD = "hoan_thanh";
+  qc.chiTietMau = [
+    { mau: "Đen", soLuongNhan: 233, soLuongDat: 233, soLuongLoi: 0 },
+    { mau: "Navy", soLuongNhan: 155, soLuongDat: 155, soLuongLoi: 0 },
+  ];
+  qc.soLuongHoanThanh = 388;
+
+  // Once QC completes, downstream stages pass mismatch check and cap at 388 sets
+  assert.equal(sanSangChoCongDoan(lc, khuy), true);
+  assert.equal(kiemTraKhopBo(lc, khuy).ok, true);
+  assert.equal(tranSoLuong(lc, khuy), 388);
+
+  // Without QC stage at all, mismatched Áo vs Quần blocks Khuy nút
+  const lcNoQc = makeOrder({
+    loaiSP: "BoTru",
+    phanCong: [cat, mayAo, mayQuan, khuy],
+  });
+  assert.equal(kiemTraKhopBo(lcNoQc, khuy).ok, false);
+});
+
+test("4. Validation guards: block missing color input, zero counts, and ignore synthetic nhap_kho placeholder", () => {
+  const cat = makeStage("cat", "Cắt", {
+    trangThaiCD: "hoan_thanh",
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 300, soLuongDat: 300, soLuongLoi: 0 },
+      { mau: "Trắng", soLuongNhan: 200, soLuongDat: 200, soLuongLoi: 0 },
+    ],
+  });
+  const may = makeStage("may_ao", "May áo", { trangThaiCD: "dang_lam" });
+  const nhapKho = makeStage("nhap_kho", "Nhập kho", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 500,
+  });
+
+  const lc = makeOrder({
+    phanCong: [cat, may, nhapKho],
+  });
+
+  // Missing chiTietMau when order has real colors -> blocked
+  assert.equal(kiemTraTruocHoanThanh(lc, may).ok, false);
+
+  // Zero good + zero defect -> blocked
+  may.chiTietMau = [
+    { mau: "Đen", soLuongNhan: 300, soLuongDat: 0, soLuongLoi: 0 },
+    { mau: "Trắng", soLuongNhan: 200, soLuongDat: 0, soLuongLoi: 0 },
+  ];
+  assert.equal(kiemTraTruocHoanThanh(lc, may).ok, false);
+
+  // Summary must ignore placeholder nhap_kho and report actual cutting stage (500), not premature finished state
+  const summary = tinhTongKetCuoiLenhCat(lc);
+  assert.equal(summary.finalStage?.id, "cat");
+  assert.equal(summary.tongDat, 500);
+});
+
+test("5. Stage transfer & shortfall-as-defect recording from To Cat -> In/Theu -> To May", () => {
+  const cat = makeStage("cat", "Cắt", {
+    trangThaiCD: "dang_lam",
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 320, soLuongDat: 300, soLuongLoi: 0 },
+      { mau: "Trắng", soLuongNhan: 320, soLuongDat: 310, soLuongLoi: 0 },
+    ],
+  });
+  const inTheu = makeStage("in_theu", "In / Thêu", { trangThaiCD: "cho_giao" });
+  const mayAo = makeStage("may_ao", "May áo", { trangThaiCD: "cho_giao" });
+
+  const lc = makeOrder({
+    tongSL: 640,
+    dsMau: [
+      { ten: "Đen", maVai: "V-DEN", dinhMuc: 0.25, slDuKien: 320, ghiChu: "", img: "", phanBoSize: [{ size: "L", sl: 320 }] },
+      { ten: "Trắng", maVai: "V-TRANG", dinhMuc: 0.25, slDuKien: 320, ghiChu: "", img: "", phanBoSize: [{ size: "L", sl: 320 }] },
+    ],
+    phanCong: [cat, inTheu, mayAo],
+  });
+
+  // Next stage shown MUST be In / Thêu (because lc has In/Thêu)
+  assert.equal(congDoanKeTiep(lc, cat).label, "In / Thêu");
+
+  // If order skips In/Thêu, next stage from Cắt MUST directly be May áo
+  const lcNoIntd = makeOrder({ ...lc, phanCong: [cat, mayAo] });
+  assert.equal(congDoanKeTiep(lcNoIntd, cat).label, "May áo");
+
+  // Before transfer: In/Thêu is locked
+  assert.equal(sanSangChoCongDoan(lc, inTheu), false);
+
+  // All colors entered, but 610 < 640 -> shortfall 30 auto-recorded as Lỗi
+  const planCat = prepareStageTransfer({
+    lc,
+    pc: cat,
+    nextStatus: "hoan_thanh",
+    userName: "Anh Sang",
+  });
+  assert.equal(planCat.ok, true);
+  assert.equal(planCat.summary.daNhapDuMau, true);
+  assert.equal(planCat.summary.slDat, 610);
+  assert.equal(planCat.summary.slLoi, 30);
+  assert.equal(planCat.patchData?.soLuongHoanThanh, 610);
+  assert.equal(planCat.patchData?.soLuongLoi, 30);
+  assert.deepEqual(
+    planCat.patchData?.chiTietMau.map((c) => ({ mau: c.mau, dat: c.soLuongDat, loi: c.soLuongLoi })),
+    [
+      { mau: "Đen", dat: 300, loi: 20 },
+      { mau: "Trắng", dat: 310, loi: 10 },
+    ]
+  );
+
+  // Apply transfer to Cat -> In/Thêu immediately becomes ready & sees ceiling 610
+  const catDone: CongDoanItem = { ...cat, ...(planCat.patchData as any) };
+  const lcAfterCat = makeOrder({ ...lc, phanCong: [catDone, inTheu, mayAo] });
+  assert.equal(sanSangChoCongDoan(lcAfterCat, inTheu), true);
+  assert.equal(tranSoLuong(lcAfterCat, inTheu), 610);
+
+  // If user tries to transfer In/Thêu with only 1 of 2 colors entered without confirming -> cancelled
+  const inTheuPartial: CongDoanItem = {
+    ...inTheu,
+    trangThaiCD: "dang_lam",
+    chiTietMau: [{ mau: "Đen", soLuongNhan: 300, soLuongDat: 295, soLuongLoi: 5 }],
+  };
+  const lcPartial = makeOrder({ ...lcAfterCat, phanCong: [catDone, inTheuPartial, mayAo] });
+  const cancelledPlan = prepareStageTransfer({
+    lc: lcPartial,
+    pc: inTheuPartial,
+    confirmFn: () => false,
+  });
+  assert.equal(cancelledPlan.ok, false);
+  assert.equal(cancelledPlan.cancelled, true);
+
+  // With confirm = true -> missing color (Trắng 310) is recorded as Lỗi so total Lỗi = 5 + 310 = 315, Đạt = 295, and transfers to May áo
+  const confirmedPlan = prepareStageTransfer({
+    lc: lcPartial,
+    pc: inTheuPartial,
+    confirmFn: () => true,
+  });
+  assert.equal(confirmedPlan.ok, true);
+  assert.equal(confirmedPlan.nextInfo.label, "May áo");
+  assert.equal(confirmedPlan.summary.slDat, 295);
+  assert.equal(confirmedPlan.summary.slLoi, 315);
+  assert.equal(tongHopChuyenKhauTheoMau(lcPartial, inTheuPartial).mauChuaNhap.length, 1);
+});
+
+test("6. Duplicate color names (XANH NHỚT 069 x2) track per-index quantities independently", () => {
+  const cat = makeStage("cat", "Cắt", { trangThaiCD: "dang_lam" });
+  const inTheu = makeStage("in_theu", "In / Thêu");
+  const baseLc = makeOrder({
+    tongSL: 240,
+    dsMau: [
+      {
+        ten: "CỎ ÚA 044", maVai: "VAI-1", dinhMuc: 0.25, slDuKien: 80, ghiChu: "", img: "",
+        phanBoSize: [{ size: "L", sl: 40 }, { size: "XL", sl: 40 }],
+      },
+      {
+        ten: "XANH NHỚT 069", maVai: "VAI-2", dinhMuc: 0.25, slDuKien: 80, ghiChu: "", img: "",
+        phanBoSize: [{ size: "L", sl: 40 }, { size: "XL", sl: 40 }],
+      },
+      {
+        ten: "XANH NHỚT 069", maVai: "VAI-3", dinhMuc: 0.25, slDuKien: 80, ghiChu: "", img: "",
+        phanBoSize: [{ size: "L", sl: 40 }, { size: "XL", sl: 40 }],
+      },
+    ],
+    phanCong: [cat, inTheu],
+  });
+
+  // Save color #0 (CỎ ÚA 044)
+  const step0 = applyStageColorEntries(baseLc, [{
+    pcId: "cat",
+    mauIdx: 0,
+    data: { mau: "CỎ ÚA 044", mauIdx: 0, soLuongNhan: 80, soLuongDat: 80, soLuongLoi: 0, sizes: [{ size: "L", sl: 40 }, { size: "XL", sl: 40 }] },
+  }]).lc;
+  // Save color #1 (first XANH NHỚT 069)
+  const step1 = applyStageColorEntries(step0, [{
+    pcId: "cat",
+    mauIdx: 1,
+    data: { mau: "XANH NHỚT 069", mauIdx: 1, soLuongNhan: 80, soLuongDat: 78, soLuongLoi: 2, sizes: [{ size: "L", sl: 39 }, { size: "XL", sl: 39 }] },
+  }]).lc;
+
+  // Color #2 (second XANH NHỚT 069) must still be considered NOT entered yet!
+  const partialCheck = tongHopChuyenKhauTheoMau(step1, step1.phanCong![0]);
+  assert.equal(partialCheck.daNhapDuMau, false);
+  assert.equal(partialCheck.soMauDaNhap, 2);
+
+  // Save color #2 (second XANH NHỚT 069) -> only dsMau[2] updates, dsMau[1] stays 78
+  const step2 = applyStageColorEntries(step1, [{
+    pcId: "cat",
+    mauIdx: 2,
+    data: { mau: "XANH NHỚT 069", mauIdx: 2, soLuongNhan: 80, soLuongDat: 80, soLuongLoi: 0, sizes: [{ size: "L", sl: 40 }, { size: "XL", sl: 40 }] },
+  }]).lc;
+
+  assert.deepEqual(step2.dsMau[1].tyLeSizeChiTiet?.cat, [{ size: "L", sl: 39 }, { size: "XL", sl: 39 }]);
+  assert.deepEqual(step2.dsMau[2].tyLeSizeChiTiet?.cat, [{ size: "L", sl: 40 }, { size: "XL", sl: 40 }]);
+
+  const fullCheck = tongHopChuyenKhauTheoMau(step2, step2.phanCong![0]);
+  assert.equal(fullCheck.ok, true);
+  assert.equal(fullCheck.daNhapDuMau, true);
+  assert.equal(fullCheck.soMauDaNhap, 3);
+  assert.equal(fullCheck.slDat, 238);
+  assert.equal(fullCheck.slLoi, 2);
+});

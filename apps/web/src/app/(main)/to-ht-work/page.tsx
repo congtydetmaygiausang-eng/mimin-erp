@@ -15,7 +15,8 @@ import { ClipboardList, CheckCircle2, Package, Shirt, Clock, Box, AlertTriangle 
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
-import { kiemTraTruocHoanThanh, thongKeLoiLenhCat } from "@/lib/data/cong-doan-helper";
+import { kiemTraTruocHoanThanh, soLuongDatCuaCongDoan, thongKeLoiLenhCat } from "@/lib/data/cong-doan-helper";
+import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isQCStage, isUiStage, productionStageRank } from "@/lib/production-stage-order";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { useSession } from "@/components/session-provider";
@@ -36,13 +37,10 @@ export default function UiHoanThienPage() {
 
   function getHTPC(lc: any) {
     return lc.phanCong?.filter((pc: any) => {
+      if (isQCStage(pc) || isNhapKhoStage(pc)) return false;
       const tc = pc.tenCongDoan?.toLowerCase() || "";
-      const isHT = pc.id === "ui" || pc.id === "dongGoi" ||
-                   tc.includes("ủi") ||
-                   tc.includes("đóng gói") ||
-                   tc.includes("khuy nút") ||
+      const isHT = isKhuyNutStage(pc) || isUiStage(pc) || isDongGoiStage(pc) ||
                    tc.includes("gấp mác") ||
-                   tc.includes("kiểm tra") ||
                    tc.includes("hoàn thiện");
 
       if (LOCAL_ACCOUNT_MODE) return isHT && canAccessStage(localActiveAccount(), pc, "view", can);
@@ -71,59 +69,78 @@ export default function UiHoanThienPage() {
 
   const handleNhapKho = async (lc: LenhCat, tongDat: number) => {
     try {
-      capNhatTrangThai(lc.id, "HoanThanh", null);
-      // Tự động chốt và chuyển công nợ toàn bộ công đoạn vào sổ công nợ theo SL thực tế
-      dongBoToanBoCongNoTuLenhCat(lc, { soLuongChot: tongDat });
-
-      const dongGoiPCs = getHTPC(lc);
-      
-      // Đánh dấu toàn bộ công đoạn HT là hoàn thành khi nhập kho
-      dongGoiPCs.forEach((pc: any) => {
-        if (pc.trangThaiCD !== "hoan_thanh") {
-          capNhatCongDoan(lc.id, pc.id, { 
-            trangThaiCD: "hoan_thanh", 
-            soLuongHoanThanh: pc.soLuong || tongDat 
-          });
-        }
-      });
-
-      // Cập nhật luôn công đoạn "Nhập kho" thành xanh
-      const nhapKhoPC = lc.phanCong?.find((pc: any) => pc.id === "nhap_kho" || pc.tenCongDoan?.toLowerCase().includes("nhập kho"));
-      if (nhapKhoPC && nhapKhoPC.trangThaiCD !== "hoan_thanh") {
-        capNhatCongDoan(lc.id, nhapKhoPC.id, { 
-          trangThaiCD: "hoan_thanh", 
-          soLuongHoanThanh: tongDat 
-        });
+      if (lc.trangThai === "HoanThanh") {
+        toast.info(`Lệnh cắt ${lc.id} đã hoàn thành và nhập kho trước đó.`);
+        return;
       }
 
-      const chiTietMauAll: any[] = dongGoiPCs.flatMap((pc: any) => pc.chiTietMau || []);
+      const dongGoiPCs = getHTPC(lc);
+      const htIds = new Set(dongGoiPCs.map((pc: any) => pc.id));
+      const today = new Date().toISOString().split("T")[0];
+
+      // Cập nhật toàn bộ công đoạn Hoàn Thiện & Nhập kho trong một lần ghi (tránh stale-closure ghi đè)
+      const updatedPhanCong = (lc.phanCong || []).map((pc: any) => {
+        if (htIds.has(pc.id) && pc.trangThaiCD !== "hoan_thanh") {
+          const slStage = soLuongDatCuaCongDoan(lc, pc) ?? pc.soLuong ?? tongDat;
+          return {
+            ...pc,
+            trangThaiCD: "hoan_thanh" as const,
+            soLuongHoanThanh: slStage,
+            soLuongDatCuoi: slStage,
+            ngayHoanThanh: pc.ngayHoanThanh || today,
+          };
+        }
+        if (isNhapKhoStage(pc) && pc.trangThaiCD !== "hoan_thanh") {
+          return {
+            ...pc,
+            trangThaiCD: "hoan_thanh" as const,
+            soLuongHoanThanh: tongDat,
+            soLuongDatCuoi: tongDat,
+            ngayHoanThanh: pc.ngayHoanThanh || today,
+          };
+        }
+        return pc;
+      });
+
+      const updatedLC: LenhCat = { ...lc, phanCong: updatedPhanCong, trangThai: "HoanThanh" };
+      await suaLenhCat(lc.id, { phanCong: updatedPhanCong, trangThai: "HoanThanh" }, user as any);
+      // Chốt công nợ bằng bản ghi đã cập nhật đầy đủ trạng thái hoan_thanh
+      dongBoToanBoCongNoTuLenhCat(updatedLC, { soLuongChot: tongDat });
+
+      // Ưu tiên lấy chiTietMau từ khâu Đóng gói / công đoạn Hoàn Thiện cấp cao nhất
+      const finalStagePC =
+        [...dongGoiPCs]
+          .filter((pc: any) => Array.isArray(pc.chiTietMau) && pc.chiTietMau.length > 0)
+          .sort((a: any, b: any) => productionStageRank(b) - productionStageRank(a))[0];
+      const chiTietMauAll: any[] = finalStagePC?.chiTietMau || [];
       const dsMauLC = lc.dsMau && lc.dsMau.length > 0 ? lc.dsMau : [{ ten: "Mặc định", img: "" }];
 
       const giaVon1SP = Math.round(
         lc.bangCOGS?.giaVonBinhQuan || lc.bangCOGS?.giaVon1SP || 0
       );
 
-      const fallbackImg = lc.dsMau?.[0]?.img || "";
       let remaining = tongDat;
       const newSPs: SanPhamTP[] = dsMauLC.map((m: any, idx: number) => {
         const ct = chiTietMauAll.find((c: any) => c.mau === m.ten);
         let sl = ct?.soLuongDat ?? Math.round(tongDat / dsMauLC.length);
         if (idx === dsMauLC.length - 1 && !ct?.soLuongDat) {
-          sl = remaining;
+          sl = Math.max(0, remaining);
         }
         remaining -= sl;
 
-        const chiTietSz = ct?.sizes || m.phanBoSize || [];
+        const chiTietSz = ct?.sizes || m.tyLeSizeChiTiet?.[finalStagePC?.id] || m.phanBoSize || [];
         const strTiLeSize = chiTietSz.filter((x: any) => x.sl > 0).map((x: any) => `${x.size}:${x.sl}`).join(", ");
+        const variantKey = String(m.maSKU || m.ten || idx).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]/g, "-").toUpperCase();
         return {
-          id: `SP-${Date.now()}-${idx}`,
+          id: `TP-${lc.id}-${variantKey}`,
           maSP: lc.maSP || lc.id,
           tenSP: lc.tenSP || "",
           phanLoai: "Áo",
           mau: m.ten,
           size: "Nhiều size",
           lsx: lc.id,
-          ngayNhap: new Date().toISOString().split("T")[0],
+          maLenhCat: lc.id,
+          ngayNhap: today,
           soLuong: sl,
           donGia: giaVon1SP,
           giaTri: sl * giaVon1SP,
@@ -137,9 +154,9 @@ export default function UiHoanThienPage() {
       });
 
       const khoKey = "mimin_kho_thanh_pham_v2";
-      const currentKho = JSON.parse(localStorage.getItem(khoKey) || "[]");
-      currentKho.push(...newSPs);
-      localStorage.setItem(khoKey, JSON.stringify(currentKho));
+      const currentKho = JSON.parse(localStorage.getItem(khoKey) || "[]") as SanPhamTP[];
+      const incomingIds = new Set(newSPs.map((sp) => sp.id));
+      localStorage.setItem(khoKey, JSON.stringify([...newSPs, ...currentKho.filter((sp) => !incomingIds.has(sp.id))]));
       
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent(KHO_TP_CHANGED_EVENT));
@@ -309,8 +326,10 @@ export default function UiHoanThienPage() {
         stage="hoan-thien"
         stageKeyword="ui"
         getStagePC={(lc) => getHTPC(lc)?.[0]}
-        onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
+        extraActionLabel="Đối soát"
+        onExtraActionClick={(lc) => setSelectedDoiSoatLc(lc)}
         emptyMessage="Chưa có lô nào cần hoàn thiện"
         renderCard={(lc) => {
 
@@ -322,7 +341,7 @@ export default function UiHoanThienPage() {
               <LenhCatCardV2
                 key={lc.id}
                 lc={lc}
-                onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
                   isLCDone ? (
@@ -392,10 +411,15 @@ export default function UiHoanThienPage() {
           onClose={() => setSelectedMau(null)}
           lc={selectedMau.lc}
           mau={selectedMau.mau}
+          mauIndex={selectedMau.mauIdx}
           currentPCs={getHTPC(selectedMau.lc).filter((pc: any) => pc.trangThaiCD === "dang_lam")}
-          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, data }]); }}
+          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}
-          onNextColor={(nextMau) => setSelectedMau(prev => prev ? { lc: prev.lc, mau: prev.lc.dsMau?.find(mau => mau.ten === nextMau.ten) || nextMau } : null)}
+          onNextColor={(nextMau, nextIdx) => setSelectedMau(prev => prev ? {
+            lc: prev.lc,
+            mau: (typeof nextIdx === "number" ? prev.lc.dsMau?.[nextIdx] : undefined) || nextMau,
+            mauIdx: nextIdx,
+          } : null)}
         />
       )}
 

@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "isolatedModules": false,
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "noEmit": false,
+    "outDir": ".test-dist-workflow",
+    "rootDir": "src",
+    "plugins": []
+  },
+  "include": [
+    "src/lib/quy-trinh-10-buoc.test.ts"
+  ]
+}

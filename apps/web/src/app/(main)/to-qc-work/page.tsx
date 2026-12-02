@@ -8,7 +8,8 @@ import { ShieldCheck, CheckCircle2, XCircle, ClipboardCheck, History, RotateCcw,
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat, type LichSuQCItem, type MauVai } from "@/lib/data/lenh-cat-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
-import { ghepAoQuanTheoSize } from "@/lib/data/cong-doan-helper";
+import { congDoanKeTiep, ghepAoQuanTheoSize, laHangBo, scaleChiTietMauByTarget, tongHopChuyenKhauTheoMau, tongKhaiBao } from "@/lib/data/cong-doan-helper";
+import { isMayStage, isQCStage } from "@/lib/production-stage-order";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { applyStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
@@ -23,14 +24,39 @@ const LOAI_LOI_OPTIONS = [
 const KHAU_GAY_LOI_OPTIONS = ["Tổ Cắt", "Xưởng In/Thêu", "Tổ May", "Khác"];
 
 export default function UiQCPage() {
-  const [selection, setSelectedMau] = useState<{lc: LenhCat, mau: MauVai} | null>(null);
+  const [selection, setSelectionState] = useState<{lc: LenhCat, mau: MauVai, mauIdx?: number} | null>(null);
   const { dsLenhCat, capNhatCongDoan, suaLenhCat } = useLenhCat();
   const [viewDetailId, setViewDetailId] = useState<string | null>(null);
-  const { themPhanCong } = usePhanCong();
+  const { themPhanCong, upsertTuLenhCat } = usePhanCong();
   const { user } = useSession();
+  const setSelectedMau = (
+    next: {lc: LenhCat, mau: MauVai, mauIdx?: number} | null | ((prev: {lc: LenhCat, mau: MauVai, mauIdx?: number} | null) => {lc: LenhCat, mau: MauVai, mauIdx?: number} | null)
+  ) => {
+    setSelectionState(prev => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      if (!resolved) return null;
+      const idx = typeof resolved.mauIdx === "number" && resolved.mauIdx >= 0 && resolved.mauIdx < (resolved.lc.dsMau?.length || 0)
+        ? resolved.mauIdx
+        : (() => {
+            const byRef = resolved.lc.dsMau?.indexOf(resolved.mau) ?? -1;
+            if (byRef >= 0) return byRef;
+            const byName = resolved.lc.dsMau?.findIndex(m => m.ten === resolved.mau.ten) ?? -1;
+            return byName >= 0 ? byName : undefined;
+          })();
+      return {
+        ...resolved,
+        mauIdx: idx,
+        mau: (typeof idx === "number" ? resolved.lc.dsMau?.[idx] : undefined) || resolved.mau,
+      };
+    });
+  };
   const liveLC = selection && (dsLenhCat.find(lc => lc.id === selection.lc.id) || selection.lc);
   const selectedMau = selection && liveLC ? {
-    lc: liveLC, mau: liveLC.dsMau?.find(mau => mau.ten === selection.mau.ten) || selection.mau,
+    lc: liveLC,
+    mauIdx: typeof selection.mauIdx === "number" && selection.mauIdx >= 0 && selection.mauIdx < (liveLC.dsMau?.length || 0)
+      ? selection.mauIdx
+      : (liveLC.dsMau?.findIndex(mau => mau.ten === selection.mau.ten) ?? -1),
+    mau: (typeof selection.mauIdx === "number" ? liveLC.dsMau?.[selection.mauIdx] : undefined) || liveLC.dsMau?.find(mau => mau.ten === selection.mau.ten) || selection.mau,
   } : null;
 
   // State nhập liệu QC - key = `${lcId}_${pcId}`
@@ -43,9 +69,7 @@ export default function UiQCPage() {
   const [uploadModal, setUploadModal] = useState<{ lc: LenhCat; pc: any } | null>(null);
 
   function getMayPC(lc: any) {
-    return lc.phanCong?.filter((pc: any) =>
-      (pc.id === "mayAo" || pc.id === "mayQuan" || pc.id === "may_ao" || pc.id === "may_quan" || pc.tenCongDoan?.toLowerCase().includes("may"))
-    ) || [];
+    return lc.phanCong?.filter((pc: any) => isMayStage(pc)) || [];
   }
 
   // Tính SL đạt tạm từ lịch sử QC (các lần trả lỗi có slDat > 0)
@@ -94,7 +118,12 @@ export default function UiQCPage() {
   const handleSaveColorBatch = async (entries: StageColorEntry[]): Promise<boolean> => {
     if (!selectedMau || !user) return false;
     const currentLC = dsLenhCat.find(lc => lc.id === selectedMau.lc.id) || selectedMau.lc;
-    const { lc: updatedLC, totals } = applyStageColorEntries(currentLC, entries);
+    const resolvedIdx = selectedMau.mauIdx >= 0 ? selectedMau.mauIdx : undefined;
+    const normalizedEntries = entries.map(entry => ({
+      ...entry,
+      mauIdx: entry.mauIdx ?? resolvedIdx,
+    }));
+    const { lc: updatedLC, totals } = applyStageColorEntries(currentLC, normalizedEntries);
     try {
       // Save áo/quần together, preserving the other colors and stages.
       await suaLenhCat(currentLC.id, { dsMau: updatedLC.dsMau, phanCong: updatedLC.phanCong }, user);
@@ -106,7 +135,8 @@ export default function UiQCPage() {
       ) }));
       setSelectedMau(prev => prev ? {
         lc: updatedLC,
-        mau: updatedLC.dsMau?.find(mau => mau.ten === prev.mau.ten) || prev.mau,
+        mauIdx: prev.mauIdx,
+        mau: (typeof prev.mauIdx === "number" ? updatedLC.dsMau?.[prev.mauIdx] : undefined) || updatedLC.dsMau?.find(mau => mau.ten === prev.mau.ten) || prev.mau,
       } : null);
       toast.success("Đã lưu thông tin màu " + selectedMau.mau.ten);
       return true;
@@ -131,16 +161,48 @@ export default function UiQCPage() {
     const idAo = mayAoPC ? mayAoPC.id : "may_ao";
     const idQuan = mayQuanPC ? mayQuanPC.id : "may_quan";
 
+    const scaleCatSizesToQty = (catSizes: { size: string; sl: number }[], targetQty: number) => {
+      if (!catSizes || catSizes.length === 0) return [];
+      const sumCat = catSizes.reduce((s, r) => s + (Number(r.sl) || 0), 0);
+      if (sumCat <= 0 || sumCat === targetQty) return catSizes;
+      if (targetQty <= 0) return catSizes.map((r) => ({ ...r, sl: 0 }));
+      const exact = catSizes.map((r) => ((Number(r.sl) || 0) / sumCat) * targetQty);
+      const floored = exact.map((v) => Math.floor(v));
+      let rem = targetQty - floored.reduce((s, v) => s + v, 0);
+      const order = exact.map((v, idx) => ({ idx, frac: v - floored[idx] })).sort((a, b) => b.frac - a.frac);
+      for (let i = 0; i < order.length && rem > 0; i++) {
+        floored[order[i].idx] += 1;
+        rem -= 1;
+      }
+      return catSizes.map((r, idx) => ({ ...r, sl: floored[idx] }));
+    };
+
+    const kbAo = tongKhaiBao(mayAoPC);
+    const kbQuan = tongKhaiBao(mayQuanPC);
     const ds = (lc.dsMau || []) as MauVai[];
     let hasAnySizeInput = false;
 
     const perMau = ds.map((mau) => {
       let aoSizes = mau.tyLeSizeChiTiet?.[idAo];
       let quanSizes = mau.tyLeSizeChiTiet?.[idQuan];
-      
-      // Auto-Cascade fallback: If QC/May didn't enter sizes, fallback to 'cat'
-      if (!aoSizes || aoSizes.length === 0) aoSizes = mau.tyLeSizeChiTiet?.["cat"] || [];
-      if (!quanSizes || quanSizes.length === 0) quanSizes = mau.tyLeSizeChiTiet?.["cat"] || [];
+      const catSizes = mau.tyLeSizeChiTiet?.["cat"] || [];
+
+      if (!aoSizes || aoSizes.length === 0) {
+        if (kbAo.daKhaiBao) {
+          const mauDecl = mayAoPC?.chiTietMau?.find((c: any) => c.mau === mau.ten);
+          aoSizes = scaleCatSizesToQty(catSizes, mauDecl ? (Number(mauDecl.soLuongDat) || 0) : kbAo.slDat);
+        } else {
+          aoSizes = catSizes;
+        }
+      }
+      if (!quanSizes || quanSizes.length === 0) {
+        if (kbQuan.daKhaiBao) {
+          const mauDecl = mayQuanPC?.chiTietMau?.find((c: any) => c.mau === mau.ten);
+          quanSizes = scaleCatSizesToQty(catSizes, mauDecl ? (Number(mauDecl.soLuongDat) || 0) : kbQuan.slDat);
+        } else {
+          quanSizes = catSizes;
+        }
+      }
 
       if ((aoSizes && aoSizes.length > 0) || (quanSizes && quanSizes.length > 0)) {
         hasAnySizeInput = true;
@@ -157,7 +219,7 @@ export default function UiQCPage() {
     // Nếu có DỮ LIỆU SIZE (từ Cắt, May, hoặc QC) thì mới tính Ghép theo size
     if (hasAnySizeInput) {
       const tongGhep = perMau.reduce((s, x) => s + x.ket.tongGhep, 0);
-      return { perMau, chuaSanSang, tongGhep, sanSang: chuaSanSang.length === 0 && perMau.length > 0 };
+      return { perMau, chuaSanSang, tongGhep, sanSang: chuaSanSang.length === 0 && perMau.length > 0, idAo, idQuan };
     }
 
     // NẾU KHÔNG CÓ BẤT KỲ DỮ LIỆU SIZE NÀO (Lệnh cũ, hoặc không dùng chi tiết màu)
@@ -170,26 +232,29 @@ export default function UiQCPage() {
       perMau, 
       chuaSanSang: [], // Xoá danh sách chưa sẵn sàng để cho qua validation
       tongGhep, 
-      sanSang: true    // Luôn sẵn sàng nếu dùng mode tổng hợp
+      sanSang: true,    // Luôn sẵn sàng nếu dùng mode tổng hợp
+      idAo,
+      idQuan,
     };
   }
 
   // Khi tất cả các khâu May đã được QC duyệt (hoan_thanh), nhấn nút này để chốt toàn bộ khâu QC
-  function handleHoanTatQC(lc: LenhCat, bangChungURLs?: string[], chuKy?: string) {
-    const qcPC = lc.phanCong?.find((pc: any) => pc.id === "qc");
+  async function handleHoanTatQC(lc: LenhCat, bangChungURLs?: string[], chuKy?: string) {
+    const qcPC = lc.phanCong?.find((pc: any) => isQCStage(pc));
     if (!qcPC) return;
 
     const mayPCs = getMayPC(lc);
     if (mayPCs.length === 0) return;
 
-    const isBo = lc.loaiLenh?.toLowerCase().includes("bo") || mayPCs.length > 1;
+    const isBo = laHangBo(lc) || mayPCs.length > 1;
     const today = new Date().toISOString().slice(0, 10);
 
     if (!isBo) {
       const mayPC = mayPCs[0];
       const slQC = mayPC?.soLuongHoanThanh || 0;
+      const slQCLoi = Number((mayPC as any)?.soLuongLoi) || 0;
       
-      // Copy sizes and chiTietMau from May to QC for tracking
+      // Copy sizes and chiTietMau from May to QC for tracking (scaled đúng theo slQC)
       const newDsMau: MauVai[] = (lc.dsMau || []).map((mau) => {
         const maySizes = mayPC ? mau.tyLeSizeChiTiet?.[mayPC.id] || [] : [];
         return {
@@ -197,19 +262,15 @@ export default function UiQCPage() {
           tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [qcPC.id]: maySizes }
         };
       });
-      suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
+      await suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
 
-      const chiTietMauQC = (mayPC?.chiTietMau || []).map((c: any) => ({
-        mau: c.mau,
-        soLuongNhan: c.soLuongDat,
-        soLuongDat: c.soLuongDat,
-        soLuongLoi: 0,
-      }));
+      const chiTietMauQC = scaleChiTietMauByTarget(mayPC?.chiTietMau, slQC, slQCLoi, lc.dsMau);
 
       capNhatCongDoan(lc.id, qcPC.id, {
         trangThaiCD: "hoan_thanh",
         soLuongHoanThanh: slQC,
         soLuongDatCuoi: slQC,
+        soLuongLoi: slQCLoi,
         chiTietMau: chiTietMauQC,
         bangChungURLs: bangChungURLs || [],
         chuKy: chuKy || "",
@@ -255,7 +316,186 @@ export default function UiQCPage() {
       chuKy: chuKy || "",
       lichSuNhapSL: [{ ngay: today, loai: "qc_dat", soLuong: tongGhep, nguoiNhap: user?.name, ghiChu: "QC xác nhận Ghép Bộ theo size thành công" }],
     } as any);
-    toast.success(`🎉 Lệnh cắt ${lc.id} đã ghép Bộ xong (${tongGhep} bộ). Chuyển sang Hoàn Thiện!`);
+    const nextInfo = congDoanKeTiep(lc, qcPC);
+    toast.success(`🎉 Lệnh cắt ${lc.id} đã ghép Bộ xong (${tongGhep} bộ). Chuyển sang ${nextInfo.label}!`);
+  }
+
+  /**
+   * Chốt QC trực tiếp từ Modal nhập màu hoặc nút Chuyển trên Dạng Danh Sách:
+   * - Đóng trạng thái các khâu May (hoan_thanh) theo đúng Đạt/Lỗi đã khai báo.
+   * - Nếu là hàng Bộ, chạy ghép Áo+Quần theo size; nếu là hàng lẻ, scale chiTietMau theo SL Đạt/Lỗi.
+   * - Đánh dấu khâu QC = hoan_thanh để mở khóa ngay khâu kế tiếp (vd: Khuy nút).
+   */
+  async function handleQCChuyenKhau(lcTarget: LenhCat, forceRecordDefect = false): Promise<boolean> {
+    const mayPCs = getMayPC(lcTarget);
+    if (mayPCs.length === 0) {
+      toast.error("Không tìm thấy khâu May để kiểm tra QC.");
+      return false;
+    }
+
+    const plans = mayPCs.map((pc: any) => ({
+      pc,
+      summary: tongHopChuyenKhauTheoMau(lcTarget, pc),
+    }));
+
+    const invalid = plans.find((x: { pc: any; summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => !x.summary.ok);
+    if (invalid) {
+      toast.error(invalid.summary.loi || `Chưa đủ dữ liệu cho "${invalid.pc.tenCongDoan}".`, { duration: 6000 });
+      return false;
+    }
+
+    if (!forceRecordDefect) {
+      const missingList = plans.filter((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => !x.summary.daNhapDuMau);
+      if (missingList.length > 0) {
+        const names = missingList.map((x: { pc: any; summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => `${x.pc.tenCongDoan} (${x.summary.mauChuaNhap.join(", ")})`).join("; ");
+        const okConfirm = window.confirm(`Còn màu chưa nhập ở: ${names}. Nếu chuyển khâu ngay, phần chưa nhập sẽ tính là LỖI. Anh có chắc muốn chuyển khâu không?`);
+        if (!okConfirm) return false;
+      }
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const planMap = new Map(plans.map((x: { pc: any; summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => [x.pc.id, x.summary]));
+
+    const mayUpdatedPhanCong = (lcTarget.phanCong || []).map((p: any) => {
+      const sum = planMap.get(p.id) as ReturnType<typeof tongHopChuyenKhauTheoMau> | undefined;
+      if (!sum) return p;
+      const lichSuCu: LichSuQCItem[] = p.lichSuQC || [];
+      const newHistory: LichSuQCItem[] = [...lichSuCu, {
+        lan: lichSuCu.length + 1,
+        ngay: today,
+        slDat: sum.slDat,
+        slLoi: sum.slLoi,
+        nguoiKiem: user?.name || user?.email || undefined,
+        ketQua: "hoan_tat",
+        ghiChu: "QC kiểm tra & chuyển khâu",
+      }];
+      const donGia = Number(p.donGia) || 0;
+      const thanhTien = sum.slDat * donGia;
+      return {
+        ...p,
+        trangThaiCD: "hoan_thanh" as const,
+        soLuongHoanThanh: sum.slDat,
+        soLuongDatCuoi: sum.slDat,
+        soLuongLoi: sum.slLoi,
+        soLuongPhePham: sum.slLoi,
+        chiTietMau: sum.chiTietMauDayDu,
+        lichSuQC: newHistory,
+        thanhTien,
+        conLai: thanhTien - (Number(p.daThanhToan) || 0),
+        ngayHoanThanh: p.ngayHoanThanh || today,
+      };
+    });
+
+    const qcPC = mayUpdatedPhanCong.find((p: any) => isQCStage(p));
+    const isBo = laHangBo(lcTarget) || mayPCs.length > 1;
+    let nextDsMau: MauVai[] = (lcTarget.dsMau || []) as MauVai[];
+    let qcDat = 0;
+    let qcLoi = 0;
+    let finalPhanCong = mayUpdatedPhanCong;
+
+    if (qcPC) {
+      if (isBo) {
+        const lcWithMay: LenhCat = { ...lcTarget, phanCong: mayUpdatedPhanCong };
+        const { perMau, chuaSanSang, tongGhep, sanSang } = tinhGhepBoLenhCat(lcWithMay);
+        if (!sanSang) {
+          toast.error(`Chưa thể Ghép Bộ: màu ${chuaSanSang.join(", ")} chưa đủ dữ liệu Áo & Quần.`);
+          return false;
+        }
+        nextDsMau = nextDsMau.map((mau) => {
+          const found = perMau.find((x) => x.mau.ten === mau.ten);
+          if (!found) return mau;
+          return {
+            ...mau,
+            tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [qcPC.id]: found.ket.ghepSizes },
+            aoDuTheoSize: found.ket.aoDuSizes,
+            quanDuTheoSize: found.ket.quanDuSizes,
+          };
+        });
+        qcDat = tongGhep;
+        const mayMinDat = Math.min(...plans.map((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => x.summary.slDat));
+        const mayMaxLoi = Math.max(...plans.map((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => x.summary.slLoi));
+        qcLoi = mayMaxLoi + Math.max(0, mayMinDat - tongGhep);
+        const chiTietMauQC = perMau.map((x) => {
+          const nhanMau = x.ket.tongGhep;
+          return {
+            mau: x.mau.ten,
+            soLuongNhan: nhanMau,
+            soLuongDat: x.ket.tongGhep,
+            soLuongLoi: 0,
+          };
+        });
+        finalPhanCong = mayUpdatedPhanCong.map((p: any) =>
+          p.id === qcPC.id
+            ? {
+                ...p,
+                trangThaiCD: "hoan_thanh" as const,
+                soLuongHoanThanh: qcDat,
+                soLuongDatCuoi: qcDat,
+                soLuongLoi: qcLoi,
+                chiTietMau: chiTietMauQC,
+                ngayHoanThanh: today,
+                lichSuNhapSL: [...(p.lichSuNhapSL || []), { ngay: today, loai: "qc_dat" as const, soLuong: qcDat, nguoiNhap: user?.name, ghiChu: "QC ghép Bộ & chuyển khâu" }],
+              }
+            : p
+        );
+      } else {
+        const firstPlan = plans[0].summary;
+        const firstMay = plans[0].pc;
+        qcDat = firstPlan.slDat;
+        qcLoi = firstPlan.slLoi;
+        nextDsMau = nextDsMau.map((mau) => {
+          const maySizes = mau.tyLeSizeChiTiet?.[firstMay.id] || [];
+          return {
+            ...mau,
+            tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [qcPC.id]: maySizes },
+          };
+        });
+        const chiTietMauQC = scaleChiTietMauByTarget(firstPlan.chiTietMauDayDu, qcDat, qcLoi, nextDsMau);
+        finalPhanCong = mayUpdatedPhanCong.map((p: any) =>
+          p.id === qcPC.id
+            ? {
+                ...p,
+                trangThaiCD: "hoan_thanh" as const,
+                soLuongHoanThanh: qcDat,
+                soLuongDatCuoi: qcDat,
+                soLuongLoi: qcLoi,
+                chiTietMau: chiTietMauQC,
+                ngayHoanThanh: today,
+                lichSuNhapSL: [...(p.lichSuNhapSL || []), { ngay: today, loai: "qc_dat" as const, soLuong: qcDat, nguoiNhap: user?.name, ghiChu: "QC kiểm tra & chuyển khâu" }],
+              }
+            : p
+        );
+      }
+    } else {
+      qcDat = Math.min(...plans.map((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => x.summary.slDat));
+      qcLoi = Math.max(...plans.map((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => x.summary.slLoi));
+    }
+
+    await suaLenhCat(lcTarget.id, { dsMau: nextDsMau, phanCong: finalPhanCong }, user as any);
+
+    for (const p of finalPhanCong) {
+      if (p.trangThaiCD === "hoan_thanh" && p.nguoiMa && (Number(p.donGia) || 0) > 0) {
+        upsertTuLenhCat({
+          lenhCatId: lcTarget.id,
+          congDoan: p.tenCongDoan || "Gia công",
+          nguoiMa: p.nguoiMa,
+          nguoiTen: p.nguoiTen || "Chưa rõ",
+          donGia: p.donGia,
+          soLuongGiao: p.soLuongDatCuoi ?? p.soLuongHoanThanh ?? p.soLuong ?? 0,
+          ngayGiao: p.ngayNhanViec,
+          daThanhToan: p.daThanhToan || 0,
+        });
+      }
+    }
+
+    const updatedOrder: LenhCat = { ...lcTarget, dsMau: nextDsMau, phanCong: finalPhanCong };
+    const nextAfterQC = qcPC ? congDoanKeTiep(updatedOrder, qcPC) : congDoanKeTiep(updatedOrder, mayPCs[0]);
+    toast.success(
+      `✅ QC hoàn tất ${qcDat.toLocaleString("vi-VN")} SP` +
+        (qcLoi > 0 ? ` (Lỗi: ${qcLoi.toLocaleString("vi-VN")} SP)` : "") +
+        ` → Đã chuyển sang ${nextAfterQC.label}!`
+    );
+    return true;
   }
 
   // QC xác nhận ĐẠT cho 1 công đoạn may cụ thể
@@ -299,11 +539,11 @@ export default function UiQCPage() {
       lichSuNhapSL: [{ ngay: today, nguoiNhap: user?.name, soLuong: slDat, loai: "qc_dat", ghiChu: `QC lần ${lanKiem} – Hoàn tất (tích lũy ${slDatTichLuy} SP → Cộng CN)` }],
     } as any);
 
-    const mayPCs = lc.phanCong?.filter((p: any) => p.tenCongDoan?.toLowerCase().includes("may")) || [];
-    const isBo = lc.loaiLenh?.toLowerCase().includes("bo") || mayPCs.length > 1;
-    const qcPC = lc.phanCong?.find((p: any) => p.id === "qc");
+    const mayPCs = lc.phanCong?.filter((p: any) => isMayStage(p)) || [];
+    const isBo = laHangBo(lc) || mayPCs.length > 1;
+    const qcPC = lc.phanCong?.find((p: any) => isQCStage(p));
     
-    // Nếu không phải hàng bộ, copy bảng size sang QC luôn khi duyệt Đạt
+    // Nếu không phải hàng bộ, copy bảng size & scale đúng chiTietMau theo slDatTichLuy / slLoi sang QC
     if (!isBo && qcPC) {
       const newDsMau = (lc.dsMau || []).map((mau: any) => {
         const maySizes = pc ? mau.tyLeSizeChiTiet?.[pc.id] || [] : [];
@@ -314,17 +554,13 @@ export default function UiQCPage() {
       });
       suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
       
-      const chiTietMauQC = (pc?.chiTietMau || []).map((c: any) => ({
-        mau: c.mau,
-        soLuongNhan: c.soLuongDat,
-        soLuongDat: c.soLuongDat,
-        soLuongLoi: 0,
-      }));
+      const chiTietMauQC = scaleChiTietMauByTarget(pc?.chiTietMau, slDatTichLuy, slLoi, lc.dsMau);
       
       capNhatCongDoan(lc.id, qcPC.id, {
         trangThaiCD: "hoan_thanh",
         soLuongHoanThanh: slDatTichLuy,
         soLuongDatCuoi: slDatTichLuy,
+        soLuongLoi: slLoi,
         chiTietMau: chiTietMauQC
       } as any);
     }
@@ -456,23 +692,25 @@ export default function UiQCPage() {
         )}
       </div>
 
-            <StageWorkList
+      <StageWorkList
         data={lcChoQC}
         stage="qc"
         stageKeyword="qc"
-        getStagePC={(lc) => lc.phanCong?.find((p: any) => p.id === "qc")}
-        onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        getStagePC={(lc) => lc.phanCong?.find((p: any) => isQCStage(p))}
+        getTransferCheckPCs={(lc) => getMayPC(lc)}
+        onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
+        onTransferStageClick={(lc) => { void handleQCChuyenKhau(lc, false); }}
         emptyMessage="Chưa có lô nào cần kiểm tra QC"
         renderCard={(lc) => {
 
             const mayPCs = getMayPC(lc);
-            const qcPC = lc.phanCong?.find((p: any) => p.id === "qc");
+            const qcPC = lc.phanCong?.find((p: any) => isQCStage(p));
             return (
               <LenhCatCardV2 
                 key={lc.id} 
                 lc={lc}
-                onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
                 bangChungSlot={
                   (() => {
@@ -811,7 +1049,7 @@ export default function UiQCPage() {
                     }
 
                     if (allMayDone && isBo) {
-                      const { perMau, chuaSanSang, tongGhep, sanSang } = tinhGhepBoLenhCat(lc);
+                      const { perMau, chuaSanSang, tongGhep, sanSang, idAo, idQuan } = tinhGhepBoLenhCat(lc);
 
                       if (!sanSang) {
                         return (
@@ -852,8 +1090,8 @@ export default function UiQCPage() {
                                     </thead>
                                     <tbody>
                                       {ket.ghepSizes.map((g) => {
-                                        const ao = mau.tyLeSizeChiTiet?.["may_ao"]?.find((s) => s.size === g.size)?.sl || 0;
-                                        const quan = mau.tyLeSizeChiTiet?.["may_quan"]?.find((s) => s.size === g.size)?.sl || 0;
+                                        const ao = (mau.tyLeSizeChiTiet?.[idAo] || mau.tyLeSizeChiTiet?.["cat"] || []).find((s) => s.size === g.size)?.sl || 0;
+                                        const quan = (mau.tyLeSizeChiTiet?.[idQuan] || mau.tyLeSizeChiTiet?.["cat"] || []).find((s) => s.size === g.size)?.sl || 0;
                                         const aoDu = ket.aoDuSizes.find((s) => s.size === g.size)?.sl || 0;
                                         const quanDu = ket.quanDuSizes.find((s) => s.size === g.size)?.sl || 0;
                                         return (
@@ -879,42 +1117,50 @@ export default function UiQCPage() {
                             </p>
                           )}
                           <div className="text-center">
-                            {lc.phanCong?.find((p: any) => p.id === "qc")?.trangThaiCD === "hoan_thanh" ? (
-                              <button
-                                disabled
-                                className="inline-flex items-center gap-2 px-6 py-3 bg-slate-100 text-emerald-700 border-2 border-emerald-500 font-black rounded-xl shadow-sm opacity-80 cursor-not-allowed"
-                              >
-                                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                                Đã chuyển khâu ({tongGhep} Bộ)
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => {
-                                  const qc = lc.phanCong?.find((p: any) => p.id === "qc");
-                                  if (qc && (qc.bangChungURLs?.length > 0 || qc.chuKy)) {
-                                    handleHoanTatQC(lc, qc.bangChungURLs, qc.chuKy);
-                                  } else {
-                                    setUploadModal({ lc, pc: qc });
-                                  }
-                                }}
-                                className="inline-flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-sm transition-transform active:scale-95"
-                              >
-                                <Package className="w-5 h-5" />
-                                Xác nhận Ghép {tongGhep} Bộ → Chuyển Ủi
-                              </button>
-                            )}
+                            {(() => {
+                              const qc = lc.phanCong?.find((p: any) => isQCStage(p));
+                              const nextAfterQC = qc ? congDoanKeTiep(lc, qc) : null;
+                              if (qc?.trangThaiCD === "hoan_thanh") {
+                                return (
+                                  <button
+                                    disabled
+                                    className="inline-flex items-center gap-2 px-6 py-3 bg-slate-100 text-emerald-700 border-2 border-emerald-500 font-black rounded-xl shadow-sm opacity-80 cursor-not-allowed"
+                                  >
+                                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                                    Đã chuyển khâu ({tongGhep} Bộ)
+                                  </button>
+                                );
+                              }
+                              return (
+                                <button
+                                  onClick={() => {
+                                    if (qc && (qc.bangChungURLs?.length > 0 || qc.chuKy)) {
+                                      handleHoanTatQC(lc, qc.bangChungURLs, qc.chuKy);
+                                    } else {
+                                      setUploadModal({ lc, pc: qc });
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-sm transition-transform active:scale-95"
+                                >
+                                  <Package className="w-5 h-5" />
+                                  Xác nhận Ghép {tongGhep} Bộ → {nextAfterQC?.label || "Khâu tiếp theo"}
+                                </button>
+                              );
+                            })()}
                           </div>
                         </div>
                       );
                     }
 
                     if (allMayDone) {
-                      const isQCDone = lc.phanCong?.find((p: any) => p.id === "qc")?.trangThaiCD === "hoan_thanh";
+                      const qc = lc.phanCong?.find((p: any) => isQCStage(p));
+                      const nextAfterQC = qc ? congDoanKeTiep(lc, qc) : null;
+                      const isQCDone = qc?.trangThaiCD === "hoan_thanh";
                       return (
                         <div className="mt-6 bg-emerald-50 border border-emerald-200 rounded-xl p-6 text-center space-y-4">
                           <div className="text-emerald-700 font-black text-lg">✅ Đã kiểm tra hoàn tất!</div>
                           <p className="text-sm text-emerald-600 font-bold max-w-sm mx-auto leading-relaxed">
-                            {isQCDone ? "Lệnh cắt này đã được QC duyệt và đẩy sang khâu Hoàn Thiện." : "QC đã hoàn tất cho lệnh cắt này. Bấm xác nhận để gửi sang Hoàn Thiện."}
+                            {isQCDone ? `Lệnh cắt này đã được QC duyệt và đẩy sang ${nextAfterQC?.label || "khâu tiếp theo"}.` : `QC đã hoàn tất cho lệnh cắt này. Bấm xác nhận để gửi sang ${nextAfterQC?.label || "khâu tiếp theo"}.`}
                           </p>
                           {isQCDone ? (
                             <button
@@ -927,7 +1173,6 @@ export default function UiQCPage() {
                           ) : (
                             <button
                               onClick={() => {
-                                const qc = lc.phanCong?.find((p: any) => p.id === "qc");
                                 if (qc && (qc.bangChungURLs?.length > 0 || qc.chuKy)) {
                                   handleHoanTatQC(lc, qc.bangChungURLs, qc.chuKy);
                                 } else {
@@ -937,7 +1182,7 @@ export default function UiQCPage() {
                               className="inline-flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-sm transition-transform active:scale-95"
                             >
                               <Package className="w-5 h-5" />
-                              Chốt QC → Chuyển Ủi
+                              Chốt QC → {nextAfterQC?.label || "Khâu tiếp theo"}
                             </button>
                           )}
                         </div>
@@ -957,13 +1202,18 @@ export default function UiQCPage() {
           onClose={() => setSelectedMau(null)}
           lc={selectedMau.lc}
           mau={selectedMau.mau}
+          mauIndex={selectedMau.mauIdx >= 0 ? selectedMau.mauIdx : undefined}
           currentPCs={getMayPC(selectedMau.lc).filter((pc: any) => pc.trangThaiCD === "cho_qc" || pc.trangThaiCD === "co_loi" || pc.trangThaiCD === "hoan_thanh")}
-          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, data }]); }}
+          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx >= 0 ? selectedMau.mauIdx : undefined, data }]); }}
           onSaveBatch={handleSaveColorBatch}
           historyStage="qc"
-          onNextColor={(nextMau) => setSelectedMau(prev => prev ? {
-            lc: prev.lc, mau: prev.lc.dsMau?.find(mau => mau.ten === nextMau.ten) || nextMau,
+          transferTargetStagePC={selectedMau.lc.phanCong?.find((p: any) => isQCStage(p))}
+          onNextColor={(nextMau, nextIdx) => setSelectedMau(prev => prev ? {
+            lc: prev.lc,
+            mau: (typeof nextIdx === "number" ? prev.lc.dsMau?.[nextIdx] : undefined) || nextMau,
+            mauIdx: nextIdx,
           } : null)}
+          onCompleteStage={(updatedLc, forceDefect) => handleQCChuyenKhau(updatedLc, Boolean(forceDefect))}
         />
       )}
 

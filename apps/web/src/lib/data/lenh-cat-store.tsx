@@ -7,6 +7,7 @@
 // 2026-08-03: Thêm sync Supabase (sếp Sang bật lại schema)
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { logWorkflow } from "../audit-log";
 import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
 import { supabaseUpsert, supabaseDelete, supabaseFetchAll, isSupabaseEnabled } from "@/lib/supabase/client";
@@ -95,6 +96,7 @@ export type MauVai = {
   
   // NẾU LÀ BỘ THÌ CÓ THÊM QUẦN
   maVaiQuan?: string;
+  tenVaiQuan?: string;
   donGiaVaiQuan?: number;
   dinhMucQuan?: number;
   imgQuan?: string;    // Ảnh mẫu QUẦN (hàng Bộ) - img ở trên là ảnh ÁO
@@ -103,6 +105,7 @@ export type MauVai = {
   // Màu phối - danh sách TÊN MÀU dùng để phối (viền, phối màu...), không gắn mã vải trong kho.
   // CHỈ mang tính tham khảo, KHÔNG tính vào định mức/tiền vải (chỉ vải chính maVai/maVaiQuan mới tính).
   mauPhoi?: string[];
+  mauPhoiQuan?: string[];
 
   // Tracking tỉ lệ size chi tiết theo từng khâu (Cắt, May Áo, May Quần, In/Thêu, Ủi/QC...)
   // Key: id khâu (vidu: "cat", "mayAo") -> Value: list size distribution
@@ -411,6 +414,7 @@ const STORAGE_KEY_MCD = "mimin_mau_cong_doan";
 const STORAGE_KEY_MCP = "mimin_mau_chi_phi";
 const STORAGE_KEY = "mimin_lenh_cat_v4";
 const DELETED_STORAGE_KEY = "mimin_lenh_cat_deleted_v4";
+const HIDDEN_STORAGE_KEY = "mimin_lenh_cat_hidden_v4";
 
 function loadDeletedLenhCatIds(): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -432,6 +436,49 @@ function addDeletedLenhCatIds(ids: string[]): Set<string> {
     } catch {}
   }
   return current;
+}
+
+function loadHiddenLenhCatMap(): Record<string, boolean> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(HIDDEN_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const out: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "boolean") out[k] = v;
+      }
+      return out;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function updateHiddenLenhCatMap(ids: string[], an: boolean | null): Record<string, boolean> {
+  const current = loadHiddenLenhCatMap();
+  ids.forEach((id) => {
+    if (!id) return;
+    if (an === null) delete current[id];
+    else current[id] = an;
+  });
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(HIDDEN_STORAGE_KEY, JSON.stringify(current));
+    } catch {}
+  }
+  return current;
+}
+
+function applyHiddenOverride(item: LenhCat, hiddenMap: Record<string, boolean>): LenhCat {
+  if (Object.prototype.hasOwnProperty.call(hiddenMap, item.id)) {
+    const override = hiddenMap[item.id];
+    if (Boolean(item.daAn) !== override) {
+      return { ...item, daAn: override };
+    }
+  }
+  return item;
 }
 
 function isAutoLenhCatId(id?: string): boolean {
@@ -605,7 +652,7 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     phuTrachSX: item.phu_trach_sx || item.phuTrachSX,
     phuTrachSoDo: item.phu_trach_so_do || item.phuTrachSoDo || tl.phuTrachSoDo,
     ghiChu: item.ghi_chu || item.ghiChu,
-    trangThai: (item.trang_thai === "HoanThanh" || item.trangThai === "HoanThanh") ? "DangCat" : (item.trang_thai || item.trangThai || "DangCat"),
+    trangThai: (item.trang_thai || item.trangThai || "DangCat") as TrangThaiLenhCat,
     phienBanDinhMuc: item.phien_ban_dinh_muc || item.phienBanDinhMuc,
     ngayTao: dateStr,
     ngayBatDau: dateStr,
@@ -635,19 +682,19 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     hinhAnh: item.hinh_anh || item.hinhAnh || tl.hinhAnh || (item.ds_mau?.[0]?.img) || (item.dsMau?.[0]?.img),
     daAn: Boolean(item.da_an ?? item.daAn ?? tl.daAn ?? false),
   } as LenhCat;
-  return sanitizeLenhCat(raw);
+  return raw;
 };
 
 export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhCat {
-  if (!defaultVer) return sanitizeLenhCat(item);
+  if (!defaultVer) return item;
   let res = { ...item };
 
-  // Đảm bảo trạng thái lệnh cắt luôn là DangCat (Đang làm), không giữ HoanThanh cũ từ cache
-  if (res.trangThai === "HoanThanh" || !res.trangThai) {
+  // Chỉ gán mặc định DangCat nếu chưa có trạng thái; tuyệt đối giữ nguyên tiến độ & HoanThanh đã lưu
+  if (!res.trangThai) {
     res.trangThai = "DangCat";
   }
 
-  // Đồng bộ xưởng may quần & áo & in thêu từ defaultVer nếu thiếu hoặc chưa gán đúng
+  // Đồng bộ xưởng may quần & áo & in thêu từ defaultVer nếu thiếu hoặc chưa gán người/đơn giá
   if (Array.isArray(defaultVer.phanCong)) {
     const mayQuanDef = defaultVer.phanCong.find((p) => p.id === "may_quan" || (p.tenCongDoan && p.tenCongDoan.toLowerCase().includes("quần")));
     const hasMayQuan = (res.phanCong || []).some((p) => p.id === "may_quan" || (p.tenCongDoan && p.tenCongDoan.toLowerCase().includes("quần")));
@@ -665,9 +712,6 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
               donGia: (p.donGia && p.donGia > 0) ? p.donGia : (mayQuanDef.donGia || 9500),
               soLuong: (p.soLuong && p.soLuong > 0) ? p.soLuong : (mayQuanDef.soLuong || res.tongSL),
               thanhTien: (p.thanhTien && p.thanhTien > 0) ? p.thanhTien : (mayQuanDef.thanhTien || (res.tongSL * 9500)),
-              trangThaiCD: (p.trangThaiCD === "dang_lam" ? "dang_lam" : "cho_giao"),
-              soLuongHoanThanh: 0,
-              soLuongDatCuoi: 0,
               chiTietMau: (p.chiTietMau && p.chiTietMau.length > 0) ? p.chiTietMau : mayQuanDef.chiTietMau,
             };
           }
@@ -689,9 +733,6 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
               nguoiMa: (p.nguoiMa && p.nguoiMa !== "" && p.nguoiMa !== "---") ? p.nguoiMa : mayAoDef.nguoiMa,
               nguoiTen: (p.nguoiTen && p.nguoiTen !== "" && p.nguoiTen !== "Chưa giao" && !p.nguoiTen.includes("---")) ? p.nguoiTen : mayAoDef.nguoiTen,
               donGia: (p.donGia && p.donGia > 0) ? p.donGia : mayAoDef.donGia,
-              trangThaiCD: (p.trangThaiCD === "dang_lam" ? "dang_lam" : "cho_giao"),
-              soLuongHoanThanh: 0,
-              soLuongDatCuoi: 0,
             };
           }
           return p;
@@ -712,28 +753,12 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
               nguoiMa: (p.nguoiMa && p.nguoiMa !== "" && p.nguoiMa !== "---") ? p.nguoiMa : inTheuDef.nguoiMa,
               nguoiTen: (p.nguoiTen && p.nguoiTen !== "" && p.nguoiTen !== "Chưa giao" && !p.nguoiTen.includes("---")) ? p.nguoiTen : inTheuDef.nguoiTen,
               donGia: (p.donGia && p.donGia > 0) ? p.donGia : inTheuDef.donGia,
-              trangThaiCD: (p.trangThaiCD === "dang_lam" ? "dang_lam" : "cho_giao"),
-              soLuongHoanThanh: 0,
-              soLuongDatCuoi: 0,
             };
           }
           return p;
         });
       }
     }
-  }
-
-  // Chuẩn hóa toàn bộ phanCong: khâu cắt là dang_lam, các khâu khác là cho_giao nếu đang là hoan_thanh
-  if (Array.isArray(res.phanCong)) {
-    res.phanCong = res.phanCong.map((p) => {
-      const isCat = p.id === "cat" || p.tenCongDoan?.toLowerCase().includes("cắt");
-      return {
-        ...p,
-        trangThaiCD: isCat ? "dang_lam" : (p.trangThaiCD === "hoan_thanh" ? "cho_giao" : (p.trangThaiCD || "cho_giao")),
-        soLuongHoanThanh: 0,
-        soLuongDatCuoi: 0,
-      };
-    });
   }
 
   // 2. Sơ đồ cắt & số lượng thực tế
@@ -789,13 +814,15 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
     }
   }
 
-  return sanitizeLenhCat(res);
+  return res;
 }
 
 export function LenhCatProvider({ children }: { children: ReactNode }) {
   const { upsertTuLenhCat, dongBoToanBoCongNoTuLenhCat } = usePhanCong();
   // Instant Load: nạp ngay từ local cache để render 0 giây
   const [dsLenhCat, setDsLenhCat] = useState<LenhCat[]>(() => {
+    const deletedIds = loadDeletedLenhCatIds();
+    const hiddenMap = loadHiddenLenhCatMap();
     if (typeof window !== "undefined") {
       try {
         localStorage.removeItem("mimin_lenh_cat_v3");
@@ -805,18 +832,22 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         if (stored) {
           const parsed = JSON.parse(stored) as LenhCat[];
           if (Array.isArray(parsed)) {
-            const deletedIds = loadDeletedLenhCatIds();
             const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
             const existingIds = new Set(parsed.map((item) => item.id));
-            const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id) && !deletedIds.has(d.id)).map(sanitizeLenhCat);
-            const updated = parsed.filter((item) => !deletedIds.has(item.id)).map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
+            const missingFromDummy = DUMMY_DATA
+              .filter((d) => !existingIds.has(d.id) && !deletedIds.has(d.id))
+              .map((d) => applyHiddenOverride(sanitizeLenhCat(d), hiddenMap));
+            const updated = parsed
+              .filter((item) => !deletedIds.has(item.id))
+              .map((item) => applyHiddenOverride(syncOrderWithDefault(item, dummyMap.get(item.id)), hiddenMap));
             return [...missingFromDummy, ...updated];
           }
         }
       } catch {}
     }
-    const deletedIds = loadDeletedLenhCatIds();
-    return DUMMY_DATA.filter((d) => !deletedIds.has(d.id)).map(sanitizeLenhCat);
+    return DUMMY_DATA
+      .filter((d) => !deletedIds.has(d.id))
+      .map((d) => applyHiddenOverride(sanitizeLenhCat(d), hiddenMap));
   });
   const [dsMauCongDoan, setDsMauCongDoan] = useState<MauCongDoanItem[]>([]);
   const [dsMauChiPhi, setDsMauChiPhi] = useState<MauChiPhiItem[]>([]);
@@ -838,25 +869,42 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
 
   const [isSupabaseDone, setIsSupabaseDone] = useState(false);
   const dsLenhCatRef = useRef<LenhCat[]>(dsLenhCat);
+  const pendingHiddenRef = useRef<Map<string, boolean>>(new Map());
+  const pendingDeleteRef = useRef<Set<string>>(new Set());
+  const lastRemoteSyncAtRef = useRef(0);
   useEffect(() => {
     dsLenhCatRef.current = dsLenhCat;
   }, [dsLenhCat]);
 
-  // Nạp lại cache local nếu lúc SSR chưa đọc được
+  const broadcastLenhCatChanged = useCallback(() => {
+    if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+    try {
+      const bc = new BroadcastChannel("mimin_lenh_cat_sync");
+      bc.postMessage({ type: "sync", ts: Date.now() });
+      bc.close();
+    } catch {}
+  }, []);
+
+  // Nạp lại cache local nếu lúc SSR chưa đọc được (chỉ dùng làm cache hiển thị tức thì trước khi Supabase trả về)
   useEffect(() => {
     try {
       localStorage.removeItem("mimin_lenh_cat_v3");
       localStorage.removeItem("mimin_lenh_cat_v2");
       localStorage.removeItem("mimin_lenh_cat");
+      const deletedIds = loadDeletedLenhCatIds();
+      const hiddenMap = loadHiddenLenhCatMap();
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as LenhCat[];
         if (Array.isArray(parsed)) {
-          const deletedIds = loadDeletedLenhCatIds();
           const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
           const existingIds = new Set(parsed.map((item) => item.id));
-          const missingFromDummy = DUMMY_DATA.filter((d) => !existingIds.has(d.id) && !deletedIds.has(d.id)).map(sanitizeLenhCat);
-          const merged = parsed.filter((item) => !deletedIds.has(item.id)).map((item) => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id))));
+          const missingFromDummy = DUMMY_DATA
+            .filter((d) => !existingIds.has(d.id) && !deletedIds.has(d.id))
+            .map((d) => applyHiddenOverride(sanitizeLenhCat(d), hiddenMap));
+          const merged = parsed
+            .filter((item) => !deletedIds.has(item.id))
+            .map((item) => applyHiddenOverride(syncOrderWithDefault(item, dummyMap.get(item.id)), hiddenMap));
           const fullMerged = [...missingFromDummy, ...merged];
           setDsLenhCat(fullMerged);
           try {
@@ -866,8 +914,9 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           return;
         }
       }
-      const deletedIds = loadDeletedLenhCatIds();
-      const initialSanitized = DUMMY_DATA.filter((d) => !deletedIds.has(d.id)).map(sanitizeLenhCat);
+      const initialSanitized = DUMMY_DATA
+        .filter((d) => !deletedIds.has(d.id))
+        .map((d) => applyHiddenOverride(sanitizeLenhCat(d), hiddenMap));
       setDsLenhCat(initialSanitized);
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(initialSanitized));
@@ -885,81 +934,116 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     }
   }, [dsLenhCat, isLoaded]);
 
-  // Âm thầm fetch Lệnh Cắt từ Supabase ở background (Revalidate)
-  useEffect(() => {
-    let mounted = true;
-    const loadData = async () => {
-      try {
-        const { supabase } = await import("@/lib/supabase/client");
-        if (supabase) {
-          const { data, error } = await supabase.from("lenh_cat").select("*").order("created_at", { ascending: false });
-          if (error) throw error;
-          
-          if (data && mounted) {
-            const mapped = data.map(mapLenhCatFromDB);
-            // Merge: ưu tiên bản ghi Supabase (nguồn sự thật), giữ lại lệnh chỉ có ở local
-            const remoteIds = new Set(mapped.map((r) => r.id));
-            const deletedIds = loadDeletedLenhCatIds();
-            setDsLenhCat((prev) => {
-              const allExisting = new Set([...mapped.map((r) => r.id), ...prev.map((x) => x.id)]);
-              const missingDummy = DUMMY_DATA.filter((d) => !allExisting.has(d.id) && !deletedIds.has(d.id)).map(sanitizeLenhCat);
-              const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
-              const prevMap = new Map(prev.map((p) => [p.id, p]));
-              const combined = [
-                ...missingDummy,
-                ...(mapped as LenhCat[]).map(item => {
-                  const synced = sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id)));
-                  const local = prevMap.get(item.id);
-                  if (!local) return synced;
-                  return sanitizeLenhCat({
-                    ...synced,
-                    loaiSoDoPhoi: synced.loaiSoDoPhoi || local.loaiSoDoPhoi,
-                    daiSoDoAo: synced.daiSoDoAo || local.daiSoDoAo,
-                    soDoAo: synced.soDoAo || local.soDoAo,
-                    daiSoDoQuan: synced.daiSoDoQuan || local.daiSoDoQuan,
-                    soDoQuan: synced.soDoQuan || local.soDoQuan,
-                    soDoChinh: synced.soDoChinh || local.soDoChinh,
-                    pdfSoDoChinh: synced.pdfSoDoChinh || local.pdfSoDoChinh,
-                    khoSoDoChinh: synced.khoSoDoChinh || local.khoSoDoChinh,
-                    daiSoDoChinh: synced.daiSoDoChinh || local.daiSoDoChinh,
-                    soDoPhoi: synced.soDoPhoi || local.soDoPhoi,
-                    pdfSoDoPhoi: synced.pdfSoDoPhoi || local.pdfSoDoPhoi,
-                    khoSoDoPhoi: synced.khoSoDoPhoi || local.khoSoDoPhoi,
-                    daiSoDoPhoi: synced.daiSoDoPhoi || local.daiSoDoPhoi,
-                    ghiChuSoDoChinh: synced.ghiChuSoDoChinh || local.ghiChuSoDoChinh,
-                    ghiChuSoDoPhoi: synced.ghiChuSoDoPhoi || local.ghiChuSoDoPhoi,
-                    daCoSoDo: synced.daCoSoDo ?? local.daCoSoDo,
-                    hinhMauInTheu: synced.hinhMauInTheu || local.hinhMauInTheu,
-                    fileGocInTheu: synced.fileGocInTheu || local.fileGocInTheu,
-                    ghiChuInTheu: synced.ghiChuInTheu || local.ghiChuInTheu,
-                    ghiChuKyThuat: synced.ghiChuKyThuat || local.ghiChuKyThuat,
-                    phuTrachSoDo: synced.phuTrachSoDo || local.phuTrachSoDo,
-                  });
-                }),
-                ...prev.filter((x) => !remoteIds.has(x.id)).map(item => sanitizeLenhCat(syncOrderWithDefault(item, dummyMap.get(item.id)))),
-              ];
-              try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(combined));
-              } catch {}
-              return combined;
-            });
-          }
+  // Fetch chuẩn từ Supabase (Single Source of Truth cho tất cả trình duyệt)
+  const fetchAndSyncFromSupabase = useCallback(async (force = false) => {
+    if (LOCAL_ACCOUNT_MODE) {
+      setLoading(false);
+      setIsSupabaseDone(true);
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - lastRemoteSyncAtRef.current < 2000) return;
+    lastRemoteSyncAtRef.current = now;
+
+    try {
+      const { supabase } = await import("@/lib/supabase/client");
+      if (!supabase) return;
+      const { data, error } = await supabase.from("lenh_cat").select("*").order("created_at", { ascending: false });
+      if (error) throw error;
+
+      if (data) {
+        const mapped = data.map(mapLenhCatFromDB);
+        // Xóa cache cờ ẩn/xóa cũ khỏi localStorage khi không có thao tác đang bay,
+        // đảm bảo 2 trình duyệt cùng login 1 tài khoản luôn nhìn thấy đúng 1 dữ liệu từ Supabase!
+        const inFlightHides = pendingHiddenRef.current;
+        const inFlightDeletes = pendingDeleteRef.current;
+        if (inFlightHides.size === 0) {
+          try { localStorage.removeItem(HIDDEN_STORAGE_KEY); } catch {}
         }
-      } catch (err) {
-        console.error("Lỗi fetch Lệnh cắt từ Supabase:", err);
-      } finally {
-        if (mounted) {
-          setLoading(false);
-          setIsSupabaseDone(true);
+        if (inFlightDeletes.size === 0) {
+          try { localStorage.removeItem(DELETED_STORAGE_KEY); } catch {}
         }
+
+        const dummyMap = new Map(DUMMY_DATA.map((d) => [d.id, d]));
+        const nextList: LenhCat[] = mapped
+          .filter((r) => !inFlightDeletes.has(r.id))
+          .map((item) => {
+            const synced = syncOrderWithDefault(item, dummyMap.get(item.id));
+            if (inFlightHides.has(synced.id)) {
+              return { ...synced, daAn: Boolean(inFlightHides.get(synced.id)) };
+            }
+            return synced;
+          });
+
+        dsLenhCatRef.current = nextList;
+        setDsLenhCat(nextList);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+        } catch {}
       }
-    };
-    loadData();
-    return () => { mounted = false; };
+    } catch (err) {
+      console.error("Lỗi fetch Lệnh cắt từ Supabase:", err);
+    } finally {
+      setLoading(false);
+      setIsSupabaseDone(true);
+    }
   }, []);
 
-  // Sync realtime lenh_cat updates
-  useSupabaseRealtime("lenh_cat", setDsLenhCat, { mapIn: mapLenhCatFromDB, primaryKey: "id" });
+  useEffect(() => {
+    void fetchAndSyncFromSupabase(true);
+
+    const onAuthOrOnline = () => { void fetchAndSyncFromSupabase(true); };
+    const onFocusOrVisible = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void fetchAndSyncFromSupabase(false);
+    };
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof window !== "undefined") {
+      window.addEventListener("mimin_auth_changed", onAuthOrOnline);
+      window.addEventListener("online", onAuthOrOnline);
+      window.addEventListener("focus", onFocusOrVisible);
+      document.addEventListener("visibilitychange", onFocusOrVisible);
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          bc = new BroadcastChannel("mimin_lenh_cat_sync");
+          bc.onmessage = () => { void fetchAndSyncFromSupabase(true); };
+        } catch {}
+      }
+    }
+
+    // Fallback poll mỗi 10 giây khi tab đang mở để bảo đảm realtime không bao giờ bị trễ
+    const pollTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void fetchAndSyncFromSupabase(false);
+      }
+    }, 10000);
+
+    return () => {
+      clearInterval(pollTimer);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mimin_auth_changed", onAuthOrOnline);
+        window.removeEventListener("online", onAuthOrOnline);
+        window.removeEventListener("focus", onFocusOrVisible);
+        document.removeEventListener("visibilitychange", onFocusOrVisible);
+      }
+      try { bc?.close(); } catch {}
+    };
+  }, [fetchAndSyncFromSupabase]);
+
+  // Sync realtime lenh_cat updates (ưu tiên dữ liệu Supabase mới nhất, lưu ngay xuống STORAGE_KEY)
+  useSupabaseRealtime("lenh_cat", setDsLenhCat, {
+    mapIn: (item) => {
+      const mapped = mapLenhCatFromDB(item);
+      if (pendingHiddenRef.current.has(mapped.id)) {
+        return { ...mapped, daAn: Boolean(pendingHiddenRef.current.get(mapped.id)) };
+      }
+      return mapped;
+    },
+    primaryKey: "id",
+    localStorageKey: STORAGE_KEY,
+    onReconnect: () => { void fetchAndSyncFromSupabase(true); },
+  });
 
   // Load Mẫu từ localStorage
   useEffect(() => {
@@ -1173,49 +1257,55 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const suaLenhCat = useCallback(async (id: string, lenh: Partial<LenhCat>, u: AppUser) => {
-    let currentItem: LenhCat | undefined;
+    if (lenh.daAn !== undefined) {
+      updateHiddenLenhCatMap([id], Boolean(lenh.daAn));
+    }
     const targetDate = lenh.ngayTao !== undefined ? normalizeDateStr(lenh.ngayTao) : ((lenh as any).ngayBatDau !== undefined ? normalizeDateStr((lenh as any).ngayBatDau) : undefined);
     const targetHanHT = lenh.hanHoanThanh !== undefined ? normalizeDateStr(lenh.hanHoanThanh) : undefined;
-    setDsLenhCat((prev) => {
-      currentItem = prev.find((item) => item.id === id);
-      const targetCogs = lenh.bangCOGS !== undefined ? lenh.bangCOGS : currentItem?.bangCOGS;
-      const existingCogsObj = ((typeof targetCogs === "object" && targetCogs !== null) ? targetCogs : {}) as BangCOGS;
-      const existingTaiLieu = (existingCogsObj as any).taiLieuSanXuat || {};
-      const updatedTaiLieu = {
-        loaiSoDoPhoi: lenh.loaiSoDoPhoi !== undefined ? lenh.loaiSoDoPhoi : (currentItem?.loaiSoDoPhoi ?? existingTaiLieu.loaiSoDoPhoi),
-        daiSoDoAo: lenh.daiSoDoAo !== undefined ? lenh.daiSoDoAo : (currentItem?.daiSoDoAo ?? existingTaiLieu.daiSoDoAo),
-        soDoAo: lenh.soDoAo !== undefined ? lenh.soDoAo : (currentItem?.soDoAo ?? existingTaiLieu.soDoAo),
-        daiSoDoQuan: lenh.daiSoDoQuan !== undefined ? lenh.daiSoDoQuan : (currentItem?.daiSoDoQuan ?? existingTaiLieu.daiSoDoQuan),
-        soDoQuan: lenh.soDoQuan !== undefined ? lenh.soDoQuan : (currentItem?.soDoQuan ?? existingTaiLieu.soDoQuan),
-        soDoChinh: lenh.soDoChinh !== undefined ? lenh.soDoChinh : (currentItem?.soDoChinh ?? existingTaiLieu.soDoChinh),
-        pdfSoDoChinh: lenh.pdfSoDoChinh !== undefined ? lenh.pdfSoDoChinh : (currentItem?.pdfSoDoChinh ?? existingTaiLieu.pdfSoDoChinh),
-        khoSoDoChinh: lenh.khoSoDoChinh !== undefined ? lenh.khoSoDoChinh : (currentItem?.khoSoDoChinh ?? existingTaiLieu.khoSoDoChinh),
-        daiSoDoChinh: lenh.daiSoDoChinh !== undefined ? lenh.daiSoDoChinh : (currentItem?.daiSoDoChinh ?? existingTaiLieu.daiSoDoChinh),
-        soDoPhoi: lenh.soDoPhoi !== undefined ? lenh.soDoPhoi : (currentItem?.soDoPhoi ?? existingTaiLieu.soDoPhoi),
-        pdfSoDoPhoi: lenh.pdfSoDoPhoi !== undefined ? lenh.pdfSoDoPhoi : (currentItem?.pdfSoDoPhoi ?? existingTaiLieu.pdfSoDoPhoi),
-        khoSoDoPhoi: lenh.khoSoDoPhoi !== undefined ? lenh.khoSoDoPhoi : (currentItem?.khoSoDoPhoi ?? existingTaiLieu.khoSoDoPhoi),
-        daiSoDoPhoi: lenh.daiSoDoPhoi !== undefined ? lenh.daiSoDoPhoi : (currentItem?.daiSoDoPhoi ?? existingTaiLieu.daiSoDoPhoi),
-        ghiChuSoDoChinh: lenh.ghiChuSoDoChinh !== undefined ? lenh.ghiChuSoDoChinh : (currentItem?.ghiChuSoDoChinh ?? existingTaiLieu.ghiChuSoDoChinh),
-        ghiChuSoDoPhoi: lenh.ghiChuSoDoPhoi !== undefined ? lenh.ghiChuSoDoPhoi : (currentItem?.ghiChuSoDoPhoi ?? existingTaiLieu.ghiChuSoDoPhoi),
-        daCoSoDo: lenh.daCoSoDo !== undefined ? lenh.daCoSoDo : (currentItem?.daCoSoDo ?? existingTaiLieu.daCoSoDo ?? false),
-        hinhMauInTheu: lenh.hinhMauInTheu !== undefined ? lenh.hinhMauInTheu : (currentItem?.hinhMauInTheu ?? existingTaiLieu.hinhMauInTheu),
-        fileGocInTheu: lenh.fileGocInTheu !== undefined ? lenh.fileGocInTheu : (currentItem?.fileGocInTheu ?? existingTaiLieu.fileGocInTheu),
-        ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
-        ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
-        phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
-        daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
-      };
-      return prev.map((item) => item.id === id ? { 
-        ...item, 
-        ...lenh,
-        ...(targetDate !== undefined ? { ngayTao: targetDate, ngayBatDau: targetDate } : {}),
-        ...(targetHanHT !== undefined ? { hanHoanThanh: targetHanHT } : {}),
-        bangCOGS: {
-          ...existingCogsObj,
-          taiLieuSanXuat: updatedTaiLieu,
-        } as BangCOGS
-      } : item);
-    });
+    const baseList = dsLenhCatRef.current;
+    const currentItem = baseList.find((item) => item.id === id);
+    const targetCogs = lenh.bangCOGS !== undefined ? lenh.bangCOGS : currentItem?.bangCOGS;
+    const existingCogsObj = ((typeof targetCogs === "object" && targetCogs !== null) ? targetCogs : {}) as BangCOGS;
+    const existingTaiLieu = (existingCogsObj as any).taiLieuSanXuat || {};
+    const updatedTaiLieu = {
+      loaiSoDoPhoi: lenh.loaiSoDoPhoi !== undefined ? lenh.loaiSoDoPhoi : (currentItem?.loaiSoDoPhoi ?? existingTaiLieu.loaiSoDoPhoi),
+      daiSoDoAo: lenh.daiSoDoAo !== undefined ? lenh.daiSoDoAo : (currentItem?.daiSoDoAo ?? existingTaiLieu.daiSoDoAo),
+      soDoAo: lenh.soDoAo !== undefined ? lenh.soDoAo : (currentItem?.soDoAo ?? existingTaiLieu.soDoAo),
+      daiSoDoQuan: lenh.daiSoDoQuan !== undefined ? lenh.daiSoDoQuan : (currentItem?.daiSoDoQuan ?? existingTaiLieu.daiSoDoQuan),
+      soDoQuan: lenh.soDoQuan !== undefined ? lenh.soDoQuan : (currentItem?.soDoQuan ?? existingTaiLieu.soDoQuan),
+      soDoChinh: lenh.soDoChinh !== undefined ? lenh.soDoChinh : (currentItem?.soDoChinh ?? existingTaiLieu.soDoChinh),
+      pdfSoDoChinh: lenh.pdfSoDoChinh !== undefined ? lenh.pdfSoDoChinh : (currentItem?.pdfSoDoChinh ?? existingTaiLieu.pdfSoDoChinh),
+      khoSoDoChinh: lenh.khoSoDoChinh !== undefined ? lenh.khoSoDoChinh : (currentItem?.khoSoDoChinh ?? existingTaiLieu.khoSoDoChinh),
+      daiSoDoChinh: lenh.daiSoDoChinh !== undefined ? lenh.daiSoDoChinh : (currentItem?.daiSoDoChinh ?? existingTaiLieu.daiSoDoChinh),
+      soDoPhoi: lenh.soDoPhoi !== undefined ? lenh.soDoPhoi : (currentItem?.soDoPhoi ?? existingTaiLieu.soDoPhoi),
+      pdfSoDoPhoi: lenh.pdfSoDoPhoi !== undefined ? lenh.pdfSoDoPhoi : (currentItem?.pdfSoDoPhoi ?? existingTaiLieu.pdfSoDoPhoi),
+      khoSoDoPhoi: lenh.khoSoDoPhoi !== undefined ? lenh.khoSoDoPhoi : (currentItem?.khoSoDoPhoi ?? existingTaiLieu.khoSoDoPhoi),
+      daiSoDoPhoi: lenh.daiSoDoPhoi !== undefined ? lenh.daiSoDoPhoi : (currentItem?.daiSoDoPhoi ?? existingTaiLieu.daiSoDoPhoi),
+      ghiChuSoDoChinh: lenh.ghiChuSoDoChinh !== undefined ? lenh.ghiChuSoDoChinh : (currentItem?.ghiChuSoDoChinh ?? existingTaiLieu.ghiChuSoDoChinh),
+      ghiChuSoDoPhoi: lenh.ghiChuSoDoPhoi !== undefined ? lenh.ghiChuSoDoPhoi : (currentItem?.ghiChuSoDoPhoi ?? existingTaiLieu.ghiChuSoDoPhoi),
+      daCoSoDo: lenh.daCoSoDo !== undefined ? lenh.daCoSoDo : (currentItem?.daCoSoDo ?? existingTaiLieu.daCoSoDo ?? false),
+      hinhMauInTheu: lenh.hinhMauInTheu !== undefined ? lenh.hinhMauInTheu : (currentItem?.hinhMauInTheu ?? existingTaiLieu.hinhMauInTheu),
+      fileGocInTheu: lenh.fileGocInTheu !== undefined ? lenh.fileGocInTheu : (currentItem?.fileGocInTheu ?? existingTaiLieu.fileGocInTheu),
+      ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
+      ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
+      phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
+      daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
+    };
+    const nextList = baseList.map((item) => item.id === id ? {
+      ...item,
+      ...lenh,
+      ...(targetDate !== undefined ? { ngayTao: targetDate, ngayBatDau: targetDate } : {}),
+      ...(targetHanHT !== undefined ? { hanHoanThanh: targetHanHT } : {}),
+      bangCOGS: {
+        ...existingCogsObj,
+        taiLieuSanXuat: updatedTaiLieu,
+      } as BangCOGS
+    } : item);
+    dsLenhCatRef.current = nextList;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+    } catch {}
+    setDsLenhCat(nextList);
     logWorkflow(u, "update", `Cập nhật lệnh cắt ${id}`, id, { module: "lenh-cat" });
     if (LOCAL_ACCOUNT_MODE) return;
     const { supabase } = await import("@/lib/supabase/client");
@@ -1280,14 +1370,17 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       if (Object.keys(updateData).length > 0) {
         const { error } = await supabase!.from("lenh_cat").update(updateData).eq("id", id);
         if (error) throw error;
+        broadcastLenhCatChanged();
       }
     } else {
       throw new Error("Supabase chưa kết nối");
     }
-  }, []);
+  }, [broadcastLenhCatChanged]);
 
   const xoaLenhCat = useCallback(async (id: string, u: AppUser) => {
+    pendingDeleteRef.current.add(id);
     addDeletedLenhCatIds([id]);
+    updateHiddenLenhCatMap([id], null);
     setDsLenhCat((prev) => {
       const deletedItem = prev.find((item) => item.id === id);
       if (deletedItem) {
@@ -1296,27 +1389,45 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         logWorkflow(u, "delete", `Xoá lệnh cắt ${id}`, id, { module: "lenh-cat" });
       }
       const next = prev.filter((item) => item.id !== id);
+      dsLenhCatRef.current = next;
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {}
       return next;
     });
-    if (LOCAL_ACCOUNT_MODE) return;
+    if (LOCAL_ACCOUNT_MODE) {
+      pendingDeleteRef.current.delete(id);
+      return;
+    }
     try {
       const { supabase } = await import("@/lib/supabase/client");
-      if (supabase) await supabase!.from("lenh_cat").delete().eq("id", id);
-    } catch(e) { console.error(e); }
-  }, []);
+      if (supabase) {
+        const { error } = await supabase.from("lenh_cat").delete().eq("id", id);
+        if (error) {
+          toast.error(`Chưa thể xóa ${id} trên Supabase: ${error.message}`);
+        } else {
+          broadcastLenhCatChanged();
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      pendingDeleteRef.current.delete(id);
+    }
+  }, [broadcastLenhCatChanged]);
 
   const anNhieuLenhCat = useCallback(async (ids: string[], an: boolean, u: AppUser) => {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
     if (uniqueIds.length === 0) return;
     const idSet = new Set(uniqueIds);
-    const updatedCogsById = new Map<string, any>();
 
+    uniqueIds.forEach((id) => pendingHiddenRef.current.set(id, an));
+    updateHiddenLenhCatMap(uniqueIds, an);
+
+    const updatedCogsById = new Map<string, BangCOGS>();
     for (const item of dsLenhCatRef.current) {
       if (!idSet.has(item.id)) continue;
-      const existingCogsObj = (typeof item.bangCOGS === "object" && item.bangCOGS !== null) ? item.bangCOGS : {};
+      const existingCogsObj = ((typeof item.bangCOGS === "object" && item.bangCOGS !== null) ? item.bangCOGS : {}) as BangCOGS;
       const existingTaiLieu = (existingCogsObj as any).taiLieuSanXuat || {};
       updatedCogsById.set(item.id, {
         ...existingCogsObj,
@@ -1324,24 +1435,23 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           ...existingTaiLieu,
           daAn: an,
         },
-      });
+      } as BangCOGS);
     }
 
-    setDsLenhCat((prev) => {
-      const next = prev.map((item) => {
-        if (!idSet.has(item.id)) return item;
-        const nextCogs = updatedCogsById.get(item.id) || item.bangCOGS;
-        return {
-          ...item,
-          daAn: an,
-          bangCOGS: nextCogs as BangCOGS,
-        };
-      });
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {}
-      return next;
+    const nextList = dsLenhCatRef.current.map((item) => {
+      if (!idSet.has(item.id)) return item;
+      const nextCogs = updatedCogsById.get(item.id);
+      return {
+        ...item,
+        daAn: an,
+        ...(nextCogs ? { bangCOGS: nextCogs } : {}),
+      };
     });
+    dsLenhCatRef.current = nextList;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+    } catch {}
+    setDsLenhCat(nextList);
 
     logWorkflow(
       u,
@@ -1351,28 +1461,55 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       { module: "lenh-cat" }
     );
 
-    if (LOCAL_ACCOUNT_MODE) return;
+    if (LOCAL_ACCOUNT_MODE) {
+      uniqueIds.forEach((id) => pendingHiddenRef.current.delete(id));
+      return;
+    }
+
+    let failedCount = 0;
     try {
       const { supabase } = await import("@/lib/supabase/client");
       if (supabase) {
-        await Promise.all(
-          uniqueIds.map((id) => {
-            const nextCogs = updatedCogsById.get(id);
-            if (!nextCogs) return Promise.resolve();
-            return supabase.from("lenh_cat").update({ bang_cogs: nextCogs }).eq("id", id);
-          })
-        );
+        const BATCH_SIZE = 10;
+        for (let i = 0; i < uniqueIds.length; i += BATCH_SIZE) {
+          const batch = uniqueIds.slice(i, i + BATCH_SIZE);
+          await Promise.all(
+            batch.map(async (id) => {
+              const nextCogs = updatedCogsById.get(id);
+              if (!nextCogs) return;
+              const { error } = await supabase
+                .from("lenh_cat")
+                .update({ bang_cogs: nextCogs })
+                .eq("id", id);
+              if (error) {
+                failedCount += 1;
+                console.warn(`[LenhCat] Đồng bộ ${an ? "ẩn" : "hiện"} ${id} lên Supabase lỗi:`, error.message);
+              }
+            })
+          );
+        }
+      }
+      if (failedCount > 0) {
+        toast.error(`Có ${failedCount} lệnh cắt chưa đồng bộ trạng thái ẩn lên máy chủ.`);
+      } else {
+        updateHiddenLenhCatMap(uniqueIds, null);
+        broadcastLenhCatChanged();
       }
     } catch (e) {
       console.error("[LenhCat] Đồng bộ ẩn/hiện hàng loạt lên Supabase lỗi:", e);
+      toast.error("Chưa thể đồng bộ ẩn/hiện lệnh cắt lên Supabase.");
+    } finally {
+      uniqueIds.forEach((id) => pendingHiddenRef.current.delete(id));
     }
-  }, []);
+  }, [broadcastLenhCatChanged]);
 
   const xoaNhieuLenhCat = useCallback(async (ids: string[], u: AppUser) => {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
     if (uniqueIds.length === 0) return;
     const idSet = new Set(uniqueIds);
+    uniqueIds.forEach((id) => pendingDeleteRef.current.add(id));
     addDeletedLenhCatIds(uniqueIds);
+    updateHiddenLenhCatMap(uniqueIds, null);
 
     setDsLenhCat((prev) => {
       const deletedItems = prev.filter((item) => idSet.has(item.id));
@@ -1384,22 +1521,33 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         { module: "lenh-cat", oldValue: deletedItems.map((d) => d.id) }
       );
       const next = prev.filter((item) => !idSet.has(item.id));
+      dsLenhCatRef.current = next;
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {}
       return next;
     });
 
-    if (LOCAL_ACCOUNT_MODE) return;
+    if (LOCAL_ACCOUNT_MODE) {
+      uniqueIds.forEach((id) => pendingDeleteRef.current.delete(id));
+      return;
+    }
     try {
       const { supabase } = await import("@/lib/supabase/client");
       if (supabase) {
-        await supabase.from("lenh_cat").delete().in("id", uniqueIds);
+        const { error } = await supabase.from("lenh_cat").delete().in("id", uniqueIds);
+        if (error) {
+          toast.error(`Chưa thể xóa hàng loạt trên Supabase: ${error.message}`);
+        } else {
+          broadcastLenhCatChanged();
+        }
       }
     } catch (e) {
       console.error("[LenhCat] Xóa hàng loạt trên Supabase lỗi:", e);
+    } finally {
+      uniqueIds.forEach((id) => pendingDeleteRef.current.delete(id));
     }
-  }, []);
+  }, [broadcastLenhCatChanged]);
   
   const themMauCongDoan = useCallback((mau: MauCongDoanItem) => {
     setDsMauCongDoan(prev => {
@@ -1424,18 +1572,19 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     setDsMauChiPhi(prev => { const next = prev.filter(x => x.id !== id); localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(next)); return next; });
   }, []);
   const capNhatTrangThai = useCallback(async (id: string, tt: TrangThaiLenhCat, u: any) => {
-    // Tìm lệnh cắt hiện tại để check trạng thái cũ
-    let lenhHienTai: LenhCat | undefined;
-    setDsLenhCat(prev => {
-      lenhHienTai = prev.find(x => x.id === id);
-      const next = prev.map(x => x.id === id ? { ...x, trangThai: tt } : x);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      return next;
-    });
+    const baseList = dsLenhCatRef.current;
+    const lenhHienTai = baseList.find(x => x.id === id);
+    const updatedOrder = lenhHienTai ? { ...lenhHienTai, trangThai: tt } : undefined;
+    const nextList = baseList.map(x => x.id === id ? { ...x, trangThai: tt } : x);
+    dsLenhCatRef.current = nextList;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+    } catch {}
+    setDsLenhCat(nextList);
 
     // Khi Lệnh cắt hoàn thành: Tự động chốt và chuyển công nợ toàn bộ công đoạn vào sổ công nợ
-    if (tt === "HoanThanh" && lenhHienTai) {
-      dongBoToanBoCongNoTuLenhCat(lenhHienTai);
+    if (tt === "HoanThanh" && updatedOrder) {
+      dongBoToanBoCongNoTuLenhCat(updatedOrder);
     }
 
     // ĐÃ BỎ auto-xuất-kho ở đây (trước gọi xuatKhoChoLenhCat của inventory-engine).
@@ -1472,12 +1621,13 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     bangChungURLs?: string[];
     chuKy?: string;
   }) => {
-    // 1. Lấy thông tin bản ghi hiện tại
-    const lcCurrent = dsLenhCat.find(x => x.id === lenhId);
+    // 1. Lấy thông tin bản ghi mới nhất từ ref (tránh mất dữ liệu khi gọi nối tiếp trong 1 tick)
+    const baseList = dsLenhCatRef.current;
+    const lcCurrent = baseList.find(x => x.id === lenhId);
     if (!lcCurrent) return; // Không tìm thấy lệnh cắt
 
     // 2. Tính toán finalPhanCong
-    const finalPhanCong = lcCurrent.phanCong.map((pc: any) => {
+    const finalPhanCong = (lcCurrent.phanCong || []).map((pc: any) => {
       if (pc.id === congDoanId) {
         return {
           ...pc,
@@ -1533,11 +1683,12 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    setDsLenhCat(prev => {
-      const next = prev.map(lc => lc.id === lenhId ? { ...lc, phanCong: finalPhanCong } : lc);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      return next;
-    });
+    const nextList = baseList.map(lc => lc.id === lenhId ? { ...lc, phanCong: finalPhanCong } : lc);
+    dsLenhCatRef.current = nextList;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+    } catch {}
+    setDsLenhCat(nextList);
 
     const newPhanCong = finalPhanCong;
 
@@ -1552,21 +1703,30 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     // Đồng bộ Supabase (nguồn sự thật) - thiếu bước này thì effect load-lại-từ-Supabase
     // khi mount trang sẽ ghi đè mất thay đổi công đoạn vừa lưu (chỉ có ở localStorage).
     if (newPhanCong) {
+      broadcastLenhCatChanged();
       (async () => {
         try {
           const { supabase } = await import("@/lib/supabase/client");
           if (supabase) {
             const { error } = await supabase.from("lenh_cat").update({ phan_cong: newPhanCong }).eq("id", lenhId);
-            if (error) console.error("[LenhCat] Đồng bộ phan_cong lên Supabase thất bại:", error);
+            if (error) {
+              console.error("[LenhCat] Đồng bộ phan_cong lên Supabase thất bại:", error);
+              toast.error(`Chưa đồng bộ được khâu của ${lenhId} lên máy chủ: ${error.message}`);
+            }
           }
-        } catch (e) {
+        } catch (e: any) {
           console.error("[LenhCat] Đồng bộ phan_cong lên Supabase lỗi:", e);
+          toast.error(`Lỗi mạng khi đồng bộ ${lenhId} lên Supabase.`);
         }
       })();
     }
-  }, [upsertTuLenhCat, dsLenhCat]);
+  }, [upsertTuLenhCat, broadcastLenhCatChanged]);
 
   const reset = useCallback(() => {
+    try {
+      localStorage.removeItem(HIDDEN_STORAGE_KEY);
+      localStorage.removeItem(DELETED_STORAGE_KEY);
+    } catch {}
     setDsLenhCat(prev => { prev.forEach(lc => { if (isSupabaseEnabled) supabaseDelete("lenh_cat", lc.id); }); return []; }); localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
     setDsMauCongDoan(DEFAULT_MAU_CONG_DOAN); localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(DEFAULT_MAU_CONG_DOAN));
   }, []);

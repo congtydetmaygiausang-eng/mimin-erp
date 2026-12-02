@@ -263,10 +263,18 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
 
       const { data: { subscription } } = client.auth.onAuthStateChange(async (event, session) => {
         if ((event === "SIGNED_IN" || event === "INITIAL_SESSION" || event === "TOKEN_REFRESHED") && session?.user) {
+          if (session.access_token) {
+            try {
+              client.realtime.setAuth(session.access_token);
+            } catch {}
+          }
           const u = await buildAppUserFromSupabase(client, session.user);
           setUser(u);
           setAuthSource("supabase");
           createSessionWithTTL(u);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("mimin_auth_changed"));
+          }
 
           if (event === "SIGNED_IN") {
             const appMeta = (session.user.app_metadata as Record<string, unknown>) || {};
@@ -294,6 +302,9 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
             }
             return prev;
           });
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("mimin_auth_changed"));
+          }
         }
       });
       
@@ -328,6 +339,11 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
       try {
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (!error && data.user) {
+          if (data.session?.access_token) {
+            try {
+              supabase.realtime.setAuth(data.session.access_token);
+            } catch {}
+          }
           const [u] = await Promise.all([
             buildAppUserFromSupabase(supabase, data.user, email),
             loadSharedPermissionMatrix().catch(() => {}),
@@ -336,6 +352,9 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
           setAuthSource("supabase");
           createSessionWithTTL(u);
           clearLoginFailures(email);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("mimin_auth_changed"));
+          }
 
           // Auto-sync profile vao bang users trong Supabase (neu chua co)
           if (u.maNV) {

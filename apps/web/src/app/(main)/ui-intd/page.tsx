@@ -15,7 +15,9 @@ import React, { useState } from "react";
 import { Palette, CheckCircle2, Clock, AlertTriangle, Package, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { kiemTraTruocHoanThanh } from "@/lib/data/cong-doan-helper";
+import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { isCuttingStage, isInTheuStage } from "@/lib/production-stage-order";
+import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
@@ -36,7 +38,7 @@ export default function UiInTheuPage() {
 
   function getIntdPC(lc: any) {
     return lc.phanCong?.filter((pc: any) => {
-      const isIntd = INTD_KEYS.some(k => pc.id === k || pc.tenCongDoan?.toLowerCase().includes("in") || pc.tenCongDoan?.toLowerCase().includes("thêu"));
+      const isIntd = isInTheuStage(pc);
       
       // Nếu là công nhân thì chỉ thấy việc của mình
       // Còn quản lý/tổ trưởng thì thấy hết (cả những việc chưa phân cho ai)
@@ -52,23 +54,46 @@ export default function UiInTheuPage() {
 
   // Ổ KHÓA: Chỉ hiển thị Lệnh cắt có In/Thêu, và Cắt ĐÃ XONG
   const lcCoIntd = dsLenhCat.filter(lc =>
-    !lc.daAn && ["DangCat", "HoanThanh", "ChuyenTiep"].includes(lc.trangThai)
+    !lc.daAn && lc.trangThai !== "Nhap"
   ).filter(lc => {
     const intdPCs = getIntdPC(lc);
     if (intdPCs.length === 0) return false;
-
-    // Kiểm tra Cắt đã xong chưa
-    const catPCs = lc.phanCong?.filter((pc: any) => pc.id === "cat" || pc.tenCongDoan?.toLowerCase().includes("cắt")) || [];
-    // Nếu có Cắt, tất cả Cắt phải hoan_thanh
-    if (catPCs.length > 0 && !catPCs.every((pc: any) => pc.trangThaiCD === "hoan_thanh")) {
-      return false;
-    }
-    return true;
+    return intdPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
   });
 
   function getCatTT(lc: any) {
-    const catPC = lc.phanCong?.find((pc: any) => pc.id === "cat" || pc.tenCongDoan?.toLowerCase().includes("cắt")) as any;
+    const catPC = lc.phanCong?.find((pc: any) => isCuttingStage(pc)) as any;
     return catPC?.trangThaiCD ?? "cho_giao";
+  }
+
+  async function handleChuyenKhau(lcTarget: LenhCat, pcTarget?: any, forceRecordDefect = false): Promise<boolean> {
+    const intdPCs = getIntdPC(lcTarget);
+    const activePCs = pcTarget
+      ? [pcTarget]
+      : intdPCs.filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
+    if (activePCs.length === 0) return false;
+
+    for (const pc of activePCs) {
+      const plan = prepareStageTransfer({
+        lc: lcTarget,
+        pc,
+        nextStatus: "hoan_thanh",
+        forceRecordMissingAsDefect: forceRecordDefect,
+        userName: user?.name,
+        confirmFn: (msg) => window.confirm(msg),
+      });
+      if (!plan.ok || !plan.patchData) {
+        if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
+        return false;
+      }
+      capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      toast.success(
+        `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
+          (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +
+          ` → Đã chuyển sang ${plan.nextInfo.label}!`
+      );
+    }
+    return true;
   }
 
 
@@ -135,8 +160,13 @@ export default function UiInTheuPage() {
         stage="in-theu"
         stageKeyword="in"
         getStagePC={(lc) => getIntdPC(lc)?.[0]}
-        onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
+        onReceiveStageClick={(lc) => {
+          const pending = getIntdPC(lc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "cho_giao");
+          pending.forEach((p: any) => handleNhanHang(lc, p));
+        }}
+        onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         emptyMessage="Tuyệt vời! Bạn đã hoàn thành tất cả công việc In / Thêu"
         extraTabs={[
           {
@@ -156,7 +186,7 @@ export default function UiInTheuPage() {
               <LenhCatCardV2
                 key={lc.id}
                 lc={lc}
-                onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
                   !catDone ? (
@@ -331,11 +361,17 @@ export default function UiInTheuPage() {
           onClose={() => setSelectedMau(null)}
           lc={selectedMau.lc}
           mau={selectedMau.mau}
-          currentPCs={getIntdPC(selectedMau.lc).filter((pc: any) => pc.trangThaiCD === "dang_lam")}
-          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, data }]); }}
+          mauIndex={selectedMau.mauIdx}
+          currentPCs={getIntdPC(selectedMau.lc).filter((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam")}
+          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}
           historyStage="in_theu"
-          onNextColor={(nextMau) => setSelectedMau(prev => prev ? { lc: prev.lc, mau: prev.lc.dsMau?.find(mau => mau.ten === nextMau.ten) || nextMau } : null)}
+          onNextColor={(nextMau, nextIdx) => setSelectedMau(prev => prev ? {
+            lc: prev.lc,
+            mau: (typeof nextIdx === "number" ? prev.lc.dsMau?.[nextIdx] : undefined) || nextMau,
+            mauIdx: nextIdx,
+          } : null)}
+          onCompleteStage={(updatedLc, forceDefect) => handleChuyenKhau(updatedLc, undefined, Boolean(forceDefect))}
         />
       )}
 

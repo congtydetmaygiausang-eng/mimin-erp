@@ -12,7 +12,10 @@ import {
   Package,
   Layers,
   Shirt,
-  ArrowRight
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Sparkles
 } from "lucide-react";
 import type { KHSX, TrangThaiKHSX } from "@/lib/data/khsx-store";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
@@ -28,6 +31,10 @@ interface KeHoachSXTableViewProps {
   onViewLenhCat: (lenhCatId: string) => void;
   onTaoLenhCat: (item: KHSX) => void;
   onZoomImg: (url: string, alt?: string, badge?: string) => void;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
+  onToggleSelectAll?: (checked: boolean) => void;
+  onToggleHide?: (item: KHSX) => void;
 }
 
 const TRANG_THAI_BADGE: Record<TrangThaiKHSX, { bg: string; text: string; dot: string; label: string }> = {
@@ -78,8 +85,16 @@ export function KeHoachSXTableView({
   onViewLenhCat,
   onTaoLenhCat,
   onZoomImg,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
+  onToggleHide,
 }: KeHoachSXTableViewProps) {
   const todayStr = new Date().toISOString().slice(0, 10);
+  const hasSelection = Boolean(onToggleSelect);
+  const selectedCount = selectedIds ? list.filter((item) => selectedIds.has(item.id)).length : 0;
+  const allSelected = list.length > 0 && selectedCount === list.length;
+  const someSelected = selectedCount > 0 && selectedCount < list.length;
 
   // Helper lấy mã sản phẩm chuẩn (ưu tiên item.maSP, sau đó dò từ KHSX, Lệnh Cắt hoặc Danh mục SP)
   const getSPCode = (item: KHSX) => {
@@ -184,12 +199,22 @@ export function KeHoachSXTableView({
           const tongSL = item.soLuong || 0;
           const daXong = item.daHoanThanh || 0;
           const pct = tongSL > 0 ? Math.min(100, Math.round((daXong / tongSL) * 100)) : 0;
+          const isSelected = Boolean(selectedIds?.has(item.id));
 
           return (
-            <div key={item.id} className="p-3.5 space-y-2.5 bg-white dark:bg-slate-900">
-              {/* Row 1: STT, Mã KHSX, Mã SP, Trạng thái */}
+            <div key={item.id} className={`p-3.5 space-y-2.5 transition-colors ${isSelected ? "bg-teal-50/50 dark:bg-emerald-950/20" : "bg-white dark:bg-slate-900"}`}>
+              {/* Row 1: Checkbox, STT, Mã KHSX, Mã SP, Trạng thái */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                  {hasSelection && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => onToggleSelect?.(item.id)}
+                      aria-label={`Chọn kế hoạch ${item.maKHSX}`}
+                      className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0 mr-0.5"
+                    />
+                  )}
                   <span className="text-xs font-bold text-slate-400">#{index + 1}</span>
                   <span className="font-mono font-bold text-teal-800 dark:text-emerald-400 bg-teal-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded text-xs border border-teal-200/70 dark:border-emerald-800/60">
                     {item.maKHSX}
@@ -263,6 +288,46 @@ export function KeHoachSXTableView({
                     <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span className="truncate">Xưởng: <b className="text-slate-700 dark:text-slate-300">{item.xuongPhuTrach || "---"}</b></span>
                   </div>
+                  {(() => {
+                    const activeDsMau = (matchedLC?.dsMau && matchedLC.dsMau.length > 0) ? matchedLC.dsMau : (item.dsMau || []);
+                    if (activeDsMau.length === 0 && !matchedLC?.hinhMauInTheu) return null;
+                    return (
+                      <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                        {activeDsMau.slice(0, 3).map((mau: any, mIdx: number) => (
+                          <button
+                            key={mIdx}
+                            type="button"
+                            onClick={() => mau.img && onZoomImg(mau.img, `${item.sanPham} - ${mau.ten}`, spCode)}
+                            className="inline-flex items-center gap-1 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200/80 dark:border-slate-700 text-[10px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+                            title={`${mau.ten}${mau.slThucTe ? ` - ${mau.slThucTe} SP` : ""}`}
+                          >
+                            {mau.img ? (
+                              <img src={mau.img} alt={mau.ten} className="w-3 h-3 rounded-xs object-cover shrink-0" />
+                            ) : (
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                            )}
+                            <span className="max-w-[60px] truncate">{mau.ten}</span>
+                          </button>
+                        ))}
+                        {activeDsMau.length > 3 && (
+                          <span className="text-[10px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200/60">
+                            +{activeDsMau.length - 3}
+                          </span>
+                        )}
+                        {matchedLC?.hinhMauInTheu && (
+                          <button
+                            type="button"
+                            onClick={() => onZoomImg(matchedLC.hinhMauInTheu, `Logo In/Thêu - ${item.sanPham}`, spCode || "LOGO")}
+                            className="inline-flex items-center gap-1 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200 text-[10px] font-bold text-purple-700 cursor-pointer"
+                            title="Logo In/Thêu - Bấm xem to rõ nét"
+                          >
+                            <Sparkles className="w-2.5 h-2.5 text-purple-600" />
+                            <span>Logo</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -294,6 +359,20 @@ export function KeHoachSXTableView({
                       <span>Tạo LC</span>
                     </button>
                   )}
+                  {onToggleHide && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleHide(item)}
+                      className={`p-1.5 rounded-lg border cursor-pointer ${
+                        item.daAn
+                          ? "bg-teal-50 hover:bg-teal-100 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-900"
+                          : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900"
+                      }`}
+                      title={item.daAn ? "Hiện lại kế hoạch" : "Ẩn kế hoạch"}
+                    >
+                      {item.daAn ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onEdit(item)}
@@ -322,6 +401,20 @@ export function KeHoachSXTableView({
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-50/90 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+              {hasSelection && (
+                <th className="py-3 px-2.5 text-center w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someSelected;
+                    }}
+                    onChange={(e) => onToggleSelectAll?.(e.target.checked)}
+                    aria-label="Chọn tất cả kế hoạch sản xuất"
+                    className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="py-3 px-3 text-center w-10">#</th>
               <th className="py-3 px-2 text-center w-14">Ảnh</th>
               <th className="py-3 px-3 w-32">Mã KHSX</th>
@@ -333,7 +426,7 @@ export function KeHoachSXTableView({
               <th className="py-3 px-3 w-36">Xưởng Phụ Trách</th>
               <th className="py-3 px-3 text-center w-36">Lệnh Cắt</th>
               <th className="py-3 px-3 text-center w-28">Trạng Thái</th>
-              <th className="py-3 px-3 text-right w-24">Thao Tác</th>
+              <th className={`py-3 px-3 text-right ${onToggleHide ? "w-32" : "w-24"}`}>Thao Tác</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 bg-white dark:bg-slate-900">
@@ -353,9 +446,21 @@ export function KeHoachSXTableView({
               const tongSL = item.soLuong || 0;
               const daXong = item.daHoanThanh || 0;
               const pct = tongSL > 0 ? Math.min(100, Math.round((daXong / tongSL) * 100)) : 0;
+              const isSelected = Boolean(selectedIds?.has(item.id));
 
               return (
-                <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors group">
+                <tr key={item.id} className={`transition-colors group ${isSelected ? "bg-teal-50/50 dark:bg-emerald-950/20 hover:bg-teal-50/80" : "hover:bg-slate-50/80 dark:hover:bg-slate-800/40"}`}>
+                  {hasSelection && (
+                    <td className="py-3 px-2.5 text-center">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => onToggleSelect?.(item.id)}
+                        aria-label={`Chọn kế hoạch ${item.maKHSX}`}
+                        className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                      />
+                    </td>
+                  )}
                   {/* 1. STT */}
                   <td className="py-3 px-3 text-center text-slate-400 font-bold">
                     {index + 1}
@@ -445,6 +550,46 @@ export function KeHoachSXTableView({
                           </span>
                         )}
                       </div>
+                      {(() => {
+                        const activeDsMau = (matchedLC?.dsMau && matchedLC.dsMau.length > 0) ? matchedLC.dsMau : (item.dsMau || []);
+                        if (activeDsMau.length === 0 && !matchedLC?.hinhMauInTheu) return null;
+                        return (
+                          <div className="flex items-center gap-1 flex-wrap pt-1">
+                            {activeDsMau.slice(0, 3).map((mau: any, mIdx: number) => (
+                              <button
+                                key={mIdx}
+                                type="button"
+                                onClick={() => mau.img && onZoomImg(mau.img, `${item.sanPham} - ${mau.ten}`, spCode)}
+                                className="inline-flex items-center gap-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-1.5 py-0.5 rounded border border-slate-200/80 dark:border-slate-700 text-[10px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer transition-colors"
+                                title={`${mau.ten}${mau.slThucTe ? ` - ${mau.slThucTe} SP` : ""} (Bấm xem ảnh màu)`}
+                              >
+                                {mau.img ? (
+                                  <img src={mau.img} alt={mau.ten} className="w-3 h-3 rounded-xs object-cover shrink-0" />
+                                ) : (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                )}
+                                <span className="max-w-[65px] truncate">{mau.ten}</span>
+                              </button>
+                            ))}
+                            {activeDsMau.length > 3 && (
+                              <span className="text-[10px] font-bold text-teal-700 dark:text-emerald-400 bg-teal-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded border border-teal-200/60 dark:border-emerald-800">
+                                +{activeDsMau.length - 3}
+                              </span>
+                            )}
+                            {matchedLC?.hinhMauInTheu && (
+                              <button
+                                type="button"
+                                onClick={() => onZoomImg(matchedLC.hinhMauInTheu, `Logo In/Thêu - ${item.sanPham}`, spCode || "LOGO")}
+                                className="inline-flex items-center gap-1 bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 px-1.5 py-0.5 rounded border border-purple-200/80 text-[10px] font-bold text-purple-700 dark:text-purple-300 cursor-pointer transition-colors"
+                                title="Logo In/Thêu - Bấm xem to rõ nét"
+                              >
+                                <Sparkles className="w-2.5 h-2.5 text-purple-600" />
+                                <span>Logo</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </td>
 
@@ -534,9 +679,23 @@ export function KeHoachSXTableView({
                     </span>
                   </td>
 
-                  {/* 12. Thao Tác (Sửa / Xóa) */}
+                  {/* 12. Thao Tác (Ẩn / Sửa / Xóa) */}
                   <td className="py-3 px-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
+                      {onToggleHide && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleHide(item)}
+                          className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                            item.daAn
+                              ? "bg-teal-50 hover:bg-teal-100 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-900"
+                              : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900"
+                          }`}
+                          title={item.daAn ? "Hiện lại kế hoạch" : "Ẩn kế hoạch"}
+                        >
+                          {item.daAn ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onEdit(item)}
@@ -563,7 +722,7 @@ export function KeHoachSXTableView({
           {/* DÒNG TỔNG KẾT (SUMMARY FOOTER) */}
           <tfoot>
             <tr className="bg-slate-50/90 dark:bg-slate-800/80 border-t-2 border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200">
-              <td colSpan={5} className="py-3.5 px-3 text-right text-slate-500 uppercase tracking-wider text-[11px]">
+              <td colSpan={hasSelection ? 6 : 5} className="py-3.5 px-3 text-right text-slate-500 uppercase tracking-wider text-[11px]">
                 Tổng cộng ({list.length} kế hoạch):
               </td>
               <td className="py-3.5 px-3 text-right font-mono text-sm text-teal-800 dark:text-emerald-400">

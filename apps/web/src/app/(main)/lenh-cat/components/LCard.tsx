@@ -2,7 +2,7 @@
 // Tach tu page.tsx (2026-08-05 - toi uu B.7)
 
 import React, { ReactNode } from "react";
-import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy, Eye, EyeOff } from "lucide-react";
+import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy, Eye, EyeOff, CheckSquare } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
 import { DateDisplay } from "@/components/ui";
 import { TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, LOAI_SP_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
@@ -148,6 +148,18 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
           )}
           <button
             type="button"
+            onClick={() => {
+              if (lc.dsMau && lc.dsMau.length > 0) setModalTyLeMauIdx(0);
+              else onEdit?.();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-sm transition-all"
+            title="Nhập số lượng & tỷ lệ size"
+          >
+            <CheckSquare className="w-4 h-4" />
+            <span>Nhập SL</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setPrintModalOpen(true)}
             className="p-2.5 rounded-lg bg-white/50 border border-slate-200 hover:bg-white text-slate-700 transition-all shadow-sm group"
             title="In phiếu A4 (Lệnh Cắt / Kiểm Đếm)"
@@ -168,7 +180,7 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
               {lc.daAn ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
             </button>
           )}
-          {onDelete && !isTransferred && (
+          {onDelete && (
             <button onClick={onDelete} className="p-2.5 rounded-lg bg-rose-50/50 border border-rose-100 text-rose-500 hover:bg-rose-100 hover:text-rose-700 hover:border-rose-300 transition-all shadow-sm ml-1" title="Xóa lệnh cắt">
               <Trash2 className="w-5 h-5" />
             </button>
