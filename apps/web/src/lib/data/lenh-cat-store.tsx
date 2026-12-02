@@ -103,6 +103,13 @@ export type MauVai = {
   // Màu phối - danh sách TÊN MÀU dùng để phối (viền, phối màu...), không gắn mã vải trong kho.
   // CHỈ mang tính tham khảo, KHÔNG tính vào định mức/tiền vải (chỉ vải chính maVai/maVaiQuan mới tính).
   mauPhoi?: string[];
+  // Màu phối riêng cho QUẦN (hàng Bộ) - không set thì dùng chung mauPhoi ở trên.
+  mauPhoiQuan?: string[];
+
+  // Bo cổ tự động chọn theo màu (Áo trụ/Bộ trụ) - "ao" = theo màu áo chính,
+  // "phoiAo" = theo màu phối áo, "quan"/"phoiQuan" = theo màu quần (hàng Bộ).
+  // Không set = không tự động (nhập tay vật tư như cũ).
+  boCoTheoMau?: "ao" | "phoiAo" | "quan" | "phoiQuan";
 
   // Tracking tỉ lệ size chi tiết theo từng khâu (Cắt, May Áo, May Quần, In/Thêu, Ủi/QC...)
   // Key: id khâu (vidu: "cat", "mayAo") -> Value: list size distribution
