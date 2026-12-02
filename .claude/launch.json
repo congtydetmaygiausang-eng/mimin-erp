@@ -1,0 +1,15 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "apps/web"],
+      "autoPort": true
+    },
+    {
+      "name": "web-running",
+      "url": "http://localhost:3002"
+    }
+  ]
+}
