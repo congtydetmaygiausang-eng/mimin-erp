@@ -1497,10 +1497,10 @@ function DetKeHoach({ user }: { user: any }) {
                       value={row.vaiSku}
                       onChange={(e) => {
                         const item = khoVai.find((k) => k.sku === e.target.value);
-                        const hex = item?.hex_mau || guessHex(item?.ten_vt || row.tenMau);
+                        const hex = item?.mau_sac || item?.hex_mau || guessHex(item?.ten_vt || row.tenMau);
                         setMauRows((p) => p.map((r) => r.id === row.id
                           ? { ...r, vaiSku: e.target.value, tenMau: item?.ten_vt || r.tenMau, hexMau: hex,
-                              giaNhuom: item?.gia_nhuom_mac_dinh ? String(item.gia_nhuom_mac_dinh) : r.giaNhuom }
+                              giaNhuom: item?.don_gia ? String(item.don_gia) : r.giaNhuom }
                           : r));
                       }}>
                       <option value="">— Mã mới —</option>
@@ -2320,8 +2320,10 @@ function KhoTPTonKho() {
 
   const deleteVai = async (sku: string, tenVt: string, tonKho: number) => {
     if (!sb) return;
-    if (tonKho > 0) { toast.error(`Không thể xóa ${sku} — còn ${tonKho.toLocaleString()}kg trong kho`); return; }
-    if (!window.confirm(`Xóa mã vải "${sku} · ${tenVt}" khỏi kho vải TP?`)) return;
+    const msg = tonKho > 0
+      ? `⚠️ Vải "${sku} · ${tenVt}" còn ${tonKho.toLocaleString()}kg trong kho!\n\nVẫn muốn xóa mã vải này?`
+      : `Xóa mã vải "${sku} · ${tenVt}" khỏi kho vải TP?`;
+    if (!window.confirm(msg)) return;
     const { error } = await sb.from("kho").delete().eq("sku", sku);
     if (error) { toast.error(error.message); return; }
     toast.success("Đã xóa"); await load();
