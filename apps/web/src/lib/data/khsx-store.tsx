@@ -11,6 +11,13 @@ import defaultOrdersData from "./cutting-orders-m01-m15.json";
 
 export type TrangThaiKHSX = "Lên kế hoạch" | "Đang SX" | "Hoàn thành" | "Trễ hạn";
 
+export type MaVaiKHSX = {
+  maVai: string;
+  tenVai?: string;
+  mauSac?: string;
+  maSKU?: string;
+};
+
 export type KHSX = {
   id: string;
   maKHSX: string;
@@ -32,6 +39,8 @@ export type KHSX = {
   ngayTao?: string;
   nguoiTao?: string;
   lenhCatId?: string;
+  hinhAnhSP?: string[];
+  dsMaVai?: MaVaiKHSX[];
 };
 
 function getCorrectLoaiSP(val: string, tenSP: string): any {
