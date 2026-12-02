@@ -15,6 +15,7 @@ export type MaVaiKHSX = {
   maVai: string;
   tenVai?: string;
   mauSac?: string;
+  maSKU?: string;
 };
 
 export type KHSX = {

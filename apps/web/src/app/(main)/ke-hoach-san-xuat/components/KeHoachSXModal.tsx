@@ -581,142 +581,129 @@ export function KeHoachSXModal({
             />
           </div>
 
-          {/* ẢNH SẢN PHẨM */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                <ImagePlus className="w-4 h-4 text-teal-600" />
-                <span>Ảnh sản phẩm</span>
-                {hinhAnhSP.length > 0 && (
-                  <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{hinhAnhSP.length}</span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => imgInputRef.current?.click()}
-                className="flex items-center gap-1.5 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-lg border border-teal-200 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Thêm ảnh
-              </button>
-              <input
-                ref={imgInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                className="hidden"
-                onChange={handleAddImages}
-              />
-            </div>
+          {/* ẢNH SẢN PHẨM + MÃ MÀU VẢI — 2 cột song song */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-            {hinhAnhSP.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => imgInputRef.current?.click()}
-                className="w-full border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl p-6 text-center text-slate-400 hover:text-teal-500 transition-colors"
-              >
-                <ImagePlus className="w-7 h-7 mx-auto mb-1.5 opacity-40" />
-                <p className="text-xs font-medium">Nhấn để tải ảnh — hỗ trợ nhiều ảnh cùng lúc</p>
-              </button>
-            ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                {hinhAnhSP.map((img, idx) => (
-                  <div key={idx} className="relative group aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shadow-2xs">
-                    <img src={img} alt={`Ảnh ${idx + 1}`} className="w-full h-full object-cover object-top" />
-                    <button
-                      type="button"
-                      onClick={() => setHinhAnhSP((prev) => prev.filter((_, i) => i !== idx))}
-                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                    <div className="absolute bottom-0 left-0 right-0 text-center text-[9px] font-bold text-white bg-black/30 py-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                      {idx + 1}
-                    </div>
-                  </div>
-                ))}
+            {/* CỘT TRÁI: ẢNH SẢN PHẨM */}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  <ImagePlus className="w-4 h-4 text-teal-600" />
+                  <span>Ảnh sản phẩm</span>
+                  {hinhAnhSP.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{hinhAnhSP.length}</span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => imgInputRef.current?.click()}
-                  className="aspect-[3/4] rounded-xl border-2 border-dashed border-slate-200 hover:border-teal-300 flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-teal-500 transition-colors"
+                  className="flex items-center gap-1 text-[10px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-2.5 py-1 rounded-lg border border-teal-200 transition-colors"
                 >
-                  <Plus className="w-5 h-5" />
-                  <span className="text-[9px] font-bold">Thêm</span>
+                  <Plus className="w-3 h-3" />
+                  Thêm ảnh
                 </button>
+                <input ref={imgInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleAddImages} />
               </div>
-            )}
-          </div>
 
-          {/* MÃ VẢI SỬ DỤNG */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                <Layers className="w-4 h-4 text-teal-600" />
-                <span>Mã vải sử dụng</span>
-                {dsMaVai.length > 0 && (
-                  <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{dsMaVai.length}</span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={addMaVai}
-                className="flex items-center gap-1.5 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-lg border border-teal-200 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Thêm mã vải
-              </button>
+              {hinhAnhSP.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => imgInputRef.current?.click()}
+                  className="flex-1 min-h-[120px] border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-teal-500 transition-colors"
+                >
+                  <ImagePlus className="w-8 h-8 opacity-30" />
+                  <p className="text-xs font-medium text-center px-4">Nhấn để tải ảnh<br/>Hỗ trợ nhiều ảnh cùng lúc</p>
+                </button>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {hinhAnhSP.map((img, idx) => (
+                    <div key={idx} className="relative group aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shadow-2xs">
+                      <img src={img} alt={`Ảnh ${idx + 1}`} className="w-full h-full object-cover object-top" />
+                      <button
+                        type="button"
+                        onClick={() => setHinhAnhSP((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => imgInputRef.current?.click()}
+                    className="aspect-[3/4] rounded-xl border-2 border-dashed border-slate-200 hover:border-teal-300 flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-teal-500 transition-colors"
+                  >
+                    <Plus className="w-5 h-5" />
+                    <span className="text-[9px] font-bold">Thêm</span>
+                  </button>
+                </div>
+              )}
             </div>
 
-            {dsMaVai.length === 0 ? (
-              <button
-                type="button"
-                onClick={addMaVai}
-                className="w-full border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl p-5 text-center text-slate-400 hover:text-teal-500 transition-colors"
-              >
-                <Layers className="w-6 h-6 mx-auto mb-1 opacity-40" />
-                <p className="text-xs font-medium">Nhấn để thêm mã vải</p>
-              </button>
-            ) : (
-              <div className="space-y-2">
-                <div className="grid grid-cols-[24px_1fr_1fr_1fr_32px] gap-2 px-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  <span>#</span>
-                  <span>Mã vải *</span>
-                  <span>Tên vải</span>
-                  <span>Màu sắc</span>
-                  <span />
+            {/* CỘT PHẢI: MÃ MÀU VẢI / SKU */}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  <Layers className="w-4 h-4 text-teal-600" />
+                  <span>Mã màu vải (SKU)</span>
+                  {dsMaVai.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{dsMaVai.length}</span>
+                  )}
                 </div>
-                {dsMaVai.map((v, idx) => (
-                  <div key={v._id} className="grid grid-cols-[24px_1fr_1fr_1fr_32px] gap-2 items-center bg-slate-50 rounded-xl px-2.5 py-2 border border-slate-200">
-                    <span className="text-xs font-bold text-slate-400 text-center">{idx + 1}</span>
-                    <input
-                      value={v.maVai}
-                      onChange={(e) => updateMaVai(v._id, "maVai", e.target.value)}
-                      placeholder="VD: V001"
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
-                    />
-                    <input
-                      value={v.tenVai || ""}
-                      onChange={(e) => updateMaVai(v._id, "tenVai", e.target.value)}
-                      placeholder="VD: Cotton 100%"
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
-                    />
-                    <input
-                      value={v.mauSac || ""}
-                      onChange={(e) => updateMaVai(v._id, "mauSac", e.target.value)}
-                      placeholder="VD: Trắng"
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeMaVai(v._id)}
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors flex items-center justify-center"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                <button
+                  type="button"
+                  onClick={addMaVai}
+                  className="flex items-center gap-1 text-[10px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-2.5 py-1 rounded-lg border border-teal-200 transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  Thêm màu
+                </button>
               </div>
-            )}
+
+              {dsMaVai.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={addMaVai}
+                  className="flex-1 min-h-[120px] border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-teal-500 transition-colors"
+                >
+                  <Layers className="w-7 h-7 opacity-30" />
+                  <p className="text-xs font-medium text-center px-4">Thêm mã màu vải<br/>kèm SKU từng màu</p>
+                </button>
+              ) : (
+                <div className="flex-1 space-y-1.5 overflow-y-auto max-h-[280px] pr-0.5">
+                  {dsMaVai.map((v, idx) => (
+                    <div key={v._id} className="bg-slate-50 rounded-xl px-3 py-2 border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-slate-400">MÀU {idx + 1}</span>
+                        <button type="button" onClick={() => removeMaVai(v._id)} className="p-0.5 rounded text-rose-400 hover:text-rose-600 hover:bg-rose-50 transition-colors">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          value={v.mauSac || ""}
+                          onChange={(e) => updateMaVai(v._id, "mauSac", e.target.value)}
+                          placeholder="Tên màu (VD: Trắng)"
+                          className="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
+                        />
+                        <input
+                          value={v.maSKU || ""}
+                          onChange={(e) => updateMaVai(v._id, "maSKU", e.target.value)}
+                          placeholder="SKU (VD: SP01-TRG)"
+                          className="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-indigo-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
+                        />
+                      </div>
+                      <input
+                        value={v.maVai}
+                        onChange={(e) => updateMaVai(v._id, "maVai", e.target.value)}
+                        placeholder="Mã vải kho (VD: V001-CTN)"
+                        className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono text-slate-600 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* FOOTER ACTIONS */}
