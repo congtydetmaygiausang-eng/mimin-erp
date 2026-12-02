@@ -236,7 +236,7 @@ export async function layDanhMucKhoThanhPham(): Promise<DanhMucKhoThanhPham> {
   }
   const effectiveRows = rowsMap.size > 0 ? Array.from(rowsMap.values()) : (rows && rows.length > 0 ? rows : localKho);
 
-  const uniqueRows = Array.from(new Map(effectiveRows.map(r => [r.id, r])).values())
+  const uniqueRows = (Array.from(new Map(effectiveRows.map((r: any) => [r.id, r])).values()) as any[])
     .filter(r => !isRowDeleted(r, deletedIds));
 
   const result: DanhMucKhoThanhPham = {};
