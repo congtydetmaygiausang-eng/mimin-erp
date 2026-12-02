@@ -1,21 +1,25 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { 
-  X, 
-  Calendar, 
-  Building2, 
-  Package, 
-  Scissors, 
-  Clock, 
-  FileText, 
-  CheckCircle2, 
+import { useRef } from "react";
+import {
+  X,
+  Calendar,
+  Building2,
+  Package,
+  Scissors,
+  Clock,
+  FileText,
+  CheckCircle2,
   AlertCircle,
   Sparkles,
   Layers,
-  Hash
+  Hash,
+  ImagePlus,
+  Plus,
+  Trash2,
 } from "lucide-react";
-import type { KHSX, TrangThaiKHSX } from "@/lib/data/khsx-store";
+import type { KHSX, TrangThaiKHSX, MaVaiKHSX } from "@/lib/data/khsx-store";
 import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
 
 interface KeHoachSXModalProps {
@@ -60,6 +64,9 @@ export function KeHoachSXModal({
   const [xuongPhuTrach, setXuongPhuTrach] = useState("");
   const [trangThai, setTrangThai] = useState<TrangThaiKHSX>("Đang SX");
   const [ghiChu, setGhiChu] = useState("");
+  const [hinhAnhSP, setHinhAnhSP] = useState<string[]>([]);
+  const [dsMaVai, setDsMaVai] = useState<(MaVaiKHSX & { _id: string })[]>([]);
+  const imgInputRef = useRef<HTMLInputElement>(null);
 
   // Thu thập danh sách xưởng phụ trách đầy đủ (từ hệ thống + dữ liệu hiện tại)
   const danhSachXuong = useMemo(() => {
@@ -109,6 +116,8 @@ export function KeHoachSXModal({
       setXuongPhuTrach(editing.xuongPhuTrach || danhSachXuong[0] || "Tổ cắt");
       setTrangThai(editing.trangThai || "Đang SX");
       setGhiChu(editing.ghiChu || "");
+      setHinhAnhSP(editing.hinhAnhSP || []);
+      setDsMaVai((editing.dsMaVai || []).map((v, i) => ({ ...v, _id: `v${i}` })));
     } else {
       const generatedCode = `KHSX-${new Date().getFullYear()}-${String(khsxList.length + 1).padStart(3, "0")}`;
       setMaKHSX(generatedCode);
@@ -122,6 +131,8 @@ export function KeHoachSXModal({
       setXuongPhuTrach(danhSachXuong[0] || "Tổ cắt");
       setTrangThai("Lên kế hoạch");
       setGhiChu("");
+      setHinhAnhSP([]);
+      setDsMaVai([]);
     }
   }, [open, editing, khsxList, danhSachXuong]);
 
@@ -190,6 +201,27 @@ export function KeHoachSXModal({
     return null;
   }, [matchedLC, maSP, editing, matchedSP]);
 
+  const handleAddImages = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        setHinhAnhSP((prev) => [...prev, ev.target?.result as string]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = "";
+  };
+
+  const addMaVai = () =>
+    setDsMaVai((prev) => [...prev, { _id: Date.now().toString(), maVai: "", tenVai: "", mauSac: "" }]);
+
+  const removeMaVai = (id: string) =>
+    setDsMaVai((prev) => prev.filter((v) => v._id !== id));
+
+  const updateMaVai = (id: string, field: keyof MaVaiKHSX, value: string) =>
+    setDsMaVai((prev) => prev.map((v) => (v._id === id ? { ...v, [field]: value } : v)));
+
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -221,6 +253,10 @@ export function KeHoachSXModal({
       xuongPhuTrach: xuongPhuTrach || danhSachXuong[0] || "Tổ cắt",
       trangThai,
       ghiChu: ghiChu.trim() || undefined,
+      hinhAnhSP: hinhAnhSP.length > 0 ? hinhAnhSP : undefined,
+      dsMaVai: dsMaVai.length > 0
+        ? dsMaVai.map(({ _id, ...rest }) => rest).filter((v) => v.maVai.trim())
+        : undefined,
     });
   };
 
@@ -543,6 +579,144 @@ export function KeHoachSXModal({
               placeholder="Nhập ghi chú kỹ thuật may, lưu ý phụ liệu hoặc yêu cầu giao hàng..."
               className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all resize-none"
             />
+          </div>
+
+          {/* ẢNH SẢN PHẨM */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                <ImagePlus className="w-4 h-4 text-teal-600" />
+                <span>Ảnh sản phẩm</span>
+                {hinhAnhSP.length > 0 && (
+                  <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{hinhAnhSP.length}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => imgInputRef.current?.click()}
+                className="flex items-center gap-1.5 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-lg border border-teal-200 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Thêm ảnh
+              </button>
+              <input
+                ref={imgInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={handleAddImages}
+              />
+            </div>
+
+            {hinhAnhSP.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => imgInputRef.current?.click()}
+                className="w-full border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl p-6 text-center text-slate-400 hover:text-teal-500 transition-colors"
+              >
+                <ImagePlus className="w-7 h-7 mx-auto mb-1.5 opacity-40" />
+                <p className="text-xs font-medium">Nhấn để tải ảnh — hỗ trợ nhiều ảnh cùng lúc</p>
+              </button>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+                {hinhAnhSP.map((img, idx) => (
+                  <div key={idx} className="relative group aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shadow-2xs">
+                    <img src={img} alt={`Ảnh ${idx + 1}`} className="w-full h-full object-cover object-top" />
+                    <button
+                      type="button"
+                      onClick={() => setHinhAnhSP((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                    <div className="absolute bottom-0 left-0 right-0 text-center text-[9px] font-bold text-white bg-black/30 py-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                      {idx + 1}
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => imgInputRef.current?.click()}
+                  className="aspect-[3/4] rounded-xl border-2 border-dashed border-slate-200 hover:border-teal-300 flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-teal-500 transition-colors"
+                >
+                  <Plus className="w-5 h-5" />
+                  <span className="text-[9px] font-bold">Thêm</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* MÃ VẢI SỬ DỤNG */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                <Layers className="w-4 h-4 text-teal-600" />
+                <span>Mã vải sử dụng</span>
+                {dsMaVai.length > 0 && (
+                  <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{dsMaVai.length}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={addMaVai}
+                className="flex items-center gap-1.5 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-lg border border-teal-200 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Thêm mã vải
+              </button>
+            </div>
+
+            {dsMaVai.length === 0 ? (
+              <button
+                type="button"
+                onClick={addMaVai}
+                className="w-full border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl p-5 text-center text-slate-400 hover:text-teal-500 transition-colors"
+              >
+                <Layers className="w-6 h-6 mx-auto mb-1 opacity-40" />
+                <p className="text-xs font-medium">Nhấn để thêm mã vải</p>
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <div className="grid grid-cols-[24px_1fr_1fr_1fr_32px] gap-2 px-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  <span>#</span>
+                  <span>Mã vải *</span>
+                  <span>Tên vải</span>
+                  <span>Màu sắc</span>
+                  <span />
+                </div>
+                {dsMaVai.map((v, idx) => (
+                  <div key={v._id} className="grid grid-cols-[24px_1fr_1fr_1fr_32px] gap-2 items-center bg-slate-50 rounded-xl px-2.5 py-2 border border-slate-200">
+                    <span className="text-xs font-bold text-slate-400 text-center">{idx + 1}</span>
+                    <input
+                      value={v.maVai}
+                      onChange={(e) => updateMaVai(v._id, "maVai", e.target.value)}
+                      placeholder="VD: V001"
+                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
+                    />
+                    <input
+                      value={v.tenVai || ""}
+                      onChange={(e) => updateMaVai(v._id, "tenVai", e.target.value)}
+                      placeholder="VD: Cotton 100%"
+                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
+                    />
+                    <input
+                      value={v.mauSac || ""}
+                      onChange={(e) => updateMaVai(v._id, "mauSac", e.target.value)}
+                      placeholder="VD: Trắng"
+                      className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeMaVai(v._id)}
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* FOOTER ACTIONS */}
