@@ -1,0 +1,6 @@
+services:
+  miminerp:
+    image: miminerp
+    build:
+      context: .
+      dockerfile: ./Dockerfile
