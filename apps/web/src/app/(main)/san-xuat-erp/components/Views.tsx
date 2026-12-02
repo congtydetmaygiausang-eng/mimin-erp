@@ -213,66 +213,66 @@ export function CongNoView() {
             </h3>
             <div className="space-y-3">
               <label className="block">
-                <span className="text-xs font-bold text-slate-600">Tên NCC *</span>
+                <span className="text-sm font-bold text-slate-600">Tên NCC *</span>
                 <input type="text"
                   value={modal.item.ten_ncc || ""}
                   onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, ten_ncc: e.target.value } }))}
                   placeholder="Tên nhà cung cấp gia công"
-                  className="mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-400" />
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="text-xs font-bold text-slate-600">Mã lệnh</span>
+                  <span className="text-sm font-bold text-slate-600">Mã lệnh</span>
                   <input type="text"
                     value={modal.item.lenh_id || ""}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, lenh_id: e.target.value } }))}
                     placeholder="VD: LDN-2026-001"
-                    className="mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-400" />
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-bold text-slate-600">Loại</span>
+                  <span className="text-sm font-bold text-slate-600">Loại</span>
                   <select value={modal.item.loai || "Det"}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, loai: e.target.value } }))}
-                    className="mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-400">
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base bg-white focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100">
                     <option value="Det">Dệt</option>
                     <option value="Nhuom">Nhuộm</option>
                   </select>
                 </label>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="text-xs font-bold text-slate-600">Số kg *</span>
+                  <span className="text-sm font-bold text-slate-600">Số kg *</span>
                   <input type="number" min={0} step={0.1}
                     value={modal.item.so_kg_str || ""}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, so_kg_str: e.target.value } }))}
-                    className="mt-1 w-full rounded-lg border px-3 py-2 text-sm text-right focus:outline-none focus:ring-2 focus:ring-rose-400" />
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-bold text-slate-600">Đơn giá (đ/kg) *</span>
+                  <span className="text-sm font-bold text-slate-600">Đơn giá (đ/kg) *</span>
                   <input type="number" min={0}
                     value={modal.item.don_gia_str || ""}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, don_gia_str: e.target.value } }))}
-                    className="mt-1 w-full rounded-lg border px-3 py-2 text-sm text-right focus:outline-none focus:ring-2 focus:ring-rose-400" />
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
                 </label>
               </div>
               {Number(modal.item.so_kg_str) > 0 && Number(modal.item.don_gia_str) > 0 && (
-                <div className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-bold text-rose-700">
+                <div className="rounded-xl bg-rose-50 px-3 py-2.5 text-sm font-bold text-rose-700">
                   Tổng: {(Number(modal.item.so_kg_str) * Number(modal.item.don_gia_str)).toLocaleString()}đ
                 </div>
               )}
               <label className="block">
-                <span className="text-xs font-bold text-slate-600">Ghi chú</span>
+                <span className="text-sm font-bold text-slate-600">Ghi chú</span>
                 <input type="text"
                   value={modal.item.ghi_chu || ""}
                   onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, ghi_chu: e.target.value } }))}
-                  className="mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-400" />
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
               </label>
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={() => setModal({ open: false, mode: "add", item: {} })}
-                className="rounded-lg border px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">Hủy</button>
+                className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">Hủy</button>
               <button onClick={saveCongNo}
-                className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700">
+                className="rounded-xl bg-rose-600 px-4 py-3 text-sm font-bold text-white hover:bg-rose-700">
                 {modal.mode === "add" ? "Thêm khoản" : "Lưu thay đổi"}
               </button>
             </div>

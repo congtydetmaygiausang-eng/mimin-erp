@@ -288,10 +288,10 @@ function SubTabs<T extends string>({ tabs, active, onSelect, activeClass }: {
 
 function Inp({ l, v, on, type = "text" }: { l: string; v: string | number; on: (v: string) => void; type?: string }) {
   return (
-    <label className="block text-xs font-medium text-slate-700">
+    <label className="block text-sm font-medium text-slate-700">
       {l}
       <input type={type} value={v} onChange={(e) => on(e.target.value)}
-        className="mt-1 w-full rounded border px-2 py-2 text-sm font-normal" />
+        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
     </label>
   );
 }
@@ -408,13 +408,13 @@ function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh }: {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
             <h3 className="mb-4 font-bold text-sky-700">✏️ Sửa lệnh {editing.id}</h3>
-            <div className="space-y-3 text-sm">
+            <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Trạng thái</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Trạng thái</label>
                   <select value={editForm.trang_thai}
                     onChange={(e) => setEditForm((p) => ({ ...p, trang_thai: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base bg-white focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100">
                     <option value="Dang_det">Đang dệt</option>
                     <option value="Da_det">Đã dệt (mộc chờ nhuộm)</option>
                     <option value="Dang_nhuom">Đang nhuộm</option>
@@ -423,31 +423,31 @@ function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh }: {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Số cây mộc</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Số cây mộc</label>
                   <input type="number" min={0} value={editForm.so_cay_moc}
                     onChange={(e) => setEditForm((p) => ({ ...p, so_cay_moc: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100" />
                 </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Vải mộc thực tế (kg)</label>
+                <label className="mb-1.5 block text-sm font-semibold text-slate-600">Vải mộc thực tế (kg)</label>
                 <input type="number" min={0} value={editForm.so_kg_det_thuc_te}
                   onChange={(e) => setEditForm((p) => ({ ...p, so_kg_det_thuc_te: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right" />
+                  className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
+                <label className="mb-1.5 block text-sm font-semibold text-slate-600">Ghi chú</label>
                 <input value={editForm.ghi_chu}
                   onChange={(e) => setEditForm((p) => ({ ...p, ghi_chu: e.target.value }))}
                   placeholder="Ghi chú thêm..."
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-100" />
               </div>
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={() => setEditing(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-sm hover:bg-slate-50">Huỷ</button>
+                className="rounded-xl border border-slate-300 px-4 py-3 text-sm hover:bg-slate-50">Huỷ</button>
               <button disabled={saving} onClick={saveEdit}
-                className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-50">
+                className="rounded-xl bg-sky-600 px-4 py-3 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-50">
                 {saving ? "Đang lưu..." : "Lưu thay đổi"}
               </button>
             </div>
@@ -802,11 +802,11 @@ function SoiNhapKho({ user }: { user: any }) {
           </button>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-3">
           <div>
-            <label className="text-xs font-semibold opacity-70">Nhà cung cấp sợi</label>
+            <label className="text-sm font-semibold text-slate-700">Nhà cung cấp sợi</label>
             <select value={nccId} onChange={(e) => setNccId(e.target.value)} disabled={nccs.length === 0}
-              className="w-full rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-60">
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-semibold bg-white disabled:opacity-60 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100">
               {nccs.length === 0 && <option value="">Chưa có NCC sợi</option>}
               {nccs.map((n) => <option key={n.id} value={n.id}>{n.ten_ncc} ({n.ma_ncc})</option>)}
             </select>
@@ -827,36 +827,36 @@ function SoiNhapKho({ user }: { user: any }) {
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
                   <div className="col-span-2 md:col-span-2">
-                    <label className="block text-[11px] font-bold text-blue-900">Loại sợi
+                    <label className="block text-xs font-bold text-blue-900">Loại sợi
                       <input value={soi.loaiSoi} onChange={(e) => capNhatSoi(soi.id, { loaiSoi: e.target.value })}
-                        className="mt-1 w-full rounded border px-2 py-2 text-sm font-normal" />
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
                     </label>
                   </div>
-                  <label className="block text-[11px] font-bold text-blue-900">Mã lô
+                  <label className="block text-xs font-bold text-blue-900">Mã lô
                     <input value={soi.maLoSoi} onChange={(e) => capNhatSoi(soi.id, { maLoSoi: e.target.value })}
-                      className="mt-1 w-full rounded border px-2 py-2 text-sm font-normal" />
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
                   </label>
-                  <label className="block text-[11px] font-bold text-blue-900">Số thùng
+                  <label className="block text-xs font-bold text-blue-900">Số thùng
                     <input type="number" value={soi.soThung} onChange={(e) => {
                       const soThung = Number(e.target.value);
                       capNhatSoi(soi.id, { soThung, soKg: soThung > 0 && soi.kgMoiThung > 0 ? soThung * soi.kgMoiThung : soi.soKg });
-                    }} className="mt-1 w-full rounded border px-2 py-2 text-sm font-normal" />
+                    }} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
                   </label>
-                  <label className="block text-[11px] font-bold text-blue-900">Kg/thùng
+                  <label className="block text-xs font-bold text-blue-900">Kg/thùng
                     <input type="number" value={soi.kgMoiThung} onChange={(e) => {
                       const kg = Number(e.target.value);
                       capNhatSoi(soi.id, { kgMoiThung: kg, soKg: soi.soThung > 0 && kg > 0 ? soi.soThung * kg : soi.soKg });
-                    }} className="mt-1 w-full rounded border px-2 py-2 text-sm font-normal" />
+                    }} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
                   </label>
-                  <label className="block text-[11px] font-bold text-blue-900">Số kg
+                  <label className="block text-xs font-bold text-blue-900">Số kg
                     <input type="number" value={soi.soKg} onChange={(e) => capNhatSoi(soi.id, { soKg: Number(e.target.value) })}
-                      className="mt-1 w-full rounded border px-2 py-2 text-sm font-normal" />
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
                   </label>
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-2">
-                  <label className="block text-[11px] font-bold text-blue-900">Đơn giá (đ/kg)
+                  <label className="block text-xs font-bold text-blue-900">Đơn giá (đ/kg)
                     <input type="number" value={soi.donGia} onChange={(e) => capNhatSoi(soi.id, { donGia: Number(e.target.value) })}
-                      className="mt-1 w-full rounded border px-2 py-2 text-sm font-normal" />
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
                   </label>
                   <div className="flex items-end gap-2">
                     <label className="text-[11px] font-bold text-blue-900">% VAT
@@ -974,43 +974,43 @@ function SoiNhapKho({ user }: { user: any }) {
           </h3>
           <div className="space-y-3">
             <label className="block">
-              <span className="text-xs font-bold text-slate-600">Mã SKU *</span>
+              <span className="text-sm font-bold text-slate-600">Mã SKU *</span>
               <input type="text" disabled={khoModal.mode === "edit"}
                 value={khoModal.item.sku || ""}
                 onChange={(e) => setKhoModal((m) => ({ ...m, item: { ...m.item, sku: e.target.value.toUpperCase() } }))}
                 placeholder="VD: COTTON-HUL-150"
-                className="mt-1 w-full rounded-lg border px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-slate-50" />
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-mono focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50" />
             </label>
             <label className="block">
-              <span className="text-xs font-bold text-slate-600">Tên sợi *</span>
+              <span className="text-sm font-bold text-slate-600">Tên sợi *</span>
               <input type="text"
                 value={khoModal.item.ten_vt || ""}
                 onChange={(e) => setKhoModal((m) => ({ ...m, item: { ...m.item, ten_vt: e.target.value } }))}
                 placeholder="VD: Sợi Cotton Hulon 150/144"
-                className="mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="text-xs font-bold text-slate-600">Tồn kho (kg)</span>
+                <span className="text-sm font-bold text-slate-600">Tồn kho (kg)</span>
                 <input type="number" min={0}
                   value={khoModal.item.ton_kho ?? ""}
                   onChange={(e) => setKhoModal((m) => ({ ...m, item: { ...m.item, ton_kho: Number(e.target.value) } }))}
-                  className="mt-1 w-full rounded-lg border px-3 py-2 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-400" />
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
               </label>
               <label className="block">
-                <span className="text-xs font-bold text-slate-600">Giá bình quân (đ/kg)</span>
+                <span className="text-sm font-bold text-slate-600">Giá bình quân (đ/kg)</span>
                 <input type="number" min={0}
                   value={khoModal.item.don_gia ?? ""}
                   onChange={(e) => setKhoModal((m) => ({ ...m, item: { ...m.item, don_gia: Number(e.target.value) } }))}
-                  className="mt-1 w-full rounded-lg border px-3 py-2 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-400" />
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
               </label>
             </div>
           </div>
           <div className="mt-4 flex justify-end gap-2">
             <button onClick={() => setKhoModal({ open: false, mode: "add", item: {} })}
-              className="rounded-lg border px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">Hủy</button>
+              className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">Hủy</button>
             <button onClick={saveKho}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">
+              className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700">
               {khoModal.mode === "add" ? "Thêm vào kho" : "Lưu thay đổi"}
             </button>
           </div>
@@ -1074,14 +1074,14 @@ function SoiKeHoach({ user }: { user: any }) {
       </div>
 
       {showForm && (
-        <div className="mb-3 space-y-2 rounded-xl border border-blue-100 bg-blue-50/40 p-3">
-          <div className="grid grid-cols-2 gap-2">
+        <div className="mb-3 space-y-3 rounded-xl border border-blue-200 bg-white p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Inp l="Tên sợi" v={form.tenSoi} on={f("tenSoi")} />
             <Inp l="Loại sợi" v={form.loaiSoi} on={f("loaiSoi")} />
             <Inp l="Số kg dự kiến" v={form.soKgDuKien} type="number" on={f("soKgDuKien")} />
             <div>
-              <label className="text-xs font-medium">NCC dự kiến
-                <select className="mt-1 w-full rounded border px-2 py-1.5 text-sm" value={form.nccDuKien}
+              <label className="text-sm font-medium text-slate-700">NCC dự kiến
+                <select className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base bg-white focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" value={form.nccDuKien}
                   onChange={(e) => f("nccDuKien")(e.target.value)}>
                   <option value="">— Chọn NCC —</option>
                   {nccs.map((n) => <option key={n.id} value={n.ten_ncc}>{n.ten_ncc}</option>)}
@@ -1092,8 +1092,8 @@ function SoiKeHoach({ user }: { user: any }) {
             <Inp l="Ghi chú" v={form.ghiChu} on={f("ghiChu")} />
           </div>
           <div className="flex gap-2">
-            <button onClick={() => setShowForm(false)} className="flex-1 rounded border py-2 text-sm text-slate-600">Hủy</button>
-            <button onClick={tao} className="flex-1 rounded bg-blue-600 py-2 text-sm font-bold text-white">Tạo kế hoạch</button>
+            <button onClick={() => setShowForm(false)} className="flex-1 rounded-xl border border-slate-300 py-3 text-sm text-slate-600 hover:bg-slate-50">Hủy</button>
+            <button onClick={tao} className="flex-1 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-700">Tạo kế hoạch</button>
           </div>
         </div>
       )}
@@ -2074,19 +2074,19 @@ function NhuomDangNhuom({ user }: { user: any }) {
                             {!isDone && (
                               <div className="flex items-end gap-2 shrink-0">
                                 <label className="flex flex-col gap-0.5">
-                                  <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wide">Giá nhuộm đ/kg</span>
+                                  <span className="text-xs font-bold text-amber-700 uppercase tracking-wide">Giá nhuộm đ/kg</span>
                                   <input type="number" min={0}
                                     placeholder={goiYGia ? String(goiYGia) : "đ/kg"}
-                                    className="w-28 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-sm font-semibold text-right text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                                    className="w-28 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2.5 text-sm font-semibold text-right text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
                                     value={giaVal}
                                     onChange={(e) => setGiaNhuomInput((p) => ({ ...p, [mau.id]: e.target.value }))}
                                   />
                                 </label>
                                 <label className="flex flex-col gap-0.5">
-                                  <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wide">Kg vải TP</span>
+                                  <span className="text-xs font-bold text-emerald-700 uppercase tracking-wide">Kg vải TP</span>
                                   <input type="number" min={0} step={0.1}
                                     placeholder="0.0"
-                                    className="w-24 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-sm font-semibold text-right text-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                                    className="w-24 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-2.5 text-sm font-semibold text-right text-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                                     value={kgInput[mau.id] || ""}
                                     onChange={(e) => setKgInput((p) => ({ ...p, [mau.id]: e.target.value }))}
                                   />
@@ -2094,7 +2094,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
                                 <button
                                   disabled={loading[mau.id] || !kgInput[mau.id] || !giaVal}
                                   onClick={() => hoanThanhMau(lenh, mau)}
-                                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-sm font-bold text-white whitespace-nowrap disabled:opacity-40 hover:bg-emerald-600 h-[36px]">
+                                  className="rounded-lg bg-emerald-500 px-3 py-2.5 text-sm font-bold text-white whitespace-nowrap disabled:opacity-40 hover:bg-emerald-600">
                                   {loading[mau.id] ? "..." : "Nhập kho"}
                                 </button>
                               </div>
@@ -2498,97 +2498,97 @@ function KhoTPTonKho() {
               {/* Row 1: SKU + DVT */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Mã SKU *</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Mã SKU *</label>
                   <input disabled={khoModal.mode === "edit"}
                     value={khoModal.item.sku || ""}
                     onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, sku: e.target.value } }))}
                     placeholder="VAI-21"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono uppercase disabled:bg-slate-50" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-mono uppercase disabled:bg-slate-50 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Đơn vị (DVT)</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Đơn vị (DVT)</label>
                   <input value={khoModal.item.dvt || "kg"}
                     onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, dvt: e.target.value } }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                 </div>
               </div>
               {/* Row 2: Tên vải */}
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Tên vải / màu *</label>
+                <label className="mb-1.5 block text-sm font-semibold text-slate-600">Tên vải / màu *</label>
                 <input value={khoModal.item.ten_vt || ""}
                   onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, ten_vt: e.target.value } }))}
                   placeholder="VD: TRẮNG SỮA, XÁM CHÌ 035..."
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
               </div>
               {/* Row 3: Màu sắc + Loại chi tiết */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Mã màu (hex)</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Mã màu (hex)</label>
                   <div className="flex items-center gap-2">
                     <input type="color"
                       value={khoModal.item.mau_sac?.startsWith("#") ? khoModal.item.mau_sac : "#aaaaaa"}
                       onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, mau_sac: e.target.value } }))}
-                      className="h-9 w-10 cursor-pointer rounded border border-slate-200 p-0.5" />
+                      className="h-10 w-12 cursor-pointer rounded-lg border border-slate-300 p-0.5" />
                     <input value={khoModal.item.mau_sac || ""}
                       onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, mau_sac: e.target.value } }))}
                       placeholder="#ffffff hoặc RED"
-                      className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono" />
+                      className="flex-1 rounded-xl border border-slate-300 px-3 py-3 text-sm font-mono focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Loại chi tiết</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Loại chi tiết</label>
                   <input value={khoModal.item.loai_chi_tiet || ""}
                     onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, loai_chi_tiet: e.target.value } }))}
                     placeholder="VD: Cotton 100%, PE 65/35"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                 </div>
               </div>
               {/* Row 4: Tồn kho + Tồn cây */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Tồn kho (kg)</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Tồn kho (kg)</label>
                   <input type="number" min={0} value={khoModal.item.ton_kho ?? ""}
                     onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, ton_kho: Number(e.target.value) } }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right tabular-nums" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right tabular-nums focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Tồn cây</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Tồn cây</label>
                   <input type="number" min={0} value={khoModal.item.ton_cay ?? ""}
                     onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, ton_cay: Number(e.target.value) } }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right tabular-nums" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right tabular-nums focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                 </div>
               </div>
               {/* Row 5: Đơn giá + Mã NCC */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Đơn giá vải (đ/kg)</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Đơn giá vải (đ/kg)</label>
                   <input type="number" min={0} value={khoModal.item.don_gia ?? ""}
                     onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, don_gia: Number(e.target.value) } }))}
                     placeholder="0"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right tabular-nums" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right tabular-nums focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Mã NCC</label>
+                  <label className="mb-1.5 block text-sm font-semibold text-slate-600">Mã NCC</label>
                   <input value={khoModal.item.ma_ncc || ""}
                     onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, ma_ncc: e.target.value } }))}
                     placeholder="NCC-01"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono" />
+                    className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-mono focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
                 </div>
               </div>
               {/* Row 6: Ghi chú */}
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
+                <label className="mb-1.5 block text-sm font-semibold text-slate-600">Ghi chú</label>
                 <input value={khoModal.item.ghi_chu || ""}
                   onChange={(e) => setKhoModal((p) => ({ ...p, item: { ...p.item, ghi_chu: e.target.value } }))}
                   placeholder="Thêm ghi chú (tuỳ chọn)"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
               </div>
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={() => setKhoModal({ open: false, mode: "add", item: {} })}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-sm hover:bg-slate-50">Huỷ</button>
+                className="rounded-xl border border-slate-300 px-4 py-3 text-sm hover:bg-slate-50">Huỷ</button>
               <button onClick={saveVai}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700">
+                className="rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700">
                 {khoModal.mode === "add" ? "Thêm vào kho" : "Lưu thay đổi"}
               </button>
             </div>
