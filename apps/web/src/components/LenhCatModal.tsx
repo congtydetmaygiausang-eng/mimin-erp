@@ -1853,7 +1853,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
 
 
   // ============ Vật tư mặc định theo loại SP ============
-  const VATU_MAC_DINH_MAP = {
+  const VATU_MAC_DINH_MAP: Record<string, Array<{ ma: string; apDungCho: "ao" | "quan"; soLuongX?: number }>> = {
     "AoTru":    [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"ao", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"ao", soLuongX:2 }],
     "BoTru":    [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
     "AoCoTron": [{ ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"ao", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"ao", soLuongX:2 }],
@@ -1861,7 +1861,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
     "AoPolo":   [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }],
     "PhuKien":  [{ ma:"BAOBI_GIAY", apDungCho:"quan", soLuongX:1 }, { ma:"THEBAI", apDungCho:"quan", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
   };
-  const vatTuMacDinhLoaiSP = (VATU_MAC_DINH_MAP as any)[loaiSP] || [];
+  const vatTuMacDinhLoaiSP = VATU_MAC_DINH_MAP[loaiSP] || [];
   const handleDienVatTuMacDinh = () => {
     const sl = (tongSL as number) || 0;
     const rows = vatTuMacDinhLoaiSP.map(item => {
@@ -1902,8 +1902,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
 
   const tongChiPhiCoDinh = Object.values(chiPhiCoDinh).reduce((a, b) => a + b, 0);
   const validTongSL_Colors = Math.max(1, dsMau.reduce((s, m) => s + (m.slDuKien || 0), 0));
-  const binhQuanVai = tongTienVai / validTongSL_Colors_Colors;
-  const giaVonBinhQuan = binhQuanVai + (tongTienPhuLieu / validTongSL_Colors_Colors) + giaCong1SP + tongChiPhiCoDinh;
+  const binhQuanVai = tongTienVai / validTongSL_Colors;
+  const giaVonBinhQuan = binhQuanVai + (tongTienPhuLieu / validTongSL_Colors) + giaCong1SP + tongChiPhiCoDinh;
 
   // ============ IN PHIẾU LỆNH CẮT & KIỂM ĐẾM CHUẨN A4 ============
   const currentPrintData = useMemo(() => ({
