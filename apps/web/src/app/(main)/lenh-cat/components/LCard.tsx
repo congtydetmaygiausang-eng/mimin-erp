@@ -212,9 +212,11 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
           </div>
         </div>
 
-        {/* COLORS & IMAGES (ALWAYS VISIBLE) */}
-        <div className="bg-slate-50 rounded-2xl p-3.5 mb-4 border border-slate-100">
-          <div className="flex items-center justify-between mb-2">
+        {/* COLORS & IMAGES (ALWAYS VISIBLE) - tren mobile keo sat mep man hinh (-mx-4
+            huy padding p-4 cua khung cha) de the mau to gan full man hinh; tu sm+ giu
+            nguyen padding/bo goc nhu cu. */}
+        <div className="bg-slate-50 rounded-none sm:rounded-2xl p-3.5 px-0 sm:px-3.5 -mx-4 sm:mx-0 mb-4 border-y sm:border border-slate-100">
+          <div className="flex items-center justify-between mb-2 px-3 sm:px-0">
              <div className="text-xs font-bold text-slate-600 uppercase tracking-widest flex items-center gap-1.5">
                <span>🎨</span> Phân bổ Màu & Size ({lc.dsMau?.length || 0})
              </div>
