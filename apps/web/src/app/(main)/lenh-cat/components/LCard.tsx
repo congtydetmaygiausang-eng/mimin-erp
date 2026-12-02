@@ -2,7 +2,7 @@
 // Tach tu page.tsx (2026-08-05 - toi uu B.7)
 
 import React, { ReactNode } from "react";
-import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy } from "lucide-react";
+import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy, Eye, EyeOff } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
 import { DateDisplay } from "@/components/ui";
 import { TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, LOAI_SP_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
@@ -54,12 +54,15 @@ export function StatCard({ icon, label, value, sub, color }: {
   );
 }
 
-export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus, onSaveGiaCong, onSaveTyLe }: {
+export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus, onSaveGiaCong, onSaveTyLe, selected, onToggleSelect, onToggleHide }: {
   lc: LenhCat;
   onEdit?: () => void;
   onDelete?: () => void;
   onDuplicate?: () => void;
   onChangeStatus?: (tt: TrangThaiLenhCat) => void;
+  selected?: boolean;
+  onToggleSelect?: () => void;
+  onToggleHide?: () => void;
   // newDsMau: GiaCongModal có gửi kèm dsMau đã sửa (chi tiết size theo màu).
   // Trước đây prop này chỉ khai 2 tham số và callback bên dưới cũng chỉ truyền 2,
   // nên dsMau bị rơi mất -> tongSLThucTeAo/Quan không bao giờ được cập nhật.
@@ -95,11 +98,20 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
   const [showColors, setShowColors] = useState(false);
 
   return (
-    <div className={`bg-white rounded-3xl border shadow-sm overflow-hidden transition-all duration-300 flex flex-col mb-4 ${isLate ? "border-rose-300 ring-2 ring-rose-200" : "border-slate-200/80 hover:shadow-xl hover:border-slate-300"}`}>
+    <div className={`bg-white rounded-3xl border shadow-sm overflow-hidden transition-all duration-300 flex flex-col mb-4 ${selected ? "border-teal-500 ring-2 ring-teal-300" : isLate ? "border-rose-300 ring-2 ring-rose-200" : "border-slate-200/80 hover:shadow-xl hover:border-slate-300"}`}>
       
       {/* HEADER: ID, Status, Actions */}
       <div className={`px-5 py-3.5 flex items-center justify-between border-b border-current/10 ${s.bg}`}>
         <div className="flex items-center gap-3">
+          {onToggleSelect && (
+            <input
+              type="checkbox"
+              checked={Boolean(selected)}
+              onChange={onToggleSelect}
+              aria-label={`Chọn lệnh cắt ${lc.id}`}
+              className="w-4.5 h-4.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+            />
+          )}
           <span className="text-base font-black text-teal-800 font-mono tracking-wide px-3 py-1 bg-white/60 rounded shadow-sm border border-teal-100">{lc.id}</span>
           <span className={`text-xs px-3 py-1.5 rounded-md font-bold uppercase tracking-wider ${s.bg} ${s.color} border border-current/20 shadow-sm`}>
             {TRANG_THAI_LC_LABELS[lc.trangThai]}
@@ -142,6 +154,20 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
           >
             <Printer className="w-5 h-5 group-hover:text-teal-600" />
           </button>
+          {onToggleHide && (
+            <button
+              type="button"
+              onClick={onToggleHide}
+              className={`p-2.5 rounded-lg border transition-all shadow-sm ${
+                lc.daAn
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100"
+                  : "bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100"
+              }`}
+              title={lc.daAn ? "Hiện lại lệnh cắt" : "Ẩn lệnh cắt"}
+            >
+              {lc.daAn ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
+            </button>
+          )}
           {onDelete && !isTransferred && (
             <button onClick={onDelete} className="p-2.5 rounded-lg bg-rose-50/50 border border-rose-100 text-rose-500 hover:bg-rose-100 hover:text-rose-700 hover:border-rose-300 transition-all shadow-sm ml-1" title="Xóa lệnh cắt">
               <Trash2 className="w-5 h-5" />

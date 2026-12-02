@@ -50,6 +50,7 @@ export default function UiUiPage() {
 
   // LC chờ Ủi: Khuy nút (nếu có) xong, hoặc May xong (nếu ko có khuy nút)
   const lcHT = dsLenhCat.filter(lc => {
+    if (lc.daAn) return false;
     // 1. Phải có công đoạn Ủi của TÔI
     const htPCs = getHTPC(lc);
     if (htPCs.length === 0) return false;

@@ -50,6 +50,7 @@ export default function UiKhuyNutPage() {
 
   // LC chờ Khuy Nút: công đoạn May ĐÃ XONG (QC đã duyệt = hoan_thanh)
   const lcHT = dsLenhCat.filter(lc => {
+    if (lc.daAn) return false;
     // 1. Phải có công đoạn Khuy nút của TÔI
     const htPCs = getHTPC(lc);
     if (htPCs.length === 0) return false;

@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from "react";
 import {
   Scissors, Package, Calendar, CheckCircle2, Clock,
-  AlertTriangle, Eye, Users, ChevronDown, ChevronUp,
+  AlertTriangle, Eye, EyeOff, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
   ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
   Trash2
@@ -37,6 +37,10 @@ interface Props {
   onGiaCongClick?: (lc: LenhCat, type?: "ao" | "quan") => void;
   onActionClick?: (lc: LenhCat) => void;
   onDeleteClick?: (lc: LenhCat) => void;
+  onToggleHideClick?: (lc: LenhCat) => void;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
+  onToggleSelectAll?: (checked: boolean) => void;
   getStagePC?: (lc: LenhCat) => any;
   renderExpandedRow?: (lc: LenhCat) => React.ReactNode;
 }
@@ -151,9 +155,17 @@ export function LenhCatListView({
   onGiaCongClick,
   onActionClick,
   onDeleteClick,
+  onToggleHideClick,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
   getStagePC,
   renderExpandedRow,
 }: Props) {
+  const selectable = Boolean(selectedIds && onToggleSelect);
+  const allSelected = selectable && list.length > 0 && list.every((lc) => selectedIds!.has(lc.id));
+  const someSelected = selectable && list.some((lc) => selectedIds!.has(lc.id)) && !allSelected;
+  const colCount = selectable ? 15 : 14;
   const { xoaLenhCat } = useLenhCat();
   let currentUser: any = null;
   try {
@@ -298,11 +310,21 @@ export function LenhCatListView({
             const currentDone = stage === "cat" ? metrics.slCatThucTe : metrics.slHoanThanh;
             const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
 
+            const isSelected = selectable && selectedIds!.has(lc.id);
             return (
-              <div key={lc.id} className="p-3 space-y-2.5 bg-white">
-                {/* Row 1: STT + Mã LC + Cột Mã SP riêng + Loại SP riêng + Trạng Thái */}
+              <div key={lc.id} className={`p-3 space-y-2.5 transition-colors ${isSelected ? "bg-teal-50/50" : "bg-white"}`}>
+                {/* Row 1: Checkbox + STT + Mã LC + Cột Mã SP riêng + Loại SP riêng + Trạng Thái */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    {selectable && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => onToggleSelect?.(lc.id)}
+                        aria-label={`Chọn lệnh cắt ${lc.id}`}
+                        className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+                      />
+                    )}
                     <span className="text-xs font-bold text-slate-400">#{index + 1}</span>
                     <span className="font-mono font-black text-teal-800 bg-teal-50 px-2 py-0.5 rounded text-xs border border-teal-200">
                       {lc.id}
@@ -493,6 +515,19 @@ export function LenhCatListView({
                     >
                       Nhập SL
                     </button>
+                    {onToggleHideClick && (
+                      <button
+                        onClick={() => onToggleHideClick(lc)}
+                        className={`p-1.5 rounded-lg border ${
+                          lc.daAn
+                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                            : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
+                        }`}
+                        title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
+                      >
+                        {lc.daAn ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
+                    )}
                     <button
                       onClick={() => handleDelete(lc)}
                       className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200"
@@ -548,8 +583,9 @@ export function LenhCatListView({
       {/* ===== DESKTOP LIST VIEW (>= md) ===== */}
       {/* Tách cột Mã SP và In/Thêu riêng, ảnh rõ nét bấm vào xem to, chữ rõ ràng dễ đọc */}
       <div className="hidden md:block overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs min-w-[1450px] table-fixed">
+        <table className={`w-full text-left border-collapse text-xs table-fixed ${selectable || onToggleHideClick ? "min-w-[1520px]" : "min-w-[1450px]"}`}>
           <colgroup>
+            {selectable && <col style={{ width: "36px" }} />} {/* Checkbox */}
             <col style={{ width: "36px" }} />  {/* STT */}
             <col style={{ width: "56px" }} />  {/* Cột Ảnh (Bấm để xem to) */}
             <col style={{ width: "75px" }} />  {/* CỘT RIÊNG: Mã Sản Phẩm */}
@@ -563,10 +599,25 @@ export function LenhCatListView({
             <col style={{ width: "105px" }} /> {/* Trạng Thái */}
             <col style={{ width: "110px" }} /> {/* Màu sắc */}
             <col style={{ width: "75px" }} />  {/* CỘT RIÊNG: Logo In/Thêu */}
-            <col style={{ width: "255px" }} /> {/* Thao tác - chuẩn 5 nút thẳng hàng, không tràn */}
+            <col style={{ width: onToggleHideClick ? "290px" : "255px" }} /> {/* Thao tác - thẳng hàng, không tràn */}
           </colgroup>
           <thead>
             <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600 tracking-wider">
+              {selectable && (
+                <th className="py-3 px-2 text-center">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = Boolean(someSelected);
+                    }}
+                    onChange={(e) => onToggleSelectAll?.(e.target.checked)}
+                    aria-label="Chọn tất cả lệnh cắt đang hiển thị"
+                    title="Chọn tất cả"
+                    className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="py-3 px-2 text-center">#</th>
               <th className="py-3 px-2 text-center">Ảnh</th>
               <th className="py-3 px-2 text-center">Mã SP</th>
@@ -586,7 +637,7 @@ export function LenhCatListView({
           <tbody className="divide-y divide-slate-100">
             {list.length === 0 ? (
               <tr>
-                <td colSpan={14} className="py-16 text-center text-slate-400">
+                <td colSpan={colCount} className="py-16 text-center text-slate-400">
                   <Package className="w-10 h-10 mx-auto mb-2 opacity-30" />
                   <div className="font-bold text-sm text-slate-600">Không có lệnh sản xuất nào ở khâu này</div>
                 </td>
@@ -613,9 +664,21 @@ export function LenhCatListView({
                 const isExpanded = expandedRowId === lc.id;
                 const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
 
+                const isSelected = selectable && selectedIds!.has(lc.id);
                 return (
                   <React.Fragment key={lc.id}>
-                    <tr className={`hover:bg-teal-50/25 transition-colors ${isExpanded ? "bg-teal-50/20" : ""}`}>
+                    <tr className={`hover:bg-teal-50/25 transition-colors ${isSelected ? "bg-teal-50/45" : isExpanded ? "bg-teal-50/20" : ""}`}>
+                      {selectable && (
+                        <td className="py-2.5 px-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => onToggleSelect?.(lc.id)}
+                            aria-label={`Chọn lệnh cắt ${lc.id}`}
+                            className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                          />
+                        </td>
+                      )}
                       {/* # STT */}
                       <td className="py-2.5 px-2 text-center font-bold text-slate-400 text-xs font-mono">
                         {index + 1}
@@ -865,6 +928,28 @@ export function LenhCatListView({
                             <span>Nhập SL</span>
                           </button>
 
+                          {/* Ẩn / Hiện lại */}
+                          {onToggleHideClick && (
+                            <button
+                              onClick={() => onToggleHideClick(lc)}
+                              className={`inline-flex items-center gap-1 p-1.5 rounded-lg border font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 ${
+                                lc.daAn
+                                  ? "px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                                  : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
+                              }`}
+                              title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
+                            >
+                              {lc.daAn ? (
+                                <>
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Hiện</span>
+                                </>
+                              ) : (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
+
                           {/* Xóa */}
                           <button
                             onClick={() => handleDelete(lc)}
@@ -890,7 +975,7 @@ export function LenhCatListView({
                     {/* DÒNG MỞ RỘNG (EXPANDED ROW) */}
                     {isExpanded && (
                       <tr className="bg-slate-50/70 border-b border-slate-200">
-                        <td colSpan={14} className="p-4">
+                        <td colSpan={colCount} className="p-4">
                           <div className="space-y-3.5">
                             <div>
                               <div className="text-[11px] font-black text-slate-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
@@ -1008,7 +1093,7 @@ export function LenhCatListView({
           {list.length > 0 && (
             <tfoot>
               <tr className="bg-slate-100 border-t-2 border-slate-300 text-xs font-bold text-slate-800">
-                <td colSpan={6} className="py-3 px-3 uppercase tracking-wider font-black text-slate-700">
+                <td colSpan={selectable ? 7 : 6} className="py-3 px-3 uppercase tracking-wider font-black text-slate-700">
                   Tổng cộng ({list.length} lệnh sản xuất)
                 </td>
                 <td className="py-3 px-2 text-right font-mono font-black text-slate-800 text-sm">
