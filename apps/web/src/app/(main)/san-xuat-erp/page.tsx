@@ -33,8 +33,8 @@ function SanXuatERPContent() {
   };
 
   return (
-    <div className="min-h-screen pb-12 animate-fade-in text-slate-800">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen w-full max-w-full pb-12 animate-fade-in text-slate-800">
+      <div className="w-full max-w-full space-y-6 px-1">
         {/* Modern App Header & Segmented Tabs Bar */}
         <div className="rounded-2xl border border-slate-200/80 bg-white/90 p-4 shadow-sm backdrop-blur-xl md:p-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">

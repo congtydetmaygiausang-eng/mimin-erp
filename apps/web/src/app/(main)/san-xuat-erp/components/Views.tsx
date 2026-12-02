@@ -1,97 +1,150 @@
 // ============ CONG NO VIEW + BAO CAO VIEW ============
 // Tach tu page.tsx (2026-08-05 - toi uu B.4)
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { CreditCard, FileText, AlertTriangle, CheckCircle2, Clock, RefreshCw, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
-import { baoCaoCongNoByDoiTuong, thanhToanCongNo, type BaoCaoCongNo } from "@/lib/master-data";
 import { supabase as sb } from "@/lib/supabase/client";
 import { Card, KPICard, Row } from "./ui-blocks";
 
-// ============ CONG NO VIEW ============
-export function CongNoView() {
-  const [list, setList] = useState(baoCaoCongNoByDoiTuong());
-  const [selected, setSelected] = useState<BaoCaoCongNo | null>(null);
+// ============ CONG NO VIEW (NCC gia công dệt/nhuộm — tự động từ lệnh hoàn thành) ============
+interface CongNoGCRow {
+  id: string; lenh_id: string; ncc_id: string; ten_ncc: string; loai: string;
+  so_kg: number; don_gia: number; so_tien: number; so_tien_da_tra: number;
+  trang_thai: string; ghi_chu: string; ngay_tao: string;
+}
+interface NccGroup { ncc_id: string; ten_ncc: string; rows: CongNoGCRow[]; phatSinh: number; daTra: number; conNo: number; }
 
-  const refresh = () => setList(baoCaoCongNoByDoiTuong());
+export function CongNoView() {
+  const [rows, setRows] = useState<CongNoGCRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<string | null>(null); // ncc_id
+
+  const load = useCallback(async () => {
+    if (!sb) return;
+    setLoading(true);
+    const { data } = await sb.from("cong_no_gia_cong_vai").select("*").order("ngay_tao", { ascending: false });
+    setRows(data || []);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const groups = useMemo(() => {
+    const map: Record<string, NccGroup> = {};
+    for (const r of rows) {
+      const key = r.ncc_id || r.ten_ncc || "khac";
+      if (!map[key]) map[key] = { ncc_id: key, ten_ncc: r.ten_ncc || "(Chưa rõ NCC)", rows: [], phatSinh: 0, daTra: 0, conNo: 0 };
+      map[key].rows.push(r);
+      map[key].phatSinh += r.so_tien;
+      map[key].daTra += r.so_tien_da_tra || 0;
+      map[key].conNo += r.so_tien - (r.so_tien_da_tra || 0);
+    }
+    return Object.values(map).sort((a, b) => b.conNo - a.conNo);
+  }, [rows]);
+
+  const selectedGroup = groups.find((g) => g.ncc_id === selected) || null;
+
+  const thanhToan = async (row: CongNoGCRow) => {
+    if (!sb) return;
+    const conNo = row.so_tien - (row.so_tien_da_tra || 0);
+    const input = prompt(`Thanh toán cho lệnh ${row.lenh_id} (còn nợ ${conNo.toLocaleString()}đ):`, String(conNo));
+    if (!input) return;
+    const tien = parseFloat(input);
+    if (!tien || tien <= 0) { toast.error("Số tiền không hợp lệ"); return; }
+    const daTraMoi = Math.min(row.so_tien, (row.so_tien_da_tra || 0) + tien);
+    const trangThaiMoi = daTraMoi >= row.so_tien ? "DaThanhToan" : "DaThanhToanMotPhan";
+    const { error } = await sb.from("cong_no_gia_cong_vai").update({
+      so_tien_da_tra: daTraMoi, trang_thai: trangThaiMoi,
+      ngay_thanh_toan: trangThaiMoi === "DaThanhToan" ? new Date().toISOString() : null,
+    }).eq("id", row.id);
+    if (error) { toast.error(error.message); return; }
+    toast.success(`Đã thanh toán ${tien.toLocaleString()}đ cho ${row.ten_ncc}`);
+    await load();
+  };
+
+  const tongConNo = groups.reduce((s, g) => s + g.conNo, 0);
 
   return (
     <div className="space-y-3 p-3">
       <h2 className="text-lg font-bold flex items-center gap-2">
-        <CreditCard className="w-5 h-5 text-rose-500" /> Công nợ gia công
+        <CreditCard className="w-5 h-5 text-rose-500" /> Công nợ gia công dệt · nhuộm
       </h2>
+      <p className="text-xs opacity-60 -mt-2">Tự động ghi khi lệnh dệt-nhuộm hoàn thành tất cả màu.</p>
 
-      {selected ? (
+      {selectedGroup ? (
         <div className="space-y-2">
           <button onClick={() => setSelected(null)} className="text-sm text-blue-600">← Quay lại</button>
           <div className="card p-3 bg-rose-50 dark:bg-rose-900/20">
-            <div className="font-bold">{selected.tenDoiTuong}</div>
-            <div className="text-[10px] opacity-60">{selected.doiTuongId} · {selected.loai}</div>
+            <div className="font-bold">{selectedGroup.ten_ncc}</div>
             <div className="grid grid-cols-3 gap-2 mt-2 text-xs">
-              <Card label="Phát sinh" v={selected.tongPhatSinh} c="blue" />
-              <Card label="Đã trả" v={selected.tongThanhToan} c="emerald" />
-              <Card label="Còn nợ" v={selected.tongConNo} c="rose" />
+              <Card label="Phát sinh" v={selectedGroup.phatSinh} c="blue" />
+              <Card label="Đã trả" v={selectedGroup.daTra} c="emerald" />
+              <Card label="Còn nợ" v={selectedGroup.conNo} c="rose" />
             </div>
           </div>
-          <h3 className="font-semibold text-sm mt-3">📋 Chi tiết phiếu ({selected.chiTiet.length})</h3>
-          {selected.chiTiet.map((c) => (
-            <div key={c.id} className="card p-2 text-xs">
-              <div className="flex justify-between">
-                <span className="font-mono font-bold">{c.maPhieuGoc}</span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded text-white ${
-                  c.trangThai === "Đã trả" ? "bg-emerald-500" :
-                  c.trangThai === "Đã trả một phần" ? "bg-amber-500" : "bg-rose-500"
-                }`}>
-                  {c.trangThai}
-                </span>
+          <h3 className="font-semibold text-sm mt-3">📋 Chi tiết khoản ({selectedGroup.rows.length})</h3>
+          {selectedGroup.rows.map((c) => {
+            const conNo = c.so_tien - (c.so_tien_da_tra || 0);
+            return (
+              <div key={c.id} className="card p-2 text-xs">
+                <div className="flex justify-between">
+                  <span className="font-mono font-bold">{c.lenh_id} · {c.loai === "Det" ? "Dệt" : "Nhuộm"}</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded text-white ${
+                    c.trang_thai === "DaThanhToan" ? "bg-emerald-500" :
+                    c.trang_thai === "DaThanhToanMotPhan" ? "bg-amber-500" : "bg-rose-500"
+                  }`}>
+                    {c.trang_thai === "DaThanhToan" ? "Đã trả" : c.trang_thai === "DaThanhToanMotPhan" ? "Trả 1 phần" : "Chưa trả"}
+                  </span>
+                </div>
+                <div className="opacity-70 text-[10px]">{c.ghi_chu}</div>
+                <div className="mt-1 grid grid-cols-3 gap-1 text-[10px]">
+                  <div>PS: <strong>{c.so_tien.toLocaleString()}</strong></div>
+                  <div>TT: <strong>{(c.so_tien_da_tra || 0).toLocaleString()}</strong></div>
+                  <div>Nợ: <strong className="text-rose-600">{conNo.toLocaleString()}</strong></div>
+                </div>
+                {conNo > 0 && (
+                  <button onClick={() => thanhToan(c)} className="btn-primary text-xs w-full mt-2 bg-emerald-500">
+                    💰 Thanh toán
+                  </button>
+                )}
               </div>
-              <div className="opacity-70 text-[10px]">{c.moTa}</div>
-              <div className="mt-1 grid grid-cols-3 gap-1 text-[10px]">
-                <div>PS: <strong>{c.phatSinh.toLocaleString()}</strong></div>
-                <div>TT: <strong>{c.thanhToan.toLocaleString()}</strong></div>
-                <div>Nợ: <strong className="text-rose-600">{c.conNo.toLocaleString()}</strong></div>
-              </div>
-              {c.conNo > 0 && (
-                <button
-                  onClick={() => {
-                    const tien = parseInt(prompt(`Thanh toán cho ${c.maPhieuGoc} (còn nợ ${c.conNo.toLocaleString()}đ):`, String(c.conNo)) || "0");
-                    if (tien > 0) {
-                      const r = thanhToanCongNo(c.id, tien);
-                      if (r.ok) { toast.success(r.message); refresh(); setSelected(baoCaoCongNoByDoiTuong().find((x) => x.doiTuongId === selected.doiTuongId) || null); }
-                      else toast.error(r.message);
-                    }
-                  }}
-                  className="btn-primary text-xs w-full mt-2 bg-emerald-500"
-                >
-                  💰 Thanh toán
-                </button>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <div className="space-y-2">
-          {list.length === 0 ? (
-            <p className="text-center text-sm opacity-60 py-8">Chưa có công nợ. Tạo lệnh tổng trước.</p>
-          ) : list.map((c) => (
-            <div key={c.doiTuongId} onClick={() => setSelected(c)} className="card p-3 cursor-pointer hover:scale-[1.02] transition">
-              <div className="flex items-center justify-between mb-1">
-                <div>
-                  <div className="font-bold text-sm">{c.tenDoiTuong}</div>
-                  <div className="text-[10px] opacity-60">{c.loai} · {c.soPhieu} phiếu</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-2xl font-bold text-rose-600">{(c.tongConNo / 1_000_000).toFixed(1)}tr</div>
-                  <div className="text-[10px] opacity-60">còn nợ</div>
-                </div>
+          {loading ? (
+            <p className="text-center text-sm opacity-60 py-8">Đang tải...</p>
+          ) : groups.length === 0 ? (
+            <p className="text-center text-sm opacity-60 py-8">Chưa có công nợ. Hoàn thành lệnh dệt-nhuộm để tự động ghi tại đây.</p>
+          ) : (
+            <>
+              <div className="card p-3 bg-rose-50 dark:bg-rose-900/20 flex items-center justify-between">
+                <span className="text-sm font-semibold">Tổng còn nợ gia công</span>
+                <span className="text-xl font-bold text-rose-600">{tongConNo.toLocaleString()}đ</span>
               </div>
-              <div className="grid grid-cols-3 gap-1 text-[10px] mt-2">
-                <div>PS: {(c.tongPhatSinh / 1_000_000).toFixed(1)}tr</div>
-                <div>TT: {(c.tongThanhToan / 1_000_000).toFixed(1)}tr</div>
-                <div className="text-rose-600">Nợ: {(c.tongConNo / 1_000_000).toFixed(1)}tr</div>
-              </div>
-            </div>
-          ))}
+              {groups.map((g) => (
+                <div key={g.ncc_id} onClick={() => setSelected(g.ncc_id)} className="card p-3 cursor-pointer hover:scale-[1.02] transition">
+                  <div className="flex items-center justify-between mb-1">
+                    <div>
+                      <div className="font-bold text-sm">{g.ten_ncc}</div>
+                      <div className="text-[10px] opacity-60">{g.rows.length} khoản</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-2xl font-bold text-rose-600">{(g.conNo / 1_000_000).toFixed(1)}tr</div>
+                      <div className="text-[10px] opacity-60">còn nợ</div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 text-[10px] mt-2">
+                    <div>PS: {(g.phatSinh / 1_000_000).toFixed(1)}tr</div>
+                    <div>TT: {(g.daTra / 1_000_000).toFixed(1)}tr</div>
+                    <div className="text-rose-600">Nợ: {(g.conNo / 1_000_000).toFixed(1)}tr</div>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>
