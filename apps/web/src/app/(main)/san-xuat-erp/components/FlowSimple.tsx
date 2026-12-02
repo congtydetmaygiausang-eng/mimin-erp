@@ -69,10 +69,10 @@ function fmtPt(hao?: number): string {
 
 // ─── Thông tin công ty (cập nhật địa chỉ/MST/SĐT theo thực tế) ───────────────
 const CONG_TY = {
-  ten: "CÔNG TY TNHH POLOMIMIN",
-  diaChi: "TP. Hồ Chí Minh",
-  mst: "——————",
-  sdt: "——————",
+  ten: "CÔNG TY TNHH DỆT MAY GIÀU SANG",
+  diaChi: "12/39 Đường Xuân Thới Thượng 58C, Ấp 7, Xã Bà Điểm, TP. Hồ Chí Minh",
+  mst: "0318507560",
+  sdt: "0774480916",
 };
 
 // ─── Giá nhuộm GIGATEX theo màu (nguồn: bảng giá 03_Gia_va_ma_mau_vai) ───────
