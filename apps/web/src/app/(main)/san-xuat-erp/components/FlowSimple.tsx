@@ -305,13 +305,58 @@ function Badge({ status }: { status: string }) {
 }
 
 // Lịch sử lệnh đã đi qua khâu này (nay đang ở khâu sau) — để không mất dấu vết khi lệnh tiến tiếp
-function LichSuLenh({ lenhs, mauMap, congNoMap }: { lenhs: LenhDN[]; mauMap?: Record<string, NhuomMau[]>; congNoMap?: Record<string, CongNoRow[]> }) {
+function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh }: {
+  lenhs: LenhDN[];
+  mauMap?: Record<string, NhuomMau[]>;
+  congNoMap?: Record<string, CongNoRow[]>;
+  onRefresh?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<LenhDN | null>(null);
+  const [editForm, setEditForm] = useState<{ ghi_chu: string; trang_thai: string; so_cay_moc: string; so_kg_det_thuc_te: string }>({ ghi_chu: "", trang_thai: "", so_cay_moc: "", so_kg_det_thuc_te: "" });
+  const [saving, setSaving] = useState(false);
+
   if (lenhs.length === 0) return null;
   const viewLenh = lenhs.find((l) => l.id === viewing) || null;
   const viewMaus = viewing ? (mauMap?.[viewing] || []) : [];
   const viewCongNo = viewing ? (congNoMap?.[viewing] || []) : [];
+
+  const openEdit = (lenh: LenhDN) => {
+    setEditing(lenh);
+    setEditForm({
+      ghi_chu: lenh.ghi_chu || "",
+      trang_thai: lenh.trang_thai,
+      so_cay_moc: lenh.so_cay_moc != null ? String(lenh.so_cay_moc) : "",
+      so_kg_det_thuc_te: lenh.so_kg_det_thuc_te != null ? String(lenh.so_kg_det_thuc_te) : "",
+    });
+  };
+
+  const saveEdit = async () => {
+    if (!sb || !editing) return;
+    setSaving(true);
+    const patch: Record<string, unknown> = { ghi_chu: editForm.ghi_chu.trim(), trang_thai: editForm.trang_thai };
+    if (editForm.so_cay_moc !== "") patch.so_cay_moc = Number(editForm.so_cay_moc);
+    if (editForm.so_kg_det_thuc_te !== "") patch.so_kg_det_thuc_te = Number(editForm.so_kg_det_thuc_te);
+    const { error } = await sb.from("lenh_det_nhuom").update(patch).eq("id", editing.id);
+    setSaving(false);
+    if (error) { toast.error(error.message); return; }
+    toast.success(`Đã cập nhật ${editing.id}`);
+    setEditing(null);
+    onRefresh?.();
+  };
+
+  const deleteLenh = async (lenh: LenhDN) => {
+    if (!sb) return;
+    if (!window.confirm(`Xóa lệnh ${lenh.id}?\n\nThao tác này không thể hoàn tác. Các màu nhuộm liên quan cũng bị xóa.`)) return;
+    // Xóa child trước (lenh_nhuom_mau)
+    await sb.from("lenh_nhuom_mau").delete().eq("lenh_id", lenh.id);
+    const { error } = await sb.from("lenh_det_nhuom").delete().eq("id", lenh.id);
+    if (error) { toast.error(error.message); return; }
+    toast.success(`Đã xóa lệnh ${lenh.id}`);
+    onRefresh?.();
+  };
+
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/60">
       <button onClick={() => setOpen((o) => !o)}
@@ -336,6 +381,14 @@ function LichSuLenh({ lenhs, mauMap, congNoMap }: { lenhs: LenhDN[]; mauMap?: Re
                   className="flex-1 rounded border border-emerald-200 bg-white px-2 py-1 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50">
                   Xem
                 </button>
+                <button onClick={() => openEdit(lenh)}
+                  className="rounded border border-sky-200 bg-white px-2 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-50">
+                  ✏️ Sửa
+                </button>
+                <button onClick={() => deleteLenh(lenh)}
+                  className="rounded border border-red-200 bg-white px-2 py-1 text-[10px] font-semibold text-red-600 hover:bg-red-50">
+                  🗑️
+                </button>
                 <button onClick={() => inPhieuLenh(lenh, mauMap?.[lenh.id] || [], congNoMap?.[lenh.id] || [])}
                   className="rounded border border-violet-200 bg-white px-2 py-1 text-[10px] font-semibold text-violet-700 hover:bg-violet-50">
                   🖨 In phiếu
@@ -349,6 +402,57 @@ function LichSuLenh({ lenhs, mauMap, congNoMap }: { lenhs: LenhDN[]; mauMap?: Re
         <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
           <LenhDetailContent lenh={viewLenh} maus={viewMaus} congNo={viewCongNo} />
         </LenhDetailModal>
+      )}
+      {/* Modal Sửa lệnh */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <h3 className="mb-4 font-bold text-sky-700">✏️ Sửa lệnh {editing.id}</h3>
+            <div className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Trạng thái</label>
+                  <select value={editForm.trang_thai}
+                    onChange={(e) => setEditForm((p) => ({ ...p, trang_thai: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                    <option value="Dang_det">Đang dệt</option>
+                    <option value="Da_det">Đã dệt (mộc chờ nhuộm)</option>
+                    <option value="Dang_nhuom">Đang nhuộm</option>
+                    <option value="Hoan_thanh">Hoàn thành</option>
+                    <option value="Huy">Huỷ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Số cây mộc</label>
+                  <input type="number" min={0} value={editForm.so_cay_moc}
+                    onChange={(e) => setEditForm((p) => ({ ...p, so_cay_moc: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right" />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Vải mộc thực tế (kg)</label>
+                <input type="number" min={0} value={editForm.so_kg_det_thuc_te}
+                  onChange={(e) => setEditForm((p) => ({ ...p, so_kg_det_thuc_te: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-right" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
+                <input value={editForm.ghi_chu}
+                  onChange={(e) => setEditForm((p) => ({ ...p, ghi_chu: e.target.value }))}
+                  placeholder="Ghi chú thêm..."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button onClick={() => setEditing(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm hover:bg-slate-50">Huỷ</button>
+              <button disabled={saving} onClick={saveEdit}
+                className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-50">
+                {saving ? "Đang lưu..." : "Lưu thay đổi"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1535,7 +1639,7 @@ function DetKeHoach({ user }: { user: any }) {
         </div>
       )}
 
-      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} />
+      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} onRefresh={load} />
       {viewLenh && (
         <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
           <LenhDetailContent lenh={viewLenh} maus={mauMap[viewLenh.id] || []} congNo={congNoMap[viewLenh.id] || []} />
@@ -1598,7 +1702,7 @@ function DetMocDaDet() {
           ))}
         </div>
       )}
-      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} />
+      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} onRefresh={load} />
       {viewLenh && (
         <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
           <LenhDetailContent lenh={viewLenh} maus={mauMap[viewLenh.id] || []} congNo={congNoMap[viewLenh.id] || []} />
@@ -1753,7 +1857,7 @@ function NhuomKeHoach({ user }: { user: any }) {
           })}
         </div>
       )}
-      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} />
+      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} onRefresh={load} />
       {viewLenh && (
         <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
           <LenhDetailContent lenh={viewLenh} maus={mauMap[viewLenh.id] || []} congNo={congNoMap[viewLenh.id] || []} />
@@ -2019,7 +2123,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
           })}
         </div>
       )}
-      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} />
+      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} congNoMap={congNoMap} onRefresh={load} />
       {viewLenh && (
         <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
           <LenhDetailContent lenh={viewLenh} maus={mauMap[viewLenh.id] || []} congNo={congNoMap[viewLenh.id] || []} />
