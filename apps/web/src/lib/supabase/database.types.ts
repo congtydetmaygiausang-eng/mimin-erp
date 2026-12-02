@@ -866,50 +866,50 @@ export type Database = {
       cong_nhan_gia_cong: {
         Row: {
           created_at: string | null
-          diaChi: string | null
+          dia_chi: string | null
           facebook_url: string | null
-          ghiChu: string | null
-          hoTen: string
+          ghi_chu: string | null
+          ho_ten: string
           id: string
-          loaiHang: string
-          ngayTao: string | null
-          nguoiTao: string | null
+          loai_hang: string
+          ngay_tao: string | null
+          nguoi_tao: string | null
           sdt: string
-          soTho: number | null
+          so_tho: number | null
           stt: number
-          trangThai: string
+          trang_thai: string
           updated_at: string | null
         }
         Insert: {
           created_at?: string | null
-          diaChi?: string | null
+          dia_chi?: string | null
           facebook_url?: string | null
-          ghiChu?: string | null
-          hoTen: string
+          ghi_chu?: string | null
+          ho_ten: string
           id: string
-          loaiHang: string
-          ngayTao?: string | null
-          nguoiTao?: string | null
+          loai_hang: string
+          ngay_tao?: string | null
+          nguoi_tao?: string | null
           sdt: string
-          soTho?: number | null
+          so_tho?: number | null
           stt: number
-          trangThai?: string
+          trang_thai?: string
           updated_at?: string | null
         }
         Update: {
           created_at?: string | null
-          diaChi?: string | null
+          dia_chi?: string | null
           facebook_url?: string | null
-          ghiChu?: string | null
-          hoTen?: string
+          ghi_chu?: string | null
+          ho_ten?: string
           id?: string
-          loaiHang?: string
-          ngayTao?: string | null
-          nguoiTao?: string | null
+          loai_hang?: string
+          ngay_tao?: string | null
+          nguoi_tao?: string | null
           sdt?: string
-          soTho?: number | null
+          so_tho?: number | null
           stt?: number
-          trangThai?: string
+          trang_thai?: string
           updated_at?: string | null
         }
         Relationships: []
