@@ -15,7 +15,9 @@ import React, { useState } from "react";
 import { Shirt, CheckCircle2, Clock, AlertTriangle, Package, ArrowRight, RotateCcw, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { kiemTraTruocHoanThanh } from "@/lib/data/cong-doan-helper";
+import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { isCuttingStage, isMayStage } from "@/lib/production-stage-order";
+import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, type ChiTietMauInput } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
@@ -37,7 +39,7 @@ export default function UiMayPage() {
 
   function getMayPC(lc: any) {
     return lc.phanCong?.filter((pc: any) => {
-      const isMay = MAY_KEYS.some(k => pc.id === k || pc.id === "may_ao" || pc.id === "may_quan" || pc.tenCongDoan?.toLowerCase().includes("may"));
+      const isMay = isMayStage(pc);
       
       // Nếu là công nhân thì chỉ thấy việc của mình
       // Quản lý/tổ trưởng thấy tất cả
@@ -53,31 +55,49 @@ export default function UiMayPage() {
 
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   
-  // Lọc LC có công đoạn may CỦA TÔI
+  // Lọc LC có công đoạn may CỦA TÔI và các khâu trước (Cắt, In/Thêu) đã hoàn thành
   const lcCoMay = dsLenhCat.filter(lc =>
-    !lc.daAn && ["DangCat", "HoanThanh", "ChuyenTiep"].includes(lc.trangThai)
+    !lc.daAn && lc.trangThai !== "Nhap"
   ).filter(lc => {
     const mayPCs = getMayPC(lc);
     if (mayPCs.length === 0) return false;
-
-    // Check Cắt
-    const catPCs = lc.phanCong?.filter((pc: any) => pc.id === "cat" || pc.tenCongDoan?.toLowerCase().includes("cắt")) || [];
-    if (catPCs.length > 0 && !catPCs.every((pc: any) => pc.trangThaiCD === "hoan_thanh")) {
-      return false;
-    }
-
-    // Check In/Thêu
-    const intdPCs = lc.phanCong?.filter((pc: any) => pc.id === "in" || pc.id === "theu" || pc.id === "dap" || pc.tenCongDoan?.toLowerCase().includes("in") || pc.tenCongDoan?.toLowerCase().includes("thêu")) || [];
-    if (intdPCs.length > 0 && !intdPCs.every((pc: any) => pc.trangThaiCD === "hoan_thanh")) {
-      return false;
-    }
-
-    return true;
+    return mayPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
   });
 
   function getCatTT(lc: any) {
-    const catPC = lc.phanCong?.find((pc: any) => pc.id === "cat" || pc.tenCongDoan?.toLowerCase().includes("cắt")) as any;
+    const catPC = lc.phanCong?.find((pc: any) => isCuttingStage(pc)) as any;
     return catPC?.trangThaiCD ?? "cho_giao";
+  }
+
+  async function handleChuyenKhau(lcTarget: LenhCat, forceRecordDefect = false): Promise<boolean> {
+    const mayPCs = getMayPC(lcTarget);
+    const activePCs = mayPCs.filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
+    if (activePCs.length === 0) return false;
+
+    let anyTransferred = false;
+    for (const pc of activePCs) {
+      const plan = prepareStageTransfer({
+        lc: lcTarget,
+        pc,
+        nextStatus: "cho_qc",
+        forceRecordMissingAsDefect: forceRecordDefect,
+        userName: user?.name,
+        confirmFn: (msg) => window.confirm(msg),
+      });
+      if (!plan.ok || !plan.patchData) {
+        if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
+        if (!anyTransferred) return false;
+        break;
+      }
+      capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      toast.success(
+        `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
+          (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +
+          ` → Đã chuyển sang ${plan.nextInfo.label}!`
+      );
+      anyTransferred = true;
+    }
+    return anyTransferred;
   }
 
   function handleNhanHang(lc: any, pc: any) {
@@ -162,8 +182,13 @@ export default function UiMayPage() {
         stage="may"
         stageKeyword="may"
         getStagePC={(lc) => getMayPC(lc)?.[0]}
-        onColorClick={(lc, mau) => setSelectedMau({ lc, mau })}
+        onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
+        onReceiveStageClick={(lc) => {
+          const pending = getMayPC(lc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "cho_giao");
+          pending.forEach((p: any) => handleNhanHang(lc, p));
+        }}
+        onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         emptyMessage="Chưa có việc may nào được giao"
         extraTabs={[
           {
@@ -183,7 +208,7 @@ export default function UiMayPage() {
               <LenhCatCardV2 
                 key={lc.id} 
                 lc={lc}
-                onColorClick={(mau) => setSelectedMau({ lc, mau })}
+                onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
                   !catDone ? (
@@ -372,11 +397,17 @@ export default function UiMayPage() {
           onClose={() => setSelectedMau(null)}
           lc={selectedMau.lc}
           mau={selectedMau.mau}
-          currentPCs={getMayPC(selectedMau.lc).filter((pc: any) => pc.trangThaiCD === "dang_lam")}
-          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, data }]); }}
+          mauIndex={selectedMau.mauIdx}
+          currentPCs={getMayPC(selectedMau.lc).filter((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam")}
+          onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}
           historyStage="may"
-          onNextColor={(nextMau) => setSelectedMau(prev => prev ? { lc: prev.lc, mau: prev.lc.dsMau?.find(mau => mau.ten === nextMau.ten) || nextMau } : null)}
+          onNextColor={(nextMau, nextIdx) => setSelectedMau(prev => prev ? {
+            lc: prev.lc,
+            mau: (typeof nextIdx === "number" ? prev.lc.dsMau?.[nextIdx] : undefined) || nextMau,
+            mauIdx: nextIdx,
+          } : null)}
+          onCompleteStage={(updatedLc, forceDefect) => handleChuyenKhau(updatedLc, Boolean(forceDefect))}
         />
       )}
 

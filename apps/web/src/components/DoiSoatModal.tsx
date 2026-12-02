@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ResponsiveModal } from "./ui/ResponsiveModal";
 import { LenhCat } from "@/lib/data/lenh-cat-store";
+import { sortPhanCongTheoQuyTrinh, tinhTongKetCuoiLenhCat } from "@/lib/data/cong-doan-helper";
+import { isNhapKhoStage } from "@/lib/production-stage-order";
 import { Scissors, CheckCircle2, Warehouse, AlertTriangle, Printer, Copy, BellRing } from "lucide-react";
 import { toast } from "sonner";
 import { formatVNDShort } from "@/components/ui/utils";
@@ -59,14 +61,15 @@ export function DoiSoatModal({ isOpen, onClose, lc, onGiaCong, onNhapKho }: DoiS
 
   if (!lc) return null;
 
-  // Tính toán số lượng của Tổ Cắt (Khởi nguồn)
-  const catThucTe = lc.tongSLThucTe ?? lc.tongSL;
-  let tongDat = catThucTe;
+  // Tính toán số liệu chuẩn xuyên suốt 10 bước quy trình
+  const tongKet = tinhTongKetCuoiLenhCat(lc);
+  const catThucTe = tongKet.catThucTe;
+  const tongDat = tongKet.tongDat > 0 || tongKet.finalStage ? tongKet.tongDat : catThucTe;
   let tongLoi = 0;
   let dsLoi: string[] = [];
 
-  // Lọc ra các công đoạn gia công và hoàn thiện
-  const phanCongList = lc.phanCong || [];
+  // Sắp xếp danh sách công đoạn theo đúng thứ tự quy trình chuẩn
+  const phanCongList = sortPhanCongTheoQuyTrinh(lc.phanCong || []);
 
   return (
     <>
@@ -132,9 +135,8 @@ export function DoiSoatModal({ isOpen, onClose, lc, onGiaCong, onNhapKho }: DoiS
                   const slGiao = pc.soLuong || catThucTe || lc.tongSL || 0;
                   const slDat = pc.soLuongHoanThanh ?? (pc.trangThaiCD === "hoan_thanh" ? slGiao : 0);
                   const slLoi = pc.soLuongLoi ?? 0;
-                  
-                  if (slDat > 0 && pc.trangThaiCD === "hoan_thanh") tongDat = Math.min(tongDat, slDat);
-                  if (slLoi > 0) {
+
+                  if (!isNhapKhoStage(pc) && slLoi > 0) {
                     tongLoi += slLoi;
                     dsLoi.push(`${pc.tenCongDoan}: ${slLoi} lỗi (${pc.lyDoLoi || "Không có lý do"})`);
                   }
@@ -219,7 +221,7 @@ export function DoiSoatModal({ isOpen, onClose, lc, onGiaCong, onNhapKho }: DoiS
               if (onNhapKho) onNhapKho(lc, tongDat);
               onClose();
             }}
-            disabled={tongDat <= 0 || phanCongList.some(pc => pc.tenCongDoan !== "Nhập kho" && pc.trangThaiCD !== "hoan_thanh")}
+            disabled={lc.trangThai === "HoanThanh" || tongDat <= 0 || phanCongList.some(pc => !isNhapKhoStage(pc) && pc.trangThaiCD !== "hoan_thanh")}
             className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-black hover:from-emerald-600 hover:to-teal-600 flex items-center justify-center gap-2 shadow-lg shadow-emerald-200 transition-all hover:scale-[1.02] disabled:opacity-50 disabled:scale-100 disabled:cursor-not-allowed"
           >
             <Warehouse className="w-5 h-5" />

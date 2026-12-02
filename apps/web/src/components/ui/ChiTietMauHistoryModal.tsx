@@ -4,6 +4,8 @@ import React, { useState, useEffect } from "react";
 import { X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
 import { productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
+import { congDoanKeTiep, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
+import { applyStageColorEntries } from "@/lib/stage-color-input";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
 
 interface Props {
@@ -11,11 +13,14 @@ interface Props {
   onClose: () => void;
   lc: LenhCat;
   mau: MauVai | null;
+  mauIndex?: number;
   currentPCs: CongDoanItem[]; // The PCs that the user is currently working on (can edit)
   onSave: (pcId: string, data: ChiTietMauInput) => void;
-  onSaveBatch?: (entries: { pcId: string; data: ChiTietMauInput }[]) => Promise<boolean>;
+  onSaveBatch?: (entries: { pcId: string; mauIdx?: number; data: ChiTietMauInput }[]) => Promise<boolean>;
   historyStage?: string;
-  onNextColor?: (nextMau: MauVai) => void;
+  onNextColor?: (nextMau: MauVai, nextIndex?: number) => void;
+  transferTargetStagePC?: CongDoanItem;
+  onCompleteStage?: (updatedLc: LenhCat, forceRecordDefect?: boolean) => Promise<boolean | void> | boolean | void;
 }
 
 function sortPCsByStage(phanCong: CongDoanItem[] | undefined) {
@@ -26,8 +31,9 @@ function tongSizes(sizes: { size: string; sl: number }[] | undefined) {
   return (sizes || []).reduce((s, x) => s + (x.sl || 0), 0);
 }
 
-export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, onSave, onSaveBatch, historyStage, onNextColor }: Props) {
+export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, currentPCs, onSave, onSaveBatch, historyStage, onNextColor, transferTargetStagePC, onCompleteStage }: Props) {
   const [saving, setSaving] = useState(false);
+  const [hasEditedCurrent, setHasEditedCurrent] = useState(false);
   // Chi tiết theo size cho các khâu hiện tại (editable)
   const [sizeInputs, setSizeInputs] = useState<Record<string, { size: string; sl: number }[]>>({});
   // SL Nhận (tổng, editable) cho các khâu hiện tại
@@ -37,6 +43,18 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
   // Realtime can replace lc/mau/currentPCs while the user is typing. Only a
   // different color or editable stage selection should initialize the draft.
   const currentPCKey = currentPCs.map(pc => pc.id).join("|");
+  const resolvedMauIndex = (() => {
+    const ds = lc.dsMau || [];
+    if (!mau || ds.length === 0) return -1;
+    if (typeof mauIndex === "number" && mauIndex >= 0 && mauIndex < ds.length) return mauIndex;
+    const byRef = ds.indexOf(mau);
+    if (byRef >= 0) return byRef;
+    if (mau.maSKU || mau.maVai) {
+      const byIdentity = ds.findIndex(m => m.ten === mau.ten && (m.maSKU || "") === (mau.maSKU || "") && (m.maVai || "") === (mau.maVai || ""));
+      if (byIdentity >= 0) return byIdentity;
+    }
+    return ds.findIndex(m => m.ten === mau.ten);
+  })();
 
   useEffect(() => {
     if (isOpen && mau) {
@@ -46,9 +64,14 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
 
       currentPCs.forEach(pc => {
         const existingSizes = mau.tyLeSizeChiTiet?.[pc.id];
+        const savedColorEntry = pc.chiTietMau?.find((color: any) =>
+          typeof color.mauIdx === "number" && resolvedMauIndex >= 0
+            ? color.mauIdx === resolvedMauIndex
+            : color.mau === mau.ten
+        );
         if (existingSizes && existingSizes.length > 0) {
           newSizeInputs[pc.id] = existingSizes.map(s => ({ ...s }));
-          newNhanInputs[pc.id] = pc.chiTietMau?.find(color => color.mau === mau.ten)?.soLuongNhan ?? tongSizes(existingSizes);
+          newNhanInputs[pc.id] = savedColorEntry?.soLuongNhan ?? tongSizes(existingSizes);
           return;
         }
 
@@ -100,8 +123,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
 
       setSizeInputs(newSizeInputs);
       setNhanInputs(newNhanInputs);
+      setHasEditedCurrent(false);
     }
-  }, [isOpen, lc.id, mau?.ten, currentPCKey]);
+  }, [isOpen, lc.id, mau?.ten, resolvedMauIndex, currentPCKey]);
 
   if (!isOpen || !mau) return null;
 
@@ -110,6 +134,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
     .filter(pc => !currentPCs.some(current => current.id === pc.id));
 
   const handleSizeChange = (pcId: string, sizeIdx: number, sl: number) => {
+    setHasEditedCurrent(true);
     setSizeInputs(prev => {
       const next = { ...prev, [pcId]: [...(prev[pcId] || [])] };
       if (next[pcId][sizeIdx]) next[pcId][sizeIdx] = { ...next[pcId][sizeIdx], sl };
@@ -117,20 +142,60 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
     });
   };
 
-  const currentMauIndex = lc.dsMau?.findIndex(m => m.ten === mau.ten) ?? -1;
-  const isLastMau = currentMauIndex === (lc.dsMau?.length || 1) - 1;
-  const nextMau = (!isLastMau && currentMauIndex >= 0) ? lc.dsMau?.[currentMauIndex + 1] : null;
+  const currentMauIndex = resolvedMauIndex;
+  const isLastMau = currentMauIndex >= 0 && currentMauIndex === (lc.dsMau?.length || 1) - 1;
+  const nextMauIndex = (!isLastMau && currentMauIndex >= 0) ? currentMauIndex + 1 : -1;
+  const nextMau = nextMauIndex >= 0 ? lc.dsMau?.[nextMauIndex] : null;
+  const primaryPC = transferTargetStagePC || currentPCs[0];
+  const nextStageInfo = primaryPC ? congDoanKeTiep(lc, primaryPC) : null;
 
-  const handleSaveAll = async (): Promise<boolean> => {
-    const entries = currentPCs.map(pc => {
+  const buildDraftEntries = () =>
+    currentPCs.map(pc => {
       const sizes = sizeInputs[pc.id] || [];
       const soLuongDat = tongSizes(sizes);
       const soLuongNhan = nhanInputs[pc.id] ?? soLuongDat;
-      return { pcId: pc.id, data: {
-        mau: mau.ten, soLuongNhan, soLuongDat,
-        soLuongLoi: Math.max(0, soLuongNhan - soLuongDat), sizes,
-      } };
+      return {
+        pcId: pc.id,
+        mauIdx: currentMauIndex >= 0 ? currentMauIndex : undefined,
+        data: {
+          mau: mau.ten,
+          ...(currentMauIndex >= 0 ? { mauIdx: currentMauIndex } : {}),
+          soLuongNhan,
+          soLuongDat,
+          soLuongLoi: Math.max(0, soLuongNhan - soLuongDat),
+          sizes,
+        },
+      };
     });
+
+  // Chỉ hiện nút Chuyển khâu khi người dùng ĐÃ nhập xong đủ SL cho tất cả các màu của khâu hiện tại
+  // và khâu đích chưa ở trạng thái hoàn thành
+  const draftEntriesPreview = buildDraftEntries();
+  const draftLcPreview = currentPCs.length > 0 ? applyStageColorEntries(lc, draftEntriesPreview).lc : lc;
+  const stageAlreadyDone = primaryPC?.trangThaiCD === "hoan_thanh";
+  const allColorsComplete =
+    !stageAlreadyDone &&
+    currentPCs.length > 0 &&
+    currentPCs.every(pc => {
+      const entry = draftEntriesPreview.find(e => e.pcId === pc.id);
+      const wasSavedBefore = Boolean(pc.chiTietMau?.some((c: any) =>
+        typeof c.mauIdx === "number" && currentMauIndex >= 0 ? c.mauIdx === currentMauIndex : c.mau === mau.ten
+      ));
+      const isDownstream = productionStageRank(pc) > 0;
+      const currentColorValid = entry
+        ? (entry.data.soLuongDat > 0 || (isDownstream ? (wasSavedBefore || hasEditedCurrent) : wasSavedBefore))
+        : false;
+      if (!currentColorValid) return false;
+      const updatedPc = (draftLcPreview.phanCong || []).find(p => p.id === pc.id) || pc;
+      const sum = tongHopChuyenKhauTheoMau(draftLcPreview, updatedPc);
+      return sum.ok && sum.daNhapDuMau;
+    });
+  const canTransferInModal =
+    allColorsComplete &&
+    (historyStage !== "qc" || !nextMau || !onNextColor);
+
+  const handleSaveAll = async (): Promise<boolean> => {
+    const entries = buildDraftEntries();
     if (entries.some(({ data }) => data.soLuongNhan < 0 || data.sizes.some(size => size.sl < 0)
       || data.soLuongDat > data.soLuongNhan)) {
       window.alert("Số lượng phải không âm và tổng Đạt không được lớn hơn SL Nhận.");
@@ -154,7 +219,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
     setSaving(true);
     try {
       if (!await handleSaveAll()) return;
-      if (next && nextMau && onNextColor) onNextColor(nextMau);
+      if (next && nextMau && nextMauIndex >= 0 && onNextColor) onNextColor(nextMau, nextMauIndex);
       else onClose();
     } finally {
       setSaving(false);
@@ -162,6 +227,41 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
   };
   const handleSaveAndClose = () => saveAndNavigate(false);
   const handleSaveAndNext = () => saveAndNavigate(true);
+
+  const handleSaveAndTransfer = async () => {
+    if (saving || !onCompleteStage || !primaryPC) return;
+    setSaving(true);
+    try {
+      const entries = buildDraftEntries();
+      if (entries.some(({ data }) => data.soLuongNhan < 0 || data.sizes.some(size => size.sl < 0)
+        || data.soLuongDat > data.soLuongNhan)) {
+        window.alert("Số lượng phải không âm và tổng Đạt không được lớn hơn SL Nhận.");
+        return;
+      }
+      const { lc: draftLc } = applyStageColorEntries(lc, entries);
+      const draftPc = (draftLc.phanCong || []).find(p => p.id === primaryPC.id) || primaryPC;
+      const summary = tongHopChuyenKhauTheoMau(draftLc, draftPc);
+
+      if (!summary.ok) {
+        window.alert(summary.loi || "Chưa đủ điều kiện chuyển khâu.");
+        return;
+      }
+      if (!summary.daNhapDuMau) {
+        const msg = `Còn ${summary.mauChuaNhap.length} màu chưa nhập (${summary.mauChuaNhap.join(", ")}).\nNếu chuyển khâu ngay sang [${nextStageInfo?.label || "khâu tiếp theo"}], hệ thống sẽ ghi nhận ${summary.slLoi.toLocaleString("vi-VN")} SP thiếu thành LỖI của khâu này.\nAnh có chắc muốn chuyển khâu không?`;
+        if (!window.confirm(msg)) return;
+      }
+
+      const saved = onSaveBatch ? await onSaveBatch(entries) : (entries.forEach(({ pcId, data }) => onSave(pcId, data)), true);
+      if (!saved) return;
+
+      const transferred = await onCompleteStage(draftLc, !summary.daNhapDuMau);
+      if (transferred !== false) {
+        onClose();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fade-in">
@@ -200,7 +300,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
               )}
             </div>
             <div className="flex flex-col">
-              <span className="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-0.5">Chi tiết màu</span>
+              <span className="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-0.5">
+                Chi tiết màu{currentMauIndex >= 0 && (lc.dsMau?.length || 0) > 1 ? ` (${currentMauIndex + 1}/${lc.dsMau?.length})` : ""}
+              </span>
               <h2 className="text-[22px] md:text-2xl font-black text-slate-800 leading-none mb-2">
                 <span className="bg-gradient-to-r from-teal-600 to-sky-600 bg-clip-text text-transparent drop-shadow-sm">{mau.ten}</span>
               </h2>
@@ -443,7 +545,10 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
                             type="number"
                             className="w-full bg-white border border-sky-200 rounded-xl px-4 py-2 text-sky-900 font-black text-2xl focus:ring-2 focus:ring-sky-500/30 outline-none transition-shadow shadow-sm"
                             value={soLuongNhan || ""}
-                            onChange={e => setNhanInputs(prev => ({ ...prev, [pc.id]: parseInt(e.target.value) || 0 }))}
+                            onChange={e => {
+                              setHasEditedCurrent(true);
+                              setNhanInputs(prev => ({ ...prev, [pc.id]: parseInt(e.target.value) || 0 }));
+                            }}
                           />
                         </div>
                         <div className="flex-1 bg-rose-50/50 border border-rose-100 rounded-2xl p-4 flex flex-col justify-center">
@@ -485,7 +590,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
                   disabled={saving} onClick={handleSaveAndNext}
                   className="px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-lg shadow-teal-500/30"
                 >
-                  <ArrowRight className="w-4 h-4" /> Lưu & Tiếp ({nextMau.ten})
+                  <ArrowRight className="w-4 h-4" /> Lưu & Tiếp ({nextMau.ten}{nextMau.ten === mau.ten ? ` #${nextMauIndex + 1}` : ""})
                 </button>
               ) : onNextColor && isLastMau ? (
                 <button
@@ -500,6 +605,18 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, currentPCs, o
                   className="px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-lg shadow-teal-500/30"
                 >
                   <Save className="w-4 h-4" /> Lưu thông tin
+                </button>
+              )}
+
+              {onCompleteStage && nextStageInfo && canTransferInModal && (
+                <button
+                  disabled={saving}
+                  onClick={handleSaveAndTransfer}
+                  className="px-6 py-3 bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-500/25"
+                  title={`Lưu và chuyển ngay sang khâu kế tiếp: ${nextStageInfo.label}`}
+                >
+                  <ArrowRight className="w-4 h-4" />
+                  <span>Chuyển → {nextStageInfo.label}</span>
                 </button>
               )}
             </div>

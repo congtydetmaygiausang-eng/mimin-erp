@@ -1,20 +1,69 @@
 import type { CongDoanItem, MauVai } from "./data/lenh-cat-store";
 
 type StageIdentity = Pick<CongDoanItem, "id" | "tenCongDoan">;
-const normalize = (value: string) => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").toLowerCase();
+const normalize = (value: string) =>
+  (value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+
+const compactId = (id?: string) => normalize(id || "").replace(/[_\s-]/g, "");
+
+export const isCuttingStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return name.includes("cat") || id.startsWith("cat");
+};
+
+export const isInTheuStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return /\bin\b|theu|intd|dap/.test(name) || /^(in|theu|dap)/.test(id);
+};
+
+export const isMayStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return name.includes("may") || id.startsWith("may");
+};
+
+export const isQCStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return /\bqc\b|kiem tra|kiem hang/.test(name) || id === "qc";
+};
+
+export const isKhuyNutStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return /khuy|nut/.test(name) || id.startsWith("khuy");
+};
+
+export const isUiStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return /\bui\b/.test(name) || id === "ui";
+};
+
+export const isDongGoiStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return /dong goi|gap|bao bi/.test(name) || id === "donggoi";
+};
+
+export const isNhapKhoStage = (stage: StageIdentity) => {
+  const name = normalize(stage.tenCongDoan || "");
+  const id = compactId(stage.id);
+  return name.includes("nhap kho") || id === "nhapkho";
+};
 
 export function productionStageRank(stage: StageIdentity): number {
   // Names also identify assignments whose IDs are generated rather than stage codes.
-  const name = normalize(stage.tenCongDoan || "");
-  const id = normalize(stage.id || "").replace(/[_\s-]/g, "");
-  if (name.includes("cat") || id.startsWith("cat")) return 0;
-  if (/\bin\b|theu/.test(name) || /^(in|theu)/.test(id)) return 1;
-  if (name.includes("may") || id.startsWith("may")) return 2;
-  if (/\bqc\b|kiem tra|kiem hang/.test(name) || id === "qc") return 3;
-  if (/khuy|nut/.test(name) || id.startsWith("khuy")) return 4;
-  if (/\bui\b/.test(name) || id === "ui") return 5;
-  if (/dong goi|gap|bao bi/.test(name) || id === "donggoi") return 6;
-  if (name.includes("nhap kho") || id === "nhapkho") return 7;
+  if (isCuttingStage(stage)) return 0;
+  if (isInTheuStage(stage)) return 1;
+  if (isMayStage(stage)) return 2;
+  if (isQCStage(stage)) return 3;
+  if (isKhuyNutStage(stage)) return 4;
+  if (isUiStage(stage)) return 5;
+  if (isDongGoiStage(stage)) return 6;
+  if (isNhapKhoStage(stage)) return 7;
   return 99;
 }
 

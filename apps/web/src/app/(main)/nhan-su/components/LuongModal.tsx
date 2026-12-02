@@ -201,7 +201,7 @@ export function BangLuongNV({ nv, luongSP, onClose }: { nv: NhanSuExt; luongSP: 
                 </span>
               </div>
               <div className="text-[10px] text-slate-500 mb-2 font-mono">Lệnh cắt: {p.lenhCatId}</div>
-              
+
               <div className="grid grid-cols-2 gap-2 mt-1 pt-1 border-t border-slate-200">
                 <div>
                   <span className="text-[10px] text-slate-500 block">Khối lượng</span>

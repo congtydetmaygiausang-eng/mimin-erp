@@ -14,7 +14,9 @@ import {
   Clock,
   Shirt,
   Sparkles,
-  ArrowRight
+  ArrowRight,
+  Eye,
+  EyeOff
 } from "lucide-react";
 import type { KHSX, TrangThaiKHSX } from "@/lib/data/khsx-store";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
@@ -30,6 +32,9 @@ interface KeHoachSXCardViewProps {
   onViewLenhCat: (lenhCatId: string) => void;
   onTaoLenhCat: (item: KHSX) => void;
   onZoomImg: (url: string, alt?: string, badge?: string) => void;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
+  onToggleHide?: (item: KHSX) => void;
 }
 
 const TRANG_THAI_BADGE: Record<TrangThaiKHSX, { bg: string; text: string; dot: string; label: string }> = {
@@ -80,6 +85,9 @@ export function KeHoachSXCardView({
   onViewLenhCat,
   onTaoLenhCat,
   onZoomImg,
+  selectedIds,
+  onToggleSelect,
+  onToggleHide,
 }: KeHoachSXCardViewProps) {
   const todayStr = new Date().toISOString().slice(0, 10);
 
@@ -154,7 +162,19 @@ export function KeHoachSXCardView({
     );
   }
 
+  const summary = (() => {
+    let tongSL = 0;
+    let tongXong = 0;
+    list.forEach((item) => {
+      tongSL += item.soLuong || 0;
+      tongXong += item.daHoanThanh || 0;
+    });
+    const tienDo = tongSL > 0 ? Math.round((tongXong / tongSL) * 100) : 0;
+    return { tongSL, tongXong, tienDo };
+  })();
+
   return (
+    <div className="space-y-4">
     <div className="grid gap-3.5 sm:gap-4 md:grid-cols-2 xl:grid-cols-3">
       {list.map((item) => {
         const imageToDisplay = getDisplayImage(item);
@@ -176,16 +196,30 @@ export function KeHoachSXCardView({
         const tongSL = item.soLuong || 0;
         const daXong = item.daHoanThanh || 0;
         const pct = tongSL > 0 ? Math.min(100, Math.round((daXong / tongSL) * 100)) : 0;
+        const isSelected = Boolean(selectedIds?.has(item.id));
 
         return (
           <article
             key={item.id}
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-2xs hover:shadow-lg hover:border-teal-500/30 dark:hover:border-teal-600/40 transition-all flex flex-col justify-between group/card relative"
+            className={`bg-white dark:bg-slate-900 rounded-2xl border p-4 sm:p-5 shadow-2xs hover:shadow-lg transition-all flex flex-col justify-between group/card relative ${
+              isSelected
+                ? "border-teal-500 ring-2 ring-teal-500/20 dark:border-emerald-500"
+                : "border-slate-200/80 dark:border-slate-800 hover:border-teal-500/30 dark:hover:border-teal-600/40"
+            }`}
           >
-            {/* 1. HEADER CARD: Mã KHSX + Mã SP + Badge Trạng Thái */}
+            {/* 1. HEADER CARD: Checkbox + Mã KHSX + Mã SP + Badge Trạng Thái */}
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800/80">
                 <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                  {onToggleSelect && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => onToggleSelect(item.id)}
+                      aria-label={`Chọn kế hoạch ${item.maKHSX}`}
+                      className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0 mr-0.5"
+                    />
+                  )}
                   {/* Mã KHSX */}
                   <span className="font-mono font-bold text-xs sm:text-sm text-teal-800 dark:text-emerald-400 bg-teal-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md border border-teal-200/70 dark:border-emerald-800/60 shadow-2xs">
                     {item.maKHSX}
@@ -402,8 +436,23 @@ export function KeHoachSXCardView({
                 </button>
               )}
 
-              {/* Hàng nút phụ Sửa / Xóa */}
+              {/* Hàng nút phụ Ẩn/Hiện / Sửa / Xóa */}
               <div className="flex gap-2">
+                {onToggleHide && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleHide(item)}
+                    className={`flex items-center justify-center gap-1 px-3 rounded-xl py-2 text-xs font-bold border transition-colors cursor-pointer ${
+                      item.daAn
+                        ? "bg-teal-50 hover:bg-teal-100/90 text-teal-700 border-teal-200/80 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-900/50"
+                        : "bg-amber-50 hover:bg-amber-100/90 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50"
+                    }`}
+                    title={item.daAn ? "Hiện lại kế hoạch sản xuất" : "Ẩn kế hoạch sản xuất"}
+                  >
+                    {item.daAn ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    <span>{item.daAn ? "Hiện" : "Ẩn"}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onEdit(item)}
@@ -426,6 +475,25 @@ export function KeHoachSXCardView({
           </article>
         );
       })}
+    </div>
+
+      {/* DÒNG TỔNG KẾT ĐỒNG BỘ VỚI DẠNG DANH SÁCH */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-700 dark:text-slate-200">
+        <span className="uppercase tracking-wider text-slate-500">
+          Tổng cộng ({list.length} kế hoạch)
+        </span>
+        <div className="flex flex-wrap items-center gap-4">
+          <span>
+            Kế hoạch: <b className="font-mono text-sm text-teal-800 dark:text-emerald-400">{summary.tongSL.toLocaleString("vi-VN")} SP</b>
+          </span>
+          <span>
+            Đã xong: <b className="font-mono text-sm text-emerald-700 dark:text-emerald-400">{summary.tongXong.toLocaleString("vi-VN")} SP</b>
+          </span>
+          <span>
+            Tiến độ chung: <b className="font-mono text-sm text-teal-700 dark:text-emerald-400">{summary.tienDo}%</b>
+          </span>
+        </div>
+      </div>
     </div>
   );
 }

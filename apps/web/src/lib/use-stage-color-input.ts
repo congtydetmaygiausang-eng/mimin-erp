@@ -7,20 +7,63 @@ import { useLenhCat, type LenhCat, type MauVai } from "./data/lenh-cat-store";
 import { applyStageColorEntries, type StageColorEntry } from "./stage-color-input";
 import { productionStageRank } from "./production-stage-order";
 
+export interface StageColorSelection {
+  lc: LenhCat;
+  mau: MauVai;
+  mauIdx?: number;
+}
+
+function resolveMauIdx(lc: LenhCat, mau: MauVai, mauIdx?: number): number | undefined {
+  if (typeof mauIdx === "number" && mauIdx >= 0 && mauIdx < (lc.dsMau?.length || 0)) {
+    return mauIdx;
+  }
+  const byRef = lc.dsMau?.indexOf(mau) ?? -1;
+  if (byRef >= 0) return byRef;
+  const byName = lc.dsMau?.findIndex(m => m.ten === mau.ten) ?? -1;
+  return byName >= 0 ? byName : undefined;
+}
+
 export function useStageColorInput() {
-  const [selection, setSelectedMau] = useState<{ lc: LenhCat; mau: MauVai } | null>(null);
+  const [selection, setSelectionState] = useState<StageColorSelection | null>(null);
   const { dsLenhCat, suaLenhCat } = useLenhCat();
   const { user } = useSession();
+
+  const setSelectedMau = (
+    next: StageColorSelection | null | ((prev: StageColorSelection | null) => StageColorSelection | null)
+  ) => {
+    setSelectionState(prev => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      if (!resolved) return null;
+      const idx = resolveMauIdx(resolved.lc, resolved.mau, resolved.mauIdx);
+      return {
+        ...resolved,
+        mauIdx: idx,
+        mau: (typeof idx === "number" ? resolved.lc.dsMau?.[idx] : undefined) || resolved.mau,
+      };
+    });
+  };
+
   const liveLC = selection && (dsLenhCat.find(lc => lc.id === selection.lc.id) || selection.lc);
   const selectedMau = selection && liveLC ? {
-    lc: liveLC, mau: liveLC.dsMau?.find(mau => mau.ten === selection.mau.ten) || selection.mau,
+    lc: liveLC,
+    mauIdx: resolveMauIdx(liveLC, selection.mau, selection.mauIdx),
+    mau: (() => {
+      const idx = resolveMauIdx(liveLC, selection.mau, selection.mauIdx);
+      return (typeof idx === "number" ? liveLC.dsMau?.[idx] : undefined) ||
+        liveLC.dsMau?.find(mau => mau.ten === selection.mau.ten) ||
+        selection.mau;
+    })(),
   } : null;
 
   const handleSaveColorBatch = async (entries: StageColorEntry[]): Promise<boolean> => {
     if (!selectedMau || !user) return false;
-    const { lc } = applyStageColorEntries(selectedMau.lc, entries);
+    const normalizedEntries = entries.map(entry => ({
+      ...entry,
+      mauIdx: entry.mauIdx ?? selectedMau.mauIdx,
+    }));
+    const { lc } = applyStageColorEntries(selectedMau.lc, normalizedEntries);
     const cutting = lc.phanCong?.filter(pc => productionStageRank(pc) === 0) || [];
-    const updatesCutting = entries.some(entry => cutting.some(pc => pc.id === entry.pcId));
+    const updatesCutting = normalizedEntries.some(entry => cutting.some(pc => pc.id === entry.pcId));
     const tongSLThucTe = (lc.dsMau || []).reduce((sum, mau) => sum + cutting.reduce((total, pc) =>
       total + (mau.tyLeSizeChiTiet?.[pc.id] || []).reduce((n, size) => n + size.sl, 0), 0), 0);
     try {
@@ -29,7 +72,13 @@ export function useStageColorInput() {
         dsMau: lc.dsMau, phanCong: lc.phanCong,
         ...(updatesCutting ? { tongSLThucTe } : {}),
       }, user);
-      setSelectedMau(prev => prev ? { lc, mau: lc.dsMau?.find(mau => mau.ten === prev.mau.ten) || prev.mau } : null);
+      setSelectedMau(prev => prev ? {
+        lc,
+        mauIdx: prev.mauIdx,
+        mau: (typeof prev.mauIdx === "number" ? lc.dsMau?.[prev.mauIdx] : undefined) ||
+          lc.dsMau?.find(mau => mau.ten === prev.mau.ten) ||
+          prev.mau,
+      } : null);
       toast.success(`Đã lưu thông tin màu ${selectedMau.mau.ten}`);
       return true;
     } catch (error: unknown) {

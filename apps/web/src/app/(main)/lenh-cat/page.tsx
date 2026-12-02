@@ -4,6 +4,8 @@ import { useEffect, useState, useMemo } from "react";
 import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X } from "lucide-react";
 import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
+import { GiaCongModal } from "@/components/modals/GiaCongModal";
+import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
 import { useLenhCat, generateLenhCatId, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useSession } from "@/components/session-provider";
 import { EmptyState, LenhCatTableView } from "@/components/ui";
@@ -43,6 +45,8 @@ export default function LenhCatPage() {
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [draftData, setDraftData] = useState<any>(null);
+  const [modalTyLeMau, setModalTyLeMau] = useState<{ lcId: string; mauIdx: number } | null>(null);
+  const [modalGiaCong, setModalGiaCong] = useState<{ lcId: string; type: "ao" | "quan" } | null>(null);
   const [filterTrangThai, setFilterTrangThai] = useState<FilterLenhCatTab>("ALL");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
@@ -68,7 +72,7 @@ export default function LenhCatPage() {
     }
     if (localStorage.getItem("mimin_open_lenh_cat") === "1") {
       localStorage.removeItem("mimin_open_lenh_cat");
-      
+
       const draftStr = localStorage.getItem("mimin_draft_lenh_cat");
       if (draftStr) {
         try {
@@ -78,7 +82,7 @@ export default function LenhCatPage() {
         }
         localStorage.removeItem("mimin_draft_lenh_cat");
       }
-      
+
       setEditId(null);
       setShowModal(true);
     }
@@ -373,6 +377,81 @@ export default function LenhCatPage() {
     setShowTaoMauCP(true);
   };
 
+  const handleChangeOrderStatus = async (lc: LenhCat, tt: TrangThaiLenhCat) => {
+    await capNhatTrangThai(lc.id, tt, user);
+    if (tt === "DangCat") {
+      toast.success(`✂️ ${lc.id} đã chuyển sang Đang Cắt`, {
+        description: "Kho vải/phụ liệu chưa bị trừ ở bước này - sẽ trừ khi tổ cắt bấm \"Nhận việc\" ở trang Cắt.",
+        duration: 6000,
+      });
+    }
+  };
+
+  const handleSaveTyLeOrder = (lc: LenhCat, mauIdx: number, newTyLe: any, fixedPhanCong?: any) => {
+    const newDsMau = [...(lc.dsMau || [])];
+    if (!newDsMau[mauIdx]) return;
+    newDsMau[mauIdx] = { ...newDsMau[mauIdx], tyLeSizeChiTiet: { ...newDsMau[mauIdx].tyLeSizeChiTiet, ...newTyLe } };
+
+    const catKeySync = Object.keys(newTyLe).find(k =>
+      k.toLowerCase().includes("cat") ||
+      (fixedPhanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt") ||
+      (lc.phanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt")
+    );
+    if (catKeySync && newTyLe[catKeySync]) {
+      newDsMau[mauIdx].phanBoSize = newTyLe[catKeySync].map((sz: any) => ({
+        size: sz.size,
+        sl: sz.sl || 0,
+      }));
+    }
+
+    let totalThucTe = 0;
+    newDsMau.forEach(mau => {
+      if (mau.tyLeSizeChiTiet) {
+        const catKey = Object.keys(mau.tyLeSizeChiTiet).find(k =>
+          k.toLowerCase().includes("cat") ||
+          (lc.phanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt") ||
+          (fixedPhanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt")
+        );
+        if (catKey && mau.tyLeSizeChiTiet[catKey]) {
+          totalThucTe += mau.tyLeSizeChiTiet[catKey].reduce((sum: number, sz: any) => sum + (sz.sl || 0), 0);
+        }
+      }
+    });
+
+    Promise.resolve(suaLenhCat(lc.id, { dsMau: newDsMau, tongSLThucTe: totalThucTe }, user!))
+      .then(() => toast.success("Đã cập nhật tỷ lệ size thành công!"))
+      .catch((err: any) => toast.error("Lỗi khi lưu tỷ lệ size: " + (err?.message || err)));
+
+    if (fixedPhanCong && fixedPhanCong.length > 0) {
+      Promise.resolve(suaLenhCat(lc.id, { phanCong: fixedPhanCong }, user!))
+        .catch((err: any) => console.warn("[phanCong repair]", err?.message || err));
+    }
+  };
+
+  const handleSaveGiaCongOrder = (lc: LenhCat, slThucTe: number, dsPhanCong: any, newDsMau?: any[]) => {
+    const updatePayload: any = { phanCong: dsPhanCong };
+    if (newDsMau) {
+      updatePayload.dsMau = newDsMau;
+      const hasMayAo = dsPhanCong.some((pc: any) => pc.tenCongDoan?.toLowerCase().includes("may áo"));
+      if (hasMayAo) updatePayload.tongSLThucTeAo = slThucTe;
+      else updatePayload.tongSLThucTeQuan = slThucTe;
+    }
+    suaLenhCat(lc.id, updatePayload, user!);
+    toast.success("Đã cập nhật giao việc và chi tiết size gia công thành công!");
+  };
+
+  const isCatEntered = (lc: LenhCat) =>
+    (lc.dsMau || []).some(mau => {
+      const catKey = Object.keys(mau.tyLeSizeChiTiet || {}).find(
+        k => k.toLowerCase().includes("cat") || (lc.phanCong?.find(p => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt")
+      );
+      if (!catKey) return false;
+      return (mau.tyLeSizeChiTiet![catKey] || []).reduce((s, sz) => s + (sz.sl || 0), 0) > 0;
+    });
+
+  const activeTyLeLC = modalTyLeMau ? dsLenhCat.find((l) => l.id === modalTyLeMau.lcId) : undefined;
+  const activeGiaCongLC = modalGiaCong ? dsLenhCat.find((l) => l.id === modalGiaCong.lcId) : undefined;
+
   return (
     <div className="space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden">
       <PremiumHeader stats={stats} onReset={handleReset} onCreate={handleCreate} />
@@ -511,96 +590,104 @@ export default function LenhCatPage() {
               onEdit={() => handleEdit(lc)}
               onDelete={() => handleDelete(lc.id)}
               onDuplicate={() => handleDuplicate(lc)}
-              onChangeStatus={async (tt) => {
-                await capNhatTrangThai(lc.id, tt, user);
-                if (tt === "DangCat") {
-                  // Đổi trạng thái ở đây KHÔNG trừ kho - kho vải/phụ liệu chỉ bị trừ
-                  // khi tổ cắt bấm "Nhận việc" ở trang Cắt (to-cat-work). Toast trước
-                  // đây báo "đã tự động xuất kho" ngay tại nút này là SAI (đã bị gỡ
-                  // khỏi capNhatTrangThai từ trước để tránh trừ kho 2 lần).
-                  toast.success(`✂️ ${lc.id} đã chuyển sang Đang Cắt`, {
-                    description: "Kho vải/phụ liệu chưa bị trừ ở bước này - sẽ trừ khi tổ cắt bấm \"Nhận việc\" ở trang Cắt.",
-                    duration: 6000,
-                  });
-                }
-              }}
-              onSaveTyLe={(mauIdx, newTyLe, _tongDuCat, fixedPhanCong) => {
-                const newDsMau = [...(lc.dsMau || [])];
-                if (newDsMau[mauIdx]) {
-                  newDsMau[mauIdx] = { ...newDsMau[mauIdx], tyLeSizeChiTiet: { ...newDsMau[mauIdx].tyLeSizeChiTiet, ...newTyLe } };
-
-                  // ===== ĐồNG BỘ phanBoSize với data Cắt thực tế =====
-                  // Khi lưu tỷ lệ size, cập nhật luôn phanBoSize của màu này
-                  // = data khâu Cắt. Đây là nguồn fallback tin cậy sau F5.
-                  const catKeySync = Object.keys(newTyLe).find(k =>
-                    k.toLowerCase().includes("cat") ||
-                    (fixedPhanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt") ||
-                    (lc.phanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt")
-                  );
-                  if (catKeySync && newTyLe[catKeySync]) {
-                    newDsMau[mauIdx].phanBoSize = newTyLe[catKeySync].map((sz: any) => ({
-                      size: sz.size,
-                      sl: sz.sl || 0,
-                    }));
-                  }
-                  
-                  // Tự động tính lại tổng SL thực tế của khâu Cắt
-                  let totalThucTe = 0;
-                  newDsMau.forEach(mau => {
-                    if (mau.tyLeSizeChiTiet) {
-                      const catKey = Object.keys(mau.tyLeSizeChiTiet).find(k =>
-                        k.toLowerCase().includes("cat") ||
-                        (lc.phanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt") ||
-                        (fixedPhanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt")
-                      );
-                      if (catKey && mau.tyLeSizeChiTiet[catKey]) {
-                        totalThucTe += mau.tyLeSizeChiTiet[catKey].reduce((sum: number, sz: any) => sum + (sz.sl || 0), 0);
-                      }
-                    }
-                  });
-
-                  // ===== TÁCH 2 LẦN LƯU ĐỘC LẬP =====
-                  // Lần 1: Lưu dsMau + tongSLThucTe (quan trọng nhất - PHẢI thành công)
-                  suaLenhCat(lc.id, { dsMau: newDsMau, tongSLThucTe: totalThucTe }, user!)
-                    .then(() => toast.success("Đã cập nhật tỷ lệ size thành công!"))
-                    .catch((err: any) => toast.error("Lỗi khi lưu tỷ lệ size: " + (err?.message || err)));
-
-                  // Lần 2: Repair phanCong nếu đang rỗng (KHÔNG ảnh hưởng lần lưu trên)
-                  // Gọi bất đồng bộ riêng, lỗi chỉ log console, không block UI.
-                  if (fixedPhanCong && fixedPhanCong.length > 0) {
-                    suaLenhCat(lc.id, { phanCong: fixedPhanCong }, user!)
-                      .catch((err: any) => console.warn("[phanCong repair]", err?.message || err));
-                  }
-                }
-              }}
-              onSaveGiaCong={(slThucTe, dsPhanCong, newDsMau) => {
-                const updatePayload: any = { phanCong: dsPhanCong };
-                
-                if (newDsMau) {
-                  updatePayload.dsMau = newDsMau;
-                  // Xác định xem đang lưu áo hay quần để cập nhật tổng SL thực tế
-                  const hasMayAo = dsPhanCong.some((pc: any) => pc.tenCongDoan?.toLowerCase().includes("may áo"));
-                  if (hasMayAo) updatePayload.tongSLThucTeAo = slThucTe;
-                  else updatePayload.tongSLThucTeQuan = slThucTe;
-                }
-                
-                suaLenhCat(lc.id, updatePayload, user!);
-                toast.success("Đã cập nhật giao việc và chi tiết size gia công thành công!");
-              }}
+              onChangeStatus={(tt) => handleChangeOrderStatus(lc, tt)}
+              onSaveTyLe={(mauIdx, newTyLe, _tongDuCat, fixedPhanCong) => handleSaveTyLeOrder(lc, mauIdx, newTyLe, fixedPhanCong)}
+              onSaveGiaCong={(slThucTe, dsPhanCong, newDsMau) => handleSaveGiaCongOrder(lc, slThucTe, dsPhanCong, newDsMau)}
             />
           ))}
+          {filteredLC.length > 0 && (() => {
+            const tongKH = filteredLC.reduce((s, l) => s + (l.tongSL || 0), 0);
+            const tongTT = filteredLC.reduce((s, l) => s + (l.tongSLThucTe || 0), 0);
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-700">
+                <span className="uppercase tracking-wider text-slate-500">Tổng cộng ({filteredLC.length} lệnh sản xuất)</span>
+                <div className="flex flex-wrap items-center gap-4">
+                  <span>Kế hoạch: <b className="font-mono text-sm text-slate-900">{tongKH.toLocaleString("vi-VN")} SP</b></span>
+                  <span>Thực tế cắt: <b className="font-mono text-sm text-emerald-700">{tongTT.toLocaleString("vi-VN")} SP</b></span>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       ) : (
         <LenhCatTableView
           stage="lenh-cat"
           list={filteredLC}
           onActionClick={(lc) => handleEdit(lc)}
-          onTyLeClick={(lc) => handleEdit(lc)}
+          onDuplicateClick={(lc) => handleDuplicate(lc)}
+          onChangeStatusClick={(lc, tt) => { void handleChangeOrderStatus(lc, tt); }}
+          onColorClick={(lc, _mau, mauIdx) => setModalTyLeMau({ lcId: lc.id, mauIdx: mauIdx ?? 0 })}
+          onTyLeClick={(lc) => {
+            if (lc.dsMau && lc.dsMau.length > 0) setModalTyLeMau({ lcId: lc.id, mauIdx: 0 });
+            else handleEdit(lc);
+          }}
+          onGiaCongClick={(lc, type) => {
+            if (!isCatEntered(lc)) {
+              toast.error("Cần nhập số lượng Cắt (Nhập SL) trước khi giao gia công Áo/Quần.");
+              return;
+            }
+            setModalGiaCong({ lcId: lc.id, type: type || "ao" });
+          }}
           onDeleteClick={(lc) => handleDelete(lc.id)}
           onToggleHideClick={(lc) => handleToggleHideOne(lc)}
           selectedIds={selectedIdSet}
           onToggleSelect={handleToggleSelect}
           onToggleSelectAll={handleToggleSelectAll}
+          renderExpandedRow={(lc) => (
+            lc.phanCong && lc.phanCong.length > 0 ? (
+              <div className="bg-white rounded-xl p-4 border border-slate-200 overflow-x-auto">
+                <div className="flex items-center gap-2 mb-4">
+                  <span className="w-1.5 h-4 bg-teal-500 rounded-full" />
+                  <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">Tiến trình đơn hàng</span>
+                </div>
+                <div className="flex items-start justify-between gap-2 min-w-[540px]">
+                  {[...lc.phanCong].sort((a, b) => {
+                    const STAGE_ORDER = ["cat", "in", "theu", "in_theu", "may_ao", "may_quan", "may", "qc", "khuy_nut", "ui", "dong_goi", "nhap_kho"];
+                    const aRank = STAGE_ORDER.findIndex(k => (a.id || "").toLowerCase().includes(k));
+                    const bRank = STAGE_ORDER.findIndex(k => (b.id || "").toLowerCase().includes(k));
+                    return (aRank >= 0 ? aRank : 999) - (bRank >= 0 ? bRank : 999);
+                  }).map((pc, i, arr) => {
+                    const tt = (pc.trangThaiCD as any) || "cho_giao";
+                    const isCompleted = tt === "hoan_thanh";
+                    const isWorking = tt === "dang_lam";
+                    const isQCWaiting = tt === "cho_qc";
+                    const isError = tt === "co_loi";
+                    const dotColor = isCompleted ? "bg-emerald-500 border-emerald-100 text-white" : isWorking ? "bg-teal-500 border-teal-100 text-white" : isQCWaiting ? "bg-amber-400 border-amber-100 text-white" : isError ? "bg-rose-500 border-rose-100 text-white" : "bg-slate-200 border-white";
+                    const textColor = isCompleted ? "text-emerald-700 font-bold" : isWorking ? "text-teal-700 font-black" : isQCWaiting ? "text-amber-600 font-bold" : isError ? "text-rose-600 font-bold" : "text-slate-400";
+                    return (
+                      <div key={pc.id} className="flex-1 flex flex-col items-center relative">
+                        {i < arr.length - 1 && (
+                          <div className={`absolute top-[10px] left-[50%] w-full h-[3px] z-0 ${isCompleted ? "bg-emerald-500" : "bg-slate-200"}`} />
+                        )}
+                        <div className={`w-5 h-5 rounded-full border-2 z-10 flex items-center justify-center mb-1.5 ${dotColor}`}>
+                          {isCompleted && <span className="text-[10px] font-black">✓</span>}
+                        </div>
+                        <span className={`text-[10px] text-center leading-tight ${textColor}`}>{pc.tenCongDoan}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null
+          )}
+        />
+      )}
+
+      {activeTyLeLC && modalTyLeMau && (
+        <TyLeSizeModal
+          lc={activeTyLeLC}
+          mauIdx={modalTyLeMau.mauIdx}
+          onClose={() => setModalTyLeMau(null)}
+          onSave={(mauIdx, newTyLe, _tongDuCat, fixedPhanCong) => handleSaveTyLeOrder(activeTyLeLC, mauIdx, newTyLe, fixedPhanCong)}
+        />
+      )}
+
+      {activeGiaCongLC && modalGiaCong && (
+        <GiaCongModal
+          lc={activeGiaCongLC}
+          type={modalGiaCong.type}
+          onClose={() => setModalGiaCong(null)}
+          onSave={(slThucTe, dsPhanCong, newDsMau) => handleSaveGiaCongOrder(activeGiaCongLC, slThucTe, dsPhanCong, newDsMau)}
         />
       )}
 
@@ -612,9 +699,9 @@ export default function LenhCatPage() {
           customStepName={customStepName}
           setCustomStepName={setCustomStepName}
           onClose={() => setShowTaoMauCD(false)}
-          onSave={() => { 
-            themMauCongDoan({ ...newMauCD, id: newMauCD.id || "cd_" + Date.now() }); 
-            setShowTaoMauCD(false); 
+          onSave={() => {
+            themMauCongDoan({ ...newMauCD, id: newMauCD.id || "cd_" + Date.now() });
+            setShowTaoMauCD(false);
           }}
         />
       )}
@@ -627,9 +714,9 @@ export default function LenhCatPage() {
           customCostName={customCostName}
           setCustomCostName={setCustomCostName}
           onClose={() => setShowTaoMauCP(false)}
-          onSave={() => { 
-            themMauChiPhi({ ...newMauCP, id: newMauCP.id || "cp_" + Date.now() }); 
-            setShowTaoMauCP(false); 
+          onSave={() => {
+            themMauChiPhi({ ...newMauCP, id: newMauCP.id || "cp_" + Date.now() });
+            setShowTaoMauCP(false);
           }}
         />
       )}

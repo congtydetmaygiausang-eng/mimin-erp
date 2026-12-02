@@ -25,7 +25,7 @@ export const supabase: SupabaseClient | null = isSupabaseEnabled
         detectSessionInUrl: true,
       },
       realtime: {
-        params: { eventsPerSecond: 2 },
+        params: { eventsPerSecond: 25 },
       },
     })
   : null;
