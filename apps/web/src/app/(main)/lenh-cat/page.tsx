@@ -500,7 +500,7 @@ export default function LenhCatPage() {
           description={filterTrangThai === "DA_AN" ? "Chọn lệnh cắt ở tab Tất cả và bấm Ẩn để chuyển vào đây" : "Bấm 'Tạo lệnh cắt' để bắt đầu"}
         />
       ) : viewMode === "card" ? (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4 -mx-2.5 sm:mx-0">
           {filteredLC.map((lc) => (
             <LenhCatCard
               key={lc.id}

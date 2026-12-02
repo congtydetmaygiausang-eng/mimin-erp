@@ -98,10 +98,10 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
   const [showColors, setShowColors] = useState(false);
 
   return (
-    <div className={`bg-white rounded-3xl border shadow-sm overflow-hidden transition-all duration-300 flex flex-col mb-4 ${selected ? "border-teal-500 ring-2 ring-teal-300" : isLate ? "border-rose-300 ring-2 ring-rose-200" : "border-slate-200/80 hover:shadow-xl hover:border-slate-300"}`}>
-      
+    <div className={`bg-white rounded-none sm:rounded-3xl border-y sm:border shadow-sm overflow-hidden transition-all duration-300 flex flex-col mb-4 ${selected ? "border-teal-500 ring-2 ring-teal-300" : isLate ? "border-rose-300 ring-2 ring-rose-200" : "border-slate-200/80 hover:shadow-xl hover:border-slate-300"}`}>
+
       {/* HEADER: ID, Status, Actions */}
-      <div className={`px-5 py-3.5 flex items-center justify-between border-b border-current/10 ${s.bg}`}>
+      <div className={`px-4 py-4 sm:px-5 sm:py-3.5 flex items-center justify-between border-b border-current/10 ${s.bg}`}>
         <div className="flex items-center gap-3">
           {onToggleSelect && (
             <input
