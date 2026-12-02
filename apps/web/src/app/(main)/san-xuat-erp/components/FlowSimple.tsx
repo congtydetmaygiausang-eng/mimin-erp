@@ -202,6 +202,41 @@ function Badge({ status }: { status: string }) {
   );
 }
 
+// Lịch sử lệnh đã đi qua khâu này (nay đang ở khâu sau) — để không mất dấu vết khi lệnh tiến tiếp
+function LichSuLenh({ lenhs, mauMap }: { lenhs: LenhDN[]; mauMap?: Record<string, NhuomMau[]> }) {
+  const [open, setOpen] = useState(false);
+  if (lenhs.length === 0) return null;
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/60">
+      <button onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between px-3 py-2 text-xs font-bold text-slate-500 hover:text-slate-700">
+        <span>🕘 Lịch sử đã qua khâu này ({lenhs.length})</span>
+        <span>{open ? "▲" : "▼"}</span>
+      </button>
+      {open && (
+        <div className="space-y-1.5 border-t border-slate-200 p-2">
+          {lenhs.map((lenh) => (
+            <div key={lenh.id} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs">
+              <div className="min-w-0">
+                <span className="font-mono font-bold text-slate-600">{lenh.id}</span>
+                <span className="ml-2 text-slate-400">{lenh.ten_soi || lenh.ma_lo_soi}</span>
+                {lenh.mau_nhuom && <span className="ml-1 text-slate-400">· {lenh.mau_nhuom}</span>}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Badge status={lenh.trang_thai} />
+                <button onClick={() => inPhieuLenh(lenh, mauMap?.[lenh.id] || [])}
+                  className="rounded border border-violet-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-50">
+                  🖨
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LenhRow({ lenh, maus, children }: { lenh: LenhDN; maus?: NhuomMau[]; children?: React.ReactNode }) {
   return (
     <div className="rounded-lg border border-slate-100 bg-white p-3 text-xs shadow-sm">
@@ -438,16 +473,30 @@ function SoiNhapKho({ user }: { user: any }) {
         </div>
       </div>
 
-      <div className="card bg-blue-50 p-3 dark:bg-blue-900/20">
-        <h3 className="mb-2 font-bold text-blue-700">🧵 Tồn kho sợi ({kho.length} loại)</h3>
+      <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+        <h3 className="mb-3 font-bold text-blue-700">🧵 Tồn kho sợi ({kho.length} loại)</h3>
         {kho.length === 0 ? <p className="py-3 text-center text-xs opacity-60">Chưa có sợi trong kho.</p> : (
-          <div className="space-y-1">
-            {kho.map((item) => (
-              <div key={item.sku} className="flex items-center justify-between rounded bg-white p-2 text-sm shadow-sm">
-                <div><span className="font-mono font-bold text-blue-700">{item.sku}</span><span className="ml-2 text-slate-600">{item.ten_vt}</span></div>
-                <span className="font-bold text-blue-800">{item.ton_kho.toLocaleString()} {item.dvt}</span>
-              </div>
-            ))}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-500">
+                  <th className="px-3 py-2">Mã SKU</th>
+                  <th className="px-3 py-2">Tên sợi</th>
+                  <th className="px-3 py-2 text-right">Giá bình quân</th>
+                  <th className="px-3 py-2 text-right">Tồn kho</th>
+                </tr>
+              </thead>
+              <tbody>
+                {kho.map((item) => (
+                  <tr key={item.sku} className="border-b border-slate-50 last:border-0 hover:bg-blue-50/40">
+                    <td className="px-3 py-2.5 font-mono font-bold text-blue-700">{item.sku}</td>
+                    <td className="px-3 py-2.5 text-slate-600">{item.ten_vt}</td>
+                    <td className="px-3 py-2.5 text-right text-slate-500">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString()}đ/kg` : "—"}</td>
+                    <td className="px-3 py-2.5 text-right font-bold text-blue-800">{item.ton_kho.toLocaleString()} {item.dvt}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
@@ -633,7 +682,7 @@ function DetKeHoach({ user }: { user: any }) {
   const load = useCallback(async () => {
     if (!sb) return;
     const [lRes, kSoiRes, kVaiRes] = await Promise.all([
-      sb.from("lenh_det_nhuom").select("*").eq("trang_thai", "Dang_det").order("ngay_tao", { ascending: false }).then(r => r).catch(() => ({ data: [] })),
+      sb.from("lenh_det_nhuom").select("*").order("ngay_tao", { ascending: false }).limit(100).then(r => r).catch(() => ({ data: [] })),
       sb.from("kho").select("*").eq("loai", "Soi").gt("ton_kho", 0).order("ten_vt").then(r => r).catch(() => ({ data: [] })),
       sb.from("kho").select("*").eq("loai", "Vai").order("ten_vt").then(r => r).catch(() => ({ data: [] })),
     ]);
@@ -641,6 +690,9 @@ function DetKeHoach({ user }: { user: any }) {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  const activeLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai === "Dang_det"), [lenhs]);
+  const historyLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai !== "Dang_det"), [lenhs]);
 
   const tao = async () => {
     if (!sb) return;
@@ -727,7 +779,7 @@ function DetKeHoach({ user }: { user: any }) {
   return (
     <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="font-bold text-violet-700">🏭 Lệnh đang dệt ({lenhs.length})</h3>
+        <h3 className="font-bold text-violet-700">🏭 Lệnh đang dệt ({activeLenhs.length})</h3>
         <button onClick={() => { setShowForm(!showForm); resetForm(); }}
           className="rounded-xl bg-violet-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-700">
           {showForm ? "Huỷ" : "+ Tạo lệnh dệt"}
@@ -979,11 +1031,11 @@ function DetKeHoach({ user }: { user: any }) {
       )}
 
       {/* Danh sách lệnh đang dệt */}
-      {lenhs.length === 0 ? (
+      {activeLenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có lệnh dệt nào. Nhấn "+ Tạo lệnh dệt" để bắt đầu.</p>
       ) : (
-        <div className="space-y-2">
-          {lenhs.map((lenh) => (
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          {activeLenhs.map((lenh) => (
             <div key={lenh.id} className="rounded-xl border border-violet-100 bg-violet-50/30 p-3 text-xs">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
@@ -1031,6 +1083,8 @@ function DetKeHoach({ user }: { user: any }) {
           ))}
         </div>
       )}
+
+      <LichSuLenh lenhs={historyLenhs} />
     </div>
   );
 }
@@ -1040,23 +1094,28 @@ function DetMocDaDet() {
 
   const load = useCallback(async () => {
     if (!sb) return;
-    const { data } = await sb.from("lenh_det_nhuom").select("*").eq("trang_thai", "Da_det").order("ngay_tao", { ascending: false });
+    const { data } = await sb.from("lenh_det_nhuom").select("*")
+      .in("trang_thai", ["Da_det", "Dang_nhuom", "Hoan_thanh"])
+      .order("ngay_tao", { ascending: false }).limit(100);
     setLenhs(data || []);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
 
+  const activeLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai === "Da_det"), [lenhs]);
+  const historyLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai !== "Da_det"), [lenhs]);
+
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm">
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="font-bold text-amber-700">🧶 Vải mộc đã dệt ({lenhs.length} lô)</h3>
+    <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
+      <div className="flex items-center justify-between">
+        <h3 className="font-bold text-amber-700">🧶 Vải mộc đã dệt ({activeLenhs.length} lô)</h3>
         <span className="text-xs text-slate-400">Chờ chuyển sang nhuộm</span>
       </div>
-      {lenhs.length === 0 ? (
+      {activeLenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có vải mộc. Hoàn thành lệnh dệt để xuất hiện ở đây.</p>
       ) : (
-        <div className="space-y-2">
-          {lenhs.map((lenh) => (
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          {activeLenhs.map((lenh) => (
             <LenhRow key={lenh.id} lenh={lenh}>
               <div className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-xs font-medium text-amber-700">
                 Vải mộc sẵn sàng · Chuyển sang tab <b>Nhuộm vải</b> → Kế hoạch nhuộm để bắt đầu nhuộm
@@ -1065,6 +1124,7 @@ function DetMocDaDet() {
           ))}
         </div>
       )}
+      <LichSuLenh lenhs={historyLenhs} />
     </div>
   );
 }
@@ -1098,7 +1158,9 @@ function NhuomKeHoach({ user }: { user: any }) {
 
   const load = useCallback(async () => {
     if (!sb) return;
-    const { data: lData } = await sb.from("lenh_det_nhuom").select("*").eq("trang_thai", "Da_det").order("ngay_tao", { ascending: false });
+    const { data: lData } = await sb.from("lenh_det_nhuom").select("*")
+      .in("trang_thai", ["Da_det", "Dang_nhuom", "Hoan_thanh"])
+      .order("ngay_tao", { ascending: false }).limit(100);
     const ls = lData || [];
     setLenhs(ls);
     if (ls.length > 0) {
@@ -1115,6 +1177,9 @@ function NhuomKeHoach({ user }: { user: any }) {
 
   useEffect(() => { void load(); }, [load]);
 
+  const activeLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai === "Da_det"), [lenhs]);
+  const historyLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai !== "Da_det"), [lenhs]);
+
   const xuatMocNhuom = async (lenh: LenhDN) => {
     if (!sb) return;
     setLoading((p) => ({ ...p, [lenh.id]: true }));
@@ -1128,14 +1193,14 @@ function NhuomKeHoach({ user }: { user: any }) {
   return (
     <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
       <div>
-        <h3 className="font-bold text-rose-700">📋 Vải mộc chờ xuất nhuộm ({lenhs.length} lô)</h3>
+        <h3 className="font-bold text-rose-700">📋 Vải mộc chờ xuất nhuộm ({activeLenhs.length} lô)</h3>
         <p className="text-xs text-slate-400 mt-0.5">Xem chi tiết và xác nhận xuất mộc → chuyển sang nhuộm</p>
       </div>
-      {lenhs.length === 0 ? (
+      {activeLenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có vải mộc. Hoàn thành dệt ở tab Dệt mộc trước.</p>
       ) : (
-        <div className="space-y-3">
-          {lenhs.map((lenh) => {
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          {activeLenhs.map((lenh) => {
             const maus = mauMap[lenh.id] || [];
             return (
               <div key={lenh.id} className="rounded-xl border border-rose-100 bg-rose-50/30 p-3 text-xs space-y-2">
@@ -1192,6 +1257,7 @@ function NhuomKeHoach({ user }: { user: any }) {
           })}
         </div>
       )}
+      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} />
     </div>
   );
 }
@@ -1204,7 +1270,9 @@ function NhuomDangNhuom({ user }: { user: any }) {
 
   const load = useCallback(async () => {
     if (!sb) return;
-    const { data: lData } = await sb.from("lenh_det_nhuom").select("*").eq("trang_thai", "Dang_nhuom").order("ngay_tao", { ascending: false });
+    const { data: lData } = await sb.from("lenh_det_nhuom").select("*")
+      .in("trang_thai", ["Dang_nhuom", "Hoan_thanh"])
+      .order("ngay_tao", { ascending: false }).limit(100);
     const ls = lData || [];
     setLenhs(ls);
     if (ls.length > 0) {
@@ -1220,6 +1288,9 @@ function NhuomDangNhuom({ user }: { user: any }) {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  const activeLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai === "Dang_nhuom"), [lenhs]);
+  const historyLenhs = useMemo(() => lenhs.filter((l) => l.trang_thai !== "Dang_nhuom"), [lenhs]);
 
   const hoanThanhMau = async (lenh: LenhDN, mau: NhuomMau) => {
     if (!sb) return;
@@ -1306,14 +1377,14 @@ function NhuomDangNhuom({ user }: { user: any }) {
   return (
     <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
       <div>
-        <h3 className="font-bold text-rose-700">🎨 Lệnh đang nhuộm ({lenhs.length})</h3>
+        <h3 className="font-bold text-rose-700">🎨 Lệnh đang nhuộm ({activeLenhs.length})</h3>
         <p className="text-xs text-slate-400 mt-0.5">Nhuộm xong từng màu → nhập kho. Khi hết tất cả màu → lệnh hoàn thành.</p>
       </div>
-      {lenhs.length === 0 ? (
+      {activeLenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có lệnh nhuộm. Xuất mộc ở tab Kế hoạch nhuộm trước.</p>
       ) : (
-        <div className="space-y-3">
-          {lenhs.map((lenh) => {
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          {activeLenhs.map((lenh) => {
             const maus = mauMap[lenh.id] || [];
             const done = maus.filter((m) => m.trang_thai === "HoanThanh").length;
             return (
@@ -1400,6 +1471,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
           })}
         </div>
       )}
+      <LichSuLenh lenhs={historyLenhs} mauMap={mauMap} />
     </div>
   );
 }
@@ -1444,7 +1516,7 @@ function LenhHoanThanh({ user }: { user: any }) {
       {lenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có lệnh nào hoàn thành. Hoàn thành tất cả màu nhuộm để xuất hiện ở đây.</p>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {lenhs.map((lenh) => {
             const maus = mauMap[lenh.id] || [];
             const congNo = congNoMap[lenh.id] || [];
@@ -1462,7 +1534,8 @@ function LenhHoanThanh({ user }: { user: any }) {
                       <span>Sợi: <b className="text-slate-700">{lenh.ten_soi || lenh.ma_lo_soi}</b></span>
                       {lenh.so_kg_vai_tp != null && <span>Vải TP: <b className="text-emerald-700">{lenh.so_kg_vai_tp.toLocaleString()}kg</b></span>}
                       {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <span>Cây: <b>{lenh.so_cay_moc}</b></span>}
-                      {lenh.ten_ncc_nhuom && <span>NCC: <b>{lenh.ten_ncc_nhuom}</b></span>}
+                      {(lenh.ten_ncc_det || lenh.xuong_det) && <span>Dệt: <b>{lenh.ten_ncc_det || lenh.xuong_det}</b></span>}
+                      {lenh.ten_ncc_nhuom && <span>Nhuộm: <b>{lenh.ten_ncc_nhuom}</b></span>}
                       {lenh.gia_von_vai != null && lenh.gia_von_vai > 0 && (
                         <span>Giá vốn: <b className="text-amber-700">{Math.round(lenh.gia_von_vai).toLocaleString()}đ/kg</b></span>
                       )}
@@ -1484,6 +1557,37 @@ function LenhHoanThanh({ user }: { user: any }) {
                 {/* Expand chi tiết */}
                 {isExpanded && (
                   <div className="space-y-2">
+                    {/* Lô sợi + thông tin dệt */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg border border-violet-100 bg-violet-50/40 p-2.5">
+                        <div className="mb-1 text-[10px] font-bold text-violet-700">🧶 Lô sợi</div>
+                        <div className="space-y-0.5 text-slate-600">
+                          <div>Mã lô: <b className="font-mono text-slate-800">{lenh.ma_lo_soi}</b></div>
+                          <div>Loại sợi: <b className="text-slate-800">{lenh.ten_soi}</b></div>
+                          <div>Kg sợi xuất: <b className="text-slate-800">{lenh.so_kg_soi.toLocaleString()}kg</b></div>
+                          <div>Giá sợi bình quân: <b className="text-slate-800">{Math.round(lenh.gia_soi_binh_quan || 0).toLocaleString()}đ/kg</b></div>
+                          {lenh.gia_soi_binh_quan != null && lenh.gia_soi_binh_quan > 0 && (
+                            <div>Chi phí sợi: <b className="text-violet-700">{Math.round(lenh.so_kg_soi * lenh.gia_soi_binh_quan).toLocaleString()}đ</b></div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-2.5">
+                        <div className="mb-1 text-[10px] font-bold text-blue-700">🏭 Thông tin dệt</div>
+                        <div className="space-y-0.5 text-slate-600">
+                          <div>{lenh.ten_ncc_det ? "NCC dệt" : "Xưởng dệt"}: <b className="text-slate-800">{lenh.ten_ncc_det || lenh.xuong_det || "—"}</b></div>
+                          <div>Kg mộc thực tế: <b className="text-slate-800">{lenh.so_kg_det_thuc_te?.toLocaleString() ?? "?"}kg</b></div>
+                          {lenh.so_kg_det_thuc_te != null && lenh.so_kg_soi > 0 && (
+                            <div>Hao hụt dệt: <b className="text-amber-700">{(((lenh.so_kg_soi - lenh.so_kg_det_thuc_te) / lenh.so_kg_soi) * 100).toFixed(1)}%</b></div>
+                          )}
+                          {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <div>Số cây: <b className="text-slate-800">{lenh.so_cay_moc} cây</b></div>}
+                          <div>Giá dệt: <b className="text-slate-800">{(lenh.gia_det || 0).toLocaleString()}đ/kg</b></div>
+                          {!!lenh.gia_det && (
+                            <div>Chi phí dệt: <b className="text-blue-700">{Math.round(lenh.so_kg_soi * lenh.gia_det).toLocaleString()}đ</b></div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="rounded-lg border border-emerald-100 bg-white overflow-hidden">
                       <div className="grid grid-cols-5 gap-0 text-[10px] font-bold text-slate-500 bg-slate-50 px-2.5 py-1.5 border-b border-slate-100">
                         <span>Màu</span><span className="text-right">Kg DK</span><span className="text-right">Kg TP</span>
@@ -1603,32 +1707,41 @@ function KhoTPTonKho() {
       {kho.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có vải TP. Hoàn thành lệnh nhuộm để nhập kho.</p>
       ) : (
-        <div className="space-y-1">
-          {kho.map((item) => {
-            const het = item.ton_kho <= 0;
-            return (
-              <div key={item.sku}
-                className={`flex items-center justify-between rounded-lg border p-2.5 text-sm ${het ? "border-slate-100 bg-slate-50 opacity-60" : "border-emerald-100 bg-emerald-50/50"}`}>
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="h-6 w-6 shrink-0 rounded-full border-2 border-white shadow ring-1 ring-slate-200"
-                    style={{ backgroundColor: item.hex_mau || guessHex(item.ten_vt) }} />
-                  <div className="min-w-0">
-                    <div>
-                      <span className={`font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</span>
-                      <span className="ml-2 text-slate-600">{item.ten_vt}</span>
-                      {het && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">Hết hàng</span>}
-                    </div>
-                    {!!item.gia_nhuom_mac_dinh && (
-                      <div className="text-[10px] text-slate-400">Giá nhuộm mặc định: {item.gia_nhuom_mac_dinh.toLocaleString()}đ/kg</div>
-                    )}
-                  </div>
-                </div>
-                <span className={`shrink-0 font-bold ${het ? "text-slate-400" : "text-emerald-800"}`}>
-                  {item.ton_kho.toLocaleString()} {item.dvt}
-                </span>
-              </div>
-            );
-          })}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-500">
+                <th className="px-3 py-2">Màu</th>
+                <th className="px-3 py-2">Mã SKU</th>
+                <th className="px-3 py-2">Tên vải</th>
+                <th className="px-3 py-2 text-right">Giá nhuộm mặc định</th>
+                <th className="px-3 py-2 text-right">Tồn kho</th>
+                <th className="px-3 py-2 text-center">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody>
+              {kho.map((item) => {
+                const het = item.ton_kho <= 0;
+                return (
+                  <tr key={item.sku} className={`border-b border-slate-50 last:border-0 ${het ? "opacity-50" : "hover:bg-emerald-50/40"}`}>
+                    <td className="px-3 py-2.5">
+                      <span className="inline-block h-6 w-6 rounded-full border-2 border-white shadow ring-1 ring-slate-200"
+                        style={{ backgroundColor: item.hex_mau || guessHex(item.ten_vt) }} />
+                    </td>
+                    <td className={`px-3 py-2.5 font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</td>
+                    <td className="px-3 py-2.5 text-slate-600">{item.ten_vt}</td>
+                    <td className="px-3 py-2.5 text-right text-slate-500">{item.gia_nhuom_mac_dinh ? `${item.gia_nhuom_mac_dinh.toLocaleString()}đ/kg` : "—"}</td>
+                    <td className={`px-3 py-2.5 text-right font-bold ${het ? "text-slate-400" : "text-emerald-800"}`}>{item.ton_kho.toLocaleString()} {item.dvt}</td>
+                    <td className="px-3 py-2.5 text-center">
+                      {het
+                        ? <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">Hết hàng</span>
+                        : <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">Còn hàng</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </div>
