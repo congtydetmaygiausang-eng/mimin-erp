@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
   Calendar,
@@ -18,9 +17,11 @@ import {
   ImagePlus,
   Plus,
   Trash2,
+  ChevronDown,
 } from "lucide-react";
 import type { KHSX, TrangThaiKHSX, MaVaiKHSX } from "@/lib/data/khsx-store";
 import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
+import { KHO_VAI } from "@/lib/data/real-data";
 
 interface KeHoachSXModalProps {
   open: boolean;
@@ -67,6 +68,8 @@ export function KeHoachSXModal({
   const [hinhAnhSP, setHinhAnhSP] = useState<string[]>([]);
   const [dsMaVai, setDsMaVai] = useState<(MaVaiKHSX & { _id: string })[]>([]);
   const imgInputRef = useRef<HTMLInputElement>(null);
+
+  const dsVai = useMemo(() => KHO_VAI.filter((v) => v.loai === "Vải" || !v.loai || v.maVT?.startsWith("V-")), []);
 
   // Thu thập danh sách xưởng phụ trách đầy đủ (từ hệ thống + dữ liệu hiện tại)
   const danhSachXuong = useMemo(() => {
@@ -219,8 +222,21 @@ export function KeHoachSXModal({
   const removeMaVai = (id: string) =>
     setDsMaVai((prev) => prev.filter((v) => v._id !== id));
 
-  const updateMaVai = (id: string, field: keyof MaVaiKHSX, value: string) =>
-    setDsMaVai((prev) => prev.map((v) => (v._id === id ? { ...v, [field]: value } : v)));
+  const updateMaVai = (id: string, field: keyof MaVaiKHSX, value: string) => {
+    setDsMaVai((prev) => prev.map((v) => {
+      if (v._id !== id) return v;
+      const updated = { ...v, [field]: value };
+      if (field === "maVai") {
+        const found = dsVai.find((f) => f.maVT === value || f.maMoi === value);
+        if (found) {
+          updated.tenVai = found.tenVT || found.tenChuan || "";
+          updated.mauSac = found.mauSac || found.mauChuan || "";
+          updated.maSKU = maSP ? `${maSP}-${found.maMoi || found.maVT}` : (found.maMoi || found.maVT);
+        }
+      }
+      return updated;
+    }));
+  };
 
   if (!open) return null;
 
@@ -671,6 +687,12 @@ export function KeHoachSXModal({
                 </button>
               ) : (
                 <div className="flex-1 space-y-1.5 overflow-y-auto max-h-[280px] pr-0.5">
+                  <datalist id="kho-vai-datalist">
+                    {dsVai.map((f) => (
+                      <option key={f.maVT} value={f.maVT}>{f.tenVT} — {f.mauSac}</option>
+                    ))}
+                  </datalist>
+
                   {dsMaVai.map((v, idx) => (
                     <div key={v._id} className="bg-slate-50 rounded-xl px-3 py-2 border border-slate-200 space-y-1.5">
                       <div className="flex items-center justify-between">
@@ -679,26 +701,47 @@ export function KeHoachSXModal({
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+
+                      {/* Mã vải — chọn từ kho, trigger auto-fill */}
+                      <div>
+                        <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 block">Mã vải kho *</label>
                         <input
-                          value={v.mauSac || ""}
-                          onChange={(e) => updateMaVai(v._id, "mauSac", e.target.value)}
-                          placeholder="Tên màu (VD: Trắng)"
-                          className="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
-                        />
-                        <input
-                          value={v.maSKU || ""}
-                          onChange={(e) => updateMaVai(v._id, "maSKU", e.target.value)}
-                          placeholder="SKU (VD: SP01-TRG)"
-                          className="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-indigo-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400 w-full"
+                          list="kho-vai-datalist"
+                          value={v.maVai}
+                          onChange={(e) => updateMaVai(v._id, "maVai", e.target.value)}
+                          placeholder="Chọn hoặc gõ mã vải (VD: V-TRANG003)"
+                          className="w-full px-2.5 py-1.5 bg-white border border-teal-300 rounded-lg text-xs font-mono font-bold text-teal-800 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-500"
                         />
                       </div>
-                      <input
-                        value={v.maVai}
-                        onChange={(e) => updateMaVai(v._id, "maVai", e.target.value)}
-                        placeholder="Mã vải kho (VD: V001-CTN)"
-                        className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono text-slate-600 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400"
-                      />
+
+                      {/* Tên màu + SKU (auto-fill khi chọn vải) */}
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 block">Màu sắc</label>
+                          <input
+                            value={v.mauSac || ""}
+                            onChange={(e) => updateMaVai(v._id, "mauSac", e.target.value)}
+                            placeholder="Tự động / nhập tay"
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[9px] font-bold text-indigo-400 uppercase tracking-wider mb-0.5 block">Mã SKU màu</label>
+                          <input
+                            value={v.maSKU || ""}
+                            onChange={(e) => updateMaVai(v._id, "maSKU", e.target.value)}
+                            placeholder="Tự động cập nhật"
+                            className="w-full px-2 py-1.5 bg-indigo-50 border border-indigo-200 rounded-lg text-xs font-mono font-bold text-indigo-700 focus:outline-none focus:ring-1 focus:ring-indigo-400 focus:border-indigo-400"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Tên vải (readonly gợi ý) */}
+                      {v.tenVai && (
+                        <div className="text-[10px] text-slate-500 bg-white rounded-lg px-2 py-1 border border-slate-100">
+                          📦 {v.tenVai}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
