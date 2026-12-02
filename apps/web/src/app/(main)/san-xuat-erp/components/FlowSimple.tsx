@@ -44,9 +44,9 @@ interface NhuomMau {
   so_kg_du_kien: number; gia_nhuom: number;
   so_kg_thuc_te: number | null; trang_thai: string;
 }
-interface MauRow { id: string; vaiSku: string; tenMau: string; soKg: string; giaNhuom: string; hexMau: string; }
+interface MauRow { id: string; vaiSku: string; tenMau: string; soCay: string; giaNhuom: string; hexMau: string; }
 function newMauRow(): MauRow {
-  return { id: crypto.randomUUID(), vaiSku: "", tenMau: "", soKg: "", giaNhuom: "", hexMau: "#ffffff" };
+  return { id: crypto.randomUUID(), vaiSku: "", tenMau: "", soCay: "", giaNhuom: "", hexMau: "#ffffff" };
 }
 // Đoán màu hex từ tên màu phổ biến
 function guessHex(name: string): string {
@@ -1249,7 +1249,7 @@ function DetKeHoach({ user }: { user: any }) {
     if (selectedSoi.length === 0) { toast.error("Chọn ít nhất 1 loại sợi từ kho"); return; }
     if (!soKgXuat || parseFloat(soKgXuat) <= 0) { toast.error("Nhập số kg sợi xuất dệt"); return; }
     if (!soKgDet || parseFloat(soKgDet) <= 0) { toast.error("Nhập số kg vải mộc thực tế"); return; }
-    const validMau = mauRows.filter((r) => r.tenMau.trim() && parseFloat(r.soKg) > 0);
+    const validMau = mauRows.filter((r) => r.tenMau.trim() && parseInt(r.soCay) > 0);
     if (validMau.length === 0) { toast.error("Thêm ít nhất 1 màu nhuộm"); return; }
 
     setLoading(true);
@@ -1283,10 +1283,10 @@ function DetKeHoach({ user }: { user: any }) {
       id: `NM-${uid()}`, lenh_id: id,
       vai_sku: r.vaiSku || `VAI-${r.tenMau.replace(/\s+/g, "-").toUpperCase()}`,
       ten_mau: r.tenMau.trim(),
-      so_kg_du_kien: parseFloat(r.soKg) || 0,
+      so_kg_du_kien: (parseInt(r.soCay) || 0) * (binhQuanKgPerCay ?? 0),
       gia_nhuom: parseFloat(r.giaNhuom) || 0,
       trang_thai: "ChuaNhuom",
-      ghi_chu: r.hexMau || "",
+      ghi_chu: JSON.stringify({ hex: r.hexMau || "#90a4ae", so_cay: parseInt(r.soCay) || 0 }),
     }));
     try { await sb.from("lenh_nhuom_mau").insert(mauInserts); } catch { /* chạy SQL migration trước */ }
 
@@ -1502,7 +1502,7 @@ function DetKeHoach({ user }: { user: any }) {
                       </button>
                     )}
                   </div>
-                  {/* Row 2: mã vải / kg / giá */}
+                  {/* Row 2: mã vải / số cây / giá */}
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <select className="w-full rounded-xl border border-slate-300 px-3 py-3 text-sm bg-white focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
                       value={row.vaiSku}
@@ -1519,11 +1519,18 @@ function DetKeHoach({ user }: { user: any }) {
                         <option key={k.sku} value={k.sku}>{k.sku} · {k.ten_vt}</option>
                       ))}
                     </select>
-                    <input type="number" min={0} step={0.1}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
-                      placeholder="Kg dự kiến"
-                      value={row.soKg}
-                      onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, soKg: e.target.value } : r))} />
+                    <div className="flex flex-col gap-0.5">
+                      <input type="number" min={1} step={1}
+                        className="w-full rounded-xl border border-violet-300 bg-violet-50 px-3 py-3 text-base font-semibold focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-200"
+                        placeholder="Số cây mộc"
+                        value={row.soCay}
+                        onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, soCay: e.target.value } : r))} />
+                      {binhQuanKgPerCay && parseInt(row.soCay) > 0 && (
+                        <span className="text-[10px] text-violet-500 pl-1 font-medium">
+                          ≈ {(parseInt(row.soCay) * binhQuanKgPerCay).toFixed(1)} kg DK
+                        </span>
+                      )}
+                    </div>
                     <input type="number" min={0}
                       className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
                       placeholder="Giá nhuộm đ/kg"
@@ -1870,6 +1877,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
   const [congNoMap, setCongNoMap] = useState<Record<string, CongNoRow[]>>({});
   const [viewing, setViewing] = useState<string | null>(null);
   const [kgInput, setKgInput] = useState<Record<string, string>>({});  // key: mauId
+  const [cayInput, setCayInput] = useState<Record<string, string>>({});  // key: mauId — số cây TP thực tế
   const [giaNhuomInput, setGiaNhuomInput] = useState<Record<string, string>>({});  // key: mauId
   const [loading, setLoading] = useState<Record<string, boolean>>({});
 
@@ -1908,6 +1916,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
     if (!sb) return;
     const kg = parseFloat(kgInput[mau.id] || "");
     if (isNaN(kg) || kg <= 0) { toast.error("Nhập số kg vải TP thu được"); return; }
+    const cayTP = parseInt(cayInput[mau.id] || "0") || 0;
     const giaRaw = giaNhuomInput[mau.id] ?? (mau.gia_nhuom > 0 ? String(mau.gia_nhuom) : "");
     const giaNhuom = parseFloat(giaRaw) || 0;
     if (giaNhuom <= 0) { toast.error("Nhập giá nhuộm đ/kg trước khi nhập kho"); return; }
@@ -1933,11 +1942,13 @@ function NhuomDangNhuom({ user }: { user: any }) {
     });
     if (gdErr) { toast.error(gdErr.message); setLoading((p) => ({ ...p, [mau.id]: false })); return; }
 
-    const { data: existing, error: selErr } = await sb.from("kho").select("ton_kho").eq("sku", vaiSku).maybeSingle();
+    const { data: existing, error: selErr } = await sb.from("kho").select("ton_kho,ton_cay").eq("sku", vaiSku).maybeSingle();
     if (selErr) { toast.error(selErr.message); setLoading((p) => ({ ...p, [mau.id]: false })); return; }
+    const khoUpdate: Record<string, number> = { ton_kho: (existing?.ton_kho || 0) + kg };
+    if (cayTP > 0) khoUpdate.ton_cay = (existing?.ton_cay || 0) + cayTP;
     const khoOp = existing
-      ? await sb.from("kho").update({ ton_kho: (existing.ton_kho || 0) + kg }).eq("sku", vaiSku)
-      : await sb.from("kho").insert({ sku: vaiSku, ten_vt: tenVai, dvt: "kg", ton_kho: kg, loai: "Vai" });
+      ? await sb.from("kho").update(khoUpdate).eq("sku", vaiSku)
+      : await sb.from("kho").insert({ sku: vaiSku, ten_vt: tenVai, dvt: "kg", ton_kho: kg, ton_cay: cayTP || 0, loai: "Vai" });
     if (khoOp.error) { toast.error(khoOp.error.message); setLoading((p) => ({ ...p, [mau.id]: false })); return; }
 
     // Kiểm tra nếu tất cả màu hoàn thành → lệnh Hoan_thanh
@@ -1987,6 +1998,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
     }
 
     setKgInput((p) => { const n = { ...p }; delete n[mau.id]; return n; });
+    setCayInput((p) => { const n = { ...p }; delete n[mau.id]; return n; });
     setLoading((p) => ({ ...p, [mau.id]: false }));
     await load();
   };
@@ -2052,33 +2064,45 @@ function NhuomDangNhuom({ user }: { user: any }) {
                       const giaVal = !isDone
                         ? (giaNhuomInput[mau.id] ?? (goiYGia ? String(goiYGia) : ""))
                         : "";
+                      let mauHexColor = guessHex(mau.ten_mau);
+                      let mauSoCayDK: number | null = null;
+                      try {
+                        const gc = JSON.parse((mau as any).ghi_chu || "");
+                        mauHexColor = gc.hex || mauHexColor;
+                        mauSoCayDK = gc.so_cay || null;
+                      } catch { mauHexColor = (mau as any).ghi_chu || mauHexColor; }
+                      const haoHutKgPct = mau.so_kg_du_kien > 0 && mau.so_kg_thuc_te != null
+                        ? ((mau.so_kg_du_kien - mau.so_kg_thuc_te) / mau.so_kg_du_kien * 100) : null;
                       return (
                         <div key={mau.id} className={`border-b border-slate-50 last:border-0 p-2.5 ${isDone ? "bg-emerald-50" : ""}`}>
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
-                                {/* Color swatch */}
                                 <span className="inline-block h-6 w-6 shrink-0 rounded-full border-2 border-white shadow-md ring-1 ring-slate-200"
-                                  style={{ backgroundColor: (mau as any).ghi_chu || guessHex(mau.ten_mau) }} />
+                                  style={{ backgroundColor: mauHexColor }} />
                                 <div>
                                   <div className={`text-sm font-bold ${isDone ? "text-emerald-700" : "text-slate-800"}`}>
                                     {isDone ? "✅" : "⏳"} {mau.ten_mau}
                                   </div>
                                   <div className="text-[10px] text-slate-400 font-mono">{mau.vai_sku}</div>
                                 </div>
-                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
-                                  {mau.so_kg_du_kien.toLocaleString()} kg DK
+                                <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-700">
+                                  {mauSoCayDK != null ? `${mauSoCayDK} cây DK` : `${mau.so_kg_du_kien.toFixed(1)} kg DK`}
                                 </span>
+                                {isDone && mau.so_kg_thuc_te != null && (
+                                  <div className="ml-auto flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
+                                    <span>✓ {mau.so_kg_thuc_te.toLocaleString()} kg</span>
+                                    <span className="text-slate-400">· {mau.gia_nhuom.toLocaleString()}đ/kg</span>
+                                    {haoHutKgPct != null && (
+                                      <span className={`ml-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${haoHutKgPct > 5 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}`}>
+                                        HH {haoHutKgPct.toFixed(1)}%
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
-                              {isDone && mau.so_kg_thuc_te != null && (
-                                <div className="mt-1 flex items-center gap-2 text-xs font-semibold text-emerald-600">
-                                  <span>✓ Đã nhập kho: {mau.so_kg_thuc_te.toLocaleString()} kg</span>
-                                  <span className="text-slate-400">· {mau.gia_nhuom.toLocaleString()}đ/kg</span>
-                                </div>
-                              )}
-                            </div>
                             {!isDone && (
-                              <div className="flex items-end gap-2 shrink-0">
+                              <div className="flex items-end gap-2 shrink-0 flex-wrap">
                                 <label className="flex flex-col gap-0.5">
                                   <span className="text-xs font-bold text-amber-700 uppercase tracking-wide">Giá nhuộm đ/kg</span>
                                   <input type="number" min={0}
@@ -2086,6 +2110,15 @@ function NhuomDangNhuom({ user }: { user: any }) {
                                     className="w-28 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2.5 text-sm font-semibold text-right text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
                                     value={giaVal}
                                     onChange={(e) => setGiaNhuomInput((p) => ({ ...p, [mau.id]: e.target.value }))}
+                                  />
+                                </label>
+                                <label className="flex flex-col gap-0.5">
+                                  <span className="text-xs font-bold text-violet-700 uppercase tracking-wide">Số cây TP</span>
+                                  <input type="number" min={0} step={1}
+                                    placeholder="cây"
+                                    className="w-20 rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-2.5 text-sm font-semibold text-right text-violet-900 focus:outline-none focus:ring-2 focus:ring-violet-400"
+                                    value={cayInput[mau.id] || ""}
+                                    onChange={(e) => setCayInput((p) => ({ ...p, [mau.id]: e.target.value }))}
                                   />
                                 </label>
                                 <label className="flex flex-col gap-0.5">
@@ -2105,6 +2138,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
                                 </button>
                               </div>
                             )}
+                            </div>
                           </div>
                         </div>
                       );
