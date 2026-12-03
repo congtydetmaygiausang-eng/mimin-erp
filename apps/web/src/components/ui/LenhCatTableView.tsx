@@ -566,6 +566,7 @@ export function LenhCatListView({
                 </div>
               );
             }
+
             return (
               <div key={lc.id} className={`p-3 space-y-2.5 transition-colors ${isSelected ? "bg-teal-50/50" : "bg-white"}`}>
                 {/* Row 1: Checkbox + STT + Mã LC + Cột Mã SP riêng + Loại SP riêng + Trạng Thái */}

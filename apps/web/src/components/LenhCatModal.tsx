@@ -486,6 +486,10 @@ const splitDiagramFiles = (value?: any) => {
   return { file: value, image: "" };
 };
 
+// Màu phối lấy đúng theo bảng mã màu vải THỰC TẾ trong Kho Vải (không phải bảng màu
+// chuẩn ảo MAU_VAI) — vẫn chỉ mang tính tham khảo cho thợ may, KHÔNG tính vào định
+// mức và KHÔNG trừ tồn kho. Gộp theo tên màu + cộng dồn tồn kho để hiển thị ngay
+// trong dropdown (màu nào còn hàng ưu tiên lên trước).
 type KhoVaiColorOption = {
   ten: string;
   tongTon: number;
@@ -1657,7 +1661,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       return changed ? next : prev;
     });
   }, [dsMau, isAoTruType, khoPhuLieuReals, khoVaiReals]);
-  
+
   // Section 4 - Phân công
   const [mauCongDoan, setMauCongDoan] = useState<string>("");
   const [phanCong, setPhanCong] = useState<PhanCongGiaCong>([]);
@@ -2336,7 +2340,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           </div>
         )}
 
-        <div className="w-full bg-[#F4F1EA] p-3 md:p-6 pb-8 flex flex-col gap-4 text-slate-900">
+        <div className="w-full bg-[#F4F1EA] p-2 sm:p-3 md:p-6 pb-8 flex flex-col gap-4 text-slate-900">
           
           {/* CẢNH BÁO TỒN KHO */}
           {canhBaoTonKho.length > 0 && (
@@ -3482,7 +3486,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           </div>
 
           {/* KHỐI 2: MÀU SẮC, VẢI, NGUYÊN PHỤ LIỆU */}
-          <div className="order-4 bg-[#2B7770] p-5 rounded-lg border border-[#1B625F] shadow-sm">
+          <div className="order-4 bg-[#2B7770] p-2.5 sm:p-5 rounded-lg border border-[#1B625F] shadow-sm">
             <div className="flex justify-between items-center mb-4">
                <h2 className="text-xl font-bold text-white uppercase tracking-wide">MÀU SẮC, VẢI & CHIA SIZE</h2>
                <div className="flex items-center gap-2">
@@ -3674,7 +3678,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 const isBo = loaiSP?.toLowerCase().includes("bo");
                 const accent = MAU_CARD_ACCENT[idx % MAU_CARD_ACCENT.length];
                 return (
-                <div key={idx} className={`bg-[#D7ECE7] ${accent.ring} w-full min-w-0 rounded-lg shadow-md p-3 md:p-5 grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] gap-4 md:gap-5 border border-[#A6CEC3] border-l-4 border-l-[#2B4C3E] focus-within:ring-2 transition-shadow`}>
+                <div key={idx} className={`bg-[#D7ECE7] ${accent.ring} w-full min-w-0 rounded-lg shadow-md p-2 sm:p-3 md:p-5 grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] gap-3 md:gap-5 border border-[#A6CEC3] border-l-4 border-l-[#2B4C3E] focus-within:ring-2 transition-shadow`}>
 
                   {/* Left: Image */}
                   <div className="w-full md:w-[280px] shrink-0 flex flex-col gap-3 rounded-lg border-2 border-blue-300 bg-white/95 p-2 shadow-sm">
@@ -3694,7 +3698,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     <div className="grid grid-cols-1 gap-2">
                       {/* Ảnh mẫu ÁO (hàng Bộ hiển thị cạnh ảnh QUẦN) */}
                       <div
-                        className="relative w-[240px] h-[320px] max-w-full aspect-[3/4] mx-auto bg-white border-2 border-dashed border-blue-300 rounded-lg cursor-pointer group hover:border-blue-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
+                        className="relative w-full aspect-[3/4] md:w-[240px] md:h-[320px] max-w-full mx-auto bg-white border-2 border-dashed border-blue-300 rounded-lg cursor-pointer group hover:border-blue-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
                         onClick={() => handleColorImageUpload(idx, "ao")}
                       >
                         {uploadingColor?.idx === idx && uploadingColor?.phan === "ao" && (
@@ -3822,7 +3826,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                     Định mức (kg/áo):
                                     {dinhMucAoTuDong > 0 && <span className="text-[9px] font-semibold text-emerald-600">🔒 theo sơ đồ</span>}
                                   </div>
-                                  <input 
+                                  <input
                                     type="number" step="0.0001"
                                     className={`w-full px-2 py-1.5 border text-sm rounded ${dinhMucAoTuDong > 0 ? "border-emerald-300 bg-emerald-50 font-bold text-emerald-800 cursor-not-allowed" : "border-slate-200"}`}
                                     value={mau.dinhMuc}
@@ -3927,7 +3931,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                     Định mức (kg/sp):
                                     {dinhMucAoTuDong > 0 && <span className="text-[9px] font-semibold text-emerald-600">🔒 theo sơ đồ</span>}
                                   </label>
-                                  <input 
+                                  <input
                                     type="number" step="0.0001"
                                     className={`w-full px-2 py-1.5 border text-sm rounded ${dinhMucAoTuDong > 0 ? "border-emerald-300 bg-emerald-50 font-bold text-emerald-800 cursor-not-allowed" : "border-slate-200"}`}
                                     value={mau.dinhMuc}
@@ -4146,7 +4150,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
                               {/* Khung ảnh Quần tỉ lệ 3:4 chuẩn lookbook */}
                               <div
-                                className="relative w-full max-w-[210px] aspect-[3/4] mx-auto bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer group hover:border-teal-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
+                                className="relative w-full aspect-[3/4] md:max-w-[210px] mx-auto bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer group hover:border-teal-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
                                 onClick={() => handleColorImageUpload(idx, "quan")}
                               >
                                 {uploadingColor?.idx === idx && uploadingColor?.phan === "quan" && (
@@ -4227,7 +4231,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                       Định mức (kg/quần):
                                       {dinhMucQuanTuDong > 0 && <span className="text-[9px] font-semibold text-emerald-600">🔒 theo sơ đồ</span>}
                                     </div>
-                                    <input 
+                                    <input
                                       type="number" step="0.0001"
                                       className={`w-full px-2 py-1.5 border text-sm rounded font-semibold ${dinhMucQuanTuDong > 0 ? "border-emerald-300 bg-emerald-50 text-emerald-800 cursor-not-allowed" : "border-slate-200 bg-white"}`}
                                       value={mau.dinhMucQuan || ""}
