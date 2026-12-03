@@ -2019,10 +2019,23 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     "PhuKien":  [{ ma:"BAOBI_GIAY", apDungCho:"quan", soLuongX:1 }, { ma:"THEBAI", apDungCho:"quan", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
   };
   const vatTuMacDinhLoaiSP = VATU_MAC_DINH_MAP[loaiSP] || [];
+
+  // Mã vật tư mặc định ở trên là mã cũ, Kho phụ liệu thật lại lưu mã khác -> trước đây
+  // không tra ra được nên rơi hết về "nguyên liệu mới" phải gõ tay, hiện ra mã thô
+  // (THUNQUAN, THEBAI...) thay vì tên tiếng Việt. Map lại sang đúng mã trong kho.
+  const ALIAS_VAT_TU_KHO: Record<string, string> = {
+    THUNQUAN: "PL-110", // Thun quần
+    THEBAI: "PL-114",   // Thẻ bài
+    EPNHAN: "PL-111",   // Nhãn size ép Polomimin
+  };
+  const timVatTuTrongKho = (ma: string) =>
+    khoPhuLieuReals.find(v => v.maVT === ma)
+    || (ALIAS_VAT_TU_KHO[ma] ? khoPhuLieuReals.find(v => v.maVT === ALIAS_VAT_TU_KHO[ma]) : undefined);
+
   const handleDienVatTuMacDinh = () => {
     const sl = (tongSL as number) || 0;
     const rows = vatTuMacDinhLoaiSP.map(item => {
-      const kho = khoPhuLieuReals.find(v => v.maVT === item.ma);
+      const kho = timVatTuTrongKho(item.ma);
       return kho
         ? { maPL: kho.maVT, tenPL: kho.tenVT, soLuong: sl * (item.soLuongX || 1), donGia: kho.donGia || 0, dvt: kho.dvt || "cái", apDungCho: item.apDungCho }
         : { maPL: `PL-MOI-${Date.now()}-${item.ma}`, tenPL: item.ma, soLuong: sl * (item.soLuongX || 1), donGia: 0, dvt: "cái", apDungCho: item.apDungCho };
@@ -4480,9 +4493,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                           // kéo — eo + gấu, hoặc theo định mức xưởng đang dùng).
                           if (nhom === "quan" && dsNhom.length === 0) {
                             const soLuongMacDinh = ((tongSL as number) || 0) * 2;
-                            const timPL = (ma: string) => khoPhuLieuReals.find(v => v.maVT === ma);
-                            const thunQuan = timPL("THUNQUAN");
-                            const dayKeo = timPL("DAYKEO");
+                            const thunQuan = timVatTuTrongKho("THUNQUAN");
+                            const dayKeo = timVatTuTrongKho("DAYKEO");
                             setDsPhuLieu(prev => [
                               ...prev,
                               thunQuan
@@ -4494,7 +4506,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             ]);
                             return;
                           }
-                          setDsPhuLieu(prev => [...prev, { maPL: `PL-MOI-${Date.now()}`, tenPL: "", soLuong: (tongSL as number) || 0, donGia: 0, dvt: "cái", apDungCho: nhom }]);
+                          // maPL rỗng -> dòng mới hiện dropdown để CHỌN TỪ KHO phụ liệu
+                          // (trước đây tạo mã PL-MOI-... nên rơi thẳng vào ô gõ tay).
+                          setDsPhuLieu(prev => [...prev, { maPL: "", tenPL: "", soLuong: (tongSL as number) || 0, donGia: 0, dvt: "cái", apDungCho: nhom }]);
                         }}
                         className="px-3 py-1 bg-white border-2 border-[#2B4C3E] text-[#2B4C3E] text-xs rounded hover:bg-[#2B4C3E]/10 transition flex items-center gap-1"
                       >
@@ -4516,35 +4530,72 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       {dsNhom.length === 0 && <div className="text-xs text-slate-400 italic px-1">Chưa có vật tư nào</div>}
                       {dsNhom.map((p) => {
                         const idx = dsPhuLieu.indexOf(p);
-                        const laNguyenLieuMoi = !khoPhuLieuReals.some(v => v.maVT === p.maPL);
+                        // Chỉ dòng chủ động chuyển sang "nhập tự do" (mã PL-MOI-*) mới hiện ô gõ tên.
+                        // Dòng mới thêm (maPL rỗng) và dòng đã gắn mã kho đều hiện dropdown CHỌN TỪ KHO.
+                        const laNhapTay = typeof p.maPL === "string" && p.maPL.startsWith("PL-MOI-");
+                        const coTrongKho = khoPhuLieuReals.some(v => v.maVT === p.maPL);
                         return (
                           <div key={idx} className="flex flex-col xl:grid xl:grid-cols-11 gap-2 xl:items-center bg-white p-2 rounded shadow-sm">
-                            {laNguyenLieuMoi ? (
-                              <input
-                                className="xl:col-span-5 text-sm p-1.5 border-2 border-amber-300 rounded"
-                                placeholder="Tên nguyên liệu mới..."
-                                value={p.tenPL}
-                                onChange={e => {
-                                  const next = [...dsPhuLieu]; next[idx].tenPL = e.target.value; setDsPhuLieu(next);
-                                }}
-                              />
+                            {laNhapTay ? (
+                              <div className="xl:col-span-5 flex items-center gap-1.5">
+                                <input
+                                  className="flex-1 min-w-0 text-sm p-1.5 border-2 border-amber-300 rounded"
+                                  placeholder="Tên nguyên liệu mới..."
+                                  value={p.tenPL}
+                                  onChange={e => {
+                                    const next = [...dsPhuLieu]; next[idx].tenPL = e.target.value; setDsPhuLieu(next);
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  title="Chọn từ Kho phụ liệu thay vì gõ tay"
+                                  onClick={() => {
+                                    const next = [...dsPhuLieu];
+                                    next[idx] = { ...next[idx], maPL: "", tenPL: "", donGia: 0, dvt: "cái" };
+                                    setDsPhuLieu(next);
+                                  }}
+                                  className="shrink-0 px-2 py-1.5 text-[10px] font-bold text-[#2B4C3E] bg-[#2B4C3E]/10 border border-[#2B4C3E]/30 rounded hover:bg-[#2B4C3E]/20 whitespace-nowrap"
+                                >
+                                  Chọn từ kho
+                                </button>
+                              </div>
                             ) : (
-                              <select className="xl:col-span-5 text-sm p-1.5 border rounded" value={p.maPL} onChange={e => {
-                                const v = khoPhuLieuReals.find(x => x.maVT === e.target.value);
-                                if(v) {
+                              <select
+                                className={`xl:col-span-5 text-sm p-1.5 rounded ${!p.maPL ? "border-2 border-amber-300 text-slate-500" : "border"}`}
+                                value={p.maPL}
+                                onChange={e => {
+                                  const val = e.target.value;
                                   const next = [...dsPhuLieu];
-                                  next[idx] = { ...next[idx], maPL: v.maVT, tenPL: v.tenVT, donGia: v.donGia || 0, dvt: v.dvt || "cái" };
-                                  setDsPhuLieu(next);
-                                }
-                              }}>
-                                {khoPhuLieuReals.map(v => <option key={v.maVT} value={v.maVT} className="text-black bg-white">{v.tenChuan || v.tenVT}{v.maMoi ? ` (${v.maMoi})` : ""}</option>)}
+                                  if (val === "__TU_DO__") {
+                                    next[idx] = { ...next[idx], maPL: `PL-MOI-${Date.now()}`, tenPL: "", donGia: 0, dvt: "cái" };
+                                    setDsPhuLieu(next);
+                                    return;
+                                  }
+                                  const v = khoPhuLieuReals.find(x => x.maVT === val);
+                                  if (v) {
+                                    next[idx] = { ...next[idx], maPL: v.maVT, tenPL: v.tenVT, donGia: v.donGia || 0, dvt: v.dvt || "cái" };
+                                    setDsPhuLieu(next);
+                                  }
+                                }}
+                              >
+                                {!coTrongKho && (
+                                  <option value={p.maPL}>
+                                    {p.maPL ? `${p.tenPL || p.maPL} (ngoài kho)` : "-- Chọn nguyên liệu từ kho --"}
+                                  </option>
+                                )}
+                                {khoPhuLieuReals.map(v => (
+                                  <option key={v.maVT} value={v.maVT} className="text-black bg-white">
+                                    {v.tenChuan || v.tenVT}{v.maMoi ? ` (${v.maMoi})` : ""}
+                                  </option>
+                                ))}
+                                <option value="__TU_DO__">➕ Nhập tên tự do (không có trong kho)</option>
                               </select>
                             )}
                             <div className="flex gap-2 xl:contents">
                               <input type="number" className="flex-1 xl:col-span-2 text-sm p-1.5 border rounded min-w-0 text-center" value={p.soLuong} onChange={e => {
                                 const next = [...dsPhuLieu]; next[idx].soLuong = parseInt(e.target.value) || 0; setDsPhuLieu(next);
                               }} placeholder="Số lượng..." />
-                              {laNguyenLieuMoi ? (
+                              {laNhapTay ? (
                                 <input className="w-16 xl:w-auto xl:col-span-1 text-xs p-1 border rounded text-center" value={p.dvt} placeholder="ĐVT" onChange={e => {
                                   const next = [...dsPhuLieu]; next[idx].dvt = e.target.value; setDsPhuLieu(next);
                                 }} />
