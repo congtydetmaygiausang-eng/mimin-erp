@@ -155,6 +155,14 @@ export default function RootLayout({
               }
             }
           });
+
+          // Failsafe chống kẹt màn hình chờ quá 4s
+          setTimeout(function() {
+            try {
+              var s = document.getElementById('mimin-root-splash');
+              if (s) s.remove();
+            } catch (e) {}
+          }, 4000);
         `}} />
         {/* PWA Meta Tags */}
         <meta name="mobile-web-app-capable" content="yes" />

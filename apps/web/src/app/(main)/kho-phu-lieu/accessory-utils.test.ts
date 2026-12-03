@@ -1,0 +1,198 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildKhoPhuLieuInsertPayload,
+  buildKhoPhuLieuUpdatePayload,
+  computeNextAccessoryCode,
+  hasLegacyReplacedAccessory,
+  mergeAccessoryInventory,
+  parseAccessoryNote,
+  serializeAccessoryNote,
+  type KhoAccessoryItem,
+} from "./accessory-utils";
+
+test("computeNextAccessoryCode skips existing PL-066 and respects max sequence and minCount", () => {
+  assert.equal(computeNextAccessoryCode([], 65), "PL-066");
+  assert.equal(computeNextAccessoryCode(["PL-066"], 65), "PL-067");
+  assert.equal(
+    computeNextAccessoryCode(["PL-001", "pl-066", "BO-01", "PL-067"], 10),
+    "PL-068"
+  );
+  assert.equal(computeNextAccessoryCode(["PL-039", "PL-066"], 102), "PL-103");
+});
+
+test("parseAccessoryNote unwraps nested JSON metadata without recursion", () => {
+  const nested = JSON.stringify({
+    note: JSON.stringify({
+      note: JSON.stringify({ note: "Nut den 4 lo", imageUrl: "" }),
+      imageUrl: "https://cdn.example.com/a.jpg",
+    }),
+    imageUrl: "",
+  });
+
+  assert.deepEqual(parseAccessoryNote(nested), {
+    note: "Nut den 4 lo",
+    imageUrl: "https://cdn.example.com/a.jpg",
+  });
+
+  assert.deepEqual(parseAccessoryNote("Ghi chu [IMG:https://cdn.example.com/b.png]"), {
+    note: "Ghi chu",
+    imageUrl: "https://cdn.example.com/b.png",
+  });
+});
+
+test("serializeAccessoryNote keeps plain text or single JSON object cleanly", () => {
+  assert.equal(serializeAccessoryNote("", ""), null);
+  assert.equal(serializeAccessoryNote("Chi may", ""), "Chi may");
+
+  const alreadySerialized = JSON.stringify({
+    note: "Day keo 20cm",
+    imageUrl: "https://cdn.example.com/old.jpg",
+  });
+  assert.equal(
+    serializeAccessoryNote(alreadySerialized, "https://cdn.example.com/new.jpg"),
+    JSON.stringify({ note: "Day keo 20cm", imageUrl: "https://cdn.example.com/new.jpg" })
+  );
+});
+
+test("buildKhoPhuLieuInsertPayload and UpdatePayload omit hinh_anh and clamp negatives", () => {
+  const insertPayload = buildKhoPhuLieuInsertPayload({
+    maVT: "PL-067",
+    tenVT: "  Thun lung 3cm  ",
+    loai: "Thun",
+    mauSac: "",
+    dvt: "m",
+    donGia: -500,
+    tonKho: 0,
+    tonToiThieu: 0,
+    soCayNhap: 0,
+    tonCay: 0,
+    tyLeHaoHut: 0,
+    kho: "Kho phụ liệu",
+    hinhAnh: "https://cdn.example.com/thun.jpg",
+    ghiChu: "Loai tot",
+  });
+
+  assert.equal("hinh_anh" in insertPayload, false);
+  assert.equal(insertPayload.sku, "PL-067");
+  assert.equal(insertPayload.ten_vt, "Thun lung 3cm");
+  assert.equal(insertPayload.loai, "Phu lieu");
+  assert.equal(insertPayload.don_gia, 0);
+  assert.equal(
+    insertPayload.ghi_chu,
+    JSON.stringify({ note: "Loai tot", imageUrl: "https://cdn.example.com/thun.jpg" })
+  );
+
+  const updatePayload = buildKhoPhuLieuUpdatePayload(
+    {
+      maVT: "PL-067",
+      tenVT: "Thun lung 3cm",
+      loai: "Thun",
+      mauSac: "",
+      dvt: "m",
+      donGia: 2500,
+      tonKho: 10,
+      tonToiThieu: 2,
+      soCayNhap: 0,
+      tonCay: 0,
+      tyLeHaoHut: 0,
+      kho: "Kho phụ liệu",
+      ghiChu: "Loai tot",
+    },
+    "https://cdn.example.com/cached.jpg"
+  );
+  assert.equal("hinh_anh" in updatePayload, false);
+  assert.equal(
+    updatePayload.ghi_chu,
+    JSON.stringify({ note: "Loai tot", imageUrl: "https://cdn.example.com/cached.jpg" })
+  );
+  assert.equal(updatePayload.so_cay_nhap, 0);
+  assert.equal(updatePayload.ton_cay, 0);
+  assert.equal(updatePayload.ty_le_hao_hut, 0);
+});
+
+test("mergeAccessoryInventory preserves PL-* items even when loai is Bo cổ or Nút", () => {
+  const base = {
+    mauSac: "",
+    dvt: "cái",
+    donGia: 1000,
+    tonKho: 10,
+    tonToiThieu: 5,
+  };
+  const standardCatalog: KhoAccessoryItem[] = [
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - Đen", loai: "Bo cổ", ...base },
+    { maVT: "NUT-01", tenVT: "Nút - Đen", loai: "Nút", ...base },
+    { maVT: "PL-001", tenVT: "Chỉ may đen", loai: "Chỉ may", ...base },
+  ];
+
+  const remoteList: KhoAccessoryItem[] = [
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - Đen VIP", loai: "Bo cổ", ...base, tonKho: 250, donGia: 4500, ghiChu: "Hang moi" },
+    { maVT: "B2D-01", tenVT: "Bo legacy", loai: "Bo cổ", ...base },
+    { maVT: "NUT-99", tenVT: "Nút legacy", loai: "Nút", ...base },
+    { maVT: "PL-071", tenVT: "Bo cổ phối sọc trắng", loai: "Bo cổ", ...base, mauSac: "Trắng", tonKho: 120 },
+    { maVT: "PL-072", tenVT: "Nút ngọc trai", loai: "Nút", ...base, mauSac: "Trắng ngà", tonKho: 500 },
+  ];
+
+  const merged = mergeAccessoryInventory(remoteList, standardCatalog);
+  const skus = merged.map((item) => item.maVT);
+
+  assert.equal(skus.includes("B2D-01"), false);
+  assert.equal(skus.includes("NUT-99"), false);
+  assert.equal(skus.includes("PL-071"), true);
+  assert.equal(skus.includes("PL-072"), true);
+  assert.equal(merged.find((i) => i.maVT === "BO-01")?.tenVT, "Bo Cổ Trơn - Đen VIP");
+  assert.equal(merged.find((i) => i.maVT === "BO-01")?.tonKho, 250);
+  assert.equal(hasLegacyReplacedAccessory([merged.find((i) => i.maVT === "PL-071")!]), false);
+});
+
+test("buildKhoPhuLieuUpdatePayload clears imageUrl when hinhAnh is explicitly empty string", () => {
+  const payload = buildKhoPhuLieuUpdatePayload(
+    {
+      maVT: "PL-071",
+      tenVT: "Bo cổ mới",
+      loai: "Bo cổ",
+      mauSac: "Đen",
+      dvt: "cái",
+      donGia: 5000,
+      tonKho: 80,
+      tonToiThieu: 20,
+      kho: "Kho phụ liệu",
+      hinhAnh: "",
+      ghiChu: "Chỉ giữ ghi chú",
+    },
+    "https://cdn.example.com/old.jpg"
+  );
+
+  assert.equal(payload.mau_sac, "Đen");
+  assert.equal(payload.ton_kho, 80);
+  assert.equal(payload.ton_toi_thieu, 20);
+  assert.equal(payload.ghi_chu, "Chỉ giữ ghi chú");
+});
+
+test("mergeAccessoryInventory excludes deletedSkus across custom and default catalog items", () => {
+  const base = {
+    mauSac: "",
+    dvt: "cái",
+    donGia: 1000,
+    tonKho: 10,
+    tonToiThieu: 5,
+  };
+  const standardCatalog: KhoAccessoryItem[] = [
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - Đen", loai: "Bo cổ", ...base },
+    { maVT: "NUT-01", tenVT: "Nút - Đen", loai: "Nút", ...base },
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì + Giấy", loai: "Phụ liệu", ...base },
+  ];
+  const remoteList: KhoAccessoryItem[] = [
+    { maVT: "PL-069", tenVT: "TEST", loai: "Phụ liệu khác", ...base },
+    { maVT: "PL-110", tenVT: "Dây thun quần", loai: "Phụ liệu khác", ...base },
+  ];
+
+  const merged = mergeAccessoryInventory(remoteList, standardCatalog, ["PL-069", "bo-01", "BAOBI_GIAY"]);
+  const skus = merged.map((item) => item.maVT);
+
+  assert.equal(skus.includes("PL-069"), false);
+  assert.equal(skus.includes("BO-01"), false);
+  assert.equal(skus.includes("BAOBI_GIAY"), false);
+  assert.equal(skus.includes("PL-110"), true);
+  assert.equal(skus.includes("NUT-01"), true);
+});

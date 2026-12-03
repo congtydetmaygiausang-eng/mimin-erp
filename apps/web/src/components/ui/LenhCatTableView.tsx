@@ -6,18 +6,22 @@ import {
   AlertTriangle, Eye, EyeOff, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
   ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
-  Trash2, Calculator, Search
+  Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search
 } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
-import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
-import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, detectLoaiSP } from "@/lib/data/lenh-cat-store";
 import { formatVND } from "@/lib/data/real-data";
+import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
+import { isMayStage } from "@/lib/production-stage-order";
+import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { DateDisplay } from "./DateDisplay";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ChonPhieuInModal";
+import { LenhCatSummaryModal, type LenhCatSummaryView } from "@/app/(main)/lenh-cat/components/LenhCatSummaryModal";
 
 export type StageKey =
   | "lenh-cat"
@@ -33,17 +37,25 @@ export type StageKey =
 interface Props {
   stage: StageKey;
   list: LenhCat[];
-  onColorClick?: (lc: LenhCat, mau: MauVai) => void;
+  onColorClick?: (lc: LenhCat, mau: MauVai, mauIdx?: number) => void;
   onTyLeClick?: (lc: LenhCat) => void;
   onGiaCongClick?: (lc: LenhCat, type?: "ao" | "quan") => void;
   onActionClick?: (lc: LenhCat) => void;
+  onDuplicateClick?: (lc: LenhCat) => void;
+  onChangeStatusClick?: (lc: LenhCat, tt: TrangThaiLenhCat) => void;
   onDeleteClick?: (lc: LenhCat) => void;
   onToggleHideClick?: (lc: LenhCat) => void;
+  onReceiveStageClick?: (lc: LenhCat) => void;
+  onTransferStageClick?: (lc: LenhCat) => void;
+  extraActionLabel?: string;
+  onExtraActionClick?: (lc: LenhCat) => void;
+  getTransferCheckPCs?: (lc: LenhCat) => any[];
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
   onToggleSelectAll?: (checked: boolean) => void;
   getStagePC?: (lc: LenhCat) => any;
   renderExpandedRow?: (lc: LenhCat) => React.ReactNode;
+  hideExpandedColorSummary?: boolean;
 }
 
 export function resolveLenhCatImage(lc: LenhCat): string {
@@ -165,13 +177,21 @@ export function LenhCatListView({
   onTyLeClick,
   onGiaCongClick,
   onActionClick,
+  onDuplicateClick,
+  onChangeStatusClick,
   onDeleteClick,
   onToggleHideClick,
+  onReceiveStageClick,
+  onTransferStageClick,
+  extraActionLabel,
+  onExtraActionClick,
+  getTransferCheckPCs,
   selectedIds,
   onToggleSelect,
   onToggleSelectAll,
   getStagePC,
   renderExpandedRow,
+  hideExpandedColorSummary = false,
 }: Props) {
   const selectable = Boolean(selectedIds && onToggleSelect);
   const allSelected = selectable && list.length > 0 && list.every((lc) => selectedIds!.has(lc.id));
@@ -199,6 +219,7 @@ export function LenhCatListView({
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [printModalLC, setPrintModalLC] = useState<LenhCat | null>(null);
+  const [summaryModal, setSummaryModal] = useState<{ lc: LenhCat; view: LenhCatSummaryView } | null>(null);
   let dsNhanSu: any[] = [];
   try {
     const ns = useNhanSu();
@@ -209,8 +230,8 @@ export function LenhCatListView({
   function getStageMetrics(lc: LenhCat) {
     const pc = getStagePC ? getStagePC(lc) : (lc.phanCong || []).find((p: any) => {
       if (stage === "cat") return p.id === "cat" || p.tenCongDoan?.toLowerCase().includes("cắt");
-      if (stage === "in-theu") return p.id === "in" || p.id === "theu" || p.tenCongDoan?.toLowerCase().includes("in");
-      if (stage === "may") return p.id === "may" || p.id === "may_ao" || p.id === "may_quan" || p.tenCongDoan?.toLowerCase().includes("may");
+      if (stage === "in-theu") return p.id === "in" || p.id === "theu" || p.id?.startsWith("in_theu") || p.tenCongDoan?.toLowerCase().includes("in") || p.tenCongDoan?.toLowerCase().includes("thêu");
+      if (stage === "may") return isMayStage(p) && sanSangChoCongDoan(lc, p);
       if (stage === "qc") return p.id === "qc" || p.tenCongDoan?.toLowerCase().includes("qc");
       if (stage === "khuy-nut") return p.id === "khuy_nut" || p.tenCongDoan?.toLowerCase().includes("khuy");
       if (stage === "ui") return p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi");
@@ -234,9 +255,17 @@ export function LenhCatListView({
       return sum + (m.slDuKien || 0);
     }, 0) || lc.tongSL;
 
-    // SL Đạt của khâu
-    const slHoanThanh = pc?.soLuongHoanThanh ?? (pc?.trangThaiCD === "hoan_thanh" ? (pc?.soLuong || slCatThucTe) : 0);
-    const slLoi = pc?.soLuongLoi || 0;
+    // SL Đạt của khâu (riêng QC khi chưa chốt thì preview theo tổ May đã báo cáo)
+    let slHoanThanh = pc?.soLuongHoanThanh ?? (pc?.trangThaiCD === "hoan_thanh" ? (pc?.soLuong || slCatThucTe) : 0);
+    let slLoi = pc?.soLuongLoi || 0;
+    if (stage === "qc" && pc?.trangThaiCD !== "hoan_thanh" && slHoanThanh === 0) {
+      const mayStages = (lc.phanCong || []).filter((p: any) => isMayStage(p));
+      if (mayStages.length > 0) {
+        const mayCounts = mayStages.map((m: any) => m.soLuongHoanThanh ?? 0).filter((n: number) => n > 0);
+        if (mayCounts.length > 0) slHoanThanh = Math.min(...mayCounts);
+        slLoi = mayStages.reduce((s: number, m: any) => s + (m.soLuongLoi || 0), 0);
+      }
+    }
     const lyDoLoi = pc?.lyDoLoi || "";
     const rawNguoiTen = stage === "lenh-cat"
       ? ((lc as any).phuTrachSX || (lc as any).phuTrachCat || pc?.nguoiTen || "Xưởng nhà")
@@ -268,6 +297,39 @@ export function LenhCatListView({
       nguoiTen,
       tt
     };
+  }
+
+  // Helper kiểm tra lệnh cắt đã nhập đủ SL các màu cho khâu hiện tại chưa
+  function canShowTransferButton(lc: LenhCat, metrics: ReturnType<typeof getStageMetrics>) {
+    if (!onTransferStageClick || stage === "lenh-cat" || stage === "hoan-thien" || !metrics.pc) return false;
+    if (stage === "qc") {
+      if (metrics.tt === "hoan_thanh") return false;
+    } else if (metrics.tt !== "dang_lam") {
+      return false;
+    }
+    const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [metrics.pc];
+    if (!checkPCs || checkPCs.length === 0) return false;
+
+    if (stage === "qc" && (laHangBo(lc) || checkPCs.length > 1)) {
+      if (checkPCs.length < 2) return false;
+      const allDelivered = checkPCs.every(
+        (p: any) => p.trangThaiCD === "cho_qc" || p.trangThaiCD === "hoan_thanh"
+      );
+      if (!allDelivered) return false;
+    }
+
+    if (stage === "may") {
+      return checkPCs.some((p: any) => {
+        if (!sanSangChoCongDoan(lc, p) || p.trangThaiCD !== "dang_lam") return false;
+        const sum = tongHopChuyenKhauTheoMau(lc, p);
+        return sum.ok && sum.daNhapDuMau;
+      });
+    }
+
+    return checkPCs.every((p: any) => {
+      const sum = tongHopChuyenKhauTheoMau(lc, p);
+      return sum.ok && sum.daNhapDuMau;
+    });
   }
 
   // Tổng hợp số liệu toàn danh sách (Footer Summary Row)
@@ -631,7 +693,7 @@ export function LenhCatListView({
                       return (
                         <button
                           key={mi}
-                          onClick={() => onColorClick?.(lc, mau)}
+                          onClick={() => onColorClick?.(lc, mau, mi)}
                           style={{ width: "26px", height: "32px", minWidth: "26px", maxWidth: "26px" }}
                           className="rounded-md border border-slate-200 overflow-hidden shrink-0 shadow-2xs hover:scale-110 transition-transform"
                           title={mau.ten}
@@ -685,7 +747,7 @@ export function LenhCatListView({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center flex-wrap gap-1.5 shrink-0">
                     <button
                       onClick={() => onActionClick?.(lc)}
                       className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 font-bold text-xs shadow-2xs"
@@ -693,6 +755,15 @@ export function LenhCatListView({
                     >
                       <Edit2 className="w-3.5 h-3.5 inline mr-1" /> Sửa
                     </button>
+                    {onDuplicateClick && (
+                      <button
+                        onClick={() => onDuplicateClick(lc)}
+                        className="p-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200"
+                        title="Nhân bản lệnh cắt"
+                      >
+                        <Copy className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       onClick={() => setPrintModalLC(lc)}
                       className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
@@ -703,12 +774,43 @@ export function LenhCatListView({
                     <button
                       onClick={() => {
                         if (onTyLeClick) onTyLeClick(lc);
-                        else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0]);
+                        else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs"
                     >
                       Nhập SL
                     </button>
+                    {extraActionLabel && onExtraActionClick && (
+                      <button
+                        onClick={() => onExtraActionClick(lc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1"
+                      >
+                        <ClipboardList className="w-3.5 h-3.5" /> {extraActionLabel}
+                      </button>
+                    )}
+                    {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
+                      <button
+                        onClick={() => onReceiveStageClick(lc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1"
+                      >
+                        <Play className="w-3 h-3" /> Nhận
+                      </button>
+                    )}
+                    {(stage === "in-theu" || stage === "may" || stage === "qc") && (
+                      <BoWaitingReminderButton lc={lc} compact />
+                    )}
+                    {canShowTransferButton(lc, metrics) && (() => {
+                      const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
+                      return (
+                        <button
+                          onClick={() => onTransferStageClick!(lc)}
+                          className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1"
+                          title={`Chuyển sang ${nextInfo?.label || "khâu kế tiếp"}`}
+                        >
+                          <ArrowRight className="w-3 h-3" /> Chuyển
+                        </button>
+                      );
+                    })()}
                     {onToggleHideClick && (
                       <button
                         onClick={() => onToggleHideClick(lc)}
@@ -748,7 +850,7 @@ export function LenhCatListView({
                       {lc.dsMau?.map((mau, mi) => (
                         <div
                           key={mi}
-                          onClick={() => onColorClick?.(lc, mau)}
+                          onClick={() => onColorClick?.(lc, mau, mi)}
                           className="bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer flex items-center gap-2.5 hover:border-teal-400 transition"
                         >
                           <div style={{ width: "36px", height: "44px", minWidth: "36px" }} className="rounded overflow-hidden border border-slate-200 shrink-0">
@@ -793,7 +895,7 @@ export function LenhCatListView({
             <col style={{ width: "105px" }} /> {/* Trạng Thái */}
             <col style={{ width: "110px" }} /> {/* Màu sắc */}
             <col style={{ width: "75px" }} />  {/* CỘT RIÊNG: Logo In/Thêu */}
-            <col style={{ width: onToggleHideClick ? "290px" : "255px" }} /> {/* Thao tác - thẳng hàng, không tràn */}
+            <col style={{ width: (onTransferStageClick || onReceiveStageClick || onExtraActionClick || onDuplicateClick) ? "430px" : (onToggleHideClick ? "320px" : "280px") }} /> {/* Thao tác */}
           </colgroup>
           <thead>
             <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600 tracking-wider">
@@ -983,7 +1085,7 @@ export function LenhCatListView({
                         <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
                           {stage === "cat"
                             ? metrics.slCatThucTe?.toLocaleString()
-                            : (metrics.slHoanThanh > 0 ? metrics.slHoanThanh?.toLocaleString() : "-")
+                            : (metrics.slHoanThanh > 0 || metrics.slLoi > 0 ? metrics.slHoanThanh?.toLocaleString() : "-")
                           }
                         </span>
                       </td>
@@ -1009,10 +1111,23 @@ export function LenhCatListView({
 
                       {/* Trạng thái */}
                       <td className="py-2.5 px-2 text-center">
-                        <span className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full font-bold border shadow-2xs ${style.bg} ${style.text}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
-                          {TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}
-                        </span>
+                        {stage === "lenh-cat" && onChangeStatusClick ? (
+                          <select
+                            value={lc.trangThai}
+                            onChange={(e) => onChangeStatusClick(lc, e.target.value as TrangThaiLenhCat)}
+                            className="w-full max-w-[100px] px-1.5 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 text-[11px] focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
+                            title="Đổi trạng thái lệnh cắt"
+                          >
+                            {(["Nhap", "DaTao", "DangCat", "HoanThanh", "ChuyenTiep"] as TrangThaiLenhCat[]).map((k) => (
+                              <option key={k} value={k}>{TRANG_THAI_LC_LABELS[k]}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full font-bold border shadow-2xs ${style.bg} ${style.text}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                            {TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}
+                          </span>
+                        )}
                       </td>
 
                       {/* Màu sắc (Chỉ swatches màu áo / quần) */}
@@ -1023,7 +1138,7 @@ export function LenhCatListView({
                             return (
                               <button
                                 key={mi}
-                                onClick={() => onColorClick?.(lc, mau)}
+                                onClick={() => onColorClick?.(lc, mau, mi)}
                                 style={{ width: "24px", height: "30px", minWidth: "24px", maxWidth: "24px" }}
                                 className="rounded border border-slate-200 overflow-hidden relative shadow-2xs hover:scale-110 transition-transform cursor-pointer"
                                 title={`${mau.ten} - Nhấp để nhập số lượng`}
@@ -1100,6 +1215,17 @@ export function LenhCatListView({
                             <span>Sửa</span>
                           </button>
 
+                          {/* Nhân bản */}
+                          {onDuplicateClick && (
+                            <button
+                              onClick={() => onDuplicateClick(lc)}
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 transition-colors shrink-0"
+                              title="Nhân bản lệnh cắt"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
                           {/* In phiếu */}
                           <button
                             onClick={() => setPrintModalLC(lc)}
@@ -1113,7 +1239,7 @@ export function LenhCatListView({
                           <button
                             onClick={() => {
                               if (onTyLeClick) onTyLeClick(lc);
-                              else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0]);
+                              else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
                             title="Nhập số lượng & tỷ lệ size"
@@ -1121,6 +1247,46 @@ export function LenhCatListView({
                             <CheckSquare className="w-3.5 h-3.5" />
                             <span>Nhập SL</span>
                           </button>
+
+                          {/* Nút thao tác đặc thù theo khâu (VD: Đối soát tổng) */}
+                          {extraActionLabel && onExtraActionClick && (
+                            <button
+                              onClick={() => onExtraActionClick(lc)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                              title={extraActionLabel}
+                            >
+                              <ClipboardList className="w-3.5 h-3.5" />
+                              <span>{extraActionLabel}</span>
+                            </button>
+                          )}
+
+                          {/* Nhận việc / Chuyển sang khâu kế tiếp */}
+                          {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
+                            <button
+                              onClick={() => onReceiveStageClick(lc)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                              title="Nhận việc bắt đầu khâu này"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              <span>Nhận việc</span>
+                            </button>
+                          )}
+                          {(stage === "in-theu" || stage === "may" || stage === "qc") && (
+                      <BoWaitingReminderButton lc={lc} compact />
+                    )}
+                    {canShowTransferButton(lc, metrics) && (() => {
+                            const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
+                            return (
+                              <button
+                                onClick={() => onTransferStageClick!(lc)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[148px]"
+                                title={`Chuyển sang khâu kế tiếp: ${nextInfo?.label || "Khâu sau"}`}
+                              >
+                                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu"}</span>
+                              </button>
+                            );
+                          })()}
 
                           {/* Ẩn / Hiện lại */}
                           {onToggleHideClick && (
@@ -1146,7 +1312,11 @@ export function LenhCatListView({
 
                           {/* Xóa */}
                           <button
-                            onClick={() => handleDelete(lc)}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDelete(lc);
+                            }}
                             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
                             title={`Xóa lệnh cắt ${lc.id}`}
                           >
@@ -1154,13 +1324,17 @@ export function LenhCatListView({
                             <span>Xóa</span>
                           </button>
 
-                          {/* Mở rộng chi tiết màu */}
+                          {/* Mở rộng chi tiết màu & thao tác khâu */}
                           <button
                             onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
-                            className="inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors shrink-0"
-                            title={isExpanded ? "Thu gọn" : "Xem chi tiết màu"}
+                            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-xs font-bold transition-colors shrink-0 ${
+                              isExpanded
+                                ? "bg-teal-50 text-teal-700 border-teal-300"
+                                : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                            title={isExpanded ? "Thu gọn" : "Mở chi tiết màu, tiến trình & thao tác khâu"}
                           >
-                            {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                           </button>
                         </div>
                       </td>
@@ -1171,106 +1345,144 @@ export function LenhCatListView({
                       <tr className="bg-slate-50/70 border-b border-slate-200">
                         <td colSpan={colCount} className="p-4">
                           <div className="space-y-3.5">
-                            <div>
-                              <div className="text-[11px] font-black text-slate-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                                <Palette className="w-3.5 h-3.5 text-teal-600" /> Chi tiết các màu ({lc.dsMau?.length || 0} màu)
-                              </div>
-                              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
-                                {lc.dsMau?.map((mau, mi) => (
-                                  <div
-                                    key={mi}
-                                    onClick={() => onColorClick?.(lc, mau)}
-                                    className="bg-white p-2.5 rounded-lg border border-slate-200 hover:border-teal-500 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
-                                  >
-                                    <div style={{ width: "54px", height: "66px" }} className="rounded overflow-hidden border border-slate-100 mb-1.5 relative">
-                                      {mau.img ? (
-                                        <>
-                                          <img 
-                                            src={mau.img} 
-                                            alt={mau.ten} 
-                                            style={{ width: "100%", height: "100%", objectFit: "cover" }} 
-                                            className="group-hover:scale-105 transition-transform" 
-                                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                          />
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setZoomImg({ url: mau.img!, alt: `${mau.ten} - ${lc.tenSP}`, badge: isChuyenNhiet ? undefined : spCode });
-                                            }}
-                                            className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                                            title="Xem to ảnh màu"
-                                          >
-                                            <Maximize2 className="w-2.5 h-2.5" />
-                                          </button>
-                                        </>
-                                      ) : (
-                                        <div className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] text-slate-400 font-bold">NO</div>
-                                      )}
+                            {!hideExpandedColorSummary && (
+                              <div>
+                                <div className="text-[11px] font-black text-slate-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                                  <Palette className="w-3.5 h-3.5 text-teal-600" /> Chi tiết các màu ({lc.dsMau?.length || 0} màu)
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                                  {lc.dsMau?.map((mau, mi) => (
+                                    <div
+                                      key={mi}
+                                      onClick={() => onColorClick?.(lc, mau, mi)}
+                                      className="bg-white p-2.5 rounded-lg border border-slate-200 hover:border-teal-500 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
+                                    >
+                                      <div style={{ width: "54px", height: "66px" }} className="rounded overflow-hidden border border-slate-100 mb-1.5 relative">
+                                        {mau.img ? (
+                                          <>
+                                            <img 
+                                              src={mau.img} 
+                                              alt={mau.ten} 
+                                              style={{ width: "100%", height: "100%", objectFit: "cover" }} 
+                                              className="group-hover:scale-105 transition-transform" 
+                                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setZoomImg({ url: mau.img!, alt: `${mau.ten} - ${lc.tenSP}`, badge: isChuyenNhiet ? undefined : spCode });
+                                              }}
+                                              className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                                              title="Xem to ảnh màu"
+                                            >
+                                              <Maximize2 className="w-2.5 h-2.5" />
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <div className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] text-slate-400 font-bold">NO</div>
+                                        )}
+                                      </div>
+                                      <span className="font-bold text-xs text-slate-800 truncate w-full text-center">{mau.ten}</span>
+                                      <span className="text-[10px] text-sky-700 font-bold mt-1 bg-sky-50 px-2 py-0.5 rounded border border-sky-100">
+                                        Nhập số lượng
+                                      </span>
                                     </div>
-                                    <span className="font-bold text-xs text-slate-800 truncate w-full text-center">{mau.ten}</span>
-                                    <span className="text-[10px] text-sky-700 font-bold mt-1 bg-sky-50 px-2 py-0.5 rounded border border-sky-100">
-                                      Nhập số lượng
-                                    </span>
-                                  </div>
-                                ))}
+                                  ))}
 
-                                {/* Ô LOGO IN / THÊU TRONG DÒNG MỞ RỘNG */}
-                                {logoUrl && (
-                                  <div
-                                    onClick={() => setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` })}
-                                    className="bg-purple-50/60 p-2.5 rounded-lg border border-purple-200 hover:border-purple-400 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
-                                    title="Logo In/Thêu - Nhấp để xem ảnh to rõ nét"
-                                  >
-                                    <div style={{ width: "54px", height: "66px" }} className="rounded bg-white border border-purple-200/80 mb-1.5 p-1 flex items-center justify-center relative overflow-hidden">
-                                      <img
-                                        src={logoUrl}
-                                        alt="Logo In/Thêu"
-                                        style={{ width: "100%", height: "100%", objectFit: "contain" }}
-                                        className="group-hover:scale-105 transition-transform"
-                                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` });
-                                        }}
-                                        className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                                        title="Xem to logo"
-                                      >
-                                        <Maximize2 className="w-2.5 h-2.5" />
-                                      </button>
+                                  {/* Ô LOGO IN / THÊU TRONG DÒNG MỞ RỘNG */}
+                                  {logoUrl && (
+                                    <div
+                                      onClick={() => setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` })}
+                                      className="bg-purple-50/60 p-2.5 rounded-lg border border-purple-200 hover:border-purple-400 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
+                                      title="Logo In/Thêu - Nhấp để xem ảnh to rõ nét"
+                                    >
+                                      <div style={{ width: "54px", height: "66px" }} className="rounded bg-white border border-purple-200/80 mb-1.5 p-1 flex items-center justify-center relative overflow-hidden">
+                                        <img
+                                          src={logoUrl}
+                                          alt="Logo In/Thêu"
+                                          style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                                          className="group-hover:scale-105 transition-transform"
+                                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` });
+                                          }}
+                                          className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                                          title="Xem to logo"
+                                        >
+                                          <Maximize2 className="w-2.5 h-2.5" />
+                                        </button>
+                                      </div>
+                                      <span className="font-bold text-xs text-purple-900 truncate w-full text-center">Logo In/Thêu</span>
+                                      <span className="text-[10px] text-purple-700 font-bold mt-1 bg-white px-2 py-0.5 rounded border border-purple-200">
+                                        Xem ảnh to
+                                      </span>
                                     </div>
-                                    <span className="font-bold text-xs text-purple-900 truncate w-full text-center">Logo In/Thêu</span>
-                                    <span className="text-[10px] text-purple-700 font-bold mt-1 bg-white px-2 py-0.5 rounded border border-purple-200">
-                                      Xem ảnh to
-                                    </span>
-                                  </div>
-                                )}
+                                  )}
+                                </div>
                               </div>
-                            </div>
+                            )}
 
                             {renderExpandedRow && (
-                              <div className="pt-2 border-t border-slate-200/80">
+                              <div className={hideExpandedColorSummary ? "" : "pt-2 border-t border-slate-200/80"}>
                                 {renderExpandedRow(lc)}
                               </div>
                             )}
 
-                            {onGiaCongClick && (
-                              <div className="flex items-center gap-2 pt-2 border-t border-slate-200/60">
-                                <button
-                                  onClick={() => onGiaCongClick(lc, "ao")}
-                                  className="px-3 py-1.5 rounded-md bg-violet-50 text-violet-700 hover:bg-violet-100 font-bold text-xs border border-violet-200 transition-colors"
-                                >
-                                  Gia công áo
-                                </button>
-                                <button
-                                  onClick={() => onGiaCongClick(lc, "quan")}
-                                  className="px-3 py-1.5 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs border border-indigo-200 transition-colors"
-                                >
-                                  Gia công quần
-                                </button>
+                            {!hideExpandedColorSummary && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSummaryModal({ lc, view: "owners" })}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs border border-slate-200 transition-colors"
+                                  >
+                                    <UsersRound className="w-3.5 h-3.5" /> Phụ trách
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSummaryModal({ lc, view: "cost" })}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-xs border border-amber-200 transition-colors"
+                                  >
+                                    <Calculator className="w-3.5 h-3.5" /> Giá vốn
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSummaryModal({ lc, view: "debt" })}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 transition-colors"
+                                  >
+                                    <Wallet className="w-3.5 h-3.5" /> Công nợ
+                                  </button>
+                                </div>
+
+                                {onGiaCongClick && (() => {
+                                  const isBo = (lc.loaiSP || "").toLowerCase().includes("bo");
+                                  const isAo = (lc.loaiSP || "").toLowerCase().includes("ao") || isBo || !lc.loaiSP;
+                                  return (
+                                    <div className="flex items-center gap-2">
+                                      {isAo && (
+                                        <button
+                                          onClick={() => onGiaCongClick(lc, "ao")}
+                                          className="px-3 py-1.5 rounded-md bg-violet-50 text-violet-700 hover:bg-violet-100 font-bold text-xs border border-violet-200 transition-colors"
+                                        >
+                                          Gia công áo
+                                        </button>
+                                      )}
+                                      {isBo && (
+                                        <button
+                                          onClick={() => onGiaCongClick(lc, "quan")}
+                                          className="px-3 py-1.5 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs border border-indigo-200 transition-colors"
+                                        >
+                                          Gia công quần
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             )}
                           </div>
@@ -1324,6 +1536,14 @@ export function LenhCatListView({
           open={!!printModalLC}
           onClose={() => setPrintModalLC(null)}
           lenhCat={printModalLC}
+        />
+      )}
+
+      {summaryModal && (
+        <LenhCatSummaryModal
+          lc={summaryModal.lc}
+          view={summaryModal.view}
+          onClose={() => setSummaryModal(null)}
         />
       )}
     </div>

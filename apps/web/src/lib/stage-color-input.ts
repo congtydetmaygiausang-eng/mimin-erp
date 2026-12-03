@@ -2,8 +2,10 @@ import type { LenhCat } from "./data/lenh-cat-store";
 
 export interface StageColorEntry {
   pcId: string;
+  mauIdx?: number;
   data: {
     mau: string;
+    mauIdx?: number;
     soLuongNhan: number;
     soLuongDat: number;
     soLuongLoi: number;
@@ -13,16 +15,68 @@ export interface StageColorEntry {
 
 // Replace the saved color, then total each stage independently.
 export function applyStageColorEntries(lc: LenhCat, entries: StageColorEntry[]): { lc: LenhCat; totals: Record<string, { dat: number; loi: number }> } {
-  const phanCong = (lc.phanCong || []).map(pc => {
+  const existingIds = new Set((lc.phanCong || []).map(pc => pc.id));
+  const missingEntries = entries.filter(entry => !existingIds.has(entry.pcId));
+  const today = new Date().toISOString().slice(0, 10);
+
+  const basePhanCong = [...(lc.phanCong || [])];
+  for (const entry of missingEntries) {
+    if (!basePhanCong.some(pc => pc.id === entry.pcId)) {
+      basePhanCong.unshift({
+        id: entry.pcId,
+        tenCongDoan: entry.pcId === "cat" ? "Cắt" : entry.pcId,
+        loaiNguoi: "noi_bo",
+        nguoiMa: lc.phuTrachCat || "NV006",
+        nguoiTen: "Tổ Cắt",
+        donGia: 0,
+        soLuong: lc.tongSL,
+        thanhTien: 0,
+        daThanhToan: 0,
+        conLai: 0,
+        trangThaiTT: "chua_tra",
+        trangThaiCD: "dang_lam",
+        ngayNhanViec: today,
+        chiTietMau: [],
+      } as any);
+    }
+  }
+
+  const phanCong = basePhanCong.map(pc => {
+    const hasMatch = entries.some(entry => entry.pcId === pc.id);
+    if (!hasMatch) return pc;
     let chiTietMau = [...(pc.chiTietMau || [])];
     for (const entry of entries.filter(entry => entry.pcId === pc.id)) {
-      chiTietMau = chiTietMau.filter(color => color.mau !== entry.data.mau);
-      chiTietMau.push(entry.data);
+      const targetIdx = entry.mauIdx ?? entry.data.mauIdx;
+      const savedEntry = targetIdx !== undefined ? { ...entry.data, mauIdx: targetIdx } : entry.data;
+      if (targetIdx !== undefined) {
+        chiTietMau = chiTietMau.filter((color: any) =>
+          typeof color.mauIdx === "number" ? color.mauIdx !== targetIdx : color.mau !== entry.data.mau
+        );
+      } else {
+        chiTietMau = chiTietMau.filter(color => color.mau !== entry.data.mau);
+      }
+      chiTietMau.push(savedEntry);
     }
-    return entries.some(entry => entry.pcId === pc.id) ? { ...pc, chiTietMau } : pc;
+    const sumDat = chiTietMau.reduce((s, c) => s + (Number(c.soLuongDat) || 0), 0);
+    const sumLoi = chiTietMau.reduce((s, c) => s + (Number(c.soLuongLoi) || 0), 0);
+    const nextTrangThai = !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "chua_bat_dau"
+      ? "dang_lam"
+      : pc.trangThaiCD;
+    return {
+      ...pc,
+      trangThaiCD: nextTrangThai,
+      ngayNhanViec: pc.ngayNhanViec || today,
+      chiTietMau,
+      soLuongHoanThanh: sumDat,
+      soLuongLoi: sumLoi,
+    };
   });
-  const dsMau = (lc.dsMau || []).map(mau => {
-    const matching = entries.filter(entry => entry.data.mau === mau.ten && entry.data.sizes);
+  const dsMau = (lc.dsMau || []).map((mau, idx) => {
+    const matching = entries.filter(entry => {
+      const targetIdx = entry.mauIdx ?? entry.data.mauIdx;
+      if (targetIdx !== undefined) return idx === targetIdx && Boolean(entry.data.sizes);
+      return entry.data.mau === mau.ten && Boolean(entry.data.sizes);
+    });
     if (!matching.length) return mau;
     return {
       ...mau,

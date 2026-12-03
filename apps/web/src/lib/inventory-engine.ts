@@ -4,7 +4,7 @@
 import type { PhieuWorkflow } from "./workflow-data";
 import { KHO_VAI, KHO_VAT_TU, formatVND, type KhoVai, type ThuongHieuVai } from "./data/real-data";
 import { logAudit } from "./audit-log";
-import { getFabricSwatchImage, VAI_28_SWATCH_MAP } from "./fabric-swatches";
+import { getFabricSwatchImage, isMismatchedLegacySwatch, VAI_28_SWATCH_MAP } from "./fabric-swatches";
 
 
 // ============ ĐỊNH MỨC VẢI (m/cái) theo sản phẩm + size ============
@@ -234,6 +234,13 @@ function fromSupabaseKhoRow(row: KhoSupabaseRow, current?: KhoVai): KhoVai {
       ghiChu: metadata.note,
     });
 
+  const rawImageUrl = metadata.imageUrl || (current as KhoVaiWithImage | undefined)?.imageUrl || "";
+  const colorHint = row.mau_sac || row.ten_vt;
+  const resolvedImageUrl =
+    rawImageUrl && !isMismatchedLegacySwatch(rawImageUrl, colorHint, row.sku)
+      ? rawImageUrl
+      : getFabricSwatchImage(colorHint, row.sku);
+
   return {
     ...(current || {}),
     maVT: row.sku,
@@ -249,7 +256,7 @@ function fromSupabaseKhoRow(row: KhoSupabaseRow, current?: KhoVai): KhoVai {
     tyLeHaoHut: Number(row.ty_le_hao_hut) || 0,
     kho: row.kho || "Kho vải",
     ghiChu: metadata.note,
-    imageUrl: metadata.imageUrl || (current as KhoVaiWithImage | undefined)?.imageUrl || getFabricSwatchImage(row.mau_sac || row.ten_vt, row.sku),
+    imageUrl: resolvedImageUrl,
     thuongHieu,
   } as KhoVaiWithImage;
 }

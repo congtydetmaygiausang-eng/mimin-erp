@@ -86,6 +86,9 @@ export function generatePhieuLenhCatA4HTML(
     phuTrachSX?: string;
     ghiChuKyThuat?: string;
     ghiChu?: string;
+    ghiChuInTheu?: string;
+    ghiChuSoDoChinh?: string;
+    ghiChuSoDoPhoi?: string;
     dsMau?: MauVai[];
     phanCong?: any[];
     daiSoDoChinh?: string;
@@ -167,12 +170,29 @@ export function generatePhieuLenhCatA4HTML(
   const tiLeDisplay = lc.tiLeSize ? lc.tiLeSize.replace(/:/g, " - ") : "1 - 1 - 1 - 1";
   const firstDinhMuc = dsMau[0]?.dinhMuc || (isBo ? 0.26 : 0.22);
 
+  const escapeHtml = (val?: string) =>
+    (val || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
   // Ghi chú và thông số sơ đồ cắt may (trích xuất chuẩn xác từ Lệnh Cắt)
-  const ghiChuTongHop = [
-    lc.ghiChu,
-    lc.ghiChuKyThuat,
-    lc.daiSoDoChinh ? `Sơ đồ chính: ${lc.daiSoDoChinh}${lc.khoSoDoChinh ? ` / khổ ${lc.khoSoDoChinh}` : ""}` : "",
-  ].filter(Boolean).join(" | ");
+  const rawNoteLines = [
+    lc.ghiChu ? `Ghi chú chung: ${escapeHtml(lc.ghiChu)}` : "",
+    lc.ghiChuKyThuat ? `Kỹ thuật: ${escapeHtml(lc.ghiChuKyThuat)}` : "",
+    lc.ghiChuInTheu ? `In/Thêu: ${escapeHtml(lc.ghiChuInTheu)}` : "",
+    lc.ghiChuSoDoChinh ? `Sơ đồ chính: ${escapeHtml(lc.ghiChuSoDoChinh)}` : "",
+    lc.ghiChuSoDoPhoi ? `Sơ đồ phối: ${escapeHtml(lc.ghiChuSoDoPhoi)}` : "",
+    lc.daiSoDoChinh ? `KT Sơ đồ chính: ${escapeHtml(lc.daiSoDoChinh)}${lc.khoSoDoChinh ? ` / khổ ${escapeHtml(lc.khoSoDoChinh)}` : ""}` : "",
+    lc.daiSoDoPhoi ? `KT Sơ đồ phối: ${escapeHtml(lc.daiSoDoPhoi)}${lc.khoSoDoPhoi ? ` / khổ ${escapeHtml(lc.khoSoDoPhoi)}` : ""}` : "",
+  ].filter(Boolean);
+  const ghiChuTongHop = rawNoteLines.join(" | ");
+  const toTruongCatName = escapeHtml(
+    !lc.phuTrachCat || lc.phuTrachCat === "XUONG_NHA"
+      ? "Xưởng nhà"
+      : lc.phuTrachCat
+  );
 
   // Danh sách công đoạn phân công sản xuất lấy từ Lệnh Cắt (KHÔNG CÓ ĐƠN GIÁ THEO YÊU CẦU)
   const rawPhanCong = lc.phanCong && Array.isArray(lc.phanCong) && lc.phanCong.length > 0 ? lc.phanCong : [];
@@ -510,20 +530,43 @@ export function generatePhieuLenhCatA4HTML(
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 8px;
+      padding: 6px;
       background: #ffffff;
       overflow: hidden;
-      min-height: 250px;
-      max-height: 275px;
+      min-height: 215px;
+      max-height: 240px;
     }
     .product-img {
       max-width: 100%;
-      max-height: 255px;
+      max-height: 225px;
       object-fit: contain;
       border-radius: 6px;
       border: 1.5px solid #cbd5e1;
       box-shadow: 0 2px 6px rgba(0,0,0,0.15);
       background: #ffffff;
+    }
+
+    /* Khối Ghi chú & Xác nhận bàn giao ngay trên chữ ký */
+    .notes-box {
+      border-top: 1.5px solid #64748b;
+      background: #fffbeb;
+      padding: 6px 10px 7px 10px;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #1e293b;
+    }
+    .notes-box-title {
+      font-weight: 800;
+      text-transform: uppercase;
+      color: #0f172a;
+      font-size: 10.5px;
+      letter-spacing: 0.3px;
+      margin-bottom: 3px;
+    }
+    .notes-hand-line {
+      border-bottom: 1px dashed #94a3b8;
+      height: 16px;
+      margin-top: 2px;
     }
 
     /* Footer chữ ký 4 bên ghim sát đáy */
@@ -537,7 +580,7 @@ export function generatePhieuLenhCatA4HTML(
       border: 1px solid #94a3b8;
       width: 25%;
       text-align: center;
-      padding: 5px 6px 40px 6px;
+      padding: 6px 6px 10px 6px;
       font-size: 11px;
       font-weight: bold;
       vertical-align: top;
@@ -547,7 +590,7 @@ export function generatePhieuLenhCatA4HTML(
       text-transform: uppercase;
       color: #0f172a;
       margin-bottom: 2px;
-      font-size: 11px;
+      font-size: 10.5px;
     }
     .sign-table td .sign-sub {
       font-weight: normal;
@@ -556,8 +599,16 @@ export function generatePhieuLenhCatA4HTML(
       font-size: 9.5px;
     }
     .sign-table td .sign-name {
-      margin-top: 28px;
+      margin-top: 32px;
       font-weight: bold;
+    }
+    .sign-table td .sign-blank {
+      margin-top: 34px;
+      color: #94a3b8;
+      font-weight: normal;
+      letter-spacing: 1px;
+      font-size: 10px;
+    }
       color: #1e293b;
       font-size: 11.5px;
     }
@@ -663,14 +714,6 @@ export function generatePhieuLenhCatA4HTML(
           <td class="label-cell">Cơ cấu</td>
           <td class="font-bold text-slate-800" style="font-size: 11.5px;">${coCauText}</td>
         </tr>
-        ${ghiChuTongHop ? `
-        <tr>
-          <td class="label-cell">Ghi chú & Sơ đồ</td>
-          <td colspan="5" style="font-size: 11px; color: #1e293b; background: #fffbeb; font-weight: 600;">
-            ${ghiChuTongHop}
-          </td>
-        </tr>
-        ` : ""}
       </table>
 
       <!-- 4. Section 2: Quy trình gia công (Trái) & HÌNH ẢNH MẪU SẢN PHẨM LỚN (Phải) -->
@@ -761,29 +804,36 @@ export function generatePhieuLenhCatA4HTML(
           </tr>
         </tbody>
       </table>
+      <!-- 6. Ghi chú & Lưu ý giao nhận -->
+      <div class="notes-box">
+        <div class="notes-box-title">4. GHI CHÚ &amp; XÁC NHẬN GIAO NHẬN:</div>
+        ${ghiChuTongHop ? `<div style="font-weight: 600; color: #0f172a; margin-bottom: 2px;">${ghiChuTongHop}</div>` : ""}
+        <div class="notes-hand-line"></div>
+        ${!ghiChuTongHop ? `<div class="notes-hand-line"></div>` : ""}
+      </div>
     </div>
 
-    <!-- 6. Footer: Chữ ký 4 bên ghim sát đáy bảng A4 -->
+    <!-- 7. Footer: Chữ ký 4 bên ghim sát đáy bảng A4 -->
     <table class="sign-table">
       <tr>
         <td>
-          <div class="sign-title">NGƯỜI LẬP PHIẾU</div>
-          <div class="sign-sub">(Ký & ghi rõ họ tên)</div>
-          <div class="sign-name">${opts.nguoiLapPhieu}</div>
+          <div class="sign-title">GIA CÔNG NHẬN HÀNG</div>
+          <div class="sign-sub">(Ký &amp; ghi rõ họ tên)</div>
+          <div class="sign-blank">....................................</div>
         </td>
         <td>
           <div class="sign-title">TỔ TRƯỞNG CẮT</div>
-          <div class="sign-sub">(Ký & ghi rõ họ tên)</div>
-          <div class="sign-name">${lc.phuTrachCat || "Xưởng nhà"}</div>
+          <div class="sign-sub">(Ký &amp; ghi rõ họ tên)</div>
+          <div class="sign-name">${toTruongCatName}</div>
         </td>
         <td>
-          <div class="sign-title">QUẢN LÝ SẢN XUẤT</div>
-          <div class="sign-sub">(Ký & ghi rõ họ tên)</div>
-          <div class="sign-name">${lc.phuTrachSX || "Hồ Minh Sang"}</div>
+          <div class="sign-title">GIA CÔNG GIAO HÀNG</div>
+          <div class="sign-sub">(Ký &amp; ghi rõ họ tên)</div>
+          <div class="sign-blank">....................................</div>
         </td>
         <td>
           <div class="sign-title">GIÁM ĐỐC DUYỆT</div>
-          <div class="sign-sub">(Ký & ghi rõ họ tên)</div>
+          <div class="sign-sub">(Ký &amp; ghi rõ họ tên)</div>
           <div class="sign-name">Hồ Minh Sang</div>
         </td>
       </tr>

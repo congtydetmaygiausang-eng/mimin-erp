@@ -727,9 +727,22 @@ export async function saveCustomMatrix(matrix: PermissionMatrix): Promise<{ sync
 
 export async function loadSharedPermissionMatrix(): Promise<PermissionMatrix> {
   if (!isSupabaseEnabled || !supabase) return getEffectivePermissions();
-  const { data, error } = await supabase.from("permission_settings").select("matrix").eq("id", "global").maybeSingle();
-  if (error || !data?.matrix) return getEffectivePermissions();
-  return cacheMatrix(data.matrix as PermissionMatrix);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const { data, error } = await supabase
+      .from("permission_settings")
+      .select("matrix")
+      .eq("id", "global")
+      .abortSignal(controller.signal)
+      .maybeSingle();
+    if (error || !data?.matrix) return getEffectivePermissions();
+    return cacheMatrix(data.matrix as PermissionMatrix);
+  } catch {
+    return getEffectivePermissions();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function subscribeSharedPermissionMatrix(onChange: (matrix: PermissionMatrix) => void): () => void {

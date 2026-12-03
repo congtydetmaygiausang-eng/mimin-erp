@@ -48,6 +48,8 @@ export const SWATCH_IMAGES = {
   VAI_41_2DA_REU: `${SWATCH_STORAGE_BASE}/swatch_VAI-41.jpg`,
   VAI_42_2DA_NAU_DAT: `${SWATCH_STORAGE_BASE}/swatch_VAI-42.jpg`,
   VAI_43_2DA_XAM_CHI: `${SWATCH_STORAGE_BASE}/swatch_VAI-43.jpg`,
+  VAI_XANH_LA: "/swatches/vai-xanh-la.jpg",
+  VAI_BEGI: "/swatches/vai-begi.jpg",
 } as const;
 
 /**
@@ -95,30 +97,39 @@ export const VAI_28_SWATCH_MAP: Record<string, string> = {
 };
 
 /**
- * Tự động dò và nhận diện ảnh swatch phù hợp từ tên màu hoặc mã vật tư
+ * Dò ảnh swatch theo tên màu / văn bản mô tả màu sắc (trả về null nếu không nhận diện được màu cụ thể).
  */
-export function getFabricSwatchImage(colorNameOrText?: string, sku?: string): string {
-  // 1. Kiểm tra theo mã SKU chính xác nếu có (VAI-xx, BO-xx, NUT-xx)
-  if (sku) {
-    const cleanSku = sku.toUpperCase().trim();
-    if (VAI_28_SWATCH_MAP[cleanSku]) {
-      return VAI_28_SWATCH_MAP[cleanSku];
-    }
-    const numMatch = cleanSku.match(/(?:VAI|BO|NUT|BT|N)-?0*(\d+)/i);
-    if (numMatch) {
-      const vaiKey = `VAI-${String(numMatch[1]).padStart(2, "0")}`;
-      if (VAI_28_SWATCH_MAP[vaiKey]) {
-        return VAI_28_SWATCH_MAP[vaiKey];
-      }
-    }
-  }
-
-  // 2. Dò theo tên màu / từ khóa đặc trưng của vải (ưu tiên từ khóa dài và cụ thể trước)
+export function matchFabricSwatchByColorText(colorNameOrText?: string): string | null {
   const c = (colorNameOrText || "").toLowerCase().trim();
+  if (!c) return null;
+
+  // Nhóm Xanh lá (kiểm tra rõ trước Xanh đá / Xanh nhớt / Xanh đen)
+  if (c.includes("xanh lá") || c.includes("xanh la") || c === "green") {
+    return SWATCH_IMAGES.VAI_XANH_LA;
+  }
 
   // Nhóm Xanh đá (Yêu cầu đặc biệt: XANH ĐÁ 08 phải ra đúng ảnh XANH ĐÁ 08)
   if (c.includes("xanh đá") || c.includes("xanh da") || c.includes("đá 08") || c.includes("da 08") || c.includes("đá xanh") || c.includes("da xanh")) {
     return SWATCH_IMAGES.VAI_16_XANH_DA_08;
+  }
+
+  // Nhóm Đậu xanh 114 / Xám xanh 111 / Xám môn 109 / 2DA Xám chì
+  if (c.includes("đậu xanh") || c.includes("dau xanh") || c.includes("114")) {
+    return SWATCH_IMAGES.VAI_33_DAU_XANH_114;
+  }
+  if (c.includes("xám xanh") || c.includes("xam xanh") || c.includes("111")) {
+    return SWATCH_IMAGES.VAI_31_XAM_XANH_111;
+  }
+  if (c.includes("xám môn") || c.includes("xam mon") || c.includes("109")) {
+    return SWATCH_IMAGES.VAI_32_XAM_MON_109;
+  }
+  if (c.includes("2da xám chì") || c.includes("2 da xam chi")) {
+    return SWATCH_IMAGES.VAI_43_2DA_XAM_CHI;
+  }
+
+  // Nhóm Begi (màu be sáng riêng biệt với ĐẬU BEIGE SW7036)
+  if (c.includes("begi")) {
+    return SWATCH_IMAGES.VAI_BEGI;
   }
 
   // Nhóm Xám trắng
@@ -269,6 +280,62 @@ export function getFabricSwatchImage(colorNameOrText?: string, sku?: string): st
   // Nhóm Đen tổng quát
   if (c.includes("đen") || c.includes("black") || c.includes("den")) {
     return SWATCH_IMAGES.VAI_14_DEN_THUONG;
+  }
+
+  return null;
+}
+
+/**
+ * Kiểm tra xem URL swatch đã lưu trước đây cho một SKU có bị lệch màu thực tế hay không
+ * (ví dụ VAI-31 mang màu Xanh Lá nhưng trước đây gán nhầm swatch_VAI-31.jpg của XÁM XANH 111).
+ */
+export function isMismatchedLegacySwatch(
+  imageUrl?: string | null,
+  colorNameOrText?: string,
+  sku?: string
+): boolean {
+  const url = (imageUrl || "").trim();
+  if (!url) return false;
+  const matchedByColor = matchFabricSwatchByColorText(colorNameOrText);
+  if (!matchedByColor) return false;
+
+  const cleanSku = (sku || "").toUpperCase().trim();
+  const mappedSkuUrl = cleanSku ? VAI_28_SWATCH_MAP[cleanSku] : "";
+  if (mappedSkuUrl && url === mappedSkuUrl && matchedByColor !== mappedSkuUrl) {
+    return true;
+  }
+  if (cleanSku === "VAI-31" && url.includes("swatch_VAI-31.jpg") && matchedByColor !== SWATCH_IMAGES.VAI_31_XAM_XANH_111) {
+    return true;
+  }
+  if (cleanSku === "VAI-33" && url.includes("swatch_VAI-33.jpg") && matchedByColor !== SWATCH_IMAGES.VAI_33_DAU_XANH_114) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Tự động dò và nhận diện ảnh swatch phù hợp:
+ * Ưu tiên khớp theo tên màu thực tế trước để tránh trùng mã SKU mới thêm (như VAI-31 Xanh Lá, VAI-33 Begi),
+ * sau đó mới fallback theo mã SKU chuẩn VAI-01..43.
+ */
+export function getFabricSwatchImage(colorNameOrText?: string, sku?: string): string {
+  const matchedByColor = matchFabricSwatchByColorText(colorNameOrText);
+  if (matchedByColor) {
+    return matchedByColor;
+  }
+
+  if (sku) {
+    const cleanSku = sku.toUpperCase().trim();
+    if (VAI_28_SWATCH_MAP[cleanSku]) {
+      return VAI_28_SWATCH_MAP[cleanSku];
+    }
+    const numMatch = cleanSku.match(/(?:VAI|BO|NUT|BT|N)-?0*(\d+)/i);
+    if (numMatch) {
+      const vaiKey = `VAI-${String(numMatch[1]).padStart(2, "0")}`;
+      if (VAI_28_SWATCH_MAP[vaiKey]) {
+        return VAI_28_SWATCH_MAP[vaiKey];
+      }
+    }
   }
 
   // Default

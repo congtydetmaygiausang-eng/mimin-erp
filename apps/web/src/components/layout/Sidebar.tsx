@@ -430,7 +430,7 @@ function NavContent({
         )}
       </div>
 
-      {/* Thẻ User Profile & Nút Đăng Xuất nổi bật trên Mobile */}
+      {/* Thẻ User Profile trên Mobile (chỉ giữ 1 nút Đăng xuất ở chân Sidebar) */}
       {isMobile && user && (
         <div className="p-3 mx-2.5 mt-2.5 rounded-2xl bg-black/25 border border-white/15 backdrop-blur-md shadow-inner">
           <div className="flex items-center gap-3">
@@ -445,18 +445,6 @@ function NavContent({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={async () => {
-              onItemClick?.();
-              await signOut();
-              router.replace("/login");
-            }}
-            className="w-full mt-2.5 py-2 px-3 rounded-xl bg-rose-500/25 hover:bg-rose-500/35 text-rose-100 border border-rose-400/40 text-xs font-black flex items-center justify-center gap-2 transition active:scale-95 shadow-xs cursor-pointer tracking-wide"
-          >
-            <LogOut className="w-4 h-4 text-rose-300" />
-            <span>ĐĂNG XUẤT TÀI KHOẢN</span>
-          </button>
         </div>
       )}
 

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
 import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
-import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled } from "@/lib/supabase/client";
+import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled, enqueueSupabaseRead, markSupabaseFailure, recordSupabaseSuccess } from "@/lib/supabase/client";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 
 export type DoiTacDBModel = {
@@ -122,7 +122,26 @@ export function DoiTacProvider({ children }: { children: ReactNode }) {
         return;
       }
       try {
-        const { data, error } = await supabase!.from("nha_cung_cap").select("*").eq("loai", "doi_tac_gia_cong").order("created_at", { ascending: true });
+        const client = supabase!;
+        const { data, error } = await enqueueSupabaseRead(async () => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 4000);
+          try {
+            const out = await client
+              .from("nha_cung_cap")
+              .select("*")
+              .eq("loai", "doi_tac_gia_cong")
+              .order("created_at", { ascending: true })
+              .abortSignal(controller.signal);
+            if (!out.error) recordSupabaseSuccess();
+            return out;
+          } catch (e) {
+            markSupabaseFailure();
+            throw e;
+          } finally {
+            clearTimeout(timer);
+          }
+        });
         if (error) throw error;
         
         if (mounted) {

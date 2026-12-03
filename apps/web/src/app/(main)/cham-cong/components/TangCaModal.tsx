@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock3, X, Check, Trash2, Plus, Minus, CheckCircle2, Calendar, User, Briefcase, Flame, ShieldAlert } from "lucide-react";
+import { getOvertimeStartTime, getOvertimeTimeRange, isWorkingSunday } from "@/lib/cham-cong";
 
 interface TangCaModalProps {
   open: boolean;
@@ -113,6 +114,10 @@ export function TangCaModal({
   })();
 
   const chucVuDisplay = employee.chucVu || "Nhân viên";
+  const isWorkSun = isWorkingSunday(todayStr);
+  const otStartDisplay = getOvertimeStartTime(todayStr).slice(0, 5);
+  const otRange = getOvertimeTimeRange(hours, todayStr);
+  const successOtRange = successData ? getOvertimeTimeRange(successData.hours, todayStr) : null;
 
   return createPortal(
     <div
@@ -175,6 +180,12 @@ export function TangCaModal({
                 <div className="text-sm font-black text-amber-700 dark:text-amber-300 mt-0.5">
                   ({successData.hours * 60} phút làm việc thực tế)
                 </div>
+                {successOtRange && (
+                  <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-white/80 dark:bg-slate-900/70 px-3 py-0.5 text-xs font-extrabold text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                    <Clock3 className="h-3.5 w-3.5" />
+                    <span>Khung giờ OT: {successOtRange.start} – {successOtRange.end}</span>
+                  </div>
+                )}
               </div>
 
               {/* Bảng chi tiết định danh nhân sự to rõ */}
@@ -367,6 +378,17 @@ export function TangCaModal({
                     </div>
                     <div className="text-xs sm:text-sm font-black text-amber-800 dark:text-amber-300 mt-1">
                       {hours > 0 ? `(${Math.round(hours * 60)} phút làm thêm)` : "Chưa chọn giờ"}
+                    </div>
+                    <div className="mt-1.5 text-[11px] sm:text-xs font-bold text-slate-600 dark:text-slate-300">
+                      {otRange ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-white/90 dark:bg-slate-800 px-2.5 py-0.5 border border-amber-300/80 dark:border-amber-700/70 text-amber-800 dark:text-amber-300 font-extrabold">
+                          Khung giờ: {otRange.start} – {otRange.end}
+                        </span>
+                      ) : isWorkSun ? (
+                        <span>Chủ Nhật tính OT từ {otStartDisplay}</span>
+                      ) : (
+                        <span>Tan làm 17:30 · nghỉ 30p · tính OT từ {otStartDisplay}</span>
+                      )}
                     </div>
                   </div>
 

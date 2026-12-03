@@ -428,6 +428,7 @@ export interface TongKetBangLuong {
 
 const BO_PHAN_INFO: Record<string, { ten: string; mau: string }> = {
   "Quản lý": { ten: "Quản lý", mau: "#2563eb" },
+  "Hành chính": { ten: "Hành chính", mau: "#7c3aed" },
   "Kho vận": { ten: "Kho vận", mau: "#ea580c" },
   "Sản xuất": { ten: "Sản xuất", mau: "#059669" },
   "Kinh doanh": { ten: "Kinh doanh", mau: "#7c3aed" },
