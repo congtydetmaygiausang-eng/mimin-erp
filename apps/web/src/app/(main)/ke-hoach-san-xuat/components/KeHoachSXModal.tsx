@@ -1,22 +1,27 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { 
-  X, 
-  Calendar, 
-  Building2, 
-  Package, 
-  Scissors, 
-  Clock, 
-  FileText, 
-  CheckCircle2, 
+import { useState, useEffect, useMemo, useRef } from "react";
+import {
+  X,
+  Calendar,
+  Building2,
+  Package,
+  Scissors,
+  Clock,
+  FileText,
+  CheckCircle2,
   AlertCircle,
   Sparkles,
   Layers,
-  Hash
+  Hash,
+  ImagePlus,
+  Plus,
+  Trash2,
+  ChevronDown,
 } from "lucide-react";
-import type { KHSX, TrangThaiKHSX } from "@/lib/data/khsx-store";
+import type { KHSX, TrangThaiKHSX, MaVaiKHSX } from "@/lib/data/khsx-store";
 import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
+import { KHO_VAI } from "@/lib/data/real-data";
 
 interface KeHoachSXModalProps {
   open: boolean;
@@ -60,6 +65,11 @@ export function KeHoachSXModal({
   const [xuongPhuTrach, setXuongPhuTrach] = useState("");
   const [trangThai, setTrangThai] = useState<TrangThaiKHSX>("Đang SX");
   const [ghiChu, setGhiChu] = useState("");
+  const [hinhAnhSP, setHinhAnhSP] = useState<string[]>([]);
+  const [dsMaVai, setDsMaVai] = useState<(MaVaiKHSX & { _id: string })[]>([]);
+  const imgInputRef = useRef<HTMLInputElement>(null);
+
+  const dsVai = useMemo(() => KHO_VAI.filter((v) => v.loai === "Vải" || !v.loai || v.maVT?.startsWith("V-")), []);
 
   // Thu thập danh sách xưởng phụ trách đầy đủ (từ hệ thống + dữ liệu hiện tại)
   const danhSachXuong = useMemo(() => {
@@ -109,6 +119,8 @@ export function KeHoachSXModal({
       setXuongPhuTrach(editing.xuongPhuTrach || danhSachXuong[0] || "Tổ cắt");
       setTrangThai(editing.trangThai || "Đang SX");
       setGhiChu(editing.ghiChu || "");
+      setHinhAnhSP(editing.hinhAnhSP || []);
+      setDsMaVai((editing.dsMaVai || []).map((v, i) => ({ ...v, _id: `v${i}` })));
     } else {
       const generatedCode = `KHSX-${new Date().getFullYear()}-${String(khsxList.length + 1).padStart(3, "0")}`;
       setMaKHSX(generatedCode);
@@ -122,6 +134,8 @@ export function KeHoachSXModal({
       setXuongPhuTrach(danhSachXuong[0] || "Tổ cắt");
       setTrangThai("Lên kế hoạch");
       setGhiChu("");
+      setHinhAnhSP([]);
+      setDsMaVai([]);
     }
   }, [open, editing, khsxList, danhSachXuong]);
 
@@ -190,6 +204,40 @@ export function KeHoachSXModal({
     return null;
   }, [matchedLC, maSP, editing, matchedSP]);
 
+  const handleAddImages = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        setHinhAnhSP((prev) => [...prev, ev.target?.result as string]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = "";
+  };
+
+  const addMaVai = () =>
+    setDsMaVai((prev) => [...prev, { _id: Date.now().toString(), maVai: "", tenVai: "", mauSac: "" }]);
+
+  const removeMaVai = (id: string) =>
+    setDsMaVai((prev) => prev.filter((v) => v._id !== id));
+
+  const updateMaVai = (id: string, field: keyof MaVaiKHSX, value: string) => {
+    setDsMaVai((prev) => prev.map((v) => {
+      if (v._id !== id) return v;
+      const updated = { ...v, [field]: value };
+      if (field === "maVai") {
+        const found = dsVai.find((f) => f.maVT === value || f.maMoi === value);
+        if (found) {
+          updated.tenVai = found.tenVT || found.tenChuan || "";
+          updated.mauSac = found.mauSac || found.mauChuan || "";
+          updated.maSKU = maSP ? `${maSP}-${found.maMoi || found.maVT}` : (found.maMoi || found.maVT);
+        }
+      }
+      return updated;
+    }));
+  };
+
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -221,6 +269,10 @@ export function KeHoachSXModal({
       xuongPhuTrach: xuongPhuTrach || danhSachXuong[0] || "Tổ cắt",
       trangThai,
       ghiChu: ghiChu.trim() || undefined,
+      hinhAnhSP: hinhAnhSP.length > 0 ? hinhAnhSP : undefined,
+      dsMaVai: dsMaVai.length > 0
+        ? dsMaVai.map(({ _id, ...rest }) => rest).filter((v) => v.maVai.trim())
+        : undefined,
     });
   };
 
@@ -543,6 +595,158 @@ export function KeHoachSXModal({
               placeholder="Nhập ghi chú kỹ thuật may, lưu ý phụ liệu hoặc yêu cầu giao hàng..."
               className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all resize-none"
             />
+          </div>
+
+          {/* ẢNH SẢN PHẨM + MÃ MÀU VẢI — 2 cột song song */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+            {/* CỘT TRÁI: ẢNH SẢN PHẨM */}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  <ImagePlus className="w-4 h-4 text-teal-600" />
+                  <span>Ảnh sản phẩm</span>
+                  {hinhAnhSP.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{hinhAnhSP.length}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => imgInputRef.current?.click()}
+                  className="flex items-center gap-1 text-[10px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-2.5 py-1 rounded-lg border border-teal-200 transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  Thêm ảnh
+                </button>
+                <input ref={imgInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleAddImages} />
+              </div>
+
+              {hinhAnhSP.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => imgInputRef.current?.click()}
+                  className="flex-1 min-h-[120px] border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-teal-500 transition-colors"
+                >
+                  <ImagePlus className="w-8 h-8 opacity-30" />
+                  <p className="text-xs font-medium text-center px-4">Nhấn để tải ảnh<br/>Hỗ trợ nhiều ảnh cùng lúc</p>
+                </button>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {hinhAnhSP.map((img, idx) => (
+                    <div key={idx} className="relative group aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shadow-2xs">
+                      <img src={img} alt={`Ảnh ${idx + 1}`} className="w-full h-full object-cover object-top" />
+                      <button
+                        type="button"
+                        onClick={() => setHinhAnhSP((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => imgInputRef.current?.click()}
+                    className="aspect-[3/4] rounded-xl border-2 border-dashed border-slate-200 hover:border-teal-300 flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-teal-500 transition-colors"
+                  >
+                    <Plus className="w-5 h-5" />
+                    <span className="text-[9px] font-bold">Thêm</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* CỘT PHẢI: MÃ MÀU VẢI / SKU */}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  <Layers className="w-4 h-4 text-teal-600" />
+                  <span>Mã màu vải (SKU)</span>
+                  {dsMaVai.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">{dsMaVai.length}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={addMaVai}
+                  className="flex items-center gap-1 text-[10px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-2.5 py-1 rounded-lg border border-teal-200 transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  Thêm màu
+                </button>
+              </div>
+
+              {dsMaVai.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={addMaVai}
+                  className="flex-1 min-h-[120px] border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-teal-500 transition-colors"
+                >
+                  <Layers className="w-7 h-7 opacity-30" />
+                  <p className="text-xs font-medium text-center px-4">Thêm mã màu vải<br/>kèm SKU từng màu</p>
+                </button>
+              ) : (
+                <div className="flex-1 space-y-1.5 overflow-y-auto max-h-[280px] pr-0.5">
+                  <datalist id="kho-vai-datalist">
+                    {dsVai.map((f) => (
+                      <option key={f.maVT} value={f.maVT}>{f.tenVT} — {f.mauSac}</option>
+                    ))}
+                  </datalist>
+
+                  {dsMaVai.map((v, idx) => (
+                    <div key={v._id} className="bg-slate-50 rounded-xl px-3 py-2 border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-slate-400">MÀU {idx + 1}</span>
+                        <button type="button" onClick={() => removeMaVai(v._id)} className="p-0.5 rounded text-rose-400 hover:text-rose-600 hover:bg-rose-50 transition-colors">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Mã vải — chọn từ kho, trigger auto-fill */}
+                      <div>
+                        <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 block">Mã vải kho *</label>
+                        <input
+                          list="kho-vai-datalist"
+                          value={v.maVai}
+                          onChange={(e) => updateMaVai(v._id, "maVai", e.target.value)}
+                          placeholder="Chọn hoặc gõ mã vải (VD: V-TRANG003)"
+                          className="w-full px-2.5 py-1.5 bg-white border border-teal-300 rounded-lg text-xs font-mono font-bold text-teal-800 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-500"
+                        />
+                      </div>
+
+                      {/* Tên màu + SKU (auto-fill khi chọn vải) */}
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 block">Màu sắc</label>
+                          <input
+                            value={v.mauSac || ""}
+                            onChange={(e) => updateMaVai(v._id, "mauSac", e.target.value)}
+                            placeholder="Tự động / nhập tay"
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-400 focus:border-teal-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[9px] font-bold text-indigo-400 uppercase tracking-wider mb-0.5 block">Mã SKU màu</label>
+                          <input
+                            value={v.maSKU || ""}
+                            onChange={(e) => updateMaVai(v._id, "maSKU", e.target.value)}
+                            placeholder="Tự động cập nhật"
+                            className="w-full px-2 py-1.5 bg-indigo-50 border border-indigo-200 rounded-lg text-xs font-mono font-bold text-indigo-700 focus:outline-none focus:ring-1 focus:ring-indigo-400 focus:border-indigo-400"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Tên vải (readonly gợi ý) */}
+                      {v.tenVai && (
+                        <div className="text-[10px] text-slate-500 bg-white rounded-lg px-2 py-1 border border-slate-100">
+                          📦 {v.tenVai}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* FOOTER ACTIONS */}
