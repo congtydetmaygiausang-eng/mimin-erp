@@ -42,7 +42,6 @@ import { getAllInventory, subscribeInventoryChanges, syncInventoryWithSupabase }
 import { loadSharedSizeRatioPresets, type SizeRatioPreset } from "@/lib/size-ratio-presets";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ui/ChonPhieuInModal";
-import { getChiTietGia3Khau } from "@/lib/fabric-cost-breakdown";
 import { AddSizeRatioModal } from "@/app/(main)/kho-thanh-pham/components/AddSizeRatioModal";
 
 type NhanVienOption = { ma: string; ten: string; boPhan?: string; ghiChu?: string; sdt?: string };
@@ -1430,13 +1429,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     }
     setDsMau((prev) => prev.map((mau, mauIdx) => mauIdx === idx ? mauMoi : mau));
     if (donGiaKho > 0) {
-      const g3k = getChiTietGia3Khau(vai.maVT, donGiaKho, vai.tenVT, vai.mauSac);
       toast.success(
-        `✅ Đã lấy đơn giá vải ${phan === "quan" ? "quần" : "áo"}: ${donGiaKho.toLocaleString('vi-VN')} đ/kg (Quy đổi 3 khâu: Sợi ${g3k.chiPhiSoi.toLocaleString()}đ + Dệt ${g3k.giaDet.toLocaleString()}đ + Nhuộm ${g3k.chiPhiNhuom.toLocaleString()}đ)`
+        `✅ Đã lấy đơn giá vải ${phan === "quan" ? "quần" : "áo"}: ${donGiaKho.toLocaleString('vi-VN')} đ/kg (giá thực tế trong Kho Vải Thành Phẩm)`
       );
     } else {
       toast.warning(
-        `⚠️ Vải ${vai.tenVT || vai.maVT} chưa có giá quy đổi từ 3 khâu (Sợi - Dệt - Nhuộm). Bạn có thể vào Kho Vải Thành Phẩm bấm Nhập để tính giá tự động.`
+        `⚠️ Vải ${vai.tenVT || vai.maVT} chưa có giá trong Kho Vải Thành Phẩm. Vào Kho Vải Thành Phẩm để cập nhật giá.`
       );
     }
   };
@@ -3809,21 +3807,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                     <option key={kv.maVT} value={kv.maVT}>{getVaiOptionLabel(kv)}</option>
                                   ))}
                                 </select>
-                                {mau.maVai && (() => {
-                                  const v = khoVaiReals.find((x) => x.maVT === mau.maVai);
-                                  if (!v) return null;
-                                  const g3k = getChiTietGia3Khau(v.maVT, v.donGia, v.tenVT, v.mauSac);
-                                  return (
-                                    <div className="mt-1 px-2 py-1 bg-sky-50 dark:bg-sky-950/40 rounded border border-sky-200 dark:border-sky-800 text-[10px] text-sky-800 dark:text-sky-300 flex items-center justify-between flex-wrap gap-1">
-                                      <span className="font-semibold">
-                                        🧵 Sợi {g3k.chiPhiSoi.toLocaleString()}đ + 🏭 Dệt {g3k.giaDet.toLocaleString()}đ + 🧪 Nhuộm {g3k.chiPhiNhuom.toLocaleString()}đ
-                                      </span>
-                                      <span className="font-bold font-mono">
-                                        = {(v.donGia || 0).toLocaleString('vi-VN')} đ/kg
-                                      </span>
-                                    </div>
-                                  );
-                                })()}
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div>
@@ -3914,21 +3897,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                     <option key={kv.maVT} value={kv.maVT}>{getVaiOptionLabel(kv)}</option>
                                   ))}
                                 </select>
-                                {mau.maVai && (() => {
-                                  const v = khoVaiReals.find((x) => x.maVT === mau.maVai);
-                                  if (!v) return null;
-                                  const g3k = getChiTietGia3Khau(v.maVT, v.donGia, v.tenVT, v.mauSac);
-                                  return (
-                                    <div className="mt-1 px-2 py-1 bg-sky-50 dark:bg-sky-950/40 rounded border border-sky-200 dark:border-sky-800 text-[10px] text-sky-800 dark:text-sky-300 flex items-center justify-between flex-wrap gap-1">
-                                      <span className="font-semibold">
-                                        🧵 Sợi {g3k.chiPhiSoi.toLocaleString()}đ + 🏭 Dệt {g3k.giaDet.toLocaleString()}đ + 🧪 Nhuộm {g3k.chiPhiNhuom.toLocaleString()}đ
-                                      </span>
-                                      <span className="font-bold font-mono">
-                                        = {(v.donGia || 0).toLocaleString('vi-VN')} đ/kg
-                                      </span>
-                                    </div>
-                                  );
-                                })()}
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div>
@@ -4213,21 +4181,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                       <option key={kv.maVT} value={kv.maVT}>{getVaiOptionLabel(kv)}</option>
                                     ))}
                                   </select>
-                                  {mau.maVaiQuan && (() => {
-                                    const v = khoVaiReals.find((x) => x.maVT === mau.maVaiQuan);
-                                    if (!v) return null;
-                                    const g3k = getChiTietGia3Khau(v.maVT, v.donGia, v.tenVT, v.mauSac);
-                                    return (
-                                      <div className="mt-1 px-2 py-1 bg-teal-50 dark:bg-teal-950/40 rounded border border-teal-200 dark:border-teal-800 text-[10px] text-teal-800 dark:text-teal-300 flex items-center justify-between flex-wrap gap-1">
-                                        <span className="font-semibold">
-                                          🧵 Sợi {g3k.chiPhiSoi.toLocaleString()}đ + 🏭 Dệt {g3k.giaDet.toLocaleString()}đ + 🧪 Nhuộm {g3k.chiPhiNhuom.toLocaleString()}đ
-                                        </span>
-                                        <span className="font-bold font-mono">
-                                          = {(v.donGia || 0).toLocaleString('vi-VN')} đ/kg
-                                        </span>
-                                      </div>
-                                    );
-                                  })()}
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
