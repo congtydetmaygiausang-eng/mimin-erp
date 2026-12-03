@@ -15,10 +15,11 @@ import React, { useState } from "react";
 import { Palette, CheckCircle2, Clock, AlertTriangle, Package, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
-import { isCuttingStage, isInTheuStage } from "@/lib/production-stage-order";
+import { kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { getInTheuTarget, getInTheuTargetLabel, isCuttingStage, isInTheuStage } from "@/lib/production-stage-order";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
@@ -189,11 +190,14 @@ export default function UiInTheuPage() {
                 onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
-                  !catDone ? (
-                    <div className="px-3 py-1 bg-amber-50 border border-amber-200 text-xs text-amber-700 font-bold flex items-center gap-1.5 rounded-full">
-                      <Clock className="w-3 h-3" /> Chờ Tổ Cắt ({TRANG_THAI_CD_LABELS[catTT as TrangThaiCongDoan] || "Chờ giao"})
-                    </div>
-                  ) : null
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!catDone && (
+                      <div className="px-3 py-1 bg-amber-50 border border-amber-200 text-xs text-amber-700 font-bold flex items-center gap-1.5 rounded-full">
+                        <Clock className="w-3 h-3" /> Chờ Tổ Cắt ({TRANG_THAI_CD_LABELS[catTT as TrangThaiCongDoan] || "Chờ giao"})
+                      </div>
+                    )}
+                    <BoWaitingReminderButton lc={lc} />
+                  </div>
                 }
                 bangChungSlot={
                   (() => {
@@ -246,12 +250,27 @@ export default function UiInTheuPage() {
                   {intdPCs.map((pc: any) => {
                     const tt = (pc.trangThaiCD as TrangThaiCongDoan) || "cho_giao";
                     const style = TRANG_THAI_CD_STYLE[tt] || TRANG_THAI_CD_STYLE["cho_giao"];
+                    const scopeTarget = getInTheuTarget(pc);
+                    const showScopeBadge = laHangBo(lc);
 
                     return (
                       <div key={pc.id} className={`rounded-xl border p-4 ${style.bg} border-current/20`}>
                         <div className="flex items-start justify-between mb-3">
                           <div>
-                            <div className="font-black text-slate-800">{pc.tenCongDoan}</div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-black text-slate-800">{pc.tenCongDoan}</span>
+                              {showScopeBadge && (
+                                <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                                  scopeTarget === "ao"
+                                    ? "bg-sky-50 text-sky-700 border-sky-200"
+                                    : scopeTarget === "quan"
+                                      ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                      : "bg-orange-50 text-orange-700 border-orange-200"
+                                }`}>
+                                  In/Thêu: {getInTheuTargetLabel(scopeTarget)}
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-slate-500">{pc.nguoiTen || "Chưa giao"} · {(pc.soLuong || lc.tongSL)?.toLocaleString()} SP</div>
                           </div>
                           <span className={`text-xs px-2.5 py-1 rounded-full font-bold ${style.text} bg-white/70 border`}>

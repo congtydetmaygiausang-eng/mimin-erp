@@ -100,6 +100,7 @@ export const DEFAULT_SAN_LUONG_TOI_THIEU: Record<string, number> = {
   "GC-TRON-004": 1200, // Anh Thuận
   "GC-TRON-005": 1200, // Anh Quang
   "GC-TRON-006": 1200, // GC cô Liên cổ tròn
+  "GC-TRON-015": 1200, // Xưởng may áo tròn anh Lanh
   
   // May Quần
   "GC-QUAN-001": 2000, // Chị Dung
@@ -159,6 +160,7 @@ function isMatchPartner(pcNguoiTen: string, pcNguoiMa: string, partner: DoiTacGi
   if (partner.ma === "GC-TRU-005" && (cleanName.includes("thông") || cleanName.includes("thong"))) return true;
   if (partner.ma === "GC-QUAN-003" && (cleanName.includes("thơ") || cleanName.includes("tho"))) return true;
   if (partner.ma === "GC-TRON-006" && (cleanName.includes("cô liên") || cleanName.includes("co lien") || cleanName === "cô liên")) return true;
+  if (partner.ma === "GC-TRON-015" && (cleanName.includes("anh lanh") || cleanName.includes("lanh"))) return true;
   if (partner.ma === "GC-TRU-008" && (cleanName.includes("vân") || cleanName.includes("van anh"))) return true;
   if (partner.ma === "GC-ALL-01" && (cleanName.includes("anh long") || cleanName.includes("long"))) return true;
   if (partner.ma === "GC-QUAN-001" && (cleanName.includes("chị dung") || cleanName.includes("chi dung") || cleanName.includes("dung"))) return true;

@@ -7,6 +7,7 @@ import {
   tinhDonGiaGio,
   tinhTienTangCa,
   GIO_KET_THUC_CA_CHUAN,
+  GIO_BAT_DAU_TANG_CA,
   GIO_VAO_CA_CHUAN,
   GIO_VAO_CA_CHU_NHAT,
   GIO_KET_THUC_CA_CHU_NHAT,
@@ -14,6 +15,8 @@ import {
   isSundayOff,
   getShiftStartTime,
   getShiftEndTime,
+  getOvertimeStartTime,
+  getOvertimeTimeRange,
   isEarlyLeave,
   isLateArrival,
   getDaysInMonth,
@@ -550,4 +553,24 @@ test("tinhChiTietNghiPhieuLuong chi bao khong phep theo du lieu cham cong that, 
   });
   assert.equal(detailNoCC.soNgayNghiKhongPhep, 0);
   assert.equal(detailNoCC.soNgayChuaChamHoacNghiChuNhat, 0);
+});
+
+test("tang ca ngay thuong bat dau tu 18:00 sau khi tan ca 17:30 va nghi 30 phut", () => {
+  assert.equal(GIO_KET_THUC_CA_CHUAN, "17:30:00");
+  assert.equal(GIO_BAT_DAU_TANG_CA, "18:00:00");
+
+  // Ngay thuong (Thu 3, 01/12/2026): tan ca 17:30, nghi 30p, OT bat dau 18:00
+  assert.equal(getOvertimeStartTime("2026-12-01"), "18:00:00");
+  assert.deepEqual(getOvertimeTimeRange(2.5, "2026-12-01"), { start: "18:00", end: "20:30" });
+  assert.deepEqual(getOvertimeTimeRange(1.5, "2026-12-01"), { start: "18:00", end: "19:30" });
+  assert.deepEqual(getOvertimeTimeRange(6.5, "2026-12-01"), { start: "18:00", end: "00:30" });
+  assert.equal(getOvertimeTimeRange(0, "2026-12-01"), null);
+
+  // Chu Nhat lam nua buoi (29/11/2026): giu nguyen moc ket thuc ca 12:00
+  assert.equal(getOvertimeStartTime("2026-11-29"), "12:00:00");
+  assert.deepEqual(getOvertimeTimeRange(2, "2026-11-29"), { start: "12:00", end: "14:00" });
+
+  // Khong anh huong logic ve som hay don gia 28 ngay * 8.5h
+  assert.equal(isEarlyLeave("17:30:00"), false);
+  assert.equal(isEarlyLeave("17:29:00"), true);
 });

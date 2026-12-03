@@ -6,13 +6,15 @@ import {
   AlertTriangle, Eye, EyeOff, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
   ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
-  Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet
+  Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search
 } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, detectLoaiSP } from "@/lib/data/lenh-cat-store";
-import { congDoanKeTiep, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
+import { formatVND } from "@/lib/data/real-data";
+import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isMayStage } from "@/lib/production-stage-order";
+import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
@@ -53,6 +55,7 @@ interface Props {
   onToggleSelectAll?: (checked: boolean) => void;
   getStagePC?: (lc: LenhCat) => any;
   renderExpandedRow?: (lc: LenhCat) => React.ReactNode;
+  hideExpandedColorSummary?: boolean;
 }
 
 export function resolveLenhCatImage(lc: LenhCat): string {
@@ -107,6 +110,16 @@ export function isChuyenNhietOrder(lc?: Partial<LenhCat> | null, spCode?: string
     pc?.tenCongDoan?.toLowerCase().includes("chuyen nhiet")
   )) return true;
   return false;
+}
+
+// Tổng số lượng ĐÃ CẮT của riêng 1 màu — cùng nguyên tắc với slCatThucTe cấp lệnh cắt
+// (ưu tiên slThucTe nhập tay, rồi tới tổng phanBoSize, cuối cùng fallback slDuKien).
+export function getMauSlCat(mau: MauVai): number {
+  if (mau.slThucTe) return mau.slThucTe;
+  if (mau.phanBoSize && mau.phanBoSize.length > 0) {
+    return mau.phanBoSize.reduce((s, b) => s + (b.sl || 0), 0);
+  }
+  return mau.slDuKien || 0;
 }
 
 export function getLoaiSPInfo(lc: Partial<LenhCat>): { label: string; style: string } {
@@ -178,6 +191,7 @@ export function LenhCatListView({
   onToggleSelectAll,
   getStagePC,
   renderExpandedRow,
+  hideExpandedColorSummary = false,
 }: Props) {
   const selectable = Boolean(selectedIds && onToggleSelect);
   const allSelected = selectable && list.length > 0 && list.every((lc) => selectedIds!.has(lc.id));
@@ -216,8 +230,8 @@ export function LenhCatListView({
   function getStageMetrics(lc: LenhCat) {
     const pc = getStagePC ? getStagePC(lc) : (lc.phanCong || []).find((p: any) => {
       if (stage === "cat") return p.id === "cat" || p.tenCongDoan?.toLowerCase().includes("cắt");
-      if (stage === "in-theu") return p.id === "in" || p.id === "theu" || p.tenCongDoan?.toLowerCase().includes("in");
-      if (stage === "may") return p.id === "may" || p.id === "may_ao" || p.id === "may_quan" || p.tenCongDoan?.toLowerCase().includes("may");
+      if (stage === "in-theu") return p.id === "in" || p.id === "theu" || p.id?.startsWith("in_theu") || p.tenCongDoan?.toLowerCase().includes("in") || p.tenCongDoan?.toLowerCase().includes("thêu");
+      if (stage === "may") return isMayStage(p) && sanSangChoCongDoan(lc, p);
       if (stage === "qc") return p.id === "qc" || p.tenCongDoan?.toLowerCase().includes("qc");
       if (stage === "khuy-nut") return p.id === "khuy_nut" || p.tenCongDoan?.toLowerCase().includes("khuy");
       if (stage === "ui") return p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi");
@@ -295,6 +309,23 @@ export function LenhCatListView({
     }
     const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [metrics.pc];
     if (!checkPCs || checkPCs.length === 0) return false;
+
+    if (stage === "qc" && (laHangBo(lc) || checkPCs.length > 1)) {
+      if (checkPCs.length < 2) return false;
+      const allDelivered = checkPCs.every(
+        (p: any) => p.trangThaiCD === "cho_qc" || p.trangThaiCD === "hoan_thanh"
+      );
+      if (!allDelivered) return false;
+    }
+
+    if (stage === "may") {
+      return checkPCs.some((p: any) => {
+        if (!sanSangChoCongDoan(lc, p) || p.trangThaiCD !== "dang_lam") return false;
+        const sum = tongHopChuyenKhauTheoMau(lc, p);
+        return sum.ok && sum.daNhapDuMau;
+      });
+    }
+
     return checkPCs.every((p: any) => {
       const sum = tongHopChuyenKhauTheoMau(lc, p);
       return sum.ok && sum.daNhapDuMau;
@@ -353,6 +384,188 @@ export function LenhCatListView({
             const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
 
             const isSelected = selectable && selectedIds!.has(lc.id);
+
+            // Danh sách Lệnh Cắt (trang /lenh-cat) dùng bố cục gọn riêng: ảnh + giá vốn/SP +
+            // người phụ trách, cùng 2 nút chính "Xem chi tiết" (bung tổng cắt theo màu) và
+            // "Sửa" (mở form chỉnh sửa đầy đủ) — các khâu khác (cắt/may/qc...) vẫn giữ
+            // nguyên bố cục chi tiết theo tiến độ như cũ, không bị ảnh hưởng.
+            if (stage === "lenh-cat") {
+              const giaVon1SP = lc.bangCOGS?.giaVon1SP ?? lc.bangCOGS?.giaVonBinhQuan ?? 0;
+              return (
+                <div key={lc.id} className={`p-3 space-y-2.5 transition-colors ${isSelected ? "bg-teal-50/50" : "bg-white"}`}>
+                  {/* Row 1: Checkbox + STT + Mã LC + Mã SP + Loại SP + Trạng thái */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      {selectable && (
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => onToggleSelect?.(lc.id)}
+                          aria-label={`Chọn lệnh cắt ${lc.id}`}
+                          className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer shrink-0"
+                        />
+                      )}
+                      <span className="text-xs font-bold text-slate-400">#{index + 1}</span>
+                      <span className="font-mono font-black text-teal-800 bg-teal-50 px-2 py-0.5 rounded text-xs border border-teal-200">
+                        {lc.id}
+                      </span>
+                      {lc.maSP && (
+                        <span className="font-mono font-black text-xs text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200 shadow-2xs">
+                          {lc.maSP}
+                        </span>
+                      )}
+                      <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${loaiInfo.style}`}>
+                        {loaiInfo.label}
+                      </span>
+                    </div>
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-black rounded-md shrink-0 border ${style.bg} ${style.text}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                      {TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}
+                    </span>
+                  </div>
+
+                  {/* Row 2: Ảnh + Tên SP + Giá vốn/SP + Người phụ trách */}
+                  <div className="flex items-start gap-3">
+                    <div
+                      onClick={() => mainImg && setZoomImg({ url: mainImg, alt: lc.tenSP, badge: isChuyenNhiet ? undefined : spCode })}
+                      style={{ width: "64px", height: "80px", minWidth: "64px", maxWidth: "64px", minHeight: "80px", maxHeight: "80px" }}
+                      className="rounded-lg bg-slate-100 border border-slate-200 overflow-hidden shrink-0 cursor-zoom-in shadow-2xs relative group"
+                      title="Bấm để xem ảnh to phóng lớn"
+                    >
+                      {mainImg ? (
+                        <>
+                          <img
+                            src={mainImg}
+                            alt={lc.tenSP}
+                            style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "top" }}
+                            onError={(e) => {
+                              if (spCode && !e.currentTarget.src.includes(`/product-models/${spCode}.png`)) {
+                                e.currentTarget.src = `/product-models/${spCode}.png`;
+                              } else {
+                                e.currentTarget.style.display = 'none';
+                              }
+                            }}
+                          />
+                          {spCode && !isChuyenNhiet && (
+                            <div className="absolute bottom-0 inset-x-0 bg-slate-950/85 backdrop-blur-[1px] py-0.5 px-0.5 text-center pointer-events-none z-10 border-t border-amber-400/40">
+                              <span className="font-mono font-black text-[9px] text-amber-300 tracking-tight block truncate leading-tight drop-shadow-xs">
+                                {spCode}
+                              </span>
+                            </div>
+                          )}
+                          <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white z-20">
+                            <Maximize2 className="w-3.5 h-3.5 drop-shadow" />
+                          </div>
+                        </>
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[9px] font-bold text-slate-300">NO</div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div
+                        onClick={() => onActionClick?.(lc)}
+                        className="font-bold text-slate-800 text-sm leading-snug line-clamp-1 cursor-pointer hover:text-teal-600 transition-colors"
+                        title={`${lc.tenSP} - Nhấp để xem/sửa`}
+                      >
+                        {lc.tenSP}
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-1.5 text-xs">
+                        <Calculator className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span className="text-slate-500">Giá vốn/SP:</span>
+                        <b className="font-mono text-amber-700">{giaVon1SP > 0 ? formatVND(giaVon1SP) : "Chưa tính"}</b>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-xs truncate">
+                        <User className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                        <span className="truncate text-slate-500">Người phụ trách: <b className="text-slate-700">{metrics.nguoiTen}</b></span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 3: 2 nút chính + thao tác phụ (in/ẩn/xoá) */}
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
+                      className="flex-1 justify-center px-3 py-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-bold text-xs shadow-2xs flex items-center gap-1.5"
+                    >
+                      <Search className="w-3.5 h-3.5" /> Xem chi tiết
+                      {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      onClick={() => onActionClick?.(lc)}
+                      className="flex-1 justify-center px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-xs flex items-center gap-1.5"
+                      title="Mở form chỉnh sửa đầy đủ lệnh cắt"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" /> Sửa
+                    </button>
+                    <button
+                      onClick={() => setPrintModalLC(lc)}
+                      className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0"
+                      title="In phiếu A4 (Lệnh Cắt / Kiểm Đếm)"
+                    >
+                      <Printer className="w-4 h-4" />
+                    </button>
+                    {onToggleHideClick && (
+                      <button
+                        onClick={() => onToggleHideClick(lc)}
+                        className={`p-2 rounded-lg border shrink-0 ${
+                          lc.daAn
+                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                            : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
+                        }`}
+                        title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
+                      >
+                        {lc.daAn ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleDelete(lc)}
+                      className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 shrink-0"
+                      title={`Xóa lệnh cắt ${lc.id}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* "Xem chi tiết" bung ra: tổng số lượng ĐÃ CẮT theo từng màu */}
+                  {isExpanded && (
+                    <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                      <div className="text-[11px] font-black text-slate-600 uppercase tracking-wider flex items-center gap-1">
+                        <Palette className="w-3.5 h-3.5 text-teal-600" /> Tổng cắt theo màu ({lc.dsMau?.length || 0} màu)
+                      </div>
+                      {lc.dsMau?.map((mau, mi) => {
+                        const slCatMau = getMauSlCat(mau);
+                        const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : "";
+                        return (
+                          <div
+                            key={mi}
+                            onClick={() => onColorClick?.(lc, mau)}
+                            className="bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer flex items-center gap-2.5 hover:border-teal-400 transition"
+                          >
+                            <div style={{ width: "32px", height: "40px", minWidth: "32px" }} className="rounded overflow-hidden border border-slate-200 shrink-0">
+                              {swatchSrc ? (
+                                <img src={swatchSrc} alt={mau.ten} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] text-slate-400 font-bold">NO</div>
+                              )}
+                            </div>
+                            <span className="font-bold text-xs text-slate-800 truncate flex-1">{mau.ten}</span>
+                            <div className="text-right shrink-0">
+                              <div className="font-mono font-black text-sm text-emerald-700">{slCatMau.toLocaleString()}</div>
+                              <div className="text-[9px] text-slate-400 uppercase tracking-wide">SP đã cắt</div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <div className="flex items-center justify-between pt-1.5 mt-1 border-t border-slate-200 text-xs font-bold">
+                        <span className="text-slate-500">Tổng cộng</span>
+                        <span className="font-mono text-emerald-700">{metrics.slCatThucTe.toLocaleString()} / {lc.tongSL.toLocaleString()} SP</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            }
             return (
               <div key={lc.id} className={`p-3 space-y-2.5 transition-colors ${isSelected ? "bg-teal-50/50" : "bg-white"}`}>
                 {/* Row 1: Checkbox + STT + Mã LC + Cột Mã SP riêng + Loại SP riêng + Trạng Thái */}
@@ -534,18 +747,6 @@ export function LenhCatListView({
                   </div>
 
                   <div className="flex items-center flex-wrap gap-1.5 shrink-0">
-                    {stage === "lenh-cat" && onChangeStatusClick && (
-                      <select
-                        value={lc.trangThai}
-                        onChange={(e) => onChangeStatusClick(lc, e.target.value as TrangThaiLenhCat)}
-                        className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold text-xs"
-                        title="Đổi trạng thái lệnh cắt"
-                      >
-                        {(["Nhap", "DaTao", "DangCat", "HoanThanh", "ChuyenTiep"] as TrangThaiLenhCat[]).map((k) => (
-                          <option key={k} value={k}>{TRANG_THAI_LC_LABELS[k]}</option>
-                        ))}
-                      </select>
-                    )}
                     <button
                       onClick={() => onActionClick?.(lc)}
                       className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 font-bold text-xs shadow-2xs"
@@ -586,13 +787,16 @@ export function LenhCatListView({
                         <ClipboardList className="w-3.5 h-3.5" /> {extraActionLabel}
                       </button>
                     )}
-                    {stage !== "lenh-cat" && stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
+                    {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
                       <button
                         onClick={() => onReceiveStageClick(lc)}
                         className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1"
                       >
                         <Play className="w-3 h-3" /> Nhận
                       </button>
+                    )}
+                    {(stage === "in-theu" || stage === "may" || stage === "qc") && (
+                      <BoWaitingReminderButton lc={lc} compact />
                     )}
                     {canShowTransferButton(lc, metrics) && (() => {
                       const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
@@ -1056,7 +1260,7 @@ export function LenhCatListView({
                           )}
 
                           {/* Nhận việc / Chuyển sang khâu kế tiếp */}
-                          {stage !== "lenh-cat" && stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
+                          {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
                             <button
                               onClick={() => onReceiveStageClick(lc)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
@@ -1066,7 +1270,10 @@ export function LenhCatListView({
                               <span>Nhận việc</span>
                             </button>
                           )}
-                          {canShowTransferButton(lc, metrics) && (() => {
+                          {(stage === "in-theu" || stage === "may" || stage === "qc") && (
+                      <BoWaitingReminderButton lc={lc} compact />
+                    )}
+                    {canShowTransferButton(lc, metrics) && (() => {
                             const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
                             return (
                               <button
@@ -1104,7 +1311,11 @@ export function LenhCatListView({
 
                           {/* Xóa */}
                           <button
-                            onClick={() => handleDelete(lc)}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDelete(lc);
+                            }}
                             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
                             title={`Xóa lệnh cắt ${lc.id}`}
                           >
@@ -1133,142 +1344,146 @@ export function LenhCatListView({
                       <tr className="bg-slate-50/70 border-b border-slate-200">
                         <td colSpan={colCount} className="p-4">
                           <div className="space-y-3.5">
-                            <div>
-                              <div className="text-[11px] font-black text-slate-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                                <Palette className="w-3.5 h-3.5 text-teal-600" /> Chi tiết các màu ({lc.dsMau?.length || 0} màu)
-                              </div>
-                              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
-                                {lc.dsMau?.map((mau, mi) => (
-                                  <div
-                                    key={mi}
-                                    onClick={() => onColorClick?.(lc, mau, mi)}
-                                    className="bg-white p-2.5 rounded-lg border border-slate-200 hover:border-teal-500 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
-                                  >
-                                    <div style={{ width: "54px", height: "66px" }} className="rounded overflow-hidden border border-slate-100 mb-1.5 relative">
-                                      {mau.img ? (
-                                        <>
-                                          <img 
-                                            src={mau.img} 
-                                            alt={mau.ten} 
-                                            style={{ width: "100%", height: "100%", objectFit: "cover" }} 
-                                            className="group-hover:scale-105 transition-transform" 
-                                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                          />
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setZoomImg({ url: mau.img!, alt: `${mau.ten} - ${lc.tenSP}`, badge: isChuyenNhiet ? undefined : spCode });
-                                            }}
-                                            className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                                            title="Xem to ảnh màu"
-                                          >
-                                            <Maximize2 className="w-2.5 h-2.5" />
-                                          </button>
-                                        </>
-                                      ) : (
-                                        <div className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] text-slate-400 font-bold">NO</div>
-                                      )}
+                            {!hideExpandedColorSummary && (
+                              <div>
+                                <div className="text-[11px] font-black text-slate-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                                  <Palette className="w-3.5 h-3.5 text-teal-600" /> Chi tiết các màu ({lc.dsMau?.length || 0} màu)
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                                  {lc.dsMau?.map((mau, mi) => (
+                                    <div
+                                      key={mi}
+                                      onClick={() => onColorClick?.(lc, mau, mi)}
+                                      className="bg-white p-2.5 rounded-lg border border-slate-200 hover:border-teal-500 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
+                                    >
+                                      <div style={{ width: "54px", height: "66px" }} className="rounded overflow-hidden border border-slate-100 mb-1.5 relative">
+                                        {mau.img ? (
+                                          <>
+                                            <img 
+                                              src={mau.img} 
+                                              alt={mau.ten} 
+                                              style={{ width: "100%", height: "100%", objectFit: "cover" }} 
+                                              className="group-hover:scale-105 transition-transform" 
+                                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setZoomImg({ url: mau.img!, alt: `${mau.ten} - ${lc.tenSP}`, badge: isChuyenNhiet ? undefined : spCode });
+                                              }}
+                                              className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                                              title="Xem to ảnh màu"
+                                            >
+                                              <Maximize2 className="w-2.5 h-2.5" />
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <div className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] text-slate-400 font-bold">NO</div>
+                                        )}
+                                      </div>
+                                      <span className="font-bold text-xs text-slate-800 truncate w-full text-center">{mau.ten}</span>
+                                      <span className="text-[10px] text-sky-700 font-bold mt-1 bg-sky-50 px-2 py-0.5 rounded border border-sky-100">
+                                        Nhập số lượng
+                                      </span>
                                     </div>
-                                    <span className="font-bold text-xs text-slate-800 truncate w-full text-center">{mau.ten}</span>
-                                    <span className="text-[10px] text-sky-700 font-bold mt-1 bg-sky-50 px-2 py-0.5 rounded border border-sky-100">
-                                      Nhập số lượng
-                                    </span>
-                                  </div>
-                                ))}
+                                  ))}
 
-                                {/* Ô LOGO IN / THÊU TRONG DÒNG MỞ RỘNG */}
-                                {logoUrl && (
-                                  <div
-                                    onClick={() => setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` })}
-                                    className="bg-purple-50/60 p-2.5 rounded-lg border border-purple-200 hover:border-purple-400 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
-                                    title="Logo In/Thêu - Nhấp để xem ảnh to rõ nét"
-                                  >
-                                    <div style={{ width: "54px", height: "66px" }} className="rounded bg-white border border-purple-200/80 mb-1.5 p-1 flex items-center justify-center relative overflow-hidden">
-                                      <img
-                                        src={logoUrl}
-                                        alt="Logo In/Thêu"
-                                        style={{ width: "100%", height: "100%", objectFit: "contain" }}
-                                        className="group-hover:scale-105 transition-transform"
-                                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` });
-                                        }}
-                                        className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                                        title="Xem to logo"
-                                      >
-                                        <Maximize2 className="w-2.5 h-2.5" />
-                                      </button>
+                                  {/* Ô LOGO IN / THÊU TRONG DÒNG MỞ RỘNG */}
+                                  {logoUrl && (
+                                    <div
+                                      onClick={() => setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` })}
+                                      className="bg-purple-50/60 p-2.5 rounded-lg border border-purple-200 hover:border-purple-400 hover:shadow-sm transition-all cursor-pointer flex flex-col items-center group relative"
+                                      title="Logo In/Thêu - Nhấp để xem ảnh to rõ nét"
+                                    >
+                                      <div style={{ width: "54px", height: "66px" }} className="rounded bg-white border border-purple-200/80 mb-1.5 p-1 flex items-center justify-center relative overflow-hidden">
+                                        <img
+                                          src={logoUrl}
+                                          alt="Logo In/Thêu"
+                                          style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                                          className="group-hover:scale-105 transition-transform"
+                                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` });
+                                          }}
+                                          className="absolute bottom-1 right-1 p-1 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                                          title="Xem to logo"
+                                        >
+                                          <Maximize2 className="w-2.5 h-2.5" />
+                                        </button>
+                                      </div>
+                                      <span className="font-bold text-xs text-purple-900 truncate w-full text-center">Logo In/Thêu</span>
+                                      <span className="text-[10px] text-purple-700 font-bold mt-1 bg-white px-2 py-0.5 rounded border border-purple-200">
+                                        Xem ảnh to
+                                      </span>
                                     </div>
-                                    <span className="font-bold text-xs text-purple-900 truncate w-full text-center">Logo In/Thêu</span>
-                                    <span className="text-[10px] text-purple-700 font-bold mt-1 bg-white px-2 py-0.5 rounded border border-purple-200">
-                                      Xem ảnh to
-                                    </span>
-                                  </div>
-                                )}
+                                  )}
+                                </div>
                               </div>
-                            </div>
+                            )}
 
                             {renderExpandedRow && (
-                              <div className="pt-2 border-t border-slate-200/80">
+                              <div className={hideExpandedColorSummary ? "" : "pt-2 border-t border-slate-200/80"}>
                                 {renderExpandedRow(lc)}
                               </div>
                             )}
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setSummaryModal({ lc, view: "owners" })}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs border border-slate-200 transition-colors"
-                                >
-                                  <UsersRound className="w-3.5 h-3.5" /> Phụ trách
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setSummaryModal({ lc, view: "cost" })}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-xs border border-amber-200 transition-colors"
-                                >
-                                  <Calculator className="w-3.5 h-3.5" /> Giá vốn
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setSummaryModal({ lc, view: "debt" })}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 transition-colors"
-                                >
-                                  <Wallet className="w-3.5 h-3.5" /> Công nợ
-                                </button>
-                              </div>
+                            {!hideExpandedColorSummary && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSummaryModal({ lc, view: "owners" })}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs border border-slate-200 transition-colors"
+                                  >
+                                    <UsersRound className="w-3.5 h-3.5" /> Phụ trách
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSummaryModal({ lc, view: "cost" })}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-xs border border-amber-200 transition-colors"
+                                  >
+                                    <Calculator className="w-3.5 h-3.5" /> Giá vốn
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSummaryModal({ lc, view: "debt" })}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 transition-colors"
+                                  >
+                                    <Wallet className="w-3.5 h-3.5" /> Công nợ
+                                  </button>
+                                </div>
 
-                              {onGiaCongClick && (() => {
-                                const isBo = (lc.loaiSP || "").toLowerCase().includes("bo");
-                                const isAo = (lc.loaiSP || "").toLowerCase().includes("ao") || isBo || !lc.loaiSP;
-                                return (
-                                  <div className="flex items-center gap-2">
-                                    {isAo && (
-                                      <button
-                                        onClick={() => onGiaCongClick(lc, "ao")}
-                                        className="px-3 py-1.5 rounded-md bg-violet-50 text-violet-700 hover:bg-violet-100 font-bold text-xs border border-violet-200 transition-colors"
-                                      >
-                                        Gia công áo
-                                      </button>
-                                    )}
-                                    {isBo && (
-                                      <button
-                                        onClick={() => onGiaCongClick(lc, "quan")}
-                                        className="px-3 py-1.5 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs border border-indigo-200 transition-colors"
-                                      >
-                                        Gia công quần
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })()}
-                            </div>
+                                {onGiaCongClick && (() => {
+                                  const isBo = (lc.loaiSP || "").toLowerCase().includes("bo");
+                                  const isAo = (lc.loaiSP || "").toLowerCase().includes("ao") || isBo || !lc.loaiSP;
+                                  return (
+                                    <div className="flex items-center gap-2">
+                                      {isAo && (
+                                        <button
+                                          onClick={() => onGiaCongClick(lc, "ao")}
+                                          className="px-3 py-1.5 rounded-md bg-violet-50 text-violet-700 hover:bg-violet-100 font-bold text-xs border border-violet-200 transition-colors"
+                                        >
+                                          Gia công áo
+                                        </button>
+                                      )}
+                                      {isBo && (
+                                        <button
+                                          onClick={() => onGiaCongClick(lc, "quan")}
+                                          className="px-3 py-1.5 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs border border-indigo-200 transition-colors"
+                                        >
+                                          Gia công quần
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
+                              </div>
+                            )}
                           </div>
                         </td>
                       </tr>

@@ -588,6 +588,7 @@ export function StageWorkList({
             onExtraActionClick={onExtraActionClick}
             getTransferCheckPCs={getTransferCheckPCs}
             getStagePC={getStagePC || findPhanCong}
+            hideExpandedColorSummary
             renderExpandedRow={(lc) => (
               <div className="p-2 bg-white rounded-xl border border-slate-200 shadow-2xs">
                 {renderCard(lc)}

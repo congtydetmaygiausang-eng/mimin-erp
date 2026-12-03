@@ -128,19 +128,26 @@ async function buildAppUserFromSupabase(
   try {
     const cleanEmail = (authUser.email || fallbackEmail).trim().toLowerCase();
     if (cleanEmail) {
-      const { data: dbUser } = await client
-        .from("users")
-        .select('name, role, "chucVu", "phongBan", "maNV", "donGia", "laCongNhan"')
-        .eq("email", cleanEmail)
-        .maybeSingle();
-      if (dbUser) {
-        if (dbUser.role) role = dbUser.role;
-        if (dbUser.name) name = dbUser.name;
-        if (dbUser.chucVu) title = dbUser.chucVu;
-        if (dbUser.phongBan) phongBan = dbUser.phongBan;
-        if (dbUser.maNV) maNV = dbUser.maNV;
-        if (typeof dbUser.donGia === "number") donGia = dbUser.donGia;
-        if (typeof dbUser.laCongNhan === "boolean") laCongNhan = dbUser.laCongNhan;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const { data: dbUser } = await client
+          .from("users")
+          .select('name, role, "chucVu", "phongBan", "maNV", "donGia", "laCongNhan"')
+          .eq("email", cleanEmail)
+          .abortSignal(controller.signal)
+          .maybeSingle();
+        if (dbUser) {
+          if (dbUser.role) role = dbUser.role;
+          if (dbUser.name) name = dbUser.name;
+          if (dbUser.chucVu) title = dbUser.chucVu;
+          if (dbUser.phongBan) phongBan = dbUser.phongBan;
+          if (dbUser.maNV) maNV = dbUser.maNV;
+          if (typeof dbUser.donGia === "number") donGia = dbUser.donGia;
+          if (typeof dbUser.laCongNhan === "boolean") laCongNhan = dbUser.laCongNhan;
+        }
+      } finally {
+        clearTimeout(timer);
       }
     }
   } catch {
@@ -206,9 +213,11 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
     // Xoá session nếu còn dùng email mock cũ (force re-login)
     clearMockSession();
     let currentUserSource: "supabase" | "demo" | "none" = "none";
+    let lastDispatchedIdentity = "";
 
     const ttlUser = getSessionWithTTL();
     if (ttlUser) {
+      lastDispatchedIdentity = `${ttlUser.id}:${ttlUser.role}:${ttlUser.maNV || ""}`;
       setUser(ttlUser);
       currentUserSource = ttlUser.source === "supabase" ? "supabase" : "demo";
       setAuthSource(currentUserSource);
@@ -220,6 +229,9 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
       if (stored) {
         try {
           const parsed = JSON.parse(stored);
+          if (parsed?.id) {
+            lastDispatchedIdentity = `${parsed.id}:${parsed.role || ""}:${parsed.maNV || ""}`;
+          }
           setUser(parsed);
           // Những session cũ (trước khi thêm field 'source') nếu không có TTL (rơi xuống else block này)
           // thì CHẮC CHẮN là Supabase session. Mặc định phải là "supabase", không phải "demo".
@@ -272,7 +284,9 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
           setUser(u);
           setAuthSource("supabase");
           createSessionWithTTL(u);
-          if (typeof window !== "undefined") {
+          const nextIdentity = `${u.id}:${u.role}:${u.maNV || ""}`;
+          if (typeof window !== "undefined" && nextIdentity !== lastDispatchedIdentity) {
+            lastDispatchedIdentity = nextIdentity;
             window.dispatchEvent(new CustomEvent("mimin_auth_changed"));
           }
 

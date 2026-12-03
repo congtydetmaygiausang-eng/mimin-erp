@@ -7,6 +7,7 @@ import {
   CHUAN_NGAY_CONG_THANG,
   CHUAN_GIO_LAM_MOI_NGAY,
   GIO_KET_THUC_CA_CHUAN,
+  GIO_BAT_DAU_TANG_CA,
   GIO_VAO_CA_CHUAN,
   GIO_VAO_CA_CHU_NHAT,
   GIO_KET_THUC_CA_CHU_NHAT,
@@ -636,7 +637,7 @@ export default function ChamCongPage() {
             <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium opacity-90"><CalendarDays className="h-3.5 w-3.5" /> MIMIN ERP · Nhân sự</p>
             <h1 className="flex items-center gap-2.5 text-3xl font-extrabold md:text-4xl"><CalendarDays className="h-7 w-7" /> Chấm công</h1>
             <p className="mt-1.5 text-sm opacity-90">
-              Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Chủ Nhật: 2 tuần làm nửa buổi ({GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)}, tính trọn 1 công) & 2 tuần nghỉ vẫn hưởng lương đầy đủ · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
+              Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Tăng ca: từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)} (nghỉ 30p sau {GIO_KET_THUC_CA_CHUAN.slice(0, 5)}) · Chủ Nhật: 2 tuần làm nửa buổi ({GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)}, tính trọn 1 công) & 2 tuần nghỉ vẫn hưởng lương đầy đủ · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1074,7 +1075,7 @@ function SelfAttendanceCard({ employee, record, submitting, onCheckIn, onCheckOu
           </div>
         </div>
         <span className="w-fit rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white/95">
-          Ca chuẩn: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} ({CHUAN_GIO_LAM_MOI_NGAY}h/ngày)
+          Ca chuẩn: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} ({CHUAN_GIO_LAM_MOI_NGAY}h/ngày) · OT từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)}
         </span>
       </div>
       <div className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center md:p-5">

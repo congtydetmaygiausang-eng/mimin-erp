@@ -15,7 +15,7 @@ import { ClipboardList, CheckCircle2, Package, Shirt, Clock, Box, AlertTriangle 
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
-import { kiemTraTruocHoanThanh, soLuongDatCuaCongDoan, thongKeLoiLenhCat } from "@/lib/data/cong-doan-helper";
+import { kiemTraTruocHoanThanh, sanSangChoCongDoan, soLuongDatCuaCongDoan, thongKeLoiLenhCat } from "@/lib/data/cong-doan-helper";
 import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isQCStage, isUiStage, productionStageRank } from "@/lib/production-stage-order";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
@@ -52,17 +52,14 @@ export default function UiHoanThienPage() {
     }) || [];
   }
 
-  // LC chờ hoàn thiện: Lệnh cắt có chứa công đoạn Hoàn Thiện
+  // LC chờ hoàn thiện: phải hoàn tất các khâu liền trước (Cắt -> In/Thêu -> May -> QC)
+  // theo đúng quy trình tuần tự 10 bước, hoặc lệnh đã HoanThanh để xem/đối soát.
   const lcHT = dsLenhCat.filter(lc => {
-    if (lc.daAn) return false;
-    // 1. Phải có công đoạn HT của TÔI (nếu là quản lý thì thấy tất cả HT)
+    if (lc.daAn || lc.trangThai === "Nhap") return false;
     const htPCs = getHTPC(lc);
     if (htPCs.length === 0) return false;
-
-    // 2. Không cần ép buộc các khâu trước (May, In) phải 100% hoàn thành. 
-    // Trong xưởng thực tế, May ra tới đâu là HT nhận tới đó (nhận lắt nhắt).
-    // Nên chỉ cần LC chưa ở trạng thái "HoanThanh" hoặc đã hoàn thành HT thì vẫn hiển thị để xem.
-    return true;
+    if (lc.trangThai === "HoanThanh") return true;
+    return htPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
   });
 
 
@@ -162,11 +159,14 @@ export default function UiHoanThienPage() {
         window.dispatchEvent(new CustomEvent(KHO_TP_CHANGED_EVENT));
       }
 
-      newSPs.forEach((sp) => {
-        supabaseUpsertRaw("kho_thanh_pham", toSupabaseRow(sp)).catch((e) =>
-          console.error("Lỗi khi đồng bộ kho thành phẩm lên Supabase", e)
+      try {
+        await Promise.all(
+          newSPs.map((sp) => supabaseUpsertRaw("kho_thanh_pham", toSupabaseRow(sp)))
         );
-      });
+      } catch (e: any) {
+        console.error("Lỗi khi đồng bộ kho thành phẩm lên Supabase", e);
+        toast.error(`Chưa đồng bộ được kho thành phẩm lên Supabase: ${e?.message || "Lỗi kết nối"}`);
+      }
 
       // Tự động đẩy sản phẩm vào Danh Mục Sản Phẩm nếu chưa tồn tại
       const maSPTarget = lc.maSP || lc.id;

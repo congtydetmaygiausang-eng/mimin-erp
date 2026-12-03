@@ -18,17 +18,78 @@
 //   await supabaseUpsert("lenh_cat", data)
 
 import { useEffect, useState, useCallback, useRef } from "react";
+import { toast } from "sonner";
 import { supabase, isSupabaseEnabled } from "./client";
 
-// Bộ đệm ghi nhớ các bảng bị chặn quyền (42501 RLS) hoặc bảng chưa tạo (42P01) để tuyệt đối không gửi request spam lên Supabase
-const blockedTables = new Set<string>(["vat_tu_dat_san_xuat"]);
+// Bộ đệm ghi nhớ các bảng bị chặn quyền (42501 RLS) hoặc bảng chưa tạo (42P01 / PGRST205) để tuyệt đối không gửi request spam lên Supabase
+const PERMANENTLY_BLOCKED_TABLES = new Set<string>(["vat_tu_dat_san_xuat"]);
+const blockedTables = new Set<string>(PERMANENTLY_BLOCKED_TABLES);
 
 export function clearBlockedTables() {
   blockedTables.clear();
+  PERMANENTLY_BLOCKED_TABLES.forEach((t) => blockedTables.add(t));
 }
 
 if (typeof window !== "undefined") {
   window.addEventListener("mimin_auth_changed", clearBlockedTables);
+}
+
+// === Global Supabase Nano Protection: Concurrency Queue + Circuit Breaker ===
+const MAX_CONCURRENT_READS = 4;
+const CIRCUIT_BREAKER_THRESHOLD = 3;
+const CIRCUIT_BREAKER_COOLDOWN_MS = 30_000;
+
+let activeReadCount = 0;
+const readWaitQueue: Array<() => void> = [];
+let consecutiveFailures = 0;
+let circuitOpenUntil = 0;
+
+export function shouldSkipBackgroundSync(): boolean {
+  return Date.now() < circuitOpenUntil;
+}
+
+export function recordSupabaseSuccess(): void {
+  consecutiveFailures = 0;
+  circuitOpenUntil = 0;
+}
+
+export function markSupabaseFailure(): void {
+  consecutiveFailures += 1;
+  if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
+    const nextUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
+    if (nextUntil > circuitOpenUntil) {
+      circuitOpenUntil = nextUntil;
+      console.warn("[Supabase] Phát hiện server chậm/timeout liên tiếp -> tạm nghỉ sync nền 30s để bảo vệ database.");
+    }
+  }
+}
+
+export async function enqueueSupabaseRead<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeReadCount >= MAX_CONCURRENT_READS) {
+    await new Promise<void>((resolve) => readWaitQueue.push(resolve));
+  }
+  activeReadCount += 1;
+  try {
+    return await fn();
+  } finally {
+    activeReadCount = Math.max(0, activeReadCount - 1);
+    const next = readWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+function isTableUnavailableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "").toLowerCase();
+  return (
+    code === "42501" ||
+    code === "42P01" ||
+    code === "PGRST205" ||
+    msg.includes("permission denied") ||
+    msg.includes("does not exist") ||
+    msg.includes("could not find the table")
+  );
 }
 
 /**
@@ -112,42 +173,41 @@ export async function supabaseFetchAll<T = any>(
 ): Promise<T[]> {
   if (!checkSupabase() || blockedTables.has(table)) return [];
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
+  return enqueueSupabaseRead(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
 
-  try {
-    const { data, error } = await supabase!
-      .from(table)
-      .select("*")
-      .order(orderBy, { ascending })
-      .abortSignal(controller.signal);
+    try {
+      const { data, error } = await supabase!
+        .from(table)
+        .select("*")
+        .order(orderBy, { ascending })
+        .abortSignal(controller.signal);
 
-    clearTimeout(timer);
+      clearTimeout(timer);
 
-    if (error) {
-      if (
-        error.code === "42501" ||
-        error.code === "42P01" ||
-        error.message?.includes("permission denied") ||
-        error.message?.includes("does not exist")
-      ) {
-        blockedTables.add(table);
-        console.warn(`[Supabase] Bảng "${table}" không khả dụng (${error.code || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`);
+      if (error) {
+        if (isTableUnavailableError(error)) {
+          blockedTables.add(table);
+          console.warn(`[Supabase] Bảng "${table}" không khả dụng (${error.code || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`);
+        } else {
+          console.warn(`[Supabase] fetchAll(${table}) error:`, error.message);
+        }
+        return [];
+      }
+      recordSupabaseSuccess();
+      return (data || []).map((row) => snakeToCamel(row)) as T[];
+    } catch (e: any) {
+      clearTimeout(timer);
+      markSupabaseFailure();
+      if (e?.name === "AbortError") {
+        console.warn(`[Supabase] fetchAll(${table}) timeout sau ${QUERY_TIMEOUT_MS}ms (Đã hủy request để chống quá tải Postgres).`);
       } else {
-        console.warn(`[Supabase] fetchAll(${table}) error:`, error.message);
+        console.warn(`[Supabase] fetchAll(${table}) exception:`, e?.message);
       }
       return [];
     }
-    return (data || []).map((row) => snakeToCamel(row)) as T[];
-  } catch (e: any) {
-    clearTimeout(timer);
-    if (e?.name === "AbortError") {
-      console.warn(`[Supabase] fetchAll(${table}) timeout sau ${QUERY_TIMEOUT_MS}ms (Đã hủy request để chống quá tải Postgres).`);
-    } else {
-      console.warn(`[Supabase] fetchAll(${table}) exception:`, e?.message);
-    }
-    return [];
-  }
+  });
 }
 
 /**
@@ -163,42 +223,41 @@ export async function supabaseFetchAllRaw<T = any>(
 ): Promise<T[]> {
   if (!checkSupabase() || blockedTables.has(table)) return [];
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
+  return enqueueSupabaseRead(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
 
-  try {
-    const { data, error } = await supabase!
-      .from(table)
-      .select("*")
-      .order(orderBy, { ascending })
-      .abortSignal(controller.signal);
+    try {
+      const { data, error } = await supabase!
+        .from(table)
+        .select("*")
+        .order(orderBy, { ascending })
+        .abortSignal(controller.signal);
 
-    clearTimeout(timer);
+      clearTimeout(timer);
 
-    if (error) {
-      if (
-        error.code === "42501" ||
-        error.code === "42P01" ||
-        error.message?.includes("permission denied") ||
-        error.message?.includes("does not exist")
-      ) {
-        blockedTables.add(table);
-        console.warn(`[Supabase] Bảng "${table}" không khả dụng (${error.code || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`);
+      if (error) {
+        if (isTableUnavailableError(error)) {
+          blockedTables.add(table);
+          console.warn(`[Supabase] Bảng "${table}" không khả dụng (${error.code || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`);
+        } else {
+          console.warn(`[Supabase] fetchAllRaw(${table}) error:`, error.message);
+        }
+        return [];
+      }
+      recordSupabaseSuccess();
+      return (data || []) as T[];
+    } catch (e: any) {
+      clearTimeout(timer);
+      markSupabaseFailure();
+      if (e?.name === "AbortError") {
+        console.warn(`[Supabase] fetchAllRaw(${table}) timeout sau ${QUERY_TIMEOUT_MS}ms (Đã hủy request để chống quá tải Postgres).`);
       } else {
-        console.warn(`[Supabase] fetchAllRaw(${table}) error:`, error.message);
+        console.warn(`[Supabase] fetchAllRaw(${table}) exception:`, e?.message);
       }
       return [];
     }
-    return (data || []) as T[];
-  } catch (e: any) {
-    clearTimeout(timer);
-    if (e?.name === "AbortError") {
-      console.warn(`[Supabase] fetchAllRaw(${table}) timeout sau ${QUERY_TIMEOUT_MS}ms (Đã hủy request để chống quá tải Postgres).`);
-    } else {
-      console.warn(`[Supabase] fetchAllRaw(${table}) exception:`, e?.message);
-    }
-    return [];
-  }
+  });
 }
 
 /**
@@ -475,8 +534,9 @@ export function useSupabaseSync<T extends { id: string }>(
 
   const syncFromSupabase = useCallback(async (force = false) => {
     if (blockedTables.has(table) || !checkSupabase()) return;
+    if (!force && shouldSkipBackgroundSync()) return;
     const now = Date.now();
-    if (!force && now - lastFetchAtRef.current < 2500) return;
+    if (!force && now - lastFetchAtRef.current < 15_000) return;
     lastFetchAtRef.current = now;
     try {
       let remote = await supabaseFetchAll<any>(table);
@@ -518,14 +578,14 @@ export function useSupabaseSync<T extends { id: string }>(
       return;
     }
 
-    void syncFromSupabase(true);
+    void syncFromSupabase(authRev === 0);
 
     const handleFocusOrVisible = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (!cancelled) void syncFromSupabase(false);
     };
     const handleOnline = () => {
-      if (!cancelled) void syncFromSupabase(true);
+      if (!cancelled) void syncFromSupabase(false);
     };
 
     if (typeof window !== "undefined") {
@@ -533,11 +593,12 @@ export function useSupabaseSync<T extends { id: string }>(
       window.addEventListener("online", handleOnline);
       document.addEventListener("visibilitychange", handleFocusOrVisible);
     }
+    const pollIntervalMs = 90_000 + Math.floor(Math.random() * 15_000);
     const pollTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "visible" && !cancelled) {
         void syncFromSupabase(false);
       }
-    }, 15000);
+    }, pollIntervalMs);
 
     return () => {
       cancelled = true;
@@ -553,6 +614,7 @@ export function useSupabaseSync<T extends { id: string }>(
   // Subscribe realtime updates từ Supabase (tự re-subscribe khi authRev thay đổi)
   useEffect(() => {
     if (!checkSupabase() || blockedTables.has(table)) return;
+    let lastErrorSyncAt = 0;
     const channelName = `mimin-sync-${table}-${authRev}`;
     const channel = supabase!
       .channel(channelName)
@@ -583,8 +645,12 @@ export function useSupabaseSync<T extends { id: string }>(
       )
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          console.warn(`[Realtime] ${table} channel ${status}, re-syncing from Supabase`);
-          void syncFromSupabase(false);
+          const now = Date.now();
+          if (now - lastErrorSyncAt >= 45_000 && !shouldSkipBackgroundSync()) {
+            lastErrorSyncAt = now;
+            console.warn(`[Realtime] ${table} channel ${status}, re-syncing from Supabase`);
+            void syncFromSupabase(false);
+          }
         }
       });
     return () => { void supabase?.removeChannel(channel); };
@@ -645,7 +711,10 @@ export function useSupabaseSync<T extends { id: string }>(
         Promise.all([
           ...rowsToUpsert.map((row) => upsertRow(row)),
           ...deletedIds.map((id) => supabaseDelete(table, id)),
-        ]).catch((err) => console.error(`[Sync] ${table} setData error:`, err));
+        ]).catch((err) => {
+          console.error(`[Sync] ${table} setData error:`, err);
+          toast.error(`Chưa đồng bộ được dữ liệu ${table} lên Supabase: ${err?.message || "Lỗi kết nối"}`);
+        });
       }
       return next;
     });
@@ -685,6 +754,7 @@ export function useSupabaseRealtime<T>(
   useEffect(() => {
     if (!checkSupabase()) return;
 
+    let lastReconnectAt = 0;
     // Thêm random suffix để tránh trùng channel name khi mount
     const channelName = `${table}-realtime-${authRev}-${Math.random().toString(36).slice(2)}`;
     const channel = supabase!
@@ -751,8 +821,12 @@ export function useSupabaseRealtime<T>(
       )
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          console.warn(`[Realtime] ${table} status ${status}`);
-          optionsRef.current?.onReconnect?.();
+          const now = Date.now();
+          if (now - lastReconnectAt >= 45_000 && !shouldSkipBackgroundSync()) {
+            lastReconnectAt = now;
+            console.warn(`[Realtime] ${table} status ${status}`);
+            optionsRef.current?.onReconnect?.();
+          }
         }
       });
 

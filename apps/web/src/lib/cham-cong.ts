@@ -3,6 +3,9 @@ export const CHUAN_GIO_LAM_MOI_NGAY = 8.5;
 export const TONG_GIO_CHUAN_THANG = CHUAN_NGAY_CONG_THANG * CHUAN_GIO_LAM_MOI_NGAY; // 238 giờ
 export const GIO_VAO_CA_CHUAN = "07:30:00";
 export const GIO_KET_THUC_CA_CHUAN = "17:30:00";
+// Quy chế tăng ca MIMIN: tan làm 17:30, nghỉ ngơi 30 phút, bắt đầu tính giờ tăng ca từ 18:00
+export const PHUT_NGHI_TRUOC_TANG_CA = 30;
+export const GIO_BAT_DAU_TANG_CA = "18:00:00";
 
 // Quy chế ca làm việc Chủ Nhật (cách tuần làm nửa buổi, bắt đầu 08:00 sáng, tính trọn 1 ngày công):
 export const GIO_VAO_CA_CHU_NHAT = "08:00:00";
@@ -74,6 +77,34 @@ export function getShiftEndTime(dateInput?: Date | string): string {
     return GIO_KET_THUC_CA_CHU_NHAT;
   }
   return GIO_KET_THUC_CA_CHUAN;
+}
+
+/**
+ * Lấy giờ bắt đầu tính tăng ca:
+ * - Ngày thường: tan làm lúc 17:30, nghỉ 30 phút rồi bắt đầu tính tăng ca từ 18:00.
+ * - Chủ Nhật làm nửa buổi: kết thúc ca lúc 12:00.
+ */
+export function getOvertimeStartTime(dateInput?: Date | string): string {
+  if (dateInput && isWorkingSunday(dateInput)) {
+    return GIO_KET_THUC_CA_CHU_NHAT;
+  }
+  return GIO_BAT_DAU_TANG_CA;
+}
+
+/** Quy đổi số giờ tăng ca thành khung giờ (HH:MM - HH:MM) theo mốc bắt đầu tăng ca. */
+export function getOvertimeTimeRange(
+  soGioTangCa: number,
+  dateInput?: Date | string
+): { start: string; end: string } | null {
+  if (!Number.isFinite(soGioTangCa) || soGioTangCa <= 0) return null;
+  const start = getOvertimeStartTime(dateInput).slice(0, 5);
+  const [h, m] = start.split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  const totalMinutes = h * 60 + m + Math.round(soGioTangCa * 60);
+  const endH = Math.floor(totalMinutes / 60) % 24;
+  const endM = totalMinutes % 60;
+  const end = `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
+  return { start, end };
 }
 
 export type TrangThaiChamCong = "di-lam" | "nghi-phep" | "nghi-khong-phep" | "nua-cong" | "di-tre";

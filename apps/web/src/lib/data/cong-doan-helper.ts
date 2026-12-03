@@ -19,6 +19,8 @@
 
 import type { LenhCat, CongDoanItem } from "./lenh-cat-store";
 import {
+  getInTheuTarget,
+  getMayComponent,
   isCuttingStage,
   isInTheuStage,
   isMayStage,
@@ -94,6 +96,27 @@ export function congDoanTienQuyet(lc: LenhCat, pc: any): CongDoanItem[] {
     });
     if (lowerStages.length === 0) return [];
     const prevRank = Math.max(...lowerStages.map((item) => productionStageRank(item)));
+
+    // Với Hàng Bộ ở khâu May (rank 2) ngay sau In/Thêu (rank 1):
+    // Nếu In/Thêu chỉ làm phần "ao" (in_theu_ao) thì chỉ chặn May áo — May quần đi thẳng từ Cắt (rank 0).
+    // Tương tự nếu In/Thêu chỉ làm phần "quan" (in_theu_quan) thì May áo đi thẳng từ Cắt.
+    if (currentRank === 2 && prevRank === 1 && isMayStage(pc) && laHangBo(lc)) {
+      const mayComp = getMayComponent(pc);
+      if (mayComp === "ao" || mayComp === "quan") {
+        const prevInTheu = lowerStages.filter((item) => productionStageRank(item) === 1);
+        const matchingInTheu = prevInTheu.filter((item) => {
+          const target = getInTheuTarget(item);
+          return target === "bo" || target === mayComp;
+        });
+        if (matchingInTheu.length > 0) return matchingInTheu;
+
+        const beforeInTheu = lowerStages.filter((item) => productionStageRank(item) < 1);
+        if (beforeInTheu.length === 0) return [];
+        const fallbackRank = Math.max(...beforeInTheu.map((item) => productionStageRank(item)));
+        return beforeInTheu.filter((item) => productionStageRank(item) === fallbackRank);
+      }
+    }
+
     return lowerStages.filter((item) => productionStageRank(item) === prevRank);
   }
 
@@ -423,6 +446,17 @@ export function congDoanKeTiep(lc: LenhCat, pc: any): CongDoanKeTiepResult {
   const currentRank = productionStageRank(pc || { id: "", tenCongDoan: "" });
 
   if (currentRank !== 99) {
+    // Tìm các khâu kế tiếp phụ thuộc trực tiếp vào khâu hiện tại (hỗ trợ Set Bộ rẽ nhánh Áo/Quần)
+    const directDownstream = ds.filter((item) => {
+      const r = productionStageRank(item);
+      if (r === 99 || r <= currentRank || item.id === pc?.id) return false;
+      return congDoanTienQuyet(lc, item).some((req) => req.id === pc?.id);
+    });
+    if (directDownstream.length > 0) {
+      const label = directDownstream.map((s) => s.tenCongDoan || s.id).join(" / ");
+      return { stages: directDownstream, label, isLastBeforeHoanThien: false };
+    }
+
     const higherStages = ds.filter((item) => {
       const r = productionStageRank(item);
       return r !== 99 && r > currentRank && item.id !== pc?.id;

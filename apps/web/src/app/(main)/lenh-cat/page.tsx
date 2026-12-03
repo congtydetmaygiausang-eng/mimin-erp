@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X } from "lucide-react";
 import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
@@ -31,7 +31,7 @@ export default function LenhCatPage() {
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
   // đây không hề được lấy ra -> lưu tỷ lệ size hoặc giao việc là lỗi "suaLenhCat
   // is not defined" ngay tại chỗ.
-  const { dsLenhCat, themLenhCat, xoaLenhCat, xoaNhieuLenhCat, anNhieuLenhCat, suaLenhCat, capNhatTrangThai, reset, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
+  const { dsLenhCat, themLenhCat, xoaLenhCat, xoaNhieuLenhCat, anNhieuLenhCat, suaLenhCat, capNhatTrangThai, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
   const { user } = useSession();
   const { list: dsNhanSu } = useNhanSu();
 
@@ -43,6 +43,7 @@ export default function LenhCatPage() {
   const [newMauCP, setNewMauCP] = useState({ id: "", ten: "", chiPhi: { baoBi: 0, temNhan: 0, khauHao: 0 } });
 
   const [showModal, setShowModal] = useState(false);
+  const deletingIdsRef = useRef<Set<string>>(new Set());
   const [editId, setEditId] = useState<string | null>(null);
   const [draftData, setDraftData] = useState<any>(null);
   const [modalTyLeMau, setModalTyLeMau] = useState<{ lcId: string; mauIdx: number } | null>(null);
@@ -239,17 +240,31 @@ export default function LenhCatPage() {
   };
   // Tạm dùng lại LenhCatModal: wizard /lenh-cat/tao-moi chưa chạy được
   // (thiếu framer-motion + @/components/ui/button), đã chuyển vào _tao-moi.
-  const handleCreate = () => { setEditId(null); setShowModal(true); };
-  const handleDelete = (id: string) => {
-    if (confirm(`Xoá ${id}? Hành động này không thể hoàn tác.`)) {
-      xoaLenhCat(id, user!);
-      setSelectedIds((prev) => {
-        if (!prev.has(id)) return prev;
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-      toast.success(`Đã xoá ${id}`);
+  const handleCreate = () => {
+    setDraftData(null);
+    setEditId(null);
+    setShowModal(true);
+  };
+  const handleDelete = async (id: string) => {
+    if (deletingIdsRef.current.has(id)) return;
+    const target = dsLenhCat.find((item) => item.id === id);
+    const label = target ? `${id} (${target.maSP} - ${target.tenSP})` : id;
+    if (confirm(`Xoá ${label}? Hành động này không thể hoàn tác.`)) {
+      deletingIdsRef.current.add(id);
+      try {
+        await xoaLenhCat(id, user!);
+        setSelectedIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        toast.success(`Đã xoá ${id}`);
+      } catch {
+        // xoaLenhCat đã rollback & hiển thị toast lỗi Supabase
+      } finally {
+        deletingIdsRef.current.delete(id);
+      }
     }
   };
   const handleToggleSelect = (id: string) => {
@@ -303,6 +318,8 @@ export default function LenhCatPage() {
       await xoaNhieuLenhCat(visibleSelectedIds, user!);
       toast.success(`Đã xoá ${visibleSelectedIds.length} lệnh cắt`);
       setSelectedIds(new Set());
+    } catch {
+      // xoaNhieuLenhCat đã rollback & hiển thị toast lỗi Supabase
     } finally {
       setIsBulkProcessing(false);
     }
@@ -365,9 +382,6 @@ export default function LenhCatPage() {
       toast.error("Không nhân bản được: " + (err?.message || err));
     }
   };
-  const handleReset = () => {
-    if (confirm("Reset toàn bộ lệnh cắt về mặc định?")) { reset(); toast.success("Đã reset"); }
-  };
   const handleCreateCD = () => {
     setNewMauCD({ id: "cd_" + Date.now(), ten: "", giaCong: DEFAULT_GIA_CONG.map(c => ({ ...c })) });
     setShowTaoMauCD(true);
@@ -428,7 +442,7 @@ export default function LenhCatPage() {
     }
   };
 
-  const handleSaveGiaCongOrder = (lc: LenhCat, slThucTe: number, dsPhanCong: any, newDsMau?: any[]) => {
+  const handleSaveGiaCongOrder = async (lc: LenhCat, slThucTe: number, dsPhanCong: any, newDsMau?: any[]) => {
     const updatePayload: any = { phanCong: dsPhanCong };
     if (newDsMau) {
       updatePayload.dsMau = newDsMau;
@@ -436,8 +450,12 @@ export default function LenhCatPage() {
       if (hasMayAo) updatePayload.tongSLThucTeAo = slThucTe;
       else updatePayload.tongSLThucTeQuan = slThucTe;
     }
-    suaLenhCat(lc.id, updatePayload, user!);
-    toast.success("Đã cập nhật giao việc và chi tiết size gia công thành công!");
+    try {
+      await suaLenhCat(lc.id, updatePayload, user!);
+      toast.success("Đã cập nhật giao việc và chi tiết size gia công thành công!");
+    } catch (err: any) {
+      toast.error("Lỗi lưu phân công gia công: " + (err?.message || err));
+    }
   };
 
   const isCatEntered = (lc: LenhCat) =>
@@ -454,7 +472,7 @@ export default function LenhCatPage() {
 
   return (
     <div className="space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden">
-      <PremiumHeader stats={stats} onReset={handleReset} onCreate={handleCreate} />
+      <PremiumHeader stats={stats} onCreate={handleCreate} />
 
       <FilterBar
         filterTrangThai={filterTrangThai}
@@ -579,7 +597,7 @@ export default function LenhCatPage() {
           description={filterTrangThai === "DA_AN" ? "Chọn lệnh cắt ở tab Tất cả và bấm Ẩn để chuyển vào đây" : "Bấm 'Tạo lệnh cắt' để bắt đầu"}
         />
       ) : viewMode === "card" ? (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4 -mx-2.5 sm:mx-0">
           {filteredLC.map((lc) => (
             <LenhCatCard
               key={lc.id}
@@ -727,6 +745,14 @@ export default function LenhCatPage() {
           onClose={() => { setShowModal(false); setEditId(null); setDraftData(null); }}
           editId={editId}
           initialSP={draftData}
+          onCreated={(created) => {
+            if (filterTrangThai !== "ALL" && filterTrangThai !== created.trangThai) {
+              setFilterTrangThai("ALL");
+            }
+            setSearchTerm("");
+            setSelectedLoaiSP("ALL");
+            setSelectedGiaCong("ALL");
+          }}
         />
       )}
     </div>

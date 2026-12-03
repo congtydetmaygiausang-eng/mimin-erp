@@ -98,10 +98,10 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
   const [showColors, setShowColors] = useState(false);
 
   return (
-    <div className={`bg-white rounded-3xl border shadow-sm overflow-hidden transition-all duration-300 flex flex-col mb-4 ${selected ? "border-teal-500 ring-2 ring-teal-300" : isLate ? "border-rose-300 ring-2 ring-rose-200" : "border-slate-200/80 hover:shadow-xl hover:border-slate-300"}`}>
-      
+    <div className={`bg-white rounded-none sm:rounded-3xl border-y sm:border shadow-sm overflow-hidden transition-all duration-300 flex flex-col mb-4 ${selected ? "border-teal-500 ring-2 ring-teal-300" : isLate ? "border-rose-300 ring-2 ring-rose-200" : "border-slate-200/80 hover:shadow-xl hover:border-slate-300"}`}>
+
       {/* HEADER: ID, Status, Actions */}
-      <div className={`px-5 py-3.5 flex items-center justify-between border-b border-current/10 ${s.bg}`}>
+      <div className={`px-4 py-4 sm:px-5 sm:py-3.5 flex items-center justify-between border-b border-current/10 ${s.bg}`}>
         <div className="flex items-center gap-3">
           {onToggleSelect && (
             <input
@@ -224,9 +224,11 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
           </div>
         </div>
 
-        {/* COLORS & IMAGES (ALWAYS VISIBLE) */}
-        <div className="bg-slate-50 rounded-2xl p-3.5 mb-4 border border-slate-100">
-          <div className="flex items-center justify-between mb-2">
+        {/* COLORS & IMAGES (ALWAYS VISIBLE) - tren mobile keo sat mep man hinh (-mx-4
+            huy padding p-4 cua khung cha) de the mau to gan full man hinh; tu sm+ giu
+            nguyen padding/bo goc nhu cu. */}
+        <div className="bg-slate-50 rounded-none sm:rounded-2xl p-3.5 px-0 sm:px-3.5 -mx-4 sm:mx-0 mb-4 border-y sm:border border-slate-100">
+          <div className="flex items-center justify-between mb-2 px-3 sm:px-0">
              <div className="text-xs font-bold text-slate-600 uppercase tracking-widest flex items-center gap-1.5">
                <span>🎨</span> Phân bổ Màu & Size ({lc.dsMau?.length || 0})
              </div>

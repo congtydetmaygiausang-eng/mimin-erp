@@ -105,6 +105,7 @@ const _raw: Omit<DoiTacGiaCong, "loaiDoiTuong" | "boPhan" | "chucVu" | "chuyenMo
   { stt: 34, ma: "GC-ALL-01", tenDonVi: "Xưởng may anh Long", nguoiLienHe: "Long", sdt: "0906970535", email: "", diaChi: "Chợ đầu mối hóc môn", soTaiKhoan: "", nganHang: "", maSoThue: "", trangThai: "dang_hop_tac", ghiChu: "CCCD: --- | Cấp: --- | MST: ---" },
   { stt: 35, ma: "GC-TRU-008", tenDonVi: "GC chị Vân cổ tròn trụ", nguoiLienHe: "Vân Anh", sdt: "0903627835", email: "", diaChi: "442/20/44 quốc lộ 1A phường An Phú Đông quận 12", soTaiKhoan: "", nganHang: "", maSoThue: "", trangThai: "dang_hop_tac", ghiChu: "Chuyên may cổ tròn, cổ trụ", chuyenMonChiTiet: ["May áo tròn", "May áo trụ"] },
   { stt: 36, ma: "GC-TRON-006", tenDonVi: "GC cô Liên cổ tròn", nguoiLienHe: "Cô Liên", sdt: "0937522934", email: "", diaChi: "19/5 đường trần văn mười ấp 12 xã xuân thới thượng hóc môn", soTaiKhoan: "", nganHang: "", maSoThue: "", trangThai: "dang_hop_tac", ghiChu: "Chuyên may áo cổ tròn", chuyenMonChiTiet: ["May áo tròn"] },
+  { stt: 37, ma: "GC-TRON-015", tenDonVi: "Xưởng may áo tròn anh Lanh", nguoiLienHe: "Anh Lanh", sdt: "0868344679", email: "", diaChi: "A5/82g Ấp 1, Liên Ấp 1-2, Xã Vĩnh Lộc, Bình Chánh", soTaiKhoan: "", nganHang: "", maSoThue: "", trangThai: "dang_hop_tac", ghiChu: "Chuyên may áo cổ tròn", chuyenMonChiTiet: ["May áo tròn"] },
 ];
 
 // ============ SUY RA CHUYÊN MÔN TỪ MÃ ============

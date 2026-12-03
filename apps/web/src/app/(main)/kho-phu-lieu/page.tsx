@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useRef, useEffect } from "react";
-import { Plus, Search, Boxes, Download } from "lucide-react";
+import { Plus, Search, Boxes, Download, AlertTriangle, Loader2, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import { useKho } from "@/lib/data/kho-store";
@@ -14,35 +14,20 @@ import { InventoryTable } from "./components/InventoryTable";
 import { InventoryGrid } from "./components/InventoryGrid";
 import { TransactionTable } from "./components/TransactionTable";
 import { PLNhapKho, PLXuatKho, PLLichSu } from "./components/Modals";
-import { CrudModal, type FieldDef } from "@/components/ui/CrudModal";
+import { AccessoryFormModal, type AccessoryFormValues } from "./components/AccessoryFormModal";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { uploadProductFile } from "@/lib/product-upload";
-
-const NEW_ACCESSORY_FIELDS: FieldDef[] = [
-  { name: "maVT", label: "Mã phụ liệu (tự động)", type: "text", required: true, readOnly: true },
-  { name: "tenVT", label: "Tên phụ liệu", type: "text", required: true, placeholder: "VD: Nút áo đen" },
-  { name: "loai", label: "Loại phụ liệu", type: "select", required: true, options: [
-    { value: "Bo cổ", label: "Bo cổ" },
-    { value: "Nút", label: "Nút / Cúc" },
-    { value: "Dây kéo", label: "Dây kéo" },
-    { value: "Thun", label: "Thun" },
-    { value: "Chỉ may", label: "Chỉ may" },
-    { value: "Nhãn", label: "Nhãn / Thẻ bài" },
-    { value: "Bao bì", label: "Bao bì đóng gói" },
-    { value: "Phụ liệu khác", label: "Phụ liệu khác" },
-  ] },
-  { name: "dvt", label: "Đơn vị tính", type: "select", required: true, options: [
-    { value: "cái", label: "Cái" },
-    { value: "bộ", label: "Bộ" },
-    { value: "m", label: "Mét" },
-    { value: "kg", label: "Kg" },
-    { value: "cuộn", label: "Cuộn" },
-    { value: "gói", label: "Gói" },
-    { value: "thùng", label: "Thùng" },
-  ] },
-  { name: "donGia", label: "Đơn giá mặc định", type: "number", min: 0 },
-  { name: "hinhAnh", label: "Hình ảnh phụ liệu", type: "image" },
-  { name: "ghiChu", label: "Ghi chú", type: "textarea", rows: 2 },
-];
+import {
+  buildKhoPhuLieuInsertPayload,
+  buildKhoPhuLieuUpdatePayload,
+  computeNextAccessoryCode,
+  hasLegacyReplacedAccessory,
+  isLegacyReplacedAccessory,
+  isStandardBoSku,
+  isStandardNutSku,
+  mergeAccessoryInventory,
+  parseAccessoryNote,
+} from "./accessory-utils";
 
 export default function KhoPhuLieuPage() {
   const { giaoDich } = useKho();
@@ -53,6 +38,45 @@ export default function KhoPhuLieuPage() {
   const [showHistory, setShowHistory] = useState<string | null>(null);
   const [selectedNhapMaVT, setSelectedNhapMaVT] = useState("");
   const [showAdd, setShowAdd] = useState(false);
+  const [editingModalItem, setEditingModalItem] = useState<KhoVai | null>(null);
+  const [deletingItem, setDeletingItem] = useState<KhoVai | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [addModalCode, setAddModalCode] = useState("");
+  const [remoteAllSkus, setRemoteAllSkus] = useState<string[]>([]);
+
+  const PL_IMAGES_KEY = "mimin_kho_phuLieu_images";
+  const PL_INVENTORY_KEY = "mimin_kho_phuLieu_custom";
+  const PL_DELETED_KEY = "mimin_kho_phuLieu_deleted";
+
+  const readDeletedSkus = (): string[] => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(PL_DELETED_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map((s) => String(s).trim().toUpperCase()).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const addDeletedSku = (sku: string) => {
+    if (typeof window === "undefined") return;
+    const upper = sku.trim().toUpperCase();
+    if (!upper) return;
+    const next = Array.from(new Set([...readDeletedSkus(), upper]));
+    try {
+      localStorage.setItem(PL_DELETED_KEY, JSON.stringify(next));
+    } catch {}
+  };
+
+  const removeDeletedSku = (sku: string) => {
+    if (typeof window === "undefined") return;
+    const upper = sku.trim().toUpperCase();
+    const next = readDeletedSkus().filter((s) => s !== upper);
+    try {
+      localStorage.setItem(PL_DELETED_KEY, JSON.stringify(next));
+    } catch {}
+  };
 
   // Bộ lọc & Chế độ xem
   const [viewMode, setViewMode] = useState<"list" | "card">(() => {
@@ -70,69 +94,7 @@ export default function KhoPhuLieuPage() {
   const [isSyncingBo, setIsSyncingBo] = useState(false);
 
   const cleanAndMergeInventory = (rawList: KhoVai[]): KhoVai[] => {
-    // 1. Phụ liệu khác (không phải bo và không phải nút)
-    const otherItems = rawList.filter(
-      (item) =>
-        item.loai !== "Bo cổ" &&
-        !item.maVT.startsWith("BO-") &&
-        !item.maVT.startsWith("B2D-") &&
-        item.loai !== "Nút" &&
-        !item.maVT.startsWith("NUT-")
-    );
-    const finalOther =
-      otherItems.length > 0
-        ? otherItems
-        : KHO_VAT_TU.filter(
-            (item) =>
-              item.loai !== "Bo cổ" &&
-              !item.maVT.startsWith("BO-") &&
-              item.loai !== "Nút" &&
-              !item.maVT.startsWith("NUT-")
-          );
-
-    // 2. 28 bo chuẩn từ KHO_VAT_TU
-    const standardBo = KHO_VAT_TU.filter((item) => /^BO-(0[1-9]|[12][0-9])$/.test(item.maVT));
-
-    // 3. 28 nút chuẩn từ KHO_VAT_TU
-    const standardNut = KHO_VAT_TU.filter((item) => /^NUT-(0[1-9]|[12][0-9])$/.test(item.maVT));
-
-    // Giữ lại số lượng tồn kho hoặc thông tin đã cập nhật nếu có
-    const existingMap = new Map<string, KhoVai>();
-    rawList.forEach((item) => {
-      if (/^(BO|NUT)-(0[1-9]|[12][0-9])$/.test(item.maVT)) {
-        existingMap.set(item.maVT, item);
-      }
-    });
-
-    const mergedBo = standardBo.map((bo) => {
-      const existing = existingMap.get(bo.maVT);
-      if (existing) {
-        return {
-          ...bo,
-          tonKho: existing.tonKho ?? bo.tonKho,
-          donGia: existing.donGia ?? bo.donGia,
-          tonToiThieu: existing.tonToiThieu ?? bo.tonToiThieu,
-          hinhAnh: existing.hinhAnh || bo.hinhAnh,
-        };
-      }
-      return bo;
-    });
-
-    const mergedNut = standardNut.map((nut) => {
-      const existing = existingMap.get(nut.maVT);
-      if (existing) {
-        return {
-          ...nut,
-          tonKho: existing.tonKho ?? nut.tonKho,
-          donGia: existing.donGia ?? nut.donGia,
-          tonToiThieu: existing.tonToiThieu ?? nut.tonToiThieu,
-          hinhAnh: existing.hinhAnh || nut.hinhAnh,
-        };
-      }
-      return nut;
-    });
-
-    return [...mergedBo, ...mergedNut, ...finalOther];
+    return mergeAccessoryInventory(rawList, KHO_VAT_TU, readDeletedSkus());
   };
 
   const [inventory, setInventory] = useState<KhoVai[]>(() => {
@@ -142,25 +104,24 @@ export default function KhoPhuLieuPage() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            const hasOldBo = parsed.some(
-              (item) => (item.maVT.startsWith("BO-0") && item.maVT.length === 6) ||
-                        item.maVT.startsWith("B2D-") ||
-                        (item.loai === "Bo cổ" && !/^BO-(0[1-9]|[12][0-9])$/.test(item.maVT))
-            );
-            const hasOldNut = parsed.some(
-              (item) => (item.loai === "Nút" || item.maVT.startsWith("NUT-")) && !/^NUT-(0[1-9]|[12][0-9])$/.test(item.maVT)
-            );
-            if (hasOldBo || hasOldNut) {
-              const cleaned = cleanAndMergeInventory(parsed);
+            const deletedSet = new Set(readDeletedSkus());
+            const filteredParsed = deletedSet.size > 0
+              ? parsed.filter((item: KhoVai) => !deletedSet.has(String(item.maVT || "").trim().toUpperCase()))
+              : parsed;
+            if (hasLegacyReplacedAccessory(filteredParsed)) {
+              const cleaned = cleanAndMergeInventory(filteredParsed);
               localStorage.setItem("mimin_kho_phuLieu_custom", JSON.stringify(cleaned));
               return cleaned;
             }
-            return parsed;
+            return filteredParsed;
           }
         }
       } catch {}
     }
-    return KHO_VAT_TU;
+    const deletedSet = new Set(readDeletedSkus());
+    return deletedSet.size > 0
+      ? KHO_VAT_TU.filter((item) => !deletedSet.has(item.maVT.trim().toUpperCase()))
+      : KHO_VAT_TU;
   });
   const [editingVT, setEditingVT] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<KhoVai>>({});
@@ -168,9 +129,6 @@ export default function KhoPhuLieuPage() {
   const [inventoryImages, setInventoryImages] = useState<Record<string, string>>({});
   const [uploadingVT, setUploadingVT] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const PL_IMAGES_KEY = "mimin_kho_phuLieu_images";
-  const PL_INVENTORY_KEY = "mimin_kho_phuLieu_custom";
 
   const handleSetViewMode = (mode: "list" | "card") => {
     setViewMode(mode);
@@ -180,19 +138,7 @@ export default function KhoPhuLieuPage() {
   };
 
   const readSharedImage = (ghiChu: string | null | undefined): string => {
-    if (!ghiChu) return "";
-    const trimmed = ghiChu.trim();
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (parsed && typeof parsed.imageUrl === "string") return parsed.imageUrl;
-      } catch {}
-    }
-    const matchJson = trimmed.match(/"imageUrl"\s*:\s*"([^"]+)"/);
-    if (matchJson?.[1]) return matchJson[1];
-    const matchTag = trimmed.match(/\[IMG:(https?:\/\/[^\]]+)\]/);
-    if (matchTag?.[1]) return matchTag[1];
-    return "";
+    return parseAccessoryNote(ghiChu).imageUrl;
   };
 
   // Hàm đồng bộ danh sách Bo & Nút theo 28 màu Vải thành phẩm
@@ -257,27 +203,16 @@ export default function KhoPhuLieuPage() {
         };
       });
 
-      // Lọc bỏ toàn bộ bo cũ và nút cũ trong inventory hiện tại
+      // Lọc giữ toàn bộ phụ liệu khác (bao gồm cả mã PL-* thuộc loại Bo cổ / Nút) & tôn trọng danh sách đã xóa
+      const deletedSet = new Set(readDeletedSkus());
       const otherItems = inventory.filter(
         (item) =>
-          item.loai !== "Bo cổ" &&
-          !item.maVT.startsWith("BO-") &&
-          !item.maVT.startsWith("B2D-") &&
-          item.loai !== "Nút" &&
-          !item.maVT.startsWith("NUT-")
+          !deletedSet.has(item.maVT.trim().toUpperCase()) &&
+          !isStandardBoSku(item.maVT) &&
+          !isStandardNutSku(item.maVT) &&
+          !isLegacyReplacedAccessory(item)
       );
-      const finalOther =
-        otherItems.length > 0
-          ? otherItems
-          : KHO_VAT_TU.filter(
-              (item) =>
-                item.loai !== "Bo cổ" &&
-                !item.maVT.startsWith("BO-") &&
-                item.loai !== "Nút" &&
-                !item.maVT.startsWith("NUT-")
-            );
-
-      const combined = [...newBoList, ...newNutList, ...finalOther];
+      const combined = mergeAccessoryInventory([...newBoList, ...newNutList, ...otherItems], KHO_VAT_TU, deletedSet);
       setInventory(combined);
       localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(combined));
 
@@ -338,46 +273,109 @@ export default function KhoPhuLieuPage() {
       }
     } catch {}
 
+    const fetchAllSkus = async (): Promise<string[]> => {
+      if (!supabase) return [];
+      const skus: string[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase
+          .from("kho")
+          .select("sku")
+          .order("sku")
+          .range(offset, offset + 499);
+        if (error || !data) break;
+        data.forEach((row: { sku?: string | null }) => {
+          if (row.sku) skus.push(row.sku);
+        });
+        if (data.length < 500) break;
+      }
+      return skus;
+    };
+
     const loadRemote = async () => {
       if (!isSupabaseEnabled || !supabase) return;
       try {
-        const timeoutPromise = new Promise<{ data: null; error: { message: string } }>((resolve) =>
-          setTimeout(() => resolve({ data: null, error: { message: "timeout" } }), 4500)
-        );
-
-        const fetchPromise = supabase
-          .from("kho")
-          .select("sku, ten_vt, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, so_cay_nhap, ton_cay, ty_le_hao_hut, kho, ghi_chu")
-          .eq("loai", "Phu lieu")
-          .order("sku")
-          .limit(150);
-
-        let { data, error }: { data: any; error: any } = await Promise.race([fetchPromise, timeoutPromise]);
-
-        if (error) {
-          console.warn("[KhoPhuLieu] Supabase remote query warning (using local cache):", error.message);
-          // Thử câu query nhẹ nếu câu chính timeout
-          if (error.message.includes("timeout") || error.message.includes("statement timeout")) {
-            const { data: lightData } = await supabase
-              .from("kho")
-              .select("sku, ten_vt, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, kho")
-              .eq("loai", "Phu lieu")
-              .order("sku")
-              .limit(100);
-            if (lightData && lightData.length > 0) {
-              data = lightData;
-              error = null;
-            }
+        // Query lightweight columns (without ghi_chu) + paginate to avoid statement timeout
+        // on legacy base64 blobs and avoid .limit(100) truncating PL-* SKUs.
+        const remoteRows: any[] = [];
+        let queryError: { message: string } | null = null;
+        for (let offset = 0; ; offset += 200) {
+          const { data, error } = await supabase
+            .from("kho")
+            .select("sku, ten_vt, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, so_cay_nhap, ton_cay, ty_le_hao_hut, kho")
+            .eq("loai", "Phu lieu")
+            .order("sku")
+            .range(offset, offset + 199);
+          if (error) {
+            queryError = error;
+            break;
           }
+          const batch = data || [];
+          remoteRows.push(...batch);
+          if (batch.length < 200) break;
         }
 
-        if (error || !data || data.length === 0) {
+        const allSkus = await fetchAllSkus();
+        if (mounted && allSkus.length > 0) {
+          setRemoteAllSkus(allSkus);
+        }
+
+        if (queryError) {
+          console.warn("[KhoPhuLieu] Supabase remote query warning (using local cache):", queryError.message);
           return;
         }
 
-        if (!mounted) return;
-        const remote = data.map((row: any) => {
+        if (remoteRows.length === 0 || !mounted) {
+          return;
+        }
+
+        let cachedMap = new Map<string, KhoVai>();
+        let cachedImagesMap: Record<string, string> = {};
+        try {
+          const rawCached = localStorage.getItem(PL_INVENTORY_KEY);
+          if (rawCached) {
+            const parsedCached = JSON.parse(rawCached);
+            if (Array.isArray(parsedCached)) {
+              cachedMap = new Map(parsedCached.map((item: KhoVai) => [item.maVT, item]));
+            }
+          }
+          const rawImgs = localStorage.getItem(PL_IMAGES_KEY);
+          if (rawImgs) {
+            cachedImagesMap = JSON.parse(rawImgs) || {};
+          }
+        } catch {}
+
+        // Hydrate ghi_chu (note + Storage imageUrl) theo lô nhỏ để giữ dữ liệu sau F5
+        const remoteNotesMap = new Map<string, { note: string; imageUrl: string }>();
+        const remoteSkus = remoteRows
+          .map((row: { sku?: string | null }) => String(row.sku || "").trim())
+          .filter(Boolean);
+        const prioritizedSkus = [
+          ...remoteSkus.filter((sku) => !isStandardBoSku(sku) && !isStandardNutSku(sku)),
+          ...remoteSkus.filter((sku) => isStandardBoSku(sku) || isStandardNutSku(sku)),
+        ];
+        for (let i = 0; i < prioritizedSkus.length; i += 25) {
+          if (!mounted) break;
+          const chunk = prioritizedSkus.slice(i, i + 25);
+          try {
+            const { data: noteRows } = await supabase
+              .from("kho")
+              .select("sku, ghi_chu")
+              .in("sku", chunk);
+            (noteRows || []).forEach((nr: { sku?: string | null; ghi_chu?: string | null }) => {
+              if (nr.sku) {
+                remoteNotesMap.set(nr.sku, parseAccessoryNote(nr.ghi_chu));
+              }
+            });
+          } catch {
+            // Bỏ qua chunk lỗi (ví dụ blob quá lớn) để không chặn phần còn lại
+          }
+        }
+
+        const remote = remoteRows.map((row: any) => {
           const fallback = KHO_VAT_TU.find((item) => item.maVT === row.sku);
+          const cached = cachedMap.get(row.sku);
+          const remoteParsedNote = remoteNotesMap.get(row.sku);
+          const parsedCachedNote = parseAccessoryNote(cached?.ghiChu);
           return {
             ...(fallback || {}),
             maVT: row.sku,
@@ -392,8 +390,13 @@ export default function KhoPhuLieuPage() {
             tonCay: Number(row.ton_cay) || 0,
             tyLeHaoHut: Number(row.ty_le_hao_hut) || 0,
             kho: row.kho || "Kho phụ liệu",
-            ghiChu: row.ghi_chu || "",
-            hinhAnh: row.hinh_anh || readSharedImage(row.ghi_chu) || fallback?.hinhAnh,
+            ghiChu: remoteParsedNote?.note || parsedCachedNote.note || fallback?.ghiChu || "",
+            hinhAnh:
+              remoteParsedNote?.imageUrl ||
+              cachedImagesMap[row.sku] ||
+              cached?.hinhAnh ||
+              parsedCachedNote.imageUrl ||
+              fallback?.hinhAnh,
           } satisfies KhoVai;
         });
 
@@ -403,7 +406,13 @@ export default function KhoPhuLieuPage() {
             .map((item) => [item.maVT, item.hinhAnh || readSharedImage(item.ghiChu)])
             .filter(([, image]) => Boolean(image))
         );
-        setInventoryImages((current) => ({ ...current, ...remoteImages }));
+        setInventoryImages((current) => {
+          const next = { ...current, ...remoteImages };
+          try {
+            localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
         if (cleanedRemote.length > 0) {
           setInventory(cleanedRemote);
           localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(cleanedRemote));
@@ -429,32 +438,59 @@ export default function KhoPhuLieuPage() {
     };
   }, []);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file && uploadingVT) {
-      const reader = new FileReader();
-      reader.onload = async (ev) => {
-        const url = ev.target?.result as string;
-        setInventoryImages(prev => {
-          const next = { ...prev, [uploadingVT]: url };
-          localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
-          return next;
-        });
-        if (isSupabaseEnabled && supabase) {
-          const item = inventory.find((value) => value.maVT === uploadingVT);
-          let { error } = await supabase.from("kho").update({ hinh_anh: url, updated_at: new Date().toISOString() }).eq("sku", uploadingVT);
-          if (error?.code === "PGRST204" || error?.code === "42703" || error?.message?.includes("hinh_anh")) {
-            const fallbackGhiChu = JSON.stringify({ note: item?.ghiChu || "", imageUrl: url });
-            ({ error } = await supabase.from("kho").update({ ghi_chu: fallbackGhiChu, updated_at: new Date().toISOString() }).eq("sku", uploadingVT));
-          }
-          if (error) return toast.error(`Chưa lưu được ảnh lên Supabase: ${error.message}`);
-        }
-        toast.success("Đã tải ảnh và đồng bộ thành công!");
-      };
-      reader.readAsDataURL(file);
-    }
+    const targetVT = uploadingVT;
     if (fileInputRef.current) fileInputRef.current.value = "";
     setUploadingVT(null);
+    if (!file || !targetVT) return;
+
+    try {
+      const url = await uploadProductFile(file, `kho-phu-lieu-${targetVT}`);
+      setInventoryImages((prev) => {
+        const next = { ...prev, [targetVT]: url };
+        localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
+        return next;
+      });
+      setInventory((prev) => {
+        const next = prev.map((item) => (item.maVT === targetVT ? { ...item, hinhAnh: url } : item));
+        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
+        return next;
+      });
+      if (isSupabaseEnabled && supabase) {
+        const item = inventory.find((value) => value.maVT === targetVT);
+        const upsertPayload = buildKhoPhuLieuUpdatePayload(
+          {
+            ...(item || {
+              maVT: targetVT,
+              tenVT: targetVT,
+              loai: "Phụ liệu khác",
+              mauSac: "",
+              dvt: "cái",
+              donGia: 0,
+              tonKho: 0,
+              tonToiThieu: 0,
+              kho: "Kho phụ liệu",
+              ghiChu: "",
+            }),
+            hinhAnh: url,
+          },
+          url
+        );
+        const { error } = await supabase
+          .from("kho")
+          .upsert(upsertPayload, { onConflict: "sku" })
+          .select("sku")
+          .single();
+        if (error) {
+          toast.error(`Chưa lưu được ảnh lên Supabase: ${error.message}`);
+          return;
+        }
+      }
+      toast.success("Đã tải ảnh và đồng bộ thành công!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không tải được ảnh phụ liệu");
+    }
   };
 
   // KPIs
@@ -651,45 +687,22 @@ export default function KhoPhuLieuPage() {
   [giaoDich, search, tab, inventory]);
 
   const nextAccessoryCode = useMemo(() => {
-    const maxSequence = inventory.reduce((max, item) => {
-      const sequence = Number(item.maVT.match(/^PL-(\d+)$/i)?.[1] || 0);
-      return Math.max(max, sequence);
-    }, 0);
-    return `PL-${String(Math.max(maxSequence, inventory.length) + 1).padStart(3, "0")}`;
-  }, [inventory]);
+    return computeNextAccessoryCode(
+      [...inventory.map((item) => item.maVT), ...remoteAllSkus],
+      inventory.length
+    );
+  }, [inventory, remoteAllSkus]);
 
   const handleSaveEdit = async (v: KhoVai) => {
     const updated = { ...v, ...editForm };
-    try {
-      setInventory((prev) => {
-        const newInventory = prev.map((item) => (item.maVT === v.maVT ? updated : item));
-        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(newInventory));
-        return newInventory;
-      });
-    } catch {}
 
     if (isSupabaseEnabled && supabase) {
-      const payload = {
-        sku: v.maVT,
-        ten_vt: updated.tenVT,
-        loai: "Phu lieu",
-        loai_chi_tiet: updated.loai,
-        mau_sac: updated.mauSac,
-        dvt: updated.dvt,
-        don_gia: updated.donGia,
-        ton_kho: updated.tonKho,
-        ton_toi_thieu: updated.tonToiThieu,
-        kho: updated.kho || "Kho phụ liệu",
-        ghi_chu: updated.ghiChu || null,
-        hinh_anh: updated.hinhAnh || inventoryImages[v.maVT] || null,
-        updated_at: new Date().toISOString(),
-      };
-
-      let { error } = await supabase.from("kho").update(payload).eq("sku", v.maVT);
-      if (error?.code === "PGRST204" || error?.code === "42703" || error?.message?.includes("hinh_anh")) {
-        const fallbackPayload = { ...payload, hinh_anh: undefined, ghi_chu: JSON.stringify({ note: updated.ghiChu || "", imageUrl: payload.hinh_anh || "" }) };
-        ({ error } = await supabase.from("kho").update(fallbackPayload).eq("sku", v.maVT));
-      }
+      const payload = buildKhoPhuLieuUpdatePayload(updated, inventoryImages[v.maVT]);
+      const { error } = await supabase
+        .from("kho")
+        .upsert(payload, { onConflict: "sku" })
+        .select("sku")
+        .single();
 
       if (error) {
         toast.error("Lỗi đồng bộ Supabase: " + error.message);
@@ -700,57 +713,233 @@ export default function KhoPhuLieuPage() {
       toast.success("Đã lưu thông tin phụ liệu thành công!");
     }
 
+    try {
+      setInventory((prev) => {
+        const newInventory = prev.map((item) => (item.maVT === v.maVT ? updated : item));
+        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(newInventory));
+        return newInventory;
+      });
+    } catch {}
+
     setEditingVT(null);
   };
 
-  const handleAddAccessory = async (values: Record<string, string>) => {
-    const maVT = nextAccessoryCode;
-    if (inventory.some((item) => item.maVT.toUpperCase() === maVT)) {
-      throw new Error(`Mã phụ liệu ${maVT} đã tồn tại`);
+  const handleOpenEditModal = (item: KhoVai) => {
+    const parsedNote = parseAccessoryNote(item.ghiChu);
+    const resolvedImage = item.hinhAnh || inventoryImages[item.maVT] || parsedNote.imageUrl || "";
+    setEditingModalItem({
+      ...item,
+      ghiChu: parsedNote.note,
+      hinhAnh: resolvedImage,
+    });
+  };
+
+  const handleSaveEditModal = async (values: AccessoryFormValues) => {
+    if (!editingModalItem) return;
+    const updated: KhoVai = {
+      ...editingModalItem,
+      tenVT: values.tenVT,
+      loai: values.loai,
+      mauSac: values.mauSac,
+      dvt: values.dvt,
+      donGia: values.donGia,
+      tonKho: values.tonKho,
+      tonToiThieu: values.tonToiThieu,
+      hinhAnh: values.hinhAnh,
+      ghiChu: values.ghiChu,
+      kho: editingModalItem.kho || "Kho phụ liệu",
+    };
+
+    if (isSupabaseEnabled && supabase) {
+      const payload = buildKhoPhuLieuUpdatePayload(updated, values.hinhAnh);
+      const { error } = await supabase
+        .from("kho")
+        .upsert(payload, { onConflict: "sku" })
+        .select("sku")
+        .single();
+
+      if (error) {
+        throw new Error(`Lỗi đồng bộ Supabase: ${error.message}`);
+      }
+      toast.success(`✅ Đã cập nhật ${updated.maVT} lên Supabase!`);
+    } else {
+      toast.success(`Đã cập nhật ${updated.maVT} thành công!`);
     }
+
+    setInventory((prev) => {
+      const next = prev.map((item) => (item.maVT === updated.maVT ? updated : item));
+      try {
+        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    setInventoryImages((prev) => {
+      const next = { ...prev };
+      if (values.hinhAnh) {
+        next[updated.maVT] = values.hinhAnh;
+      } else {
+        delete next[updated.maVT];
+      }
+      try {
+        localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleDeleteAccessory = async (item: KhoVai) => {
+    setIsDeleting(true);
+    try {
+      if (isSupabaseEnabled && supabase) {
+        const { error } = await supabase.from("kho").delete().eq("sku", item.maVT);
+        if (error) {
+          toast.error(`Không thể xóa phụ liệu trên Supabase: ${error.message}`);
+          return;
+        }
+      }
+
+      addDeletedSku(item.maVT);
+      setRemoteAllSkus((prev) => prev.filter((sku) => sku.trim().toUpperCase() !== item.maVT.trim().toUpperCase()));
+      setInventory((prev) => {
+        const next = prev.filter((row) => row.maVT !== item.maVT);
+        try {
+          localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      setInventoryImages((prev) => {
+        const next = { ...prev };
+        delete next[item.maVT];
+        try {
+          localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      if (selectedNhapMaVT === item.maVT) setSelectedNhapMaVT("");
+      if (editingVT === item.maVT) setEditingVT(null);
+      if (showHistory === item.maVT) setShowHistory(null);
+      if (showNhap === item.maVT) setShowNhap(null);
+      if (showXuat === item.maVT) setShowXuat(null);
+
+      setDeletingItem(null);
+      toast.success(`🗑️ Đã xóa vĩnh viễn phụ liệu ${item.maVT} (${item.tenVT})!`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Lỗi không xác định khi xóa phụ liệu");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleOpenAddModal = () => {
+    setAddModalCode(nextAccessoryCode);
+    setShowAdd(true);
+  };
+
+  const handleAddAccessory = async (values: AccessoryFormValues) => {
+    const tenVT = values.tenVT?.trim();
+    if (!tenVT) {
+      throw new Error("Vui lòng nhập tên phụ liệu");
+    }
+
+    const knownSkus = new Set<string>(
+      [...inventory.map((item) => item.maVT), ...remoteAllSkus]
+        .map((sku) => sku.trim().toUpperCase())
+        .filter(Boolean)
+    );
+
+    if (isSupabaseEnabled && supabase) {
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase
+          .from("kho")
+          .select("sku")
+          .range(offset, offset + 499);
+        if (error) {
+          throw new Error(`Không kiểm tra được mã phụ liệu trên hệ thống: ${error.message}`);
+        }
+        const batch = data || [];
+        batch.forEach((row: { sku?: string | null }) => {
+          if (row.sku) knownSkus.add(row.sku.trim().toUpperCase());
+        });
+        if (batch.length < 500) break;
+      }
+      setRemoteAllSkus(Array.from(knownSkus));
+    }
+
+    const requestedSku = (values.maVT || addModalCode || nextAccessoryCode).trim().toUpperCase();
+    const isCustomManualSku = requestedSku && requestedSku !== addModalCode.trim().toUpperCase();
+    if (isCustomManualSku && knownSkus.has(requestedSku)) {
+      throw new Error(`Mã phụ liệu ${requestedSku} đã tồn tại trên hệ thống, vui lòng nhập mã khác.`);
+    }
+
+    let maVT = requestedSku && !knownSkus.has(requestedSku)
+      ? requestedSku
+      : computeNextAccessoryCode(knownSkus, inventory.length);
+
     const newItem: KhoVai = {
       maVT,
-      tenVT: values.tenVT.trim(),
-      loai: values.loai,
-      mauSac: "",
-      dvt: values.dvt,
-      donGia: Number(values.donGia) || 0,
-      tonKho: 0,
-      tonToiThieu: 0,
+      tenVT,
+      loai: values.loai || "Phụ liệu khác",
+      mauSac: values.mauSac?.trim() || "",
+      dvt: values.dvt || "cái",
+      donGia: Math.max(0, Number(values.donGia) || 0),
+      tonKho: Math.max(0, Number(values.tonKho) || 0),
+      tonToiThieu: Math.max(0, Number(values.tonToiThieu) || 0),
       soCayNhap: 0,
       tonCay: 0,
       tyLeHaoHut: 0,
       kho: "Kho phụ liệu",
-      hinhAnh: values.hinhAnh || undefined,
+      hinhAnh: values.hinhAnh?.trim() || undefined,
       ghiChu: values.ghiChu?.trim() || "",
     };
+
     if (isSupabaseEnabled && supabase) {
-      const payload = {
-        sku: newItem.maVT,
-        ten_vt: newItem.tenVT,
-        loai: "Phu lieu",
-        loai_chi_tiet: newItem.loai,
-        mau_sac: newItem.mauSac,
-        dvt: newItem.dvt,
-        don_gia: newItem.donGia,
-        ton_kho: 0,
-        ton_toi_thieu: 0,
-        so_cay_nhap: 0,
-        ton_cay: 0,
-        ty_le_hao_hut: 0,
-        kho: newItem.kho,
-        ghi_chu: newItem.ghiChu || null,
-        hinh_anh: newItem.hinhAnh || null,
-        updated_at: new Date().toISOString(),
-      };
-      let { error } = await supabase.from("kho").insert(payload);
-      if (error?.code === "PGRST204" || error?.code === "42703" || error?.message?.includes("hinh_anh")) {
-        const fallbackPayload = { ...payload, hinh_anh: undefined, ghi_chu: JSON.stringify({ note: newItem.ghiChu || "", imageUrl: newItem.hinhAnh || "" }) };
-        ({ error } = await supabase.from("kho").insert(fallbackPayload));
+      let lastError: { code?: string; message: string } | null = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const payload = buildKhoPhuLieuInsertPayload(newItem);
+        const { error } = await supabase.from("kho").insert(payload).select("sku").single();
+        if (!error) {
+          lastError = null;
+          break;
+        }
+        lastError = error;
+        const isDuplicateSku =
+          error.code === "23505" ||
+          error.message.toLowerCase().includes("duplicate key") ||
+          error.message.toLowerCase().includes("kho_sku_key");
+        if (!isDuplicateSku || isCustomManualSku) break;
+        knownSkus.add(newItem.maVT.toUpperCase());
+        maVT = computeNextAccessoryCode(knownSkus, inventory.length);
+        newItem.maVT = maVT;
       }
-      if (error) throw new Error(error.message);
+      if (lastError) {
+        throw new Error(lastError.message);
+      }
+      toast.success(`✅ Đã tạo mã ${newItem.maVT} và lưu lên Supabase!`);
+    } else {
+      toast.success(`Đã tạo phụ liệu ${newItem.maVT} thành công!`);
     }
-    setInventory((prev) => [...prev, newItem].sort((a, b) => a.maVT.localeCompare(b.maVT)));
+
+    removeDeletedSku(newItem.maVT);
+    setRemoteAllSkus((prev) => (prev.includes(newItem.maVT) ? prev : [...prev, newItem.maVT]));
+    setInventory((prev) => {
+      const next = [...prev.filter((item) => item.maVT !== newItem.maVT), newItem].sort((a, b) =>
+        a.maVT.localeCompare(b.maVT)
+      );
+      try {
+        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    if (newItem.hinhAnh) {
+      setInventoryImages((prev) => {
+        const next = { ...prev, [newItem.maVT]: newItem.hinhAnh as string };
+        try {
+          localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    }
     setSelectedNhapMaVT(newItem.maVT);
   };
 
@@ -764,7 +953,7 @@ export default function KhoPhuLieuPage() {
           dsCanhBao={dsCanhBao}
           dsCanhBaoDetails={dsCanhBaoDetails}
           tongNhap={tongNhap}
-          onAdd={() => setShowAdd(true)}
+          onAdd={handleOpenAddModal}
           onExportCSV={exportCSV}
           onSyncBo={dongBoBoTuKhoVai}
           isSyncingBo={isSyncingBo}
@@ -818,6 +1007,8 @@ export default function KhoPhuLieuPage() {
                 onShowNhap={setShowNhap}
                 onShowXuat={setShowXuat}
                 onShowHistory={setShowHistory}
+                onOpenEditModal={handleOpenEditModal}
+                onDelete={setDeletingItem}
               />
             ) : (
               <InventoryTable
@@ -833,6 +1024,8 @@ export default function KhoPhuLieuPage() {
                 onShowNhap={setShowNhap}
                 onShowXuat={setShowXuat}
                 onShowHistory={setShowHistory}
+                onOpenEditModal={handleOpenEditModal}
+                onDelete={setDeletingItem}
               />
             )}
           </>
@@ -865,18 +1058,146 @@ export default function KhoPhuLieuPage() {
             onImageSaved={(maVT, imageUrl) => setInventoryImages((prev) => ({ ...prev, [maVT]: imageUrl }))}
           />
         )}
-        {showXuat && <PLXuatKho maVT={showXuat} loai="phu-lieu" onClose={() => setShowXuat(null)} />}
-        {showHistory && <PLLichSu maVT={showHistory} loai="phu-lieu" onClose={() => setShowHistory(null)} />}
+        {showXuat && (
+          <PLXuatKho
+            maVT={showXuat}
+            vatTu={inventory.find((item) => item.maVT === showXuat)}
+            loai="phu-lieu"
+            onClose={() => setShowXuat(null)}
+          />
+        )}
+        {showHistory && (
+          <PLLichSu
+            maVT={showHistory}
+            vatTu={inventory.find((item) => item.maVT === showHistory)}
+            loai="phu-lieu"
+            onClose={() => setShowHistory(null)}
+          />
+        )}
 
-        <CrudModal
-          open={showAdd}
-          onClose={() => setShowAdd(false)}
-          title="Thêm phụ liệu mới"
-          fields={NEW_ACCESSORY_FIELDS}
-          initial={{ maVT: nextAccessoryCode, loai: "Phụ liệu khác", dvt: "cái", donGia: "0" }}
-          submitLabel="Tạo mã phụ liệu"
-          onImageUpload={(file) => uploadProductFile(file, `kho-phu-lieu-${nextAccessoryCode}`)}
-          onSubmit={handleAddAccessory}
+        {/* Modal xác nhận xóa phụ liệu */}
+        <ResponsiveModal
+          open={Boolean(deletingItem)}
+          onClose={() => !isDeleting && setDeletingItem(null)}
+          maxWidth="md"
+          className="bg-white dark:bg-[#1C2128] overflow-hidden"
+        >
+          {deletingItem && (
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0 text-red-600">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900">Xác nhận xóa phụ liệu</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Xóa khỏi danh mục và đồng bộ xóa trên Supabase (không hiện lại khi F5)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !isDeleting && setDeletingItem(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Mã phụ liệu:</span>
+                  <span className="font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
+                    {deletingItem.maVT}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Tên phụ liệu:</span>
+                  <span className="font-bold text-slate-900 text-right">{deletingItem.tenVT}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Tồn kho hiện tại:</span>
+                  <span className="font-mono font-bold text-slate-800">
+                    {(Number(deletingItem.tonKho) || 0).toLocaleString("vi-VN")} {deletingItem.dvt}
+                  </span>
+                </div>
+              </div>
+
+              {(Number(deletingItem.tonKho) || 0) > 0 && (
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    Lưu ý: Mã này vẫn còn <b>{Number(deletingItem.tonKho).toLocaleString("vi-VN")} {deletingItem.dvt}</b> tồn kho. Nếu chắc chắn bỏ mã này, bấm <b>Xóa vĩnh viễn</b>.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setDeletingItem(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => void handleDeleteAccessory(deletingItem)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  {isDeleting ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Đang xóa...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Xóa vĩnh viễn</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+        </ResponsiveModal>
+
+        <AccessoryFormModal
+          open={showAdd || Boolean(editingModalItem)}
+          mode={editingModalItem ? "edit" : "create"}
+          onClose={() => {
+            setShowAdd(false);
+            setEditingModalItem(null);
+          }}
+          suggestedCode={addModalCode || nextAccessoryCode}
+          initialData={
+            editingModalItem
+              ? {
+                  maVT: editingModalItem.maVT,
+                  tenVT: editingModalItem.tenVT,
+                  loai: editingModalItem.loai,
+                  mauSac: editingModalItem.mauSac,
+                  dvt: editingModalItem.dvt,
+                  donGia: editingModalItem.donGia,
+                  tonKho: editingModalItem.tonKho,
+                  tonToiThieu: editingModalItem.tonToiThieu,
+                  hinhAnh: editingModalItem.hinhAnh || inventoryImages[editingModalItem.maVT] || "",
+                  ghiChu: editingModalItem.ghiChu || "",
+                }
+              : {
+                  maVT: addModalCode || nextAccessoryCode,
+                  loai: "Phụ liệu khác",
+                  dvt: "cái",
+                  donGia: 0,
+                  tonKho: 0,
+                  tonToiThieu: 20,
+                }
+          }
+          onImageUpload={(file, sku) => uploadProductFile(file, `kho-phu-lieu-${sku}`)}
+          onSubmit={editingModalItem ? handleSaveEditModal : handleAddAccessory}
         />
       </div>
     </div>

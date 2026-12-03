@@ -10,7 +10,9 @@ import {
   isUiStage,
   isDongGoiStage,
   isNhapKhoStage,
+  getInTheuTarget,
 } from "./production-stage-order";
+import { analyzeBoDeliveryStatus } from "./bo-delivery-status";
 import {
   buildChiTietMauFromSizes,
   congDoanKeTiep,
@@ -538,4 +540,137 @@ test("6. Duplicate color names (XANH NHỚT 069 x2) track per-index quantities i
   assert.equal(fullCheck.soMauDaNhap, 3);
   assert.equal(fullCheck.slDat, 238);
   assert.equal(fullCheck.slLoi, 2);
+});
+
+
+test("7. Order still at To Cat does NOT unlock Hoan Thien stages (Khuy nut / Ui / Dong goi)", () => {
+  const cat = makeStage("cat", "Cắt bộ", { trangThaiCD: "dang_lam" });
+  const inTheu = makeStage("in_theu", "Thêu", { trangThaiCD: "cho_giao" });
+  const mayAo = makeStage("may_ao", "May áo", { trangThaiCD: "cho_giao" });
+  const qc = makeStage("qc", "QC (Kiểm hàng)", { trangThaiCD: "cho_giao" });
+  const khuyNut = makeStage("khuy_nut", "Khuy nút", { trangThaiCD: "cho_giao" });
+  const ui = makeStage("ui", "Ủi", { trangThaiCD: "cho_giao" });
+  const dongGoi = makeStage("dong_goi", "Đóng gói", { trangThaiCD: "cho_giao" });
+  const lc = makeOrder({
+    phanCong: [cat, inTheu, mayAo, qc, khuyNut, ui, dongGoi],
+  });
+
+  const htPCs = [khuyNut, ui, dongGoi];
+  assert.equal(
+    htPCs.some((pc) => sanSangChoCongDoan(lc, pc)),
+    false
+  );
+
+  // Only after QC completes does Khuy nut (first stage of Hoan Thien) unlock
+  const catDone = makeStage("cat", "Cắt bộ", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 400 });
+  const inTheuDone = makeStage("in_theu", "Thêu", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 400 });
+  const mayDone = makeStage("may_ao", "May áo", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 400 });
+  const qcDone = makeStage("qc", "QC (Kiểm hàng)", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 400 });
+  const lcAfterQC = makeOrder({
+    phanCong: [catDone, inTheuDone, mayDone, qcDone, khuyNut, ui, dongGoi],
+  });
+  assert.equal(sanSangChoCongDoan(lcAfterQC, khuyNut), true);
+  assert.equal(sanSangChoCongDoan(lcAfterQC, ui), false);
+});
+
+
+test("8. Set Bo with In/Theu Chi Ao unlocks May quan straight after Cat and keeps reminder until Quan arrives for QC -> Khuy nut", () => {
+  const cat = makeStage("cat", "Cắt", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 400,
+    chiTietMau: [{ mau: "Đen", soLuongNhan: 400, soLuongDat: 400, soLuongLoi: 0 }],
+  });
+  const inTheuAo = makeStage("in_theu_ao", "Thêu Áo", { trangThaiCD: "cho_giao" });
+  const mayAo = makeStage("may_ao", "May áo", { trangThaiCD: "cho_giao", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai" });
+  const mayQuan = makeStage("may_quan", "May quần", { trangThaiCD: "cho_giao", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung" });
+  const qc = makeStage("qc", "QC", { trangThaiCD: "cho_giao" });
+  const khuyNut = makeStage("khuy_nut", "Khuy nút", { trangThaiCD: "cho_giao" });
+
+  assert.equal(getInTheuTarget(inTheuAo), "ao");
+
+  const lcAfterCat = makeOrder({
+    loaiSP: "BoTru",
+    phanCong: [cat, inTheuAo, mayAo, mayQuan, qc, khuyNut],
+  });
+
+  // Immediately after Cat: In/Theu Ao AND May quan are ready in parallel; May ao must wait for Thêu Áo
+  assert.equal(sanSangChoCongDoan(lcAfterCat, inTheuAo), true);
+  assert.equal(sanSangChoCongDoan(lcAfterCat, mayQuan), true);
+  assert.equal(sanSangChoCongDoan(lcAfterCat, mayAo), false);
+  assert.deepEqual(
+    congDoanKeTiep(lcAfterCat, cat).stages.map((s) => s.id),
+    ["in_theu_ao", "may_quan"]
+  );
+  assert.deepEqual(
+    congDoanKeTiep(lcAfterCat, inTheuAo).stages.map((s) => s.id),
+    ["may_ao"]
+  );
+  assert.equal(tranSoLuong(lcAfterCat, mayQuan), 400);
+
+  // Thêu Áo finishes first (delivers to company -> To May), while May quần hasn't delivered yet
+  const inTheuAoDone = makeStage("in_theu_ao", "Thêu Áo", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 395,
+    chiTietMau: [{ mau: "Đen", soLuongNhan: 400, soLuongDat: 395, soLuongLoi: 5 }],
+  });
+  const lcAfterTheuAo = makeOrder({
+    loaiSP: "BoTru",
+    phanCong: [cat, inTheuAoDone, mayAo, mayQuan, qc, khuyNut],
+  });
+  assert.equal(sanSangChoCongDoan(lcAfterTheuAo, mayAo), true);
+  assert.equal(tranSoLuong(lcAfterTheuAo, mayAo), 395);
+
+  const reminderAfterTheu = analyzeBoDeliveryStatus(lcAfterTheuAo);
+  assert.ok(reminderAfterTheu);
+  assert.equal(reminderAfterTheu.arrivedComponent, "ao");
+  assert.equal(reminderAfterTheu.waitingComponent, "quan");
+  assert.equal(reminderAfterTheu.waitingPC.id, "may_quan");
+  assert.ok(reminderAfterTheu.phone && reminderAfterTheu.phone.length >= 9);
+
+  // May áo finishes QC, while May quần still hasn't delivered -> Khuy nút MUST stay locked & reminder remains active
+  const mayAoDone = makeStage("may_ao", "May áo", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 390 });
+  const lcAoAtQC = makeOrder({
+    loaiSP: "BoTru",
+    phanCong: [cat, inTheuAoDone, mayAoDone, mayQuan, qc, khuyNut],
+  });
+  assert.equal(sanSangChoCongDoan(lcAoAtQC, khuyNut), false);
+  assert.equal(analyzeBoDeliveryStatus(lcAoAtQC)?.waitingComponent, "quan");
+
+  // Once Quần arrives and passes QC (qc = hoan_thanh), Khuy nút unlocks & reminder clears
+  const mayQuanDone = makeStage("may_quan", "May quần", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 392 });
+  const qcDone = makeStage("qc", "QC", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 390 });
+  const lcBothAtQC = makeOrder({
+    loaiSP: "BoTru",
+    phanCong: [cat, inTheuAoDone, mayAoDone, mayQuanDone, qcDone, khuyNut],
+  });
+  assert.equal(analyzeBoDeliveryStatus(lcBothAtQC), null);
+  assert.equal(sanSangChoCongDoan(lcBothAtQC, khuyNut), true);
+});
+
+test("9. Set Bo with In/Theu Nguyen bo blocks BOTH May ao and May quan until In/Theu completes", () => {
+  const cat = makeStage("cat", "Cắt", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 300 });
+  const inTheuBo = makeStage("in_theu", "In/Thêu", { trangThaiCD: "dang_lam" });
+  const mayAo = makeStage("may_ao", "May áo", { trangThaiCD: "cho_giao" });
+  const mayQuan = makeStage("may_quan", "May quần", { trangThaiCD: "cho_giao" });
+
+  assert.equal(getInTheuTarget(inTheuBo), "bo");
+
+  const lc = makeOrder({ loaiSP: "BoTru", phanCong: [cat, inTheuBo, mayAo, mayQuan] });
+  assert.equal(sanSangChoCongDoan(lc, mayAo), false);
+  assert.equal(sanSangChoCongDoan(lc, mayQuan), false);
+  assert.deepEqual(congDoanKeTiep(lc, inTheuBo).stages.map((s) => s.id), ["may_ao", "may_quan"]);
+});
+
+test("10. Set Bo with In/Theu Chi Quan unlocks May ao immediately after Cat while May quan waits for In/Theu Quan", () => {
+  const cat = makeStage("cat", "Cắt", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 300 });
+  const inTheuQuan = makeStage("in_theu_quan", "Thêu Quần", { trangThaiCD: "dang_lam" });
+  const mayAo = makeStage("may_ao", "May áo", { trangThaiCD: "cho_giao" });
+  const mayQuan = makeStage("may_quan", "May quần", { trangThaiCD: "cho_giao" });
+
+  assert.equal(getInTheuTarget(inTheuQuan), "quan");
+
+  const lc = makeOrder({ loaiSP: "BoCoTron", phanCong: [cat, inTheuQuan, mayAo, mayQuan] });
+  assert.equal(sanSangChoCongDoan(lc, mayAo), true);
+  assert.equal(sanSangChoCongDoan(lc, mayQuan), false);
+  assert.deepEqual(congDoanKeTiep(lc, inTheuQuan).stages.map((s) => s.id), ["may_quan"]);
 });

@@ -15,10 +15,11 @@ import React, { useState } from "react";
 import { Shirt, CheckCircle2, Clock, AlertTriangle, Package, ArrowRight, RotateCcw, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { congDoanTienQuyet, kiemTraTruocHoanThanh, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage, isMayStage } from "@/lib/production-stage-order";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, type ChiTietMauInput } from "@/components/ui";
+import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
@@ -71,11 +72,29 @@ export default function UiMayPage() {
 
   async function handleChuyenKhau(lcTarget: LenhCat, forceRecordDefect = false): Promise<boolean> {
     const mayPCs = getMayPC(lcTarget);
-    const activePCs = mayPCs.filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
-    if (activePCs.length === 0) return false;
+    const activePCs = mayPCs.filter(
+      (p: any) =>
+        (!p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao") &&
+        sanSangChoCongDoan(lcTarget, p)
+    );
+    if (activePCs.length === 0) {
+      toast.info("Các khâu May hiện tại chưa đủ điều kiện mở khóa từ khâu trước.");
+      return false;
+    }
+
+    // Nếu Set Bộ có cả May áo và May quần chạy song song: chỉ chuyển các vế đã nhập SL,
+    // không ép chuyển hoặc báo lỗi vế gia công kia chưa giao hàng về.
+    const readyWithData =
+      activePCs.length > 1
+        ? activePCs.filter((p: any) => {
+            const sum = tongHopChuyenKhauTheoMau(lcTarget, p);
+            return sum.ok && (forceRecordDefect || sum.daNhapDuMau);
+          })
+        : [];
+    const targetPCs = readyWithData.length > 0 ? readyWithData : activePCs;
 
     let anyTransferred = false;
-    for (const pc of activePCs) {
+    for (const pc of targetPCs) {
       const plan = prepareStageTransfer({
         lc: lcTarget,
         pc,
@@ -181,7 +200,16 @@ export default function UiMayPage() {
         data={lcCoMay}
         stage="may"
         stageKeyword="may"
-        getStagePC={(lc) => getMayPC(lc)?.[0]}
+        getStagePC={(lc) => {
+          const list = getMayPC(lc);
+          return (
+            list.find((p: any) => sanSangChoCongDoan(lc, p) && p.trangThaiCD === "dang_lam") ||
+            list.find((p: any) => sanSangChoCongDoan(lc, p) && (!p.trangThaiCD || p.trangThaiCD === "cho_giao")) ||
+            list.find((p: any) => sanSangChoCongDoan(lc, p)) ||
+            list[0]
+          );
+        }}
+        getTransferCheckPCs={(lc) => getMayPC(lc)}
         onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
         onReceiveStageClick={(lc) => {
@@ -211,11 +239,14 @@ export default function UiMayPage() {
                 onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
                 renderStatus={
-                  !catDone ? (
-                    <div className="px-3 py-1 bg-amber-50 border border-amber-200 text-xs text-amber-700 font-bold flex items-center gap-1.5 rounded-full">
-                      <Clock className="w-3 h-3" /> Chờ Tổ Cắt ({TRANG_THAI_CD_LABELS[catTT as TrangThaiCongDoan] || "Chờ giao"})
-                    </div>
-                  ) : null
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!catDone && (
+                      <div className="px-3 py-1 bg-amber-50 border border-amber-200 text-xs text-amber-700 font-bold flex items-center gap-1.5 rounded-full">
+                        <Clock className="w-3 h-3" /> Chờ Tổ Cắt ({TRANG_THAI_CD_LABELS[catTT as TrangThaiCongDoan] || "Chờ giao"})
+                      </div>
+                    )}
+                    <BoWaitingReminderButton lc={lc} />
+                  </div>
                 }
                 bangChungSlot={
                   (() => {
@@ -270,6 +301,12 @@ export default function UiMayPage() {
                     const tt = (pc.trangThaiCD as TrangThaiCongDoan) || "cho_giao";
                     const style = TRANG_THAI_CD_STYLE[tt] || TRANG_THAI_CD_STYLE["cho_giao"];
                     const bgStyle = tt === "dang_lam" ? "bg-gradient-to-br from-[#fffef5] to-[#fffcd4] border-amber-200/60 shadow-sm" : style.bg;
+                    const stageReady = sanSangChoCongDoan(lc, pc);
+                    const blockingNames = !stageReady
+                      ? congDoanTienQuyet(lc, pc)
+                          .filter((req: any) => req?.trangThaiCD !== "hoan_thanh")
+                          .map((req: any) => req.tenCongDoan || req.id)
+                      : [];
 
                     return (
                       <div key={pc.id} className={`rounded-2xl border p-5 ${bgStyle} border-current/20 transition-all duration-300 hover:shadow-md`}>
@@ -287,9 +324,11 @@ export default function UiMayPage() {
                         <div className="flex flex-col sm:flex-row gap-2">
                           {tt === "cho_giao" && (
                             <button onClick={() => handleNhanHang(lc, pc)}
-                                    disabled={!catDone}
+                                    disabled={!stageReady}
                                     className="flex-1 py-2.5 rounded-xl bg-teal-500 text-white font-bold text-sm hover:bg-teal-600 transition-colors flex items-center justify-center gap-1.5 shadow-sm shadow-teal-200 disabled:opacity-50 disabled:cursor-not-allowed">
-                              Nhận máy & Bắt đầu làm
+                              {stageReady
+                                ? "Nhận máy & Bắt đầu làm"
+                                : `Chờ ${blockingNames.length > 0 ? blockingNames.join(" / ") : "khâu trước"} xong`}
                             </button>
                           )}
                           

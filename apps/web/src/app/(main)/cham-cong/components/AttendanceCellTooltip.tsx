@@ -7,6 +7,7 @@ import {
   GIO_VAO_CA_CHUAN,
   GIO_VAO_CA_CHU_NHAT,
   GIO_KET_THUC_CA_CHU_NHAT,
+  getOvertimeTimeRange,
   isWorkingSunday,
   isSundayOff,
   isLateArrival,
@@ -49,6 +50,7 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
   const trangThai = record?.trangThai;
   const isDiLam = trangThai === "di-lam" || trangThai === "nua-cong" || trangThai === "di-tre";
   const soGioTangCa = record?.soGioTangCa || 0;
+  const otRange = getOvertimeTimeRange(soGioTangCa, day);
 
   // 1. Trạng thái công
   let statusLabel = isOffSun ? "Chủ Nhật nghỉ tuần" : isWorkSun ? "Chủ Nhật làm việc" : "Chưa chấm / Ngày nghỉ";
@@ -99,13 +101,9 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
     gioRaFormatted = record.gioRa.slice(0, 5);
     gioRaSub = `Bấm lúc ${record.gioRa.length > 5 ? record.gioRa : record.gioRa + ":00"}`;
   } else if (isDiLam) {
-    if (soGioTangCa > 0) {
-      const [h, min] = shiftEnd.split(":").map(Number);
-      const totalMinutes = h * 60 + min + Math.round(soGioTangCa * 60);
-      const endH = Math.floor(totalMinutes / 60) % 24;
-      const endM = totalMinutes % 60;
-      gioRaFormatted = `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
-      gioRaSub = `Dự kiến (+${soGioTangCa}h OT)`;
+    if (otRange) {
+      gioRaFormatted = otRange.end;
+      gioRaSub = `Dự kiến (+${soGioTangCa}h OT từ ${otRange.start})`;
     } else if (isToday) {
       gioRaFormatted = "Đang làm";
       gioRaSub = `Ca ${isWorkSun ? "Chủ Nhật" : "chuẩn"} đến ${shiftEnd.slice(0, 5)}`;
@@ -117,13 +115,8 @@ export function AttendanceCellTooltip({ data }: { data: HoveredCellState }) {
 
   // 4. Số giờ tăng ca
   let tangCaDetail = "0 giờ (Không tăng ca)";
-  if (soGioTangCa > 0) {
-    const [h, min] = shiftEnd.split(":").map(Number);
-    const totalMinutes = h * 60 + min + Math.round(soGioTangCa * 60);
-    const endH = Math.floor(totalMinutes / 60) % 24;
-    const endM = totalMinutes % 60;
-    const endStr = `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
-    tangCaDetail = `+${soGioTangCa} giờ (${shiftEnd.slice(0, 5)} – ${endStr})`;
+  if (otRange) {
+    tangCaDetail = `+${soGioTangCa} giờ (${otRange.start} – ${otRange.end})`;
   }
 
   // 5. Tổng thời gian làm việc

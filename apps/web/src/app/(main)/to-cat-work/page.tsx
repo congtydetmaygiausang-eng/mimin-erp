@@ -335,11 +335,15 @@ export default function CongViecCatPage() {
         onActionClick={(lc) => setViewDetailId(lc.id)}
         onReceiveStageClick={(lc) => handleNhanViec(lc)}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
-        onDeleteClick={(lc) => {
+        onDeleteClick={async (lc) => {
           const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
           if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
-            xoaLenhCat(lc.id, user!);
-            toast.success(`Đã xoá lệnh cắt ${lc.id}`);
+            try {
+              await xoaLenhCat(lc.id, user!);
+              toast.success(`Đã xoá lệnh cắt ${lc.id}`);
+            } catch {
+              // xoaLenhCat đã rollback & hiển thị toast lỗi Supabase
+            }
           }
         }}
         emptyMessage="Chưa có lệnh cắt nào được giao"

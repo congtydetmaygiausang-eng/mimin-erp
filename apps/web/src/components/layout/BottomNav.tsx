@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  LayoutDashboard,
   Scissors,
   ClipboardList,
   Boxes,
@@ -97,7 +96,6 @@ export function BottomNav({ onMenuClick }: { onMenuClick: () => void }) {
   }, [role]);
 
   const navItems: Array<{ href: string; label: string; icon: LucideIcon; perm?: Module }> = [
-    { href: "/dashboard", label: "Tổng quan", icon: LayoutDashboard, perm: "dashboard" },
     ...(workLink ? [workLink] : roleLinks),
     ...(user?.laCongNhan
       ? [{ href: "/cham-cong", label: "Chấm công", icon: CalendarDays, perm: "cham-cong" as Module }]

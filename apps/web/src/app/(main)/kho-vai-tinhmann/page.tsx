@@ -34,7 +34,7 @@ import {
 } from "@/lib/fabric-cost-breakdown";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import ImageLightbox from "@/components/ui/ImageLightbox";
-import { getFabricSwatchImage } from "@/lib/fabric-swatches";
+import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
 
 const LOAI_VAI_OPTIONS = ["Cotton 100%", "Cá sấu", "Polyester 4 chiều"] as const;
 type KhoVaiWithImage = KhoVai & { imageUrl?: string };
@@ -130,7 +130,7 @@ export default function KhoVaiPage() {
 
     const getEffectiveVaiImage = (v: KhoVai) => {
     const custom = vaiImages[v.maVT] || (v as KhoVaiWithImage).imageUrl;
-    if (custom && !custom.includes("1787667") && !custom.includes("1787648")) {
+    if (custom && !custom.includes("1787667") && !custom.includes("1787648") && !isMismatchedLegacySwatch(custom, v.mauSac || v.tenVT, v.maVT)) {
       return custom;
     }
     return getFabricSwatchImage(v.mauSac || v.tenVT, v.maVT);
@@ -1716,7 +1716,7 @@ function getColorHex(mau: string) {
   if (m.includes("kem vàng") || m.includes("kem vang")) return "#fef3c7";
   if (m.includes("kem") || m.includes("cream")) return "#fef9c3";
   if (m.includes("gừng") || m.includes("gung") || m.includes("040")) return "#c28135";
-  if (m.includes("7036") || m.includes("đậu") || m.includes("dau") || m.includes("beige")) return "#cfbe9b";
+  if (m.includes("7036") || m.includes("đậu") || m.includes("dau") || m.includes("beige") || m.includes("begi")) return "#d9c3a3";
   if (m.includes("xám 005") || m.includes("xam 005") || m.includes("005")) return "#69727d";
   if (m.includes("bò 027") || m.includes("bo 027") || m.includes("027")) return "#965b2d";
   if (m.includes("bò 068") || m.includes("bo 068") || m.includes("068")) return "#b56932";
@@ -1744,6 +1744,7 @@ function getColorHex(mau: string) {
   if (m.includes("xám môn") || m.includes("xam mon") || m.includes("109")) return "#99929e";
   if (m.includes("xanh bích") || m.includes("xanh bich") || m.includes("bích")) return "#1d4ed8";
   if (m.includes("xanh ngọc") || m.includes("xanh ngoc")) return "#0d9488";
+  if (m.includes("xanh lá") || m.includes("xanh la") || m === "green") return "#16a34a";
   if (m.includes("đỏ") || m.includes("do")) return "#b91c1c";
   if (m.includes("xám") || m.includes("xam")) return "#94a3b8";
   return "#dfe4ea";

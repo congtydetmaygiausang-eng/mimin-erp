@@ -11,6 +11,7 @@ import { usePhanCong } from "@/lib/data/cong-no-store";
 import { congDoanKeTiep, ghepAoQuanTheoSize, laHangBo, scaleChiTietMauByTarget, tongHopChuyenKhauTheoMau, tongKhaiBao } from "@/lib/data/cong-doan-helper";
 import { isMayStage, isQCStage } from "@/lib/production-stage-order";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { applyStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
 import { useSession } from "@/components/session-provider";
@@ -298,7 +299,7 @@ export default function UiQCPage() {
         quanDuTheoSize: found.ket.quanDuSizes,
       };
     });
-    suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
+    await suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
 
     const chiTietMauQC = perMau.map((x) => ({
       mau: x.mau.ten,
@@ -331,6 +332,25 @@ export default function UiQCPage() {
     if (mayPCs.length === 0) {
       toast.error("Không tìm thấy khâu May để kiểm tra QC.");
       return false;
+    }
+
+    const isBo = laHangBo(lcTarget) || mayPCs.length > 1;
+    if (isBo) {
+      if (mayPCs.length < 2) {
+        toast.error("Hàng Bộ cần đủ cả phần Áo và Quần trước khi QC chuyển sang Khuy nút.", { duration: 6000 });
+        return false;
+      }
+      const undelivered = mayPCs.filter(
+        (p: any) => p.trangThaiCD !== "cho_qc" && p.trangThaiCD !== "hoan_thanh"
+      );
+      if (undelivered.length > 0) {
+        const missingNames = undelivered.map((p: any) => p.tenCongDoan || p.id).join(", ");
+        toast.error(
+          `Chưa thể chuyển sang Khuy nút: [${missingNames}] chưa giao hàng đủ về công ty để QC kiểm tra.`,
+          { duration: 6000 }
+        );
+        return false;
+      }
     }
 
     const plans = mayPCs.map((pc: any) => ({
@@ -387,7 +407,6 @@ export default function UiQCPage() {
     });
 
     const qcPC = mayUpdatedPhanCong.find((p: any) => isQCStage(p));
-    const isBo = laHangBo(lcTarget) || mayPCs.length > 1;
     let nextDsMau: MauVai[] = (lcTarget.dsMau || []) as MauVai[];
     let qcDat = 0;
     let qcLoi = 0;
@@ -499,7 +518,7 @@ export default function UiQCPage() {
   }
 
   // QC xác nhận ĐẠT cho 1 công đoạn may cụ thể
-  function handleDatPC(lc: any, pc: any) {
+  async function handleDatPC(lc: any, pc: any) {
     const key = `${lc.id}_${pc.id}`;
     const slDat = slDatInput[key] ?? 0;
     const slLoi = slLoiInput[key] ?? 0;
@@ -552,7 +571,7 @@ export default function UiQCPage() {
           tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [qcPC.id]: maySizes }
         };
       });
-      suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
+      await suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
       
       const chiTietMauQC = scaleChiTietMauByTarget(pc?.chiTietMau, slDatTichLuy, slLoi, lc.dsMau);
       
@@ -712,6 +731,7 @@ export default function UiQCPage() {
                 lc={lc}
                 onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
+                renderStatus={<BoWaitingReminderButton lc={lc} />}
                 bangChungSlot={
                   (() => {
                     if (!qcPC || (!qcPC.bangChungURLs?.length && !qcPC.chuKy)) return null;
@@ -1031,19 +1051,26 @@ export default function UiQCPage() {
                   
                   {(() => {
                     const allMayDone = mayPCs.length > 0 && mayPCs.every((pc: any) => pc.trangThaiCD === "hoan_thanh");
-                    const isBo = (lc.loaiLenh || "").toLowerCase().includes("bo");
-                    
-                    if (isBo && mayPCs.length < 2 && allMayDone) {
+                    const isBo = laHangBo(lc) || mayPCs.length > 1;
+                    const missingMayPCs = mayPCs.filter((pc: any) => pc.trangThaiCD !== "hoan_thanh");
+                    const hasAnyDelivered = mayPCs.some((pc: any) => pc.trangThaiCD === "cho_qc" || pc.trangThaiCD === "hoan_thanh");
+
+                    if (isBo && (mayPCs.length < 2 || missingMayPCs.length > 0) && hasAnyDelivered) {
+                      const missingText = missingMayPCs.map((p: any) => p.tenCongDoan || p.id).join(", ");
                       return (
                         <div className="mt-6 bg-amber-50 border border-amber-200 rounded-xl p-6 text-center space-y-3">
                           <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto" />
                           <div className="text-amber-800 font-black text-lg">
-                            ⚠️ Đang chờ đủ Bộ!
+                            ⚠️ Đang chờ đủ Bộ Áo + Quần!
                           </div>
-                          <p className="text-sm text-amber-700 font-bold max-w-sm mx-auto leading-relaxed">
-                            Lệnh cắt này là <b>hàng Bộ</b>, nhưng hiện tại QC mới nhận và duyệt xong 1 thành phần (Áo hoặc Quần).
-                            <br/>Vui lòng chờ phân công và kiểm tra nốt thành phần còn lại để tiến hành Ghép Bộ!
+                          <p className="text-sm text-amber-700 font-bold max-w-md mx-auto leading-relaxed">
+                            Lệnh cắt này là <b>hàng Bộ</b>. Phần chưa hoàn tất QC / chưa giao về:{" "}
+                            <b>{missingText || "Thành phần còn lại"}</b>.
+                            <br />Chưa thể chuyển tiếp sang <b>Khuy nút</b> cho tới khi đủ cả Áo lẫn Quần và ghép bộ xong!
                           </p>
+                          <div className="flex justify-center pt-1">
+                            <BoWaitingReminderButton lc={lc} />
+                          </div>
                         </div>
                       );
                     }

@@ -11,7 +11,20 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ejcuqyaiwab
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_jjxSsC-ADuxGWpWfH6KI5g_3EgU1ADd";
 
 // Re-export từ sync-helper để các store dùng tiện
-export { supabaseUpsert, supabaseDelete, supabaseFetchAll, supabaseFetchAllRaw, supabaseUpsertRaw, useSupabaseSync, checkSupabase, camelToSnake } from "./sync-helper";
+export {
+  supabaseUpsert,
+  supabaseDelete,
+  supabaseFetchAll,
+  supabaseFetchAllRaw,
+  supabaseUpsertRaw,
+  useSupabaseSync,
+  checkSupabase,
+  camelToSnake,
+  enqueueSupabaseRead,
+  shouldSkipBackgroundSync,
+  markSupabaseFailure,
+  recordSupabaseSuccess,
+} from "./sync-helper";
 
 // Tạo client chỉ khi có config thật
 // 2026-08-03: BẬT lại sau khi sếp Sang apply schema (commit 9ae0b4b)
@@ -35,20 +48,43 @@ export const supabase: SupabaseClient | null = isSupabaseEnabled
 let directoryClient: SupabaseClient | null = null;
 export async function fetchAccountDisplayProfile(email: string, employeeCode?: string): Promise<AccountDisplayProfile> {
   const client = supabase || (directoryClient ??= createClient(supabaseUrl, supabaseAnonKey));
-  const { data: account, error: accountError } = await client.from("users").select('name,"chucVu","maNV"').eq("email", email.trim().toLowerCase()).maybeSingle();
-  const columns = "ho_ten,avatar_url,chuc_vu";
-  const byEmail = await client.from("nhan_su").select(columns).eq("email", email.trim().toLowerCase()).maybeSingle();
-  const code = account?.maNV || employeeCode;
-  const byCode = !byEmail.data && code ? await client.from("nhan_su").select(columns).eq("ma_nv", code).maybeSingle() : null;
-  const employee = byEmail.data || byCode?.data;
-  if (!employee && !account && (accountError || byEmail.error || byCode?.error)) throw new Error("Không tải được hồ sơ tài khoản từ Supabase");
-  let avatar = typeof employee?.avatar_url === "string" ? employee.avatar_url : undefined;
-  if (avatar?.startsWith("nhan-su/")) {
-    const { data, error } = await client.storage.from("employee-documents").createSignedUrl(avatar, 3600);
-    avatar = error ? undefined : data?.signedUrl;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const { data: account, error: accountError } = await client
+      .from("users")
+      .select('name,"chucVu","maNV"')
+      .eq("email", email.trim().toLowerCase())
+      .abortSignal(controller.signal)
+      .maybeSingle();
+    const columns = "ho_ten,avatar_url,chuc_vu";
+    const byEmail = await client
+      .from("nhan_su")
+      .select(columns)
+      .eq("email", email.trim().toLowerCase())
+      .abortSignal(controller.signal)
+      .maybeSingle();
+    const code = account?.maNV || employeeCode;
+    const byCode = !byEmail.data && code
+      ? await client
+          .from("nhan_su")
+          .select(columns)
+          .eq("ma_nv", code)
+          .abortSignal(controller.signal)
+          .maybeSingle()
+      : null;
+    const employee = byEmail.data || byCode?.data;
+    if (!employee && !account && (accountError || byEmail.error || byCode?.error)) throw new Error("Không tải được hồ sơ tài khoản từ Supabase");
+    let avatar = typeof employee?.avatar_url === "string" ? employee.avatar_url : undefined;
+    if (avatar?.startsWith("nhan-su/")) {
+      const { data, error } = await client.storage.from("employee-documents").createSignedUrl(avatar, 3600);
+      avatar = error ? undefined : data?.signedUrl;
+    }
+    if (avatar && !/^(https?:\/\/|\/[^/])/.test(avatar)) avatar = undefined;
+    return { name: employee?.ho_ten || account?.name || undefined, title: employee?.chuc_vu || account?.chucVu || undefined, avatar };
+  } finally {
+    clearTimeout(timer);
   }
-  if (avatar && !/^(https?:\/\/|\/[^/])/.test(avatar)) avatar = undefined;
-  return { name: employee?.ho_ten || account?.name || undefined, title: employee?.chuc_vu || account?.chucVu || undefined, avatar };
 }
 export async function fetchAccountDirectory(): Promise<AccountDirectoryEntry[]> {
   const client = supabase || (directoryClient ??= createClient(supabaseUrl, supabaseAnonKey));

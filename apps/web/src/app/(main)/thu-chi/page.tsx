@@ -73,6 +73,7 @@ import {
 } from "@/lib/data/thu-chi";
 import { ImageUploader, type UploadedFile } from "@/components/ui/ImageUploader";
 import ImageLightbox from "@/components/ui/ImageLightbox";
+import { Portal } from "@/components/ui/Portal";
 import { REAL_NHAN_VIEN } from "@/lib/real-workflow-data";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 
@@ -1882,56 +1883,59 @@ export default function ThuChiPage() {
 
       {/* ==================== MODAL THÊM / CHỈNH SỬA PHIẾU THU CHI ==================== */}
       {showModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
-          onClick={handleCloseModal}
-        >
+        <Portal>
           <div
-            className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl p-6"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+            onClick={handleCloseModal}
           >
-            {/* Header modal */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-white/10">
-              <div className="flex items-center gap-2.5">
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-md ${
-                    formLoai === "thu"
-                      ? "bg-gradient-to-tr from-emerald-500 to-teal-400 shadow-emerald-500/20"
-                      : "bg-gradient-to-tr from-rose-500 to-red-500 shadow-rose-500/20"
-                  }`}
-                >
-                  {formLoai === "thu" ? <ArrowDownLeft className="h-5 w-5" /> : <ArrowUpRight className="h-5 w-5" />}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                      {editingItem
-                        ? `Sửa Phiếu: ${editingItem.id}`
-                        : formLoai === "thu"
-                        ? "Lập Phiếu Thu Tiền Mới"
-                        : "Lập Phiếu Chi Tiền Mới"}
-                    </h3>
-                    {editingItem && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300">
-                        Chế độ chỉnh sửa
-                      </span>
-                    )}
+            <div
+              className="relative w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header modal cố định */}
+              <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 dark:border-white/10 shrink-0 bg-white dark:bg-slate-900">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-md shrink-0 ${
+                      formLoai === "thu"
+                        ? "bg-gradient-to-tr from-emerald-500 to-teal-400 shadow-emerald-500/20"
+                        : "bg-gradient-to-tr from-rose-500 to-red-500 shadow-rose-500/20"
+                    }`}
+                  >
+                    {formLoai === "thu" ? <ArrowDownLeft className="h-5 w-5" /> : <ArrowUpRight className="h-5 w-5" />}
                   </div>
-                  <p className="text-xs text-slate-500">
-                    Tài khoản nhập: <b className="text-slate-700 dark:text-slate-300">{user?.name || "Người dùng"}</b> ({user?.email || "Local"})
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+                        {editingItem
+                          ? `Sửa Phiếu: ${editingItem.id}`
+                          : formLoai === "thu"
+                          ? "Lập Phiếu Thu Tiền Mới"
+                          : "Lập Phiếu Chi Tiền Mới"}
+                      </h3>
+                      {editingItem && (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300">
+                          Chế độ chỉnh sửa
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 truncate">
+                      Tài khoản nhập: <b className="text-slate-700 dark:text-slate-300">{user?.name || "Người dùng"}</b> ({user?.email || "Local"})
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleCloseModal}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition shrink-0"
+                  aria-label="Đóng"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleCloseModal}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <form onSubmit={handleSubmitForm} className="mt-5 space-y-5">
+              <form onSubmit={handleSubmitForm} className="flex flex-col flex-1 min-h-0">
+                <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
               {/* Chọn nhanh: Chi tiền / Thu tiền */}
               <div className="grid grid-cols-2 gap-3">
                 <button
@@ -2357,68 +2361,72 @@ export default function ThuChiPage() {
                 />
               </div>
 
-              {/* Đính kèm ảnh hóa đơn / bill chứng từ */}
-              <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-4 bg-slate-50/50 dark:bg-slate-800/40">
-                <ImageUploader
-                  files={formUploadedFiles}
-                  onChange={setFormUploadedFiles}
-                  category="Chứng từ thu chi"
-                  label="Ảnh Hóa Đơn / Bill Chuyển Khoản / Phiếu Thu Chi"
-                  hint="Chụp ảnh biên lai, hóa đơn đỏ, bill chuyển khoản hoặc phiếu ăn (tối đa 5MB)"
-                  multiple={true}
-                />
-              </div>
-
-              {/* Nút hành động */}
-              <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-white/10">
-                {editingItem ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const id = editingItem.id;
-                      handleCloseModal();
-                      setDeletingId(id);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-400 transition"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Xóa phiếu này</span>
-                  </button>
-                ) : (
-                  <div />
-                )}
-
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleCloseModal}
-                    className="px-4 py-2.5 rounded-xl text-xs md:text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                  >
-                    Hủy bỏ
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs md:text-sm font-bold text-white shadow-md transition disabled:opacity-50 ${
-                      formLoai === "thu"
-                        ? "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/25"
-                        : "bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-700 hover:to-red-700 shadow-rose-500/25"
-                    }`}
-                  >
-                    {isSubmitting && <RefreshCw className="w-4 h-4 animate-spin" />}
-                    <span>{editingItem ? "Cập Nhật Phiếu" : formLoai === "thu" ? "Lưu Khoản Thu" : "Lưu Khoản Chi"}</span>
-                  </button>
+                {/* Đính kèm ảnh hóa đơn / bill chứng từ */}
+                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-4 bg-slate-50/50 dark:bg-slate-800/40">
+                  <ImageUploader
+                    files={formUploadedFiles}
+                    onChange={setFormUploadedFiles}
+                    category="Chứng từ thu chi"
+                    label="Ảnh Hóa Đơn / Bill Chuyển Khoản / Phiếu Thu Chi"
+                    hint="Chụp ảnh biên lai, hóa đơn đỏ, bill chuyển khoản hoặc phiếu ăn (tối đa 5MB)"
+                    multiple={true}
+                  />
                 </div>
-              </div>
-            </form>
+                </div>
+
+                {/* Footer hành động luôn ghim cố định cuối modal (không bị BottomNav/bàn phím che) */}
+                <div className="shrink-0 px-4 sm:px-6 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-2.5">
+                  {editingItem ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const id = editingItem.id;
+                        handleCloseModal();
+                        setDeletingId(id);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-400 transition shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Xóa phiếu này</span>
+                      <span className="sm:hidden">Xóa</span>
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+
+                  <div className="flex items-center gap-2 sm:gap-2.5 ml-auto">
+                    <button
+                      type="button"
+                      onClick={handleCloseModal}
+                      className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs md:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    >
+                      Hủy bỏ
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className={`flex items-center gap-2 px-5 sm:px-6 py-2.5 rounded-xl text-xs md:text-sm font-bold text-white shadow-md transition disabled:opacity-50 ${
+                        formLoai === "thu"
+                          ? "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/25"
+                          : "bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-700 hover:to-red-700 shadow-rose-500/25"
+                      }`}
+                    >
+                      {isSubmitting && <RefreshCw className="w-4 h-4 animate-spin" />}
+                      <span>{editingItem ? "Cập Nhật Phiếu" : formLoai === "thu" ? "Lưu Khoản Thu" : "Lưu Khoản Chi"}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
+        </Portal>
       )}
 
       {/* ==================== MODAL XEM CHI TIẾT & ẢNH BILL ==================== */}
       {viewingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-fade-in">
-          <div className="relative w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl p-6">
+        <Portal>
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-fade-in">
+            <div className="relative w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl p-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/10">
               <div className="flex items-center gap-2">
                 <span
@@ -2683,40 +2691,43 @@ export default function ThuChiPage() {
                 </div>
               </div>
             </div>
+            </div>
           </div>
-        </div>
+        </Portal>
       )}
 
       {/* ==================== MODAL XÁC NHẬN XOÁ ==================== */}
       {deletingId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl p-6 text-center">
-            <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 mb-3">
-              <Trash2 className="w-6 h-6" />
-            </div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">Xác nhận xoá phiếu thu chi</h3>
-            <p className="text-xs text-slate-500 mt-1.5">
-              Bạn có chắc chắn muốn xoá phiếu <b className="font-mono text-slate-800 dark:text-slate-200">{deletingId}</b>? Hành động này không thể hoàn tác.
-            </p>
+        <Portal>
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl p-6 text-center">
+              <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 mb-3">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">Xác nhận xoá phiếu thu chi</h3>
+              <p className="text-xs text-slate-500 mt-1.5">
+                Bạn có chắc chắn muốn xoá phiếu <b className="font-mono text-slate-800 dark:text-slate-200">{deletingId}</b>? Hành động này không thể hoàn tác.
+              </p>
 
-            <div className="flex items-center justify-center gap-2.5 mt-5">
-              <button
-                onClick={() => setDeletingId(null)}
-                className="flex-1 px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 transition"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                onClick={handleDeleteConfirm}
-                disabled={isDeleting}
-                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition disabled:opacity-50"
-              >
-                {isDeleting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                <span>{isDeleting ? "Đang xoá..." : "Xác nhận xoá"}</span>
-              </button>
+              <div className="flex items-center justify-center gap-2.5 mt-5">
+                <button
+                  onClick={() => setDeletingId(null)}
+                  className="flex-1 px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 transition"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  onClick={handleDeleteConfirm}
+                  disabled={isDeleting}
+                  className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition disabled:opacity-50"
+                >
+                  {isDeleting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isDeleting ? "Đang xoá..." : "Xác nhận xoá"}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </Portal>
       )}
 
       {/* ==================== LIGHTBOX PHÓNG TO & XOAY ẢNH CHỨNG TỪ ==================== */}

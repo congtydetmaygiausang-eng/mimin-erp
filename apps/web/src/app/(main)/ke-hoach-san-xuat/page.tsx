@@ -25,7 +25,7 @@ export default function KeHoachSXPage() {
   const router = useRouter();
   const { user } = useSession();
   const { khsx, themKHSX, suaKHSX, xoaKHSX, anNhieuKHSX, xoaNhieuKHSX } = useKHSX();
-  const { dsLenhCat, themLenhCat } = useLenhCat();
+  const { dsLenhCat, themLenhCat, xoaLenhCat } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
 
   // Tab chính: Theo Mã / Kế Hoạch 30 Ngày / Kế Hoạch Tháng (MRP) / Điều Phối Lệnh Cắt
@@ -371,15 +371,14 @@ export default function KeHoachSXPage() {
           .select();
 
         if (!updateData || updateData.length === 0) {
-          await supabase.from("lenh_cat").delete().eq("id", savedId);
-          const { data: checkData } = await supabase.from("khsx").select("lenhCatId").eq("id", item.id).single();
+          const { data: checkData } = await supabase.from("khsx").select("lenhCatId").eq("id", item.id).maybeSingle();
           const existingLenhCatId = checkData && checkData.lenhCatId !== "" ? checkData.lenhCatId : null;
-
-          toast.error(`Trùng lặp: Kế hoạch này vừa được tạo Lệnh Cắt (${existingLenhCatId || "khác"}) cùng lúc!`);
           if (existingLenhCatId) {
+            await xoaLenhCat(savedId, user as any);
+            toast.error(`Trùng lặp: Kế hoạch này vừa được tạo Lệnh Cắt (${existingLenhCatId}) cùng lúc!`);
             suaKHSX(item.id, { lenhCatId: existingLenhCatId }, null);
+            return;
           }
-          return;
         }
       }
 

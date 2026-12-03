@@ -54,6 +54,45 @@ export const isNhapKhoStage = (stage: StageIdentity) => {
   return name.includes("nhap kho") || id === "nhapkho";
 };
 
+export type BoComponentTarget = "ao" | "quan" | "bo";
+
+/**
+ * Xác định công đoạn In/Thêu đang áp dụng cho Áo, Quần, hay Nguyên bộ.
+ * Với Set Bộ: "Chỉ Áo" (`in_theu_ao`) không chặn nhánh May quần; "Chỉ Quần" (`in_theu_quan`) không chặn May áo.
+ */
+export function getInTheuTarget(stage?: StageIdentity | null): BoComponentTarget {
+  if (!stage) return "bo";
+  const id = compactId(stage.id);
+  const name = normalize(stage.tenCongDoan || "");
+  if (id.endsWith("ao") || (/\bao\b/.test(name) && !/\bquan\b/.test(name) && !/\bbo\b/.test(name))) {
+    return "ao";
+  }
+  if (id.endsWith("quan") || (/\bquan\b/.test(name) && !/\bao\b/.test(name) && !/\bbo\b/.test(name))) {
+    return "quan";
+  }
+  return "bo";
+}
+
+export function getInTheuTargetLabel(target: BoComponentTarget): string {
+  if (target === "ao") return "Chỉ Áo";
+  if (target === "quan") return "Chỉ Quần";
+  return "Nguyên bộ";
+}
+
+/** Xác định công đoạn May thuộc vế Áo, Quần, hay chung cả Bộ. */
+export function getMayComponent(stage?: StageIdentity | null): BoComponentTarget {
+  if (!stage || !isMayStage(stage)) return "bo";
+  const id = compactId(stage.id);
+  const name = normalize(stage.tenCongDoan || "");
+  if (id.includes("mayao") || id.endsWith("ao") || (/\bao\b/.test(name) && !/\bquan\b/.test(name))) {
+    return "ao";
+  }
+  if (id.includes("mayquan") || id.endsWith("quan") || (/\bquan\b/.test(name) && !/\bao\b/.test(name))) {
+    return "quan";
+  }
+  return "bo";
+}
+
 export function productionStageRank(stage: StageIdentity): number {
   // Names also identify assignments whose IDs are generated rather than stage codes.
   if (isCuttingStage(stage)) return 0;
