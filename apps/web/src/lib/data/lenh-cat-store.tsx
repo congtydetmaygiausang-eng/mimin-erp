@@ -292,6 +292,11 @@ export type BangCOGS = {
   // Aliases cho UI hiển thị (Antigravity dùng trong page.tsx)
   giaVon1SP?: number;       // = giaVonBinhQuan
   tongGiaVon?: number;      // = giaVonBinhQuan * tongSL
+
+  // Số kg vải ĐÃ TRỪ khỏi kho của lệnh này, theo từng mã vải: { "VAI-01": 62.24 }.
+  // Chỉ ghi khi lệnh "Lưu & chuyển khâu". Dùng để lần lưu sau chỉ xử lý phần CHÊNH
+  // LỆCH (xuất thêm / hoàn lại), tránh trừ kho 2 lần khi sửa & lưu lại lệnh cũ.
+  khoDaTru?: Record<string, number>;
 };
 
 export type LenhCat = RecordAssignment & {
