@@ -36,7 +36,6 @@ import {
 import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { SIZE_RATIO_5SIZE, SIZE_RATIO_4SIZE, SIZE_RATIO_4SIZE_L3XL, SIZE_RATIO_PRESETS, loadCustomSizeRatioPresets } from "@/lib/size-ratio-presets";
-import { MAU_VAI, NHOM_MAU } from "@/lib/color-palette";
 import { uploadProductFile } from "@/lib/product-upload";
 import { getAllInventory, syncInventoryWithSupabase } from "@/lib/inventory-engine";
 import { loadSharedSizeRatioPresets, type SizeRatioPreset } from "@/lib/size-ratio-presets";
@@ -486,14 +485,19 @@ const splitDiagramFiles = (value?: any) => {
   return { file: value, image: "" };
 };
 
-// Màu phối chỉ mang tính tham khảo (không tính định mức) nên cho phép chọn BẤT KỲ màu
-// nào khác — kể cả cùng nhóm với màu chính (vd: vải ĐEN vẫn phối được với ĐEN khác tông).
-// Chỉ loại màu trùng tên chính nó và các màu đã chọn rồi.
-const getDistinctColorOptions = (baseColor: string, selectedColors: string[] = []) => {
-  return MAU_VAI.filter(color =>
-    color.ten !== baseColor &&
-    !selectedColors.includes(color.ten)
-  );
+// Màu phối lấy đúng theo bảng mã màu vải THỰC TẾ trong Kho Vải (không phải bảng màu
+// chuẩn ảo MAU_VAI) — vẫn chỉ mang tính tham khảo cho thợ may, KHÔNG tính vào định
+// mức và KHÔNG trừ tồn kho (chỉ lưu lại tên màu để ghi chú phối màu gì).
+const getDistinctKhoVaiColorNames = (khoVai: KhoVai[], baseColor: string, selectedColors: string[] = []): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const v of khoVai) {
+    const ten = (v.mauSac || (v as any).tenChuan || v.tenVT || "").trim();
+    if (!ten || ten === baseColor || selectedColors.includes(ten) || seen.has(ten)) continue;
+    seen.add(ten);
+    result.push(ten);
+  }
+  return result.sort((a, b) => a.localeCompare(b, "vi"));
 };
 
 const isQuanStage = (tenCongDoan: string) => {
@@ -3738,12 +3742,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                     }}
                                   >
                                     <option value="">+ Thêm màu phối...</option>
-                                    {NHOM_MAU.map((nhom) => (
-                                      <optgroup key={nhom} label={nhom}>
-                                        {getDistinctColorOptions(mau.ten, mau.mauPhoi || []).filter((sw) => sw.nhom === nhom).map((sw) => (
-                                          <option key={sw.id} value={sw.ten}>{sw.ten}</option>
-                                        ))}
-                                      </optgroup>
+                                    {getDistinctKhoVaiColorNames(khoVaiReals, mau.ten, mau.mauPhoi || []).map((ten) => (
+                                      <option key={ten} value={ten}>{ten}</option>
                                     ))}
                                   </select>
                                 </div>
@@ -3861,12 +3861,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                     }}
                                   >
                                     <option value="">+ Thêm màu phối...</option>
-                                    {NHOM_MAU.map((nhom) => (
-                                      <optgroup key={nhom} label={nhom}>
-                                        {getDistinctColorOptions(mau.ten, mau.mauPhoi || []).filter((sw) => sw.nhom === nhom).map((sw) => (
-                                          <option key={sw.id} value={sw.ten}>{sw.ten}</option>
-                                        ))}
-                                      </optgroup>
+                                    {getDistinctKhoVaiColorNames(khoVaiReals, mau.ten, mau.mauPhoi || []).map((ten) => (
+                                      <option key={ten} value={ten}>{ten}</option>
                                     ))}
                                   </select>
                                 </div>
@@ -4184,12 +4180,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP }: { isOpen: b
                                       }}
                                     >
                                       <option value="">+ Thêm màu phối...</option>
-                                      {NHOM_MAU.map((nhom) => (
-                                        <optgroup key={nhom} label={nhom}>
-                                          {getDistinctColorOptions(mau.ten, (mau as any).mauPhoiQuan || mau.mauPhoi || []).filter((sw) => sw.nhom === nhom).map((sw) => (
-                                            <option key={sw.id} value={sw.ten}>{sw.ten}</option>
-                                          ))}
-                                        </optgroup>
+                                      {getDistinctKhoVaiColorNames(khoVaiReals, mau.ten, (mau as any).mauPhoiQuan || mau.mauPhoi || []).map((ten) => (
+                                        <option key={ten} value={ten}>{ten}</option>
                                       ))}
                                     </select>
                                   </div>
