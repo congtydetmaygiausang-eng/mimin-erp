@@ -1613,11 +1613,16 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   // màu phối quần (Bộ). Màu quần chính lấy từ mã vải quần đã chọn trong Kho vải.
   const resolveMauBoCo = (mau: MauVai): string => {
     switch (mau.boCoTheoMau) {
-      case "ao": return mau.ten || "";
+      case "ao": {
+        // Lấy đúng tên màu theo MÃ VẢI đã chọn trong Kho (không dùng tên tự gõ ở ô
+        // "Ảnh màu áo" vì tên đó chỉ là nhãn hiển thị, có thể không khớp mã vải thật).
+        const v = khoVaiReals.find(x => x.maVT === mau.maVai);
+        return v?.mauSac || v?.mauChuan || v?.tenChuan || v?.tenVT || mau.ten || "";
+      }
       case "phoiAo": return (mau.mauPhoi && mau.mauPhoi[0]) || "";
       case "quan": {
         const v = khoVaiReals.find(x => x.maVT === mau.maVaiQuan);
-        return v?.mauSac || v?.tenChuan || v?.tenVT || "";
+        return v?.mauSac || v?.mauChuan || v?.tenChuan || v?.tenVT || "";
       }
       case "phoiQuan": return (mau.mauPhoiQuan && mau.mauPhoiQuan[0]) || (mau.mauPhoi && mau.mauPhoi[0]) || "";
       default: return "";
