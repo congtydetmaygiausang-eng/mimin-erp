@@ -198,6 +198,107 @@ const getVaiOptionLabel = (vai: KhoVai) => {
   return `${vai.maMoi || vai.maVT} - ${vai.mauSac || vai.tenChuan || vai.tenVT} — [${donGiaStr}] — Tồn: ${formatTonKhoVai(tonKho)} kg (~${soCay} cây)`;
 };
 
+/** Số kg vải cần cho lệnh cắt, gộp theo từng mã vải: SL dự kiến × định mức (áo + quần). */
+export function tinhKgVaiCanTheoMaVai(dsMau: MauVai[], isBo: boolean): Record<string, number> {
+  const can: Record<string, number> = {};
+  for (const m of dsMau) {
+    const sl = Number(m.slDuKien) || 0;
+    if (sl <= 0) continue;
+    const dmAo = Number(m.dinhMuc) || 0;
+    if (m.maVai && dmAo > 0) can[m.maVai] = (can[m.maVai] || 0) + sl * dmAo;
+    const dmQuan = Number(m.dinhMucQuan) || 0;
+    if (isBo && m.maVaiQuan && dmQuan > 0) can[m.maVaiQuan] = (can[m.maVaiQuan] || 0) + sl * dmQuan;
+  }
+  return can;
+}
+
+/**
+ * Trừ tồn kho vải theo đúng định mức của lệnh cắt. CHỈ gọi khi "Lưu & chuyển khâu"
+ * (lệnh đã thực sự đẩy xuống xưởng) — lưu nháp / hoàn tất lệnh KHÔNG trừ kho.
+ *
+ * Chống trừ đúp: lệnh ghi lại số kg đã trừ của từng mã vải trong bangCOGS.khoDaTru.
+ * Mỗi lần chuyển khâu chỉ xử lý phần CHÊNH LỆCH so với lần trước:
+ *   - cần nhiều hơn đã trừ  → xuất thêm phần thiếu
+ *   - cần ít hơn (giảm SL / đổi mã vải) → hoàn lại kho phần dư
+ * Nhờ vậy sửa & lưu lại nhiều lần tồn kho vẫn đúng, không bị trừ chồng.
+ */
+export async function truTonKhoVaiTheoLenhCat(args: {
+  lenhId: string;
+  dsMau: MauVai[];
+  isBo: boolean;
+  khoDaTruCu: Record<string, number>;
+  nguoiThucHien: string;
+}): Promise<{ khoDaTruMoi: Record<string, number>; daXuat: string[]; daHoan: string[]; loi: string[] }> {
+  const { lenhId, dsMau, isBo, khoDaTruCu, nguoiThucHien } = args;
+  const khoDaTruMoi: Record<string, number> = { ...khoDaTruCu };
+  const daXuat: string[] = [];
+  const daHoan: string[] = [];
+  const loi: string[] = [];
+
+  const { supabase } = await import("@/lib/supabase/client");
+  if (!supabase) {
+    loi.push("Chưa kết nối được Supabase nên chưa trừ được kho vải.");
+    return { khoDaTruMoi, daXuat, daHoan, loi };
+  }
+
+  const can = tinhKgVaiCanTheoMaVai(dsMau, isBo);
+  const tatCaMa = Array.from(new Set([...Object.keys(can), ...Object.keys(khoDaTruCu)]));
+
+  for (const maVT of tatCaMa) {
+    const canKg = can[maVT] || 0;
+    const daTruKg = khoDaTruCu[maVT] || 0;
+    const delta = canKg - daTruKg; // >0: xuất thêm | <0: hoàn lại kho
+    if (Math.abs(delta) < 0.0001) { khoDaTruMoi[maVT] = canKg; continue; }
+
+    const { data: row, error: selErr } = await supabase
+      .from("kho").select("ton_kho,ten_vt").eq("sku", maVT).maybeSingle();
+    if (selErr || !row) {
+      loi.push(`${maVT}: không đọc được tồn kho${selErr ? ` (${selErr.message})` : " (không có mã này trong kho)"}`);
+      continue;
+    }
+
+    const tonCu = Number(row.ton_kho) || 0;
+    // Xuất không vượt quá tồn thực tế; hoàn lại thì luôn hoàn đủ.
+    const thayDoi = delta > 0 ? Math.min(delta, tonCu) : delta;
+    const tonMoi = tonCu - thayDoi;
+
+    const { error: updErr } = await supabase.from("kho").update({ ton_kho: tonMoi }).eq("sku", maVT);
+    if (updErr) { loi.push(`${maVT}: lỗi cập nhật tồn kho (${updErr.message})`); continue; }
+
+    await supabase.from("giao_dich_kho").insert({
+      id: `GD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      ngay: new Date().toISOString(),
+      loai: thayDoi > 0 ? "XUAT" : "NHAP",
+      loai_kho: "Vai",
+      ma_vt: maVT,
+      ten_vt: row.ten_vt || maVT,
+      so_luong: Math.abs(thayDoi),
+      don_vi: "kg",
+      don_gia: 0,
+      thanh_tien: 0,
+      nguoi_thuc_hien: nguoiThucHien,
+      ghi_chu: thayDoi > 0
+        ? `Xuất vải cắt lệnh ${lenhId}`
+        : `Hoàn vải về kho do điều chỉnh lệnh ${lenhId}`,
+    }).then(({ error }) => {
+      if (error) console.warn(`[lenh-cat] Không ghi được giao dịch kho cho ${maVT}:`, error.message);
+    });
+
+    khoDaTruMoi[maVT] = daTruKg + thayDoi;
+    const ten = row.ten_vt || maVT;
+    if (thayDoi > 0) {
+      daXuat.push(`${ten}: -${formatTonKhoVai(thayDoi)} kg (còn ${formatTonKhoVai(tonMoi)} kg)`);
+      if (delta - thayDoi > 0.0001) {
+        loi.push(`${ten}: kho chỉ còn ${formatTonKhoVai(tonCu)} kg, thiếu ${formatTonKhoVai(delta - thayDoi)} kg so với định mức lệnh`);
+      }
+    } else {
+      daHoan.push(`${ten}: +${formatTonKhoVai(-thayDoi)} kg (còn ${formatTonKhoVai(tonMoi)} kg)`);
+    }
+  }
+
+  return { khoDaTruMoi, daXuat, daHoan, loi };
+}
+
 const INTERNAL_NAMES: Record<string, string> = {
   "XUONG_NHA": "Xưởng nhà",
   "TO_CAT": "Tổ cắt",
@@ -2102,12 +2203,16 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     savingRef.current = true;
     setIsSaving(true);
     try {
-    const cogsData = {
+    // Giữ lại dấu vết kg vải đã trừ kho của lệnh (nếu có) — nếu không truyền lại thì
+    // suaLenhCat sẽ ghi đè bangCOGS và làm mất, dẫn tới lần chuyển khâu sau bị trừ đúp.
+    const khoDaTruCu = (editing?.bangCOGS as BangCOGS | undefined)?.khoDaTru || {};
+    const cogsData: BangCOGS = {
       tongTienVai,
       tongTienPhuLieu,
       giaCong1SP,
       tongChiPhiCoDinh,
-      giaVonBinhQuan
+      giaVonBinhQuan,
+      ...(Object.keys(khoDaTruCu).length > 0 ? { khoDaTru: khoDaTruCu } : {}),
     };
 
     const finalDsMau = dsMau.map(m => {
@@ -2124,6 +2229,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
     const catStage = phanCong.find(x => x.tenCongDoan?.toLowerCase().includes("cắt") || x.tenCongDoan?.toLowerCase().includes("cat"));
     const actualPhuTrachCat = catStage?.nguoiMa || phuTrachCat || "";
+    let lenhIdDaLuu = "";
 
     if (editing) {
       try {
@@ -2173,6 +2279,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         fileGocInTheu,
         ghiChuInTheu,
       }, user || getFallbackUser());
+      lenhIdDaLuu = editing.id;
       toast.success(`Đã cập nhật Lệnh Cắt ${editing.id} với trạng thái: ${status === "DaTao" ? "Đã tạo" : status === "Nhap" ? "Bản nháp" : "Chuyển tiếp"}`);
       // Tự động đồng bộ hình ảnh & dsMau sang Kế hoạch sản xuất tương ứng
       try {
@@ -2240,6 +2347,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         nguoiTao: user?.name || "Nguyễn Thị Ngọc Giàu"
       }, user || getFallbackUser());
       finalId = savedLenh?.id || candidateId;
+      lenhIdDaLuu = finalId;
       } catch (e: any) {
         // Giữ nguyên modal + dữ liệu đang nhập để không mất công nhập lại.
         toast.error(e?.message || "Không tạo được lệnh cắt. Vui lòng thử lại.");
@@ -2261,6 +2369,43 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       }
       localStorage.removeItem("lenhCatDraft");
     }
+
+    // TRỪ TỒN KHO VẢI — chỉ khi "Lưu & chuyển khâu" (lệnh đã đẩy xuống xưởng).
+    // Lưu nháp / Hoàn tất lệnh KHÔNG trừ kho. Chạy sau khi lệnh đã lưu thành công để
+    // nếu bước trừ kho có lỗi thì dữ liệu lệnh vẫn còn, lần lưu sau tự trừ bù phần thiếu.
+    if (status === "ChuyenTiep" && lenhIdDaLuu) {
+      try {
+        const kq = await truTonKhoVaiTheoLenhCat({
+          lenhId: lenhIdDaLuu,
+          dsMau: finalDsMau,
+          isBo,
+          khoDaTruCu,
+          nguoiThucHien: user?.email || user?.name || "system",
+        });
+
+        // Ghi lại số kg đã trừ để lần chuyển khâu sau chỉ xử lý phần chênh lệch.
+        await suaLenhCat(lenhIdDaLuu, {
+          bangCOGS: { ...cogsData, khoDaTru: kq.khoDaTruMoi },
+        }, user || getFallbackUser());
+
+        if (kq.daXuat.length > 0) {
+          toast.success(`📦 Đã trừ kho vải theo định mức:\n• ${kq.daXuat.join("\n• ")}`, { duration: 7000 });
+        }
+        if (kq.daHoan.length > 0) {
+          toast.info(`↩️ Đã hoàn vải về kho (lệnh sửa giảm):\n• ${kq.daHoan.join("\n• ")}`, { duration: 7000 });
+        }
+        if (kq.loi.length > 0) {
+          toast.warning(`⚠️ Trừ kho vải chưa trọn vẹn:\n• ${kq.loi.join("\n• ")}`, { duration: 10000 });
+        }
+        try {
+          await syncInventoryWithSupabase();
+          setKhoVaiReals(getAllInventory());
+        } catch { /* đồng bộ lại tồn kho hiển thị, lỗi ở đây không ảnh hưởng số liệu đã ghi */ }
+      } catch (e: any) {
+        toast.error(`Lệnh đã lưu nhưng chưa trừ được kho vải: ${e?.message || e}. Mở lại lệnh và bấm "Lưu & chuyển khâu" để trừ bù.`, { duration: 10000 });
+      }
+    }
+
     onClose();
     } finally {
       savingRef.current = false;
