@@ -7,11 +7,10 @@ import { StatCard } from "./LCard";
 
 interface HeaderProps {
   stats: { tongLC: number; tongSL: number; nhap: number; dangCat: number; daTao: number; hoanThanh: number; tongGiaVon: number; giaVonTBSP: number };
-  onReset: () => void;
   onCreate: () => void;
 }
 
-export function PremiumHeader({ stats, onReset, onCreate }: HeaderProps) {
+export function PremiumHeader({ stats, onCreate }: HeaderProps) {
   return (
     <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-2xl md:rounded-3xl p-4 sm:p-5 mb-4 sm:mb-5 space-y-4">
       {/* Top: Title & Actions */}
@@ -25,13 +24,10 @@ export function PremiumHeader({ stats, onReset, onCreate }: HeaderProps) {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center shrink-0">
-          <button onClick={onReset} className="justify-center px-4 py-2.5 rounded-xl bg-white/50 hover:bg-white/80 border border-white text-slate-700 font-bold text-xs sm:text-sm transition-all shadow-sm flex items-center">
-            Làm mới
-          </button>
+        <div className="flex items-center w-full md:w-auto shrink-0">
           <button
             onClick={onCreate}
-            className="justify-center group px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center gap-2 whitespace-nowrap"
+            className="w-full md:w-auto justify-center group px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center gap-2 whitespace-nowrap"
           >
             <Plus className="w-4 h-4 group-hover:rotate-90 transition-transform duration-300" />
             <span className="uppercase tracking-wide">Tạo lệnh cắt</span>

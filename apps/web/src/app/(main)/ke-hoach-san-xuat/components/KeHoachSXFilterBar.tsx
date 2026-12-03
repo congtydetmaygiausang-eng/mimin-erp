@@ -1,8 +1,10 @@
 "use client";
 
-import { Search, X, RotateCcw, Layers, Building2, ArrowUpDown, LayoutGrid, List } from "lucide-react";
+import { Search, X, RotateCcw, Layers, Building2, ArrowUpDown, LayoutGrid, List, EyeOff } from "lucide-react";
 import type { TrangThaiKHSX } from "@/lib/data/khsx-store";
 import type { ViewMode } from "@/components/DataViewToggle";
+
+export type FilterKHSXTab = TrangThaiKHSX | "Tất cả" | "Đã ẩn";
 
 export const TRANG_THAI_KHSX_LABELS: Record<TrangThaiKHSX, string> = {
   "Lên kế hoạch": "Lên kế hoạch",
@@ -12,8 +14,8 @@ export const TRANG_THAI_KHSX_LABELS: Record<TrangThaiKHSX, string> = {
 };
 
 interface FilterBarProps {
-  filterTrangThai: TrangThaiKHSX | "Tất cả";
-  setFilterTrangThai: (v: TrangThaiKHSX | "Tất cả") => void;
+  filterTrangThai: FilterKHSXTab;
+  setFilterTrangThai: (v: FilterKHSXTab) => void;
   totalCount: number;
   filteredCount?: number;
   counts: Record<string, number>;
@@ -55,8 +57,9 @@ export function KeHoachSXFilterBar({
   viewMode = "list",
   setViewMode,
 }: FilterBarProps) {
-  const tabs: (TrangThaiKHSX | "Tất cả")[] = ["Tất cả", "Lên kế hoạch", "Đang SX", "Hoàn thành", "Trễ hạn"];
-  const displayFiltered = filteredCount !== undefined ? filteredCount : totalCount;
+  const tabs: FilterKHSXTab[] = ["Tất cả", "Lên kế hoạch", "Đang SX", "Hoàn thành", "Trễ hạn", "Đã ẩn"];
+  const displayTotal = filterTrangThai === "Đã ẩn" ? counts["Đã ẩn"] || 0 : totalCount;
+  const displayFiltered = filteredCount !== undefined ? filteredCount : displayTotal;
 
   return (
     <div className="bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-3">
@@ -67,22 +70,32 @@ export function KeHoachSXFilterBar({
           {tabs.map((tab) => {
             const count = tab === "Tất cả" ? totalCount : counts[tab] || 0;
             const active = filterTrangThai === tab;
+            const isHiddenTab = tab === "Đã ẩn";
             return (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setFilterTrangThai(tab)}
-                className={`relative px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all duration-200 shrink-0 cursor-pointer ${
+                className={`relative inline-flex items-center gap-1 px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all duration-200 shrink-0 cursor-pointer ${
                   active
-                    ? "bg-white dark:bg-slate-900 text-teal-800 dark:text-emerald-400 shadow-xs border border-slate-200/60 dark:border-slate-700"
+                    ? isHiddenTab
+                      ? "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 shadow-xs border border-amber-300/80 dark:border-amber-800"
+                      : "bg-white dark:bg-slate-900 text-teal-800 dark:text-emerald-400 shadow-xs border border-slate-200/60 dark:border-slate-700"
+                    : isHiddenTab
+                    ? "text-amber-700/80 dark:text-amber-400/80 hover:text-amber-900 dark:hover:text-amber-200 hover:bg-amber-100/50 dark:hover:bg-amber-950/30"
                     : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
                 }`}
               >
-                {tab}
+                {isHiddenTab && <EyeOff className="w-3.5 h-3.5" />}
+                <span>{tab}</span>
                 <span
-                  className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+                  className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
                     active
-                      ? "bg-teal-50 dark:bg-emerald-950/60 text-teal-700 dark:text-emerald-300 border border-teal-200/70 dark:border-emerald-800"
+                      ? isHiddenTab
+                        ? "bg-amber-200/70 dark:bg-amber-900/70 text-amber-900 dark:text-amber-200 border border-amber-300/70"
+                        : "bg-teal-50 dark:bg-emerald-950/60 text-teal-700 dark:text-emerald-300 border border-teal-200/70 dark:border-emerald-800"
+                      : isHiddenTab && count > 0
+                      ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
                       : "bg-slate-200/70 dark:bg-slate-700/60 text-slate-500 dark:text-slate-400"
                   }`}
                 >
@@ -96,7 +109,7 @@ export function KeHoachSXFilterBar({
         {/* Cụm thông tin hiển thị & Chuyển đổi Dạng Xem */}
         <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Hiển thị: <b className="text-teal-700 dark:text-emerald-400 font-mono font-bold">{displayFiltered}</b>/{totalCount} KHSX
+            Hiển thị: <b className="text-teal-700 dark:text-emerald-400 font-mono font-bold">{displayFiltered}</b>/{displayTotal} KHSX
           </span>
 
           {setViewMode && (

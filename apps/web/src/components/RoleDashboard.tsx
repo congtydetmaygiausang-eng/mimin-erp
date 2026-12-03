@@ -241,9 +241,10 @@ export function RoleDashboard() {
     return list;
   }, [dsLenhCat, realStats, currentMonth, currentYear]);
 
+  const stats = useMemo(() => getTaskStats(dynamicTasks), [dynamicTasks]);
+
   if (!user) return null;
   const role = (user.role || "admin") as Role;
-  const stats = useMemo(() => getTaskStats(dynamicTasks), [dynamicTasks]);
   const firstName = user.name.split(" ").pop() || "bạn";
 
   return (

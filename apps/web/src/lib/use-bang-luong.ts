@@ -10,7 +10,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { tinhBangLuongThang, tongKetBangLuong, LUONG_CUNG_DEFAULT, type BangLuongNV, type TongKetBangLuong, type NhanSuLuongInput } from "./bang-luong-engine";
-import { supabaseFetchAll, isSupabaseEnabled, supabase } from "@/lib/supabase/client";
+import { supabaseFetchAll, isSupabaseEnabled, supabase, enqueueSupabaseRead, markSupabaseFailure, recordSupabaseSuccess } from "@/lib/supabase/client";
 import { mergeChamCongRecords, normalizeChamCongFromDB, type ChamCongRecord } from "./cham-cong";
 import { getDanhSachThuChi, syncFromSupabase, type GiaoDichThuChi } from "@/lib/data/thu-chi";
 
@@ -143,6 +143,7 @@ export function useBangLuongData(thang: number, nam: number) {
   const [allPhieu, setAllPhieu] = useState<WorkflowRow[]>([]);
   const [employees, setEmployees] = useState<NhanSuLuongInput[]>([]);
   const [chamCongRecords, setChamCongRecords] = useState<ChamCongRecord[]>([]);
+  const [historyChamCongRecords, setHistoryChamCongRecords] = useState<ChamCongRecord[]>([]);
   const [danhSachThuChi, setDanhSachThuChi] = useState<GiaoDichThuChi[]>([]);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<"supabase" | "localStorage" | "empty">("empty");
@@ -189,9 +190,23 @@ export function useBangLuongData(thang: number, nam: number) {
         try {
           let rawEmployees: any[] = [];
           if (isSupabaseEnabled && supabase) {
-            const { data, error } = await supabase.from("nhan_su").select("*").order("stt", { ascending: true });
-            if (!error && data && data.length > 0) {
-              rawEmployees = data;
+            const client = supabase;
+            const res = await enqueueSupabaseRead(async () => {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 4000);
+              try {
+                const out = await client.from("nhan_su").select("*").order("stt", { ascending: true }).abortSignal(controller.signal);
+                if (!out.error) recordSupabaseSuccess();
+                return out;
+              } catch (e) {
+                markSupabaseFailure();
+                throw e;
+              } finally {
+                clearTimeout(timer);
+              }
+            }).catch(() => ({ data: null, error: true as any }));
+            if (!res.error && res.data && res.data.length > 0) {
+              rawEmployees = res.data;
             }
           }
           if (rawEmployees.length === 0) {
@@ -244,14 +259,15 @@ export function useBangLuongData(thang: number, nam: number) {
           console.warn("[useBangLuongData] Fetch nhan_su error:", err);
         }
 
-        // 0b. Load dữ liệu chấm công trong tháng (Supabase + hàng đợi local chưa đồng bộ)
+        // 0b. Load dữ liệu chấm công trong tháng + 3 tháng trước để đối chiếu lịch sử (Supabase + hàng đợi local chưa đồng bộ)
         try {
           const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
           const lastDay = new Date(nam, thang, 0).getDate();
-          const startIso = `${monthPrefix}-01`;
+          const historyStartDate = new Date(nam, thang - 4, 1);
+          const historyStartIso = `${historyStartDate.getFullYear()}-${String(historyStartDate.getMonth() + 1).padStart(2, "0")}-01`;
           const endIso = `${monthPrefix}-${String(lastDay).padStart(2, "0")}`;
 
-          const readLocalAtt = (key: string): ChamCongRecord[] => {
+          const readLocalAttWindow = (key: string): ChamCongRecord[] => {
             if (typeof window === "undefined") return [];
             try {
               const raw = localStorage.getItem(key);
@@ -259,38 +275,59 @@ export function useBangLuongData(thang: number, nam: number) {
               if (!Array.isArray(parsed)) return [];
               return parsed
                 .map((row) => normalizeChamCongFromDB(row as Record<string, unknown>))
-                .filter((row) => row.maNV && row.ngay.startsWith(monthPrefix));
+                .filter((row) => row.maNV && row.ngay >= historyStartIso && row.ngay <= endIso);
             } catch {
               return [];
             }
           };
 
-          const localCached = readLocalAtt("mimin_cham_cong_v1");
-          const localPending = readLocalAtt("mimin_cham_cong_pending_v1");
+          const localCachedWindow = readLocalAttWindow("mimin_cham_cong_v1");
+          const localPendingWindow = readLocalAttWindow("mimin_cham_cong_pending_v1");
 
-          let remoteAtt: ChamCongRecord[] = [];
+          let remoteAttWindow: ChamCongRecord[] = [];
           let remoteOk = false;
           if (isSupabaseEnabled && supabase) {
-            const { data, error } = await supabase
-              .from("cham_cong")
-              .select("*")
-              .gte("ngay", startIso)
-              .lte("ngay", endIso);
-            if (!error && Array.isArray(data)) {
+            const client = supabase;
+            const res = await enqueueSupabaseRead(async () => {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 4000);
+              try {
+                const out = await client
+                  .from("cham_cong")
+                  .select("*")
+                  .gte("ngay", historyStartIso)
+                  .lte("ngay", endIso)
+                  .abortSignal(controller.signal);
+                if (!out.error) recordSupabaseSuccess();
+                return out;
+              } catch (e) {
+                markSupabaseFailure();
+                throw e;
+              } finally {
+                clearTimeout(timer);
+              }
+            }).catch(() => ({ data: null, error: true as any }));
+            if (!res.error && Array.isArray(res.data)) {
               remoteOk = true;
-              remoteAtt = data
+              remoteAttWindow = res.data
                 .map((row) => normalizeChamCongFromDB(row as Record<string, unknown>))
-                .filter((row) => row.maNV && row.ngay.startsWith(monthPrefix));
+                .filter((row) => row.maNV && row.ngay >= historyStartIso && row.ngay <= endIso);
             }
           }
 
-          const mergedAtt = remoteOk
-            ? mergeChamCongRecords(remoteAtt, localPending)
-            : mergeChamCongRecords(localCached, localPending);
-          if (!cancelled) setChamCongRecords(mergedAtt);
+          const mergedWindow = remoteOk
+            ? mergeChamCongRecords(remoteAttWindow, localPendingWindow)
+            : mergeChamCongRecords(localCachedWindow, localPendingWindow);
+          if (!cancelled) {
+            setHistoryChamCongRecords(mergedWindow);
+            setChamCongRecords(mergedWindow.filter((row) => row.ngay.startsWith(monthPrefix)));
+          }
         } catch (attErr) {
           console.warn("[useBangLuongData] Fetch cham_cong error:", attErr);
-          if (!cancelled) setChamCongRecords([]);
+          if (!cancelled) {
+            setHistoryChamCongRecords([]);
+            setChamCongRecords([]);
+          }
         }
 
         const allRows: WorkflowRow[] = [];
@@ -299,11 +336,11 @@ export function useBangLuongData(thang: number, nam: number) {
         if (isSupabaseEnabled) {
           try {
             const [pc, ds, qc, kx, ht] = await Promise.all([
-              supabaseFetchAll<PhanCongRow>("phan_cong", "ngayGiao", true).catch(() => []),
-              supabaseFetchAll<DoiSoatRow>("doi_soat", "ngayGiao", true).catch(() => []),
-              supabaseFetchAll<QCRow>("qc_records", "ngayKiem", true).catch(() => []),
-              supabaseFetchAll<KHSXRow>("khsx", "ngayBD", true).catch(() => []),
-              supabaseFetchAll<HoanThienRow>("hoan_thien", "ngayHT", true).catch(() => []),
+              supabaseFetchAll<PhanCongRow>("phan_cong", "created_at", true).catch(() => []),
+              supabaseFetchAll<DoiSoatRow>("doi_soat", "created_at", true).catch(() => []),
+              supabaseFetchAll<QCRow>("qc_records", "created_at", true).catch(() => []),
+              supabaseFetchAll<KHSXRow>("khsx", "created_at", true).catch(() => []),
+              supabaseFetchAll<HoanThienRow>("hoan_thien", "created_at", true).catch(() => []),
             ]);
 
             for (const r of pc) {
@@ -415,5 +452,14 @@ export function useBangLuongData(thang: number, nam: number) {
   );
   const tongKet = useMemo(() => tongKetBangLuong(bangLuong), [bangLuong]);
 
-  return { bangLuong, tongKet, loading, allPhieuCount: allPhieu.length, source, danhSachThuChi };
+  return {
+    bangLuong,
+    tongKet,
+    loading,
+    allPhieuCount: allPhieu.length,
+    source,
+    danhSachThuChi,
+    employees,
+    historyChamCongRecords,
+  };
 }

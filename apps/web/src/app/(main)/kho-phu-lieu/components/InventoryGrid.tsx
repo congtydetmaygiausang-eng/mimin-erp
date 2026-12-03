@@ -5,7 +5,7 @@
 import React, { useState } from "react";
 import {
   Boxes, Plus, Minus, Edit2, History, Camera,
-  Image as ImageIcon, AlertTriangle, CheckCircle2, Eye, Package
+  Image as ImageIcon, AlertTriangle, CheckCircle2, Eye, Package, Trash2
 } from "lucide-react";
 import { formatVND, type KhoVai } from "@/lib/data/real-data";
 import ImageLightbox from "@/components/ui/ImageLightbox";
@@ -30,6 +30,8 @@ interface InventoryGridProps {
   onShowNhap: (maVT: string) => void;
   onShowXuat: (maVT: string) => void;
   onShowHistory?: (maVT: string) => void;
+  onOpenEditModal?: (item: KhoVai) => void;
+  onDelete?: (item: KhoVai) => void;
 }
 
 export function InventoryGrid({
@@ -45,6 +47,8 @@ export function InventoryGrid({
   onShowNhap,
   onShowXuat,
   onShowHistory,
+  onOpenEditModal,
+  onDelete,
 }: InventoryGridProps) {
   const [zoomImg, setZoomImg] = useState<{ src: string; alt?: string } | null>(null);
 
@@ -301,6 +305,10 @@ export function InventoryGrid({
                     <button
                       type="button"
                       onClick={() => {
+                        if (onOpenEditModal) {
+                          onOpenEditModal(v);
+                          return;
+                        }
                         setEditingVT(v.maVT);
                         setEditForm({
                           tenVT: v.tenVT,
@@ -309,7 +317,7 @@ export function InventoryGrid({
                           tonToiThieu: tt.tonToiThieu,
                         });
                       }}
-                      className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 rounded-lg transition"
+                      className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 rounded-lg transition cursor-pointer"
                       title="Sửa thông tin phụ liệu"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
@@ -319,10 +327,21 @@ export function InventoryGrid({
                       <button
                         type="button"
                         onClick={() => onShowHistory(v.maVT)}
-                        className="p-1.5 text-slate-400 hover:text-teal-700 hover:bg-teal-50 rounded-lg transition"
+                        className="p-1.5 text-slate-400 hover:text-teal-700 hover:bg-teal-50 rounded-lg transition cursor-pointer"
                         title="Xem lịch sử xuất/nhập"
                       >
                         <History className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {onDelete && (
+                      <button
+                        type="button"
+                        onClick={() => onDelete(v)}
+                        className="p-1.5 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                        title="Xóa phụ liệu"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
 

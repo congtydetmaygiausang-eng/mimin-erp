@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, useRef, ReactNode } from "react";
 import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
-import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled } from "@/lib/supabase/client";
+import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled, enqueueSupabaseRead, markSupabaseFailure, recordSupabaseSuccess } from "@/lib/supabase/client";
 import { NHAN_SU_KHOI_DAU, type NhanSuExt } from "@/app/(main)/nhan-su/data";
 import { toSupabaseEmployeeRecord, normalizeEmployeeRecord } from "@/lib/employee-records";
 import { authFetch } from "@/lib/auth-fetch";
@@ -160,7 +160,21 @@ export function NhanSuProvider({ children }: { children: ReactNode }) {
         // avatar_url (không phải "avatar") - đúng tên cột gốc trong schema.sql;
         // toSupabaseEmployeeRecord() cũng ghi vào avatar_url, lệch tên ở đây
         // trước đó khiến ảnh đại diện không bao giờ đọc lại được sau khi lưu.
-        const { data, error } = await supabase!.from("nhan_su").select("*").order("stt", { ascending: true });
+        const client = supabase!;
+        const { data, error } = await enqueueSupabaseRead(async () => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 4000);
+          try {
+            const out = await client.from("nhan_su").select("*").order("stt", { ascending: true }).abortSignal(controller.signal);
+            if (!out.error) recordSupabaseSuccess();
+            return out;
+          } catch (e) {
+            markSupabaseFailure();
+            throw e;
+          } finally {
+            clearTimeout(timer);
+          }
+        });
         if (error) {
           console.warn("[nhan-su] Supabase fetch error:", error.message);
           // Fallback to localStorage

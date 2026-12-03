@@ -1,12 +1,17 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { LenhCat, TrangThaiCongDoan, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, MauVai, LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
+import { LenhCat, TrangThaiCongDoan, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, MauVai, LOAI_SP_LABELS, useLenhCat } from "@/lib/data/lenh-cat-store";
 import TabBar from "./TabBar";
 import { LayoutGrid, List, Search, X, Layers, Users, ArrowUpDown, RotateCcw, Filter, Building2, CheckCircle2, User } from "lucide-react";
 import { ResponsiveModal } from "./ResponsiveModal";
 import { LenhCatTableView, type StageKey } from "./LenhCatTableView";
+import { StageCardActionsContext, type StageCardActions } from "./LenhCatCardV2";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
+import { congDoanKeTiep, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
+import { isMayStage } from "@/lib/production-stage-order";
+import { useSession } from "@/components/session-provider";
+import { toast } from "sonner";
 
 export interface ExtraTabItem {
   key: string;
@@ -24,11 +29,17 @@ interface Props {
   emptyMessage?: string;
   isStageAccessible?: (pc: any) => boolean; // custom filter if needed
   getStagePC?: (lc: LenhCat) => any;
-  onColorClick?: (lc: LenhCat, mau: MauVai) => void;
+  onColorClick?: (lc: LenhCat, mau: MauVai, mauIdx?: number) => void;
   onTyLeClick?: (lc: LenhCat) => void;
   onGiaCongClick?: (lc: LenhCat, type?: "ao" | "quan") => void;
   onActionClick?: (lc: LenhCat) => void;
   onDeleteClick?: (lc: LenhCat) => void;
+  onToggleHideClick?: (lc: LenhCat) => void;
+  onReceiveStageClick?: (lc: LenhCat) => void;
+  onTransferStageClick?: (lc: LenhCat) => void;
+  extraActionLabel?: string;
+  onExtraActionClick?: (lc: LenhCat) => void;
+  getTransferCheckPCs?: (lc: LenhCat) => any[];
   extraTabs?: ExtraTabItem[];
 }
 
@@ -47,8 +58,20 @@ export function StageWorkList({
   onGiaCongClick,
   onActionClick,
   onDeleteClick,
+  onToggleHideClick,
+  onReceiveStageClick,
+  onTransferStageClick,
+  extraActionLabel,
+  onExtraActionClick,
+  getTransferCheckPCs,
   extraTabs,
 }: Props) {
+  const { xoaLenhCat } = useLenhCat();
+  let currentUser: any = null;
+  try {
+    const session = useSession();
+    currentUser = session?.user;
+  } catch {}
   const [activeTab, setActiveTab] = useState("dang_lam");
   // Mặc định luôn là Dạng Danh Sách theo yêu cầu của anh Cường
   const [viewMode, setViewMode] = useState<"card" | "list">("list");
@@ -248,6 +271,99 @@ export function StageWorkList({
     return extraTabs?.find((t) => t.key === activeTab);
   }, [extraTabs, activeTab]);
 
+  const effectiveDeleteClick = (lc: LenhCat) => {
+    if (onDeleteClick) {
+      onDeleteClick(lc);
+      return;
+    }
+    const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
+    if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
+      xoaLenhCat(lc.id, currentUser);
+      toast.success(`Đã xoá lệnh cắt ${lc.id}`);
+    }
+  };
+
+  const getStageMetrics = (lc: LenhCat) => {
+    const pc = findPhanCong(lc);
+    const rawTT = pc?.trangThaiCD as any;
+    const tt: TrangThaiCongDoan =
+      rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao"
+        ? rawTT
+        : rawTT === "chua_bat_dau"
+          ? "cho_giao"
+          : (lc.trangThai === "HoanThanh" ? "hoan_thanh" : lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao");
+    const slCatThucTe = (lc.dsMau || []).reduce((sum, m) => {
+      if (m.slThucTe) return sum + m.slThucTe;
+      if (m.phanBoSize && m.phanBoSize.length > 0) {
+        return sum + m.phanBoSize.reduce((s, b) => s + (b.sl || 0), 0);
+      }
+      return sum + (m.slDuKien || 0);
+    }, 0) || lc.tongSL;
+    let slHoanThanh = pc?.soLuongHoanThanh ?? (pc?.trangThaiCD === "hoan_thanh" ? (pc?.soLuong || slCatThucTe) : 0);
+    let slLoi = pc?.soLuongLoi || 0;
+    if (stage === "qc" && pc?.trangThaiCD !== "hoan_thanh" && slHoanThanh === 0) {
+      const mayStages = (lc.phanCong || []).filter((p: any) => isMayStage(p));
+      if (mayStages.length > 0) {
+        const mayCounts = mayStages.map((m: any) => m.soLuongHoanThanh ?? 0).filter((n: number) => n > 0);
+        if (mayCounts.length > 0) slHoanThanh = Math.min(...mayCounts);
+        slLoi = mayStages.reduce((s: number, m: any) => s + (m.soLuongLoi || 0), 0);
+      }
+    }
+    return { pc, tt, slCatThucTe, slHoanThanh, slLoi };
+  };
+
+  const cardActionsValue: StageCardActions = {
+    stage,
+    onActionClick,
+    onNhapSLClick: (lc) => {
+      if (onTyLeClick) onTyLeClick(lc);
+      else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
+    },
+    onReceiveStageClick,
+    canReceiveStage: (lc) => {
+      if (!onReceiveStageClick || stage === "lenh-cat" || stage === "hoan-thien" || stage === "qc") return false;
+      return getStageMetrics(lc).tt === "cho_giao";
+    },
+    onTransferStageClick,
+    canShowTransferButton: (lc) => {
+      const { pc, tt } = getStageMetrics(lc);
+      if (!onTransferStageClick || stage === "lenh-cat" || stage === "hoan-thien" || !pc) return false;
+      if (stage === "qc") {
+        if (tt === "hoan_thanh") return false;
+      } else if (tt !== "dang_lam") {
+        return false;
+      }
+      const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [pc];
+      if (!checkPCs || checkPCs.length === 0) return false;
+      return checkPCs.every((p: any) => {
+        const sum = tongHopChuyenKhauTheoMau(lc, p);
+        return sum.ok && sum.daNhapDuMau;
+      });
+    },
+    getNextStageLabel: (lc) => {
+      const { pc } = getStageMetrics(lc);
+      return pc ? congDoanKeTiep(lc, pc)?.label : undefined;
+    },
+    extraActionLabel,
+    onExtraActionClick,
+    onToggleHideClick,
+    onDeleteClick: effectiveDeleteClick,
+  };
+
+  const cardSummary = useMemo(() => {
+    let tongKeHoach = 0;
+    let tongDat = 0;
+    let tongLoi = 0;
+    filteredAndSortedList.forEach(lc => {
+      tongKeHoach += (lc.tongSL || 0);
+      const m = getStageMetrics(lc);
+      tongDat += (stage === "cat" ? m.slCatThucTe : m.slHoanThanh);
+      tongLoi += (m.slLoi || 0);
+    });
+    const tyLe = tongKeHoach > 0 ? Math.round((tongDat / tongKeHoach) * 100) : 0;
+    return { tongKeHoach, tongDat, tongLoi, tyLe };
+  }, [filteredAndSortedList, stage]);
+
   return (
     <div className="space-y-4">
       {/* ===== BỘ ĐIỀU KHIỂN & BỘ LỌC CHUẨN ERP ===== */}
@@ -426,13 +542,36 @@ export function StageWorkList({
         </div>
       ) : (
         viewMode === "card" ? (
-          <div className="space-y-4">
-            {filteredAndSortedList.map(lc => (
-              <div key={lc.id}>
-                {renderCard(lc)}
+          <StageCardActionsContext.Provider value={cardActionsValue}>
+            <div className="space-y-4">
+              {filteredAndSortedList.map(lc => (
+                <div key={lc.id}>
+                  {renderCard(lc)}
+                </div>
+              ))}
+
+              {/* Dòng tổng kết đồng bộ với Dạng Danh Sách */}
+              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-800">
+                <span className="uppercase tracking-wider font-black text-slate-700">
+                  Tổng cộng ({filteredAndSortedList.length} lệnh sản xuất)
+                </span>
+                <div className="flex flex-wrap items-center gap-4">
+                  <span>
+                    Kế hoạch: <b className="font-mono font-black text-sm text-slate-800">{cardSummary.tongKeHoach.toLocaleString()} SP</b>
+                  </span>
+                  <span>
+                    {stage === "cat" ? "Cắt TT" : "SL Đạt"}: <b className="font-mono font-black text-sm text-emerald-800">{cardSummary.tongDat.toLocaleString()} SP</b>
+                  </span>
+                  <span>
+                    Lỗi / Hụt: <b className={`font-mono font-black text-sm ${cardSummary.tongLoi > 0 ? "text-rose-600" : "text-slate-400"}`}>{cardSummary.tongLoi > 0 ? `-${cardSummary.tongLoi.toLocaleString()} SP` : "0 SP"}</b>
+                  </span>
+                  <span>
+                    Tiến độ: <b className="font-mono font-black text-teal-700">{cardSummary.tyLe}%</b>
+                  </span>
+                </div>
               </div>
-            ))}
-          </div>
+            </div>
+          </StageCardActionsContext.Provider>
         ) : (
           <LenhCatTableView
             stage={stage}
@@ -441,8 +580,15 @@ export function StageWorkList({
             onTyLeClick={onTyLeClick}
             onGiaCongClick={onGiaCongClick}
             onActionClick={onActionClick}
-            onDeleteClick={onDeleteClick}
+            onDeleteClick={effectiveDeleteClick}
+            onToggleHideClick={onToggleHideClick}
+            onReceiveStageClick={onReceiveStageClick}
+            onTransferStageClick={onTransferStageClick}
+            extraActionLabel={extraActionLabel}
+            onExtraActionClick={onExtraActionClick}
+            getTransferCheckPCs={getTransferCheckPCs}
             getStagePC={getStagePC || findPhanCong}
+            hideExpandedColorSummary
             renderExpandedRow={(lc) => (
               <div className="p-2 bg-white rounded-xl border border-slate-200 shadow-2xs">
                 {renderCard(lc)}

@@ -176,14 +176,21 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         if (Object.keys(shipping).length === 0) shipping = undefined;
       }
       
+      const safeParseArr = (v: unknown) => {
+        if (Array.isArray(v)) return v;
+        if (typeof v === "string") {
+          try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch { return []; }
+        }
+        return [];
+      };
       const mapped = {
         ...row,
         shipping,
         diaChi,
         thueVAT: thueVAT !== undefined ? Number(thueVAT) : undefined,
         tepKhachHang,
-        items: row.items ? (typeof row.items === 'string' ? JSON.parse(row.items) : row.items) : [],
-        payments: row.payments ? (typeof row.payments === 'string' ? JSON.parse(row.payments) : row.payments) : []
+        items: safeParseArr(row.items),
+        payments: safeParseArr(row.payments),
       };
       
       // Fix acronyms that get mangled by snakeToCamel (e.g. ma_dh -> maDh -> maDH)

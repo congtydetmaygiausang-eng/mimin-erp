@@ -21,9 +21,8 @@ export function useAccountDisplayProfile(email?: string, employeeCode?: string) 
       }
     };
     void refresh();
-    window.addEventListener("focus", refresh);
     const timer = window.setInterval(refresh, 30 * 60 * 1000);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+    return () => { active = false; window.clearInterval(timer); };
   }, [email, employeeCode, key]);
   return result?.key === key ? result.profile : undefined;
 }

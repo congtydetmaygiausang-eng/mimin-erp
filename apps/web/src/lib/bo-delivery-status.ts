@@ -1,0 +1,171 @@
+import type { CongDoanItem, LenhCat } from "./data/lenh-cat-store";
+import { laHangBo } from "./data/cong-doan-helper";
+import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
+import {
+  getInTheuTarget,
+  getMayComponent,
+  isInTheuStage,
+  isMayStage,
+} from "./production-stage-order";
+
+export interface BoDeliveryReminderInfo {
+  arrivedComponent: "ao" | "quan";
+  waitingComponent: "ao" | "quan";
+  arrivedLabel: string;
+  waitingLabel: string;
+  waitingPC: CongDoanItem;
+  contractorName: string;
+  contactPerson?: string;
+  phone?: string;
+  zaloPhoneDigits?: string;
+  lastRemindedAt?: string;
+  defaultMessage: string;
+}
+
+type ContactRecord = {
+  id?: string;
+  ma?: string;
+  maNV?: string;
+  name?: string;
+  hoTen?: string;
+  ten?: string;
+  tenDonVi?: string;
+  nguoiLienHe?: string;
+  sdt?: string;
+  soDienThoai?: string;
+  dienThoai?: string;
+};
+
+function normalizePhoneDigits(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const digits = String(raw).replace(/\D/g, "");
+  return digits.length >= 9 ? digits : undefined;
+}
+
+function isDeliveredToQCOrDone(pc?: CongDoanItem): boolean {
+  return Boolean(pc && (pc.trangThaiCD === "cho_qc" || pc.trangThaiCD === "hoan_thanh"));
+}
+
+function resolveContractorContact(
+  pc: CongDoanItem,
+  nhanSuList: ContactRecord[] = []
+): { contractorName: string; contactPerson?: string; phone?: string } {
+  const ma = (pc.nguoiMa || "").trim();
+  const ten = (pc.nguoiTen || "").trim();
+
+  const doiTac = DOI_TAC_GIA_CONG.find(
+    (dt) =>
+      (ma && dt.ma.toLowerCase() === ma.toLowerCase()) ||
+      (ten && (dt.tenDonVi.toLowerCase() === ten.toLowerCase() || dt.tenDonVi.toLowerCase().includes(ten.toLowerCase())))
+  );
+  if (doiTac) {
+    return {
+      contractorName: doiTac.tenDonVi || ten || ma,
+      contactPerson: doiTac.nguoiLienHe,
+      phone: doiTac.sdt,
+    };
+  }
+
+  const nv = nhanSuList.find(
+    (item) =>
+      (ma &&
+        [item.ma, item.maNV, item.id]
+          .filter(Boolean)
+          .some((val) => String(val).trim().toLowerCase() === ma.toLowerCase())) ||
+      (ten &&
+        [item.ten, item.hoTen, item.name, item.tenDonVi]
+          .filter(Boolean)
+          .some((val) => String(val).trim().toLowerCase() === ten.toLowerCase()))
+  );
+
+  return {
+    contractorName: nv?.tenDonVi || nv?.hoTen || nv?.ten || nv?.name || ten || ma || "Chưa phân công",
+    contactPerson: nv?.nguoiLienHe || nv?.hoTen || nv?.ten || nv?.name,
+    phone: nv?.sdt || nv?.soDienThoai || nv?.dienThoai,
+  };
+}
+
+/**
+ * Kiểm tra trạng thái giao nhận từng vế (Áo / Quần) của đơn hàng Bộ.
+ * Trả về thông tin nhắc gia công khi 1 vế đã giao tới công ty (VD: Áo thêu xong hoặc May áo xong về QC)
+ * nhưng vế còn lại (VD: Quần may gia công ngoài) vẫn chưa giao về.
+ */
+export function analyzeBoDeliveryStatus(
+  lc: LenhCat,
+  nhanSuList: ContactRecord[] = []
+): BoDeliveryReminderInfo | null {
+  if (!lc || lc.daAn || lc.trangThai === "HoanThanh" || lc.trangThai === "Nhap") return null;
+  if (!laHangBo(lc)) return null;
+
+  const phanCong = lc.phanCong || [];
+  const inTheuPCs = phanCong.filter(isInTheuStage);
+  const mayAoPC = phanCong.find((p) => isMayStage(p) && getMayComponent(p) === "ao");
+  const mayQuanPC = phanCong.find((p) => isMayStage(p) && getMayComponent(p) === "quan");
+
+  const inTheuAoPC = inTheuPCs.find((p) => getInTheuTarget(p) === "ao");
+  const inTheuQuanPC = inTheuPCs.find((p) => getInTheuTarget(p) === "quan");
+
+  const aoArrived =
+    isDeliveredToQCOrDone(mayAoPC) || Boolean(inTheuAoPC && inTheuAoPC.trangThaiCD === "hoan_thanh");
+  const quanArrived =
+    isDeliveredToQCOrDone(mayQuanPC) || Boolean(inTheuQuanPC && inTheuQuanPC.trangThaiCD === "hoan_thanh");
+
+  let arrivedComponent: "ao" | "quan" | null = null;
+  let waitingComponent: "ao" | "quan" | null = null;
+  let arrivedLabel = "";
+  let waitingLabel = "";
+  let waitingPC: CongDoanItem | undefined;
+
+  if (aoArrived && !quanArrived) {
+    waitingPC =
+      inTheuQuanPC && inTheuQuanPC.trangThaiCD !== "hoan_thanh" ? inTheuQuanPC : mayQuanPC;
+    if (!waitingPC || isDeliveredToQCOrDone(waitingPC)) return null;
+
+    arrivedComponent = "ao";
+    waitingComponent = "quan";
+    arrivedLabel = isDeliveredToQCOrDone(mayAoPC)
+      ? "Áo đã may xong / giao tới QC"
+      : "Áo đã thêu xong / giao về công ty";
+    waitingLabel =
+      waitingPC.id === inTheuQuanPC?.id
+        ? "Quần đang In/Thêu chưa giao về"
+        : "Quần đang may gia công chưa giao tới";
+  } else if (quanArrived && !aoArrived) {
+    waitingPC =
+      inTheuAoPC && inTheuAoPC.trangThaiCD !== "hoan_thanh" ? inTheuAoPC : mayAoPC;
+    if (!waitingPC || isDeliveredToQCOrDone(waitingPC)) return null;
+
+    arrivedComponent = "quan";
+    waitingComponent = "ao";
+    arrivedLabel = isDeliveredToQCOrDone(mayQuanPC)
+      ? "Quần đã may xong / giao tới QC"
+      : "Quần đã thêu xong / giao về công ty";
+    waitingLabel =
+      waitingPC.id === inTheuAoPC?.id
+        ? "Áo đang In/Thêu chưa giao về"
+        : "Áo đang may gia công chưa giao tới";
+  } else {
+    return null;
+  }
+
+  const contact = resolveContractorContact(waitingPC, nhanSuList);
+  const slCho = waitingPC.soLuong || lc.tongSLThucTe || lc.tongSL || 0;
+  const boPhan = waitingComponent === "quan" ? "Quần" : "Áo";
+  const hanGiaoText = lc.hanHoanThanh ? `, hạn giao ${lc.hanHoanThanh}` : "";
+  const greetingName = contact.contactPerson || contact.contractorName;
+  const defaultMessage = `Chào anh/chị (${greetingName}), bên Mimin ERP hỏi tiến độ lệnh ${lc.id} (${lc.maSP || ""} - ${lc.tenSP || ""}), phần ${boPhan} (${slCho.toLocaleString("vi-VN")} SP${hanGiaoText}) bên xưởng đã làm xong chưa để bên em gom đủ bộ ạ.`;
+
+  return {
+    arrivedComponent,
+    waitingComponent,
+    arrivedLabel,
+    waitingLabel,
+    waitingPC,
+    contractorName: contact.contractorName,
+    contactPerson: contact.contactPerson,
+    phone: contact.phone,
+    zaloPhoneDigits: normalizePhoneDigits(contact.phone),
+    lastRemindedAt: (waitingPC as CongDoanItem & { ngayNhacGiaCong?: string }).ngayNhacGiaCong,
+    defaultMessage,
+  };
+}

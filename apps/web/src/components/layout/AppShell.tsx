@@ -58,11 +58,12 @@ export function AppShell({ children, moduleClass = "bg-module-default" }: { chil
           <TopBar user={user} onSignOut={signOut} onMenuClick={() => setMobileOpen(true)} />
         </div>
         
-        <main className="relative flex-1 p-2.5 sm:p-4 md:p-6 lg:p-8 pb-24 md:pb-10 overflow-x-hidden overflow-y-auto animate-page-entry bg-transparent w-full print:p-0 print:overflow-visible print:h-auto print:block print:bg-white">
+        <main className="relative flex-1 p-2.5 sm:p-4 md:p-6 lg:p-8 pb-6 md:pb-10 overflow-x-hidden overflow-y-auto animate-page-entry bg-transparent w-full print:p-0 print:overflow-visible print:h-auto print:block print:bg-white">
           {children}
         </main>
 
-        <div className="print:hidden">
+        {/* Thanh điều hướng dưới (mobile) đã ẩn theo yêu cầu - dùng nút ☰ ở TopBar để mở menu */}
+        <div className="hidden">
           <BottomNav onMenuClick={() => setMobileOpen(true)} />
         </div>
       </div>

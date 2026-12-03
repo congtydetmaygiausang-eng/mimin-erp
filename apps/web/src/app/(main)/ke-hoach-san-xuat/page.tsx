@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import { Eye, EyeOff, Trash2, CheckSquare, Square, X } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { useKHSX, type KHSX, type TrangThaiKHSX } from "@/lib/data/khsx-store";
@@ -11,7 +12,7 @@ import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { ViewMode } from "@/components/DataViewToggle";
 
 import { KeHoachSXHeader } from "./components/KeHoachSXHeader";
-import { KeHoachSXFilterBar } from "./components/KeHoachSXFilterBar";
+import { KeHoachSXFilterBar, type FilterKHSXTab } from "./components/KeHoachSXFilterBar";
 import { KeHoachSXTableView } from "./components/KeHoachSXTableView";
 import { KeHoachSXCardView } from "./components/KeHoachSXCardView";
 import { KeHoachSXModal } from "./components/KeHoachSXModal";
@@ -23,18 +24,29 @@ export type MainTabKeHoachSX = "khsx" | "ke_hoach_30_ngay" | "tong_hop";
 export default function KeHoachSXPage() {
   const router = useRouter();
   const { user } = useSession();
-  const { khsx, themKHSX, suaKHSX, xoaKHSX } = useKHSX();
-  const { dsLenhCat, themLenhCat } = useLenhCat();
+  const { khsx, themKHSX, suaKHSX, xoaKHSX, anNhieuKHSX, xoaNhieuKHSX } = useKHSX();
+  const { dsLenhCat, themLenhCat, xoaLenhCat } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
 
   // Tab chính: Theo Mã / Kế Hoạch 30 Ngày / Kế Hoạch Tháng (MRP) / Điều Phối Lệnh Cắt
   const [mainTab, setMainTab] = useState<MainTabKeHoachSX>("khsx");
 
   // Chế độ xem: Mặc định Dạng Danh Sách (list)
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [viewMode, setViewModeState] = useState<ViewMode>("list");
+  useEffect(() => {
+    const saved = localStorage.getItem("mimin_khsx_view_mode") as ViewMode | null;
+    if (saved === "card" || saved === "list") setViewModeState(saved);
+  }, []);
+  const setViewMode = (mode: ViewMode) => {
+    const normalized: ViewMode = mode === "table" ? "list" : mode;
+    setViewModeState(normalized);
+    localStorage.setItem("mimin_khsx_view_mode", normalized);
+  };
 
   // State Bộ Lọc & Tìm Kiếm
-  const [filterTrangThai, setFilterTrangThai] = useState<TrangThaiKHSX | "Tất cả">("Tất cả");
+  const [filterTrangThai, setFilterTrangThai] = useState<FilterKHSXTab>("Tất cả");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedLoaiSP, setSelectedLoaiSP] = useState("ALL");
   const [selectedXuong, setSelectedXuong] = useState("ALL");
@@ -119,46 +131,53 @@ export default function KeHoachSXPage() {
     }
   }, [khsx]);
 
+  const activeKHSX = useMemo(() => khsx.filter((x) => !x.daAn), [khsx]);
+  const hiddenKHSX = useMemo(() => khsx.filter((x) => Boolean(x.daAn)), [khsx]);
+  const activeLenhCat = useMemo(() => dsLenhCat.filter((lc) => !lc.daAn), [dsLenhCat]);
+
+  const sourceList = filterTrangThai === "Đã ẩn" ? hiddenKHSX : activeKHSX;
+
   // Thu thập danh sách Loại SP độc nhất
   const danhSachLoaiSP = useMemo(() => {
     const set = new Set<string>();
-    khsx.forEach((item) => {
+    sourceList.forEach((item) => {
       if (item.loai) set.add(item.loai);
       if (item.loaiSP) set.add(item.loaiSP);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
-  }, [khsx]);
+  }, [sourceList]);
 
   // Thu thập danh sách Xưởng độc nhất
   const danhSachXuong = useMemo(() => {
     const set = new Set<string>();
-    khsx.forEach((item) => {
+    sourceList.forEach((item) => {
       if (item.xuongPhuTrach) set.add(item.xuongPhuTrach.trim());
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
-  }, [khsx]);
+  }, [sourceList]);
 
-  // Bộ đếm số lượng cho từng Tab Trạng thái
+  // Bộ đếm số lượng cho từng Tab Trạng thái (chỉ tính kế hoạch đang hoạt động, cộng thêm mục Đã ẩn)
   const counts = useMemo(() => {
     const map: Record<string, number> = {
       "Lên kế hoạch": 0,
       "Đang SX": 0,
       "Hoàn thành": 0,
       "Trễ hạn": 0,
+      "Đã ẩn": hiddenKHSX.length,
     };
-    khsx.forEach((item) => {
+    activeKHSX.forEach((item) => {
       if (map[item.trangThai] !== undefined) {
         map[item.trangThai]++;
       }
     });
     return map;
-  }, [khsx]);
+  }, [activeKHSX, hiddenKHSX.length]);
 
   // Lọc và Sắp xếp danh sách KHSX
   const filteredKHSX = useMemo(() => {
-    let result = khsx.filter((item) => {
+    let result = sourceList.filter((item) => {
       // 1. Lọc theo Tab trạng thái
-      if (filterTrangThai !== "Tất cả" && item.trangThai !== filterTrangThai) return false;
+      if (filterTrangThai !== "Tất cả" && filterTrangThai !== "Đã ẩn" && item.trangThai !== filterTrangThai) return false;
 
       // 2. Lọc theo từ khóa tìm kiếm (Mã KHSX, Mã SP, Tên SP, Lệnh cắt, Tên màu, Xưởng)
       if (searchTerm.trim()) {
@@ -211,7 +230,18 @@ export default function KeHoachSXPage() {
     });
 
     return result;
-  }, [khsx, filterTrangThai, searchTerm, selectedLoaiSP, selectedXuong, sortBy]);
+  }, [sourceList, filterTrangThai, searchTerm, selectedLoaiSP, selectedXuong, sortBy]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [filterTrangThai, mainTab]);
+
+  const visibleSelectedIds = useMemo(
+    () => filteredKHSX.filter((item) => selectedIds.has(item.id)).map((item) => item.id),
+    [filteredKHSX, selectedIds]
+  );
+  const selectedIdSet = useMemo(() => new Set(visibleSelectedIds), [visibleSelectedIds]);
+  const allVisibleSelected = filteredKHSX.length > 0 && visibleSelectedIds.length === filteredKHSX.length;
 
   const hasActiveFilters =
     filterTrangThai !== "Tất cả" || searchTerm.trim() !== "" || selectedLoaiSP !== "ALL" || selectedXuong !== "ALL";
@@ -300,7 +330,24 @@ export default function KeHoachSXPage() {
           };
         }),
         dsPhuLieu: sp?.dsPhuLieu || [],
-        phanCong: sp?.phanCong || [],
+        phanCong: (sp?.phanCong && sp.phanCong.length > 0)
+          ? sp.phanCong
+          : [
+              {
+                id: "cat",
+                tenCongDoan: "Cắt",
+                loaiNguoi: "noi_bo",
+                nguoiMa: "NV006",
+                nguoiTen: "Tổ Cắt",
+                donGia: 0,
+                soLuong: item.soLuong,
+                thanhTien: 0,
+                daThanhToan: 0,
+                conLai: 0,
+                trangThaiTT: "chua_tra",
+                trangThaiCD: "cho_giao",
+              },
+            ],
         chiPhiCoDinh: sp?.chiPhiCoDinh || {},
         phuTrachCat: "NV006",
         ghiChu: `Tạo từ kế hoạch ${item.maKHSX} bởi ${user?.name || "Người dùng"} lúc ${new Date().toLocaleTimeString(
@@ -324,15 +371,14 @@ export default function KeHoachSXPage() {
           .select();
 
         if (!updateData || updateData.length === 0) {
-          await supabase.from("lenh_cat").delete().eq("id", savedId);
-          const { data: checkData } = await supabase.from("khsx").select("lenhCatId").eq("id", item.id).single();
+          const { data: checkData } = await supabase.from("khsx").select("lenhCatId").eq("id", item.id).maybeSingle();
           const existingLenhCatId = checkData && checkData.lenhCatId !== "" ? checkData.lenhCatId : null;
-
-          toast.error(`Trùng lặp: Kế hoạch này vừa được tạo Lệnh Cắt (${existingLenhCatId || "khác"}) cùng lúc!`);
           if (existingLenhCatId) {
+            await xoaLenhCat(savedId, user as any);
+            toast.error(`Trùng lặp: Kế hoạch này vừa được tạo Lệnh Cắt (${existingLenhCatId}) cùng lúc!`);
             suaKHSX(item.id, { lenhCatId: existingLenhCatId }, null);
+            return;
           }
-          return;
         }
       }
 
@@ -364,7 +410,73 @@ export default function KeHoachSXPage() {
   const handleDelete = (item: KHSX) => {
     if (confirm(`Anh có chắc chắn muốn xóa kế hoạch sản xuất ${item.maKHSX} (${item.sanPham})?`)) {
       xoaKHSX(item.id, user);
+      setSelectedIds((prev) => {
+        if (!prev.has(item.id)) return prev;
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
       toast.success(`Đã xóa kế hoạch sản xuất ${item.maKHSX}`);
+    }
+  };
+
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = (checked: boolean) => {
+    if (!checked) {
+      setSelectedIds(new Set());
+      return;
+    }
+    setSelectedIds(new Set(filteredKHSX.map((item) => item.id)));
+  };
+
+  const handleToggleHideOne = async (item: KHSX) => {
+    const nextAn = !item.daAn;
+    await anNhieuKHSX([item.id], nextAn, user);
+    setSelectedIds((prev) => {
+      if (!prev.has(item.id)) return prev;
+      const next = new Set(prev);
+      next.delete(item.id);
+      return next;
+    });
+    toast.success(nextAn ? `Đã ẩn kế hoạch ${item.maKHSX}` : `Đã hiện lại kế hoạch ${item.maKHSX}`);
+  };
+
+  const handleBulkHide = async (an: boolean) => {
+    if (visibleSelectedIds.length === 0 || isBulkProcessing) return;
+    setIsBulkProcessing(true);
+    try {
+      await anNhieuKHSX(visibleSelectedIds, an, user);
+      toast.success(
+        an
+          ? `Đã ẩn ${visibleSelectedIds.length} kế hoạch sản xuất`
+          : `Đã hiện lại ${visibleSelectedIds.length} kế hoạch sản xuất`
+      );
+      setSelectedIds(new Set());
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (visibleSelectedIds.length === 0 || isBulkProcessing) return;
+    if (!confirm(`Xóa vĩnh viễn ${visibleSelectedIds.length} kế hoạch sản xuất đã chọn? Hành động này không thể hoàn tác.`)) {
+      return;
+    }
+    setIsBulkProcessing(true);
+    try {
+      await xoaNhieuKHSX(visibleSelectedIds, user);
+      toast.success(`Đã xóa ${visibleSelectedIds.length} kế hoạch sản xuất`);
+      setSelectedIds(new Set());
+    } finally {
+      setIsBulkProcessing(false);
     }
   };
 
@@ -372,10 +484,10 @@ export default function KeHoachSXPage() {
     <div className="space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden">
       {/* 1. HEADER & KPI CARDS & TAB CHUYỂN ĐỔI TỔNG HỢP */}
       <KeHoachSXHeader
-        khsx={khsx}
+        khsx={activeKHSX}
         activeTab={mainTab}
         onChangeTab={setMainTab}
-        soLenhCanDieuPhoi={dsLenhCat.filter((lc) => lc.trangThai !== "HoanThanh").length}
+        soLenhCanDieuPhoi={activeLenhCat.filter((lc) => lc.trangThai !== "HoanThanh").length}
         onOpenCreate={() => {
           setEditing(null);
           setShowForm(true);
@@ -386,7 +498,7 @@ export default function KeHoachSXPage() {
       {mainTab === "tong_hop" ? (
         /* GIAO DIỆN ĐIỀU PHỐI TRIỂN KHAI LỆNH CẮT: ĐIỀU PHỐI VẢI, BO, XƯỞNG, TIẾN ĐỘ TỪNG LỆNH CẮT */
         <KeHoachSXTongHopView
-          dsLenhCat={dsLenhCat}
+          dsLenhCat={activeLenhCat}
           onZoomImg={(url) => setZoomImg({ url })}
           onViewLenhCat={handleViewLenhCat}
         />
@@ -399,7 +511,7 @@ export default function KeHoachSXPage() {
           <KeHoachSXFilterBar
             filterTrangThai={filterTrangThai}
             setFilterTrangThai={setFilterTrangThai}
-            totalCount={khsx.length}
+            totalCount={activeKHSX.length}
             filteredCount={filteredKHSX.length}
             counts={counts}
             searchTerm={searchTerm}
@@ -418,6 +530,76 @@ export default function KeHoachSXPage() {
             setViewMode={setViewMode}
           />
 
+          {/* THANH CHỌN & THAO TÁC HÀNG LOẠT */}
+          {filteredKHSX.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleSelectAll(!allVisibleSelected)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                >
+                  {allVisibleSelected ? (
+                    <CheckSquare className="w-3.5 h-3.5 text-teal-600" />
+                  ) : (
+                    <Square className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  {allVisibleSelected ? "Bỏ chọn tất cả" : `Chọn tất cả (${filteredKHSX.length})`}
+                </button>
+
+                {visibleSelectedIds.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-xl bg-teal-50/90 dark:bg-emerald-950/60 border border-teal-200 dark:border-emerald-800 shadow-xs">
+                    <span className="text-xs font-bold text-teal-800 dark:text-emerald-300 mr-1">
+                      Đã chọn {visibleSelectedIds.length} kế hoạch
+                    </span>
+
+                    {filterTrangThai === "Đã ẩn" ? (
+                      <button
+                        type="button"
+                        disabled={isBulkProcessing}
+                        onClick={() => handleBulkHide(false)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Hiện lại ({visibleSelectedIds.length})
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBulkProcessing}
+                        onClick={() => handleBulkHide(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                        Ẩn ({visibleSelectedIds.length})
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={isBulkProcessing}
+                      onClick={handleBulkDelete}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Xóa ({visibleSelectedIds.length})
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBulkProcessing}
+                      onClick={() => setSelectedIds(new Set())}
+                      title="Bỏ chọn"
+                      className="p-1 rounded-md text-slate-500 hover:text-slate-700 hover:bg-white/80 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* NỘI DUNG DANH SÁCH HOẶC THẺ */}
           {viewMode === "list" || viewMode === "table" ? (
             <KeHoachSXTableView
@@ -425,6 +607,10 @@ export default function KeHoachSXPage() {
               dsLenhCat={dsLenhCat}
               dsSanPham={dsSanPham}
               activeEditors={activeEditors}
+              selectedIds={selectedIdSet}
+              onToggleSelect={handleToggleSelect}
+              onToggleSelectAll={handleToggleSelectAll}
+              onToggleHide={handleToggleHideOne}
               onEdit={(item) => {
                 setEditing(item);
                 setShowForm(true);
@@ -440,6 +626,9 @@ export default function KeHoachSXPage() {
               dsLenhCat={dsLenhCat}
               dsSanPham={dsSanPham}
               activeEditors={activeEditors}
+              selectedIds={selectedIdSet}
+              onToggleSelect={handleToggleSelect}
+              onToggleHide={handleToggleHideOne}
               onEdit={(item) => {
                 setEditing(item);
                 setShowForm(true);

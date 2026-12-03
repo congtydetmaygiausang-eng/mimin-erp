@@ -102,7 +102,7 @@ export class ErrorBoundary extends Component<Props, State> {
         errorStr.includes("is not valid JSON");
 
       return (
-        <div className="min-h-[50vh] flex items-center justify-center p-4">
+        <div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
           <div className="card p-6 md:p-8 max-w-xl mx-auto text-center animate-fade-in shadow-xl border border-rose-500/20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl">
             <div className="w-16 h-16 rounded-full bg-rose-500/10 flex items-center justify-center mx-auto mb-4">
               <AlertTriangle className="w-8 h-8 text-rose-600 animate-bounce" />

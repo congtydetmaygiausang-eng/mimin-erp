@@ -521,7 +521,7 @@ export function LenhCatColorCards({ lc, onClickColor }: Props) {
 
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 px-3 pb-3 pt-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 px-0 sm:px-3 pb-3 pt-1">
         {/* Render từng thẻ màu sản phẩm */}
         {lc.dsMau.map((mau, idx) => (
           <ColorCardItem
