@@ -643,30 +643,26 @@ export default function ChamCongPage() {
 
   const loading = loadingNhanSu || loadingChamCong;
   const monthLabel = new Intl.DateTimeFormat("vi-VN", { month: "long", year: "numeric" }).format(new Date(`${monthKey}-01T00:00:00`));
+  // Nhân sự cá nhân (!isAdmin) đã có Lịch cá nhân 31 ngày ở Dashboard nên mặc định vào Báo cáo sản lượng (không hiện bảng ngang 1 dòng thừa)
+  const effectiveTab: Tab = !isAdmin && tab === "hang-ngay" ? "bao-cao" : tab;
 
   return (
-    <div className="space-y-5 animate-fade-in w-full max-w-full overflow-x-hidden">
+    <div className="space-y-4 sm:space-y-5 animate-fade-in w-full max-w-full overflow-x-hidden">
       <NhanSuTabs />
-      <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-teal-600 via-teal-500 to-cyan-500 p-5 text-white shadow-xl md:p-7">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+      <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-teal-600 via-teal-500 to-cyan-500 p-4 text-white shadow-xl md:p-6">
+        <div className="flex flex-col justify-between gap-2.5 md:flex-row md:items-end md:gap-4">
           <div>
-            <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium opacity-90"><CalendarDays className="h-3.5 w-3.5" /> MIMIN ERP · Nhân sự</p>
-            <h1 className="flex items-center gap-2.5 text-3xl font-extrabold md:text-4xl"><CalendarDays className="h-7 w-7" /> Chấm công</h1>
-            <p className="mt-1.5 text-sm opacity-90">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-medium opacity-90"><CalendarDays className="h-3.5 w-3.5" /> MIMIN ERP · Nhân sự</p>
+            <h1 className="flex items-center gap-2 text-2xl font-extrabold md:text-4xl"><CalendarDays className="h-6 w-6 md:h-7 md:w-7" /> Chấm công</h1>
+            <p className="mt-1 text-xs opacity-90 sm:hidden">
+              Ca chuẩn {GIO_VAO_CA_CHUAN.slice(0, 5)}–{GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · OT từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)} · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng
+            </p>
+            <p className="mt-1.5 hidden text-sm opacity-90 sm:block">
               Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Tăng ca: từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)} (nghỉ 30p sau {GIO_KET_THUC_CA_CHUAN.slice(0, 5)}) · Chủ Nhật: 2 tuần làm nửa buổi ({GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)}, tính trọn 1 công) & 2 tuần nghỉ vẫn hưởng lương đầy đủ · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {pendingCount > 0 && (
-              <button
-                type="button"
-                onClick={() => void flushPending()}
-                className="flex items-center gap-1.5 rounded-full bg-amber-400/95 px-3 py-1.5 text-xs font-semibold text-amber-950 shadow transition hover:bg-amber-300"
-              >
-                <RefreshCw className="h-3.5 w-3.5" /> Chờ đồng bộ ({pendingCount})
-              </button>
-            )}
-            <span className="w-fit rounded-full bg-white/15 px-3 py-1.5 text-xs backdrop-blur">Nguồn dữ liệu: {source === "supabase" ? "Supabase" : "Thiết bị này"}</span>
+            <span className="w-fit rounded-full bg-white/15 px-3 py-1 text-xs backdrop-blur">Nguồn dữ liệu: {source === "supabase" ? "Supabase" : "Thiết bị này"}</span>
           </div>
         </div>
       </section>
@@ -689,24 +685,7 @@ export default function ChamCongPage() {
         </section>
       )}
 
-      {/* Dashboard Thống kê Chuẩn Chấm Công (Hỗ trợ Tháng / Ngày & Lịch sử) */}
-      <AttendanceDashboard
-        monthKey={monthKey}
-        setMonthKey={setMonthKey}
-        selectedDate={selectedDate}
-        setSelectedDate={setSelectedDate}
-        employees={nhanSu}
-        monthRecords={monthRecords}
-        allRecords={records}
-        availableMonths={availableMonths}
-        activeTab={tab === "bao-cao" ? "hang-ngay" : tab}
-        isAdmin={isAdmin}
-        currentEmployee={currentEmployee}
-        selectedEmployeeMaNV={selectedEmployeeFilter}
-        setSelectedEmployeeMaNV={setSelectedEmployeeFilter}
-      />
-
-      {/* Card chấm công cá nhân: chỉ hiện khi user có profile nhân sự liên kết */}
+      {/* Card chấm công cá nhân đặt lên đầu trang để nhân sự bấm Vào làm / Kết thúc / Báo cáo ngay không phải cuộn */}
       {currentEmployee && (
         <SelfAttendanceCard
           employee={currentEmployee}
@@ -753,6 +732,23 @@ export default function ChamCongPage() {
           }}
         />
       )}
+
+      {/* Dashboard Thống kê Chuẩn Chấm Công (Hỗ trợ Tháng / Ngày & Lịch sử) */}
+      <AttendanceDashboard
+        monthKey={monthKey}
+        setMonthKey={setMonthKey}
+        selectedDate={selectedDate}
+        setSelectedDate={setSelectedDate}
+        employees={nhanSu}
+        monthRecords={monthRecords}
+        allRecords={records}
+        availableMonths={availableMonths}
+        activeTab={effectiveTab === "bao-cao" ? "hang-ngay" : effectiveTab}
+        isAdmin={isAdmin}
+        currentEmployee={currentEmployee}
+        selectedEmployeeMaNV={selectedEmployeeFilter}
+        setSelectedEmployeeMaNV={setSelectedEmployeeFilter}
+      />
 
       {/* Modal Chấm Tăng Ca: Dùng chung cho cả tự chấm và Admin click vào bất kỳ ô ngày/nhân sự nào */}
       {tangCaTarget && (
@@ -802,80 +798,88 @@ export default function ChamCongPage() {
 
       <section className="card p-3 md:p-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="grid grid-cols-3 gap-1 w-full sm:inline-flex sm:w-fit rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
-            <TabButton active={tab === "hang-ngay"} onClick={() => setTab("hang-ngay")} icon={CalendarDays}>
-              <span className="sm:hidden">Hằng ngày</span>
-              <span className="hidden sm:inline">Chấm công hằng ngày</span>
-            </TabButton>
-            <TabButton active={tab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={TableProperties}>
-              <span className="sm:hidden">Tổng hợp</span>
-              <span className="hidden sm:inline">Tổng hợp tháng</span>
-            </TabButton>
-            <TabButton active={tab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>
-              <span className="sm:hidden">Sản lượng</span>
-              <span className="hidden sm:inline">Báo cáo sản lượng</span>
-            </TabButton>
-          </div>
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full xl:w-auto">
-            {/* Row 1 on mobile: Month navigator (+ Admin Reset button) */}
-            <div className="flex items-center justify-between gap-1.5 sm:gap-2 w-full sm:w-auto min-w-0">
-              <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0 sm:flex-none">
-                <button className="btn-secondary h-10 w-9 sm:w-10 p-0 shrink-0" onClick={() => moveMonth(-1)} aria-label="Tháng trước">
-                  <ChevronLeft className="mx-auto h-4 w-4" />
-                </button>
-                <input className="input h-10 min-w-0 flex-1 sm:w-40 px-1.5 sm:px-3 text-center font-bold text-xs sm:text-sm" type="month" value={monthKey} onChange={(event) => setMonthKey(event.target.value)} />
-                <button className="btn-secondary h-10 w-9 sm:w-10 p-0 shrink-0" onClick={() => moveMonth(1)} aria-label="Tháng sau">
-                  <ChevronRight className="mx-auto h-4 w-4" />
-                </button>
-              </div>
-
-              {isAdmin && (
-                <>
-                  <button
-                    onClick={() => setShowConfirmReset(true)}
-                    className="flex h-10 items-center gap-1 sm:gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2 sm:px-3 text-xs sm:text-sm font-medium text-red-600 transition hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400 dark:hover:bg-red-900/40 shrink-0"
-                  >
-                    <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" /> <span className="hidden sm:inline">Reset toàn bộ</span><span className="sm:hidden">Reset</span>
-                  </button>
-                  <ConfirmDialog
-                    open={showConfirmReset}
-                    onClose={() => setShowConfirmReset(false)}
-                    onConfirm={resetAllAttendance}
-                    title="Reset toàn bộ dữ liệu chấm công?"
-                    description="Hành động này sẽ xóa vĩnh viễn toàn bộ dữ liệu chấm công của tất cả nhân viên. Bạn có chắc chắn muốn tiếp tục không?"
-                    variant="danger"
-                    confirmLabel="Xóa dữ liệu"
-                  />
-                </>
-              )}
+          {isAdmin ? (
+            <div className="grid grid-cols-3 gap-1 w-full sm:inline-flex sm:w-fit rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
+              <TabButton active={effectiveTab === "hang-ngay"} onClick={() => setTab("hang-ngay")} icon={CalendarDays}>
+                <span className="sm:hidden">Hằng ngày</span>
+                <span className="hidden sm:inline">Chấm công hằng ngày</span>
+              </TabButton>
+              <TabButton active={effectiveTab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={TableProperties}>
+                <span className="sm:hidden">Tổng hợp</span>
+                <span className="hidden sm:inline">Tổng hợp tháng</span>
+              </TabButton>
+              <TabButton active={effectiveTab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>
+                <span className="sm:hidden">Sản lượng</span>
+                <span className="hidden sm:inline">Báo cáo sản lượng</span>
+              </TabButton>
             </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1 w-full sm:inline-flex sm:w-fit rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
+              <TabButton active={effectiveTab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>
+                <span className="sm:hidden">Sản lượng</span>
+                <span className="hidden sm:inline">Báo cáo sản lượng</span>
+              </TabButton>
+              <TabButton active={effectiveTab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={TableProperties}>
+                <span className="sm:hidden">Tổng hợp tháng</span>
+                <span className="hidden sm:inline">Tổng hợp tháng</span>
+              </TabButton>
+            </div>
+          )}
 
-            {/* Chỉ hiển thị 2 bộ lọc & thanh tìm kiếm nhân sự cho Admin (tài khoản cá nhân chỉ xem 1 mình) */}
-            {isAdmin && (
-              <>
-                <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
-                  <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={boPhan} onChange={(event) => setBoPhan(event.target.value)}>
-                    <option value="all">Tất cả bộ phận</option>
-                    {departments.map((item) => <option key={item} value={item}>{item}</option>)}
-                  </select>
-                  <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={filterTrangThai} onChange={(event) => setFilterTrangThai(event.target.value as "all" | "dang_lam" | "nghi_viec")}>
-                    <option value="all">Tất cả ({nhanSu.length})</option>
-                    <option value="dang_lam">Đang làm ({activeEmployeesCount})</option>
-                    <option value="nghi_viec">Đã nghỉ ({resignedEmployeesCount})</option>
-                  </select>
+          {/* Thanh chọn tháng & lọc nhân sự ở dưới chỉ dành cho Admin (nhân sự thường chỉnh tháng ngay trên Dashboard phía trên) */}
+          {isAdmin && (
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full xl:w-auto">
+              {/* Row 1 on mobile: Month navigator (+ Admin Reset button) */}
+              <div className="flex items-center justify-between gap-1.5 sm:gap-2 w-full sm:w-auto min-w-0">
+                <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0 sm:flex-none">
+                  <button className="btn-secondary h-10 w-9 sm:w-10 p-0 shrink-0" onClick={() => moveMonth(-1)} aria-label="Tháng trước">
+                    <ChevronLeft className="mx-auto h-4 w-4" />
+                  </button>
+                  <input className="input h-10 min-w-0 flex-1 sm:w-40 px-1.5 sm:px-3 text-center font-bold text-xs sm:text-sm" type="month" value={monthKey} onChange={(event) => setMonthKey(event.target.value)} />
+                  <button className="btn-secondary h-10 w-9 sm:w-10 p-0 shrink-0" onClick={() => moveMonth(1)} aria-label="Tháng sau">
+                    <ChevronRight className="mx-auto h-4 w-4" />
+                  </button>
                 </div>
 
-                <label className="relative w-full sm:w-52 xl:flex-none">
-                  <Search className="absolute left-3 top-3 h-4 w-4 opacity-50" />
-                  <input className="input h-10 pl-9 w-full text-xs sm:text-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm mã hoặc tên NV..." />
-                </label>
-              </>
-            )}
-          </div>
+                <button
+                  onClick={() => setShowConfirmReset(true)}
+                  className="flex h-10 items-center gap-1 sm:gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2 sm:px-3 text-xs sm:text-sm font-medium text-red-600 transition hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400 dark:hover:bg-red-900/40 shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" /> <span className="hidden sm:inline">Reset toàn bộ</span><span className="sm:hidden">Reset</span>
+                </button>
+                <ConfirmDialog
+                  open={showConfirmReset}
+                  onClose={() => setShowConfirmReset(false)}
+                  onConfirm={resetAllAttendance}
+                  title="Reset toàn bộ dữ liệu chấm công?"
+                  description="Hành động này sẽ xóa vĩnh viễn toàn bộ dữ liệu chấm công của tất cả nhân viên. Bạn có chắc chắn muốn tiếp tục không?"
+                  variant="danger"
+                  confirmLabel="Xóa dữ liệu"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
+                <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={boPhan} onChange={(event) => setBoPhan(event.target.value)}>
+                  <option value="all">Tất cả bộ phận</option>
+                  {departments.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+                <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={filterTrangThai} onChange={(event) => setFilterTrangThai(event.target.value as "all" | "dang_lam" | "nghi_viec")}>
+                  <option value="all">Tất cả ({nhanSu.length})</option>
+                  <option value="dang_lam">Đang làm ({activeEmployeesCount})</option>
+                  <option value="nghi_viec">Đã nghỉ ({resignedEmployeesCount})</option>
+                </select>
+              </div>
+
+              <label className="relative w-full sm:w-52 xl:flex-none">
+                <Search className="absolute left-3 top-3 h-4 w-4 opacity-50" />
+                <input className="input h-10 pl-9 w-full text-xs sm:text-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm mã hoặc tên NV..." />
+              </label>
+            </div>
+          )}
         </div>
       </section>
 
-      {tab === "hang-ngay" ? (
+      {effectiveTab === "hang-ngay" ? (
         <section className="card overflow-hidden">
           <div className="border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -1064,7 +1068,7 @@ export default function ChamCongPage() {
           {!loading && visibleEmployees.length === 0 && <p className="p-8 text-center text-sm opacity-60">Không tìm thấy nhân viên phù hợp.</p>}
           {loading && <p className="p-8 text-center text-sm opacity-60">Đang tải dữ liệu chấm công...</p>}
         </section>
-      ) : tab === "bao-cao" ? (
+      ) : effectiveTab === "bao-cao" ? (
         <BaoCaoSanLuongTab
           reports={workReports}
           quotas={stageQuotas}
@@ -1099,7 +1103,7 @@ export default function ChamCongPage() {
         />
       ) : (
         <section className="card overflow-hidden">
-          <div className="border-b px-4 py-2.5 text-xs opacity-75" style={{ borderColor: "var(--border)" }}>
+          <div className="hidden sm:block border-b px-4 py-2.5 text-xs opacity-75" style={{ borderColor: "var(--border)" }}>
             Chuẩn ngày công tháng: <strong>{CHUAN_NGAY_CONG_THANG} ngày</strong> (không giới hạn trần — tháng có 29–31 ngày sẽ tính đúng theo số ngày công thực tế) · Nghỉ phép tính <strong>0 công</strong> · Ca chuẩn {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)}.
           </div>
           <div className="overflow-x-auto no-scrollbar">
