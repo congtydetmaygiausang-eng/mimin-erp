@@ -1,0 +1,243 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_DINH_MUC_KHAU,
+  estimateAttendanceHours,
+  mergeDinhMucKhau,
+  normalizeBaoCaoFromDB,
+  sanitizeReportDrafts,
+  summarizeCompanyProduction,
+  summarizeEmployeePerformance,
+  type BaoCaoCongViecRecord,
+} from "./bao-cao-cong-viec-utils";
+
+test("DEFAULT_DINH_MUC_KHAU leaves every stage quota unset (0) by default and merges overrides cleanly", () => {
+  assert.deepEqual(DEFAULT_DINH_MUC_KHAU, {
+    cat: 0,
+    khuy_nut: 0,
+    ui: 0,
+    gap_xep: 0,
+    media: 0,
+    khac: 0,
+  });
+
+  const merged = mergeDinhMucKhau(DEFAULT_DINH_MUC_KHAU, {
+    ui: 250,
+    media: "25",
+    cat: -5,
+    unknown_key: 999,
+  });
+
+  assert.equal(merged.ui, 250);
+  assert.equal(merged.media, 25);
+  assert.equal(merged.cat, 0);
+  assert.equal(merged.khuy_nut, 0);
+});
+
+test("estimateAttendanceHours computes shift hours minus standard lunch break plus overtime", () => {
+  // 07:30 -> 17:30 (10h span - 1.5h lunch = 8.5h) + 2h OT = 10.5h
+  assert.equal(
+    estimateAttendanceHours({ gioVao: "07:30:00", gioRa: "17:30:00", soGioTangCa: 2 }),
+    10.5
+  );
+  // 08:00 -> 12:00 (half day / Sunday shift 4h) + 0 OT = 4h
+  assert.equal(
+    estimateAttendanceHours({ gioVao: "08:00:00", gioRa: "12:00:00", soGioTangCa: 0 }),
+    4
+  );
+  // Missing checkout defaults to 8.5 + OT
+  assert.equal(estimateAttendanceHours({ gioVao: "07:30:00", soGioTangCa: 1 }), 9.5);
+});
+
+test("summarizeCompanyProduction separates garment SP from Media image-code counts and detects bottlenecks + missing reporters", () => {
+  const reports: BaoCaoCongViecRecord[] = [
+    {
+      id: "BC-1",
+      maNV: "NV01",
+      hoTen: "An",
+      boPhan: "Tổ Cắt",
+      ngay: "2026-12-04",
+      khau: "cat",
+      sanLuong: 600,
+      sanLuongLoi: 5,
+      soGioLam: 8.5,
+      dinhMucNgay: 500,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+    },
+    {
+      id: "BC-2",
+      maNV: "NV02",
+      hoTen: "Bình",
+      boPhan: "Hoàn thiện",
+      ngay: "2026-12-04",
+      khau: "khuy_nut",
+      sanLuong: 550,
+      sanLuongLoi: 2,
+      soGioLam: 8.5,
+      dinhMucNgay: 500,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+    },
+    {
+      id: "BC-3",
+      maNV: "NV03",
+      hoTen: "Chi",
+      boPhan: "Tổ Ủi",
+      ngay: "2026-12-04",
+      khau: "ui",
+      sanLuong: 200,
+      sanLuongLoi: 0,
+      soGioLam: 8.5,
+      dinhMucNgay: 300,
+      ghiChu: "Thiếu người ủi",
+      trangThaiDuyet: "da_gui",
+    },
+    {
+      id: "BC-4",
+      maNV: "NV05",
+      hoTen: "Dung",
+      boPhan: "Media",
+      ngay: "2026-12-04",
+      khau: "media",
+      sanLuong: 18,
+      sanLuongLoi: 0,
+      soGioLam: 8,
+      dinhMucNgay: 15,
+      ghiChu: "Hoàn tất 18 mã ảnh BST Tết",
+      trangThaiDuyet: "da_gui",
+    },
+  ];
+
+  const nhanSu = [
+    { maNV: "NV01", hoTen: "An", boPhan: "Tổ Cắt", trangThai: "dang_lam" as const },
+    { maNV: "NV02", hoTen: "Bình", boPhan: "Hoàn thiện", trangThai: "dang_lam" as const },
+    { maNV: "NV03", hoTen: "Chi", boPhan: "Tổ Ủi", trangThai: "dang_lam" as const },
+    { maNV: "NV04", hoTen: "Em", boPhan: "Gấp xếp", trangThai: "dang_lam" as const },
+    { maNV: "NV05", hoTen: "Dung", boPhan: "Media", trangThai: "dang_lam" as const },
+    { maNV: "NV06", hoTen: "Cũ", boPhan: "Tổ Cắt", trangThai: "nghi_viec" as const },
+  ];
+
+  const chamCong = [
+    { maNV: "NV01", ngay: "2026-12-04", trangThai: "di-lam", gioVao: "07:30:00" },
+    { maNV: "NV02", ngay: "2026-12-04", trangThai: "di-lam", gioVao: "07:30:00" },
+    { maNV: "NV03", ngay: "2026-12-04", trangThai: "di-tre", gioVao: "08:05:00" },
+    { maNV: "NV04", ngay: "2026-12-04", trangThai: "di-lam", gioVao: "07:30:00" },
+    { maNV: "NV05", ngay: "2026-12-04", trangThai: "di-lam", gioVao: "07:30:00" },
+  ];
+
+  const quotas = { cat: 500, khuy_nut: 500, ui: 300, gap_xep: 250, media: 15, khac: 0 };
+
+  const summary = summarizeCompanyProduction({
+    reports,
+    nhanSu,
+    chamCongRecords: chamCong,
+    dateOrPrefix: "2026-12-04",
+    quotas,
+  });
+
+  // Garment production totals must NOT include Media image codes
+  assert.equal(summary.tongSanLuongMayMac, 600 + 550 + 200);
+  assert.equal(summary.tongThanhPhamGapXep, 0);
+  assert.equal(summary.tongMaAnhMedia, 18);
+
+  // Media stats
+  const mediaStage = summary.stages.find((s) => s.khau === "media")!;
+  assert.equal(mediaStage.unit, "mã ảnh");
+  assert.equal(mediaStage.tongSanLuong, 18);
+  assert.equal(mediaStage.tyLeDatDinhMuc, 120);
+
+  // Attendance vs submitted compliance (NV04 checked in but did not report)
+  assert.equal(summary.soNguoiDiLam, 5);
+  assert.equal(summary.soNguoiDaBaoCao, 4);
+  assert.deepEqual(
+    summary.chuaBaoCao.map((e) => e.maNV),
+    ["NV04"]
+  );
+
+  // Bottlenecks: Ủi is under-quota (200/300 = 67%) AND backlogged behind Khuy nút (550 - 200 = 350 SP);
+  // Gấp xếp has 0 workers while Ủi already output 200 SP!
+  assert.equal(
+    summary.bottlenecks.some((b) => b.khau === "ui" && b.severity === "high" && b.tonDong >= 350),
+    true
+  );
+  assert.equal(
+    summary.bottlenecks.some((b) => b.khau === "gap_xep"),
+    true
+  );
+});
+
+test("summarizeEmployeePerformance handles multi-stage reports in one day and missing quotas cleanly", () => {
+  const reports: BaoCaoCongViecRecord[] = [
+    {
+      id: "BC-A",
+      maNV: "NV03",
+      hoTen: "Chi",
+      boPhan: "Hoàn thiện",
+      ngay: "2026-12-04",
+      khau: "ui",
+      sanLuong: 150,
+      sanLuongLoi: 2,
+      soGioLam: 4.5,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+    },
+    {
+      id: "BC-B",
+      maNV: "NV03",
+      hoTen: "Chi",
+      boPhan: "Hoàn thiện",
+      ngay: "2026-12-04",
+      khau: "gap_xep",
+      sanLuong: 180,
+      sanLuongLoi: 0,
+      soGioLam: 4,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+    },
+  ];
+
+  const rows = summarizeEmployeePerformance({
+    reports,
+    nhanSu: [{ maNV: "NV03", hoTen: "Chi", boPhan: "Hoàn thiện", trangThai: "dang_lam" }],
+    chamCongRecords: [{ maNV: "NV03", ngay: "2026-12-04", trangThai: "di-lam", gioVao: "07:30:00", gioRa: "17:30:00" }],
+    dateOrPrefix: "2026-12-04",
+    quotas: DEFAULT_DINH_MUC_KHAU,
+  });
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].tongSP, 330);
+  assert.equal(rows[0].tongMaAnh, 0);
+  assert.equal(rows[0].tongGioBaoCao, 8.5);
+  assert.equal(rows[0].tyLeDatDinhMuc, null); // Quotas not configured yet
+  assert.equal(rows[0].byKhau.length, 2);
+});
+
+test("sanitizeReportDrafts & normalizeBaoCaoFromDB enforce strict types and non-negative quantities", () => {
+  const { valid, errors } = sanitizeReportDrafts([
+    { khau: "media", sanLuong: 12, sanLuongLoi: 0, soGioLam: 8, ghiChu: "12 mã áo polo" },
+    { khau: "ui", sanLuong: 0, sanLuongLoi: 0, soGioLam: 4, ghiChu: "" },
+  ]);
+  assert.equal(valid.length, 1);
+  assert.equal(errors.length, 1);
+
+  const normalized = normalizeBaoCaoFromDB({
+    id: "BC-9",
+    ma_nv: "NV08",
+    ho_ten: "Hà",
+    ngay: "2026-12-04",
+    khau: "media",
+    san_luong: "24",
+    san_luong_loi: "-3",
+    so_gio_lam: "7.5",
+    dinh_muc_ngay: "20",
+  });
+  assert.equal(normalized.maNV, "NV08");
+  assert.equal(normalized.khau, "media");
+  assert.equal(normalized.sanLuong, 24);
+  assert.equal(normalized.sanLuongLoi, 0);
+  assert.equal(normalized.soGioLam, 7.5);
+  assert.equal(normalized.dinhMucNgay, 20);
+});

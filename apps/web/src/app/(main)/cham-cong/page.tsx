@@ -1,8 +1,11 @@
 "use client";
 
 import { useState, useMemo, useEffect, type ReactNode } from "react";
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Flame, LogIn, LogOut, Search, TableProperties, Users, RefreshCw, type LucideIcon, Trash2 } from "lucide-react";
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Flame, LogIn, LogOut, Search, TableProperties, Users, RefreshCw, type LucideIcon, Trash2 } from "lucide-react";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import { useBaoCaoCongViec } from "@/lib/use-bao-cao-cong-viec";
+import { filterReportsByDateOrPrefix, normalizeEmpCode } from "@/lib/bao-cao-cong-viec-utils";
 import {
   CHUAN_NGAY_CONG_THANG,
   CHUAN_GIO_LAM_MOI_NGAY,
@@ -37,8 +40,11 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AttendanceDashboard } from "./components/AttendanceDashboard";
 import { TangCaModal } from "./components/TangCaModal";
 import { AttendanceCellTooltip, type HoveredCellState } from "./components/AttendanceCellTooltip";
+import { BaoCaoCongViecModal, type BaoCaoEmployeeOption } from "./components/BaoCaoCongViecModal";
+import { DinhMucKhauModal } from "./components/DinhMucKhauModal";
+import { BaoCaoSanLuongTab } from "./components/BaoCaoSanLuongTab";
 
-type Tab = "hang-ngay" | "tong-hop";
+type Tab = "hang-ngay" | "tong-hop" | "bao-cao";
 
 const currentMonth = () => {
   const now = new Date();
@@ -47,9 +53,19 @@ const currentMonth = () => {
 
 export default function ChamCongPage() {
   const { list: nhanSu, loading: loadingNhanSu } = useNhanSu();
+  const { dsLenhCat } = useLenhCat();
   const { user } = useSession();
   const { records, saveRecord, deleteRecord, clearRecords, flushPending, pendingCount, loading: loadingChamCong, source } = useChamCong();
+  const {
+    reports: workReports,
+    quotas: stageQuotas,
+    saveEmployeeDayReports,
+    deleteReport: deleteWorkReport,
+    saveQuotas: saveStageQuotas,
+  } = useBaoCaoCongViec();
   const [tab, setTab] = useState<Tab>("hang-ngay");
+  const [reportModalTarget, setReportModalTarget] = useState<{ employee: BaoCaoEmployeeOption; date: string } | null>(null);
+  const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [monthKey, setMonthKey] = useState(currentMonth);
   const [selectedDate, setSelectedDate] = useState(() => toIsoDate(new Date()));
   const [search, setSearch] = useState("");
@@ -683,7 +699,7 @@ export default function ChamCongPage() {
         monthRecords={monthRecords}
         allRecords={records}
         availableMonths={availableMonths}
-        activeTab={tab}
+        activeTab={tab === "bao-cao" ? "hang-ngay" : tab}
         isAdmin={isAdmin}
         currentEmployee={currentEmployee}
         selectedEmployeeMaNV={selectedEmployeeFilter}
@@ -695,9 +711,25 @@ export default function ChamCongPage() {
         <SelfAttendanceCard
           employee={currentEmployee}
           record={todayRecord}
+          todayReportsCount={
+            filterReportsByDateOrPrefix(workReports, today).filter(
+              (r) => normalizeEmpCode(r.maNV) === normalizeEmpCode(currentEmployee.maNV)
+            ).length
+          }
           submitting={submittingPunch}
           onCheckIn={() => void checkIn()}
           onCheckOut={() => void checkOut()}
+          onWorkReport={() =>
+            setReportModalTarget({
+              employee: {
+                maNV: currentEmployee.maNV,
+                hoTen: currentEmployee.hoTen,
+                boPhan: currentEmployee.boPhan,
+                chucVu: currentEmployee.chucVu,
+              },
+              date: today,
+            })
+          }
           onOvertime={() => {
             if (currentEmployee) {
               const chucVuFound =
@@ -736,11 +768,44 @@ export default function ChamCongPage() {
         />
       )}
 
+      {/* Modal Báo cáo công việc cuối ca */}
+      {reportModalTarget && (
+        <BaoCaoCongViecModal
+          open={Boolean(reportModalTarget)}
+          onClose={() => setReportModalTarget(null)}
+          employee={reportModalTarget.employee}
+          allEmployees={nhanSu.filter((e) => e.trangThai !== "nghi_viec")}
+          isAdmin={isAdmin}
+          initialDate={reportModalTarget.date}
+          chamCongRecords={records}
+          existingReports={workReports}
+          quotas={stageQuotas}
+          dsLenhCat={dsLenhCat}
+          onSave={(params) =>
+            saveEmployeeDayReports({
+              ...params,
+              updatedBy: user?.name || currentEmployee?.hoTen || "",
+              authUserId: user?.id,
+            })
+          }
+        />
+      )}
+
+      {/* Modal Cài định mức chuẩn / người / ngày */}
+      <DinhMucKhauModal
+        open={quotaModalOpen}
+        onClose={() => setQuotaModalOpen(false)}
+        quotas={stageQuotas}
+        updatedBy={user?.name || currentEmployee?.hoTen || ""}
+        onSave={saveStageQuotas}
+      />
+
       <section className="card p-3 md:p-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex w-full sm:w-fit rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
+          <div className="flex w-full sm:w-fit flex-wrap sm:flex-nowrap rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
             <TabButton active={tab === "hang-ngay"} onClick={() => setTab("hang-ngay")} icon={CalendarDays}>Chấm công hằng ngày</TabButton>
             <TabButton active={tab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={TableProperties}>Tổng hợp tháng</TabButton>
+            <TabButton active={tab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>Báo cáo sản lượng</TabButton>
           </div>
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full xl:w-auto">
             {/* Row 1 on mobile: Month navigator + Reset button */}
@@ -987,6 +1052,39 @@ export default function ChamCongPage() {
           {!loading && visibleEmployees.length === 0 && <p className="p-8 text-center text-sm opacity-60">Không tìm thấy nhân viên phù hợp.</p>}
           {loading && <p className="p-8 text-center text-sm opacity-60">Đang tải dữ liệu chấm công...</p>}
         </section>
+      ) : tab === "bao-cao" ? (
+        <BaoCaoSanLuongTab
+          reports={workReports}
+          quotas={stageQuotas}
+          nhanSu={nhanSu}
+          chamCongRecords={records}
+          selectedDate={selectedDate}
+          setSelectedDate={setSelectedDate}
+          monthKey={monthKey}
+          isAdmin={isAdmin}
+          currentEmployeeMaNV={currentEmployee?.maNV}
+          searchQuery={search}
+          boPhanFilter={boPhan}
+          onOpenQuotaModal={() => setQuotaModalOpen(true)}
+          onOpenReportModal={(emp, date) => {
+            const targetEmp =
+              emp ||
+              currentEmployee ||
+              nhanSu.find((e) => e.trangThai !== "nghi_viec") ||
+              nhanSu[0];
+            if (!targetEmp) return;
+            setReportModalTarget({
+              employee: {
+                maNV: targetEmp.maNV,
+                hoTen: targetEmp.hoTen,
+                boPhan: targetEmp.boPhan,
+                chucVu: (targetEmp as any).chucVu,
+              },
+              date: date || selectedDate,
+            });
+          }}
+          onDeleteReport={deleteWorkReport}
+        />
       ) : (
         <section className="card overflow-hidden">
           <div className="border-b px-4 py-2.5 text-xs opacity-75" style={{ borderColor: "var(--border)" }}>
@@ -1050,16 +1148,19 @@ export default function ChamCongPage() {
   );
 }
 
-function SelfAttendanceCard({ employee, record, submitting, onCheckIn, onCheckOut, onOvertime }: {
+function SelfAttendanceCard({ employee, record, todayReportsCount = 0, submitting, onCheckIn, onCheckOut, onOvertime, onWorkReport }: {
   employee: { maNV: string; hoTen: string; boPhan: string; chucVu?: string };
   record?: ChamCongRecord;
+  todayReportsCount?: number;
   submitting?: boolean;
   onCheckIn: () => void;
   onCheckOut: () => void;
   onOvertime: () => void;
+  onWorkReport: () => void;
 }) {
   const complete = Boolean(record?.gioVao && record?.gioRa);
   const soGioTangCa = record?.soGioTangCa || 0;
+  const needsReportReminder = Boolean(record?.gioRa && todayReportsCount === 0);
   return (
     <section className="card overflow-hidden border border-teal-200/70 dark:border-teal-700/40">
       <div className="flex flex-col gap-1.5 bg-gradient-to-r from-teal-600 via-teal-700 to-cyan-700 px-4 py-3 text-white sm:flex-row sm:items-center sm:justify-between md:px-5">
@@ -1099,7 +1200,7 @@ function SelfAttendanceCard({ employee, record, submitting, onCheckIn, onCheckOu
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:min-w-[460px]">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:min-w-[580px]">
           <button
             type="button"
             disabled={submitting || Boolean(record?.gioVao)}
@@ -1139,11 +1240,49 @@ function SelfAttendanceCard({ employee, record, submitting, onCheckIn, onCheckOu
               )}
             </div>
           </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onWorkReport}
+            className={`flex min-h-16 items-center justify-center gap-2 rounded-xl px-3 py-3 font-bold text-white shadow-md transition active:scale-95 cursor-pointer relative ${
+              todayReportsCount > 0
+                ? "bg-teal-700 hover:bg-teal-600"
+                : needsReportReminder
+                  ? "bg-violet-600 hover:bg-violet-500 ring-2 ring-amber-300"
+                  : "bg-indigo-600 hover:bg-indigo-500"
+            }`}
+            title="Báo cáo sản lượng cuối ca (Cắt, Khuy nút, Ủi, Gấp xếp, Media mã ảnh)"
+          >
+            <ClipboardCheck className="h-5 w-5 shrink-0" />
+            <div className="flex flex-col items-start leading-tight text-left">
+              <span>Báo cáo CV</span>
+              {todayReportsCount > 0 ? (
+                <span className="text-[10px] font-semibold text-teal-100 bg-black/20 px-1.5 py-0.2 rounded-full">
+                  Đã gửi ({todayReportsCount} mục)
+                </span>
+              ) : (
+                <span className="text-[10px] font-normal text-white/85">
+                  {needsReportReminder ? "Chưa nộp cuối ca!" : "Nhập sản lượng"}
+                </span>
+              )}
+            </div>
+          </button>
         </div>
       </div>
-      {complete && (
-        <div className="border-t border-emerald-200 bg-emerald-50 px-4 py-2 flex items-center justify-between text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-300">
-          <span>Đã hoàn tất chấm công vào / kết thúc hôm nay</span>
+      {(complete || needsReportReminder) && (
+        <div className="border-t border-emerald-200 bg-emerald-50 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-300">
+          <span>
+            {complete ? "Đã hoàn tất chấm công vào / kết thúc hôm nay" : "Nhắc nhở báo cáo cuối ca"}
+            {needsReportReminder && (
+              <button
+                type="button"
+                onClick={onWorkReport}
+                className="ml-2 px-2 py-0.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer"
+              >
+                Chưa nộp báo cáo sản lượng — Bấm nhập ngay
+              </button>
+            )}
+          </span>
           {soGioTangCa > 0 ? (
             <span className="text-amber-800 dark:text-amber-300 font-bold bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 rounded-full">
               Tăng ca hôm nay: +{soGioTangCa} giờ
