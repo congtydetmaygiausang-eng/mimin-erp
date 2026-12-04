@@ -10,6 +10,7 @@ import {
   getScopeWarning,
   GROUP_BO_SKU,
   GROUP_NUT_SKU,
+  matchColorVariantInKho,
   reconcileBomItemWithInventory,
   summarizeProductBom,
   toSupabaseBomRow,
@@ -240,4 +241,33 @@ test("applyShirtPressingDefaults enforces EPKEOTRU+EPNHAN for Tru/Polo and EPNHA
   // Phụ kiện -> không tự thêm EPKEOTRU / EPNHAN
   const phuKien = applyShirtPressingDefaults([] as BomLenhCatPhuLieuRow[], "PhuKien", 100, SAMPLE_KHO);
   assert.equal(phuKien.length, 0);
+});
+
+test("applyShirtPressingDefaults & matchColorVariantInKho map directly to real Kho SKUs and sync zero quantity to Tong SL", () => {
+  const realKho: KhoAccessoryItem[] = [
+    ...SAMPLE_KHO,
+    { maVT: "BO-03", tenVT: "Bo Cổ Trơn - KEM", loai: "Bo cổ", mauSac: "KEM", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BO-09", tenVT: "Bo Cổ Trơn - RÊU 036", loai: "Bo cổ", mauSac: "RÊU 036", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BO-12", tenVT: "Bo Cổ Trơn - XANH ĐEN CM", loai: "Bo cổ", mauSac: "XANH ĐEN CM", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "PL-014", tenVT: "BO KEM", loai: "Bo cổ", mauSac: "", dvt: "cái", donGia: 5000, tonKho: 320, tonToiThieu: 0 },
+    { maVT: "PL-111", tenVT: "Nhãn size ép Polomimin", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 350, tonKho: 20000, tonToiThieu: 0 },
+    { maVT: "EPKEOTRU", tenVT: "Ép keo trụ", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 300, tonKho: 0, tonToiThieu: 0 },
+  ];
+
+  // Legacy/unlinked rows with soLuong = 0 must upgrade cleanly to real Kho SKUs (EPKEOTRU, PL-111) AND qty 600
+  const staleRows: BomLenhCatPhuLieuRow[] = [
+    { maPL: "EPKEOTRU", tenPL: "Ép keo trụ (EPKEOTRU)", soLuong: 0, donGia: 300, dvt: "cái", apDungCho: "ao" },
+    { maPL: "EPNHAN", tenPL: "Ép nhãn (EPNHAN)", soLuong: 0, donGia: 300, dvt: "cái", apDungCho: "ao" },
+  ];
+  const upgraded = applyShirtPressingDefaults(staleRows, "AoTru", 600, realKho);
+  assert.deepEqual(
+    upgraded.map((r) => `${r.maPL}:${r.soLuong}:${r.donGia}`),
+    ["EPKEOTRU:600:300", "PL-111:600:350"]
+  );
+
+  // matchColorVariantInKho must match LC-2026-0387's 3 collar colors to real Kho items (never BOCO-AUTO)
+  const boVariants = realKho.filter((x) => x.loai === "Bo cổ");
+  assert.equal(matchColorVariantInKho(boVariants, "KEM 029", "")?.maVT, "PL-014");
+  assert.equal(matchColorVariantInKho(boVariants, "XANH ĐEN CM", "")?.maVT, "BO-12");
+  assert.equal(matchColorVariantInKho(boVariants, "RÊU 036", "")?.maVT, "BO-09");
 });
