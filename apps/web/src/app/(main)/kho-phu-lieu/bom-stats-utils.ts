@@ -287,10 +287,10 @@ const STANDARD_ACCESSORY_RULES: SkuResolverRule[] = [
   { canonicalCodes: ["THUNQUAN", "PL-110"], preferredSkus: ["PL-110", "THUNQUAN"], keywords: ["thun quan", "thun lung", "lung thun"] },
   { canonicalCodes: ["TUILOT", "PL-113"], preferredSkus: ["PL-113", "TUILOT"], keywords: ["tui lot"] },
   { canonicalCodes: ["BOCZIP", "PL-112"], preferredSkus: ["PL-112", "BOCZIP"], keywords: ["boc zip", "tui zip"] },
-  { canonicalCodes: ["BAOBI_GIAY", "BOCTRANG", "BOCMIN", "BOCMYLE", "BOCKIENGDEN"], preferredSkus: ["BAOBI_GIAY", "BOCTRANG", "PL-112", "BOCMIN", "BOCMYLE", "BOCKIENGDEN"], keywords: ["bao bi", "boc trang", "boc min", "boc kieng", "tui pe"] },
-  { canonicalCodes: ["DAYKEO"], preferredSkus: ["DAYKEO"], keywords: ["day keo", "khoa keo"] },
+  { canonicalCodes: ["BAOBI_GIAY", "BOCTRANG", "BOCMIN", "BOCMYLE", "BOCKIENGDEN"], preferredSkus: ["BAOBI_GIAY", "BOCTRANG", "PL-112", "BOCMIN", "BOCMYLE", "BOCKIENGDEN"], keywords: ["bao bi", "boc trang", "boc min", "boc my le", "boc kieng", "tui pe", "tui bong", "bich bong"] },
+  { canonicalCodes: ["DAYKEO"], preferredSkus: ["DAYKEO"], keywords: ["day keo", "khoa keo", "daykeo"] },
   { canonicalCodes: ["DAYXOMAC"], preferredSkus: ["DAYXOMAC"], keywords: ["day xo mac", "xo mac"] },
-  { canonicalCodes: ["GIAYCOTRON"], preferredSkus: ["GIAYCOTRON"], keywords: ["giay co tron"] },
+  { canonicalCodes: ["GIAYCOTRON"], preferredSkus: ["GIAYCOTRON"], keywords: ["giay co tron", "giay tron"] },
   { canonicalCodes: ["GIAYCOVUONG"], preferredSkus: ["GIAYCOVUONG"], keywords: ["giay co tru", "giay co vuong"] },
 ];
 
@@ -1118,6 +1118,193 @@ export function applyShirtPressingDefaults<
   }
 
   return next;
+}
+
+/**
+ * Bảo đảm khi bấm "Điền mặc định" trong Lệnh cắt, bộ vật tư chuẩn theo loại SP
+ * luôn có đủ các nhóm bắt buộc kể cả khi Kho phụ liệu live hoặc BOM đã lưu chưa
+ * nhập đủ mã (vd: thiếu Dây kéo ở Bộ Tròn/Bộ Trụ hoặc thiếu nhóm Đóng gói & Chung).
+ * Luôn ưu tiên khớp mã thật + đơn giá/ĐVT trong `khoPhuLieuList`, nếu chưa có
+ * mới fallback sang `fallbackCatalog` (KHO_VAT_TU) / chuẩn mặc định để giữ nguyên
+ * tách phiếu Áo / Quần / Đóng gói và tính đủ giá vốn.
+ */
+export function applyLenhCatAccessoryDefaults<
+  T extends {
+    maPL: string;
+    tenPL: string;
+    soLuong: number;
+    donGia: number;
+    dvt: string;
+    apDungCho?: "ao" | "quan" | "chung";
+  }
+>(
+  rows: T[],
+  loaiSP?: string,
+  tongSL = 0,
+  khoPhuLieuList: KhoAccessoryItem[] = [],
+  fallbackCatalog: KhoAccessoryItem[] = []
+): T[] {
+  const productType = mapLoaiSPToProductTypeKey(loaiSP);
+  const normLoai = stripAccents(loaiSP || "");
+  if (!productType && !normLoai.includes("quan")) return rows;
+
+  const def = productType ? PRODUCT_TYPE_DEFS[productType] : null;
+  const needsPants = def ? def.hasPants : normLoai.includes("quan") || normLoai.includes("bo");
+  const needsCollarSquare = def ? def.hasCollarAndButton : normLoai.includes("tru") || normLoai.includes("polo");
+  const safeSL = Math.max(0, Number(tongSL) || 0);
+
+  const hasMatchingRow = (codes: string[], keywords: string[], scope?: "quan" | "chung") =>
+    rows.some((r) => {
+      if (scope && r.apDungCho && r.apDungCho !== scope) return false;
+      const upper = (r.maPL || "").trim().toUpperCase();
+      const normName = stripAccents(r.tenPL || "");
+      return (
+        codes.some((c) => upper === c || upper.endsWith(`-${c}`)) ||
+        keywords.some((kw) => normName.includes(stripAccents(kw)))
+      );
+    });
+
+  const resolveOrFallback = (params: {
+    sku: string;
+    defaultTen: string;
+    defaultDvt: string;
+    defaultDonGia: number;
+    apDungCho: "quan" | "chung";
+  }): T => {
+    const { sku, defaultTen, defaultDvt, defaultDonGia, apDungCho } = params;
+    const matchedLive = resolveAccessoryItemInKho(sku, defaultTen, khoPhuLieuList);
+    if (matchedLive) {
+      const matchedPrice = Number(matchedLive.donGia) || 0;
+      return {
+        maPL: matchedLive.maVT,
+        tenPL: matchedLive.tenVT,
+        soLuong: safeSL,
+        donGia: matchedPrice > 0 ? matchedPrice : defaultDonGia,
+        dvt: matchedLive.dvt || defaultDvt,
+        apDungCho,
+      } as T;
+    }
+
+    const matchedCatalog = resolveAccessoryItemInKho(sku, defaultTen, fallbackCatalog);
+    if (matchedCatalog) {
+      const catPrice = Number(matchedCatalog.donGia) || 0;
+      return {
+        maPL: matchedCatalog.maVT,
+        tenPL: matchedCatalog.tenVT,
+        soLuong: safeSL,
+        donGia: catPrice > 0 ? catPrice : defaultDonGia,
+        dvt: matchedCatalog.dvt || defaultDvt,
+        apDungCho,
+      } as T;
+    }
+
+    return {
+      maPL: sku,
+      tenPL: defaultTen,
+      soLuong: safeSL,
+      donGia: defaultDonGia,
+      dvt: defaultDvt,
+      apDungCho,
+    } as T;
+  };
+
+  const extraRows: T[] = [];
+
+  if (needsPants) {
+    if (!hasMatchingRow(["THUNQUAN", "PL-110"], ["thun quan", "thun lung", "lung thun"], "quan")) {
+      extraRows.push(
+        resolveOrFallback({
+          sku: "THUNQUAN",
+          defaultTen: "Thun quần",
+          defaultDvt: "sp",
+          defaultDonGia: 1500,
+          apDungCho: "quan",
+        })
+      );
+    }
+    if (!hasMatchingRow(["DAYKEO"], ["day keo", "khoa keo", "daykeo"], "quan")) {
+      extraRows.push(
+        resolveOrFallback({
+          sku: "DAYKEO",
+          defaultTen: "Dây kéo",
+          defaultDvt: "sp",
+          defaultDonGia: 1400,
+          apDungCho: "quan",
+        })
+      );
+    }
+  }
+
+  // Đóng gói & Chung cho cả Áo / Bộ
+  if (productType) {
+    if (needsCollarSquare) {
+      if (!hasMatchingRow(["GIAYCOVUONG", "GIAYCOTRON"], ["giay co"], "chung")) {
+        extraRows.push(
+          resolveOrFallback({
+            sku: "GIAYCOVUONG",
+            defaultTen: "Giấy cổ vuông",
+            defaultDvt: "sp",
+            defaultDonGia: 300,
+            apDungCho: "chung",
+          })
+        );
+      }
+    } else if (!hasMatchingRow(["GIAYCOTRON", "GIAYCOVUONG"], ["giay co", "giay tron"], "chung")) {
+      extraRows.push(
+        resolveOrFallback({
+          sku: "GIAYCOTRON",
+          defaultTen: "Giấy cổ tròn",
+          defaultDvt: "sp",
+          defaultDonGia: 300,
+          apDungCho: "chung",
+        })
+      );
+    }
+
+    if (!hasMatchingRow(["THEBAI", "PL-114"], ["the bai"], "chung")) {
+      extraRows.push(
+        resolveOrFallback({
+          sku: "THEBAI",
+          defaultTen: "Thẻ bài",
+          defaultDvt: "sp",
+          defaultDonGia: 700,
+          apDungCho: "chung",
+        })
+      );
+    }
+
+    if (!hasMatchingRow(["DAYXOMAC"], ["day xo", "xo mac"], "chung")) {
+      extraRows.push(
+        resolveOrFallback({
+          sku: "DAYXOMAC",
+          defaultTen: "Dây xỏ mác",
+          defaultDvt: "sp",
+          defaultDonGia: 200,
+          apDungCho: "chung",
+        })
+      );
+    }
+
+    if (
+      !hasMatchingRow(
+        ["BAOBI_GIAY", "BOCTRANG", "BOCMIN", "BOCMYLE", "BOCKIENGDEN", "PL-112", "BOCZIP"],
+        ["bao bi", "boc ", "tui zip", "tui pe", "bich bong"],
+        "chung"
+      )
+    ) {
+      extraRows.push(
+        resolveOrFallback({
+          sku: "BAOBI_GIAY",
+          defaultTen: "Bao bì + Giấy",
+          defaultDvt: "sp",
+          defaultDonGia: 700,
+          apDungCho: "chung",
+        })
+      );
+    }
+  }
+
+  return extraRows.length > 0 ? [...rows, ...extraRows] : rows;
 }
 
 /**
