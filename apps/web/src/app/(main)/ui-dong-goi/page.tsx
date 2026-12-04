@@ -65,7 +65,7 @@ export default function UiDongGoiPage() {
 
   // LC chờ Đóng gói: khâu liền trước (Ủi -> Khuy nút -> QC -> May) đã hoàn thành
   const lcHT = dsLenhCat.filter(lc => {
-    if (lc.daAn) return false;
+    if (lc.daAn || lc.trangThai === "Nhap") return false;
     const htPCs = getHTPC(lc);
     if (htPCs.length === 0) return false;
     return htPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));

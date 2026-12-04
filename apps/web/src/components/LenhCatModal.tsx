@@ -29,6 +29,8 @@ import { getInTheuTarget } from "@/lib/production-stage-order";
 import { isInTheuStageEntry } from "@/lib/in-theu-display";
 import { AIMockupModal } from "@/components/AIMockupModal";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import {
   type LenhCat, type LoaiSP, type MauVai, type LenhCatPhuLieu,
   type PhanCongGiaCong, type TrangThaiLenhCat, type LoaiLenh,
@@ -938,6 +940,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const [activeEditor, setActiveEditor] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmForwardOpen, setConfirmForwardOpen] = useState(false);
   const savingRef = useRef(false);
 
   useEffect(() => {
@@ -2396,7 +2399,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     .filter((congDoan) => !Number.isFinite(Number(congDoan.donGia)) || Number(congDoan.donGia) <= 0)
     .map((congDoan) => congDoan.tenCongDoan);
 
-  const handleSave = async (status: TrangThaiLenhCat) => {
+  const handleSave = async (status: TrangThaiLenhCat, skipForwardConfirm = false) => {
     if (savingRef.current) return;
     if (uploadingColor) {
       toast.info("Ảnh đang được tải lên, vui lòng đợi trong giây lát rồi bấm lưu...");
@@ -2448,6 +2451,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         toast.error(`Chưa đủ điều kiện hoàn tất lệnh, còn thiếu:\n• ${thieu.join("\n• ")}`);
         return;
       }
+    }
+
+    if (!skipForwardConfirm && shouldConfirmForwardToToCat(status, editing?.trangThai)) {
+      setConfirmForwardOpen(true);
+      return;
     }
 
     savingRef.current = true;
@@ -5372,6 +5380,21 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         }}
       />
     )}
+
+    <ConfirmDialog
+      open={confirmForwardOpen}
+      onClose={() => setConfirmForwardOpen(false)}
+      onConfirm={() => {
+        setConfirmForwardOpen(false);
+        void handleSave("ChuyenTiep", true);
+      }}
+      loading={isSaving}
+      variant="warning"
+      title="Xác nhận chuyển khâu sang Tổ cắt"
+      description={`Bạn có đồng ý chuyển khâu lệnh cắt ${editing?.id || maSP || ""}${tenSP ? ` (${tenSP})` : ""} sang Tổ cắt không?\n\nKhi xác nhận, lệnh cắt sẽ hiển thị tại mục Tổ Cắt – Việc của tôi và tự động xuất kho vải theo định mức.`}
+      confirmLabel="Đồng ý chuyển khâu"
+      cancelLabel="Huỷ"
+    />
   </ResponsiveModal>
   );
 

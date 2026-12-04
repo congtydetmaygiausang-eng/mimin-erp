@@ -81,7 +81,7 @@ export default function UiQCPage() {
   }
 
   // LC có công đoạn may đang chờ QC hoặc đang có lỗi, HOẶC đã xong hết nhưng chưa bấm ghép bộ QC
-  const activeLenhCat = dsLenhCat.filter(lc => !lc.daAn);
+  const activeLenhCat = dsLenhCat.filter(lc => !lc.daAn && lc.trangThai !== "Nhap");
   const lcChoQC = activeLenhCat.filter(lc => {
     const mayPCs = getMayPC(lc);
     if (mayPCs.length === 0) return false;

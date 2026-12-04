@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { buildChiTietMauFromSizes, soLuongDatCuaCongDoan } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage } from "@/lib/production-stage-order";
+import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { useKho } from "@/lib/data/kho-store";
@@ -79,7 +80,7 @@ export default function CongViecCatPage() {
   };
 
   const lcCoCat = dsLenhCat.filter(lc => {
-    if (lc.daAn) return false;
+    if (!isLenhCatVisibleInToCat(lc)) return false;
     const pcCat = lc.phanCong?.find(isPhanCongCatAccessible) || (
       // Fallback for missing pcCat if legacy order
       (LOCAL_ACCOUNT_MODE ? undefined : (user?.laCongNhan && lc.phuTrachCat && lc.phuTrachCat !== user.id && lc.phuTrachCat !== user.maNV) ? undefined : true)

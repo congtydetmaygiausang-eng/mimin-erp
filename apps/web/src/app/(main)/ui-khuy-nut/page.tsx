@@ -52,7 +52,7 @@ export default function UiKhuyNutPage() {
 
   // LC chờ Khuy Nút: khâu liền trước (QC hoặc May) đã hoàn thành
   const lcHT = dsLenhCat.filter(lc => {
-    if (lc.daAn) return false;
+    if (lc.daAn || lc.trangThai === "Nhap") return false;
     const htPCs = getHTPC(lc);
     if (htPCs.length === 0) return false;
     return htPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
