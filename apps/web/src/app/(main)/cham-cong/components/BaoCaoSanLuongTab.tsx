@@ -70,6 +70,17 @@ export function BaoCaoSanLuongTab({
   const [khauFilter, setKhauFilter] = useState<"all" | KhauBaoCao>("all");
 
   const dateOrPrefix = scope === "day" ? selectedDate : monthKey;
+  const displayPeriodLabel = useMemo(() => {
+    if (scope === "day" && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
+      const [y, m, d] = selectedDate.split("-");
+      return `${d}/${m}/${y}`;
+    }
+    if (/^\d{4}-\d{2}$/.test(monthKey)) {
+      const [y, m] = monthKey.split("-");
+      return `Tháng ${m}/${y}`;
+    }
+    return dateOrPrefix;
+  }, [scope, selectedDate, monthKey, dateOrPrefix]);
   const normalizedSelfCode = useMemo(
     () => (currentEmployeeMaNV ? normalizeEmpCode(currentEmployeeMaNV) : ""),
     [currentEmployeeMaNV]
@@ -164,69 +175,108 @@ export function BaoCaoSanLuongTab({
 
   return (
     <div className="space-y-4">
-      {/* Thanh điều khiển kỳ xem & Nút cài định mức */}
-      <section className="card p-3.5 md:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
-            <button
-              type="button"
-              onClick={() => setScope("day")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                scope === "day"
-                  ? "bg-white text-teal-700 shadow-xs dark:bg-slate-700 dark:text-teal-300"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>Theo ngày</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setScope("month")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                scope === "month"
-                  ? "bg-white text-teal-700 shadow-xs dark:bg-slate-700 dark:text-teal-300"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>Cả tháng ({monthKey})</span>
-            </button>
+      {/* Thanh tiêu đề, chọn kỳ xem & Nút Báo cáo bố cục rõ ràng chuẩn PWA */}
+      <section className="card p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <ClipboardCheck className="w-4 h-4 text-teal-600 shrink-0" />
+              <span>{isAdmin ? "Quản lý sản lượng & hiệu suất cuối ca" : "Báo cáo sản lượng cuối ca của tôi"}</span>
+            </h3>
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">
+              {isAdmin
+                ? "Theo dõi tổng sản lượng từng khâu, phát hiện nút thắt và đối chiếu với giờ chấm công"
+                : "Chọn đúng khâu bạn đã làm hôm nay, nhập sản lượng thực tế và chia sẻ khó khăn gửi công ty"}
+            </p>
           </div>
 
-          {scope === "day" && (
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="input h-9 text-xs sm:text-sm font-bold"
-            />
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenQuotaModal}
+                className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Cài định mức / người / ngày</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenReportModal(undefined, selectedDate)}
+              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer active:scale-95"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>{isAdmin ? "Nhập báo cáo công việc" : "Báo cáo công việc hôm nay"}</span>
+            </button>
+          </div>
+        </div>
 
-          {/* Bộ lọc khâu */}
-          <div className="flex flex-wrap items-center gap-1 ml-0 sm:ml-2">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
+              <button
+                type="button"
+                onClick={() => setScope("day")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  scope === "day"
+                    ? "bg-white text-teal-700 shadow-xs dark:bg-slate-700 dark:text-teal-300"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                <span>Theo ngày</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope("month")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  scope === "month"
+                    ? "bg-white text-teal-700 shadow-xs dark:bg-slate-700 dark:text-teal-300"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                <span>Cả tháng ({monthKey})</span>
+              </button>
+            </div>
+
+            {scope === "day" && (
+              <input
+                type="date"
+                aria-label="Chọn ngày xem báo cáo"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="input h-9 w-full sm:w-44 text-xs sm:text-sm font-bold"
+              />
+            )}
+          </div>
+
+          {/* Bộ lọc khâu xếp ngăn nắp không cắt nửa chữ */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-400 mr-0.5">Lọc khâu:</span>
             <button
               type="button"
               onClick={() => setKhauFilter("all")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition shrink-0 whitespace-nowrap ${
                 khauFilter === "all"
-                  ? "bg-slate-900 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
               }`}
             >
-              Tất cả khâu
+              Tất cả
             </button>
             {KHAU_BAO_CAO_DEFS.map((d) => (
               <button
                 key={d.key}
                 type="button"
                 onClick={() => setKhauFilter(d.key)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition shrink-0 whitespace-nowrap ${
                   khauFilter === d.key
                     ? d.key === "media"
                       ? "bg-violet-600 text-white"
                       : "bg-teal-700 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
                 }`}
               >
                 {d.label}
@@ -234,36 +284,15 @@ export function BaoCaoSanLuongTab({
             ))}
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={onOpenQuotaModal}
-              className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Cài định mức / người / ngày</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onOpenReportModal(undefined, selectedDate)}
-            className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{isAdmin ? "Nhập báo cáo công việc" : "Báo cáo của tôi"}</span>
-          </button>
-        </div>
       </section>
 
       {/* Tóm tắt cá nhân gọn nhẹ cho nhân sự thường (!isAdmin) */}
       {!isAdmin && (
         <div className={`grid gap-2.5 sm:gap-3 ${personalSummary.tongMaAnh > 0 ? "grid-cols-3" : "grid-cols-2"}`}>
-          <div className="card p-3.5 sm:p-4 border border-teal-200/70 dark:border-teal-800/40">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+          <div className="card p-3 sm:p-4 border border-teal-200/70 dark:border-teal-800/40 flex flex-col justify-between">
+            <div className="text-[11px] font-bold uppercase tracking-tight text-slate-500 flex items-center gap-1 whitespace-nowrap">
               <Scissors className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-              <span>Sản lượng của tôi</span>
+              <span>Sản lượng</span>
             </div>
             <div className="mt-1 text-xl sm:text-2xl font-black text-teal-700 dark:text-teal-300 tabular-nums">
               {personalSummary.tongSP.toLocaleString("vi-VN")}{" "}
@@ -275,10 +304,10 @@ export function BaoCaoSanLuongTab({
           </div>
 
           {personalSummary.tongMaAnh > 0 && (
-            <div className="card p-3.5 sm:p-4 border border-violet-200/70 dark:border-violet-800/40 bg-violet-50/30 dark:bg-violet-950/10">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 flex items-center gap-1.5">
+            <div className="card p-3 sm:p-4 border border-violet-200/70 dark:border-violet-800/40 bg-violet-50/30 dark:bg-violet-950/10 flex flex-col justify-between">
+              <div className="text-[11px] font-bold uppercase tracking-tight text-violet-700 dark:text-violet-300 flex items-center gap-1 whitespace-nowrap">
                 <Camera className="w-3.5 h-3.5 text-violet-600 shrink-0" />
-                <span>Media của tôi</span>
+                <span>Media</span>
               </div>
               <div className="mt-1 text-xl sm:text-2xl font-black text-violet-700 dark:text-violet-300 tabular-nums">
                 {personalSummary.tongMaAnh.toLocaleString("vi-VN")}{" "}
@@ -288,8 +317,8 @@ export function BaoCaoSanLuongTab({
             </div>
           )}
 
-          <div className="card p-3.5 sm:p-4 border border-sky-200/70 dark:border-sky-800/40">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+          <div className="card p-3 sm:p-4 border border-sky-200/70 dark:border-sky-800/40 flex flex-col justify-between">
+            <div className="text-[11px] font-bold uppercase tracking-tight text-slate-500 flex items-center gap-1 whitespace-nowrap">
               <ClipboardCheck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
               <span>Đã báo cáo</span>
             </div>
@@ -656,20 +685,22 @@ export function BaoCaoSanLuongTab({
 
       {/* Nhật ký chi tiết từng phiếu báo cáo (Admin xem toàn cty, nhân sự chỉ thấy phiếu của mình) */}
       <section className="card overflow-hidden">
-        <div className="border-b px-4 py-3 flex items-center justify-between gap-2" style={{ borderColor: "var(--border)" }}>
+        <div className="border-b px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2" style={{ borderColor: "var(--border)" }}>
           <div className="font-bold text-sm">
             {isAdmin
               ? `Nhật ký chi tiết báo cáo công việc (${filteredReportsScope.length} dòng)`
               : `Báo cáo công việc của tôi (${filteredReportsScope.length} mục)`}
           </div>
-          <span className="text-xs text-slate-500 font-medium">{dateOrPrefix}</span>
+          <span className="text-[11px] text-slate-600 dark:text-slate-300 font-mono font-bold bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md whitespace-nowrap shrink-0">
+            {displayPeriodLabel}
+          </span>
         </div>
 
         {/* Giao diện Card gọn cho Mobile PWA */}
         <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
           {filteredReportsScope.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-400">
-              {isAdmin ? "Không có dòng báo cáo nào phù hợp bộ lọc." : `Bạn chưa có báo cáo công việc nào trong kỳ ${dateOrPrefix}.`}
+              {isAdmin ? "Không có dòng báo cáo nào phù hợp bộ lọc." : `Bạn chưa có báo cáo công việc nào trong kỳ ${displayPeriodLabel}.`}
             </div>
           ) : (
             filteredReportsScope.map((r) => {

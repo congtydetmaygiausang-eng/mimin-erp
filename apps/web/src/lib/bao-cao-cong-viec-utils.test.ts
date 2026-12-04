@@ -309,4 +309,8 @@ test("ui & gap_xep auto-sum aoTron/aoTru/boTron/boTru and khuy_nut validates pro
   const gapXepStat = summary.stages.find((s) => s.khau === "gap_xep")!;
   assert.deepEqual(uiStat.breakdown, { aoTron: 50, aoTru: 80, boTron: 20, boTru: 30 });
   assert.deepEqual(gapXepStat.breakdown, { aoTron: 40, aoTru: 60, boTron: 10, boTru: 15 });
+
+  const emptyRes = sanitizeReportDrafts([]);
+  assert.equal(emptyRes.valid.length, 0);
+  assert.equal(emptyRes.errors.length, 1);
 });
