@@ -5,6 +5,7 @@ import {
   applyShirtPressingDefaults,
   buildDefaultBomFromInventory,
   buildLenhCatPhuLieuFromBom,
+  calculateLenhCatCogsSummary,
   findUnassignedKhoItems,
   fromSupabaseBomRow,
   getScopeWarning,
@@ -12,6 +13,7 @@ import {
   GROUP_NUT_SKU,
   matchColorVariantInKho,
   reconcileBomItemWithInventory,
+  reconcileDsPhuLieuWithKho,
   summarizeProductBom,
   toSupabaseBomRow,
   type BomLenhCatPhuLieuRow,
@@ -270,4 +272,84 @@ test("applyShirtPressingDefaults & matchColorVariantInKho map directly to real K
   assert.equal(matchColorVariantInKho(boVariants, "KEM 029", "")?.maVT, "PL-014");
   assert.equal(matchColorVariantInKho(boVariants, "XANH ĐEN CM", "")?.maVT, "BO-12");
   assert.equal(matchColorVariantInKho(boVariants, "RÊU 036", "")?.maVT, "BO-09");
+});
+
+test("reconcileDsPhuLieuWithKho upgrades THEBAI -> PL-114 & THUNQUAN -> PL-110 directly from live Kho and calculateLenhCatCogsSummary matches exact average unit cost", () => {
+  const liveKho: KhoAccessoryItem[] = [
+    { maVT: "PL-114", tenVT: "Thẻ bài", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 700, tonKho: 30000, tonToiThieu: 0 },
+    { maVT: "PL-110", tenVT: "Thun quần", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 1200, tonKho: 9000, tonToiThieu: 0 },
+    { maVT: "PL-111", tenVT: "Nhãn size ép Polomimin", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 350, tonKho: 20000, tonToiThieu: 0 },
+    { maVT: "EPKEOTRU", tenVT: "Ép keo trụ", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 300, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì + Giấy", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 700, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "GIAYCOVUONG", tenVT: "Giấy cổ trụ", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 300, tonKho: 12180, tonToiThieu: 0 },
+    { maVT: "DAYXOMAC", tenVT: "Dây xỏ mác", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 200, tonKho: 30000, tonToiThieu: 0 },
+    { maVT: "DAYKEO", tenVT: "Dây kéo", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 1400, tonKho: 20000, tonToiThieu: 0 },
+  ];
+
+  const staleRows: BomLenhCatPhuLieuRow[] = [
+    { maPL: "THEBAI", tenPL: "Thẻ bài", soLuong: 600, donGia: 700, dvt: "sp", apDungCho: "chung" },
+    { maPL: "THUNQUAN", tenPL: "Thun quần", soLuong: 400, donGia: 1500, dvt: "sp", apDungCho: "quan" },
+    { maPL: "GIAYCOVUONG", tenPL: "Giấy cổ trụ", soLuong: 600, donGia: 300, dvt: "sp", apDungCho: "chung" },
+  ];
+
+  const reconciled = reconcileDsPhuLieuWithKho(staleRows, liveKho);
+  assert.deepEqual(
+    reconciled.map((r) => `${r.maPL}:${r.tenPL}:${r.donGia}`),
+    [
+      "PL-114:Thẻ bài:700",
+      "PL-110:Thun quần:1200",
+      "GIAYCOVUONG:Giấy cổ trụ:300",
+    ]
+  );
+
+  // Kiểm tra phép tính Tổng chi phí bình quân / SP khớp 100% logic cộng từng thành phần
+  const cogsBo = calculateLenhCatCogsSummary({
+    loaiSP: "BoTru",
+    tongSL: 400,
+    dsMau: [
+      { maVai: "VAI-01", slDuKien: 80, dinhMuc: 0.2632, donGiaVai: 75000, maVaiQuan: "VAI-01", dinhMucQuan: 0.2632, donGiaVaiQuan: 75000 },
+      { maVai: "VAI-02", slDuKien: 80, dinhMuc: 0.2632, donGiaVai: 75265, maVaiQuan: "VAI-02", dinhMucQuan: 0.2632, donGiaVaiQuan: 75000 },
+      { maVai: "VAI-03", slDuKien: 80, dinhMuc: 0.2632, donGiaVai: 71000, maVaiQuan: "VAI-03", dinhMucQuan: 0.2632, donGiaVaiQuan: 71000 },
+      { maVai: "VAI-04", slDuKien: 80, dinhMuc: 0.2632, donGiaVai: 81505, maVaiQuan: "VAI-04", dinhMucQuan: 0.2632, donGiaVaiQuan: 81505 },
+      { maVai: "VAI-05", slDuKien: 80, dinhMuc: 0.2632, donGiaVai: 81505, maVaiQuan: "VAI-05", dinhMucQuan: 0.2632, donGiaVaiQuan: 81505 },
+    ],
+    dsPhuLieu: [
+      { soLuong: 400, donGia: 6000, apDungCho: "ao" },
+      { soLuong: 400, donGia: 300, apDungCho: "ao" },
+      { soLuong: 400, donGia: 350, apDungCho: "ao" },
+      { soLuong: 400, donGia: 1200, apDungCho: "quan" },
+      { soLuong: 400, donGia: 1400, apDungCho: "quan" },
+      { soLuong: 400, donGia: 700, apDungCho: "chung" },
+      { soLuong: 400, donGia: 700, apDungCho: "chung" },
+      { soLuong: 400, donGia: 300, apDungCho: "chung" },
+      { soLuong: 400, donGia: 200, apDungCho: "chung" },
+    ],
+    visiblePhanCong: [{ donGia: 2300 }, { donGia: 2000 }, { donGia: 15000 }, { donGia: 11000 }, { donGia: 500 }, { donGia: 750 }, { donGia: 1500 }, { donGia: 1200 }, { donGia: 500 }],
+    chiPhiCoDinh: { "CHI PHI VAN HANH": "3000" },
+  });
+
+  assert.equal(Math.round(cogsBo.binhQuanVai * 1000) / 1000, 40442.522);
+  assert.equal(cogsBo.binhQuanPhuLieu, 11150);
+  assert.equal(cogsBo.giaCong1SP, 34750);
+  assert.equal(cogsBo.tongChiPhiCoDinh, 3000);
+  assert.equal(
+    Math.round(cogsBo.giaVonBinhQuan * 1000) / 1000,
+    Math.round((cogsBo.binhQuanVai + 11150 + 34750 + 3000) * 1000) / 1000
+  );
+
+  // AoTru không bao giờ cộng vật tư QUẦN ẩn vào giá vốn
+  const cogsAo = calculateLenhCatCogsSummary({
+    loaiSP: "AoTru",
+    tongSL: 200,
+    dsMau: [{ maVai: "VAI-01", slDuKien: 200, dinhMuc: 0.3, donGiaVai: 80000 }],
+    dsPhuLieu: [
+      { soLuong: 200, donGia: 300, apDungCho: "ao" },
+      { soLuong: 200, donGia: 1200, apDungCho: "quan" },
+      { soLuong: 200, donGia: 700, apDungCho: "chung" },
+    ],
+    visiblePhanCong: [{ donGia: 15000 }],
+    chiPhiCoDinh: {},
+  });
+  assert.equal(cogsAo.binhQuanPhuLieu, 1000);
+  assert.equal(cogsAo.giaVonBinhQuan, 24000 + 1000 + 15000);
 });

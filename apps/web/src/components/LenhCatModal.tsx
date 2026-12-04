@@ -48,12 +48,15 @@ import ChonPhieuInModal from "./ui/ChonPhieuInModal";
 import {
   applyShirtPressingDefaults,
   buildLenhCatPhuLieuFromBom,
+  calculateLenhCatCogsSummary,
+  findInKhoBySkuOrKeywords,
   isBoInventoryItem,
   isEpKeoTruRow,
   isEpNhanRow,
   mapLoaiSPToProductTypeKey,
   matchColorVariantInKho,
   PRODUCT_TYPE_DEFS,
+  reconcileDsPhuLieuWithKho,
   type ProductBomItem,
 } from "@/app/(main)/kho-phu-lieu/bom-stats-utils";
 import { loadBomFromSupabase } from "@/app/(main)/kho-phu-lieu/bom-stats-storage";
@@ -2058,13 +2061,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       prevLoaiSPForPressingRef.current = loaiSP;
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
       setDsPhuLieu((prev) => {
-        const next = applyShirtPressingDefaults(prev, loaiSP, effectiveOrderQty, khoPhuLieuReals);
+        const withPressing = applyShirtPressingDefaults(prev, loaiSP, effectiveOrderQty, khoPhuLieuReals);
+        const next = reconcileDsPhuLieuWithKho(withPressing, khoPhuLieuReals, dsMau);
         const same =
           next.length === prev.length &&
           next.every(
             (item, idx) =>
               item.maPL === prev[idx]?.maPL &&
               item.tenPL === prev[idx]?.tenPL &&
+              item.dvt === prev[idx]?.dvt &&
               item.soLuong === prev[idx]?.soLuong &&
               item.apDungCho === prev[idx]?.apDungCho &&
               item.donGia === prev[idx]?.donGia
@@ -2087,10 +2092,16 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         addMissing: false,
         removeUnneededEpKeoTru: false,
       });
+      next = reconcileDsPhuLieuWithKho(next, khoPhuLieuReals, dsMau);
 
       if (qtyChanged) {
         next = next.map((row) => {
-          if ((isEpKeoTruRow(row) || isEpNhanRow(row)) && (row.soLuong === 0 || row.soLuong === prevQty)) {
+          const isOrderWideStandardRow =
+            isEpKeoTruRow(row) ||
+            isEpNhanRow(row) ||
+            row.apDungCho === "chung" ||
+            row.apDungCho === "quan";
+          if (isOrderWideStandardRow && (row.soLuong === 0 || row.soLuong === prevQty)) {
             if (row.soLuong !== effectiveOrderQty) {
               return { ...row, soLuong: effectiveOrderQty };
             }
@@ -2105,6 +2116,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           (item, idx) =>
             item.maPL === prev[idx]?.maPL &&
             item.tenPL === prev[idx]?.tenPL &&
+            item.dvt === prev[idx]?.dvt &&
             item.soLuong === prev[idx]?.soLuong &&
             item.apDungCho === prev[idx]?.apDungCho &&
             item.donGia === prev[idx]?.donGia
@@ -2280,35 +2292,25 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   };
 
   // ============ Calculate Auto Values ============
-  let tongTienVai = 0;
-  dsMau.forEach(m => {
-    if (m.maVai && m.slDuKien && m.dinhMuc) {
-      const v = khoVaiReals.find((x: any) => x.maVT === m.maVai);
-      const donGia = (m.donGiaVai !== undefined && m.donGiaVai !== null && m.donGiaVai > 0)
-        ? m.donGiaVai
-        : (v ? (v.donGia || 0) : 0);
-      tongTienVai += m.slDuKien * m.dinhMuc * donGia;
-    }
-    if (isBo && m.maVaiQuan && m.slDuKien && m.dinhMucQuan) {
-      const vQuan = khoVaiReals.find((x: any) => x.maVT === m.maVaiQuan);
-      const donGiaQuan = (m.donGiaVaiQuan !== undefined && m.donGiaVaiQuan !== null && m.donGiaVaiQuan > 0)
-        ? m.donGiaVaiQuan
-        : (vQuan ? (vQuan.donGia || 0) : 0);
-      tongTienVai += m.slDuKien * m.dinhMucQuan * donGiaQuan;
-    }
+  const {
+    tongTienVai,
+    tongTienPhuLieu,
+    activePhuLieuCount,
+    giaCong1SP,
+    tongChiPhiCoDinh,
+    effectiveSL: validTongSL_Colors,
+    binhQuanVai,
+    binhQuanPhuLieu,
+    giaVonBinhQuan,
+  } = calculateLenhCatCogsSummary({
+    loaiSP,
+    tongSL,
+    dsMau,
+    dsPhuLieu,
+    visiblePhanCong,
+    chiPhiCoDinh,
+    khoVaiList: khoVaiReals,
   });
-
-  const tongTienPhuLieu = dsPhuLieu.reduce((s, p) => s + p.soLuong * p.donGia, 0);
-  
-  let giaCong1SP = 0;
-  visiblePhanCong.forEach((kh: any) => {
-    if (kh && kh.donGia) giaCong1SP += kh.donGia;
-  });
-
-  const tongChiPhiCoDinh = Object.values(chiPhiCoDinh).reduce((a, b) => a + b, 0);
-  const validTongSL_Colors = Math.max(1, dsMau.reduce((s, m) => s + (m.slDuKien || 0), 0));
-  const binhQuanVai = tongTienVai / validTongSL_Colors;
-  const giaVonBinhQuan = binhQuanVai + (tongTienPhuLieu / validTongSL_Colors) + giaCong1SP + tongChiPhiCoDinh;
 
   // ============ IN PHIẾU LỆNH CẮT & KIỂM ĐẾM CHUẨN A4 ============
   const currentPrintData = useMemo(() => ({
@@ -2475,6 +2477,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       };
     });
 
+    const finalDsPhuLieu = isBo ? dsPhuLieu : dsPhuLieu.filter((p) => p.apDungCho !== "quan");
+
     const catStage = phanCong.find(x => x.tenCongDoan?.toLowerCase().includes("cắt") || x.tenCongDoan?.toLowerCase().includes("cat"));
     const actualPhuTrachCat = catStage?.nguoiMa || phuTrachCat || "";
     let lenhIdDaLuu = "";
@@ -2492,7 +2496,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         hanHoanThanh: formatDateForInput(hanHoanThanh),
         tiLeSize,
         dsMau: finalDsMau,
-        dsPhuLieu,
+        dsPhuLieu: finalDsPhuLieu,
         mauCongDoan,
         phanCong: visiblePhanCong,
         chiPhiCoDinh,
@@ -2559,7 +2563,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         hanHoanThanh: formatDateForInput(hanHoanThanh),
         tiLeSize,
         dsMau: finalDsMau,
-        dsPhuLieu,
+        dsPhuLieu: finalDsPhuLieu,
         mauCongDoan,
         phanCong: visiblePhanCong,
         chiPhiCoDinh,
@@ -4725,18 +4729,17 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         type="button"
                         onClick={() => {
                           if (nhom === "quan" && dsNhom.length === 0) {
-                            const soLuongMacDinh = (tongSL as number) || 0;
-                            const timPL = (ma: string) => khoPhuLieuReals.find(v => v.maVT === ma);
-                            const thunQuan = timPL("THUNQUAN");
-                            const dayKeo = timPL("DAYKEO");
+                            const soLuongMacDinh = effectiveOrderQty || (Number(tongSL) || 0);
+                            const thunQuan = findInKhoBySkuOrKeywords(khoPhuLieuReals, ["PL-110", "THUNQUAN"], ["thun quan"]);
+                            const dayKeo = findInKhoBySkuOrKeywords(khoPhuLieuReals, ["DAYKEO"], ["day keo"]);
                             setDsPhuLieu(prev => [
                               ...prev,
                               thunQuan
-                                ? { maPL: thunQuan.maVT, tenPL: thunQuan.tenVT, soLuong: soLuongMacDinh, donGia: thunQuan.donGia || 0, dvt: thunQuan.dvt || "sp", apDungCho: "quan" as const }
-                                : { maPL: `PL-MOI-${Date.now()}`, tenPL: "Thun quần", soLuong: soLuongMacDinh, donGia: 0, dvt: "sp", apDungCho: "quan" as const },
+                                ? { maPL: thunQuan.maVT, tenPL: thunQuan.tenVT, soLuong: soLuongMacDinh, donGia: thunQuan.donGia || 0, dvt: thunQuan.dvt || "cái", apDungCho: "quan" as const }
+                                : { maPL: `PL-MOI-${Date.now()}`, tenPL: "Thun quần", soLuong: soLuongMacDinh, donGia: 0, dvt: "cái", apDungCho: "quan" as const },
                               dayKeo
-                                ? { maPL: dayKeo.maVT, tenPL: dayKeo.tenVT, soLuong: soLuongMacDinh, donGia: dayKeo.donGia || 0, dvt: dayKeo.dvt || "sp", apDungCho: "quan" as const }
-                                : { maPL: `PL-MOI-${Date.now() + 1}`, tenPL: "Dây kéo", soLuong: soLuongMacDinh, donGia: 0, dvt: "sp", apDungCho: "quan" as const },
+                                ? { maPL: dayKeo.maVT, tenPL: dayKeo.tenVT, soLuong: soLuongMacDinh, donGia: dayKeo.donGia || 0, dvt: dayKeo.dvt || "cái", apDungCho: "quan" as const }
+                                : { maPL: `PL-MOI-${Date.now() + 1}`, tenPL: "Dây kéo", soLuong: soLuongMacDinh, donGia: 0, dvt: "cái", apDungCho: "quan" as const },
                             ]);
                             return;
                           }
@@ -4767,7 +4770,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         // Chỉ dòng chủ động chuyển sang "nhập tự do" (mã PL-MOI-*) mới hiện ô gõ tên.
                         // Dòng mới thêm (maPL rỗng) và dòng đã gắn mã kho đều hiện dropdown CHỌN TỪ KHO.
                         const laNhapTay = typeof p.maPL === "string" && p.maPL.startsWith("PL-MOI-");
-                        const coTrongKho = khoPhuLieuReals.some(v => v.maVT === p.maPL);
+                        const normalizedMaPL = (p.maPL || "").trim().toLowerCase();
+                        const matchedKhoItem = khoPhuLieuReals.find(
+                          (v) => v.maVT.trim().toLowerCase() === normalizedMaPL
+                        );
+                        const coTrongKho = Boolean(matchedKhoItem);
                         return (
                           <div key={idx} className="flex flex-col xl:grid xl:grid-cols-11 gap-2 xl:items-center bg-white p-2 rounded shadow-sm">
                             {laNhapTay ? (
@@ -4796,7 +4803,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             ) : (
                               <select
                                 className={`xl:col-span-5 text-sm p-1.5 rounded ${!p.maPL ? "border-2 border-amber-300 text-slate-500" : "border"}`}
-                                value={p.maPL}
+                                value={matchedKhoItem?.maVT || p.maPL}
                                 onChange={e => {
                                   const val = e.target.value;
                                   const next = [...dsPhuLieu];
@@ -4879,11 +4886,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <div className="absolute inset-0 bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
                   <div className="text-center text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">Tổng chi phí phụ liệu / SP</div>
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
-                    {formatVND(tongTienPhuLieu / validTongSL_Colors)}
+                    {formatVND(binhQuanPhuLieu)}
                   </div>
                   <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex justify-between items-center relative z-10">
                      <div><span className="opacity-70">Tổng phụ liệu:</span> <span className="text-slate-100 ml-1">{formatVND(tongTienPhuLieu)}</span></div>
-                     <div><span className="opacity-70">Số khoản mục:</span> <span className="text-slate-100 ml-1 font-bold">{dsPhuLieu.length}</span></div>
+                     <div><span className="opacity-70">Số khoản mục:</span> <span className="text-slate-100 ml-1 font-bold">{activePhuLieuCount}</span></div>
                   </div>
                 </div>
               </div>
@@ -5062,7 +5069,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                </div>
                <div className="mt-8 pt-5 border-t border-white/20 flex flex-wrap justify-center gap-x-12 gap-y-6 relative z-10">
                  <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Giá vải</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(binhQuanVai)}</span></div>
-                 <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Nguyên liệu</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(tongTienPhuLieu / validTongSL_Colors)}</span></div>
+                 <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Nguyên liệu</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(binhQuanPhuLieu)}</span></div>
                  <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Gia công</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(giaCong1SP)}</span></div>
                  <div className="flex flex-col items-center"><span className="text-slate-300/80 text-xs uppercase tracking-wider mb-1 font-semibold">Cố định</span><span className="text-lg font-bold text-white drop-shadow-sm">{formatVND(tongChiPhiCoDinh)}</span></div>
                </div>
