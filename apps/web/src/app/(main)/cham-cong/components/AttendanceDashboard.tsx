@@ -79,6 +79,7 @@ export function AttendanceDashboard({
   // Chế độ xem thời gian: "month" (thống kê tháng) | "day" (thống kê theo ngày)
   const [scope, setScope] = useState<"month" | "day">("month");
   const [showDayDetail, setShowDayDetail] = useState(false);
+  const [activeCalDateIso, setActiveCalDateIso] = useState<string>(() => toIsoDate(new Date()));
 
   // Phân quyền phạm vi dữ liệu:
   // - Nếu KHÔNG PHẢI ADMIN: Bắt buộc chỉ xem cá nhân của chính mình ("personal")
@@ -335,6 +336,12 @@ export function AttendanceDashboard({
   // ==========================================
   // 3. LỊCH CHẤM CÔNG CÁ NHÂN DẠNG Ô VUÔNG TRỰC QUAN (Personal Calendar Grid)
   // ==========================================
+  // Độ lệch thứ đầu tháng theo tuần T2..CN (0 = Thứ 2, ..., 6 = Chủ Nhật)
+  const calendarFirstDayOffset = useMemo(() => {
+    const firstDay = new Date(yearNum, monthNum - 1, 1).getDay();
+    return (firstDay + 6) % 7;
+  }, [yearNum, monthNum]);
+
   const personalCalendarDays = useMemo(() => {
     if (!isPersonalView) return [];
 
@@ -346,6 +353,7 @@ export function AttendanceDashboard({
       }
     }
 
+    const weekdayNames = ["Chủ Nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
     const days = [];
     for (let d = 1; d <= daysInCurrentMonth; d++) {
       const dateObj = new Date(yearNum, monthNum - 1, d);
@@ -354,41 +362,49 @@ export function AttendanceDashboard({
       const rec = recordMap.get(d);
 
       let statusBadge = "—";
+      let mobileBadge = "—";
       let statusColor = "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400";
       let statusLabel = "Chưa chấm";
 
       if (rec?.trangThai === "di-lam") {
         statusBadge = "X";
+        mobileBadge = "X";
         statusColor = "bg-emerald-500 text-white font-black shadow-xs";
         statusLabel = "Đúng giờ";
       } else if (rec?.trangThai === "di-tre") {
         statusBadge = "L";
+        mobileBadge = "L";
         statusColor = "bg-orange-500 text-white font-black shadow-xs";
         statusLabel = "Đi trễ";
       } else if (rec?.trangThai === "nua-cong") {
         const isSunWork = rec?.ngay ? isWorkingSunday(rec.ngay) : (isSunday && isWorkingSunday(dateObj));
         if (isSunWork) {
           statusBadge = "X";
+          mobileBadge = "X";
           statusColor = "bg-emerald-500 text-white font-black shadow-xs";
           statusLabel = "Đúng giờ (CN nửa buổi tính đủ 1 công)";
         } else {
           statusBadge = "0.5";
+          mobileBadge = "0.5";
           statusColor = "bg-amber-400 text-slate-900 font-black shadow-xs";
           statusLabel = "Nửa công";
         }
       } else if (rec?.trangThai === "nghi-phep") {
         statusBadge = "P";
+        mobileBadge = "P";
         statusColor = "bg-sky-500 text-white font-black shadow-xs";
         statusLabel = "Nghỉ phép";
       } else if (rec?.trangThai === "nghi-khong-phep") {
         statusBadge = "KP";
+        mobileBadge = "KP";
         statusColor = "bg-rose-500 text-white font-black shadow-xs";
         statusLabel = "Không phép";
       } else if (isSunday) {
         const isWorkSun = isWorkingSunday(dateObj);
         statusBadge = isWorkSun ? "CN-L" : "CN";
+        mobileBadge = "CN";
         statusColor = isWorkSun
-          ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400"
+          ? "bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
           : "bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/30 dark:text-red-400";
         statusLabel = isWorkSun ? "Chủ nhật làm việc (nửa buổi)" : "Chủ nhật nghỉ";
       }
@@ -396,19 +412,32 @@ export function AttendanceDashboard({
       days.push({
         dayNumber: d,
         dateIso: `${monthKey}-${String(d).padStart(2, "0")}`,
+        weekdayLabel: weekdayNames[dateObj.getDay()],
         isSunday,
         isToday,
         rec,
         statusBadge,
+        mobileBadge,
         statusColor,
         statusLabel,
         timeIn: rec?.gioVao?.slice(0, 5) || "",
         timeOut: rec?.gioRa?.slice(0, 5) || "",
+        overtimeHours: rec?.soGioTangCa || 0,
       });
     }
 
     return days;
   }, [isPersonalView, scopedMonthRecords, daysInCurrentMonth, yearNum, monthNum, monthKey]);
+
+  const focusedCalendarDay = useMemo(() => {
+    if (personalCalendarDays.length === 0) return null;
+    return (
+      personalCalendarDays.find((d) => d.dateIso === activeCalDateIso) ||
+      personalCalendarDays.find((d) => d.isToday) ||
+      personalCalendarDays.find((d) => d.rec) ||
+      personalCalendarDays[0]
+    );
+  }, [personalCalendarDays, activeCalDateIso]);
 
   // ==========================================
   // 4. PHÂN BỔ BỘ PHẬN (Department Breakdown - Dành cho Admin xem toàn cty)
@@ -536,29 +565,29 @@ export function AttendanceDashboard({
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           
           {/* Cụm 1: Nút Scope Tháng vs Ngày + Badge Định Danh Phạm Vi Quyền */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+            <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => setScope("month")}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition md:text-sm ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition md:text-sm whitespace-nowrap ${
                   scope === "month"
                     ? "bg-teal-600 text-white shadow"
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                 }`}
               >
-                <CalendarDays className="h-4 w-4" /> Thống kê Tháng
+                <CalendarDays className="h-4 w-4 shrink-0" /> Thống kê Tháng
               </button>
               <button
                 type="button"
                 onClick={() => setScope("day")}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition md:text-sm ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition md:text-sm whitespace-nowrap ${
                   scope === "day"
                     ? "bg-teal-600 text-white shadow"
                     : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                 }`}
               >
-                <Calendar className="h-4 w-4" /> Theo Ngày Cụ Thể
+                <Calendar className="h-4 w-4 shrink-0" /> Theo Ngày Cụ Thể
               </button>
             </div>
 
@@ -579,10 +608,10 @@ export function AttendanceDashboard({
           </div>
 
           {/* Cụm 2: Bộ chọn Năm, Tháng, Ngày & Nút Điều hướng Lịch Sử */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {/* Nếu là Admin: Cho phép chọn nhanh xem Toàn Công Ty hoặc xem riêng 1 Nhân Sự */}
             {isAdmin && (
-              <div className="flex items-center gap-1.5 mr-1">
+              <div className="flex items-center gap-1.5 w-full sm:w-auto sm:mr-1">
                 <span className="text-xs font-semibold text-slate-500 hidden sm:inline">Phạm vi:</span>
                 <select
                   value={adminScopeChoice}
@@ -593,7 +622,7 @@ export function AttendanceDashboard({
                       setSelectedEmployeeMaNV(val === "all" ? "" : val);
                     }
                   }}
-                  className="h-9 rounded-lg border border-blue-200 bg-blue-50/60 px-2.5 text-xs font-bold text-blue-900 shadow-sm focus:border-blue-500 focus:outline-none dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
+                  className="h-9 w-full sm:w-auto rounded-lg border border-blue-200 bg-blue-50/60 px-2.5 text-xs font-bold text-blue-900 shadow-sm focus:border-blue-500 focus:outline-none dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
                 >
                   <option value="all">🏢 Toàn công ty (Tất cả)</option>
                   {currentEmployee && (
@@ -610,41 +639,40 @@ export function AttendanceDashboard({
               </div>
             )}
 
-            {/* Nút lùi */}
-            <button
-              type="button"
-              onClick={() => (scope === "month" ? handleShiftMonth(-1) : handleShiftDay(-1))}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-              title={scope === "month" ? "Tháng trước" : "Ngày trước"}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
+            {/* Thanh điều hướng ngày/tháng/năm gọn 1 hàng trên mobile PWA */}
+            <div className="flex items-center gap-1.5 flex-1 sm:flex-none min-w-0">
+              {/* Nút lùi */}
+              <button
+                type="button"
+                onClick={() => (scope === "month" ? handleShiftMonth(-1) : handleShiftDay(-1))}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                title={scope === "month" ? "Tháng trước" : "Ngày trước"}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
 
-            {/* Chọn Ngày (khi scope === 'day') */}
-            {scope === "day" && (
-              <div className="flex items-center gap-1">
-                <span className="text-xs font-semibold text-slate-500">Ngày</span>
+              {/* Chọn Ngày (khi scope === 'day') */}
+              {scope === "day" && (
                 <select
+                  aria-label="Chọn ngày"
                   value={selDay}
                   onChange={(e) => handleChangeDay(Number(e.target.value))}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-1.5 sm:px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 >
                   {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
                     <option key={d} value={d}>
-                      {String(d).padStart(2, "0")}
+                      Ngày {String(d).padStart(2, "0")}
                     </option>
                   ))}
                 </select>
-              </div>
-            )}
+              )}
 
-            {/* Chọn Tháng */}
-            <div className="flex items-center gap-1">
-              <span className="text-xs font-semibold text-slate-500">Tháng</span>
+              {/* Chọn Tháng */}
               <select
+                aria-label="Chọn tháng"
                 value={monthNum}
                 onChange={(e) => handleChangeMonth(Number(e.target.value))}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-9 flex-1 sm:flex-none rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                   <option key={m} value={m}>
@@ -652,15 +680,13 @@ export function AttendanceDashboard({
                   </option>
                 ))}
               </select>
-            </div>
 
-            {/* Chọn Năm */}
-            <div className="flex items-center gap-1">
-              <span className="text-xs font-semibold text-slate-500">Năm</span>
+              {/* Chọn Năm */}
               <select
+                aria-label="Chọn năm"
                 value={yearNum}
                 onChange={(e) => handleChangeYear(Number(e.target.value))}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-9 w-[74px] sm:w-auto rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 {[2024, 2025, 2026, 2027, 2028].map((y) => (
                   <option key={y} value={y}>
@@ -668,23 +694,23 @@ export function AttendanceDashboard({
                   </option>
                 ))}
               </select>
-            </div>
 
-            {/* Nút tiến */}
-            <button
-              type="button"
-              onClick={() => (scope === "month" ? handleShiftMonth(1) : handleShiftDay(1))}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-              title={scope === "month" ? "Tháng sau" : "Ngày sau"}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+              {/* Nút tiến */}
+              <button
+                type="button"
+                onClick={() => (scope === "month" ? handleShiftMonth(1) : handleShiftDay(1))}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                title={scope === "month" ? "Tháng sau" : "Ngày sau"}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
 
             {/* Nút về Hôm nay */}
             <button
               type="button"
               onClick={handleGoToday}
-              className="h-9 rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-bold text-teal-700 transition hover:bg-teal-100 active:scale-95 dark:border-teal-800/60 dark:bg-teal-950/30 dark:text-teal-300"
+              className="h-9 shrink-0 rounded-lg border border-teal-200 bg-teal-50 px-2.5 sm:px-3 text-xs font-bold text-teal-700 transition hover:bg-teal-100 active:scale-95 dark:border-teal-800/60 dark:bg-teal-950/30 dark:text-teal-300"
             >
               Hôm nay
             </button>
@@ -900,59 +926,156 @@ export function AttendanceDashboard({
           {/* NẾU XEM TOÀN CTY -> BIỂU ĐỒ BỘ PHẬN & TIẾN ĐỘ CHUYÊN CẦN */}
           {/* ========================================================= */}
           {isPersonalView ? (
-            /* LỊCH CHẤM CÔNG CÁ NHÂN TRONG THÁNG (Hiển thị 28-31 ngày) */
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-5">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-3 pb-2 border-b border-slate-100 dark:border-slate-800">
+            /* LỊCH CHẤM CÔNG CÁ NHÂN TRONG THÁNG (Hiển thị 28-31 ngày chuẩn T2..CN) */
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-3 sm:p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-3 pb-2.5 border-b border-slate-100 dark:border-slate-800">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <CalendarDays className="h-4 w-4 text-teal-600" />
-                    Lịch chi tiết chấm công cá nhân: {activeTargetEmployee?.hoTen} ({activeTargetEmployee?.maNV})
+                    <CalendarDays className="h-4 w-4 text-teal-600 shrink-0" />
+                    <span>Lịch chi tiết chấm công cá nhân: {activeTargetEmployee?.hoTen} ({activeTargetEmployee?.maNV})</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Bảng đối soát trực quan từng ngày trong {monthDisplayLabel}
+                    Chạm vào từng ngày trong {monthDisplayLabel} để xem giờ vào/ra &amp; tăng ca
                   </p>
                 </div>
                 {/* Chú giải trạng thái */}
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500 text-white">X: Đi làm</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-500 text-white">L: Đi trễ</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400 text-slate-900">0.5: Nửa công</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500 text-white">P: Nghỉ phép</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500 text-white">KP: Không phép</span>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] font-bold">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-500 text-white">X: Đi làm</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-orange-500 text-white">L: Đi trễ</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-400 text-slate-900">0.5: Nửa công</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-sky-500 text-white">P: Nghỉ phép</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-rose-500 text-white">KP: Không phép</span>
                 </div>
               </div>
 
-              {/* Lưới lịch 7 cột (Thứ 2 đến Chủ nhật) */}
-              <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-                {["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ Nhật"].map((d, i) => (
-                  <div key={i} className="text-center font-bold text-[11px] text-slate-400 py-1 uppercase">
-                    {d}
-                  </div>
-                ))}
-                {personalCalendarDays.map((cd, idx) => (
+              {/* Lưới lịch 7 cột chuẩn (Thứ 2 đến Chủ nhật, căn đúng thứ của ngày 1) */}
+              <div className="grid grid-cols-7 gap-1 sm:gap-2">
+                {[
+                  { short: "T2", full: "Thứ 2", isSun: false },
+                  { short: "T3", full: "Thứ 3", isSun: false },
+                  { short: "T4", full: "Thứ 4", isSun: false },
+                  { short: "T5", full: "Thứ 5", isSun: false },
+                  { short: "T6", full: "Thứ 6", isSun: false },
+                  { short: "T7", full: "Thứ 7", isSun: false },
+                  { short: "CN", full: "Chủ Nhật", isSun: true },
+                ].map((d, i) => (
                   <div
-                    key={idx}
-                    className={`rounded-xl border p-2 flex flex-col justify-between min-h-[58px] sm:min-h-[64px] transition ${
-                      cd.isToday
-                        ? "border-teal-500 bg-teal-50/40 ring-1 ring-teal-500 dark:bg-teal-950/20"
-                        : "border-slate-200/80 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/50"
+                    key={i}
+                    className={`text-center font-bold text-[10px] sm:text-[11px] py-1 uppercase tracking-tight ${
+                      d.isSun ? "text-rose-500" : "text-slate-400"
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className={`text-xs font-bold ${cd.isSunday ? "text-rose-500" : "text-slate-700 dark:text-slate-200"}`}>
-                        {cd.dayNumber}
-                      </span>
-                      <span className={`w-6 h-5 rounded flex items-center justify-center text-[10px] font-black ${cd.statusColor}`}>
-                        {cd.statusBadge}
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-1 flex justify-between">
-                      <span>{cd.timeIn ? cd.timeIn : ""}</span>
-                      <span>{cd.timeOut ? cd.timeOut : ""}</span>
-                    </div>
+                    <span className="sm:hidden">{d.short}</span>
+                    <span className="hidden sm:inline">{d.full}</span>
                   </div>
                 ))}
+
+                {Array.from({ length: calendarFirstDayOffset }).map((_, emptyIdx) => (
+                  <div
+                    key={`empty-${emptyIdx}`}
+                    aria-hidden="true"
+                    className="rounded-lg sm:rounded-xl bg-slate-50/50 dark:bg-slate-900/30 min-h-[56px] sm:min-h-[68px]"
+                  />
+                ))}
+
+                {personalCalendarDays.map((cd) => {
+                  const isFocused = focusedCalendarDay?.dateIso === cd.dateIso;
+                  return (
+                    <button
+                      key={cd.dateIso}
+                      type="button"
+                      onClick={() => setActiveCalDateIso(cd.dateIso)}
+                      aria-label={`${cd.weekdayLabel} ngày ${cd.dayNumber}: ${cd.statusLabel}`}
+                      className={`min-w-0 overflow-hidden rounded-lg sm:rounded-xl border p-1 sm:p-2 flex flex-col justify-between min-h-[56px] sm:min-h-[68px] text-left transition cursor-pointer ${
+                        isFocused
+                          ? "border-teal-500 bg-teal-50/70 ring-2 ring-teal-500/70 dark:bg-teal-950/30"
+                          : cd.isToday
+                            ? "border-teal-400 bg-teal-50/40 ring-1 ring-teal-400 dark:bg-teal-950/20"
+                            : "border-slate-200/80 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-0.5 w-full min-w-0">
+                        <span className={`text-[10px] sm:text-xs font-bold leading-none tabular-nums ${cd.isSunday ? "text-rose-500" : "text-slate-700 dark:text-slate-200"}`}>
+                          {cd.dayNumber}
+                        </span>
+                        <span className={`px-0.5 sm:px-1 min-w-[14px] h-4 sm:min-w-[24px] sm:h-5 rounded flex items-center justify-center text-[8px] sm:text-[10px] font-black leading-none shrink-0 ${cd.statusColor}`}>
+                          <span className="sm:hidden">{cd.mobileBadge}</span>
+                          <span className="hidden sm:inline">{cd.statusBadge}</span>
+                        </span>
+                      </div>
+
+                      <div className="w-full min-w-0 mt-1">
+                        {cd.timeIn ? (
+                          <>
+                            <div className="sm:hidden min-h-[22px] flex flex-col items-center justify-start leading-[1.15] font-mono tabular-nums text-[9px] text-slate-600 dark:text-slate-300">
+                              <span className="truncate max-w-full">{cd.timeIn}</span>
+                              {cd.timeOut ? (
+                                <span className="truncate max-w-full text-slate-400 dark:text-slate-400">{cd.timeOut}</span>
+                              ) : cd.overtimeHours > 0 ? (
+                                <span className="text-[8px] font-bold text-amber-600">+{cd.overtimeHours}h</span>
+                              ) : null}
+                            </div>
+                            <div className="hidden sm:flex text-[10px] text-slate-500 dark:text-slate-400 font-mono justify-between gap-1">
+                              <span className="truncate">{cd.timeIn}</span>
+                              <span className="truncate">{cd.timeOut || (cd.overtimeHours > 0 ? `+${cd.overtimeHours}h` : "")}</span>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="min-h-[22px] sm:min-h-[14px]" />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
+
+              {/* Thẻ tóm tắt chi tiết ngày đang chọn (chuẩn PWA Mobile, xem rõ không bị che) */}
+              {focusedCalendarDay && (
+                <div className="mt-3 rounded-xl border border-teal-200/70 bg-teal-50/50 p-3 dark:border-teal-800/60 dark:bg-teal-950/20">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                        {focusedCalendarDay.weekdayLabel}, {focusedCalendarDay.dateIso.split("-").reverse().join("/")}
+                      </span>
+                      {focusedCalendarDay.isToday && (
+                        <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                          Hôm nay
+                        </span>
+                      )}
+                    </div>
+                    <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${focusedCalendarDay.statusColor}`}>
+                      {focusedCalendarDay.statusLabel}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-lg bg-white/90 px-2 py-1.5 border border-slate-200/70 dark:bg-slate-900/70 dark:border-slate-700/60">
+                      <div className="text-[10px] font-semibold text-slate-500 uppercase">Giờ vào</div>
+                      <div className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-emerald-600">
+                        {focusedCalendarDay.timeIn || "--:--"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white/90 px-2 py-1.5 border border-slate-200/70 dark:bg-slate-900/70 dark:border-slate-700/60">
+                      <div className="text-[10px] font-semibold text-slate-500 uppercase">Giờ ra</div>
+                      <div className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-cyan-600">
+                        {focusedCalendarDay.timeOut || "--:--"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white/90 px-2 py-1.5 border border-slate-200/70 dark:bg-slate-900/70 dark:border-slate-700/60">
+                      <div className="text-[10px] font-semibold text-slate-500 uppercase">Tăng ca</div>
+                      <div className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-amber-600">
+                        {focusedCalendarDay.overtimeHours > 0 ? `+${focusedCalendarDay.overtimeHours}h` : "0h"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {focusedCalendarDay.rec?.ghiChu && (
+                    <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      <span className="font-semibold">Ghi chú:</span> {focusedCalendarDay.rec.ghiChu}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             /* BẢNG THỐNG KÊ NGÀY CÔNG THEO BỘ PHẬN (DÀNH CHO ADMIN XEM TOÀN CÔNG TY) */
