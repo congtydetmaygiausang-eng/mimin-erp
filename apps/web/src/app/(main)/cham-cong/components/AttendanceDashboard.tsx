@@ -80,6 +80,8 @@ export function AttendanceDashboard({
   const [scope, setScope] = useState<"month" | "day">("month");
   const [showDayDetail, setShowDayDetail] = useState(false);
   const [activeCalDateIso, setActiveCalDateIso] = useState<string>(() => toIsoDate(new Date()));
+  // Với nhân sự thường (!isAdmin), luôn dùng chế độ Thống kê Tháng (chạm ngày ngay trên Lịch cá nhân)
+  const effectiveTimeScope: "month" | "day" = !isAdmin ? "month" : scope;
 
   // Phân quyền phạm vi dữ liệu:
   // - Nếu KHÔNG PHẢI ADMIN: Bắt buộc chỉ xem cá nhân của chính mình ("personal")
@@ -564,32 +566,34 @@ export function AttendanceDashboard({
       <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           
-          {/* Cụm 1: Nút Scope Tháng vs Ngày + Badge Định Danh Phạm Vi Quyền */}
+          {/* Cụm 1: Nút Scope Tháng vs Ngày (chỉ Admin cần đổi view Theo Ngày toàn cty) + Badge Định Danh */}
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
-            <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => setScope("month")}
-                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition md:text-sm whitespace-nowrap ${
-                  scope === "month"
-                    ? "bg-teal-600 text-white shadow"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                }`}
-              >
-                <CalendarDays className="h-4 w-4 shrink-0" /> Thống kê Tháng
-              </button>
-              <button
-                type="button"
-                onClick={() => setScope("day")}
-                className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition md:text-sm whitespace-nowrap ${
-                  scope === "day"
-                    ? "bg-teal-600 text-white shadow"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                }`}
-              >
-                <Calendar className="h-4 w-4 shrink-0" /> Theo Ngày Cụ Thể
-              </button>
-            </div>
+            {isAdmin && (
+              <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setScope("month")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition md:text-sm whitespace-nowrap ${
+                    effectiveTimeScope === "month"
+                      ? "bg-teal-600 text-white shadow"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  }`}
+                >
+                  <CalendarDays className="h-4 w-4 shrink-0" /> Thống kê Tháng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope("day")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition md:text-sm whitespace-nowrap ${
+                    effectiveTimeScope === "day"
+                      ? "bg-teal-600 text-white shadow"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  }`}
+                >
+                  <Calendar className="h-4 w-4 shrink-0" /> Theo Ngày Cụ Thể
+                </button>
+              </div>
+            )}
 
             {/* Hiển thị Nhãn Định Danh Phạm Vi Dashboard */}
             <div className="flex items-center gap-1.5">
@@ -640,19 +644,19 @@ export function AttendanceDashboard({
             )}
 
             {/* Thanh điều hướng ngày/tháng/năm gọn 1 hàng trên mobile PWA */}
-            <div className="flex items-center gap-1.5 flex-1 sm:flex-none min-w-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 flex-1 sm:flex-none min-w-0">
               {/* Nút lùi */}
               <button
                 type="button"
-                onClick={() => (scope === "month" ? handleShiftMonth(-1) : handleShiftDay(-1))}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                title={scope === "month" ? "Tháng trước" : "Ngày trước"}
+                onClick={() => (effectiveTimeScope === "month" ? handleShiftMonth(-1) : handleShiftDay(-1))}
+                className="flex h-9 w-8 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                title={effectiveTimeScope === "month" ? "Tháng trước" : "Ngày trước"}
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
 
-              {/* Chọn Ngày (khi scope === 'day') */}
-              {scope === "day" && (
+              {/* Chọn Ngày (khi effectiveTimeScope === 'day') */}
+              {effectiveTimeScope === "day" && (
                 <select
                   aria-label="Chọn ngày"
                   value={selDay}
@@ -672,7 +676,7 @@ export function AttendanceDashboard({
                 aria-label="Chọn tháng"
                 value={monthNum}
                 onChange={(e) => handleChangeMonth(Number(e.target.value))}
-                className="h-9 flex-1 sm:flex-none rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-9 min-w-0 flex-1 sm:flex-none rounded-lg border border-slate-200 bg-white px-1.5 sm:px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                   <option key={m} value={m}>
@@ -686,7 +690,7 @@ export function AttendanceDashboard({
                 aria-label="Chọn năm"
                 value={yearNum}
                 onChange={(e) => handleChangeYear(Number(e.target.value))}
-                className="h-9 w-[74px] sm:w-auto rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-9 w-[82px] sm:w-auto shrink-0 rounded-lg border border-slate-200 bg-white px-1.5 sm:px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 {[2024, 2025, 2026, 2027, 2028].map((y) => (
                   <option key={y} value={y}>
@@ -698,9 +702,9 @@ export function AttendanceDashboard({
               {/* Nút tiến */}
               <button
                 type="button"
-                onClick={() => (scope === "month" ? handleShiftMonth(1) : handleShiftDay(1))}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                title={scope === "month" ? "Tháng sau" : "Ngày sau"}
+                onClick={() => (effectiveTimeScope === "month" ? handleShiftMonth(1) : handleShiftDay(1))}
+                className="flex h-9 w-8 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                title={effectiveTimeScope === "month" ? "Tháng sau" : "Ngày sau"}
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -710,7 +714,7 @@ export function AttendanceDashboard({
             <button
               type="button"
               onClick={handleGoToday}
-              className="h-9 shrink-0 rounded-lg border border-teal-200 bg-teal-50 px-2.5 sm:px-3 text-xs font-bold text-teal-700 transition hover:bg-teal-100 active:scale-95 dark:border-teal-800/60 dark:bg-teal-950/30 dark:text-teal-300"
+              className="h-9 shrink-0 rounded-lg border border-teal-200 bg-teal-50 px-2 sm:px-3 text-xs font-bold text-teal-700 transition hover:bg-teal-100 active:scale-95 dark:border-teal-800/60 dark:bg-teal-950/30 dark:text-teal-300"
             >
               Hôm nay
             </button>
@@ -732,7 +736,7 @@ export function AttendanceDashboard({
                   type="button"
                   onClick={() => {
                     setMonthKey(m);
-                    if (scope === "day") {
+                    if (effectiveTimeScope === "day") {
                       setSelectedDate(`${m}-01`);
                     }
                   }}
@@ -751,33 +755,54 @@ export function AttendanceDashboard({
       </div>
 
       {/* ============================================================== */}
-      {/* 1. VIEW THỐNG KÊ THÁNG (scope === "month")                      */}
+      {/* 1. VIEW THỐNG KÊ THÁNG (effectiveTimeScope === "month")         */}
       {/* ============================================================== */}
-      {scope === "month" && (
+      {effectiveTimeScope === "month" && (
         <div className="space-y-4">
           {/* Lưới 4 Thẻ KPI Phân Quyền (Tự động thích ứng Toàn cty vs Cá nhân) */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             
-            {/* Card 1: Nhân viên / Đối tượng xem */}
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-slate-800 dark:bg-slate-900 md:p-5">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                <span className="flex items-center gap-1.5">
-                  {isPersonalView ? <UserCheck className="h-4 w-4 text-teal-600" /> : <Users className="h-4 w-4 text-blue-600" />}
-                  {isPersonalView ? "Nhân sự" : "Nhân viên"}
-                </span>
-                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
-                  {monthDisplayLabel}
-                </span>
+            {/* Card 1: Tăng ca tháng (nếu xem Cá nhân — tránh lặp tên NV đã có ở SelfAttendanceCard) | Tổng nhân sự (nếu Toàn cty) */}
+            {isPersonalView ? (
+              <div className="rounded-2xl border border-amber-100 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-amber-950/40 dark:bg-slate-900 md:p-5">
+                <div className="flex items-center justify-between text-xs font-semibold text-amber-700 dark:text-amber-400">
+                  <span className="flex items-center gap-1.5">
+                    <Zap className="h-4 w-4 text-amber-500" />
+                    Tăng ca tháng
+                  </span>
+                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                    OT
+                  </span>
+                </div>
+                <div className="mt-2 text-2xl font-black text-amber-600 dark:text-amber-400 md:text-3xl">
+                  {monthStats.gioTangCa.toLocaleString("vi-VN")}
+                  <span className="text-xs font-normal text-slate-400 ml-1">giờ</span>
+                </div>
+                <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                  {monthStats.tongLuot > 0
+                    ? `${monthStats.tongLuot} lượt ghi nhận trong tháng`
+                    : "Chưa có giờ tăng ca"}
+                </div>
               </div>
-              <div className="mt-2 text-xl sm:text-2xl font-black text-slate-900 dark:text-white truncate">
-                {isPersonalView ? (activeTargetEmployee?.hoTen || currentEmployee?.hoTen || "Nhân sự") : `${employees.length} Nhân sự`}
+            ) : (
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-slate-800 dark:bg-slate-900 md:p-5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <span className="flex items-center gap-1.5">
+                    <Users className="h-4 w-4 text-blue-600" />
+                    Nhân viên
+                  </span>
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                    {monthDisplayLabel}
+                  </span>
+                </div>
+                <div className="mt-2 text-xl sm:text-2xl font-black text-slate-900 dark:text-white truncate">
+                  {`${employees.length} Nhân sự`}
+                </div>
+                <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                  {`${activeEmployees.length} đang làm · ${resignedEmployees.length} đã nghỉ`}
+                </div>
               </div>
-              <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                {isPersonalView 
-                  ? `${activeTargetEmployee?.maNV || currentEmployee?.maNV} · ${activeTargetEmployee?.boPhan || currentEmployee?.boPhan || "Sản xuất"}`
-                  : `${activeEmployees.length} đang làm · ${resignedEmployees.length} đã nghỉ`}
-              </div>
-            </div>
+            )}
 
             {/* Card 2: Ngày công thực tế (Chuẩn 28 ngày công) */}
             <div className="rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-emerald-950/40 dark:bg-slate-900 md:p-5">
@@ -1232,9 +1257,9 @@ export function AttendanceDashboard({
       )}
 
       {/* ============================================================== */}
-      {/* 2. VIEW THỐNG KÊ THEO NGÀY CỤ THỂ (scope === "day")            */}
+      {/* 2. VIEW THỐNG KÊ THEO NGÀY CỤ THỂ (effectiveTimeScope === "day") */}
       {/* ============================================================== */}
-      {scope === "day" && (
+      {effectiveTimeScope === "day" && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {/* Card Ngày 1: Hiện diện có mặt */}
