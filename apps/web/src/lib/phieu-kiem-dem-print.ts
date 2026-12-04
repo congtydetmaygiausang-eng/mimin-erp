@@ -111,6 +111,7 @@ export function generatePhieuKiemDemA4HTML(
     ghiChu?: string;
     dsMau?: MauVai[];
     phanCong?: any[];
+    hinhAnhDaiDien?: string;
   },
   customOptions?: PhieuKiemDemPrintOptions
 ): string {
@@ -194,54 +195,66 @@ export function generatePhieuKiemDemA4HTML(
   // Tỷ lệ size hiển thị tóm tắt
   const tiLeSizeDisplay = lc.tiLeSize || (dsMau[0]?.phanBoSize ? dsMau[0].phanBoSize.map(p => p.sl).join(":") : "1:1:1:1");
 
-  // Tùy biến kích thước ảnh, chữ và khoảng đệm theo số lượng màu và phân loại (Bộ vs Áo) để lấp đầy 1 trang A4 hoàn hảo, an toàn tuyệt đối 1 trang duy nhất
-  let imgW = 54;
-  let imgH = 68;
-  let writeCellMinH = 18;
-  let rowPadY = "2px";
-  let sigSpaceH = 30;
+  // Ảnh mẫu sản phẩm đại diện (ưu tiên ảnh chụp mẫu lớn /product-models/, fallback ảnh lệnh cắt)
+  const KNOWN_M_MODEL_NUMS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 24, 25, 26, 27, 28, 29]);
+  const scanCode = `${maSP || ""} ${tenSP || ""}`.toUpperCase();
+  const mMatch = scanCode.match(/\bM0?([1-9]|[12][0-9])\b/);
+  const mNum = mMatch ? parseInt(mMatch[1], 10) : 0;
+  const normalizedMCode = mNum && KNOWN_M_MODEL_NUMS.has(mNum) ? (mNum < 10 ? `M0${mNum}` : `M${mNum}`) : "";
+  const fallbackMainImg =
+    (lc.hinhAnhDaiDien && !lc.hinhAnhDaiDien.includes("Phieu_Giao_Nhan") ? lc.hinhAnhDaiDien : "") ||
+    dsMau.find((m) => m.img && m.img.trim().length > 0 && !m.img.includes("Phieu_Giao_Nhan"))?.img ||
+    "";
+  const mainSampleImg = normalizedMCode ? `/product-models/${normalizedMCode}.png` : fallbackMainImg;
+
+  // Tùy biến kích thước ảnh, chữ và khoảng đệm theo số lượng màu và phân loại (Bộ vs Áo) để ảnh lớn dễ nhìn và vừa khít 1 trang A4
+  let imgW = 64;
+  let imgH = 78;
+  let writeCellMinH = 16;
+  let rowPadY = "1.5px";
+  let sigSpaceH = 22;
 
   if (isBo) {
-    // Đơn hàng Set Bộ: Có cả 2 bảng Áo & Quần + Bảng Tiến trình 7 dòng
-    if (tongSoMau >= 6) {
-      imgW = 38;
-      imgH = 44;
-      writeCellMinH = 13;
-      rowPadY = "1px";
-      sigSpaceH = 16;
-    } else if (tongSoMau >= 5) {
-      imgW = 42;
-      imgH = 48;
-      writeCellMinH = 14;
-      rowPadY = "1.2px";
-      sigSpaceH = 18;
-    } else {
-      // 1 đến 4 màu (M01..M15 có 4 màu) -> Tối ưu gọn đẹp, 100% nằm gọn trên 1 tờ A4
-      imgW = 52;
-      imgH = 58;
-      writeCellMinH = 16;
-      rowPadY = "2px";
-      sigSpaceH = 8; // Rút ngắn khoảng trắng ký tên theo yêu cầu anh Cường
-    }
-  } else {
-    // Đơn hàng Áo lẻ / Quần lẻ (chỉ có 1 bảng size)
+    // Đơn hàng Set Bộ: Có cả 2 bảng Áo & Quần + Bảng Tiến trình
     if (tongSoMau >= 6) {
       imgW = 44;
-      imgH = 56;
-      writeCellMinH = 16;
+      imgH = 50;
+      writeCellMinH = 12;
+      rowPadY = "1px";
+      sigSpaceH = 12;
+    } else if (tongSoMau >= 5) {
+      imgW = 50;
+      imgH = 58;
+      writeCellMinH = 13;
+      rowPadY = "1.2px";
+      sigSpaceH = 14;
+    } else {
+      // 1 đến 4 màu -> Tăng kích thước ảnh màu rõ nét, vẫn vừa 1 tờ A4
+      imgW = 62;
+      imgH = 72;
+      writeCellMinH = 15;
+      rowPadY = "1.5px";
+      sigSpaceH = 10;
+    }
+  } else {
+    // Đơn hàng Áo lẻ / Quần lẻ (chỉ có 1 bảng size) -> Ảnh lớn hơn nữa
+    if (tongSoMau >= 6) {
+      imgW = 50;
+      imgH = 62;
+      writeCellMinH = 15;
       rowPadY = "1.5px";
       sigSpaceH = 12;
     } else if (tongSoMau === 5) {
-      imgW = 50;
-      imgH = 64;
-      writeCellMinH = 18;
+      imgW = 58;
+      imgH = 72;
+      writeCellMinH = 17;
       rowPadY = "2px";
       sigSpaceH = 14;
     } else {
-      imgW = 54;
-      imgH = 70;
-      writeCellMinH = 20;
-      rowPadY = "2.5px";
+      imgW = 68;
+      imgH = 86;
+      writeCellMinH = 18;
+      rowPadY = "2px";
       sigSpaceH = 16;
     }
   }
@@ -399,16 +412,18 @@ export function generatePhieuKiemDemA4HTML(
     const rowClass = r.isError ? "row-error" : r.isFinal ? "row-final font-bold" : "";
     return `
       <tr class="${rowClass}">
-        <td class="text-center text-slate-500 font-bold" style="padding: 3px 2px; font-size: 12px; height: 18px;">${r.stt}</td>
-        <td class="text-left font-bold text-slate-800" style="padding: 3px 5px; font-size: 12px;">
-          <span class="row-icon" style="font-size: 12px;">${r.icon}</span> ${r.ten}
+        <td class="text-center text-slate-500 font-bold" style="padding: 2px 2px; font-size: 11.5px; height: 15px;">${r.stt}</td>
+        <td class="text-left font-bold text-slate-800" style="padding: 2px 5px; font-size: 11.5px;">
+          <span class="row-icon" style="font-size: 11.5px;">${r.icon}</span> ${r.ten}
         </td>
         ${mauBlankCellsHTML}
-        <td class="text-right font-bold ${r.isFinal ? 'text-blue-900 bg-blue-50/50' : ''}" style="padding: 3px 4px; font-size: 12px; height: 18px;"></td>
-        <td class="text-center" style="padding: 3px 4px; font-size: 11px; height: 18px;"></td>
+        <td class="text-right font-bold ${r.isFinal ? 'text-blue-900 bg-blue-50/50' : ''}" style="padding: 2px 4px; font-size: 11.5px; height: 15px;"></td>
+        <td class="text-center" style="padding: 2px 4px; font-size: 11px; height: 15px;"></td>
       </tr>
     `;
   }).join("");
+
+  const originUrl = typeof window !== "undefined" ? window.location.origin : "";
 
   return `<!DOCTYPE html>
 <html lang="vi">
@@ -416,34 +431,45 @@ export function generatePhieuKiemDemA4HTML(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Phiếu Kiểm Đếm & Theo Dõi Giao Nhận - [${maSP}] ${idLenhCat}</title>
+  ${originUrl ? `<base href="${originUrl}/">` : ""}
   <style>
     @page {
       size: A4 portrait;
-      margin: 3.5mm 5mm 2.5mm 5mm;
+      margin: 4mm 6mm 4mm 6mm;
     }
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
     html, body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-family: Arial, "Helvetica Neue", Helvetica, "Segoe UI", Roboto, sans-serif;
       color: #0f172a;
       background: #f1f5f9;
       padding: 0;
       line-height: 1.25;
       font-size: 11px;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
+      height: 100%;
     }
     .page-container {
-      max-width: 210mm;
-      margin: 0 auto;
+      width: 198mm;
+      height: 286mm;
+      max-height: 286mm;
+      margin: 8px auto;
       background: #ffffff;
-      padding: 2.5mm 4mm;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.06);
-      border-radius: 4px;
+      padding: 4px 6px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+      border: 1.5px solid #0f172a;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
       position: relative;
+    }
+    .font-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
     /* KHỐI BANNER ĐƠN HÀNG - MÃ SP & MÃ LỆNH CẮT NỔI BẬT */
@@ -502,8 +528,9 @@ export function generatePhieuKiemDemA4HTML(
       background: #eff6ff;
       border-radius: 5px;
       padding: 3.5px 7px;
-      shrink-0: 0;
-      min-width: 250px;
+      flex-shrink: 0;
+      min-width: 225px;
+      max-width: 255px;
     }
     .gc-header-tag {
       font-size: 9.5px;
@@ -618,10 +645,47 @@ export function generatePhieuKiemDemA4HTML(
       width: ${imgW}px;
       height: ${imgH}px;
       object-fit: cover;
+      object-position: center 18%;
+      background: #ffffff;
       border-radius: 4px;
-      border: 1.2px solid #cbd5e1;
+      border: 1.5px solid #cbd5e1;
       box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-      shrink-0: 0;
+      flex-shrink: 0;
+    }
+    .banner-sample-box {
+      flex: 0 0 auto;
+      width: 118px;
+      height: 134px;
+      border: 1.5px solid #1b365d;
+      border-radius: 5px;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      overflow: hidden;
+      padding: 0;
+    }
+    .banner-sample-img {
+      width: 100%;
+      flex: 1 1 auto;
+      min-height: 0;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 15%;
+      background: #ffffff;
+      display: block;
+    }
+    .banner-sample-label {
+      width: 100%;
+      background: #1b365d;
+      color: #ffffff;
+      font-size: 8.5px;
+      font-weight: 800;
+      text-align: center;
+      padding: 1.5px 2px;
+      letter-spacing: 0.2px;
+      text-transform: uppercase;
     }
     .color-badge-large {
       width: ${imgW}px;
@@ -779,22 +843,27 @@ export function generatePhieuKiemDemA4HTML(
     @media print {
       @page {
         size: A4 portrait;
-        margin: 3.5mm 5mm 2.5mm 5mm;
+        margin: 4mm 6mm 4mm 6mm;
       }
       html, body {
-        background: white !important;
+        width: 210mm !important;
+        height: auto !important;
+        background: #ffffff !important;
         padding: 0 !important;
         margin: 0 !important;
-        width: 100% !important;
-        height: auto !important;
       }
       .page-container {
         box-shadow: none !important;
-        padding: 0 !important;
+        padding: 3px 5px !important;
         margin: 0 !important;
         width: 100% !important;
+        height: 286mm !important;
+        max-height: 286mm !important;
         max-width: 100% !important;
+        border: 1.5px solid #0f172a !important;
         border-radius: 0 !important;
+        overflow: hidden !important;
+        page-break-inside: avoid !important;
       }
       .print-btn-bar {
         display: none !important;
@@ -831,6 +900,13 @@ export function generatePhieuKiemDemA4HTML(
           Ngày kiểm đếm: <strong>${ngayKiemDemHienThi}</strong>
         </div>
       </div>
+
+      ${mainSampleImg ? `
+      <div class="banner-sample-box">
+        <div class="banner-sample-label">ẢNH MẪU [${maSP}]</div>
+        <img src="${mainSampleImg}" ${fallbackMainImg && fallbackMainImg !== mainSampleImg ? `onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${fallbackMainImg}';}"` : ""} class="banner-sample-img" alt="Ảnh mẫu ${maSP}" />
+      </div>
+      ` : ""}
 
       <!-- Khối Đơn Vị Gia Công Phụ Trách Đơn Hàng (Đóng khung nổi bật riêng biệt) -->
       <div class="gia-cong-box-outer">

@@ -4,7 +4,7 @@
 
 import {
   Boxes, Plus, Minus, History, Box, DollarSign,
-  TrendingUp, AlertTriangle, Download, Package, RefreshCw
+  TrendingUp, AlertTriangle, Download, Package, RefreshCw, Layers
 } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
 import type { Tab } from "../data";
@@ -210,6 +210,7 @@ export function Header({
       <div className="flex overflow-x-auto no-scrollbar gap-1.5 bg-black/20 p-1.5 rounded-2xl w-full sm:w-fit mt-5 border border-white/20 relative z-10 backdrop-blur-sm">
         {([
           { id: "tongquan" as Tab, label: `Tổng quan danh mục (${inventoryCount})`, icon: <Boxes className="w-4 h-4 shrink-0" /> },
+          { id: "thongke" as Tab, label: "Bảng vật tư 4 mẫu SP", icon: <Layers className="w-4 h-4 shrink-0" /> },
           { id: "nhap" as Tab, label: `Lịch sử Nhập kho`, icon: <Plus className="w-4 h-4 shrink-0" /> },
           { id: "xuat" as Tab, label: `Lịch sử Xuất kho`, icon: <Minus className="w-4 h-4 shrink-0" /> },
           { id: "lichsu" as Tab, label: "Toàn bộ Giao dịch", icon: <History className="w-4 h-4 shrink-0" /> },

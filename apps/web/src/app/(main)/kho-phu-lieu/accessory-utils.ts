@@ -279,3 +279,45 @@ export function buildKhoPhuLieuUpdatePayload(item: KhoAccessoryItem, fallbackIma
     updated_at: new Date().toISOString(),
   };
 }
+
+/**
+ * Builds an update-only patch payload (without modifying `sku`) for `.update().eq("sku", ...)`.
+ */
+export function buildKhoPhuLieuPatchPayload(item: KhoAccessoryItem, fallbackImage?: string) {
+  const { sku: _sku, ...patch } = buildKhoPhuLieuUpdatePayload(item, fallbackImage);
+  return patch;
+}
+
+/**
+ * Resolves `ghiChu` and `hinhAnh` for a remote `kho` row without letting stale localStorage
+ * or fallback defaults overwrite values that were explicitly read (or cleared) on Supabase.
+ */
+export function resolveRemoteAccessoryMetadata(params: {
+  noteHydrated: boolean;
+  remoteNote?: ParsedAccessoryNote;
+  cachedNote?: ParsedAccessoryNote;
+  cachedImage?: string;
+  fallbackNote?: string;
+  fallbackImage?: string;
+}): { ghiChu: string; hinhAnh?: string } {
+  const {
+    noteHydrated,
+    remoteNote,
+    cachedNote,
+    cachedImage,
+    fallbackNote,
+    fallbackImage,
+  } = params;
+
+  if (noteHydrated) {
+    return {
+      ghiChu: remoteNote?.note ?? "",
+      hinhAnh: remoteNote?.imageUrl || undefined,
+    };
+  }
+
+  return {
+    ghiChu: cachedNote?.note || fallbackNote || "",
+    hinhAnh: cachedImage || cachedNote?.imageUrl || fallbackImage || undefined,
+  };
+}

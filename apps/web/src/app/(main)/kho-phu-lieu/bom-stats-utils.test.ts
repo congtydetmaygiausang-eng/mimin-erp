@@ -1,0 +1,243 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { type KhoAccessoryItem } from "./accessory-utils";
+import {
+  applyShirtPressingDefaults,
+  buildDefaultBomFromInventory,
+  buildLenhCatPhuLieuFromBom,
+  findUnassignedKhoItems,
+  fromSupabaseBomRow,
+  getScopeWarning,
+  GROUP_BO_SKU,
+  GROUP_NUT_SKU,
+  reconcileBomItemWithInventory,
+  summarizeProductBom,
+  toSupabaseBomRow,
+  type BomLenhCatPhuLieuRow,
+  type ProductBomItem,
+} from "./bom-stats-utils";
+
+const SAMPLE_KHO: KhoAccessoryItem[] = [
+  { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 120, tonToiThieu: 0 },
+  { maVT: "BO-14", tenVT: "Bo Cổ Trơn - ĐEN THƯỜNG", loai: "Bo cổ", mauSac: "ĐEN THƯỜNG", dvt: "bộ", donGia: 6000, tonKho: 80, tonToiThieu: 0 },
+  { maVT: "NUT-01", tenVT: "Nút - TRẮNG", loai: "Nút", mauSac: "TRẮNG", dvt: "bộ", donGia: 1000, tonKho: 300, tonToiThieu: 0 },
+  { maVT: "NUT-14", tenVT: "Nút - ĐEN THƯỜNG", loai: "Nút", mauSac: "ĐEN THƯỜNG", dvt: "bộ", donGia: 1000, tonKho: 0, tonToiThieu: 0 },
+  { maVT: "BAOBI_GIAY", tenVT: "Bao bì + Giấy", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 700, tonKho: 500, tonToiThieu: 0 },
+  { maVT: "THEBAI", tenVT: "Thẻ bài", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 700, tonKho: 400, tonToiThieu: 0 },
+  { maVT: "DAYXOMAC", tenVT: "Dây xỏ mác", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 200, tonKho: 1000, tonToiThieu: 0 },
+  { maVT: "GIAYCOTRON", tenVT: "Giấy cổ tròn", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 300, tonKho: 250, tonToiThieu: 0 },
+  { maVT: "GIAYCOVUONG", tenVT: "Giấy cổ vuông", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 300, tonKho: 150, tonToiThieu: 0 },
+  { maVT: "DAYKEO", tenVT: "Dây kéo", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 1400, tonKho: 220, tonToiThieu: 0 },
+  { maVT: "THUNQUAN", tenVT: "Thun quần", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 1500, tonKho: 180, tonToiThieu: 0 },
+  { maVT: "BOCMIN", tenVT: "Bọc MIN", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 500, tonKho: 600, tonToiThieu: 0 },
+];
+
+test("buildDefaultBomFromInventory accurately separates AoTron, AoTru, BoTron, BoTru using real warehouse items", () => {
+  const bom = buildDefaultBomFromInventory(SAMPLE_KHO);
+
+  const byType = (loaiSP: ProductBomItem["loaiSP"]) => bom.filter((b) => b.loaiSP === loaiSP);
+  const codesOf = (loaiSP: ProductBomItem["loaiSP"]) => byType(loaiSP).map((b) => b.maVT);
+
+  // Áo Cổ Tròn: giấy cổ tròn + đóng gói, KHÔNG có Bo/Nút/Quần/Giấy cổ vuông
+  assert.deepEqual(codesOf("AoCoTron"), ["GIAYCOTRON", "THEBAI", "DAYXOMAC", "BAOBI_GIAY"]);
+
+  // Áo Cổ Trụ: Bo + Nút + Giấy cổ vuông + đóng gói, KHÔNG có Dây kéo/Thun quần/Giấy cổ tròn
+  assert.deepEqual(codesOf("AoTru"), [GROUP_BO_SKU, GROUP_NUT_SKU, "GIAYCOVUONG", "THEBAI", "DAYXOMAC", "BAOBI_GIAY"]);
+
+  // Bộ Cổ Tròn: Giấy cổ tròn + Thun quần + Dây kéo + đóng gói, KHÔNG có Bo/Nút/Giấy cổ vuông
+  assert.deepEqual(codesOf("BoCoTron"), ["GIAYCOTRON", "THUNQUAN", "DAYKEO", "THEBAI", "DAYXOMAC", "BAOBI_GIAY"]);
+
+  // Bộ Cổ Trụ: đầy đủ Bo + Nút + Giấy cổ vuông + Thun quần + Dây kéo + đóng gói, KHÔNG có Giấy cổ tròn
+  assert.deepEqual(codesOf("BoTru"), [GROUP_BO_SKU, GROUP_NUT_SKU, "GIAYCOVUONG", "THUNQUAN", "DAYKEO", "THEBAI", "DAYXOMAC", "BAOBI_GIAY"]);
+});
+
+test("buildDefaultBomFromInventory adapts to custom PL-* SKUs and omits phantom items", () => {
+  const customKho: KhoAccessoryItem[] = [
+    { maVT: "PL-110", tenVT: "Thun quần", loai: "Phụ liệu khác", mauSac: "Trắng", dvt: "kg", donGia: 54000, tonKho: 200, tonToiThieu: 10 },
+    { maVT: "PL-113", tenVT: "Túi lót", loai: "Phụ liệu khác", mauSac: "", dvt: "cái", donGia: 700, tonKho: 50000, tonToiThieu: 10000 },
+    { maVT: "BOCMIN", tenVT: "Bọc MIN", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 500, tonKho: 300, tonToiThieu: 0 },
+  ];
+
+  const bom = buildDefaultBomFromInventory(customKho);
+  const boTronCodes = bom.filter((b) => b.loaiSP === "BoCoTron").map((b) => b.maVT);
+  const aoTronCodes = bom.filter((b) => b.loaiSP === "AoCoTron").map((b) => b.maVT);
+
+  assert.deepEqual(boTronCodes, ["PL-110", "PL-113", "BOCMIN"]);
+  assert.deepEqual(aoTronCodes, ["BOCMIN"]);
+});
+
+test("summarizeProductBom computes live cost, bottleneck maxProducibleUnits, and missing stock", () => {
+  const bom = buildDefaultBomFromInventory(SAMPLE_KHO);
+
+  // Bộ Trụ: Bo(6000) + Nut(1000) + GiayCoVuong(300) + ThunQuan(1500) + DayKeo(1400) + TheBai(700) + DayXoMac(200) + BaoBi(700) = 11.800đ/sp
+  // Bottleneck với SAMPLE_KHO: GIAYCOVUONG tonKho = 150 -> max = 150 SP
+  const boTru300 = summarizeProductBom("BoTru", bom, SAMPLE_KHO, 300);
+  assert.equal(boTru300.summary.costPerProduct, 11800);
+  assert.equal(boTru300.summary.totalBatchCost, 11800 * 300);
+  assert.equal(boTru300.summary.maxProducibleUnits, 150);
+  assert.equal(boTru300.summary.limitingItemName, "Giấy cổ vuông");
+  // Cho lô 300 SP: BO (200 < 300), GIAYCOVUONG (150 < 300), THUNQUAN (180 < 300), DAYKEO (220 < 300) -> 4 mục thiếu
+  assert.equal(boTru300.summary.shortfallItemCount, 4);
+
+  // Kiểm tra cập nhật tồn kho / giá trực tiếp từ Kho
+  const updatedKho = SAMPLE_KHO.map((item) =>
+    item.maVT === "THEBAI" ? { ...item, donGia: 900, tonKho: 0 } : item
+  );
+  const aoTronUpdated = summarizeProductBom("AoCoTron", bom, updatedKho, 100);
+  assert.equal(aoTronUpdated.summary.costPerProduct, 300 + 900 + 200 + 700);
+  assert.equal(aoTronUpdated.summary.maxProducibleUnits, 0);
+  assert.equal(aoTronUpdated.summary.outOfStockCount, 1);
+});
+
+test("reconcileBomItemWithInventory flags missing_in_kho and mismatched component scopes", () => {
+  const customRow: ProductBomItem = {
+    id: "BOM-AoCoTron-DAYKEO",
+    loaiSP: "AoCoTron",
+    targetType: "sku",
+    maVT: "DAYKEO",
+    tenVTThamChieu: "Dây kéo",
+    boPhan: "quan",
+    soLuong1SP: 1,
+    dvtMacDinh: "sp",
+    batBuoc: true,
+    ghiChu: "",
+    thuTu: 1,
+  };
+
+  const reconciled = reconcileBomItemWithInventory(customRow, SAMPLE_KHO, 50);
+  assert.ok(reconciled.scopeWarning?.includes("không có quần"));
+
+  const removedKho = SAMPLE_KHO.filter((item) => item.maVT !== "DAYKEO");
+  const missing = reconcileBomItemWithInventory(customRow, removedKho, 50);
+  assert.equal(missing.status, "missing_in_kho");
+  assert.equal(missing.shortfallForBatch, 50);
+  assert.ok(getScopeWarning("AoTru", "group_bo", null) === null);
+  assert.ok(getScopeWarning("AoCoTron", "group_bo", null) !== null);
+});
+
+test("findUnassignedKhoItems surfaces unassigned compatible warehouse SKUs cleanly", () => {
+  const bom = buildDefaultBomFromInventory(SAMPLE_KHO);
+
+  // Với Áo Tròn: đã gắn GIAYCOTRON, THEBAI, DAYXOMAC, BAOBI_GIAY.
+  // Còn dư BOCMIN (hợp lệ), còn BO-*, NUT-*, DAYKEO, THUNQUAN, GIAYCOVUONG phải bị lọc khỏi gợi ý Áo Tròn.
+  const unassignedAoTron = findUnassignedKhoItems("AoCoTron", bom, SAMPLE_KHO).map((i) => i.maVT);
+  assert.deepEqual(unassignedAoTron, ["BOCMIN"]);
+
+  const unassignedBoTru = findUnassignedKhoItems("BoTru", bom, SAMPLE_KHO).map((i) => i.maVT);
+  assert.deepEqual(unassignedBoTru, ["BOCMIN"]);
+});
+
+test("toSupabaseBomRow and fromSupabaseBomRow preserve BOM records identically", () => {
+  const bom = buildDefaultBomFromInventory(SAMPLE_KHO);
+  const roundTripped = bom.map((item, idx) => fromSupabaseBomRow(toSupabaseBomRow(item), idx + 1));
+  assert.deepEqual(roundTripped, bom);
+});
+
+test("buildLenhCatPhuLieuFromBom expands 4-model BOM per color and strictly separates ao/quan/chung", () => {
+  const dsMau = [
+    { ten: "ĐEN THƯỜNG", maVai: "VAI-14", slDuKien: 80 },
+    { ten: "TRẮNG", maVai: "VAI-01", slDuKien: 120 },
+  ];
+
+  // 1. Bộ Trụ: tách đúng BO-14/BO-01 + NUT-14/NUT-01 (ao), THUNQUAN + DAYKEO (quan), và Đóng gói (chung)
+  const boTruRows = buildLenhCatPhuLieuFromBom({
+    loaiSP: "BoTru",
+    tongSL: 200,
+    dsMau,
+    khoPhuLieuList: SAMPLE_KHO,
+  });
+  assert.deepEqual(
+    boTruRows.filter((r) => r.apDungCho === "ao").map((r) => `${r.maPL}:${r.soLuong}@${r.mauIdx}`),
+    ["BO-14:80@0", "BO-01:120@1", "NUT-14:80@0", "NUT-01:120@1"]
+  );
+  assert.deepEqual(
+    boTruRows.filter((r) => r.apDungCho === "quan").map((r) => `${r.maPL}:${r.soLuong}`),
+    ["THUNQUAN:200", "DAYKEO:200"]
+  );
+  assert.deepEqual(
+    boTruRows.filter((r) => r.apDungCho === "chung").map((r) => `${r.maPL}:${r.soLuong}`),
+    ["GIAYCOVUONG:200", "THEBAI:200", "DAYXOMAC:200", "BAOBI_GIAY:200"]
+  );
+
+  // 2. Áo Trụ: KHÔNG có THUNQUAN/DAYKEO
+  const aoTruRows = buildLenhCatPhuLieuFromBom({
+    loaiSP: "AoTru",
+    tongSL: 200,
+    dsMau,
+    khoPhuLieuList: SAMPLE_KHO,
+  });
+  assert.equal(aoTruRows.some((r) => r.apDungCho === "quan" || r.maPL === "THUNQUAN" || r.maPL === "DAYKEO"), false);
+
+  // 3. Áo Cổ Tròn: chỉ có đóng gói chung, KHÔNG có BO/NUT/THUNQUAN/DAYKEO
+  const aoTronRows = buildLenhCatPhuLieuFromBom({
+    loaiSP: "AoCoTron",
+    tongSL: 200,
+    dsMau,
+    khoPhuLieuList: SAMPLE_KHO,
+  });
+  assert.deepEqual(
+    aoTronRows.map((r) => `${r.maPL}:${r.apDungCho}`),
+    ["GIAYCOTRON:chung", "THEBAI:chung", "DAYXOMAC:chung", "BAOBI_GIAY:chung"]
+  );
+
+  // 4. Khi người dùng chỉnh sửa BOM trên Supabase (vd 2 Dây kéo / quần & dùng Bọc MIN)
+  const customSavedBom = buildDefaultBomFromInventory(SAMPLE_KHO).map((item) =>
+    item.loaiSP === "BoCoTron" && item.maVT === "DAYKEO"
+      ? { ...item, soLuong1SP: 2 }
+      : item
+  );
+  const customBoTronRows = buildLenhCatPhuLieuFromBom({
+    loaiSP: "BoCoTron",
+    tongSL: 150,
+    dsMau,
+    khoPhuLieuList: SAMPLE_KHO,
+    bomItems: customSavedBom,
+    hasBomConfig: true,
+  });
+  assert.equal(customBoTronRows.find((r) => r.maPL === "DAYKEO")?.soLuong, 300);
+  assert.equal(customBoTronRows.some((r) => r.maPL.startsWith("BO-") || r.maPL.startsWith("NUT-")), false);
+});
+
+test("applyShirtPressingDefaults enforces EPKEOTRU+EPNHAN for Tru/Polo and EPNHAN-only for Tron in apDungCho='ao'", () => {
+  const dsMau = [{ ten: "TRẮNG", maVai: "VAI-01", slDuKien: 200 }];
+  const baseBoTru = buildLenhCatPhuLieuFromBom({
+    loaiSP: "BoTru",
+    tongSL: 200,
+    dsMau,
+    khoPhuLieuList: SAMPLE_KHO,
+  });
+
+  // Bộ Trụ -> Vật tư ÁO phải bao gồm EPKEOTRU (300đ) và EPNHAN (300đ)
+  const boTru = applyShirtPressingDefaults(baseBoTru, "BoTru", 200, SAMPLE_KHO);
+  const aoBoTruCodes = boTru.filter((r) => r.apDungCho === "ao").map((r) => r.maPL);
+  assert.ok(aoBoTruCodes.includes("EPKEOTRU"));
+  assert.ok(aoBoTruCodes.includes("EPNHAN"));
+  assert.equal(boTru.find((r) => r.maPL === "EPKEOTRU")?.donGia, 300);
+  assert.equal(boTru.find((r) => r.maPL === "EPNHAN")?.donGia, 300);
+
+  // Áo Trụ & Áo Polo -> cũng gồm EPKEOTRU và EPNHAN trong Vật tư ÁO
+  const aoTru = applyShirtPressingDefaults([] as BomLenhCatPhuLieuRow[], "AoTru", 150, SAMPLE_KHO);
+  assert.deepEqual(
+    aoTru.filter((r) => r.apDungCho === "ao").map((r) => `${r.maPL}:${r.soLuong}:${r.donGia}`),
+    ["EPKEOTRU:150:300", "EPNHAN:150:300"]
+  );
+  const aoPolo = applyShirtPressingDefaults([] as BomLenhCatPhuLieuRow[], "AoPolo", 120, SAMPLE_KHO);
+  assert.deepEqual(
+    aoPolo.filter((r) => r.apDungCho === "ao").map((r) => r.maPL),
+    ["EPKEOTRU", "EPNHAN"]
+  );
+
+  // Chuyển sang Áo Tròn hoặc Bộ Tròn -> tự bỏ EPKEOTRU, giữ lại EPNHAN trong Vật tư ÁO
+  const switchedToAoTron = applyShirtPressingDefaults(aoTru, "AoCoTron", 150, SAMPLE_KHO);
+  assert.deepEqual(
+    switchedToAoTron.filter((r) => r.apDungCho === "ao").map((r) => r.maPL),
+    ["EPNHAN"]
+  );
+  const switchedToBoTron = applyShirtPressingDefaults(boTru, "BoCoTron", 200, SAMPLE_KHO);
+  assert.equal(switchedToBoTron.some((r) => r.maPL === "EPKEOTRU"), false);
+  assert.equal(switchedToBoTron.find((r) => r.maPL === "EPNHAN")?.apDungCho, "ao");
+
+  // Phụ kiện -> không tự thêm EPKEOTRU / EPNHAN
+  const phuKien = applyShirtPressingDefaults([] as BomLenhCatPhuLieuRow[], "PhuKien", 100, SAMPLE_KHO);
+  assert.equal(phuKien.length, 0);
+});

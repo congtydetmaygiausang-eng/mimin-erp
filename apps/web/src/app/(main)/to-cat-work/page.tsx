@@ -175,10 +175,10 @@ export default function CongViecCatPage() {
       try {
         const patch: Partial<LenhCat> = { dsMau: newDsMau, tongSLThucTe: totalThucTe };
         if (!hasCatInOrder) {
-          patch.phanCong = [{ ...pc, id: pc.id || "cat", tenCongDoan: pc.tenCongDoan || "Cắt", loaiNguoi: pc.loaiNguoi || "noi_bo", nguoiMa: pc.nguoiMa || lc.phuTrachCat || "NV006", nguoiTen: pc.nguoiTen || "Tổ Cắt", donGia: pc.donGia || 0, soLuong: totalThucTe, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", trangThaiCD: "dang_lam" } as any, ...(lc.phanCong || [])];
+          patch.phanCong = [{ ...pc, id: pc.id || "cat", tenCongDoan: pc.tenCongDoan || "Cắt", loaiNguoi: pc.loaiNguoi || "noi_bo", nguoiMa: pc.nguoiMa || lc.phuTrachCat || "XUONG_NHA", nguoiTen: pc.nguoiTen || "Xưởng nhà", donGia: pc.donGia || 0, soLuong: totalThucTe, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", trangThaiCD: "dang_lam" } as any, ...(lc.phanCong || [])];
         }
         await suaLenhCat(lc.id, patch, user as any);
-        capNhatCongDoan(lc.id, pc.id, {
+        const saved = await capNhatCongDoan(lc.id, pc.id, {
           trangThaiCD: "hoan_thanh",
           soLuongHoanThanh: totalThucTe,
           soLuongDatCuoi: totalThucTe,
@@ -186,7 +186,7 @@ export default function CongViecCatPage() {
           ...(bangChungURLs?.length ? { bangChungURLs } : {}),
           ...(chuKy ? { chuKy } : {})
         });
-        toast.success(`✅ Lưu thông số và hoàn thành: ${totalThucTe} SP`);
+        if (saved) toast.success(`✅ Lưu thông số và hoàn thành: ${totalThucTe} SP`);
       } catch (err: any) {
         toast.error("Lỗi khi lưu Lệnh cắt: " + (err?.message || "Không xác định"));
       }
@@ -194,10 +194,10 @@ export default function CongViecCatPage() {
       const sl = totalThucTe || (slFromColors > 0 ? slFromColors : 0) || lc.tongSLThucTe || lc.tongSL;
       if (!hasCatInOrder) {
         await suaLenhCat(lc.id, {
-          phanCong: [{ ...pc, id: pc.id || "cat", tenCongDoan: pc.tenCongDoan || "Cắt", loaiNguoi: pc.loaiNguoi || "noi_bo", nguoiMa: pc.nguoiMa || lc.phuTrachCat || "NV006", nguoiTen: pc.nguoiTen || "Tổ Cắt", donGia: pc.donGia || 0, soLuong: sl, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", trangThaiCD: "dang_lam" } as any, ...(lc.phanCong || [])]
+          phanCong: [{ ...pc, id: pc.id || "cat", tenCongDoan: pc.tenCongDoan || "Cắt", loaiNguoi: pc.loaiNguoi || "noi_bo", nguoiMa: pc.nguoiMa || lc.phuTrachCat || "XUONG_NHA", nguoiTen: pc.nguoiTen || "Xưởng nhà", donGia: pc.donGia || 0, soLuong: sl, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", trangThaiCD: "dang_lam" } as any, ...(lc.phanCong || [])]
         }, user as any);
       }
-      capNhatCongDoan(lc.id, pc.id, {
+      const saved = await capNhatCongDoan(lc.id, pc.id, {
         trangThaiCD: "hoan_thanh",
         soLuongHoanThanh: sl,
         soLuongDatCuoi: sl,
@@ -205,7 +205,7 @@ export default function CongViecCatPage() {
         ...(bangChungURLs?.length ? { bangChungURLs } : {}),
         ...(chuKy ? { chuKy } : {})
       });
-      toast.success(`✅ Chuyển tiếp thành công: ${sl} SP`);
+      if (saved) toast.success(`✅ Chuyển tiếp thành công: ${sl} SP`);
     }
   }
 
@@ -224,8 +224,8 @@ export default function CongViecCatPage() {
         id: pc.id || "cat",
         tenCongDoan: pc.tenCongDoan || "Cắt",
         loaiNguoi: pc.loaiNguoi || "noi_bo",
-        nguoiMa: pc.nguoiMa || lcTarget.phuTrachCat || "NV006",
-        nguoiTen: pc.nguoiTen || "Tổ Cắt",
+        nguoiMa: pc.nguoiMa || lcTarget.phuTrachCat || "XUONG_NHA",
+        nguoiTen: pc.nguoiTen || "Xưởng nhà",
         donGia: pc.donGia || 0,
         soLuong: lcTarget.tongSL,
         thanhTien: 0,
@@ -258,8 +258,12 @@ export default function CongViecCatPage() {
     const nextOrderStatus = !workingLc.trangThai || workingLc.trangThai === "Nhap" || workingLc.trangThai === "DaTao"
       ? "DangCat"
       : workingLc.trangThai;
-    await suaLenhCat(workingLc.id, { tongSLThucTe: plan.summary.slDat, trangThai: nextOrderStatus }, user as any);
-    capNhatCongDoan(workingLc.id, pc.id, plan.patchData);
+    const saved = await capNhatCongDoan(workingLc.id, pc.id, {
+      ...plan.patchData,
+      tongSLThucTe: plan.summary.slDat,
+      trangThai: nextOrderStatus,
+    });
+    if (!saved) return false;
     toast.success(
       `✅ Tổ Cắt xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
         (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +

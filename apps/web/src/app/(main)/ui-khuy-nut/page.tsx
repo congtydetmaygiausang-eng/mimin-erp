@@ -65,7 +65,7 @@ export default function UiKhuyNutPage() {
     toast.success(`🔘 Nhận hàng hoàn thiện: ${lc.id} – ${pc.tenCongDoan}`);
   }
 
-  function handleXong(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
+  async function handleXong(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
     // Bắt buộc khai báo đạt/lỗi theo màu + chặn số vượt khâu trước.
     const kiemTra = kiemTraTruocHoanThanh(lc, pc);
     if (!kiemTra.ok) {
@@ -76,7 +76,7 @@ export default function UiKhuyNutPage() {
 
     const thanhTienDat = slDat * (pc.donGia || 0);
 
-    capNhatCongDoan(lc.id, pc.id, {
+    const saved = await capNhatCongDoan(lc.id, pc.id, {
       trangThaiCD: "hoan_thanh",
       soLuongHoanThanh: slDat,
       soLuongLoi: slLoi,
@@ -85,6 +85,7 @@ export default function UiKhuyNutPage() {
       thanhTien: thanhTienDat, // Cập nhật lại công nợ theo SP đạt
       conLai: thanhTienDat - (pc.daThanhToan || 0)
     });
+    if (!saved) return;
 
     // Nếu tất cả công đoạn HT đã xong → cập nhật LC HoanThanh
     const allPCs = getHTPC(lc);
@@ -115,7 +116,8 @@ export default function UiKhuyNutPage() {
         if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
         return false;
       }
-      capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      const saved = await capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      if (!saved) return false;
       toast.success(
         `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
           (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +

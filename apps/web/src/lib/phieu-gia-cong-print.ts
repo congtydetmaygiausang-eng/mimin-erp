@@ -191,9 +191,34 @@ function resolveSizeList(lc: PrintLenhCatInput, dsMau: MauVai[]): string[] {
   return ["M", "L", "XL", "2XL"];
 }
 
+function classifyAccessoryTarget(pl: LenhCatPhuLieu): { isShirtOnly: boolean; isPantsOnly: boolean } {
+  const normalizedCode = normalizeText(pl.maPL).trim();
+  const normalizedName = normalizeText(pl.tenPL).trim();
+  const combined = `${normalizedCode} ${normalizedName}`;
+
+  const isExplicitShirt = /\bao\b/.test(normalizedName) && !/\bquan\s*ao\b/.test(normalizedName);
+  const isExplicitPants = /\bquan\b/.test(normalizedName) && !/\bquan\s*ao\b/.test(normalizedName);
+
+  const isPantsOnly =
+    !isExplicitShirt &&
+    (isExplicitPants ||
+      /^(daykeo|dk|thunquan|tq|dayluon|dayrut|tuilot)$/.test(normalizedCode) ||
+      /\b(thun quan|thun lung|lung thun|day keo|day luon|day rut|tui lot|lot tui)\b/.test(combined));
+
+  const isShirtOnly =
+    !isExplicitPants &&
+    (isExplicitShirt ||
+      /^(bo-\d+|bt-\d+|boco-|nut-\d+|n-\d+|epkeotru|epnhan|giaycotron|giaycovuong)/.test(normalizedCode) ||
+      /\b(bo co|bo tay|bo tron|bo det|bo soc|nut|khuy|cuc|ep keo tru|keo tru|ep nhan|giay co)\b/.test(combined));
+
+  return { isShirtOnly, isPantsOnly };
+}
+
 /**
  * Lọc danh sách vật tư / bo / phụ liệu phù hợp cho từng công đoạn gia công.
- * Xưởng In/Thêu không nhận phụ liệu may; Xưởng May nhận đúng bo/vật tư thuộc phần Áo hoặc Quần.
+ * - Xưởng In/Thêu không nhận phụ liệu may.
+ * - Xưởng May Áo CHỈ nhận vật tư Áo / dùng chung (tuyệt đối loại bỏ dây kéo, thun quần, túi lót, dây luồn...).
+ * - Xưởng May Quần CHỈ nhận vật tư Quần / dùng chung (tuyệt đối loại bỏ bo cổ, nút, keo trụ, giấy cổ...).
  */
 export function filterPhuLieuForStage(
   dsPhuLieu: LenhCatPhuLieu[],
@@ -204,19 +229,18 @@ export function filterPhuLieuForStage(
     return [];
   }
   return (dsPhuLieu || []).filter((pl) => {
+    if (category === "may" && pl.apDungCho === "chung") return false;
     if (componentScope === "bo") return true;
-    if (pl.apDungCho === componentScope) return true;
-    if (pl.apDungCho && pl.apDungCho !== componentScope) return false;
 
-    const name = normalizeText(`${pl.maPL} ${pl.tenPL}`);
-    const isPantsOnly = /\bquan\b|thun quan|day keo quan|day rut quan/.test(name);
-    const isShirtOnly = /\bbo co\b|\bbo tay\b|nut co|khuy co|co tru|bo det/.test(name);
-    if (componentScope === "quan") {
-      if (isShirtOnly) return false;
-      return isPantsOnly || !pl.apDungCho;
-    }
+    const { isShirtOnly, isPantsOnly } = classifyAccessoryTarget(pl);
     if (componentScope === "ao") {
       if (isPantsOnly) return false;
+      if (pl.apDungCho === "quan" && !isShirtOnly) return false;
+      return true;
+    }
+    if (componentScope === "quan") {
+      if (isShirtOnly) return false;
+      if (pl.apDungCho === "ao" && !isPantsOnly) return false;
       return true;
     }
     return true;
@@ -244,6 +268,9 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
         ? "may"
         : "khac";
 
+    const isSingleShirt = !isBo && (lc.loaiSP === "AoCoTron" || lc.loaiSP === "AoTru" || lc.loaiSP === "AoPolo");
+    const isSinglePants = !isBo && lc.loaiSP === "PhuKien";
+
     const componentScope: BoComponentTarget =
       category === "in_theu"
         ? isBo
@@ -252,7 +279,11 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
         : category === "may"
           ? isBo
             ? getMayComponent(stageIdentity)
-            : "bo"
+            : isSingleShirt
+              ? "ao"
+              : isSinglePants
+                ? "quan"
+                : "bo"
           : "bo";
 
     const scopeLabel =
@@ -260,13 +291,13 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
         ? isBo
           ? getInTheuTargetLabel(componentScope)
           : PRINT_LOAI_SP_LABELS[lc.loaiSP || "AoCoTron"] || "Nguyên sản phẩm"
-        : componentScope === "ao"
-          ? "Phần ÁO (Set Bộ)"
-          : componentScope === "quan"
-            ? "Phần QUẦN (Set Bộ)"
-            : isBo
-              ? "Nguyên Bộ (Áo + Quần)"
-              : PRINT_LOAI_SP_LABELS[lc.loaiSP || "AoCoTron"] || "Thành phẩm";
+        : isBo
+          ? componentScope === "ao"
+            ? "Phần ÁO (Set Bộ)"
+            : componentScope === "quan"
+              ? "Phần QUẦN (Set Bộ)"
+              : "Nguyên Bộ (Áo + Quần)"
+          : PRINT_LOAI_SP_LABELS[lc.loaiSP || "AoCoTron"] || "Thành phẩm";
 
     const partner = findPartnerInfo(stage.nguoiMa, stage.nguoiTen);
     const xuongMa = stage.nguoiMa || partner?.ma || "GC";
@@ -283,10 +314,12 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
       const rowQty = Number(m.slThucTe || (sumSizes > 0 ? sumSizes : m.slDuKien) || 0);
       const soLop = rowQty > 0 ? Math.ceil(rowQty / Math.max(1, sizeList.length)) : 0;
 
-      // Bóc tách màu phối & bo cổ / vật tư riêng theo màu
-      const mauPhuLieuRieng = dsPhuLieu
-        .filter((pl) => pl.mauIdx === idx && (!pl.apDungCho || !isBo || componentScope === "bo" || pl.apDungCho === componentScope))
-        .map((pl) => `${pl.tenPL} (${pl.soLuong} ${pl.dvt})`);
+      // Bóc tách màu phối & bo cổ / vật tư riêng theo đúng phần Áo hoặc Quần
+      const mauPhuLieuRieng = filterPhuLieuForStage(
+        dsPhuLieu.filter((pl) => pl.mauIdx === idx),
+        category,
+        componentScope
+      ).map((pl) => `${pl.tenPL} (${pl.soLuong} ${pl.dvt})`);
 
       const phoiAo = (m.mauPhoi || []).filter(Boolean);
       const phoiQuan = (m.mauPhoiQuan || []).filter(Boolean);
@@ -363,31 +396,37 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
   });
 }
 
-function resolveProductImages(lc: PrintLenhCatInput): { productImg: string; pantsImg: string } {
+const KNOWN_M_MODEL_NUMS = new Set([
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 24, 25, 26, 27, 28, 29,
+]);
+
+function resolveProductImages(lc: PrintLenhCatInput): {
+  productImg: string;
+  pantsImg: string;
+  fallbackImg: string;
+} {
   const dsMau = lc.dsMau || [];
   const scanCode = `${lc.maSP || ""} ${lc.tenSP || ""}`.toUpperCase();
-  const mMatch = scanCode.match(/\bM0?([1-9]|1[0-6])\b/);
-  const normalizedMCode = mMatch
-    ? parseInt(mMatch[1], 10) < 10
-      ? `M0${parseInt(mMatch[1], 10)}`
-      : `M${parseInt(mMatch[1], 10)}`
-    : "";
+  const mMatch = scanCode.match(/\bM0?([1-9]|[12][0-9])\b/);
+  const mNum = mMatch ? parseInt(mMatch[1], 10) : 0;
+  const normalizedMCode =
+    mNum && KNOWN_M_MODEL_NUMS.has(mNum) ? (mNum < 10 ? `M0${mNum}` : `M${mNum}`) : "";
 
-  let productImg = normalizedMCode ? `/product-models/${normalizedMCode}.png` : "";
-  let pantsImg = "";
-
-  if (!productImg && lc.hinhAnhDaiDien && !lc.hinhAnhDaiDien.includes("Phieu_Giao_Nhan")) {
-    productImg = lc.hinhAnhDaiDien;
+  let fallbackImg = "";
+  if (lc.hinhAnhDaiDien && !lc.hinhAnhDaiDien.includes("Phieu_Giao_Nhan")) {
+    fallbackImg = lc.hinhAnhDaiDien;
   }
+  let pantsImg = "";
   if (dsMau.length > 0) {
-    if (!productImg) {
+    if (!fallbackImg) {
       const foundImg = dsMau.find((m) => m.img && !m.img.includes("Phieu_Giao_Nhan"));
-      if (foundImg) productImg = foundImg.img;
+      if (foundImg) fallbackImg = foundImg.img;
     }
     const foundPants = dsMau.find((m) => m.imgQuan && !m.imgQuan.includes("Phieu_Giao_Nhan"));
     if (foundPants) pantsImg = foundPants.imgQuan || "";
   }
-  return { productImg, pantsImg };
+  const productImg = normalizedMCode ? `/product-models/${normalizedMCode}.png` : fallbackImg;
+  return { productImg, pantsImg, fallbackImg };
 }
 
 function renderSingleSlipSheet(
@@ -398,7 +437,7 @@ function renderSingleSlipSheet(
   const maLenh = escapeHtml(lc.id || `LC-${new Date().getFullYear()}-0001`);
   const ngayGiaoText = formatPrintDate(new Date().toISOString().slice(0, 10));
   const hanTraText = formatPrintDate(lc.hanHoanThanh);
-  const { productImg, pantsImg } = resolveProductImages(lc);
+  const { productImg, pantsImg, fallbackImg } = resolveProductImages(lc);
   const isInTheu = slip.category === "in_theu";
   const donVi = slip.componentScope === "bo" && (lc.loaiSP || "").toLowerCase().includes("bo") ? "BỘ" : "CÁI";
 
@@ -406,7 +445,21 @@ function renderSingleSlipSheet(
     ? `PHIẾU GIAO NHẬN GIA CÔNG IN / THÊU (${slip.scopeLabel.toUpperCase()})`
     : `PHIẾU XUẤT KHO & GIAO NHẬN GIA CÔNG ${slip.tenCongDoan.toUpperCase()}`;
 
-  const swatchSize = slip.mauItems.length <= 4 ? 50 : 42;
+  const colorCount = slip.mauItems.length;
+  const effectiveAccRows =
+    slip.phuLieuItems.length >= 7
+      ? Math.ceil(slip.phuLieuItems.length / 2)
+      : Math.max(1, slip.phuLieuItems.length);
+  const isDenseSlip = colorCount >= 5 || effectiveAccRows >= 5;
+  const swatchSize =
+    colorCount <= 4 && effectiveAccRows <= 5
+      ? 76
+      : colorCount <= 5 && effectiveAccRows <= 5
+        ? 62
+        : 48;
+  const previewBoxMinH = isDenseSlip ? 230 : 258;
+  const previewBoxMaxH = isDenseSlip ? 248 : 275;
+  const rowCellPad = isDenseSlip ? "2px 4px" : "3px 5px";
   const totalPerSize: Record<string, number> = {};
   slip.sizeList.forEach((sz) => {
     totalPerSize[sz] = 0;
@@ -423,13 +476,13 @@ function renderSingleSlipSheet(
       const bgRow = idx % 2 === 0 ? "#ffffff" : "#f8fafc";
       return `
         <tr style="background:${bgRow};">
-          <td class="text-center font-mono font-bold">${m.stt}</td>
-          <td style="padding:4px 6px;">
+          <td class="text-center font-mono font-bold" style="padding:${rowCellPad};">${m.stt}</td>
+          <td style="padding:${rowCellPad};">
             <div style="display:flex;align-items:center;gap:8px;">
               ${
                 m.img
-                  ? `<img src="${escapeHtml(m.img)}" style="width:${swatchSize}px;height:${swatchSize}px;object-fit:cover;border-radius:6px;border:1.5px solid #cbd5e1;flex-shrink:0;" alt="${escapeHtml(m.tenMau)}" />`
-                  : `<div style="width:${swatchSize}px;height:${swatchSize}px;border-radius:6px;border:1.5px solid ${swatch.border};background:${swatch.hex};color:${swatch.text};display:flex;align-items:center;justify-content:center;font-weight:900;font-size:11px;flex-shrink:0;">${swatch.short}</div>`
+                  ? `<img src="${escapeHtml(m.img)}" style="width:${swatchSize}px;height:${swatchSize}px;object-fit:cover;object-position:center 18%;background:#ffffff;border-radius:6px;border:1.5px solid #cbd5e1;flex-shrink:0;" alt="${escapeHtml(m.tenMau)}" />`
+                  : `<div style="width:${swatchSize}px;height:${swatchSize}px;border-radius:6px;border:1.5px solid ${swatch.border};background:${swatch.hex};color:${swatch.text};display:flex;align-items:center;justify-content:center;font-weight:900;font-size:12px;flex-shrink:0;">${swatch.short}</div>`
               }
               <div style="min-width:0;">
                 <div class="font-bold" style="font-size:12px;color:#0f172a;">${escapeHtml(m.tenMau)}</div>
@@ -439,15 +492,15 @@ function renderSingleSlipSheet(
           </td>
           ${
             isInTheu
-              ? `<td style="font-size:11px;font-weight:600;color:#1e293b;">${escapeHtml(m.maVai)}</td>`
-              : `<td style="font-size:11px;font-weight:600;color:#1e293b;">${escapeHtml(m.mauPhoi)}</td>
-                 <td style="font-size:11px;font-weight:700;color:#0f766e;">${escapeHtml(m.boDay)}</td>`
+              ? `<td style="font-size:11px;font-weight:600;color:#1e293b;padding:${rowCellPad};">${escapeHtml(m.maVai)}</td>`
+              : `<td style="font-size:11px;font-weight:600;color:#1e293b;padding:${rowCellPad};">${escapeHtml(m.mauPhoi)}</td>
+                 <td style="font-size:10.5px;font-weight:700;color:#0f766e;padding:${rowCellPad};">${escapeHtml(m.boDay)}</td>`
           }
-          <td class="text-center font-mono font-bold" style="font-size:12px;">${m.soLop || "—"}</td>
+          <td class="text-center font-mono font-bold" style="font-size:12px;padding:${rowCellPad};">${m.soLop || "—"}</td>
           ${m.sizeCells
-            .map((c) => `<td class="text-center font-bold" style="font-size:12px;">${c.sl > 0 ? c.sl : "—"}</td>`)
+            .map((c) => `<td class="text-center font-bold" style="font-size:12px;padding:${rowCellPad};">${c.sl > 0 ? c.sl : "—"}</td>`)
             .join("")}
-          <td class="text-center font-black" style="background:#fefce8;font-size:13px;color:#92400e;">${m.tongSL}</td>
+          <td class="text-center font-black" style="background:#fefce8;font-size:13px;color:#92400e;padding:${rowCellPad};">${m.tongSL}</td>
         </tr>
       `;
     })
@@ -458,52 +511,97 @@ function renderSingleSlipSheet(
     : slip.componentScope === "quan" && pantsImg
       ? pantsImg
       : productImg;
+  const secondaryInTheuImage =
+    isInTheu && lc.hinhMauInTheu && productImg && lc.hinhMauInTheu !== productImg
+      ? productImg
+      : "";
 
-  const accessoriesSection = !isInTheu
-    ? `
-      <div class="sec-title">3. THÔNG TIN VẬT TƯ / BO / PHỤ LIỆU XUẤT KÈM (${slip.phuLieuItems.length} MỤC)</div>
+  const renderAccessoryRow = (pl: LenhCatPhuLieu, rowNumber: number, compact: boolean) => {
+    const scopeText =
+      pl.mauIdx !== undefined && lc.dsMau?.[pl.mauIdx]?.ten
+        ? escapeHtml(lc.dsMau[pl.mauIdx].ten)
+        : pl.apDungCho === "ao"
+          ? "Chỉ Áo"
+          : pl.apDungCho === "quan"
+            ? "Chỉ Quần"
+            : "Dùng chung";
+    if (compact) {
+      return `
+        <tr>
+          <td class="text-center font-mono" style="padding:2px 3px;font-size:10px;">${rowNumber}</td>
+          <td class="font-bold" style="color:#0f172a;padding:2px 4px;font-size:10.5px;">${escapeHtml(pl.tenPL)} <span style="font-weight:normal;color:#475569;">(${scopeText})</span></td>
+          <td class="text-right font-mono font-bold" style="padding:2px 4px;font-size:10.5px;">${(Number(pl.soLuong) || 0).toLocaleString("vi-VN")} ${escapeHtml(pl.dvt || "cái")}</td>
+          <td class="text-center" style="color:#64748b;padding:2px 3px;font-size:10px;">[ ] Đủ</td>
+        </tr>
+      `;
+    }
+    return `
+      <tr>
+        <td class="text-center font-mono" style="padding:2.5px 4px;">${rowNumber}</td>
+        <td class="font-mono font-bold" style="font-size:10.5px;padding:2.5px 5px;">${escapeHtml(pl.maPL)}</td>
+        <td class="font-bold" style="color:#0f172a;padding:2.5px 5px;">${escapeHtml(pl.tenPL)}</td>
+        <td class="text-center" style="font-size:10px;padding:2.5px 4px;">${scopeText}</td>
+        <td class="text-right font-mono font-bold" style="padding:2.5px 5px;">${(Number(pl.soLuong) || 0).toLocaleString("vi-VN")}</td>
+        <td class="text-center" style="padding:2.5px 4px;">${escapeHtml(pl.dvt || "cái")}</td>
+        <td class="text-center" style="color:#64748b;padding:2.5px 4px;">[ &nbsp; ] Đủ</td>
+      </tr>
+    `;
+  };
+
+  const renderAccessoryBlock = () => {
+    if (slip.phuLieuItems.length >= 7) {
+      const mid = Math.ceil(slip.phuLieuItems.length / 2);
+      const leftItems = slip.phuLieuItems.slice(0, mid);
+      const rightItems = slip.phuLieuItems.slice(mid);
+      const colHead = `
+        <thead>
+          <tr>
+            <th style="width:24px;">STT</th>
+            <th>TÊN VẬT TƯ / MÀU</th>
+            <th style="width:68px;">SỐ LƯỢNG</th>
+            <th style="width:46px;">ĐỦ</th>
+          </tr>
+        </thead>`;
+      return `
+        <div style="display:flex;border-bottom:1px solid #64748b;">
+          <div style="flex:1 1 50%;width:50%;border-right:1px solid #64748b;">
+            <table class="tbl" style="border:none;">${colHead}<tbody>${leftItems.map((pl, i) => renderAccessoryRow(pl, i + 1, true)).join("")}</tbody></table>
+          </div>
+          <div style="flex:1 1 50%;width:50%;">
+            <table class="tbl" style="border:none;">${colHead}<tbody>${rightItems.map((pl, i) => renderAccessoryRow(pl, mid + i + 1, true)).join("")}</tbody></table>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
       <table class="tbl">
         <thead>
           <tr>
             <th style="width:30px;">STT</th>
             <th style="width:95px;">MÃ VT</th>
             <th>TÊN VẬT TƯ / BO / PHỤ LIỆU</th>
-            <th style="width:85px;">ÁP DỤNG</th>
+            <th style="width:90px;">ÁP DỤNG</th>
             <th style="width:75px;">SỐ LƯỢNG</th>
-            <th style="width:55px;">ĐVT</th>
-            <th style="width:85px;">ĐÃ NHẬN ĐỦ</th>
+            <th style="width:50px;">ĐVT</th>
+            <th style="width:80px;">ĐÃ NHẬN ĐỦ</th>
           </tr>
         </thead>
         <tbody>
           ${
             slip.phuLieuItems.length === 0
-              ? `<tr><td colspan="7" class="text-center" style="padding:8px;color:#64748b;font-style:italic;">Không có vật tư/phụ liệu riêng kèm theo công đoạn này (chỉ giao bán thành phẩm cắt).</td></tr>`
-              : slip.phuLieuItems
-                  .map(
-                    (pl, i) => `
-                <tr>
-                  <td class="text-center font-mono">${i + 1}</td>
-                  <td class="font-mono font-bold" style="font-size:10.5px;">${escapeHtml(pl.maPL)}</td>
-                  <td class="font-bold" style="color:#0f172a;">${escapeHtml(pl.tenPL)}</td>
-                  <td class="text-center" style="font-size:10px;">${
-                    pl.mauIdx !== undefined && lc.dsMau?.[pl.mauIdx]?.ten
-                      ? escapeHtml(lc.dsMau[pl.mauIdx].ten)
-                      : pl.apDungCho === "ao"
-                        ? "Chỉ Áo"
-                        : pl.apDungCho === "quan"
-                          ? "Chỉ Quần"
-                          : "Dùng chung"
-                  }</td>
-                  <td class="text-right font-mono font-bold">${(Number(pl.soLuong) || 0).toLocaleString("vi-VN")}</td>
-                  <td class="text-center">${escapeHtml(pl.dvt || "cái")}</td>
-                  <td class="text-center" style="color:#64748b;">[ &nbsp; ] Đủ</td>
-                </tr>
-              `
-                  )
-                  .join("")
+              ? `<tr><td colspan="7" class="text-center" style="padding:7px;color:#64748b;font-style:italic;">Không có vật tư/phụ liệu riêng kèm theo công đoạn này (chỉ giao bán thành phẩm cắt).</td></tr>`
+              : slip.phuLieuItems.map((pl, i) => renderAccessoryRow(pl, i + 1, false)).join("")
           }
         </tbody>
       </table>
+    `;
+  };
+
+  const accessoriesSection = !isInTheu
+    ? `
+      <div class="sec-title">3. THÔNG TIN VẬT TƯ / BO / PHỤ LIỆU XUẤT KÈM (${slip.phuLieuItems.length} MỤC)</div>
+      ${renderAccessoryBlock()}
     `
     : `
       <div class="sec-title">3. TÀI LIỆU MẪU &amp; YÊU CẦU IN / THÊU (${escapeHtml(slip.scopeLabel.toUpperCase())})</div>
@@ -530,9 +628,9 @@ function renderSingleSlipSheet(
         </div>
 
         <div class="sec-title">1. THÔNG TIN ĐƠN VỊ GIA CÔNG &amp; LỆNH SẢN XUẤT</div>
-        <div style="display:flex;border-bottom:1.5px solid #475569;">
-          <div style="flex:1 1 68%;border-right:1.5px solid #475569;">
-            <table class="tbl" style="border:none;">
+        <div style="display:flex;align-items:stretch;border-bottom:1.5px solid #475569;">
+          <div style="flex:1 1 64%;width:64%;border-right:1.5px solid #475569;display:flex;flex-direction:column;">
+            <table class="tbl" style="border:none;height:100%;">
               <tr>
                 <td class="lbl">Mã Lệnh Cắt</td>
                 <td class="font-mono font-bold" style="color:#b45309;background:#fefce8;">${maLenh}</td>
@@ -541,7 +639,7 @@ function renderSingleSlipSheet(
               </tr>
               <tr>
                 <td class="lbl">Mã / Tên SP</td>
-                <td colspan="3" class="font-bold" style="font-size:12px;">[${escapeHtml(lc.maSP || "SP")}] ${escapeHtml(lc.tenSP || "Sản phẩm")}</td>
+                <td colspan="3" class="font-bold" style="font-size:12.5px;">[${escapeHtml(lc.maSP || "SP")}] ${escapeHtml(lc.tenSP || "Sản phẩm")}</td>
               </tr>
               <tr>
                 <td class="lbl">Đơn vị gia công</td>
@@ -553,7 +651,7 @@ function renderSingleSlipSheet(
                 <td class="lbl">SĐT / Liên hệ</td>
                 <td>${escapeHtml([slip.nguoiLienHe, slip.xuongSDT].filter(Boolean).join(" · ") || "—")}</td>
                 <td class="lbl">SL giao dự kiến</td>
-                <td class="font-black" style="color:#047857;font-size:13px;">${grandTotal || slip.soLuong} ${donVi}</td>
+                <td class="font-black" style="color:#047857;font-size:13.5px;">${grandTotal || slip.soLuong} ${donVi}</td>
               </tr>
               <tr>
                 <td class="lbl">Địa chỉ xưởng</td>
@@ -567,15 +665,17 @@ function renderSingleSlipSheet(
               </tr>
             </table>
           </div>
-          <div style="flex:0 0 32%;padding:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#ffffff;">
-            <div style="font-size:10px;font-weight:800;color:#1b365d;margin-bottom:4px;text-transform:uppercase;">
-              ${isInTheu && lc.hinhMauInTheu ? "Mẫu In / Thêu" : `Ảnh Mẫu [${escapeHtml(lc.maSP || "SP")}]`}
+          <div style="flex:0 0 36%;width:36%;display:flex;flex-direction:column;background:#ffffff;">
+            <div style="background:#1b365d;color:#ffffff;text-align:center;font-weight:800;font-size:10.5px;padding:3.5px 6px;letter-spacing:0.3px;text-transform:uppercase;">
+              ${isInTheu && lc.hinhMauInTheu ? `MẪU IN / THÊU [${escapeHtml(lc.maSP || "SP")}]` : `HÌNH ẢNH MẪU SẢN PHẨM [${escapeHtml(lc.maSP || "SP")}]`}
             </div>
-            ${
-              rightPreviewImage
-                ? `<img src="${escapeHtml(rightPreviewImage)}" style="max-width:100%;max-height:145px;object-fit:contain;border-radius:6px;border:1px solid #cbd5e1;" alt="Mẫu" />`
-                : `<div style="color:#94a3b8;font-size:11px;padding:24px 0;">Chưa có ảnh mẫu</div>`
-            }
+            <div class="preview-img-box" style="height:${previewBoxMinH}px;min-height:${previewBoxMinH}px;max-height:${previewBoxMaxH}px;">
+              ${
+                rightPreviewImage
+                  ? `<img src="${escapeHtml(rightPreviewImage)}" ${fallbackImg && fallbackImg !== rightPreviewImage ? `onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${escapeHtml(fallbackImg)}';}"` : ""} class="preview-img" alt="Mẫu" />${secondaryInTheuImage ? `<img src="${escapeHtml(secondaryInTheuImage)}" class="preview-img" alt="Mẫu sản phẩm" />` : ""}`
+                  : `<div style="color:#94a3b8;font-size:12px;padding:36px 0;text-align:center;"><i>Chưa có ảnh mẫu sản phẩm</i></div>`
+              }
+            </div>
           </div>
         </div>
 
@@ -678,38 +778,49 @@ export function generatePhieuGiaCongHTML(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   ${originUrl ? `<base href="${originUrl}/">` : ""}
   <style>
-    @page { size: A4 portrait; margin: 5mm 6mm; }
+    @page { size: A4 portrait; margin: 4mm 6mm 4mm 6mm; }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    body { font-family: Arial, Helvetica, sans-serif; background: #cbd5e1; color: #0f172a; font-size: 11px; line-height: 1.3; }
-    .toolbar-no-print { position: sticky; top: 0; z-index: 999; background: #0f172a; color: #ffffff; padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; }
-    .btn-print { background: #0d9488; color: #ffffff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
-    .btn-close { background: #475569; color: #ffffff; border: none; padding: 8px 14px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
-    .a4-sheet { width: 210mm; min-height: 286mm; margin: 12px auto; background: #ffffff; border: 1.5px solid #0f172a; display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 8px 25px rgba(0,0,0,0.2); }
-    .a4-body { flex: 1 0 auto; }
-    .banner { background: #134e4a; color: #ffffff; text-align: center; font-size: 14px; font-weight: 900; padding: 7px 10px; letter-spacing: 0.4px; }
-    .sub-banner { background: #f8fafc; text-align: center; font-size: 10px; color: #334155; padding: 4px 8px; border-bottom: 1.5px solid #0f172a; }
-    .sec-title { background: #e2e8f0; border-top: 1px solid #475569; border-bottom: 1px solid #475569; padding: 4px 10px; font-size: 11px; font-weight: 800; color: #0f172a; text-transform: uppercase; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: Arial, "Helvetica Neue", Helvetica, "Segoe UI", Roboto, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 11px;
+      line-height: 1.25;
+      height: 100%;
+    }
+    .toolbar-no-print { position: sticky; top: 0; z-index: 999; background: #0f172a; color: #ffffff; padding: 8px 18px; display: flex; justify-content: space-between; align-items: center; max-width: 198mm; margin: 6px auto; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.2); }
+    .btn-print { background: #0d9488; color: #ffffff; border: none; padding: 7px 16px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
+    .btn-close { background: #475569; color: #ffffff; border: none; padding: 7px 14px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
+    .a4-sheet { width: 198mm; height: 286mm; max-height: 286mm; margin: 8px auto; background: #ffffff; border: 1.5px solid #0f172a; display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 4px 20px rgba(0,0,0,0.15); overflow: hidden; }
+    .a4-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+    .banner { background: #102a45; color: #ffffff; text-align: center; font-size: 15px; font-weight: 900; padding: 5px 10px; letter-spacing: 0.4px; border-bottom: 2px solid #0a1b2d; text-transform: uppercase; }
+    .sub-banner { background: #f8fafc; text-align: center; font-size: 11px; color: #334155; padding: 3.5px 10px; border-bottom: 2px solid #102a45; }
+    .sec-title { background: #1b365d; color: #ffffff; padding: 3px 10px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.3px; }
     table.tbl { width: 100%; border-collapse: collapse; }
-    table.tbl th, table.tbl td { border: 1px solid #64748b; padding: 4px 6px; vertical-align: middle; font-size: 11px; }
-    table.tbl th { background: #1b365d; color: #ffffff; font-weight: 800; text-align: center; font-size: 10px; }
-    td.lbl { background: #f1f5f9; font-weight: 800; color: #1e293b; width: 105px; font-size: 10.5px; }
+    table.tbl th, table.tbl td { border: 1px solid #64748b; padding: 3px 5px; vertical-align: middle; font-size: 11px; line-height: 1.2; }
+    table.tbl th { background: #1b365d; color: #ffffff; font-weight: 800; text-align: center; font-size: 10.5px; }
+    td.lbl { background: #f1f5f9; font-weight: 800; color: #1e293b; width: 100px; font-size: 10.5px; }
+    .preview-img-box { flex: 1 1 auto; display: flex; align-items: stretch; justify-content: stretch; gap: 2px; padding: 0; background: #ffffff; min-height: 230px; max-height: 275px; width: 100%; overflow: hidden; }
+    .preview-img { flex: 1 1 0; min-width: 0; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: cover; object-position: center 15%; border-radius: 0; background: #ffffff; display: block; }
     .text-center { text-align: center; }
     .text-right { text-align: right; }
     .font-bold { font-weight: 700; }
     .font-black { font-weight: 900; }
     .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    .notes-box { border-top: 1.5px solid #475569; background: #fffbeb; padding: 6px 10px 8px 10px; }
-    .hand-line { border-bottom: 1px dashed #94a3b8; height: 17px; }
-    .sign-table { width: 100%; border-collapse: collapse; border-top: 2px solid #0f172a; margin-top: auto; }
-    .sign-table td { width: 25%; border: 1px solid #94a3b8; text-align: center; padding: 6px 6px 10px 6px; vertical-align: top; }
+    .notes-box { flex: 1 1 auto; border-top: 1.5px solid #475569; background: #fffbeb; padding: 5px 10px 6px 10px; display: flex; flex-direction: column; justify-content: flex-start; min-height: 36px; }
+    .hand-line { border-bottom: 1px dashed #94a3b8; height: 15px; }
+    .sign-table { width: 100%; border-collapse: collapse; border-top: 2px solid #0f172a; margin-top: auto; flex-shrink: 0; }
+    .sign-table td { width: 25%; border: 1px solid #94a3b8; text-align: center; padding: 5px 6px 8px 6px; vertical-align: top; background: #ffffff; }
     .sign-title { font-size: 10.5px; font-weight: 800; text-transform: uppercase; color: #0f172a; }
-    .sign-sub { font-size: 9px; font-style: italic; color: #64748b; margin-top: 2px; }
-    .sign-name { margin-top: 30px; font-weight: 800; font-size: 11px; color: #0f172a; }
-    .sign-blank { margin-top: 32px; color: #94a3b8; font-size: 10px; }
+    .sign-sub { font-size: 9.5px; font-style: italic; color: #64748b; margin-top: 1px; }
+    .sign-name { margin-top: 24px; font-weight: 800; font-size: 11px; color: #0f172a; }
+    .sign-blank { margin-top: 26px; color: #94a3b8; font-size: 10px; }
     @media print {
-      body { background: #ffffff !important; }
+      html, body { width: 210mm !important; height: auto !important; background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
       .toolbar-no-print { display: none !important; }
-      .a4-sheet { width: 100% !important; min-height: 284mm !important; margin: 0 !important; box-shadow: none !important; page-break-inside: avoid !important; }
+      .a4-sheet { width: 100% !important; height: 286mm !important; max-height: 286mm !important; margin: 0 !important; box-shadow: none !important; border: 1.5px solid #0f172a !important; overflow: hidden !important; page-break-inside: avoid !important; }
     }
   </style>
 </head>
