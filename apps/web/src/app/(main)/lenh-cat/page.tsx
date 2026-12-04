@@ -6,9 +6,10 @@ import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
-import { useLenhCat, generateLenhCatId, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, generateLenhCatId, TRANG_THAI_LC_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useSession } from "@/components/session-provider";
-import { EmptyState, LenhCatTableView } from "@/components/ui";
+import { ConfirmDialog, EmptyState, LenhCatTableView } from "@/components/ui";
+import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { PremiumHeader } from "./components/Header";
 import { FilterBar, MauSection } from "./components/FilterBar";
@@ -51,6 +52,8 @@ export default function LenhCatPage() {
   const [filterTrangThai, setFilterTrangThai] = useState<FilterLenhCatTab>("ALL");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  const [pendingForwardOrder, setPendingForwardOrder] = useState<LenhCat | null>(null);
+  const [confirmForwardLoading, setConfirmForwardLoading] = useState(false);
   // Mặc định luôn là Dạng Danh Sách theo yêu cầu của anh Cường
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [expandedMauCD, setExpandedMauCD] = useState<string | null>(null);
@@ -392,12 +395,32 @@ export default function LenhCatPage() {
   };
 
   const handleChangeOrderStatus = async (lc: LenhCat, tt: TrangThaiLenhCat) => {
+    if (tt === lc.trangThai) return;
+    if (shouldConfirmForwardToToCat(tt, lc.trangThai)) {
+      setPendingForwardOrder(lc);
+      return;
+    }
     await capNhatTrangThai(lc.id, tt, user);
     if (tt === "DangCat") {
       toast.success(`✂️ ${lc.id} đã chuyển sang Đang Cắt`, {
         description: "Kho vải/phụ liệu chưa bị trừ ở bước này - sẽ trừ khi tổ cắt bấm \"Nhận việc\" ở trang Cắt.",
         duration: 6000,
       });
+    }
+  };
+
+  const handleConfirmForwardToToCat = async () => {
+    if (!pendingForwardOrder || confirmForwardLoading) return;
+    setConfirmForwardLoading(true);
+    try {
+      await capNhatTrangThai(pendingForwardOrder.id, "ChuyenTiep", user);
+      toast.success(`✂️ Đã chuyển khâu ${pendingForwardOrder.id} sang Tổ cắt!`, {
+        description: "Lệnh cắt đã được gửi xuống Tổ Cắt – Việc của tôi.",
+        duration: 5000,
+      });
+      setPendingForwardOrder(null);
+    } finally {
+      setConfirmForwardLoading(false);
     }
   };
 
@@ -755,6 +778,22 @@ export default function LenhCatPage() {
           }}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingForwardOrder)}
+        onClose={() => !confirmForwardLoading && setPendingForwardOrder(null)}
+        onConfirm={() => { void handleConfirmForwardToToCat(); }}
+        loading={confirmForwardLoading}
+        variant="warning"
+        title="Xác nhận chuyển khâu sang Tổ cắt"
+        description={
+          pendingForwardOrder
+            ? `Bạn có đồng ý chuyển khâu lệnh cắt ${pendingForwardOrder.id}${pendingForwardOrder.tenSP ? ` (${pendingForwardOrder.tenSP})` : ""} từ trạng thái "${TRANG_THAI_LC_LABELS[pendingForwardOrder.trangThai]}" sang Tổ cắt không?\n\nKhi chuyển tiếp, lệnh cắt sẽ hiển thị tại mục Tổ Cắt – Việc của tôi để tổ cắt nhận việc.`
+            : ""
+        }
+        confirmLabel="Đồng ý chuyển khâu"
+        cancelLabel="Huỷ"
+      />
     </div>
   );
 }

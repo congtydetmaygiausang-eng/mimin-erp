@@ -249,7 +249,7 @@ function resolveGroupDvt(items: KhoAccessoryItem[], fallback: string): string {
   return firstWithDvt?.dvt || fallback || "bộ";
 }
 
-function findInKhoBySkuOrKeywords(
+export function findInKhoBySkuOrKeywords(
   inventory: KhoAccessoryItem[],
   preferredSkus: string[],
   keywords: string[]
@@ -269,6 +269,53 @@ function findInKhoBySkuOrKeywords(
       return haystack.includes(normKw);
     });
     if (match) return match;
+  }
+
+  return null;
+}
+
+interface SkuResolverRule {
+  canonicalCodes: string[];
+  preferredSkus: string[];
+  keywords: string[];
+}
+
+const STANDARD_ACCESSORY_RULES: SkuResolverRule[] = [
+  { canonicalCodes: ["EPKEOTRU"], preferredSkus: ["EPKEOTRU"], keywords: ["ep keo tru", "keo tru"] },
+  { canonicalCodes: ["EPNHAN", "PL-111"], preferredSkus: ["PL-111", "EPNHAN"], keywords: ["nhan size ep", "ep nhan", "nhan ep"] },
+  { canonicalCodes: ["THEBAI", "PL-114"], preferredSkus: ["PL-114", "THEBAI"], keywords: ["the bai"] },
+  { canonicalCodes: ["THUNQUAN", "PL-110"], preferredSkus: ["PL-110", "THUNQUAN"], keywords: ["thun quan", "thun lung", "lung thun"] },
+  { canonicalCodes: ["TUILOT", "PL-113"], preferredSkus: ["PL-113", "TUILOT"], keywords: ["tui lot"] },
+  { canonicalCodes: ["BOCZIP", "PL-112"], preferredSkus: ["PL-112", "BOCZIP"], keywords: ["boc zip", "tui zip"] },
+  { canonicalCodes: ["BAOBI_GIAY", "BOCTRANG", "BOCMIN", "BOCMYLE", "BOCKIENGDEN"], preferredSkus: ["BAOBI_GIAY", "BOCTRANG", "PL-112", "BOCMIN", "BOCMYLE", "BOCKIENGDEN"], keywords: ["bao bi", "boc trang", "boc min", "boc kieng", "tui pe"] },
+  { canonicalCodes: ["DAYKEO"], preferredSkus: ["DAYKEO"], keywords: ["day keo", "khoa keo"] },
+  { canonicalCodes: ["DAYXOMAC"], preferredSkus: ["DAYXOMAC"], keywords: ["day xo mac", "xo mac"] },
+  { canonicalCodes: ["GIAYCOTRON"], preferredSkus: ["GIAYCOTRON"], keywords: ["giay co tron"] },
+  { canonicalCodes: ["GIAYCOVUONG"], preferredSkus: ["GIAYCOVUONG"], keywords: ["giay co tru", "giay co vuong"] },
+];
+
+export function resolveAccessoryItemInKho(
+  skuOrCode: string | undefined,
+  nameHint: string | undefined,
+  inventory: KhoAccessoryItem[]
+): KhoAccessoryItem | null {
+  if (inventory.length === 0) return null;
+  const upperCode = (skuOrCode || "").trim().toUpperCase();
+  const exact = upperCode
+    ? inventory.find((item) => (item.maVT || "").trim().toUpperCase() === upperCode)
+    : undefined;
+  if (exact) return exact;
+
+  const normName = stripAccents(nameHint || "");
+  for (const rule of STANDARD_ACCESSORY_RULES) {
+    const codeMatched =
+      rule.canonicalCodes.includes(upperCode) ||
+      rule.canonicalCodes.some((c) => upperCode.endsWith(`-${c}`));
+    const nameMatched = rule.keywords.some((kw) => normName.includes(stripAccents(kw)));
+    if (codeMatched || nameMatched) {
+      const found = findInKhoBySkuOrKeywords(inventory, rule.preferredSkus, rule.keywords);
+      if (found) return found;
+    }
   }
 
   return null;
@@ -295,16 +342,14 @@ export function buildDefaultBomForProductType(
   const boItems = inventory.filter(isBoInventoryItem);
   const nutItems = inventory.filter(isNutInventoryItem);
 
-  const giayCoTron = findInKhoBySkuOrKeywords(inventory, ["GIAYCOTRON"], ["giay co tron"]);
-  const giayCoVuong = findInKhoBySkuOrKeywords(inventory, ["GIAYCOVUONG"], ["giay co vuong"]);
-  const theBai = findInKhoBySkuOrKeywords(inventory, ["THEBAI"], ["the bai"]);
-  const dayXoMac = findInKhoBySkuOrKeywords(inventory, ["DAYXOMAC"], ["day xo mac", "xo mac"]);
-  const baoBi =
-    findInKhoBySkuOrKeywords(inventory, ["BAOBI_GIAY"], ["bao bi"]) ||
-    findInKhoBySkuOrKeywords(inventory, ["BOCTRANG", "BOCMIN", "BOCMYLE", "BOCKIENGDEN"], ["boc trang", "boc min", "boc kieng", "tui pe", "tui zip"]);
-  const thunQuan = findInKhoBySkuOrKeywords(inventory, ["THUNQUAN"], ["thun quan", "thun lung", "lung thun"]);
-  const dayKeo = findInKhoBySkuOrKeywords(inventory, ["DAYKEO"], ["day keo", "khoa keo"]);
-  const tuiLot = findInKhoBySkuOrKeywords(inventory, ["TUILOT"], ["tui lot"]);
+  const giayCoTron = resolveAccessoryItemInKho("GIAYCOTRON", "Giấy cổ tròn", inventory);
+  const giayCoVuong = resolveAccessoryItemInKho("GIAYCOVUONG", "Giấy cổ trụ", inventory);
+  const theBai = resolveAccessoryItemInKho("THEBAI", "Thẻ bài", inventory);
+  const dayXoMac = resolveAccessoryItemInKho("DAYXOMAC", "Dây xỏ mác", inventory);
+  const baoBi = resolveAccessoryItemInKho("BAOBI_GIAY", "Bao bì + Giấy", inventory);
+  const thunQuan = resolveAccessoryItemInKho("THUNQUAN", "Thun quần", inventory);
+  const dayKeo = resolveAccessoryItemInKho("DAYKEO", "Dây kéo", inventory);
+  const tuiLot = resolveAccessoryItemInKho("TUILOT", "Túi lót", inventory);
 
   const rows: ProductBomItem[] = [];
   let order = 1;
@@ -468,9 +513,7 @@ export function reconcileBomItemWithInventory(
     };
   }
 
-  const targetUpper = (bom.maVT || "").trim().toUpperCase();
-  const matchedItem =
-    inventory.find((item) => (item.maVT || "").trim().toUpperCase() === targetUpper) || null;
+  const matchedItem = resolveAccessoryItemInKho(bom.maVT, bom.tenVTThamChieu, inventory);
 
   if (!matchedItem) {
     return {
@@ -833,10 +876,10 @@ export function buildLenhCatPhuLieuFromBom(params: {
     activeBom = hasBomConfig ? savedForType : buildDefaultBomForProductType(productType, khoPhuLieuList);
   } else {
     // PhuKien / Quần lẻ fallback: chỉ lấy vật tư quần & đóng gói thật từ Kho
-    const pants = findInKhoBySkuOrKeywords(khoPhuLieuList, ["THUNQUAN"], ["thun quan", "thun lung", "lung thun"]);
-    const zipper = findInKhoBySkuOrKeywords(khoPhuLieuList, ["DAYKEO"], ["day keo", "khoa keo"]);
-    const tag = findInKhoBySkuOrKeywords(khoPhuLieuList, ["THEBAI"], ["the bai"]);
-    const bag = findInKhoBySkuOrKeywords(khoPhuLieuList, ["BAOBI_GIAY"], ["bao bi", "boc min", "boc trang"]);
+    const pants = resolveAccessoryItemInKho("THUNQUAN", "Thun quần", khoPhuLieuList);
+    const zipper = resolveAccessoryItemInKho("DAYKEO", "Dây kéo", khoPhuLieuList);
+    const tag = resolveAccessoryItemInKho("THEBAI", "Thẻ bài", khoPhuLieuList);
+    const bag = resolveAccessoryItemInKho("BAOBI_GIAY", "Bao bì + Giấy", khoPhuLieuList);
     const fallback: BomLenhCatPhuLieuRow[] = [];
     if (pants) fallback.push({ maPL: pants.maVT, tenPL: pants.tenVT, soLuong: safeTongSL, donGia: Number(pants.donGia) || 0, dvt: pants.dvt || "sp", apDungCho: "quan" });
     if (zipper) fallback.push({ maPL: zipper.maVT, tenPL: zipper.tenVT, soLuong: safeTongSL, donGia: Number(zipper.donGia) || 0, dvt: zipper.dvt || "sp", apDungCho: "quan" });
@@ -930,9 +973,7 @@ export function buildLenhCatPhuLieuFromBom(params: {
       continue;
     }
 
-    const matchedKho = khoPhuLieuList.find(
-      (item) => (item.maVT || "").trim().toUpperCase() === bom.maVT.trim().toUpperCase()
-    );
+    const matchedKho = resolveAccessoryItemInKho(bom.maVT, bom.tenVTThamChieu, khoPhuLieuList);
     rows.push({
       maPL: matchedKho ? matchedKho.maVT : bom.maVT,
       tenPL: matchedKho ? matchedKho.tenVT : bom.tenVTThamChieu || bom.maVT,
@@ -1077,4 +1118,182 @@ export function applyShirtPressingDefaults<
   }
 
   return next;
+}
+
+/**
+ * Nâng cấp toàn bộ các dòng phụ liệu có mã cũ / mã ngoài kho (THEBAI -> PL-114,
+ * THUNQUAN -> PL-110, EPNHAN -> PL-111, BOCO-AUTO/NUT-AUTO -> BO-.../NUT-..., v.v.)
+ * về đúng mã thật & đơn giá hiện hành trong Kho phụ liệu của xưởng.
+ */
+export function reconcileDsPhuLieuWithKho<
+  T extends {
+    maPL: string;
+    tenPL: string;
+    soLuong: number;
+    donGia: number;
+    dvt: string;
+    apDungCho?: "ao" | "quan" | "chung";
+    mauIdx?: number;
+  }
+>(rows: T[], khoPhuLieuList: KhoAccessoryItem[], dsMau: BomColorInput[] = []): T[] {
+  if (!Array.isArray(rows) || rows.length === 0 || khoPhuLieuList.length === 0) {
+    return rows;
+  }
+  const boVariants = khoPhuLieuList.filter(isBoInventoryItem);
+  const nutVariants = khoPhuLieuList.filter(isNutInventoryItem);
+
+  let changed = false;
+  const next = rows.map((row) => {
+    const upperMa = (row.maPL || "").trim().toUpperCase();
+    const existingExact = upperMa
+      ? khoPhuLieuList.find((k) => (k.maVT || "").trim().toUpperCase() === upperMa)
+      : undefined;
+    if (existingExact) {
+      if ((Number(row.donGia) || 0) <= 0 && Number(existingExact.donGia) > 0) {
+        changed = true;
+        return { ...row, donGia: Number(existingExact.donGia) };
+      }
+      return row;
+    }
+
+    const normTen = stripAccents(row.tenPL || "");
+    let matched: KhoAccessoryItem | null = null;
+
+    if (upperMa.startsWith("BOCO-") || normTen.startsWith("bo co") || normTen === "bo co") {
+      const colorHint =
+        row.mauIdx !== undefined && dsMau[row.mauIdx]
+          ? dsMau[row.mauIdx]?.ten || ""
+          : (row.tenPL || "").replace(/^bo\s*c[oổ]\s*(?:trơn)?\s*-?\s*/i, "").trim();
+      const fabricSku = row.mauIdx !== undefined ? dsMau[row.mauIdx]?.maVai || "" : "";
+      matched = matchColorVariantInKho(boVariants, colorHint, fabricSku) || boVariants[0] || null;
+    } else if (upperMa.startsWith("NUT-") || normTen.startsWith("nut ")) {
+      const colorHint =
+        row.mauIdx !== undefined && dsMau[row.mauIdx]
+          ? dsMau[row.mauIdx]?.ten || ""
+          : (row.tenPL || "").replace(/^n[uú]t\s*-?\s*/i, "").trim();
+      const fabricSku = row.mauIdx !== undefined ? dsMau[row.mauIdx]?.maVai || "" : "";
+      matched = matchColorVariantInKho(nutVariants, colorHint, fabricSku) || nutVariants[0] || null;
+    } else {
+      matched = resolveAccessoryItemInKho(row.maPL, row.tenPL, khoPhuLieuList);
+    }
+
+    if (!matched) return row;
+
+    const matchedPrice = Number(matched.donGia) || 0;
+    const nextPrice = matchedPrice > 0 ? matchedPrice : row.donGia;
+    changed = true;
+    return {
+      ...row,
+      maPL: matched.maVT,
+      tenPL: matched.tenVT,
+      dvt: matched.dvt || row.dvt,
+      donGia: nextPrice,
+    };
+  });
+
+  return changed ? next : rows;
+}
+
+export interface LenhCatCogsSummary {
+  isBo: boolean;
+  effectiveSL: number;
+  tongTienVai: number;
+  binhQuanVai: number;
+  tongTienPhuLieu: number;
+  binhQuanPhuLieu: number;
+  activePhuLieuCount: number;
+  giaCong1SP: number;
+  tongChiPhiCoDinh: number;
+  giaVonBinhQuan: number;
+}
+
+export function calculateLenhCatCogsSummary(params: {
+  loaiSP?: string;
+  tongSL?: number | string;
+  dsMau: Array<{
+    maVai?: string;
+    slDuKien?: number;
+    dinhMuc?: number;
+    donGiaVai?: number;
+    maVaiQuan?: string;
+    dinhMucQuan?: number;
+    donGiaVaiQuan?: number;
+  }>;
+  dsPhuLieu: Array<{
+    soLuong?: number;
+    donGia?: number;
+    apDungCho?: "ao" | "quan" | "chung";
+  }>;
+  visiblePhanCong: Array<{ donGia?: number | string } | null | undefined>;
+  chiPhiCoDinh: Record<string, number | string>;
+  khoVaiList?: Array<{ maVT?: string; donGia?: number }>;
+}): LenhCatCogsSummary {
+  const {
+    loaiSP,
+    tongSL,
+    dsMau = [],
+    dsPhuLieu = [],
+    visiblePhanCong = [],
+    chiPhiCoDinh = {},
+    khoVaiList = [],
+  } = params;
+
+  const ptKey = mapLoaiSPToProductTypeKey(loaiSP);
+  const isBo = ptKey === "BoCoTron" || ptKey === "BoTru" || stripAccents(loaiSP || "").includes("bo");
+  let tongTienVai = 0;
+
+  for (const m of dsMau) {
+    const qty = Number(m.slDuKien) || 0;
+    const dmAo = Number(m.dinhMuc) || 0;
+    if (m.maVai && qty > 0 && dmAo > 0) {
+      const vAo = khoVaiList.find((x) => x.maVT === m.maVai);
+      const dgAo = (m.donGiaVai !== undefined && m.donGiaVai !== null && Number(m.donGiaVai) > 0)
+        ? Number(m.donGiaVai)
+        : (Number(vAo?.donGia) || 0);
+      tongTienVai += qty * dmAo * dgAo;
+    }
+    const dmQuan = Number(m.dinhMucQuan) || 0;
+    if (isBo && m.maVaiQuan && qty > 0 && dmQuan > 0) {
+      const vQuan = khoVaiList.find((x) => x.maVT === m.maVaiQuan);
+      const dgQuan = (m.donGiaVaiQuan !== undefined && m.donGiaVaiQuan !== null && Number(m.donGiaVaiQuan) > 0)
+        ? Number(m.donGiaVaiQuan)
+        : (Number(vQuan?.donGia) || 0);
+      tongTienVai += qty * dmQuan * dgQuan;
+    }
+  }
+
+  const activePhuLieu = dsPhuLieu.filter((p) => isBo || p.apDungCho !== "quan");
+  const tongTienPhuLieu = activePhuLieu.reduce(
+    (s, p) => s + (Number(p.soLuong) || 0) * (Number(p.donGia) || 0),
+    0
+  );
+
+  const tongSLColors = dsMau.reduce((s, m) => s + (Number(m.slDuKien) || 0), 0);
+  const effectiveSL = Math.max(1, tongSLColors > 0 ? tongSLColors : (Number(tongSL) || 0));
+
+  const giaCong1SP = visiblePhanCong.reduce(
+    (s, kh) => s + (kh ? (Number(kh.donGia) || 0) : 0),
+    0
+  );
+  const tongChiPhiCoDinh = Object.values(chiPhiCoDinh).reduce<number>(
+    (sum, val) => sum + (Number(val) || 0),
+    0
+  );
+
+  const binhQuanVai = tongTienVai / effectiveSL;
+  const binhQuanPhuLieu = tongTienPhuLieu / effectiveSL;
+  const giaVonBinhQuan = binhQuanVai + binhQuanPhuLieu + giaCong1SP + tongChiPhiCoDinh;
+
+  return {
+    isBo,
+    effectiveSL,
+    tongTienVai,
+    binhQuanVai,
+    tongTienPhuLieu,
+    binhQuanPhuLieu,
+    activePhuLieuCount: activePhuLieu.length,
+    giaCong1SP,
+    tongChiPhiCoDinh,
+    giaVonBinhQuan,
+  };
 }

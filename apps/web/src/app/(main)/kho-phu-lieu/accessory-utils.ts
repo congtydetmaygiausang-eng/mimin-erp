@@ -321,3 +321,132 @@ export function resolveRemoteAccessoryMetadata(params: {
     hinhAnh: cachedImage || cachedNote?.imageUrl || fallbackImage || undefined,
   };
 }
+
+/**
+ * Strips heavy inline `data:` base64 payloads from cached accessory items so
+ * `localStorage` stays small (~25KB) and never fails with QuotaExceededError.
+ */
+export function compactAccessoryForCache<T extends KhoAccessoryItem>(
+  item: T,
+  stripAllImages = false
+): T {
+  const parsed = parseAccessoryNote(item.ghiChu);
+  const rawImg = item.hinhAnh || parsed.imageUrl || "";
+  const isInlineDataUrl = rawImg.startsWith("data:");
+  const nextImage = stripAllImages || isInlineDataUrl ? undefined : (rawImg || undefined);
+  const nextNote = parsed.note || (typeof item.ghiChu === "string" && !item.ghiChu.trim().startsWith("{") ? item.ghiChu : "");
+
+  return {
+    ...item,
+    hinhAnh: nextImage,
+    ghiChu: nextNote,
+  };
+}
+
+export interface RemoteKhoLightweightRow {
+  sku: string;
+  ten_vt?: string | null;
+  loai_chi_tiet?: string | null;
+  mau_sac?: string | null;
+  dvt?: string | null;
+  don_gia?: number | string | null;
+  ton_kho?: number | string | null;
+  ton_toi_thieu?: number | string | null;
+  so_cay_nhap?: number | string | null;
+  ton_cay?: number | string | null;
+  ty_le_hao_hut?: number | string | null;
+  kho?: string | null;
+}
+
+/**
+ * Maps lightweight Supabase `kho` rows into merged app inventory immediately
+ * (Phase 1) or with hydrated `ghi_chu` metadata (Phase 2), without blocking
+ * category tabs (`Dây kéo`, `Nhãn`, `Bao bì`, `Phụ liệu khác`) and stock KPIs.
+ */
+export function buildRemoteAccessoryRows<T extends KhoAccessoryItem>(params: {
+  remoteRows: RemoteKhoLightweightRow[];
+  standardCatalog: T[];
+  cachedMap: Map<string, T>;
+  cachedImagesMap: Record<string, string>;
+  remoteNotesMap?: Map<string, ParsedAccessoryNote>;
+  hydratedNoteSkus?: Set<string>;
+  deletedSkus?: Iterable<string>;
+}): T[] {
+  const {
+    remoteRows,
+    standardCatalog,
+    cachedMap,
+    cachedImagesMap,
+    remoteNotesMap,
+    hydratedNoteSkus,
+    deletedSkus,
+  } = params;
+
+  const fallbackBySku = new Map<string, T>();
+  for (const item of standardCatalog) {
+    fallbackBySku.set(item.maVT, item);
+  }
+
+  const remote = remoteRows.map((row) => {
+    const sku = String(row.sku || "").trim();
+    const fallback = fallbackBySku.get(sku);
+    const cached = cachedMap.get(sku);
+    const resolvedMeta = resolveRemoteAccessoryMetadata({
+      noteHydrated: Boolean(hydratedNoteSkus?.has(sku)),
+      remoteNote: remoteNotesMap?.get(sku),
+      cachedNote: parseAccessoryNote(cached?.ghiChu),
+      cachedImage: cachedImagesMap[sku] || cached?.hinhAnh,
+      fallbackNote: fallback?.ghiChu,
+      fallbackImage: fallback?.hinhAnh,
+    });
+
+    return {
+      ...(fallback || {}),
+      maVT: sku,
+      tenVT: row.ten_vt || fallback?.tenVT || sku,
+      loai: row.loai_chi_tiet || fallback?.loai || "Phụ liệu",
+      mauSac: row.mau_sac || "",
+      dvt: row.dvt || "cái",
+      donGia: Number(row.don_gia) || 0,
+      tonKho: Number(row.ton_kho) || 0,
+      tonToiThieu: Number(row.ton_toi_thieu) || 0,
+      soCayNhap: Number(row.so_cay_nhap) || 0,
+      tonCay: Number(row.ton_cay) || 0,
+      tyLeHaoHut: Number(row.ty_le_hao_hut) || 0,
+      kho: row.kho || "Kho phụ liệu",
+      ghiChu: resolvedMeta.ghiChu,
+      hinhAnh: resolvedMeta.hinhAnh,
+    } as T;
+  });
+
+  return mergeAccessoryInventory(remote, standardCatalog, deletedSkus);
+}
+
+/**
+ * Applies Phase-2 hydrated notes & images onto the current inventory list
+ * without reverting concurrent edits to stock, price, or category fields.
+ */
+export function hydrateAccessoryNotesIntoList<T extends KhoAccessoryItem>(
+  currentList: T[],
+  hydratedNoteSkus: Set<string>,
+  remoteNotesMap: Map<string, ParsedAccessoryNote>
+): T[] {
+  if (hydratedNoteSkus.size === 0 || currentList.length === 0) return currentList;
+  let changed = false;
+  const next = currentList.map((item) => {
+    if (!hydratedNoteSkus.has(item.maVT)) return item;
+    const hydrated = remoteNotesMap.get(item.maVT);
+    const nextNote = hydrated?.note ?? "";
+    const nextImg = hydrated?.imageUrl || undefined;
+    if ((item.ghiChu || "") === nextNote && (item.hinhAnh || undefined) === nextImg) {
+      return item;
+    }
+    changed = true;
+    return {
+      ...item,
+      ghiChu: nextNote,
+      hinhAnh: nextImg,
+    };
+  });
+  return changed ? next : currentList;
+}

@@ -35,8 +35,14 @@ export function ConfirmDialog({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !loading) onClose();
-      if (e.key === "Enter" && !loading) onConfirm();
+      if (e.key === "Escape" && !loading) {
+        e.preventDefault();
+        onClose();
+      }
+      if (e.key === "Enter" && !loading) {
+        e.preventDefault();
+        onConfirm();
+      }
     };
     document.addEventListener("keydown", onKey);
     // Focus dialog when open (a11y)
@@ -53,7 +59,7 @@ export function ConfirmDialog({
   }[variant];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in">
+    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 animate-fade-in">
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !loading && onClose()} />
       <div
         ref={dialogRef}

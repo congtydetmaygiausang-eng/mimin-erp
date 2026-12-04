@@ -4,8 +4,11 @@ import {
   buildKhoPhuLieuInsertPayload,
   buildKhoPhuLieuPatchPayload,
   buildKhoPhuLieuUpdatePayload,
+  buildRemoteAccessoryRows,
+  compactAccessoryForCache,
   computeNextAccessoryCode,
   hasLegacyReplacedAccessory,
+  hydrateAccessoryNotesIntoList,
   mergeAccessoryInventory,
   parseAccessoryNote,
   resolveRemoteAccessoryMetadata,
@@ -250,4 +253,85 @@ test("resolveRemoteAccessoryMetadata respects cleared remote note/image on F5", 
     ghiChu: "Ghi chu cache",
     hinhAnh: "https://cdn.example.com/cached.jpg",
   });
+});
+
+test("buildRemoteAccessoryRows immediately renders all remote categories & stock in Phase 1 before Phase 2 note hydration", () => {
+  const standardCatalog: KhoAccessoryItem[] = [
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "NUT-01", tenVT: "Nút - TRẮNG", loai: "Nút", mauSac: "TRẮNG", dvt: "cái", donGia: 100, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì + Giấy", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 700, tonKho: 0, tonToiThieu: 0 },
+  ];
+
+  // Phase 1: lightweight query returns all 108 SKUs including Dây kéo, Nhãn, Bao bì, Phụ liệu khác with real stock
+  const phase1 = buildRemoteAccessoryRows({
+    remoteRows: [
+      { sku: "BO-01", ten_vt: "Bo Cổ Trơn - TRẮNG", loai_chi_tiet: "Bo cổ", mau_sac: "TRẮNG", dvt: "bộ", don_gia: 6000, ton_kho: 500 },
+      { sku: "DAYKEO", ten_vt: "Dây kéo", loai_chi_tiet: "Dây kéo", mau_sac: "", dvt: "sp", don_gia: 1400, ton_kho: 20000 },
+      { sku: "PL-111", ten_vt: "Nhãn size ép Polomimin", loai_chi_tiet: "Nhãn", mau_sac: "", dvt: "cái", don_gia: 350, ton_kho: 20000 },
+      { sku: "PL-112", ten_vt: "Bọc Zip", loai_chi_tiet: "Bao bì", mau_sac: "", dvt: "cái", don_gia: 900, ton_kho: 15000 },
+      { sku: "PL-110", ten_vt: "Thun quần", loai_chi_tiet: "Phụ liệu khác", mau_sac: "", dvt: "cái", don_gia: 1200, ton_kho: 9000 },
+    ],
+    standardCatalog,
+    cachedMap: new Map(),
+    cachedImagesMap: { "PL-111": "https://cdn.example.com/cached-pl111.jpg" },
+  });
+
+  const categories = new Set(phase1.map((i) => i.loai));
+  assert.equal(categories.has("Dây kéo"), true);
+  assert.equal(categories.has("Nhãn"), true);
+  assert.equal(categories.has("Bao bì"), true);
+  assert.equal(categories.has("Phụ liệu khác"), true);
+  assert.equal(phase1.find((i) => i.maVT === "PL-110")?.tonKho, 9000);
+  assert.equal(phase1.find((i) => i.maVT === "PL-111")?.hinhAnh, "https://cdn.example.com/cached-pl111.jpg");
+
+  // Simulate user bumping PL-110 stock before Phase 2 finishes; Phase 2 must preserve stock=9500 while hydrating note/image
+  const userEdited = phase1.map((i) => (i.maVT === "PL-110" ? { ...i, tonKho: 9500 } : i));
+  const phase2 = hydrateAccessoryNotesIntoList(
+    userEdited,
+    new Set(["PL-110", "PL-111"]),
+    new Map([
+      ["PL-110", { note: "Thun quần bản 3cm", imageUrl: "https://cdn.example.com/thun.jpg" }],
+      ["PL-111", { note: "", imageUrl: "" }],
+    ])
+  );
+
+  assert.equal(phase2.find((i) => i.maVT === "PL-110")?.tonKho, 9500);
+  assert.equal(phase2.find((i) => i.maVT === "PL-110")?.ghiChu, "Thun quần bản 3cm");
+  assert.equal(phase2.find((i) => i.maVT === "PL-110")?.hinhAnh, "https://cdn.example.com/thun.jpg");
+  assert.equal(phase2.find((i) => i.maVT === "PL-111")?.hinhAnh, undefined);
+});
+
+test("compactAccessoryForCache strips inline base64 blobs while preserving URLs and stock fields", () => {
+  const inlineItem = compactAccessoryForCache({
+    maVT: "PL-080",
+    tenVT: "Nhãn cổ",
+    loai: "Nhãn",
+    mauSac: "Đen",
+    dvt: "cái",
+    donGia: 500,
+    tonKho: 3000,
+    tonToiThieu: 200,
+    hinhAnh: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA",
+    ghiChu: JSON.stringify({ note: "Nhãn cổ dệt", imageUrl: "data:image/png;base64,AAAA" }),
+  });
+
+  assert.equal(inlineItem.hinhAnh, undefined);
+  assert.equal(inlineItem.ghiChu, "Nhãn cổ dệt");
+  assert.equal(inlineItem.tonKho, 3000);
+  assert.equal(inlineItem.loai, "Nhãn");
+
+  const urlItem = compactAccessoryForCache({
+    maVT: "PL-114",
+    tenVT: "Thẻ bài",
+    loai: "Nhãn",
+    mauSac: "",
+    dvt: "cái",
+    donGia: 700,
+    tonKho: 30000,
+    tonToiThieu: 0,
+    hinhAnh: "https://cdn.example.com/pl-114.jpg",
+    ghiChu: "Ghi chú thẻ bài",
+  });
+  assert.equal(urlItem.hinhAnh, "https://cdn.example.com/pl-114.jpg");
+  assert.equal(urlItem.ghiChu, "Ghi chú thẻ bài");
 });
