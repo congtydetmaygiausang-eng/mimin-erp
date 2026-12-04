@@ -12,6 +12,7 @@ import { tinhGiaVonLenhCat } from "@/lib/gia-von-lenh-cat";
 import { LenhCatSummaryModal, type LenhCatSummaryView } from "@/app/(main)/lenh-cat/components/LenhCatSummaryModal";
 import ChonPhieuInModal from "./ChonPhieuInModal";
 import { resolveLenhCatImage, resolveSpCode, isChuyenNhietOrder, type StageKey } from "./LenhCatTableView";
+import { resolveInTheuCellState } from "@/lib/in-theu-display";
 
 export interface StageCardActions {
   stage: StageKey;
@@ -323,36 +324,43 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
             </div>
           </div>
 
-          {/* Logo In/Thêu (nếu có) */}
-          {lc.hinhMauInTheu && (() => {
-            let logoUrl = "";
-            const raw = (lc.hinhMauInTheu || "").trim();
-            if (raw.startsWith("/") || raw.startsWith("http") || raw.startsWith("data:")) {
-              logoUrl = raw;
-            } else {
-              try {
-                const fileData = JSON.parse(raw);
-                logoUrl = fileData?.url || (typeof fileData === "string" ? fileData : "");
-              } catch (e) {
-                logoUrl = raw;
-              }
-            }
-            if (!logoUrl) return null;
-
-            return (
-              <div className="flex items-center gap-3 pt-2 border-t border-slate-100">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Logo In/Thêu:</span>
-                <div
-                  className="w-11 h-11 rounded-lg border-2 border-slate-200 bg-slate-50 cursor-pointer overflow-hidden shadow-sm hover:border-sky-400 transition-colors shrink-0"
-                  onClick={() => setZoomLogo(logoUrl)}
-                >
-                  <img src={logoUrl} className="w-full h-full object-cover" alt="Hình in thêu" />
+          {/* Trạng thái / Logo In/Thêu */}
+          {(() => {
+            const inTheuState = resolveInTheuCellState(lc);
+            if (inTheuState.status === "has_logo") {
+              return (
+                <div className="flex items-center gap-3 pt-2 border-t border-slate-100">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Logo In/Thêu:</span>
+                  <div
+                    className="w-11 h-11 rounded-lg border-2 border-slate-200 bg-slate-50 cursor-pointer overflow-hidden shadow-sm hover:border-sky-400 transition-colors shrink-0"
+                    onClick={() => setZoomLogo(inTheuState.logoUrl)}
+                  >
+                    <img src={inTheuState.logoUrl} className="w-full h-full object-cover" alt="Hình in thêu" />
+                  </div>
+                  {lc.ghiChuInTheu && (
+                    <span className="text-[11px] text-slate-600 max-w-sm leading-tight">
+                      <strong className="font-bold">Ghi chú in/thêu:</strong> {lc.ghiChuInTheu}
+                    </span>
+                  )}
                 </div>
-                {lc.ghiChuInTheu && (
-                  <span className="text-[11px] text-slate-600 max-w-sm leading-tight">
-                    <strong className="font-bold">Ghi chú in/thêu:</strong> {lc.ghiChuInTheu}
+              );
+            }
+            if (inTheuState.status === "missing_logo") {
+              return (
+                <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">In / Thêu:</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 text-[11px] font-semibold">
+                    {inTheuState.stageLabel} · Chưa có mẫu
                   </span>
-                )}
+                </div>
+              );
+            }
+            return (
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">In / Thêu:</span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-semibold">
+                  Không có in / thêu
+                </span>
               </div>
             );
           })()}

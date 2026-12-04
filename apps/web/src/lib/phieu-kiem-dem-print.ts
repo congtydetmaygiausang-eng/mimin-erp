@@ -228,8 +228,15 @@ export function generatePhieuKiemDemA4HTML(
       writeCellMinH = 13;
       rowPadY = "1.2px";
       sigSpaceH = 14;
+    } else if (tongSoMau === 4) {
+      // Bộ 4 màu -> Tối ưu chiều cao ảnh để dành chỗ cho bảng theo dõi rộng rãi vẫn gọn 1 trang A4
+      imgW = 54;
+      imgH = 60;
+      writeCellMinH = 14;
+      rowPadY = "1.2px";
+      sigSpaceH = 10;
     } else {
-      // 1 đến 4 màu -> Tăng kích thước ảnh màu rõ nét, vẫn vừa 1 tờ A4
+      // Bộ 1 đến 3 màu -> Ảnh màu lớn rõ nét, vẫn vừa 1 tờ A4
       imgW = 62;
       imgH = 72;
       writeCellMinH = 15;
@@ -389,13 +396,33 @@ export function generatePhieuKiemDemA4HTML(
   const printYear = now.getFullYear();
   const ngayThangNamHienTai = `TP. Hồ Chí Minh, ngày ${printDay} tháng ${printMonth} năm ${printYear}`;
 
+  // Kích thước bảng 2/3 (Theo dõi các khâu & sản lượng) rộng rãi hơn để điền số và ký tên thoải mái
+  const trackingRowMinH = !isBo
+    ? (tongSoMau >= 6 ? 21 : tongSoMau === 5 ? 24 : 29)
+    : (tongSoMau >= 5 ? 18 : tongSoMau === 4 ? 21 : 24);
+  const trackingPadY = !isBo
+    ? (tongSoMau >= 6 ? "3.5px" : tongSoMau === 5 ? "4.5px" : "6px")
+    : (tongSoMau >= 5 ? "2.5px" : tongSoMau === 4 ? "3px" : "4px");
+  const trackingFontSize = !isBo
+    ? (tongSoMau >= 6 ? "11px" : "12px")
+    : "11.5px";
+  const trackingStageWidth = tongSoMau >= 6 ? "20%" : "22%";
+  const trackingTotalWidth = tongSoMau >= 6 ? "9.5%" : "10.5%";
+  const trackingSigWidth = tongSoMau >= 6 ? "18.5%" : "21%";
+  const trackingColorPoolPct = tongSoMau >= 6 ? 48.5 : 43;
+  const trackingPerColorWidth = `${(trackingColorPoolPct / Math.max(dsMau.length, 1)).toFixed(2)}%`;
+
   // =================================================================
   // RENDER BẢNG 3: THEO DÕI TIẾN TRÌNH CÁC KHÂU & SẢN LƯỢNG
   // STT 1: Đếm số lượng gia công (dòng ngang đầu tiên)
   // Đã bỏ dấu ... ở các ô theo yêu cầu của anh Cường (để trống sạch sẽ cho nhân sự ghi tay)
   // =================================================================
-  const mauHeadersHTML = dsMau.map((m) => `<th style="font-size: 11.5px; padding: 3px 2px;" class="text-center font-bold">${m.ten}</th>`).join("");
-  const mauBlankCellsHTML = dsMau.map(() => `<td class="text-center" style="font-size: 12px; padding: 3px 2px; height: 18px;"></td>`).join("");
+  const mauHeadersHTML = dsMau
+    .map((m) => `<th style="width: ${trackingPerColorWidth}; font-size: 11.5px; padding: 5px 4px;" class="text-center font-bold">${m.ten}</th>`)
+    .join("");
+  const mauBlankCellsHTML = dsMau
+    .map(() => `<td class="text-center tracking-write-cell" style="padding: ${trackingPadY} 4px;"><div class="tracking-write-box" style="min-height: ${trackingRowMinH}px;"></div></td>`)
+    .join("");
 
   const tienTrinhRows = [
     { stt: 1, icon: "🚚", ten: "Đếm số lượng gia công", note: "Xưởng gia công bàn giao" },
@@ -412,13 +439,13 @@ export function generatePhieuKiemDemA4HTML(
     const rowClass = r.isError ? "row-error" : r.isFinal ? "row-final font-bold" : "";
     return `
       <tr class="${rowClass}">
-        <td class="text-center text-slate-500 font-bold" style="padding: 2px 2px; font-size: 11.5px; height: 15px;">${r.stt}</td>
-        <td class="text-left font-bold text-slate-800" style="padding: 2px 5px; font-size: 11.5px;">
-          <span class="row-icon" style="font-size: 11.5px;">${r.icon}</span> ${r.ten}
+        <td class="text-center text-slate-500 font-bold" style="padding: ${trackingPadY} 3px; font-size: ${trackingFontSize};">${r.stt}</td>
+        <td class="text-left font-bold text-slate-800" style="padding: ${trackingPadY} 6px; font-size: ${trackingFontSize}; white-space: nowrap;">
+          <span class="row-icon" style="font-size: ${trackingFontSize};">${r.icon}</span> ${r.ten}
         </td>
         ${mauBlankCellsHTML}
-        <td class="text-right font-bold ${r.isFinal ? 'text-blue-900 bg-blue-50/50' : ''}" style="padding: 2px 4px; font-size: 11.5px; height: 15px;"></td>
-        <td class="text-center" style="padding: 2px 4px; font-size: 11px; height: 15px;"></td>
+        <td class="text-right font-bold tracking-write-cell ${r.isFinal ? 'text-blue-900 bg-blue-50/50' : ''}" style="padding: ${trackingPadY} 5px;"><div class="tracking-write-box" style="min-height: ${trackingRowMinH}px;"></div></td>
+        <td class="text-center tracking-write-cell" style="padding: ${trackingPadY} 6px;"><div class="tracking-write-box" style="min-height: ${trackingRowMinH}px;"></div></td>
       </tr>
     `;
   }).join("");
@@ -779,6 +806,17 @@ export function generatePhieuKiemDemA4HTML(
     }
 
     /* Khối 3 Chữ Ký */
+    .tracking-table th,
+    .tracking-table td {
+      border-color: #94a3b8;
+    }
+    .tracking-write-cell {
+      vertical-align: middle;
+    }
+    .tracking-write-box {
+      width: 100%;
+    }
+
     .signatures-table {
       width: 100%;
       border-collapse: collapse;
@@ -1042,17 +1080,17 @@ export function generatePhieuKiemDemA4HTML(
     ` : ''}
 
     <!-- BẢNG 3: THEO DÕI TIẾN TRÌNH CÁC KHÂU & SẢN LƯỢNG (CHỮ LỚN RÕ NÉT, CÓ DÒNG ĐẾM SL GIA CÔNG Ở STT 1) -->
-    <div class="section-header dark" style="font-size: 11.5px; margin: 4px 0 2.5px 0;">
+    <div class="section-header dark" style="font-size: 11.5px; margin: 4px 0 3px 0;">
       ${isBo ? "3" : "2"}. THEO DÕI CÁC KHÂU & SẢN LƯỢNG (ĐỐI CHIẾU TIẾN TRÌNH TỪNG MÀU)
     </div>
-    <table class="table-custom">
+    <table class="table-custom tracking-table">
       <thead>
         <tr>
-          <th style="width: 4%; font-size: 11px; padding: 3px 2px;">STT</th>
-          <th style="width: 32%; font-size: 11px; padding: 3px 4px;">Khâu / Công Đoạn Theo Dõi</th>
+          <th style="width: 3.5%; font-size: 11px; padding: 5px 2px;">STT</th>
+          <th style="width: ${trackingStageWidth}; font-size: 11px; padding: 5px 6px;">Khâu / Công Đoạn Theo Dõi</th>
           ${mauHeadersHTML}
-          <th style="width: 13%; font-size: 11px; padding: 3px 3px;">Tổng (${donViTinh})</th>
-          <th style="width: 17%; font-size: 11px; padding: 3px 3px;">Ký tên / Xác nhận</th>
+          <th style="width: ${trackingTotalWidth}; font-size: 11px; padding: 5px 4px;">Tổng (${donViTinh})</th>
+          <th style="width: ${trackingSigWidth}; font-size: 11px; padding: 5px 6px;">Ký tên / Xác nhận</th>
         </tr>
       </thead>
       <tbody>

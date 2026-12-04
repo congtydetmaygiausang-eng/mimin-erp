@@ -9,7 +9,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { logWorkflow } from "../audit-log";
-import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
 import {
   supabaseUpsert,
   supabaseDelete,
@@ -36,6 +35,14 @@ import {
   mergeRemoteOrdersWithDefaults,
   prependCreatedOrder,
 } from "./lenh-cat-visibility";
+import {
+  applyRealtimeDeleteLenhCat,
+  applyRealtimeInsertOrUpdateLenhCat,
+  isInternalConfigDocId,
+  LENH_CAT_VISIBILITY_DOC_ID,
+  normalizeRemoteDummyVisibility,
+  serializeCompactLenhCatCache,
+} from "./lenh-cat-sync-utils";
 
 export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
 export type LoaiLenh = "HangNha" | "HangDat";
@@ -630,27 +637,15 @@ const DUMMY_ORDER_IDS = new Set(DUMMY_DATA.map((item) => item.id));
 
 function saveLenhCatCache(items: LenhCat[]): void {
   if (typeof window === "undefined") return;
-  // Khong ghi 70 lenh cat mau mac dinh (2.7MB) vao localStorage neu chua bi chinh sua,
-  // vi bundle da chua DUMMY_DATA va mergeLocalOrdersWithDefaults / mergeRemoteOrdersWithDefaults
-  // luon gop lai day du trong RAM (tranh tran han muc 5MB localStorage lam mat co an KHSX).
-  const compact = items.filter((item) => {
-    if (!DUMMY_ORDER_IDS.has(item.id)) return true;
-    if (!item.daAn) return true;
-    if (item.tongSLThucTe || item.tongSLThucTeAo || item.tongSLThucTeQuan) return true;
-    if (item.trangThai && item.trangThai !== "DangCat") return true;
-    return (item.phanCong || []).some((pc: any) => {
-      const isCat = pc.id === "cat" || pc.tenCongDoan?.toLowerCase().includes("cắt");
-      return pc.trangThaiCD !== (isCat ? "dang_lam" : "cho_giao") || (pc.soLuongHoanThanh || 0) > 0;
-    });
-  });
+  const serialized = serializeCompactLenhCatCache(items, DUMMY_ORDER_IDS);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+    localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
     try {
       localStorage.removeItem("mimin_lenh_cat_v3");
       localStorage.removeItem("mimin_lenh_cat_v2");
       localStorage.removeItem("mimin_lenh_cat");
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+      localStorage.setItem(STORAGE_KEY, serialized);
     } catch {}
   }
 }
@@ -959,22 +954,79 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   });
 
   const [isSupabaseDone, setIsSupabaseDone] = useState(false);
+  const [authRev, setAuthRev] = useState(0);
   const dsLenhCatRef = useRef<LenhCat[]>(dsLenhCat);
   const pendingHiddenRef = useRef<Map<string, boolean>>(new Map());
   const pendingDeleteRef = useRef<Set<string>>(new Set());
   const recentlyDeletedAtRef = useRef<Map<string, number>>(new Map());
   const pendingCreateRef = useRef<Set<string>>(new Set());
   const lastRemoteSyncAtRef = useRef(0);
+  const clientInstanceIdRef = useRef<string>(
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `lc-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+  );
+  const realtimeChannelRef = useRef<any>(null);
   useEffect(() => {
     dsLenhCatRef.current = dsLenhCat;
   }, [dsLenhCat]);
 
-  const broadcastLenhCatChanged = useCallback(() => {
-    if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+  const broadcastLenhCatChanged = useCallback((action: string = "sync", id?: string) => {
+    if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+      try {
+        const bc = new BroadcastChannel("mimin_lenh_cat_sync");
+        bc.postMessage({ type: "sync", action, id, senderId: clientInstanceIdRef.current, ts: Date.now() });
+        bc.close();
+      } catch {}
+    }
+    const rtChannel = realtimeChannelRef.current;
+    if (rtChannel && typeof rtChannel.send === "function") {
+      try {
+        void rtChannel.send({
+          type: "broadcast",
+          event: "lenh_cat_sync",
+          payload: { action, id, senderId: clientInstanceIdRef.current, ts: Date.now() },
+        });
+      } catch {}
+    }
+  }, []);
+
+  const syncDummyVisibilityToSupabase = useCallback(async (patchHidden?: Record<string, boolean | null>, patchDeletedIds?: string[]) => {
+    if (LOCAL_ACCOUNT_MODE || !isSupabaseEnabled) return;
     try {
-      const bc = new BroadcastChannel("mimin_lenh_cat_sync");
-      bc.postMessage({ type: "sync", ts: Date.now() });
-      bc.close();
+      const { supabase } = await import("@/lib/supabase/client");
+      if (!supabase) return;
+      const { data: existingDoc } = await supabase
+        .from("mau_chi_phi")
+        .select("chi_phi")
+        .eq("id", LENH_CAT_VISIBILITY_DOC_ID)
+        .maybeSingle();
+      const current = normalizeRemoteDummyVisibility(existingDoc?.chi_phi);
+      const nextHidden = { ...current.hiddenMap };
+      if (patchHidden) {
+        for (const [k, v] of Object.entries(patchHidden)) {
+          if (!DUMMY_ORDER_IDS.has(k)) continue;
+          if (v === null) delete nextHidden[k];
+          else nextHidden[k] = v;
+        }
+      }
+      const nextDeletedSet = new Set(current.deletedIds.filter((x) => DUMMY_ORDER_IDS.has(x)));
+      if (patchDeletedIds) {
+        for (const id of patchDeletedIds) {
+          if (DUMMY_ORDER_IDS.has(id)) nextDeletedSet.add(id);
+        }
+      }
+      await supabase.from("mau_chi_phi").upsert(
+        {
+          id: LENH_CAT_VISIBILITY_DOC_ID,
+          ten: "Lenh Cat Dummy Visibility",
+          chi_phi: {
+            hiddenMap: nextHidden,
+            deletedIds: Array.from(nextDeletedSet),
+          },
+        },
+        { onConflict: "id" }
+      );
     } catch {}
   }, []);
 
@@ -1030,7 +1082,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     }
   }, [dsLenhCat, isLoaded]);
 
-  // Fetch chuẩn từ Supabase (Single Source of Truth cho tất cả trình duyệt)
+  // Fetch chuẩn từ Supabase (Single Source of Truth cho tất cả user & trình duyệt)
   const fetchAndSyncFromSupabase = useCallback(async (force = false) => {
     if (LOCAL_ACCOUNT_MODE) {
       setLoading(false);
@@ -1042,23 +1094,31 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       return;
     }
     const now = Date.now();
-    if (!force && now - lastRemoteSyncAtRef.current < 10_000) return;
+    if (!force && now - lastRemoteSyncAtRef.current < 8_000) return;
     lastRemoteSyncAtRef.current = now;
 
     const fetchStartedAt = Date.now();
     try {
       const { supabase } = await import("@/lib/supabase/client");
       if (!supabase) return;
-      const { data, error } = await enqueueSupabaseRead(async () => {
+      const [lcResult, visResult] = await enqueueSupabaseRead(async () => {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
+        const timer = setTimeout(() => controller.abort(), 15_000);
         try {
-          const out = await supabase
-            .from("lenh_cat")
-            .select("*")
-            .order("created_at", { ascending: false })
-            .abortSignal(controller.signal);
-          if (!out.error) recordSupabaseSuccess();
+          const out = await Promise.all([
+            supabase
+              .from("lenh_cat")
+              .select("*")
+              .order("created_at", { ascending: false })
+              .abortSignal(controller.signal),
+            supabase
+              .from("mau_chi_phi")
+              .select("chi_phi")
+              .eq("id", LENH_CAT_VISIBILITY_DOC_ID)
+              .abortSignal(controller.signal)
+              .maybeSingle(),
+          ]);
+          if (!out[0].error) recordSupabaseSuccess();
           return out;
         } catch (err) {
           markSupabaseFailure();
@@ -1067,10 +1127,10 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           clearTimeout(timer);
         }
       });
-      if (error) throw error;
+      if (lcResult.error) throw lcResult.error;
 
-      if (data) {
-        const mapped = data.map(mapLenhCatFromDB);
+      if (lcResult.data) {
+        const mapped = lcResult.data.map(mapLenhCatFromDB);
         const remoteIds = new Set(mapped.map((item) => item.id));
         const inFlightHides = pendingHiddenRef.current;
         const inFlightDeletes = new Set(pendingDeleteRef.current);
@@ -1086,9 +1146,16 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           inFlightCreates.delete(remoteId);
         }
 
+        const remoteVis = normalizeRemoteDummyVisibility(visResult?.data?.chi_phi);
         const currentDeleted = loadDeletedLenhCatIds();
+        const mergedDeleted = new Set(currentDeleted);
+        for (const dId of remoteVis.deletedIds) {
+          if (DUMMY_ORDER_IDS.has(dId) && !remoteIds.has(dId)) {
+            mergedDeleted.add(dId);
+          }
+        }
         const remainingDeleted = computeRemainingDeletedIds(
-          currentDeleted,
+          mergedDeleted,
           DUMMY_ORDER_IDS,
           remoteIds,
           inFlightDeletes
@@ -1096,7 +1163,13 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         saveDeletedLenhCatIds(remainingDeleted);
 
         const currentHidden = loadHiddenLenhCatMap();
-        const remainingHidden = computeRemainingHiddenMap(currentHidden, remoteIds, inFlightHides);
+        const mergedHidden: Record<string, boolean> = { ...currentHidden };
+        for (const [dId, val] of Object.entries(remoteVis.hiddenMap)) {
+          if (DUMMY_ORDER_IDS.has(dId) && !remoteIds.has(dId) && !inFlightHides.has(dId)) {
+            mergedHidden[dId] = val;
+          }
+        }
+        const remainingHidden = computeRemainingHiddenMap(mergedHidden, remoteIds, inFlightHides);
         saveHiddenLenhCatMap(remainingHidden);
 
         const nextList = mergeRemoteOrdersWithDefaults({
@@ -1124,31 +1197,102 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const fetchTemplatesFromSupabase = useCallback(async (isActiveCheck: () => boolean = () => true) => {
+    if (LOCAL_ACCOUNT_MODE || !isSupabaseEnabled) return;
+    try {
+      const { supabase } = await import("@/lib/supabase/client");
+      if (!supabase || !isActiveCheck()) return;
+
+      const [{ data: remoteMcd }, { data: remoteMcp }] = await enqueueSupabaseRead(async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        try {
+          const out = await Promise.all([
+            supabase.from("mau_cong_doan").select("id, ten, gia_cong").order("created_at", { ascending: true }).abortSignal(controller.signal),
+            supabase.from("mau_chi_phi").select("id, ten, chi_phi").order("created_at", { ascending: true }).abortSignal(controller.signal),
+          ]);
+          if (!out[0].error || !out[1].error) recordSupabaseSuccess();
+          return out;
+        } catch (e) {
+          markSupabaseFailure();
+          throw e;
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+
+      if (!isActiveCheck()) return;
+      if (Array.isArray(remoteMcd) && remoteMcd.length > 0) {
+        const mappedMcd: MauCongDoanItem[] = remoteMcd.map((row: any) => ({
+          id: row.id,
+          ten: row.ten,
+          giaCong: Array.isArray(row.gia_cong) ? row.gia_cong : [],
+        }));
+        setDsMauCongDoan((prev) => {
+          const remoteIds = new Set(mappedMcd.map((m) => m.id));
+          const localExtra = prev.filter((m) => !remoteIds.has(m.id));
+          const merged = [...mappedMcd, ...localExtra];
+          try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      }
+      if (Array.isArray(remoteMcp)) {
+        const filteredMcp = remoteMcp.filter((row: any) => !isInternalConfigDocId(row?.id));
+        if (filteredMcp.length > 0) {
+          const mappedMcp: MauChiPhiItem[] = filteredMcp.map((row: any) => ({
+            id: row.id,
+            ten: row.ten,
+            chiPhi: row.chi_phi && typeof row.chi_phi === "object" ? row.chi_phi : {},
+          }));
+          setDsMauChiPhi((prev) => {
+            const remoteIds = new Set(mappedMcp.map((m) => m.id));
+            const localExtra = prev.filter((m) => !remoteIds.has(m.id));
+            const merged = [...mappedMcp, ...localExtra];
+            try { localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(merged)); } catch {}
+            return merged;
+          });
+        }
+      }
+    } catch (err) {
+      console.warn("[LenhCat] Đồng bộ mẫu công đoạn / chi phí từ Supabase lỗi:", err);
+    }
+  }, []);
+
   useEffect(() => {
     void fetchAndSyncFromSupabase(true);
 
-    const onAuthOrOnline = () => { void fetchAndSyncFromSupabase(true); };
+    const onAuthChanged = () => {
+      setAuthRev((r) => r + 1);
+      void fetchAndSyncFromSupabase(true);
+      void fetchTemplatesFromSupabase();
+    };
+    const onOnline = () => { void fetchAndSyncFromSupabase(true); };
     const onFocusOrVisible = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void fetchAndSyncFromSupabase(false);
     };
 
     let bc: BroadcastChannel | null = null;
+    let bcSyncTimer: ReturnType<typeof setTimeout> | null = null;
     if (typeof window !== "undefined") {
-      window.addEventListener("mimin_auth_changed", onAuthOrOnline);
-      window.addEventListener("online", onAuthOrOnline);
+      window.addEventListener("mimin_auth_changed", onAuthChanged);
+      window.addEventListener("online", onOnline);
       window.addEventListener("focus", onFocusOrVisible);
       document.addEventListener("visibilitychange", onFocusOrVisible);
       if (typeof BroadcastChannel !== "undefined") {
         try {
           bc = new BroadcastChannel("mimin_lenh_cat_sync");
-          bc.onmessage = () => { void fetchAndSyncFromSupabase(true); };
+          bc.onmessage = (evt) => {
+            if (evt?.data?.senderId && evt.data.senderId === clientInstanceIdRef.current) return;
+            if (bcSyncTimer) clearTimeout(bcSyncTimer);
+            bcSyncTimer = setTimeout(() => { void fetchAndSyncFromSupabase(true); }, 120);
+          };
         } catch {}
       }
     }
 
-    // Fallback poll mỗi ~60 giây khi tab đang mở (Realtime + BroadcastChannel đảm nhận cập nhật tức thì)
-    const pollMs = 60_000 + Math.floor(Math.random() * 10_000);
+    // Fallback poll mỗi ~25 giây khi tab đang mở (Realtime + Broadcast đảm nhận cập nhật tức thì)
+    const pollMs = 25_000 + Math.floor(Math.random() * 5_000);
     const pollTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "visible" && !shouldSkipBackgroundSync()) {
         void fetchAndSyncFromSupabase(false);
@@ -1157,31 +1301,144 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
 
     return () => {
       clearInterval(pollTimer);
+      if (bcSyncTimer) clearTimeout(bcSyncTimer);
       if (typeof window !== "undefined") {
-        window.removeEventListener("mimin_auth_changed", onAuthOrOnline);
-        window.removeEventListener("online", onAuthOrOnline);
+        window.removeEventListener("mimin_auth_changed", onAuthChanged);
+        window.removeEventListener("online", onOnline);
         window.removeEventListener("focus", onFocusOrVisible);
         document.removeEventListener("visibilitychange", onFocusOrVisible);
       }
       try { bc?.close(); } catch {}
     };
-  }, [fetchAndSyncFromSupabase]);
+  }, [fetchAndSyncFromSupabase, fetchTemplatesFromSupabase]);
 
-  // Sync realtime lenh_cat updates (ưu tiên dữ liệu Supabase mới nhất, lưu ngay xuống STORAGE_KEY)
-  useSupabaseRealtime("lenh_cat", setDsLenhCat, {
-    mapIn: (item) => {
-      const mapped = mapLenhCatFromDB(item);
-      const synced = syncOrderWithDefault(mapped, DUMMY_DATA_MAP.get(mapped.id));
-      const withHidden = applyHiddenOverride(synced, loadHiddenLenhCatMap());
-      if (pendingHiddenRef.current.has(withHidden.id)) {
-        return { ...withHidden, daAn: Boolean(pendingHiddenRef.current.get(withHidden.id)) };
+  // Sync realtime lenh_cat + mau_cong_doan + mau_chi_phi + Broadcast giữa mọi user/máy (100% ưu tiên Supabase)
+  useEffect(() => {
+    if (LOCAL_ACCOUNT_MODE || !isSupabaseEnabled) return;
+    let cancelled = false;
+    let channel: any = null;
+    let clientRef: any = null;
+    let broadcastSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleRemoteRefresh = () => {
+      if (cancelled) return;
+      if (broadcastSyncTimer) clearTimeout(broadcastSyncTimer);
+      broadcastSyncTimer = setTimeout(() => {
+        if (!cancelled) void fetchAndSyncFromSupabase(true);
+      }, 200);
+    };
+
+    (async () => {
+      try {
+        const { supabase } = await import("@/lib/supabase/client");
+        if (!supabase || cancelled) return;
+        clientRef = supabase;
+
+        channel = supabase
+          .channel(`mimin-lenh-cat-realtime-v2-${authRev}`)
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "lenh_cat" },
+            (payload) => {
+              if (cancelled) return;
+              if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
+                const rawNew = (payload.new || {}) as Record<string, any>;
+                const id = String(rawNew.id || "");
+                if (!id || rawNew.ma_sp === undefined) {
+                  // Trường hợp payload bị Supabase Realtime rút gọn (>1MB WAL) -> fetch bản chuẩn ngay
+                  scheduleRemoteRefresh();
+                  return;
+                }
+                const mapped = mapLenhCatFromDB(rawNew);
+                const synced = syncOrderWithDefault(mapped, DUMMY_DATA_MAP.get(mapped.id));
+                pendingCreateRef.current.delete(synced.id);
+                if (!pendingHiddenRef.current.has(synced.id)) {
+                  updateHiddenLenhCatMap([synced.id], null);
+                }
+                const nextList = applyRealtimeInsertOrUpdateLenhCat({
+                  currentList: dsLenhCatRef.current,
+                  incomingOrder: synced,
+                  pendingHiddenMap: pendingHiddenRef.current,
+                  pendingDeleteSet: pendingDeleteRef.current,
+                  recentlyDeletedAtMap: recentlyDeletedAtRef.current,
+                });
+                dsLenhCatRef.current = nextList;
+                saveLenhCatCache(nextList);
+                setDsLenhCat(nextList);
+              } else if (payload.eventType === "DELETE") {
+                const oldRow = (payload.old || {}) as Record<string, any>;
+                const deletedId = String(oldRow.id || "");
+                if (!deletedId) {
+                  scheduleRemoteRefresh();
+                  return;
+                }
+                recentlyDeletedAtRef.current.set(deletedId, Date.now());
+                updateHiddenLenhCatMap([deletedId], null);
+                if (DUMMY_ORDER_IDS.has(deletedId)) {
+                  addDeletedLenhCatIds([deletedId]);
+                } else {
+                  removeDeletedLenhCatIds([deletedId]);
+                }
+                const nextList = applyRealtimeDeleteLenhCat(dsLenhCatRef.current, deletedId);
+                dsLenhCatRef.current = nextList;
+                saveLenhCatCache(nextList);
+                setDsLenhCat(nextList);
+              }
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "mau_cong_doan" },
+            () => {
+              if (!cancelled) void fetchTemplatesFromSupabase(() => !cancelled);
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "mau_chi_phi" },
+            (payload) => {
+              if (cancelled) return;
+              const rowId = String((payload.new as any)?.id || (payload.old as any)?.id || "");
+              if (rowId === LENH_CAT_VISIBILITY_DOC_ID) {
+                scheduleRemoteRefresh();
+              } else if (!isInternalConfigDocId(rowId)) {
+                void fetchTemplatesFromSupabase(() => !cancelled);
+              }
+            }
+          )
+          .on("broadcast", { event: "lenh_cat_sync" }, (msg) => {
+            if (cancelled) return;
+            if (msg?.payload?.senderId && msg.payload.senderId === clientInstanceIdRef.current) return;
+            scheduleRemoteRefresh();
+          })
+          .subscribe((status) => {
+            if (cancelled) return;
+            if (status === "SUBSCRIBED") {
+              if (Date.now() - lastRemoteSyncAtRef.current > 2000) {
+                void fetchAndSyncFromSupabase(true);
+              }
+            } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+              scheduleRemoteRefresh();
+            }
+          });
+
+        realtimeChannelRef.current = channel;
+      } catch (err) {
+        console.warn("[LenhCat] Khởi tạo Realtime channel lỗi:", err);
       }
-      return withHidden;
-    },
-    primaryKey: "id",
-    localStorageKey: STORAGE_KEY,
-    onReconnect: () => { void fetchAndSyncFromSupabase(false); },
-  });
+    })();
+
+    return () => {
+      cancelled = true;
+      if (broadcastSyncTimer) clearTimeout(broadcastSyncTimer);
+      if (realtimeChannelRef.current === channel) {
+        realtimeChannelRef.current = null;
+      }
+      if (clientRef && channel) {
+        void clientRef.removeChannel(channel);
+      }
+    };
+  }, [authRev, fetchAndSyncFromSupabase, fetchTemplatesFromSupabase]);
 
   // Load Mẫu từ localStorage + đồng bộ hai chiều với Supabase (mau_cong_doan, mau_chi_phi)
   useEffect(() => {
@@ -1228,67 +1485,10 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     }
     setIsLoaded(true);
 
-    if (!LOCAL_ACCOUNT_MODE && isSupabaseEnabled && !shouldSkipBackgroundSync()) {
-      (async () => {
-        try {
-          const { supabase } = await import("@/lib/supabase/client");
-          if (!supabase || !active) return;
-
-          const [{ data: remoteMcd }, { data: remoteMcp }] = await enqueueSupabaseRead(async () => {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 4000);
-            try {
-              const out = await Promise.all([
-                supabase.from("mau_cong_doan").select("id, ten, gia_cong").order("created_at", { ascending: true }).abortSignal(controller.signal),
-                supabase.from("mau_chi_phi").select("id, ten, chi_phi").neq("id", "__khsx_visibility_v1__").order("created_at", { ascending: true }).abortSignal(controller.signal),
-              ]);
-              if (!out[0].error || !out[1].error) recordSupabaseSuccess();
-              return out;
-            } catch (e) {
-              markSupabaseFailure();
-              throw e;
-            } finally {
-              clearTimeout(timer);
-            }
-          });
-
-          if (!active) return;
-          if (Array.isArray(remoteMcd) && remoteMcd.length > 0) {
-            const mappedMcd: MauCongDoanItem[] = remoteMcd.map((row: any) => ({
-              id: row.id,
-              ten: row.ten,
-              giaCong: Array.isArray(row.gia_cong) ? row.gia_cong : [],
-            }));
-            setDsMauCongDoan((prev) => {
-              const remoteIds = new Set(mappedMcd.map((m) => m.id));
-              const localExtra = prev.filter((m) => !remoteIds.has(m.id));
-              const merged = [...mappedMcd, ...localExtra];
-              try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(merged)); } catch {}
-              return merged;
-            });
-          }
-          if (Array.isArray(remoteMcp) && remoteMcp.length > 0) {
-            const mappedMcp: MauChiPhiItem[] = remoteMcp.map((row: any) => ({
-              id: row.id,
-              ten: row.ten,
-              chiPhi: row.chi_phi && typeof row.chi_phi === "object" ? row.chi_phi : {},
-            }));
-            setDsMauChiPhi((prev) => {
-              const remoteIds = new Set(mappedMcp.map((m) => m.id));
-              const localExtra = prev.filter((m) => !remoteIds.has(m.id));
-              const merged = [...mappedMcp, ...localExtra];
-              try { localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(merged)); } catch {}
-              return merged;
-            });
-          }
-        } catch (err) {
-          console.warn("[LenhCat] Đồng bộ mẫu công đoạn / chi phí từ Supabase lỗi:", err);
-        }
-      })();
-    }
+    void fetchTemplatesFromSupabase(() => active);
 
     return () => { active = false; };
-  }, []);
+  }, [fetchTemplatesFromSupabase]);
 
   const themLenhCat = useCallback(async (lenh: LenhCat, u: AppUser): Promise<LenhCat> => {
     const year = new Date().getFullYear();
@@ -1468,7 +1668,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     dsLenhCatRef.current = nextList;
     saveLenhCatCache(nextList);
     setDsLenhCat((prev) => prependCreatedOrder(prev, fullLenh));
-    broadcastLenhCatChanged();
+    broadcastLenhCatChanged("create", fullLenh.id);
     logWorkflow(u, "create", `Tạo lệnh cắt ${fullLenh.id}`, fullLenh.id, { module: "lenh-cat" });
     return fullLenh;
   }, [broadcastLenhCatChanged]);
@@ -1539,6 +1739,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       if (lenh.dsPhuLieu !== undefined)         updateData.ds_phu_lieu = lenh.dsPhuLieu;
       if (lenh.mauCongDoan !== undefined)       updateData.mau_cong_doan = lenh.mauCongDoan;
       if (lenh.phanCong !== undefined)          updateData.phan_cong = lenh.phanCong;
+      if (lenh.mauChiPhi !== undefined)         updateData.mau_chi_phi = lenh.mauChiPhi;
       if (lenh.chiPhiCoDinh !== undefined)      updateData.chi_phi_co_dinh = lenh.chiPhiCoDinh;
       if (lenh.phuTrachCat !== undefined)       updateData.phu_trach_cat = lenh.phuTrachCat;
       if (lenh.phuTrachSX !== undefined)        updateData.phu_trach_sx = lenh.phuTrachSX;
@@ -1583,7 +1784,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       };
 
       if (Object.keys(updateData).length > 0) {
-        const { error } = await supabase!.from("lenh_cat").update(updateData).eq("id", id);
+        const { data: updatedRows, error } = await supabase!.from("lenh_cat").update(updateData).eq("id", id).select("id");
         if (error) {
           if (currentItem) {
             if (lenh.daAn !== undefined) {
@@ -1596,12 +1797,17 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           }
           throw error;
         }
-        broadcastLenhCatChanged();
+        if (Array.isArray(updatedRows) && updatedRows.length > 0 && lenh.daAn !== undefined) {
+          updateHiddenLenhCatMap([id], null);
+        } else if (DUMMY_ORDER_IDS.has(id) && lenh.daAn !== undefined) {
+          void syncDummyVisibilityToSupabase({ [id]: Boolean(lenh.daAn) });
+        }
+        broadcastLenhCatChanged("update", id);
       }
     } else {
       throw new Error("Supabase chưa kết nối");
     }
-  }, [broadcastLenhCatChanged]);
+  }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
 
   const xoaLenhCat = useCallback(async (id: string, u: AppUser) => {
     const previousItem = dsLenhCatRef.current.find((item) => item.id === id);
@@ -1650,9 +1856,11 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       recentlyDeletedAtRef.current.set(id, Date.now());
       if (!DUMMY_ORDER_IDS.has(id)) {
         removeDeletedLenhCatIds([id]);
+      } else {
+        void syncDummyVisibilityToSupabase({ [id]: null }, [id]);
       }
       logWorkflow(u, "delete", `Xoá lệnh cắt ${id}`, id, { module: "lenh-cat", oldValue: previousItem });
-      broadcastLenhCatChanged();
+      broadcastLenhCatChanged("delete", id);
     } catch (e: any) {
       rollbackDelete();
       if (!e?.message?.includes("Chưa thể xóa")) {
@@ -1662,7 +1870,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     } finally {
       pendingDeleteRef.current.delete(id);
     }
-  }, [broadcastLenhCatChanged]);
+  }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
 
   const anNhieuLenhCat = useCallback(async (ids: string[], an: boolean, u: AppUser) => {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
@@ -1744,7 +1952,17 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       }
       if (confirmedRemoteIds.length > 0) {
         updateHiddenLenhCatMap(confirmedRemoteIds, null);
-        broadcastLenhCatChanged();
+      }
+      const unconfirmedDummyIds = uniqueIds.filter(
+        (id) => DUMMY_ORDER_IDS.has(id) && !confirmedRemoteIds.includes(id)
+      );
+      if (unconfirmedDummyIds.length > 0) {
+        const patch: Record<string, boolean> = {};
+        unconfirmedDummyIds.forEach((id) => { patch[id] = an; });
+        await syncDummyVisibilityToSupabase(patch);
+      }
+      if (confirmedRemoteIds.length > 0 || unconfirmedDummyIds.length > 0) {
+        broadcastLenhCatChanged("hide", uniqueIds[0]);
       }
     } catch (e) {
       console.error("[LenhCat] Đồng bộ ẩn/hiện hàng loạt lên Supabase lỗi:", e);
@@ -1752,7 +1970,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     } finally {
       uniqueIds.forEach((id) => pendingHiddenRef.current.delete(id));
     }
-  }, [broadcastLenhCatChanged]);
+  }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
 
   const xoaNhieuLenhCat = useCallback(async (ids: string[], u: AppUser) => {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
@@ -1816,6 +2034,12 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       if (nonDefaultDeletedIds.length > 0) {
         removeDeletedLenhCatIds(nonDefaultDeletedIds);
       }
+      const dummyDeletedIds = uniqueIds.filter((id) => DUMMY_ORDER_IDS.has(id));
+      if (dummyDeletedIds.length > 0) {
+        const patch: Record<string, null> = {};
+        dummyDeletedIds.forEach((id) => { patch[id] = null; });
+        void syncDummyVisibilityToSupabase(patch, dummyDeletedIds);
+      }
       logWorkflow(
         u,
         "delete",
@@ -1823,7 +2047,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         uniqueIds[0],
         { module: "lenh-cat", oldValue: deletedItems.map((d) => d.id) }
       );
-      broadcastLenhCatChanged();
+      broadcastLenhCatChanged("delete", uniqueIds[0]);
     } catch (e: any) {
       rollbackBulkDelete();
       console.error("[LenhCat] Xóa hàng loạt trên Supabase lỗi:", e);
@@ -1831,7 +2055,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     } finally {
       uniqueIds.forEach((id) => pendingDeleteRef.current.delete(id));
     }
-  }, [broadcastLenhCatChanged]);
+  }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
   
   const themMauCongDoan = useCallback((mau: MauCongDoanItem) => {
     setDsMauCongDoan(prev => {
@@ -1942,7 +2166,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         toast.error(`Chưa cập nhật được trạng thái ${id} lên Supabase: ${error.message}`);
         throw error;
       }
-      broadcastLenhCatChanged();
+      broadcastLenhCatChanged("status", id);
     }
 
     // Khi Lệnh cắt hoàn thành: Tự động chốt và chuyển công nợ toàn bộ công đoạn vào sổ công nợ
@@ -2062,7 +2286,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             toast.error(`Chưa đồng bộ được khâu của ${lenhId} lên máy chủ: ${error.message}`);
             return false;
           }
-          broadcastLenhCatChanged();
+          broadcastLenhCatChanged("stage", lenhId);
         }
       } catch (e: any) {
         const rolledBack = dsLenhCatRef.current.map(lc => lc.id === lenhId ? lcCurrent : lc);

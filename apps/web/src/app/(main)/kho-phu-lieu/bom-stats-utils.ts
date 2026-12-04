@@ -737,7 +737,7 @@ export interface BomLenhCatPhuLieuRow {
   mauIdx?: number;
 }
 
-function matchColorVariantInKho(
+export function matchColorVariantInKho(
   variants: KhoAccessoryItem[],
   colorName: string,
   fabricSku: string
@@ -757,15 +757,42 @@ function matchColorVariantInKho(
   const target = stripAccents(colorName);
   if (!target) return null;
 
-  const exact = variants.find((v) => stripAccents(v.mauSac || "") === target);
-  if (exact) return exact;
+  const extractVariantColor = (v: KhoAccessoryItem): string => {
+    const rawColor = stripAccents(v.mauSac || "");
+    if (rawColor) return rawColor;
+    return stripAccents(v.tenVT || "")
+      .replace(/^(bo co tron\s*-\s*|bo co\s*-\s*|bo\s+|nut\s*-\s*|nut\s+)/, "")
+      .trim();
+  };
 
-  const partial = variants.find((v) => {
-    const vColor = stripAccents(v.mauSac || "");
+  const pickBest = (candidates: KhoAccessoryItem[]): KhoAccessoryItem | null => {
+    if (candidates.length === 0) return null;
+    const standardPrefix = candidates.find((v) => {
+      const upper = (v.maVT || "").trim().toUpperCase();
+      return upper.startsWith("BO-") || upper.startsWith("NUT-");
+    });
+    const inStock = candidates.find((v) => (Number(v.tonKho) || 0) > 0);
+    // Prefer standard BO-/NUT- if it has stock; otherwise prefer stocked PL-* before zero-stock standard
+    if (standardPrefix && (Number(standardPrefix.tonKho) || 0) > 0) return standardPrefix;
+    return inStock || standardPrefix || candidates[0];
+  };
+
+  const exactColorMatches = variants.filter((v) => extractVariantColor(v) === target);
+  if (exactColorMatches.length > 0) return pickBest(exactColorMatches);
+
+  // Fallback: strip trailing numeric dye code (e.g. "kem 029" -> "kem") if no exact match
+  const baseTarget = target.replace(/\s+\d+[a-z]*$/, "").trim();
+  if (baseTarget && baseTarget !== target) {
+    const baseMatches = variants.filter((v) => extractVariantColor(v) === baseTarget);
+    if (baseMatches.length > 0) return pickBest(baseMatches);
+  }
+
+  const partial = variants.filter((v) => {
+    const vColor = extractVariantColor(v);
     const vName = stripAccents(v.tenVT || "");
     return (vColor && (vColor.includes(target) || target.includes(vColor))) || vName.includes(target);
   });
-  return partial || null;
+  return pickBest(partial);
 }
 
 /**
@@ -933,14 +960,33 @@ export function isEpKeoTruRow(row: { maPL?: string; tenPL?: string }): boolean {
 export function isEpNhanRow(row: { maPL?: string; tenPL?: string }): boolean {
   const code = (row.maPL || "").trim().toUpperCase();
   const name = stripAccents(row.tenPL || "");
-  return code === "EPNHAN" || name.includes("ep nhan") || name.includes("epnhan");
+  return (
+    code === "EPNHAN" ||
+    code === "PL-111" ||
+    name.includes("ep nhan") ||
+    name.includes("epnhan") ||
+    name.includes("nhan size ep")
+  );
+}
+
+function findPressingItemInKho(
+  sku: "EPKEOTRU" | "EPNHAN",
+  khoPhuLieuList: KhoAccessoryItem[]
+): KhoAccessoryItem | null {
+  const preferredSkus = sku === "EPNHAN" ? ["EPNHAN", "PL-111"] : ["EPKEOTRU"];
+  const keywords =
+    sku === "EPNHAN"
+      ? ["ep nhan", "nhan size ep", "nhan ep"]
+      : ["ep keo tru", "keo tru"];
+  return findInKhoBySkuOrKeywords(khoPhuLieuList, preferredSkus, keywords);
 }
 
 /**
  * Bảo đảm quy tắc mặc định Vật tư ÁO theo loại sản phẩm trong Lệnh cắt:
  * - Áo trụ / Bộ trụ / Áo Polo: Vật tư áo phải bao gồm EPKEOTRU và EPNHAN.
  * - Áo tròn / Bộ tròn: Vật tư áo chỉ cần EPNHAN, không cần EPKEOTRU.
- * - Phụ kiện / loại khác: không tự thêm EPKEOTRU / EPNHAN.
+ * - Liên kết trực tiếp vào mã vật tư thật trong Kho phụ liệu (nếu có, vd PL-111 / EPKEOTRU)
+ *   và luôn gán số lượng theo tổng SL cắt dự kiến khi số lượng hiện tại bằng 0.
  */
 export function applyShirtPressingDefaults<
   T extends {
@@ -956,22 +1002,21 @@ export function applyShirtPressingDefaults<
   loaiSP?: string,
   tongSL = 0,
   khoPhuLieuList: KhoAccessoryItem[] = [],
-  options?: { removeUnneededEpKeoTru?: boolean }
+  options?: { removeUnneededEpKeoTru?: boolean; addMissing?: boolean }
 ): T[] {
   const productType = mapLoaiSPToProductTypeKey(loaiSP);
   if (!productType) return rows;
 
   const needsEpKeoTru = productType === "AoTru" || productType === "BoTru";
   const removeUnneeded = options?.removeUnneededEpKeoTru !== false;
+  const addMissing = options?.addMissing !== false;
   const safeSL = Math.max(0, Number(tongSL) || 0);
 
   const resolvePressingItem = (
     sku: "EPKEOTRU" | "EPNHAN",
     defaultTen: string
   ): T => {
-    const matchedKho = khoPhuLieuList.find(
-      (item) => (item.maVT || "").trim().toUpperCase() === sku
-    );
+    const matchedKho = findPressingItemInKho(sku, khoPhuLieuList);
     const defaultPrice = DEFAULT_PRESSING_PRICES[sku];
     return {
       maPL: matchedKho ? matchedKho.maVT : sku,
@@ -987,28 +1032,48 @@ export function applyShirtPressingDefaults<
     .filter((row) => (needsEpKeoTru || !removeUnneeded ? true : !isEpKeoTruRow(row)))
     .map((row) => {
       if (isEpKeoTruRow(row) || isEpNhanRow(row)) {
-        const defaultPrice = isEpKeoTruRow(row)
-          ? DEFAULT_PRESSING_PRICES.EPKEOTRU
-          : DEFAULT_PRESSING_PRICES.EPNHAN;
+        const sku: "EPKEOTRU" | "EPNHAN" = isEpKeoTruRow(row) ? "EPKEOTRU" : "EPNHAN";
+        const matchedKho = findPressingItemInKho(sku, khoPhuLieuList);
+        const defaultPrice = DEFAULT_PRESSING_PRICES[sku];
+        const hasCurrentSkuInKho = khoPhuLieuList.some(
+          (k) => (k.maVT || "").trim().toUpperCase() === (row.maPL || "").trim().toUpperCase()
+        );
+        const shouldUpgradeSku = Boolean(matchedKho && !hasCurrentSkuInKho);
+        const nextSoLuong = (Number(row.soLuong) || 0) === 0 && safeSL > 0 ? safeSL : row.soLuong;
+        const resolvedPrice =
+          shouldUpgradeSku && matchedKho && Number(matchedKho.donGia) > 0
+            ? Number(matchedKho.donGia)
+            : Number(row.donGia) > 0
+              ? row.donGia
+              : matchedKho && Number(matchedKho.donGia) > 0
+                ? Number(matchedKho.donGia)
+                : defaultPrice;
+
         return {
           ...row,
+          maPL: shouldUpgradeSku && matchedKho ? matchedKho.maVT : row.maPL,
+          tenPL: shouldUpgradeSku && matchedKho ? matchedKho.tenVT : row.tenPL,
+          dvt: shouldUpgradeSku && matchedKho ? (matchedKho.dvt || row.dvt) : row.dvt,
+          soLuong: nextSoLuong,
           apDungCho: "ao" as const,
-          donGia: Number(row.donGia) > 0 ? row.donGia : defaultPrice,
+          donGia: resolvedPrice,
         };
       }
       return row;
     });
 
-  const extraToAdd: T[] = [];
-  if (needsEpKeoTru && !next.some(isEpKeoTruRow)) {
-    extraToAdd.push(resolvePressingItem("EPKEOTRU", "Ép keo trụ (EPKEOTRU)"));
-  }
-  if (!next.some(isEpNhanRow)) {
-    extraToAdd.push(resolvePressingItem("EPNHAN", "Ép nhãn (EPNHAN)"));
-  }
+  if (addMissing) {
+    const extraToAdd: T[] = [];
+    if (needsEpKeoTru && !next.some(isEpKeoTruRow)) {
+      extraToAdd.push(resolvePressingItem("EPKEOTRU", "Ép keo trụ"));
+    }
+    if (!next.some(isEpNhanRow)) {
+      extraToAdd.push(resolvePressingItem("EPNHAN", "Nhãn size ép / Ép nhãn"));
+    }
 
-  if (extraToAdd.length > 0) {
-    next = [...next, ...extraToAdd];
+    if (extraToAdd.length > 0) {
+      next = [...next, ...extraToAdd];
+    }
   }
 
   return next;

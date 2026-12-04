@@ -26,6 +26,7 @@ import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
 import { getInTheuTarget } from "@/lib/production-stage-order";
+import { isInTheuStageEntry } from "@/lib/in-theu-display";
 import { AIMockupModal } from "@/components/AIMockupModal";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import {
@@ -51,6 +52,7 @@ import {
   isEpKeoTruRow,
   isEpNhanRow,
   mapLoaiSPToProductTypeKey,
+  matchColorVariantInKho,
   PRODUCT_TYPE_DEFS,
   type ProductBomItem,
 } from "@/app/(main)/kho-phu-lieu/bom-stats-utils";
@@ -550,10 +552,7 @@ const isOutsourceStage = (tenCongDoan: string) => {
   return cd.includes("may") || cd.includes("in") || cd.includes("thêu") || cd.includes("dập") || cd.includes("gia công");
 };
 
-const isInTheuStage = (tenCongDoan: string) => {
-  const cd = (tenCongDoan || "").toLowerCase();
-  return cd.includes("in") || cd.includes("thêu") || cd.includes("dập") || cd.includes("chuyển nhiệt");
-};
+const isInTheuStage = (tenCongDoan: string) => isInTheuStageEntry({ id: "", tenCongDoan });
 const IN_THEU_OPTIONS = ["In", "Thêu", "Dập", "In chuyển nhiệt"] as const;
 type InTheuOption = typeof IN_THEU_OPTIONS[number];
 
@@ -952,10 +951,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     const channel = supabase.channel(channelName, {
       config: { presence: { key: myClientId } },
     });
-    
-    const globalChannel = supabase.channel('global_lenh_cat_presence', {
-      config: { presence: { key: myClientId } },
-    });
 
     const myState = {
       id: myClientId,
@@ -1088,6 +1083,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         });
         setDsMau(populatedDsMau);
         setDsPhuLieu(editing.dsPhuLieu || []);
+        prevLoaiSPForPressingRef.current = null;
+        prevEffectiveQtyForPressingRef.current =
+          Number(editing.tongSL) || populatedDsMau.reduce((s, m) => s + (m.slDuKien || 0), 0) || 0;
         // Không còn tự áp mẫu công đoạn mặc định (getTemplateIdForProduct) — chỉ khôi
         // phục đúng mẫu đã lưu trong lệnh, nếu chưa có thì để trắng cho tự chọn.
         setMauCongDoan(editing.mauCongDoan || "");
@@ -1101,6 +1099,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         if (inTheuItem) {
           setCongDoanInTheu((IN_THEU_OPTIONS.find(option => inTheuItem.tenCongDoan?.toLowerCase().includes(option.toLowerCase())) || "In") as InTheuOption);
           setLoaiInTheu(getInTheuTarget(inTheuItem));
+        } else {
+          setCongDoanInTheu("");
         }
         // Không còn tự áp bảng chi phí cố định mặc định (BANG_CHI_PHI_CO_DINH) — chỉ
         // khôi phục đúng chi phí đã lưu trong lệnh, chưa có thì để trắng.
@@ -1802,46 +1802,92 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
   const isAoTruType = loaiSP === "AoTru" || loaiSP === "BoTru";
 
-  // Đồng bộ 1 dòng vật tư "Bo cổ - <tên màu>" cho mỗi màu có chọn boCoTheoMau — tự thêm
-  // mới, tự cập nhật tên/số lượng khi màu/SL đổi, và tự xoá khi bỏ chọn hoặc chưa xác
-  // định được tên màu nguồn (vd: chưa thêm màu phối). Số lượng luôn khớp slDuKien của
-  // đúng màu đó — không cần nhập tay.
+  // Đồng bộ 1 dòng vật tư Bo cổ thật từ Kho phụ liệu cho mỗi màu có chọn boCoTheoMau —
+  // ưu tiên ghép đúng mã BO-*/PL-* đang có trong Kho để không rơi vào "(ngoài kho)".
+  // Số lượng luôn khớp slDuKien của đúng màu đó — không cần nhập tay.
   useEffect(() => {
     if (!isAoTruType) return;
+    const boKhoVariants = khoPhuLieuReals.filter(isBoInventoryItem);
     setDsPhuLieu(prev => {
       let changed = false;
       const next = [...prev];
       dsMau.forEach((mau, idx) => {
         const maPLAuto = `BOCO-AUTO-${idx}`;
-        const existingIdx = next.findIndex(p => p.maPL === maPLAuto);
+        const existingAutoIdx = next.findIndex(p => p.maPL === maPLAuto);
         const existingRealBoIdx = next.findIndex(
           (p) => p.mauIdx === idx && p.maPL !== maPLAuto && isBoInventoryItem({ maVT: p.maPL, tenVT: p.tenPL, loai: "Bo cổ" })
         );
         const tenMau = mau.boCoTheoMau ? resolveMauBoCo(mau) : "";
         if (!tenMau) {
-          if (existingIdx !== -1) { next.splice(existingIdx, 1); changed = true; }
+          if (existingAutoIdx !== -1) { next.splice(existingAutoIdx, 1); changed = true; }
           return;
         }
         const soLuongMoi = mau.slDuKien || 0;
+        const fabricSku =
+          mau.boCoTheoMau === "ao" ? (mau.maVai || "") :
+          mau.boCoTheoMau === "quan" ? (mau.maVaiQuan || "") : "";
+        const matchedKhoBo = matchColorVariantInKho(boKhoVariants, tenMau, fabricSku);
+
         if (existingRealBoIdx !== -1) {
-          if (existingIdx !== -1) { next.splice(existingIdx, 1); changed = true; }
-          if (next[existingRealBoIdx].soLuong !== soLuongMoi) {
-            next[existingRealBoIdx] = { ...next[existingRealBoIdx], soLuong: soLuongMoi };
+          if (existingAutoIdx !== -1) { next.splice(existingAutoIdx, 1); changed = true; }
+          const curr = next[existingRealBoIdx];
+          const currInKho = khoPhuLieuReals.some(k => k.maVT === curr.maPL);
+          if (matchedKhoBo && (!currInKho || curr.maPL !== matchedKhoBo.maVT)) {
+            next[existingRealBoIdx] = {
+              ...curr,
+              maPL: matchedKhoBo.maVT,
+              tenPL: matchedKhoBo.tenVT,
+              donGia: Number(matchedKhoBo.donGia) || curr.donGia || 6000,
+              dvt: matchedKhoBo.dvt || curr.dvt || "bộ",
+              soLuong: soLuongMoi,
+            };
+            changed = true;
+          } else if (curr.soLuong !== soLuongMoi) {
+            next[existingRealBoIdx] = { ...curr, soLuong: soLuongMoi };
             changed = true;
           }
           return;
         }
+
+        if (matchedKhoBo) {
+          if (existingAutoIdx !== -1) {
+            next[existingAutoIdx] = {
+              ...next[existingAutoIdx],
+              maPL: matchedKhoBo.maVT,
+              tenPL: matchedKhoBo.tenVT,
+              soLuong: soLuongMoi,
+              donGia: Number(matchedKhoBo.donGia) || next[existingAutoIdx].donGia || 6000,
+              dvt: matchedKhoBo.dvt || "bộ",
+              apDungCho: "ao",
+              mauIdx: idx,
+            };
+            changed = true;
+          } else {
+            next.push({
+              maPL: matchedKhoBo.maVT,
+              tenPL: matchedKhoBo.tenVT,
+              soLuong: soLuongMoi,
+              donGia: Number(matchedKhoBo.donGia) || 6000,
+              dvt: matchedKhoBo.dvt || "bộ",
+              apDungCho: "ao",
+              mauIdx: idx,
+            });
+            changed = true;
+          }
+          return;
+        }
+
         const tenPLMoi = `Bo cổ - ${tenMau}`;
-        if (existingIdx === -1) {
+        if (existingAutoIdx === -1) {
           const boCoKho = khoPhuLieuReals.find(v => /bo\s*c[oổ]/i.test(v.tenVT || ""));
           next.push({
             maPL: maPLAuto, tenPL: tenPLMoi, soLuong: soLuongMoi,
-            donGia: boCoKho?.donGia || 0, dvt: boCoKho?.dvt || "cái",
+            donGia: boCoKho?.donGia || 6000, dvt: boCoKho?.dvt || "bộ",
             apDungCho: "ao", mauIdx: idx,
           });
           changed = true;
-        } else if (next[existingIdx].tenPL !== tenPLMoi || next[existingIdx].soLuong !== soLuongMoi) {
-          next[existingIdx] = { ...next[existingIdx], tenPL: tenPLMoi, soLuong: soLuongMoi };
+        } else if (next[existingAutoIdx].tenPL !== tenPLMoi || next[existingAutoIdx].soLuong !== soLuongMoi) {
+          next[existingAutoIdx] = { ...next[existingAutoIdx], tenPL: tenPLMoi, soLuong: soLuongMoi };
           changed = true;
         }
       });
@@ -1849,10 +1895,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     });
   }, [dsMau, isAoTruType, khoPhuLieuReals, khoVaiReals]);
 
-  const effectiveOrderQty = useMemo(
-    () => Number(tongSL) || dsMau.reduce((s, m) => s + (m.slDuKien || 0), 0) || 0,
-    [tongSL, dsMau]
-  );
+  const effectiveOrderQty = useMemo(() => {
+    const byColors = dsMau.reduce((s, m) => s + (Number(m.slDuKien) || 0), 0);
+    return Number(tongSL) || byColors || 0;
+  }, [tongSL, dsMau]);
   const prevLoaiSPForPressingRef = useRef<string | null>(null);
   const prevEffectiveQtyForPressingRef = useRef<number>(effectiveOrderQty);
   // Section 4 - Phân công
@@ -1985,22 +2031,30 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       prevEffectiveQtyForPressingRef.current = 0;
       return;
     }
-    prevLoaiSPForPressingRef.current = editId ? (editing?.loaiSP || null) : null;
-    prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+    if (!editId) {
+      prevLoaiSPForPressingRef.current = null;
+      prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+    }
   }, [editId, editing?.id, isOpen]);
 
-  // Tự động mặc định vật tư Ép keo trụ (EPKEOTRU) & Ép nhãn (EPNHAN) trong nhóm Vật tư ÁO:
-  // - Áo trụ / Bộ trụ / Áo Polo: luôn bao gồm EPKEOTRU và EPNHAN.
+  // Tự động mặc định vật tư Ép keo trụ (EPKEOTRU) & Ép nhãn (EPNHAN/PL-111) trong nhóm Vật tư ÁO:
+  // - Áo trụ / Bộ trụ / Áo Polo: luôn bao gồm EPKEOTRU và EPNHAN theo đúng Tổng SL cắt dự kiến.
   // - Áo tròn / Bộ tròn: chỉ cần EPNHAN, không dùng EPKEOTRU.
+  // - Khi khoPhuLieuReals vừa tải xong, tự nâng cấp mã ngoài kho sang đúng mã thật trong Kho.
   useEffect(() => {
+    if (!isOpen) return;
     if (!editId && !draftLoaded) return;
-    if (editId && !editing) return;
+    if (editId) {
+      if (!editing || loadedEditId.current !== editing.id) return;
+      // Chờ state loaiSP của bản ghi đang sửa đồng bộ xong mới xử lý tránh race lúc mới mở modal
+      if (prevLoaiSPForPressingRef.current === null && loaiSP !== editing.loaiSP) return;
+    }
 
-    const isInitialForNewOrder = !editId && prevLoaiSPForPressingRef.current === null;
+    const isInitialSync = prevLoaiSPForPressingRef.current === null;
     const isLoaiSPChanged =
       prevLoaiSPForPressingRef.current !== null && prevLoaiSPForPressingRef.current !== loaiSP;
 
-    if (isInitialForNewOrder || isLoaiSPChanged) {
+    if (isInitialSync || isLoaiSPChanged) {
       prevLoaiSPForPressingRef.current = loaiSP;
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
       setDsPhuLieu((prev) => {
@@ -2010,6 +2064,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           next.every(
             (item, idx) =>
               item.maPL === prev[idx]?.maPL &&
+              item.tenPL === prev[idx]?.tenPL &&
+              item.soLuong === prev[idx]?.soLuong &&
               item.apDungCho === prev[idx]?.apDungCho &&
               item.donGia === prev[idx]?.donGia
           );
@@ -2018,24 +2074,44 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       return;
     }
 
-    if (prevEffectiveQtyForPressingRef.current !== effectiveOrderQty) {
-      const prevQty = prevEffectiveQtyForPressingRef.current;
+    // Reconcile Kho SKU + số lượng = 0 -> effectiveOrderQty (cả khi kho mới tải xong hoặc tổng SL thay đổi)
+    const prevQty = prevEffectiveQtyForPressingRef.current;
+    const qtyChanged = prevQty !== effectiveOrderQty;
+    if (qtyChanged) {
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
-      setDsPhuLieu((prev) => {
-        let changed = false;
-        const next = prev.map((row) => {
+    }
+
+    setDsPhuLieu((prev) => {
+      // Nâng cấp mã Kho (upgradeOnly: addMissing = false để không tự thêm lại dòng user vừa chủ động xoá)
+      let next = applyShirtPressingDefaults(prev, loaiSP, effectiveOrderQty, khoPhuLieuReals, {
+        addMissing: false,
+        removeUnneededEpKeoTru: false,
+      });
+
+      if (qtyChanged) {
+        next = next.map((row) => {
           if ((isEpKeoTruRow(row) || isEpNhanRow(row)) && (row.soLuong === 0 || row.soLuong === prevQty)) {
             if (row.soLuong !== effectiveOrderQty) {
-              changed = true;
               return { ...row, soLuong: effectiveOrderQty };
             }
           }
           return row;
         });
-        return changed ? next : prev;
-      });
-    }
-  }, [editId, editing, draftLoaded, loaiSP, effectiveOrderQty, khoPhuLieuReals]);
+      }
+
+      const same =
+        next.length === prev.length &&
+        next.every(
+          (item, idx) =>
+            item.maPL === prev[idx]?.maPL &&
+            item.tenPL === prev[idx]?.tenPL &&
+            item.soLuong === prev[idx]?.soLuong &&
+            item.apDungCho === prev[idx]?.apDungCho &&
+            item.donGia === prev[idx]?.donGia
+        );
+      return same ? prev : next;
+    });
+  }, [isOpen, editId, editing, draftLoaded, loaiSP, effectiveOrderQty, khoPhuLieuReals]);
 
   // GIA CÔNG SẢN XUẤT (công đoạn gia công) KHÔNG còn tự động điền mẫu mặc định khi
   // tạo lệnh cắt mới — bảng để trắng, anh tự bấm chọn mẫu công đoạn (dropdown) hoặc
@@ -2447,9 +2523,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         ghiChuSoDoChinh,
         ghiChuSoDoPhoi,
         daCoSoDo,
-        hinhMauInTheu,
-        fileGocInTheu,
-        ghiChuInTheu,
+        hinhMauInTheu: hasInTheuStage ? hinhMauInTheu : "",
+        fileGocInTheu: hasInTheuStage ? fileGocInTheu : "",
+        ghiChuInTheu: hasInTheuStage ? ghiChuInTheu : "",
       }, user || getFallbackUser());
       lenhIdDaLuu = editing.id;
       toast.success(`Đã cập nhật Lệnh Cắt ${editing.id} với trạng thái: ${status === "DaTao" ? "Đã tạo" : status === "Nhap" ? "Bản nháp" : "Chuyển tiếp"}`);
@@ -2513,9 +2589,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         ghiChuSoDoChinh,
         ghiChuSoDoPhoi,
         daCoSoDo,
-        hinhMauInTheu,
-        fileGocInTheu,
-        ghiChuInTheu,
+        hinhMauInTheu: hasInTheuStage ? hinhMauInTheu : "",
+        fileGocInTheu: hasInTheuStage ? fileGocInTheu : "",
+        ghiChuInTheu: hasInTheuStage ? ghiChuInTheu : "",
         nguoiTao: user?.name || "Nguyễn Thị Ngọc Giàu"
       }, user || getFallbackUser());
       finalId = savedLenh?.id || candidateId;
@@ -4830,8 +4906,17 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     className="px-2 py-1 text-xs border rounded shadow-sm bg-white font-bold text-[#2B4C3E]"
                     value={mauCongDoan}
                     onChange={(e) => {
-                      setMauCongDoan(e.target.value);
-                      setPhanCong(dsMauCongDoan.find(x => x.id === e.target.value)?.giaCong || []);
+                      const nextId = e.target.value;
+                      setMauCongDoan(nextId);
+                      const nextStages = dsMauCongDoan.find(x => x.id === nextId)?.giaCong || [];
+                      setPhanCong(nextStages);
+                      const nextInTheu = getInTheuStage(nextStages);
+                      if (nextInTheu) {
+                        setCongDoanInTheu((IN_THEU_OPTIONS.find(option => nextInTheu.tenCongDoan?.toLowerCase().includes(option.toLowerCase())) || "In") as InTheuOption);
+                        setLoaiInTheu(getInTheuTarget(nextInTheu));
+                      } else {
+                        setCongDoanInTheu("");
+                      }
                     }}
                   >
                     {dsMauCongDoan.map(m => <option key={m.id} value={m.id}>Mẫu: {m.ten}</option>)}

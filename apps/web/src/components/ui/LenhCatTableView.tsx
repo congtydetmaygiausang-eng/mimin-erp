@@ -22,6 +22,7 @@ import { DateDisplay } from "./DateDisplay";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ChonPhieuInModal";
 import { LenhCatSummaryModal, type LenhCatSummaryView } from "@/app/(main)/lenh-cat/components/LenhCatSummaryModal";
+import { resolveInTheuCellState } from "@/lib/in-theu-display";
 
 export type StageKey =
   | "lenh-cat"
@@ -366,17 +367,8 @@ export function LenhCatListView({
             const spCode = resolveSpCode(lc);
             const isChuyenNhiet = isChuyenNhietOrder(lc, spCode);
             const loaiInfo = getLoaiSPInfo(lc);
-            const logoUrl = (() => {
-              if (!lc.hinhMauInTheu) return "";
-              const raw = String(lc.hinhMauInTheu).trim();
-              if (raw.startsWith("/") || raw.startsWith("http") || raw.startsWith("data:")) return raw;
-              try {
-                const parsed = JSON.parse(raw);
-                return parsed?.url || (typeof parsed === "string" ? parsed : "");
-              } catch {
-                return raw;
-              }
-            })();
+            const inTheuState = resolveInTheuCellState(lc);
+            const logoUrl = inTheuState.logoUrl;
             const metrics = getStageMetrics(lc);
             const style = TRANG_THAI_CD_STYLE[metrics.tt] || TRANG_THAI_CD_STYLE["cho_giao"];
             const isExpanded = expandedRowId === lc.id;
@@ -478,6 +470,30 @@ export function LenhCatListView({
                       <div className="mt-1 flex items-center gap-1.5 text-xs truncate">
                         <User className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                         <span className="truncate text-slate-500">Người phụ trách: <b className="text-slate-700">{metrics.nguoiTen}</b></span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-xs">
+                        <Palette className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                        <span className="text-slate-500">In / Thêu:</span>
+                        {inTheuState.status === "has_logo" ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setZoomImg({ url: logoUrl, alt: `Hình In/Thêu - ${lc.tenSP}` });
+                            }}
+                            className="inline-flex items-center gap-1 text-purple-700 font-bold hover:underline"
+                          >
+                            <span>{inTheuState.stageLabel}</span>
+                          </button>
+                        ) : inTheuState.status === "missing_logo" ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 font-semibold text-[11px]">
+                            {inTheuState.stageLabel} (chưa có mẫu)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-[11px]">
+                            Không có in / thêu
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -944,17 +960,8 @@ export function LenhCatListView({
                 const spCode = resolveSpCode(lc);
                 const isChuyenNhiet = isChuyenNhietOrder(lc, spCode);
                 const loaiInfo = getLoaiSPInfo(lc);
-                const logoUrl = (() => {
-                  if (!lc.hinhMauInTheu) return "";
-                  const raw = String(lc.hinhMauInTheu).trim();
-                  if (raw.startsWith("/") || raw.startsWith("http") || raw.startsWith("data:")) return raw;
-                  try {
-                    const parsed = JSON.parse(raw);
-                    return parsed?.url || (typeof parsed === "string" ? parsed : "");
-                  } catch {
-                    return raw;
-                  }
-                })();
+                const inTheuState = resolveInTheuCellState(lc);
+                const logoUrl = inTheuState.logoUrl;
                 const metrics = getStageMetrics(lc);
                 const style = TRANG_THAI_CD_STYLE[metrics.tt] || TRANG_THAI_CD_STYLE["cho_giao"];
                 const isExpanded = expandedRowId === lc.id;
@@ -1197,8 +1204,17 @@ export function LenhCatListView({
                               </div>
                             </button>
                           </div>
+                        ) : inTheuState.status === "missing_logo" ? (
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 text-[11px] font-semibold whitespace-nowrap"
+                            title={`${inTheuState.stageLabel} — Chưa tải hình mẫu In/Thêu`}
+                          >
+                            {inTheuState.stageLabel} · Chưa có mẫu
+                          </span>
                         ) : (
-                          <span className="text-[11px] text-slate-300 font-medium">---</span>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-semibold whitespace-nowrap">
+                            Không có in / thêu
+                          </span>
                         )}
                       </td>
 

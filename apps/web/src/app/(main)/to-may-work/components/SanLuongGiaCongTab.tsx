@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   BarChart3,
   TrendingUp,
@@ -33,10 +33,17 @@ import {
 import { toast } from "sonner";
 import { LenhCat } from "@/lib/data/lenh-cat-store";
 import { DOI_TAC_GIA_CONG, DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
+import { useDoiTac } from "@/lib/data/doi-tac-store";
+import { mergeOutsourcePartners } from "@/lib/assignee-search";
+import { useSession } from "@/components/session-provider";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
-
-// Key lưu trữ localStorage
-const STORAGE_TARGET_KEY = "mimin_san_luong_toi_thieu_gc";
+import {
+  loadSanLuongTargetsFromSupabase,
+  parseSanLuongTargetInput,
+  readLocalSanLuongTargets,
+  saveSanLuongTargetToSupabase,
+  subscribeSanLuongTargetsSync,
+} from "../san-luong-targets";
 
 // Phân loại nhóm đối tác chuyên môn
 export type NhomGiaCong = "may_tru" | "may_tron" | "may_quan" | "theu" | "in" | "may";
@@ -188,18 +195,56 @@ interface SanLuongGiaCongTabProps {
 }
 
 export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup }: SanLuongGiaCongTabProps) {
-  // 1. Quản lý Sản lượng tối thiểu (Targets)
-  const [targets, setTargets] = useState<Record<string, number>>(() => {
+  const { list: liveDoiTacList } = useDoiTac();
+  const mergedDoiTacList = useMemo(
+    () => mergeOutsourcePartners(liveDoiTacList, DOI_TAC_GIA_CONG),
+    [liveDoiTacList]
+  );
+  const { user } = useSession();
+
+  // 1. Quản lý Sản lượng tối thiểu (Targets) đồng bộ Supabase + Realtime giữa Tổ may, In/Thêu và mọi user
+  const [targets, setTargets] = useState<Record<string, number>>(() =>
+    readLocalSanLuongTargets(DEFAULT_SAN_LUONG_TOI_THIEU)
+  );
+  const targetsRef = useRef<Record<string, number>>(targets);
+  useEffect(() => {
+    targetsRef.current = targets;
+  }, [targets]);
+
+  const senderIdRef = useRef<string>(
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `slt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+
+  const refreshTargetsFromSupabase = useCallback(async () => {
+    const res = await loadSanLuongTargetsFromSupabase(DEFAULT_SAN_LUONG_TOI_THIEU);
+    targetsRef.current = res.targets;
+    setTargets(res.targets);
+  }, []);
+
+  useEffect(() => {
+    void refreshTargetsFromSupabase();
+    const unsubSync = subscribeSanLuongTargetsSync({
+      senderId: senderIdRef.current,
+      onRemoteChange: () => { void refreshTargetsFromSupabase(); },
+    });
+    const onFocusOrAuth = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refreshTargetsFromSupabase();
+    };
     if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem(STORAGE_TARGET_KEY);
-        if (saved) {
-          return { ...DEFAULT_SAN_LUONG_TOI_THIEU, ...JSON.parse(saved) };
-        }
-      } catch {}
+      window.addEventListener("focus", onFocusOrAuth);
+      window.addEventListener("mimin_auth_changed", onFocusOrAuth);
     }
-    return DEFAULT_SAN_LUONG_TOI_THIEU;
-  });
+    return () => {
+      unsubSync();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onFocusOrAuth);
+        window.removeEventListener("mimin_auth_changed", onFocusOrAuth);
+      }
+    };
+  }, [refreshTargetsFromSupabase]);
 
   // 2. Tháng được chọn (Mặc định là 2026-11 hoặc tháng gần nhất)
   const [selectedMonth, setSelectedMonth] = useState<string>("2026-11");
@@ -213,12 +258,25 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
   // 4. Phân loại phụ (chi tiết trong khâu may: ALL, may_tru, may_tron, may_quan)
   const [filterMayDetail, setFilterMayDetail] = useState<string>("ALL");
 
-  // Inline edit state
+  // Inline edit & saving state
   const [editingMa, setEditingMa] = useState<string | null>(null);
   const [editValue, setEditValue] = useState<string>("");
+  const [savingMa, setSavingMa] = useState<string | null>(null);
 
   // Modal chi tiết lệnh cắt của xưởng
   const [selectedDetailPartner, setSelectedDetailPartner] = useState<SanLuongItem | null>(null);
+  const [modalTargetValue, setModalTargetValue] = useState<string>("");
+
+  useEffect(() => {
+    if (selectedDetailPartner) {
+      const currentTarget =
+        targets[selectedDetailPartner.doiTac.ma] ??
+        selectedDetailPartner.sanLuongToiThieu ??
+        DEFAULT_SAN_LUONG_TOI_THIEU[selectedDetailPartner.doiTac.ma] ??
+        1200;
+      setModalTargetValue(String(currentTarget));
+    }
+  }, [selectedDetailPartner?.doiTac.ma, targets]);
 
   // Bộ lọc trạng thái & tìm kiếm
   const [filterStatus, setFilterStatus] = useState<"ALL" | "THIEU_HANG" | "DU_HANG">("ALL");
@@ -238,25 +296,57 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [dsLenhCat]);
 
-  // Cập nhật sản lượng tối thiểu
-  const handleSaveTarget = (ma: string, val: number) => {
-    if (isNaN(val) || val < 0) {
-      toast.error("Vui lòng nhập số lượng hợp lệ lớn hơn 0");
+  // Cập nhật sản lượng tối thiểu (đồng bộ trực tiếp Supabase + localStorage)
+  const handleSaveTarget = async (ma: string, rawVal: string | number) => {
+    const val = parseSanLuongTargetInput(rawVal);
+    if (val === null) {
+      toast.error("Vui lòng nhập số lượng hợp lệ (≥ 0)");
       return;
     }
-    const updated = { ...targets, [ma]: val };
-    setTargets(updated);
-    try {
-      localStorage.setItem(STORAGE_TARGET_KEY, JSON.stringify(updated));
-    } catch {}
-    const partner = DOI_TAC_GIA_CONG.find((d) => d.ma === ma);
-    toast.success(`Đã cập nhật chỉ tiêu tối thiểu của ${partner?.tenDonVi || ma}: ${val.toLocaleString("vi-VN")} SP/tháng`);
+    const previousTargets = targetsRef.current;
+    const optimistic = { ...previousTargets, [ma]: val };
+    targetsRef.current = optimistic;
+    setTargets(optimistic);
     setEditingMa(null);
+    setSavingMa(ma);
+
+    const partner = mergedDoiTacList.find((d) => d.ma === ma);
+    try {
+      const res = await saveSanLuongTargetToSupabase({
+        ma,
+        value: val,
+        currentTargets: previousTargets,
+        defaults: DEFAULT_SAN_LUONG_TOI_THIEU,
+        updatedBy: user?.email || user?.name || "",
+        senderId: senderIdRef.current,
+      });
+      targetsRef.current = res.targets;
+      setTargets(res.targets);
+      setSelectedDetailPartner((prev) => {
+        if (!prev || prev.doiTac.ma !== ma) return prev;
+        return {
+          ...prev,
+          sanLuongToiThieu: val,
+          chenhLech: prev.sanLuongDaNhan - val,
+          tiLe: val > 0 ? Math.round((prev.sanLuongDaNhan / val) * 100) : 100,
+          trangThai: prev.sanLuongDaNhan >= val ? "DU_HANG" : "THIEU_HANG",
+        };
+      });
+      toast.success(
+        `Đã lưu chỉ tiêu tối thiểu của ${partner?.tenDonVi || ma}: ${val.toLocaleString("vi-VN")} SP/tháng`
+      );
+    } catch (err: any) {
+      targetsRef.current = previousTargets;
+      setTargets(previousTargets);
+      toast.error(`Chưa lưu được chỉ tiêu lên Supabase: ${err?.message || "Lỗi kết nối"}`);
+    } finally {
+      setSavingMa((cur) => (cur === ma ? null : cur));
+    }
   };
 
   // Tính toán dữ liệu sản lượng cho từng đối tác
   const sanLuongData: SanLuongItem[] = useMemo(() => {
-    return DOI_TAC_GIA_CONG.map((partner) => {
+    return mergedDoiTacList.map((partner) => {
       const nhom = getNhomGiaCong(partner);
       const toiThieu = targets[partner.ma] ?? DEFAULT_SAN_LUONG_TOI_THIEU[partner.ma] ?? 1200;
       
@@ -326,7 +416,7 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
         dsLenh,
       };
     });
-  }, [targets, selectedMonth, dsLenhCat]);
+  }, [targets, selectedMonth, dsLenhCat, mergedDoiTacList]);
 
   // Bộ lọc hiển thị theo Scope và Nhóm
   const groupedData = useMemo(() => {
@@ -1051,13 +1141,16 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
                         {isEditing ? (
                           <div className="flex items-center justify-center gap-1.5">
                             <input
-                              type="number"
+                              type="text"
+                              inputMode="numeric"
                               value={editValue}
                               onChange={(e) => setEditValue(e.target.value)}
                               autoFocus
+                              disabled={savingMa === item.doiTac.ma}
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") {
-                                  handleSaveTarget(item.doiTac.ma, parseInt(editValue, 10));
+                                  e.preventDefault();
+                                  void handleSaveTarget(item.doiTac.ma, editValue);
                                 } else if (e.key === "Escape") {
                                   setEditingMa(null);
                                 }
@@ -1065,15 +1158,19 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
                               className="w-24 px-2 py-1 text-center font-bold text-slate-900 border-2 border-teal-500 rounded-lg focus:outline-none text-sm"
                             />
                             <button
-                              onClick={() => handleSaveTarget(item.doiTac.ma, parseInt(editValue, 10))}
-                              className="p-1 rounded-lg bg-teal-600 text-white hover:bg-teal-700 transition"
+                              type="button"
+                              disabled={savingMa === item.doiTac.ma}
+                              onClick={() => void handleSaveTarget(item.doiTac.ma, editValue)}
+                              className="p-1 rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50 transition"
                               title="Lưu"
                             >
                               <Check className="w-3.5 h-3.5" />
                             </button>
                             <button
+                              type="button"
+                              disabled={savingMa === item.doiTac.ma}
                               onClick={() => setEditingMa(null)}
-                              className="p-1 rounded-lg bg-slate-200 text-slate-600 hover:bg-slate-300 transition"
+                              className="p-1 rounded-lg bg-slate-200 text-slate-600 hover:bg-slate-300 disabled:opacity-50 transition"
                               title="Hủy"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -1335,29 +1432,27 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
               </div>
               <div className="flex items-center gap-2">
                 <input
-                  type="number"
-                  defaultValue={selectedDetailPartner.sanLuongToiThieu}
+                  type="text"
+                  inputMode="numeric"
+                  value={modalTargetValue}
+                  onChange={(e) => setModalTargetValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSaveTarget(selectedDetailPartner.doiTac.ma, modalTargetValue);
+                    }
+                  }}
+                  disabled={savingMa === selectedDetailPartner.doiTac.ma}
                   id="modal-target-input"
                   className="w-28 px-3 py-1.5 text-center font-bold text-sm bg-white border border-teal-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
                 <button
-                  onClick={() => {
-                    const el = document.getElementById("modal-target-input") as HTMLInputElement;
-                    if (el) {
-                      const val = parseInt(el.value, 10);
-                      handleSaveTarget(selectedDetailPartner.doiTac.ma, val);
-                      setSelectedDetailPartner({
-                        ...selectedDetailPartner,
-                        sanLuongToiThieu: val,
-                        chenhLech: selectedDetailPartner.sanLuongDaNhan - val,
-                        tiLe: val > 0 ? Math.round((selectedDetailPartner.sanLuongDaNhan / val) * 100) : 100,
-                        trangThai: selectedDetailPartner.sanLuongDaNhan >= val ? "DU_HANG" : "THIEU_HANG",
-                      });
-                    }
-                  }}
-                  className="px-3 py-1.5 bg-teal-700 text-white font-bold text-xs rounded-lg hover:bg-teal-800 transition"
+                  type="button"
+                  disabled={savingMa === selectedDetailPartner.doiTac.ma}
+                  onClick={() => void handleSaveTarget(selectedDetailPartner.doiTac.ma, modalTargetValue)}
+                  className="px-3 py-1.5 bg-teal-700 text-white font-bold text-xs rounded-lg hover:bg-teal-800 disabled:opacity-50 transition"
                 >
-                  Lưu
+                  {savingMa === selectedDetailPartner.doiTac.ma ? "Đang lưu..." : "Lưu"}
                 </button>
               </div>
             </div>
