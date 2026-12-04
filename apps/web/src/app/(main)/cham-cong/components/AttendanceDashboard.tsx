@@ -566,8 +566,34 @@ export function AttendanceDashboard({
       <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           
-          {/* Cụm 1: Nút Scope Tháng vs Ngày (chỉ Admin cần đổi view Theo Ngày toàn cty) + Badge Định Danh */}
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+          {/* Cụm 1: Tiêu đề giải thích chức năng + Scope (Admin) + Định danh */}
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <BarChart3 className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span>{isPersonalView ? "Tổng kết chấm công tháng của tôi" : "Tổng quan chấm công toàn công ty"}</span>
+                </h2>
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">
+                  {isPersonalView
+                    ? "Theo dõi nhanh tổng ngày công, giờ tăng ca, đi làm đúng giờ & lịch từng ngày trong tháng"
+                    : "Theo dõi tiến độ ngày công, chuyên cần theo tuần và từng bộ phận"}
+                </p>
+              </div>
+
+              {isAdmin ? (
+                <div className="flex items-center gap-1.5 bg-blue-50 text-blue-900 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200/80 px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">
+                  <Building2 className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                  <span>{isPersonalView ? `Xem riêng: ${activeTargetEmployee?.hoTen} (${activeTargetEmployee?.maNV})` : `Toàn công ty (${employees.length} NV)`}</span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200/80 px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">
+                  <UserCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  <span>{currentEmployee?.hoTen || "Nhân sự"} ({currentEmployee?.maNV || "NV"})</span>
+                </div>
+              )}
+            </div>
+
             {isAdmin && (
               <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
                 <button
@@ -594,28 +620,12 @@ export function AttendanceDashboard({
                 </button>
               </div>
             )}
-
-            {/* Hiển thị Nhãn Định Danh Phạm Vi Dashboard */}
-            <div className="flex items-center gap-1.5">
-              {isAdmin ? (
-                <div className="flex items-center gap-1.5 bg-blue-50 text-blue-900 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200/80 px-2.5 py-1 rounded-lg text-xs font-bold">
-                  <Building2 className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-                  <span>{isPersonalView ? `Xem riêng: ${activeTargetEmployee?.hoTen} (${activeTargetEmployee?.maNV})` : `Toàn công ty (${employees.length} nhân sự)`}</span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200/80 px-2.5 py-1 rounded-lg text-xs font-bold">
-                  <UserCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  <span>Cá nhân tôi: {currentEmployee?.hoTen || "Nhân sự"} ({currentEmployee?.maNV || "NV"})</span>
-                </div>
-              )}
-            </div>
           </div>
 
-          {/* Cụm 2: Bộ chọn Năm, Tháng, Ngày & Nút Điều hướng Lịch Sử */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {/* Nếu là Admin: Cho phép chọn nhanh xem Toàn Công Ty hoặc xem riêng 1 Nhân Sự */}
+          {/* Cụm 2: Bộ chọn Năm, Tháng, Ngày (đủ rộng trên 360px để không bao giờ bị cắt chữ "Tháng 12") */}
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 shrink-0">
             {isAdmin && (
-              <div className="flex items-center gap-1.5 w-full sm:w-auto sm:mr-1">
+              <div className="flex items-center gap-1.5 w-full sm:w-auto">
                 <span className="text-xs font-semibold text-slate-500 hidden sm:inline">Phạm vi:</span>
                 <select
                   value={adminScopeChoice}
@@ -643,25 +653,22 @@ export function AttendanceDashboard({
               </div>
             )}
 
-            {/* Thanh điều hướng ngày/tháng/năm gọn 1 hàng trên mobile PWA */}
-            <div className="flex items-center gap-1 sm:gap-1.5 flex-1 sm:flex-none min-w-0">
-              {/* Nút lùi */}
+            <div className="flex items-center gap-1.5 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => (effectiveTimeScope === "month" ? handleShiftMonth(-1) : handleShiftDay(-1))}
-                className="flex h-9 w-8 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 title={effectiveTimeScope === "month" ? "Tháng trước" : "Ngày trước"}
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
 
-              {/* Chọn Ngày (khi effectiveTimeScope === 'day') */}
               {effectiveTimeScope === "day" && (
                 <select
                   aria-label="Chọn ngày"
                   value={selDay}
                   onChange={(e) => handleChangeDay(Number(e.target.value))}
-                  className="h-9 rounded-lg border border-slate-200 bg-white px-1.5 sm:px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 >
                   {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
                     <option key={d} value={d}>
@@ -671,12 +678,11 @@ export function AttendanceDashboard({
                 </select>
               )}
 
-              {/* Chọn Tháng */}
               <select
                 aria-label="Chọn tháng"
                 value={monthNum}
                 onChange={(e) => handleChangeMonth(Number(e.target.value))}
-                className="h-9 min-w-0 flex-1 sm:flex-none rounded-lg border border-slate-200 bg-white px-1.5 sm:px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-9 flex-1 min-w-[112px] sm:flex-none rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                   <option key={m} value={m}>
@@ -685,12 +691,11 @@ export function AttendanceDashboard({
                 ))}
               </select>
 
-              {/* Chọn Năm */}
               <select
                 aria-label="Chọn năm"
                 value={yearNum}
                 onChange={(e) => handleChangeYear(Number(e.target.value))}
-                className="h-9 w-[82px] sm:w-auto shrink-0 rounded-lg border border-slate-200 bg-white px-1.5 sm:px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-9 w-[86px] sm:w-auto shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 shadow-sm focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 {[2024, 2025, 2026, 2027, 2028].map((y) => (
                   <option key={y} value={y}>
@@ -699,59 +704,68 @@ export function AttendanceDashboard({
                 ))}
               </select>
 
-              {/* Nút tiến */}
               <button
                 type="button"
                 onClick={() => (effectiveTimeScope === "month" ? handleShiftMonth(1) : handleShiftDay(1))}
-                className="flex h-9 w-8 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 title={effectiveTimeScope === "month" ? "Tháng sau" : "Ngày sau"}
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
-            </div>
 
-            {/* Nút về Hôm nay */}
-            <button
-              type="button"
-              onClick={handleGoToday}
-              className="h-9 shrink-0 rounded-lg border border-teal-200 bg-teal-50 px-2 sm:px-3 text-xs font-bold text-teal-700 transition hover:bg-teal-100 active:scale-95 dark:border-teal-800/60 dark:bg-teal-950/30 dark:text-teal-300"
-            >
-              Hôm nay
-            </button>
+              <button
+                type="button"
+                onClick={handleGoToday}
+                className="hidden sm:inline-flex h-9 shrink-0 items-center rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-bold text-teal-700 transition hover:bg-teal-100 active:scale-95 dark:border-teal-800/60 dark:bg-teal-950/30 dark:text-teal-300"
+              >
+                Hôm nay
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Lịch sử tháng nhanh (Quick Chips) */}
-        {availableMonths.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800/80">
-            <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-              <History className="h-3 w-3" /> Lịch sử nhanh:
-            </span>
-            {availableMonths.map((m) => {
-              const isCurrent = m === monthKey;
-              const [y, mo] = m.split("-");
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setMonthKey(m);
-                    if (effectiveTimeScope === "day") {
-                      setSelectedDate(`${m}-01`);
-                    }
-                  }}
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                    isCurrent
-                      ? "bg-teal-600 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700"
-                  }`}
-                >
-                  T{mo}/{y}
-                </button>
-              );
-            })}
+        {/* Lịch sử tháng nhanh + nút Hôm nay trên mobile */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800/80">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {availableMonths.length > 0 && (
+              <>
+                <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <History className="h-3 w-3" /> Lịch sử nhanh:
+                </span>
+                {availableMonths.map((m) => {
+                  const isCurrent = m === monthKey;
+                  const [y, mo] = m.split("-");
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setMonthKey(m);
+                        if (effectiveTimeScope === "day") {
+                          setSelectedDate(`${m}-01`);
+                        }
+                      }}
+                      className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                        isCurrent
+                          ? "bg-teal-600 text-white shadow-xs"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700"
+                      }`}
+                    >
+                      T{mo}/{y}
+                    </button>
+                  );
+                })}
+              </>
+            )}
           </div>
-        )}
+          <button
+            type="button"
+            onClick={handleGoToday}
+            className="sm:hidden h-7 shrink-0 rounded-lg border border-teal-200 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-700 transition hover:bg-teal-100 active:scale-95 dark:border-teal-800/60 dark:bg-teal-950/30 dark:text-teal-300"
+          >
+            Về hôm nay
+          </button>
+        </div>
       </div>
 
       {/* ============================================================== */}
@@ -759,109 +773,116 @@ export function AttendanceDashboard({
       {/* ============================================================== */}
       {effectiveTimeScope === "month" && (
         <div className="space-y-4">
-          {/* Lưới 4 Thẻ KPI Phân Quyền (Tự động thích ứng Toàn cty vs Cá nhân) */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {/* Lưới 4 Thẻ KPI Phân Quyền — gọn, không cắt chữ trên 360px */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             
-            {/* Card 1: Tăng ca tháng (nếu xem Cá nhân — tránh lặp tên NV đã có ở SelfAttendanceCard) | Tổng nhân sự (nếu Toàn cty) */}
+            {/* Card 1: Tăng ca tháng (Cá nhân) | Tổng nhân sự (Toàn cty) */}
             {isPersonalView ? (
-              <div className="rounded-2xl border border-amber-100 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-amber-950/40 dark:bg-slate-900 md:p-5">
-                <div className="flex items-center justify-between text-xs font-semibold text-amber-700 dark:text-amber-400">
-                  <span className="flex items-center gap-1.5">
-                    <Zap className="h-4 w-4 text-amber-500" />
-                    Tăng ca tháng
+              <div className="rounded-2xl border border-amber-100 bg-white p-3 sm:p-4 shadow-sm transition hover:shadow-md dark:border-amber-950/40 dark:bg-slate-900 md:p-5 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-amber-700 dark:text-amber-400">
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    <Zap className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-500 shrink-0" />
+                    <span>Tăng ca</span>
                   </span>
-                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                  <span className="rounded-full bg-amber-50 px-1.5 sm:px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 shrink-0">
                     OT
                   </span>
                 </div>
-                <div className="mt-2 text-2xl font-black text-amber-600 dark:text-amber-400 md:text-3xl">
+                <div className="mt-2 text-2xl font-black text-amber-600 dark:text-amber-400 md:text-3xl tabular-nums">
                   {monthStats.gioTangCa.toLocaleString("vi-VN")}
                   <span className="text-xs font-normal text-slate-400 ml-1">giờ</span>
                 </div>
-                <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                <div className="mt-1.5 text-[11px] leading-snug font-medium text-slate-500 dark:text-slate-400">
                   {monthStats.tongLuot > 0
-                    ? `${monthStats.tongLuot} lượt ghi nhận trong tháng`
+                    ? `${monthStats.tongLuot} ngày đã chấm công`
                     : "Chưa có giờ tăng ca"}
                 </div>
               </div>
             ) : (
-              <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-slate-800 dark:bg-slate-900 md:p-5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span className="flex items-center gap-1.5">
-                    <Users className="h-4 w-4 text-blue-600" />
-                    Nhân viên
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-3 sm:p-4 shadow-sm transition hover:shadow-md dark:border-slate-800 dark:bg-slate-900 md:p-5 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    <Users className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-blue-600 shrink-0" />
+                    <span>Nhân viên</span>
                   </span>
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                  <span className="hidden sm:inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 shrink-0">
                     {monthDisplayLabel}
                   </span>
                 </div>
-                <div className="mt-2 text-xl sm:text-2xl font-black text-slate-900 dark:text-white truncate">
+                <div className="mt-2 text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
                   {`${employees.length} Nhân sự`}
                 </div>
-                <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                <div className="mt-1.5 text-[11px] leading-snug font-medium text-slate-500 dark:text-slate-400">
                   {`${activeEmployees.length} đang làm · ${resignedEmployees.length} đã nghỉ`}
                 </div>
               </div>
             )}
 
             {/* Card 2: Ngày công thực tế (Chuẩn 28 ngày công) */}
-            <div className="rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-emerald-950/40 dark:bg-slate-900 md:p-5">
-              <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                <span className="flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  {isPersonalView ? "Ngày công của tôi" : "Tổng ngày công"}
+            <div className="rounded-2xl border border-emerald-100 bg-white p-3 sm:p-4 shadow-sm transition hover:shadow-md dark:border-emerald-950/40 dark:bg-slate-900 md:p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <span className="flex items-center gap-1 whitespace-nowrap">
+                  <CheckCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-600 shrink-0" />
+                  <span>{isPersonalView ? "Ngày công" : "Tổng công"}</span>
                 </span>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-                  Chuẩn 28 công
+                <span className="rounded-full bg-emerald-50 px-1.5 sm:px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                  <span className="sm:hidden">28 công</span>
+                  <span className="hidden sm:inline">Chuẩn 28 công</span>
                 </span>
               </div>
-              <div className="mt-2 text-2xl font-black text-emerald-600 dark:text-emerald-400 md:text-3xl">
+              <div className="mt-2 text-2xl font-black text-emerald-600 dark:text-emerald-400 md:text-3xl tabular-nums">
                 {monthStats.ngayCong.toLocaleString("vi-VN")}
                 <span className="text-xs font-normal text-slate-400 ml-1">/ 28 công</span>
               </div>
-              <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <div className="mt-1.5 text-[11px] leading-snug font-medium text-slate-500 dark:text-slate-400">
                 {isPersonalView 
-                  ? `Đạt ${monthStats.tyLeChuyenCan}% mục tiêu tháng · ${Math.max(0, 28 - monthStats.ngayCong)} công còn lại`
-                  : `TB: ${monthStats.congTrungBinh} công/người · Đạt ${monthStats.tyLeChuyenCan}% chuẩn`}
+                  ? `Đạt ${monthStats.tyLeChuyenCan}% · Còn ${Math.max(0, 28 - monthStats.ngayCong)} công`
+                  : `TB: ${monthStats.congTrungBinh} công/người · Đạt ${monthStats.tyLeChuyenCan}%`}
               </div>
             </div>
 
             {/* Card 3: Đúng giờ & Đi trễ */}
-            <div className="rounded-2xl border border-orange-100 bg-white p-4 shadow-sm transition hover:shadow-md dark:border-orange-950/40 dark:bg-slate-900 md:p-5">
-              <div className="flex items-center justify-between text-xs font-semibold text-orange-700 dark:text-orange-400">
-                <span className="flex items-center gap-1.5">
-                  <Clock3 className="h-4 w-4 text-orange-600" /> Đi làm đúng giờ
+            <div className="rounded-2xl border border-orange-100 bg-white p-3 sm:p-4 shadow-sm transition hover:shadow-md dark:border-orange-950/40 dark:bg-slate-900 md:p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-orange-700 dark:text-orange-400">
+                <span className="flex items-center gap-1 whitespace-nowrap">
+                  <Clock3 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-orange-600 shrink-0" />
+                  <span>Đúng giờ</span>
                 </span>
-                <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700 dark:bg-orange-950/40 dark:text-orange-300">
+                <span className="rounded-full bg-orange-50 px-1.5 sm:px-2 py-0.5 text-[10px] font-bold text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 whitespace-nowrap shrink-0">
                   Ca 07:30
                 </span>
               </div>
-              <div className="mt-2 text-2xl font-black text-orange-600 dark:text-orange-400 md:text-3xl">
+              <div className="mt-2 text-2xl font-black text-orange-600 dark:text-orange-400 md:text-3xl tabular-nums">
                 {monthStats.diLamDungGio.toLocaleString("vi-VN")}
                 <span className="text-xs font-normal text-slate-400 ml-1">lượt</span>
               </div>
-              <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                {monthStats.diTre > 0 ? `${monthStats.diTre} lượt đi trễ · Tỷ lệ ${monthStats.tyLeDungGio}%` : `100% đúng giờ (0 lượt đi trễ)`}
+              <div className="mt-1.5 text-[11px] leading-snug font-medium text-slate-500 dark:text-slate-400">
+                {monthStats.diTre > 0
+                  ? `${monthStats.diTre} lượt đi trễ (${monthStats.tyLeDungGio}% đúng giờ)`
+                  : "100% đúng giờ (0 trễ)"}
               </div>
             </div>
 
             {/* Card 4: Nghỉ phép & Nửa công */}
             <div
-              className={`rounded-2xl border bg-white p-4 shadow-sm transition hover:shadow-md dark:bg-slate-900 md:p-5 ${
+              className={`rounded-2xl border bg-white p-3 sm:p-4 shadow-sm transition hover:shadow-md dark:bg-slate-900 md:p-5 flex flex-col justify-between ${
                 monthStats.nghiKhongPhep > 0
                   ? "border-rose-300 bg-rose-50/20 dark:border-rose-900/50"
                   : "border-slate-200/80 dark:border-slate-800"
               }`}
             >
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400">
-                <span className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-slate-600 dark:text-slate-400">
+                <span className="flex items-center gap-1 whitespace-nowrap">
                   <AlertTriangle
-                    className={`h-4 w-4 ${monthStats.nghiKhongPhep > 0 ? "text-rose-600" : "text-slate-400"}`}
+                    className={`h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 ${monthStats.nghiKhongPhep > 0 ? "text-rose-600" : "text-slate-400"}`}
                   />
-                  Nghỉ phép / Nửa công
+                  <span>
+                    <span className="sm:hidden">Nghỉ / Vắng</span>
+                    <span className="hidden sm:inline">Nghỉ / Nửa công</span>
+                  </span>
                 </span>
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  className={`rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] font-bold shrink-0 ${
                     monthStats.nghiKhongPhep > 0
                       ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
                       : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
@@ -871,15 +892,15 @@ export function AttendanceDashboard({
                 </span>
               </div>
               <div
-                className={`mt-2 text-2xl font-black md:text-3xl ${
+                className={`mt-2 text-2xl font-black md:text-3xl tabular-nums ${
                   monthStats.nghiKhongPhep > 0 ? "text-rose-600" : "text-slate-800 dark:text-slate-200"
                 }`}
               >
                 {monthStats.nuaCong + monthStats.nghiPhep}
                 <span className="text-xs font-normal text-slate-400 ml-1">buổi</span>
               </div>
-              <div className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                {monthStats.nuaCong} nửa công · {monthStats.nghiPhep} phép (P) · {monthStats.nghiKhongPhep} không phép (KP)
+              <div className="mt-1.5 text-[11px] leading-snug font-medium text-slate-500 dark:text-slate-400">
+                {monthStats.nuaCong} nửa công · {monthStats.nghiPhep} phép (P) · {monthStats.nghiKhongPhep} KP
               </div>
             </div>
           </div>
