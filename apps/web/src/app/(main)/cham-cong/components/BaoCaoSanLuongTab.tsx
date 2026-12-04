@@ -1,0 +1,658 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  BarChart3,
+  Calendar,
+  Camera,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock3,
+  Edit3,
+  Package,
+  Plus,
+  Scissors,
+  SlidersHorizontal,
+  Trash2,
+  TrendingUp,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  filterReportsByDateOrPrefix,
+  KHAU_BAO_CAO_DEFS,
+  KHAU_DEF_MAP,
+  summarizeCompanyProduction,
+  summarizeEmployeePerformance,
+  type BaoCaoCongViecRecord,
+  type DinhMucKhauMap,
+  type KhauBaoCao,
+} from "@/lib/bao-cao-cong-viec-utils";
+import type { ChamCongRecord } from "@/lib/cham-cong";
+import type { BaoCaoEmployeeOption } from "./BaoCaoCongViecModal";
+
+interface BaoCaoSanLuongTabProps {
+  reports: BaoCaoCongViecRecord[];
+  quotas: DinhMucKhauMap;
+  nhanSu: Array<BaoCaoEmployeeOption & { trangThai?: string }>;
+  chamCongRecords: ChamCongRecord[];
+  selectedDate: string;
+  setSelectedDate: (next: string) => void;
+  monthKey: string;
+  isAdmin: boolean;
+  currentEmployeeMaNV?: string;
+  searchQuery?: string;
+  boPhanFilter?: string;
+  onOpenQuotaModal: () => void;
+  onOpenReportModal: (emp?: BaoCaoEmployeeOption, date?: string) => void;
+  onDeleteReport: (id: string) => Promise<boolean>;
+}
+
+export function BaoCaoSanLuongTab({
+  reports,
+  quotas,
+  nhanSu,
+  chamCongRecords,
+  selectedDate,
+  setSelectedDate,
+  monthKey,
+  isAdmin,
+  currentEmployeeMaNV,
+  searchQuery = "",
+  boPhanFilter = "all",
+  onOpenQuotaModal,
+  onOpenReportModal,
+  onDeleteReport,
+}: BaoCaoSanLuongTabProps) {
+  const [scope, setScope] = useState<"day" | "month">("day");
+  const [khauFilter, setKhauFilter] = useState<"all" | KhauBaoCao>("all");
+
+  const dateOrPrefix = scope === "day" ? selectedDate : monthKey;
+
+  const filteredNhanSu = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return nhanSu.filter((e) => {
+      if (boPhanFilter !== "all" && e.boPhan !== boPhanFilter) return false;
+      if (q && !`${e.maNV} ${e.hoTen} ${e.boPhan}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [nhanSu, boPhanFilter, searchQuery]);
+
+  const filteredReportsScope = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const byDate = filterReportsByDateOrPrefix(reports, dateOrPrefix);
+    return byDate.filter((r) => {
+      if (boPhanFilter !== "all" && r.boPhan !== boPhanFilter) return false;
+      if (khauFilter !== "all" && r.khau !== khauFilter) return false;
+      if (q && !`${r.maNV} ${r.hoTen} ${r.maSP || ""} ${r.lenhCatId || ""} ${r.ghiChu}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [reports, dateOrPrefix, boPhanFilter, khauFilter, searchQuery]);
+
+  const companySummary = useMemo(
+    () =>
+      summarizeCompanyProduction({
+        reports: boPhanFilter === "all" && !searchQuery ? reports : filteredReportsScope,
+        nhanSu: filteredNhanSu,
+        chamCongRecords,
+        dateOrPrefix,
+        quotas,
+      }),
+    [reports, filteredReportsScope, boPhanFilter, searchQuery, filteredNhanSu, chamCongRecords, dateOrPrefix, quotas]
+  );
+
+  const employeePerf = useMemo(
+    () =>
+      summarizeEmployeePerformance({
+        reports: filteredReportsScope,
+        nhanSu: filteredNhanSu,
+        chamCongRecords,
+        dateOrPrefix,
+        quotas,
+      }),
+    [filteredReportsScope, filteredNhanSu, chamCongRecords, dateOrPrefix, quotas]
+  );
+
+  const handleDelete = async (row: BaoCaoCongViecRecord) => {
+    const def = KHAU_DEF_MAP.get(row.khau);
+    if (!confirm(`Xóa báo cáo khâu ${def?.label || row.khau} của ${row.hoTen} (${row.sanLuong} ${def?.unit || ""})?`)) {
+      return;
+    }
+    const ok = await onDeleteReport(row.id);
+    if (ok) toast.success("Đã xóa báo cáo công việc.");
+    else toast.error("Không xóa được báo cáo trên Supabase.");
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Thanh điều khiển kỳ xem & Nút cài định mức */}
+      <section className="card p-3.5 md:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
+            <button
+              type="button"
+              onClick={() => setScope("day")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                scope === "day"
+                  ? "bg-white text-teal-700 shadow-xs dark:bg-slate-700 dark:text-teal-300"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Theo ngày</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope("month")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                scope === "month"
+                  ? "bg-white text-teal-700 shadow-xs dark:bg-slate-700 dark:text-teal-300"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Cả tháng ({monthKey})</span>
+            </button>
+          </div>
+
+          {scope === "day" && (
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="input h-9 text-xs sm:text-sm font-bold"
+            />
+          )}
+
+          {/* Bộ lọc khâu */}
+          <div className="flex flex-wrap items-center gap-1 ml-0 sm:ml-2">
+            <button
+              type="button"
+              onClick={() => setKhauFilter("all")}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+                khauFilter === "all"
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              Tất cả khâu
+            </button>
+            {KHAU_BAO_CAO_DEFS.map((d) => (
+              <button
+                key={d.key}
+                type="button"
+                onClick={() => setKhauFilter(d.key)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+                  khauFilter === d.key
+                    ? d.key === "media"
+                      ? "bg-violet-600 text-white"
+                      : "bg-teal-700 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenQuotaModal}
+              className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Cài định mức / người / ngày</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onOpenReportModal(undefined, selectedDate)}
+            className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{isAdmin ? "Nhập báo cáo công việc" : "Báo cáo của tôi"}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 4 KPI Tổng Công Ty */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="card p-4 border border-teal-200/60 dark:border-teal-800/40">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Scissors className="w-3.5 h-3.5 text-teal-600" />
+            <span>Tổng SL 4 khâu may mặc</span>
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-teal-700 dark:text-teal-300 tabular-nums">
+            {companySummary.tongSanLuongMayMac.toLocaleString("vi-VN")}{" "}
+            <span className="text-xs font-bold">SP</span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            Cắt + Khuy nút + Ủi + Gấp xếp ({companySummary.tongLoiMayMac.toLocaleString("vi-VN")} lỗi)
+          </div>
+        </div>
+
+        <div className="card p-4 border border-emerald-200/60 dark:border-emerald-800/40">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Package className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Thành phẩm ra (Gấp xếp)</span>
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums">
+            {companySummary.tongThanhPhamGapXep.toLocaleString("vi-VN")}{" "}
+            <span className="text-xs font-bold">SP</span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            Sản lượng khâu cuối nhập kho trong kỳ
+          </div>
+        </div>
+
+        <div className="card p-4 border border-violet-200/70 dark:border-violet-800/40 bg-violet-50/30 dark:bg-violet-950/10">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 flex items-center gap-1.5">
+            <Camera className="w-3.5 h-3.5 text-violet-600" />
+            <span>Khâu Media hoàn tất</span>
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-violet-700 dark:text-violet-300 tabular-nums">
+            {companySummary.tongMaAnhMedia.toLocaleString("vi-VN")}{" "}
+            <span className="text-xs font-bold">mã ảnh</span>
+          </div>
+          <div className="text-[11px] text-violet-600/80 mt-1">
+            Số lượng mã ảnh sản phẩm đã hoàn thành
+          </div>
+        </div>
+
+        <div className="card p-4 border border-sky-200/60 dark:border-sky-800/40">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5 text-sky-600" />
+            <span>Tỷ lệ nộp báo cáo</span>
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-sky-700 dark:text-sky-300 tabular-nums">
+            {companySummary.soNguoiDaBaoCao} / {companySummary.soNguoiDiLam}{" "}
+            <span className="text-xs font-bold">NV</span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {companySummary.chuaBaoCao.length > 0
+              ? `${companySummary.chuaBaoCao.length} nhân sự đi làm chưa báo cáo`
+              : companySummary.soNguoiDiLam > 0
+                ? "100% nhân sự đi làm đã báo cáo"
+                : "Chưa có dữ liệu chấm công kỳ này"}
+          </div>
+        </div>
+      </div>
+
+      {/* 6 Thẻ chi tiết theo Khâu (Cắt, Khuy nút, Ủi, Gấp xếp, Media, Khác) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {companySummary.stages.map((st) => {
+          const isMedia = st.khau === "media";
+          return (
+            <div
+              key={st.khau}
+              className={`card p-4 border transition ${
+                isMedia
+                  ? "border-violet-200/80 dark:border-violet-800/50"
+                  : "border-slate-200/80 dark:border-slate-700/60"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-black ${
+                      isMedia
+                        ? "bg-violet-100 text-violet-700"
+                        : "bg-teal-100 text-teal-800"
+                    }`}
+                  >
+                    {st.label}
+                  </span>
+                  <div className="mt-2 text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                    {st.tongSanLuong.toLocaleString("vi-VN")}{" "}
+                    <span className="text-xs font-semibold text-slate-500">{st.unit}</span>
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    {st.soNhanSu} người · {st.tongGio}h
+                  </div>
+                  <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 mt-0.5 flex items-center justify-end gap-1">
+                    <TrendingUp className="w-3 h-3" />
+                    <span>
+                      {st.nangSuatGio} {st.unit}/giờ
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                {st.dinhMucNgay > 0 ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span className="text-slate-500">
+                        Định mức: {st.dinhMucNgay.toLocaleString("vi-VN")} {st.unit}/người/ngày
+                      </span>
+                      {st.tyLeDatDinhMuc !== null ? (
+                        <span
+                          className={`font-black ${
+                            st.tyLeDatDinhMuc >= 100
+                              ? "text-emerald-600"
+                              : st.tyLeDatDinhMuc >= 85
+                                ? "text-sky-600"
+                                : "text-rose-600"
+                          }`}
+                        >
+                          {st.tyLeDatDinhMuc}%
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Chưa có báo cáo</span>
+                      )}
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          (st.tyLeDatDinhMuc || 0) >= 100
+                            ? "bg-emerald-500"
+                            : (st.tyLeDatDinhMuc || 0) >= 85
+                              ? "bg-sky-500"
+                              : "bg-rose-500"
+                        }`}
+                        style={{ width: `${Math.min(100, st.tyLeDatDinhMuc || 0)}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400 italic">Chưa cài định mức/người/ngày</span>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={onOpenQuotaModal}
+                        className="text-teal-700 font-bold hover:underline cursor-pointer"
+                      >
+                        Điền ngay
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Cảnh báo Nút thắt cổ chai & Nhân sự chưa báo cáo */}
+      {(companySummary.bottlenecks.length > 0 || companySummary.chuaBaoCao.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {companySummary.bottlenecks.length > 0 && (
+            <div className="card p-4 border border-rose-200 bg-rose-50/60 dark:bg-rose-950/20 dark:border-rose-800/50 space-y-2.5">
+              <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-black text-sm">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Cảnh báo nút thắt & Đề xuất bổ sung nhân lực ({companySummary.bottlenecks.length})</span>
+              </div>
+              <div className="space-y-2">
+                {companySummary.bottlenecks.map((alert) => (
+                  <div
+                    key={alert.khau}
+                    className="p-2.5 rounded-xl bg-white/85 dark:bg-slate-900/60 border border-rose-200/70 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-bold text-rose-700 dark:text-rose-300">
+                      <span>{alert.title}</span>
+                      {alert.suggestedExtraStaff && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px]">
+                          Gợi ý +{alert.suggestedExtraStaff} người
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300">{alert.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {companySummary.chuaBaoCao.length > 0 && (
+            <div className="card p-4 border border-amber-200 bg-amber-50/60 dark:bg-amber-950/20 dark:border-amber-800/50 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 font-black text-sm">
+                  <Clock3 className="w-4 h-4 shrink-0" />
+                  <span>Đã chấm công nhưng chưa báo cáo ({companySummary.chuaBaoCao.length})</span>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {companySummary.chuaBaoCao.map((emp) => (
+                  <div
+                    key={emp.maNV}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/85 dark:bg-slate-900/60 border border-amber-200/80 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-slate-800 dark:text-slate-100">{emp.hoTen}</span>
+                      <span className="text-[10px] text-slate-500 ml-1">({emp.boPhan})</span>
+                    </div>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenReportModal(emp, selectedDate)}
+                        className="px-2 py-0.5 rounded-md bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Nhập hộ
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bảng hiệu suất theo nhân sự */}
+      <section className="card overflow-hidden">
+        <div className="border-b px-4 py-3 flex items-center justify-between gap-2" style={{ borderColor: "var(--border)" }}>
+          <div className="font-bold text-sm flex items-center gap-2">
+            <ClipboardCheck className="w-4 h-4 text-teal-600" />
+            <span>Hiệu suất theo nhân sự ({employeePerf.length} người có báo cáo)</span>
+          </div>
+          <span className="text-xs text-slate-500">
+            Kỳ: <b>{dateOrPrefix}</b>
+          </span>
+        </div>
+
+        <div className="overflow-x-auto no-scrollbar">
+          <table className="w-full min-w-[820px] text-xs sm:text-sm">
+            <thead>
+              <tr className="border-b text-left bg-slate-50/70 dark:bg-slate-800/40" style={{ borderColor: "var(--border)" }}>
+                <th className="p-3">Nhân sự</th>
+                <th className="p-3">Bộ phận</th>
+                <th className="p-3">Khâu & Sản lượng</th>
+                <th className="p-3 text-center">Giờ báo cáo / Công</th>
+                <th className="p-3 text-center">Năng suất</th>
+                <th className="p-3 text-center">% Định mức</th>
+              </tr>
+            </thead>
+            <tbody>
+              {employeePerf.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                    Chưa có báo cáo công việc nào trong kỳ {dateOrPrefix}.
+                  </td>
+                </tr>
+              ) : (
+                employeePerf.map((row) => (
+                  <tr key={row.maNV} className="border-b last:border-0 hover:bg-slate-50/50 dark:hover:bg-slate-800/30" style={{ borderColor: "var(--border)" }}>
+                    <td className="p-3">
+                      <div className="font-bold text-slate-900 dark:text-white">{row.hoTen}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{row.maNV}</div>
+                    </td>
+                    <td className="p-3 text-slate-600 dark:text-slate-300">{row.boPhan}</td>
+                    <td className="p-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {row.byKhau.map((k) => (
+                          <span
+                            key={k.khau}
+                            className={`px-2 py-0.5 rounded-md text-xs font-bold border ${
+                              k.khau === "media"
+                                ? "bg-violet-50 text-violet-700 border-violet-200"
+                                : "bg-teal-50 text-teal-800 border-teal-200"
+                            }`}
+                          >
+                            {k.label}: {k.sanLuong.toLocaleString("vi-VN")} {k.unit}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="p-3 text-center font-mono">
+                      <b>{row.tongGioBaoCao}h</b>
+                      {row.tongGioChamCong > 0 && (
+                        <span className="text-[11px] text-slate-500 block">
+                          (Chấm công: {row.tongGioChamCong}h)
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3 text-center font-bold text-teal-700 dark:text-teal-300">
+                      {row.tongSP > 0 && <div>{row.nangSuatSPGio} SP/h</div>}
+                      {row.tongMaAnh > 0 && (
+                        <div className="text-violet-700 dark:text-violet-300">
+                          {row.nangSuatMediaGio} mã ảnh/h
+                        </div>
+                      )}
+                    </td>
+                    <td className="p-3 text-center">
+                      {row.tyLeDatDinhMuc !== null ? (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-black ${
+                            row.tyLeDatDinhMuc >= 100
+                              ? "bg-emerald-100 text-emerald-700"
+                              : row.tyLeDatDinhMuc >= 85
+                                ? "bg-sky-100 text-sky-700"
+                                : "bg-rose-100 text-rose-700"
+                          }`}
+                        >
+                          {row.tyLeDatDinhMuc >= 100 && <CheckCircle2 className="w-3 h-3" />}
+                          {row.tyLeDatDinhMuc}%
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400 italic">Chưa cài</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Nhật ký chi tiết từng phiếu báo cáo */}
+      <section className="card overflow-hidden">
+        <div className="border-b px-4 py-3 flex items-center justify-between" style={{ borderColor: "var(--border)" }}>
+          <div className="font-bold text-sm">
+            Nhật ký chi tiết báo cáo công việc ({filteredReportsScope.length} dòng)
+          </div>
+        </div>
+        <div className="overflow-x-auto no-scrollbar">
+          <table className="w-full min-w-[820px] text-xs sm:text-sm">
+            <thead>
+              <tr className="border-b text-left bg-slate-50/70 dark:bg-slate-800/40" style={{ borderColor: "var(--border)" }}>
+                <th className="p-3">Ngày</th>
+                <th className="p-3">Nhân sự</th>
+                <th className="p-3">Khâu</th>
+                <th className="p-3 text-right">Sản lượng</th>
+                <th className="p-3 text-right">Lỗi</th>
+                <th className="p-3 text-center">Giờ</th>
+                <th className="p-3">Mã hàng / Ghi chú</th>
+                <th className="p-3 text-center">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredReportsScope.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="p-6 text-center text-slate-400">
+                    Không có dòng báo cáo nào phù hợp bộ lọc.
+                  </td>
+                </tr>
+              ) : (
+                filteredReportsScope.map((r) => {
+                  const def = KHAU_DEF_MAP.get(r.khau);
+                  const canModify =
+                    isAdmin ||
+                    (currentEmployeeMaNV &&
+                      r.maNV.replace(/[^a-zA-Z0-9]/g, "").toUpperCase() ===
+                        currentEmployeeMaNV.replace(/[^a-zA-Z0-9]/g, "").toUpperCase());
+
+                  return (
+                    <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50/40" style={{ borderColor: "var(--border)" }}>
+                      <td className="p-3 font-mono text-xs">{r.ngay}</td>
+                      <td className="p-3">
+                        <span className="font-bold">{r.hoTen}</span>
+                        <span className="text-[11px] font-mono text-slate-500 ml-1">({r.maNV})</span>
+                      </td>
+                      <td className="p-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-xs font-bold ${
+                            r.khau === "media"
+                              ? "bg-violet-100 text-violet-700"
+                              : "bg-teal-100 text-teal-800"
+                          }`}
+                        >
+                          {def?.label || r.khau}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right font-black">
+                        {r.sanLuong.toLocaleString("vi-VN")}{" "}
+                        <span className="text-xs font-normal text-slate-500">{def?.unit || "SP"}</span>
+                      </td>
+                      <td className="p-3 text-right text-rose-600 font-semibold">
+                        {r.sanLuongLoi > 0 ? r.sanLuongLoi.toLocaleString("vi-VN") : "-"}
+                      </td>
+                      <td className="p-3 text-center font-mono">{r.soGioLam}h</td>
+                      <td className="p-3 text-xs text-slate-600 dark:text-slate-300">
+                        {r.lenhCatId && (
+                          <span className="font-mono font-bold text-teal-700 mr-1.5">
+                            {r.lenhCatId}{r.maSP ? ` (${r.maSP})` : ""}
+                          </span>
+                        )}
+                        {r.ghiChu || <span className="text-slate-400">-</span>}
+                      </td>
+                      <td className="p-3 text-center">
+                        {canModify ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenReportModal(
+                                  { maNV: r.maNV, hoTen: r.hoTen, boPhan: r.boPhan },
+                                  r.ngay
+                                )
+                              }
+                              className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 cursor-pointer"
+                              title="Sửa báo cáo"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(r)}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Xóa báo cáo"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
