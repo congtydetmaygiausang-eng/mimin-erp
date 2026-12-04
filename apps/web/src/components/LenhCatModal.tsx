@@ -25,6 +25,14 @@ import { useSession, type AppUser } from "@/components/session-provider";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
+import { SearchableFabricSelect } from "@/components/ui/SearchableFabricSelect";
+import {
+  isMayAoStageEntry,
+  isMayQuanStageEntry,
+  mergeManualOutsourceIntoTemplateStages,
+  resolveFabricColorForSku,
+  upsertOutsourceStageInPhanCong,
+} from "@/lib/lenh-cat-stage-sync";
 import { getInTheuTarget } from "@/lib/production-stage-order";
 import { isInTheuStageEntry } from "@/lib/in-theu-display";
 import { AIMockupModal } from "@/components/AIMockupModal";
@@ -1589,11 +1597,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     const mauHienTai = dsMau[idx];
     const donGiaKho = vai.donGia || 0;
     // Tự cập nhật tên màu theo mã vải/SKU vừa chọn — chỉ điền khi ô tên màu còn trống,
-    // để không ghi đè tên màu đã gõ tay trước đó.
-    const tenMauTuVai = vai.mauChuan || vai.mauSac || vai.tenChuan || vai.tenVT || "";
+    // để không ghi đè tên màu đã gõ tay trước đó. Đồng thời khi chọn ÁO - Kho Vải,
+    // tự hiển thị tên màu vải vào Mã SKU Biến Thể để không phải nhập tay.
+    const tenMauTuVai = resolveFabricColorForSku(vai);
     const mauMoi: MauVai = {
       ...mauHienTai,
       ...(!mauHienTai.ten?.trim() && tenMauTuVai ? { ten: tenMauTuVai } : {}),
+      ...(phan === "ao" && tenMauTuVai ? { maSKU: tenMauTuVai } : {}),
       ...(phan === "quan"
         ? { maVaiQuan: maVai, donGiaVaiQuan: donGiaKho }
         : { maVai, donGiaVai: donGiaKho }),
@@ -3808,7 +3818,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             setLoaiInTheu(opt.value);
                             setPhanCong(p => {
                               const next = [...(p as any[])];
-                              const idx = next.findIndex(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
+                              const idx = next.findIndex(k => isInTheuStageEntry(k));
                               const baseName = congDoanInTheu || "In/Thêu";
                               if (idx >= 0) {
                                 next[idx] = {
@@ -3832,7 +3842,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     GIA CÔNG IN/THÊU{loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? " ÁO:" : loaiInTheu === "quan" ? " QUẦN:" : ":") : ":"}
                   </span>
                   {(() => {
-                    const inTheuCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
+                    const inTheuCurrent =
+                      visiblePhanCong.find(k => isInTheuStageEntry(k)) ||
+                      ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isInTheuStageEntry(k));
                     const inTheuOpts = getDoiTuongOptions(congDoanInTheu || "In/Thêu", loaiSP, nhanVienOptions, mergedDoiTacList);
                     return (
                       <SearchableAssigneeSelect
@@ -3842,31 +3854,26 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         fallbackLabel={inTheuCurrent?.nguoiTen || inTheuCurrent?.nguoiMa}
                         options={inTheuOpts}
                         onChange={(selectedVal) => {
-                          setPhanCong(p => {
-                            const next = [...(p as any[])];
-                            const idx = next.findIndex(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
-                            const nv = nhanVienOptions.find(n => n.ma === selectedVal);
-                            const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
-                            const selectedTen = nv?.ten || dt?.tenDonVi || selectedVal;
-
-                            if (idx >= 0) {
-                              next[idx] = { ...next[idx], nguoiMa: selectedVal, nguoiTen: selectedTen };
-                            } else {
-                              // Thêm mới nếu chưa có
-                              const baseName = congDoanInTheu || "In/Thêu";
-                              const suffix = loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? " Áo" : loaiInTheu === "quan" ? " Quần" : "") : "";
-                              next.push({
-                                id: loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? "in_theu_ao" : loaiInTheu === "quan" ? "in_theu_quan" : "in_theu") : "in_theu",
-                                tenCongDoan: `${baseName}${suffix}`,
-                                loaiNguoi: "xuong_ngoai",
+                          const nv = nhanVienOptions.find(n => n.ma === selectedVal);
+                          const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
+                          const selectedTen = selectedVal ? (nv?.ten || dt?.tenDonVi || selectedVal) : "";
+                          const activeType = congDoanInTheu || (selectedVal ? "In" : "");
+                          if (selectedVal && !congDoanInTheu) {
+                            setCongDoanInTheu("In");
+                          }
+                          setPhanCong(p =>
+                            upsertOutsourceStageInPhanCong(
+                              p,
+                              "in_theu",
+                              {
                                 nguoiMa: selectedVal,
                                 nguoiTen: selectedTen,
-                                donGia: 0,
-                                soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra"
-                              });
-                            }
-                            return next as any;
-                          });
+                                inTheuType: activeType || "In",
+                                loaiInTheu,
+                              },
+                              loaiSP
+                            )
+                          );
                         }}
                       />
                     );
@@ -3877,14 +3884,28 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       type="number" min={0}
                       placeholder="0" 
                       className="w-full md:w-28 px-2 py-1.5 border border-orange-300 rounded text-sm text-right font-bold tabular-nums text-orange-900"
-                      value={((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""))?.donGia || ""}
+                      value={(
+                        visiblePhanCong.find(k => isInTheuStageEntry(k)) ||
+                        ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isInTheuStageEntry(k))
+                      )?.donGia || ""}
                       onChange={e => {
-                        setPhanCong(p => {
-                          const next = [...(p as any[])];
-                          const idx = next.findIndex(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
-                          if (idx >= 0) next[idx] = { ...next[idx], donGia: parseInt(e.target.value) || 0 };
-                          return next as any;
-                        });
+                        const val = parseInt(e.target.value) || 0;
+                        const activeType = congDoanInTheu || (val > 0 ? "In" : "");
+                        if (val > 0 && !congDoanInTheu) {
+                          setCongDoanInTheu("In");
+                        }
+                        setPhanCong(p =>
+                          upsertOutsourceStageInPhanCong(
+                            p,
+                            "in_theu",
+                            {
+                              donGia: val,
+                              inTheuType: activeType || "In",
+                              loaiInTheu,
+                            },
+                            loaiSP
+                          )
+                        );
                       }}
                     />
                     <span className="text-xs font-bold text-orange-700">đ</span>
@@ -3930,7 +3951,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
               <div className="flex-1 bg-emerald-50/80 border-2 border-emerald-400 p-3 rounded-lg grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-start md:items-center gap-3 shadow-sm min-w-0">
                 <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG ÁO:</span>
                 {(() => {
-                  const mayAoCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
+                  const mayAoCurrent =
+                    visiblePhanCong.find(k => isMayAoStageEntry(k)) ||
+                    ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isMayAoStageEntry(k));
                   const mayAoOpts = getDoiTuongOptions("May Áo", loaiSP, nhanVienOptions, mergedDoiTacList);
                   return (
                     <SearchableAssigneeSelect
@@ -3940,26 +3963,17 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       fallbackLabel={mayAoCurrent?.nguoiTen || mayAoCurrent?.nguoiMa}
                       options={mayAoOpts}
                       onChange={(selectedVal) => {
-                        setPhanCong(p => {
-                          const next = [...(p as any[])];
-                          const idx = next.findIndex(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
-                          const nv = nhanVienOptions.find(n => n.ma === selectedVal);
-                          const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
-                          const ten = nv?.ten || dt?.tenDonVi || selectedVal;
-                          if (idx >= 0) {
-                            next[idx] = { ...next[idx], nguoiMa: selectedVal, nguoiTen: ten };
-                          } else {
-                            next.push({
-                              id: loaiSP?.toLowerCase().includes("bo") ? "may_ao" : "may",
-                              tenCongDoan: loaiSP?.toLowerCase().includes("bo") ? "May Áo" : "May",
-                              nguoiMa: selectedVal,
-                              nguoiTen: ten,
-                              donGia: 0,
-                              trangThaiCD: "chua_bat_dau"
-                            });
-                          }
-                          return next as any;
-                        });
+                        const nv = nhanVienOptions.find(n => n.ma === selectedVal);
+                        const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
+                        const ten = selectedVal ? (nv?.ten || dt?.tenDonVi || selectedVal) : "";
+                        setPhanCong(p =>
+                          upsertOutsourceStageInPhanCong(
+                            p,
+                            "may_ao",
+                            { nguoiMa: selectedVal, nguoiTen: ten },
+                            loaiSP
+                          )
+                        );
                       }}
                     />
                   );
@@ -3970,26 +3984,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     type="number" min={0}
                     placeholder="0" 
                     className="w-full md:w-24 px-2 py-1 border border-emerald-300 rounded text-sm bg-white text-right font-bold text-emerald-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    value={((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao")?.donGia || ""}
+                    value={(
+                      visiblePhanCong.find(k => isMayAoStageEntry(k)) ||
+                      ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isMayAoStageEntry(k))
+                    )?.donGia || ""}
                     onChange={e => {
                       const val = parseInt(e.target.value) || 0;
-                      setPhanCong(p => {
-                        const next = [...(p as any[])];
-                        const idx = next.findIndex(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
-                        if (idx >= 0) {
-                          next[idx] = { ...next[idx], donGia: val };
-                        } else {
-                          next.push({
-                            id: loaiSP?.toLowerCase().includes("bo") ? "may_ao" : "may",
-                            tenCongDoan: loaiSP?.toLowerCase().includes("bo") ? "May Áo" : "May",
-                            donGia: val,
-                            nguoiMa: "",
-                            nguoiTen: "",
-                            trangThaiCD: "chua_bat_dau"
-                          });
-                        }
-                        return next as any;
-                      });
+                      setPhanCong(p =>
+                        upsertOutsourceStageInPhanCong(p, "may_ao", { donGia: val }, loaiSP)
+                      );
                     }}
                   />
                   <span className="text-xs font-bold text-emerald-700">đ</span>
@@ -4001,7 +4004,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 <div className="flex-1 bg-emerald-50/80 border-2 border-emerald-400 p-3 rounded-lg grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-start md:items-center gap-3 shadow-sm min-w-0">
                   <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG QUẦN:</span>
                   {(() => {
-                    const mayQuanCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayQuan" || k.id === "may_quan");
+                    const mayQuanCurrent =
+                      visiblePhanCong.find(k => isMayQuanStageEntry(k)) ||
+                      ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isMayQuanStageEntry(k));
                     const mayQuanOpts = getDoiTuongOptions("May Quần", loaiSP, nhanVienOptions, mergedDoiTacList);
                     return (
                       <SearchableAssigneeSelect
@@ -4011,26 +4016,17 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         fallbackLabel={mayQuanCurrent?.nguoiTen || mayQuanCurrent?.nguoiMa}
                         options={mayQuanOpts}
                         onChange={(selectedVal) => {
-                          setPhanCong(p => {
-                            const next = [...(p as any[])];
-                            const idx = next.findIndex(k => k.id === "mayQuan" || k.id === "may_quan");
-                            const nv = nhanVienOptions.find(n => n.ma === selectedVal);
-                            const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
-                            const ten = nv?.ten || dt?.tenDonVi || selectedVal;
-                            if (idx >= 0) {
-                              next[idx] = { ...next[idx], nguoiMa: selectedVal, nguoiTen: ten };
-                            } else {
-                              next.push({
-                                id: "may_quan",
-                                tenCongDoan: "May Quần",
-                                nguoiMa: selectedVal,
-                                nguoiTen: ten,
-                                donGia: 0,
-                                trangThaiCD: "chua_bat_dau"
-                              });
-                            }
-                            return next as any;
-                          });
+                          const nv = nhanVienOptions.find(n => n.ma === selectedVal);
+                          const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
+                          const ten = selectedVal ? (nv?.ten || dt?.tenDonVi || selectedVal) : "";
+                          setPhanCong(p =>
+                            upsertOutsourceStageInPhanCong(
+                              p,
+                              "may_quan",
+                              { nguoiMa: selectedVal, nguoiTen: ten },
+                              loaiSP
+                            )
+                          );
                         }}
                       />
                     );
@@ -4041,26 +4037,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       type="number" min={0}
                       placeholder="0" 
                       className="w-full md:w-28 px-2 py-1.5 border border-emerald-300 rounded text-sm text-right font-bold tabular-nums text-emerald-900"
-                      value={((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayQuan" || k.id === "may_quan")?.donGia || ""}
+                      value={(
+                        visiblePhanCong.find(k => isMayQuanStageEntry(k)) ||
+                        ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isMayQuanStageEntry(k))
+                      )?.donGia || ""}
                       onChange={e => {
                         const val = parseInt(e.target.value) || 0;
-                        setPhanCong(p => {
-                          const next = [...(p as any[])];
-                          const idx = next.findIndex(k => k.id === "mayQuan" || k.id === "may_quan");
-                          if (idx >= 0) {
-                            next[idx] = { ...next[idx], donGia: val };
-                          } else {
-                            next.push({
-                              id: "may_quan",
-                              tenCongDoan: "May Quần",
-                              donGia: val,
-                              nguoiMa: "",
-                              nguoiTen: "",
-                              trangThaiCD: "chua_bat_dau"
-                            });
-                          }
-                          return next as any;
-                        });
+                        setPhanCong(p =>
+                          upsertOutsourceStageInPhanCong(p, "may_quan", { donGia: val }, loaiSP)
+                        );
                       }}
                     />
                     <span className="text-xs font-bold text-emerald-700">đ</span>
@@ -4222,16 +4207,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             <div className="p-2 bg-blue-50/50 rounded border border-blue-200 flex flex-col gap-2">
                               <div>
                                 <div className="text-[10px] font-bold text-blue-700 mb-1">ÁO - Kho Vải</div>
-                                <select 
-                                  className="w-full px-2 py-1.5 border border-slate-200 text-sm rounded" 
+                                <SearchableFabricSelect
+                                  tone="blue"
+                                  ariaLabel="ÁO - Kho Vải"
                                   value={mau.maVai}
-                                  onChange={(e) => handleChonVai(idx, e.target.value, "ao")}
-                                >
-                                  <option value="">-- Chọn vải --</option>
-                                  {khoVaiReals.map((kv) => (
-                                    <option key={kv.maVT} value={kv.maVT}>{getVaiOptionLabel(kv)}</option>
-                                  ))}
-                                </select>
+                                  options={khoVaiReals}
+                                  getLabel={getVaiOptionLabel}
+                                  isLoading={isKhoVaiLoading}
+                                  onChange={(val) => handleChonVai(idx, val, "ao")}
+                                />
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div>
@@ -4312,16 +4296,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             <>
                               <div>
                                 <label className="text-[10px] font-bold text-slate-500 mb-1 block">Kho Vải Chính</label>
-                                <select 
-                                  className="w-full px-2 py-1.5 border border-slate-200 text-sm rounded" 
+                                <SearchableFabricSelect
+                                  tone="blue"
+                                  ariaLabel="Kho Vải Chính"
                                   value={mau.maVai}
-                                  onChange={(e) => handleChonVai(idx, e.target.value, "ao")}
-                                >
-                                  <option value="">-- Chọn vải --</option>
-                                  {khoVaiReals.map((kv) => (
-                                    <option key={kv.maVT} value={kv.maVT}>{getVaiOptionLabel(kv)}</option>
-                                  ))}
-                                </select>
+                                  options={khoVaiReals}
+                                  getLabel={getVaiOptionLabel}
+                                  isLoading={isKhoVaiLoading}
+                                  onChange={(val) => handleChonVai(idx, val, "ao")}
+                                />
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div>
@@ -4598,16 +4581,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                               <div className="p-2.5 bg-teal-50/50 rounded border border-teal-200 flex flex-col gap-2">
                                 <div>
                                   <div className="text-[10px] font-bold text-teal-800 mb-1">QUẦN - Kho Vải</div>
-                                  <select 
-                                    className="w-full px-2 py-1.5 border border-slate-200 text-sm rounded bg-white font-medium" 
+                                  <SearchableFabricSelect
+                                    tone="teal"
+                                    ariaLabel="QUẦN - Kho Vải"
                                     value={mau.maVaiQuan || ""}
-                                    onChange={(e) => handleChonVai(idx, e.target.value, "quan")}
-                                  >
-                                    <option value="">-- Chọn vải --</option>
-                                    {khoVaiReals.map((kv) => (
-                                      <option key={kv.maVT} value={kv.maVT}>{getVaiOptionLabel(kv)}</option>
-                                    ))}
-                                  </select>
+                                    options={khoVaiReals}
+                                    getLabel={getVaiOptionLabel}
+                                    isLoading={isKhoVaiLoading}
+                                    onChange={(val) => handleChonVai(idx, val, "quan")}
+                                  />
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -4930,10 +4912,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     value={mauCongDoan}
                     onChange={(e) => {
                       const nextId = e.target.value;
+                      const prevTemplateId = mauCongDoan;
                       setMauCongDoan(nextId);
                       const nextStages = dsMauCongDoan.find(x => x.id === nextId)?.giaCong || [];
-                      setPhanCong(nextStages);
-                      const nextInTheu = getInTheuStage(nextStages);
+                      const mergedStages = !prevTemplateId
+                        ? mergeManualOutsourceIntoTemplateStages(nextStages, phanCong, loaiSP)
+                        : nextStages;
+                      setPhanCong(mergedStages);
+                      const nextInTheu = getInTheuStage(mergedStages);
                       if (nextInTheu) {
                         setCongDoanInTheu((IN_THEU_OPTIONS.find(option => nextInTheu.tenCongDoan?.toLowerCase().includes(option.toLowerCase())) || "In") as InTheuOption);
                         setLoaiInTheu(getInTheuTarget(nextInTheu));
@@ -4942,6 +4928,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       }
                     }}
                   >
+                    <option value="">-- Chọn mẫu công đoạn --</option>
                     {dsMauCongDoan.map(m => <option key={m.id} value={m.id}>Mẫu: {m.ten}</option>)}
                   </select>
 <button type="button" onClick={() => setShowTaoMauCD(true)} className="px-2 py-1 text-xs bg-violet-600 text-white rounded font-bold hover:bg-violet-700 whitespace-nowrap shadow-sm">+ Tạo mẫu</button>
@@ -4979,7 +4966,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                   const isOutsource = val.startsWith("GC-");
                                   setPhanCong(p => {
                                     const next = [...(p as any[])];
-                                    const actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
+                                    let actualIdx = kh.id ? next.findIndex(x => x.id === kh.id) : -1;
+                                    if (actualIdx === -1) {
+                                      actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
+                                    }
                                     if (actualIdx !== -1) {
                                       next[actualIdx] = {
                                         ...next[actualIdx],
@@ -5003,7 +4993,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             onChange={(e) => {
                               setPhanCong(p => {
                                 const next = [...(p as any[])];
-                                const actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
+                                let actualIdx = kh.id ? next.findIndex(x => x.id === kh.id) : -1;
+                                if (actualIdx === -1) {
+                                  actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
+                                }
                                 if (actualIdx !== -1) {
                                   next[actualIdx] = { ...next[actualIdx], donGia: parseInt(e.target.value) || 0 };
                                 }
@@ -5026,8 +5019,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     {formatVND(giaCong1SP)}
                   </div>
                   <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex justify-between items-center relative z-10">
-                     <div><span className="opacity-70">Nội bộ:</span> <span className="text-slate-100 ml-1">{formatVND((Array.isArray(phanCong) ? phanCong : []).filter(kh => !isOutsourceStage(kh.tenCongDoan)).reduce((sum, kh) => sum + (kh.donGia || 0), 0))}</span></div>
-                     <div><span className="opacity-70">Gia công ngoài:</span> <span className="text-slate-100 ml-1">{formatVND((Array.isArray(phanCong) ? phanCong : []).filter(kh => isOutsourceStage(kh.tenCongDoan)).reduce((sum, kh) => sum + (kh.donGia || 0), 0))}</span></div>
+                     <div><span className="opacity-70">Nội bộ:</span> <span className="text-slate-100 ml-1">{formatVND(visiblePhanCong.filter(kh => !isOutsourceStage(kh.tenCongDoan)).reduce((sum, kh) => sum + (kh.donGia || 0), 0))}</span></div>
+                     <div><span className="opacity-70">Gia công ngoài:</span> <span className="text-slate-100 ml-1">{formatVND(visiblePhanCong.filter(kh => isOutsourceStage(kh.tenCongDoan)).reduce((sum, kh) => sum + (kh.donGia || 0), 0))}</span></div>
                   </div>
                 </div>
               </div>
