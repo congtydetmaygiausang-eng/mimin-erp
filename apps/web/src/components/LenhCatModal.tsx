@@ -48,6 +48,7 @@ import { loadSharedSizeRatioPresets, type SizeRatioPreset } from "@/lib/size-rat
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ui/ChonPhieuInModal";
 import {
+  applyLenhCatAccessoryDefaults,
   applyShirtPressingDefaults,
   buildLenhCatPhuLieuFromBom,
   calculateLenhCatCogsSummary,
@@ -2286,7 +2287,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       bomItems: currentBomItems,
       hasBomConfig: currentInitialized,
     });
-    const rows = applyShirtPressingDefaults(bomRows, loaiSP, effectiveOrderQty, khoPhuLieuReals);
+    const withPressing = applyShirtPressingDefaults(bomRows, loaiSP, effectiveOrderQty, khoPhuLieuReals);
+    const rows = applyLenhCatAccessoryDefaults(
+      withPressing,
+      loaiSP,
+      effectiveOrderQty,
+      khoPhuLieuReals,
+      KHO_VAT_TU
+    );
     prevLoaiSPForPressingRef.current = loaiSP;
     prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
 
