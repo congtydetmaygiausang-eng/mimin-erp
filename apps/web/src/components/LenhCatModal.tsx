@@ -25,6 +25,19 @@ import { useSession, type AppUser } from "@/components/session-provider";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
+import {
+  computeAllPartnerMonthlyStats,
+  DEFAULT_SAN_LUONG_TOI_THIEU,
+  extractMonthKey,
+  formatMonthShort,
+  getCurrentMonthKey,
+  type PartnerSanLuongStats,
+} from "@/lib/san-luong-gia-cong-utils";
+import {
+  loadSanLuongTargetsFromSupabase,
+  readLocalSanLuongTargets,
+  subscribeSanLuongTargetsSync,
+} from "@/app/(main)/to-may-work/san-luong-targets";
 import { getInTheuTarget } from "@/lib/production-stage-order";
 import { isInTheuStageEntry } from "@/lib/in-theu-display";
 import { AIMockupModal } from "@/components/AIMockupModal";
@@ -329,26 +342,49 @@ const INTERNAL_NAMES: Record<string, string> = {
   "KHO_THANH_PHAM": "Kho thành phẩm",
 };
 
-const toOutsourceOption = (dt: DoiTacGiaCong, suffix: string): AssigneeOption => ({
-  ma: dt.ma,
-  ten: `${dt.ma} - ${dt.tenDonVi} (${suffix})`,
-  keywords: [dt.nguoiLienHe, dt.sdt, dt.chuyenMon, ...(dt.chuyenMonChiTiet || []), dt.ghiChu].filter(Boolean).join(" "),
-});
+const toOutsourceOption = (
+  dt: DoiTacGiaCong,
+  suffix: string,
+  partnerQuotaMap?: Record<string, PartnerSanLuongStats>,
+  monthLabel?: string
+): AssigneeOption => {
+  const stat = partnerQuotaMap?.[dt.ma.trim().toUpperCase()];
+  return {
+    ma: dt.ma,
+    ten: `${dt.ma} - ${dt.tenDonVi} (${suffix})`,
+    keywords: [dt.nguoiLienHe, dt.sdt, dt.chuyenMon, ...(dt.chuyenMonChiTiet || []), dt.ghiChu].filter(Boolean).join(" "),
+    ...(stat && monthLabel
+      ? {
+          quota: {
+            daNhan: stat.sanLuongDaNhan,
+            toiThieu: stat.sanLuongToiThieu,
+            chenhLech: stat.chenhLech,
+            monthLabel,
+            soLenh: stat.soLenh,
+          },
+        }
+      : {}),
+  };
+};
 
 const getAllOutsourceOptions = (
   doiTacList: DoiTacGiaCong[] = DOI_TAC_GIA_CONG,
   suffix = "Gia công ngoài",
-  excludePrefix?: string
+  excludePrefix?: string,
+  partnerQuotaMap?: Record<string, PartnerSanLuongStats>,
+  monthLabel?: string
 ): AssigneeOption[] =>
   doiTacList
     .filter(dt => !excludePrefix || !dt.ma.startsWith(excludePrefix))
-    .map(dt => toOutsourceOption(dt, suffix));
+    .map(dt => toOutsourceOption(dt, suffix, partnerQuotaMap, monthLabel));
 
 const getDoiTuongOptions = (
   tenCongDoan: string,
   loaiSP: string,
   nhanVienOptions: NhanVienOption[],
-  doiTacList: DoiTacGiaCong[] = DOI_TAC_GIA_CONG
+  doiTacList: DoiTacGiaCong[] = DOI_TAC_GIA_CONG,
+  partnerQuotaMap?: Record<string, PartnerSanLuongStats>,
+  monthLabel?: string
 ): AssigneeOption[] => {
   const cd = (tenCongDoan || "").toLowerCase();
   const staffOptions: AssigneeOption[] = nhanVienOptions.map(nv => ({
@@ -413,32 +449,32 @@ const getDoiTuongOptions = (
     return [
       ...doiTacList
         .filter(dt => dt.ma.startsWith("GC-TRU") || (dt.chuyenMonChiTiet && dt.chuyenMonChiTiet.includes("May áo trụ")))
-        .map(dt => toOutsourceOption(dt, "Gia công Trụ")),
-      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-TRU"),
+        .map(dt => toOutsourceOption(dt, "Gia công Trụ", partnerQuotaMap, monthLabel)),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-TRU", partnerQuotaMap, monthLabel),
     ];
   }
   if (cd.includes("tròn") || cd.includes("tron") || (cd.includes("may áo") && (loaiSP === "AoCoTron" || loaiSP === "BoCoTron"))) {
     return [
       ...doiTacList
         .filter(dt => dt.ma.startsWith("GC-TRON") || (dt.chuyenMonChiTiet && dt.chuyenMonChiTiet.includes("May áo tròn")))
-        .map(dt => toOutsourceOption(dt, "Gia công Tròn")),
-      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-TRON"),
+        .map(dt => toOutsourceOption(dt, "Gia công Tròn", partnerQuotaMap, monthLabel)),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-TRON", partnerQuotaMap, monthLabel),
     ];
   }
   if (cd.includes("quần") || cd.includes("quan")) {
     return [
       ...doiTacList
         .filter(dt => dt.ma.startsWith("GC-QUAN"))
-        .map(dt => toOutsourceOption(dt, "Gia công Quần")),
-      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-QUAN"),
+        .map(dt => toOutsourceOption(dt, "Gia công Quần", partnerQuotaMap, monthLabel)),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-QUAN", partnerQuotaMap, monthLabel),
     ];
   }
   if (cd.includes("in") || cd.includes("thêu") || cd.includes("dập")) {
     return [
       ...doiTacList
         .filter(dt => dt.ma.startsWith("GC-IN"))
-        .map(dt => toOutsourceOption(dt, "Gia công In/Thêu")),
-      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài - In/Thêu", "GC-IN"),
+        .map(dt => toOutsourceOption(dt, "Gia công In/Thêu", partnerQuotaMap, monthLabel)),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài - In/Thêu", "GC-IN", partnerQuotaMap, monthLabel),
     ];
   }
 
@@ -446,7 +482,7 @@ const getDoiTuongOptions = (
     // Chỉ hiển thị các xưởng may nếu không phải in/thêu
     return doiTacList
       .filter(dt => dt.ma.startsWith("GC-TRU") || dt.ma.startsWith("GC-TRON") || dt.ma.startsWith("GC-QUAN") || dt.ma.startsWith("GC-ALL"))
-      .map(dt => toOutsourceOption(dt, "Gia công"));
+      .map(dt => toOutsourceOption(dt, "Gia công", partnerQuotaMap, monthLabel));
   }
 
   return [
@@ -1240,6 +1276,59 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const [tongSL, setTongSL] = useState<number | "">("");
   const [tongSLThucTe, setTongSLThucTe] = useState<number | "">("");
   const [ngayBatDau, setNgayBatDau] = useState(() => new Date().toISOString().split("T")[0]);
+  const [sanLuongTargets, setSanLuongTargets] = useState<Record<string, number>>(() =>
+    readLocalSanLuongTargets(DEFAULT_SAN_LUONG_TOI_THIEU)
+  );
+  const quotaSenderIdRef = useRef<string>(`lc-quota-${Math.random().toString(36).slice(2, 8)}`);
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const refreshTargets = async () => {
+      try {
+        const res = await loadSanLuongTargetsFromSupabase(DEFAULT_SAN_LUONG_TOI_THIEU);
+        if (active) setSanLuongTargets(res.targets);
+      } catch {}
+    };
+    void refreshTargets();
+    const unsub = subscribeSanLuongTargetsSync({
+      senderId: quotaSenderIdRef.current,
+      onRemoteChange: () => {
+        void refreshTargets();
+      },
+    });
+    const onFocusOrAuth = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refreshTargets();
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", onFocusOrAuth);
+      window.addEventListener("mimin_auth_changed", onFocusOrAuth);
+    }
+    return () => {
+      active = false;
+      unsub();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onFocusOrAuth);
+        window.removeEventListener("mimin_auth_changed", onFocusOrAuth);
+      }
+    };
+  }, [isOpen]);
+
+  const quotaMonthKey = useMemo(
+    () => extractMonthKey(ngayBatDau) || getCurrentMonthKey(),
+    [ngayBatDau]
+  );
+  const quotaMonthLabel = useMemo(() => formatMonthShort(quotaMonthKey), [quotaMonthKey]);
+  const partnerQuotaByCode = useMemo(
+    () =>
+      computeAllPartnerMonthlyStats({
+        dsLenhCat,
+        partners: mergedDoiTacList,
+        targets: sanLuongTargets,
+        monthKey: quotaMonthKey,
+      }).byPartnerCode,
+    [dsLenhCat, mergedDoiTacList, sanLuongTargets, quotaMonthKey]
+  );
   const [sdtLienHe, setSdtLienHe] = useState("");
   const [hanHoanThanh, setHanHoanThanh] = useState(() => {
     const d = new Date();
@@ -3825,7 +3914,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   </span>
                   {(() => {
                     const inTheuCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
-                    const inTheuOpts = getDoiTuongOptions(congDoanInTheu || "In/Thêu", loaiSP, nhanVienOptions, mergedDoiTacList);
+                    const inTheuOpts = getDoiTuongOptions(congDoanInTheu || "In/Thêu", loaiSP, nhanVienOptions, mergedDoiTacList, partnerQuotaByCode, quotaMonthLabel);
                     return (
                       <SearchableAssigneeSelect
                         tone="orange"
@@ -3923,7 +4012,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG ÁO:</span>
                 {(() => {
                   const mayAoCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
-                  const mayAoOpts = getDoiTuongOptions("May Áo", loaiSP, nhanVienOptions, mergedDoiTacList);
+                  const mayAoOpts = getDoiTuongOptions("May Áo", loaiSP, nhanVienOptions, mergedDoiTacList, partnerQuotaByCode, quotaMonthLabel);
                   return (
                     <SearchableAssigneeSelect
                       tone="emerald"
@@ -3994,7 +4083,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG QUẦN:</span>
                   {(() => {
                     const mayQuanCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayQuan" || k.id === "may_quan");
-                    const mayQuanOpts = getDoiTuongOptions("May Quần", loaiSP, nhanVienOptions, mergedDoiTacList);
+                    const mayQuanOpts = getDoiTuongOptions("May Quần", loaiSP, nhanVienOptions, mergedDoiTacList, partnerQuotaByCode, quotaMonthLabel);
                     return (
                       <SearchableAssigneeSelect
                         tone="emerald"
@@ -4956,7 +5045,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             ) : (isOutsourceStage(kh.tenCongDoan) ? "GC" : "NV")}
                           </div>
                           {(() => {
-                            const stageOpts = getDoiTuongOptions(kh.tenCongDoan, loaiSP, nhanVienOptions, mergedDoiTacList);
+                            const stageOpts = getDoiTuongOptions(kh.tenCongDoan, loaiSP, nhanVienOptions, mergedDoiTacList, partnerQuotaByCode, quotaMonthLabel);
                             return (
                               <SearchableAssigneeSelect
                                 ariaLabel={`Chọn phụ trách công đoạn ${kh.tenCongDoan}`}
