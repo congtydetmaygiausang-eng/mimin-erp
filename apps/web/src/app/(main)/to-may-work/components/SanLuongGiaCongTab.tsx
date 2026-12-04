@@ -44,148 +44,20 @@ import {
   saveSanLuongTargetToSupabase,
   subscribeSanLuongTargetsSync,
 } from "../san-luong-targets";
+import {
+  computeAllPartnerMonthlyStats,
+  DEFAULT_SAN_LUONG_TOI_THIEU,
+  getCurrentMonthKey,
+  getNhomGiaCong,
+  isMayPartner,
+  resolveLenhCatDateAndMonth,
+  type NhomGiaCong,
+  type PartnerSanLuongStats,
+} from "@/lib/san-luong-gia-cong-utils";
 
-// Phân loại nhóm đối tác chuyên môn
-export type NhomGiaCong = "may_tru" | "may_tron" | "may_quan" | "theu" | "in" | "may";
+export { DEFAULT_SAN_LUONG_TOI_THIEU, getNhomGiaCong, isMayPartner, type NhomGiaCong };
 
-export function getNhomGiaCong(dt: DoiTacGiaCong): NhomGiaCong {
-  const name = (dt.tenDonVi || "").toLowerCase();
-  const ma = (dt.ma || "").toLowerCase();
-  
-  // 1. Thêu vi tính (tách riêng thêu theo yêu cầu của anh Sang)
-  if (name.includes("thêu") && !name.includes("in/thêu/dập")) {
-    return "theu";
-  }
-  if (ma === "gc-in-002" || ma === "gc-in-006") {
-    // Xưởng thêu chị Hạnh, Xưởng thêu anh Vui
-    return "theu";
-  }
-
-  // 2. In / Dập (tách riêng in theo yêu cầu của anh Sang)
-  if (ma.startsWith("gc-in-") || name.includes("in") || name.includes("dập")) {
-    return "in";
-  }
-
-  // 3. May Quần
-  if (ma.startsWith("gc-quan-") || name.includes("quần")) {
-    return "may_quan";
-  }
-
-  // 4. May Áo Trụ
-  if (ma.startsWith("gc-tru-") || name.includes("trụ")) {
-    return "may_tru";
-  }
-
-  // 5. May Áo Tròn
-  if (ma.startsWith("gc-tron-") || name.includes("tròn")) {
-    return "may_tron";
-  }
-
-  return "may";
-}
-
-export function isMayPartner(dt: DoiTacGiaCong): boolean {
-  const nhom = getNhomGiaCong(dt);
-  return nhom === "may_tru" || nhom === "may_tron" || nhom === "may_quan" || nhom === "may";
-}
-
-// Sản lượng tối thiểu tháng mặc định theo từng xưởng
-export const DEFAULT_SAN_LUONG_TOI_THIEU: Record<string, number> = {
-  // May Áo Trụ
-  "GC-TRU-001": 1500, // Chị Liễu
-  "GC-TRU-002": 1200, // Chị Tý Sơn
-  "GC-TRU-003": 1500, // Anh Duẩn
-  "GC-TRU-005": 1600, // Anh Thông
-  "GC-TRU-006": 1200, // Cô Cúc
-  "GC-TRU-007": 1500, // Anh Sản
-  "GC-TRU-008": 1500, // GC chị Vân cổ tròn trụ
-  
-  // May Áo Tròn
-  "GC-TRON-001": 1500, // Anh Trai
-  "GC-TRON-002": 1200, // Chị Hằng
-  "GC-TRON-003": 1200, // Anh Chiến
-  "GC-TRON-004": 1200, // Anh Thuận
-  "GC-TRON-005": 1200, // Anh Quang
-  "GC-TRON-006": 1200, // GC cô Liên cổ tròn
-  "GC-TRON-015": 1200, // Xưởng may áo tròn anh Lanh
-  
-  // May Quần
-  "GC-QUAN-001": 2000, // Chị Dung
-  "GC-QUAN-002": 1500, // Chị Minh Vy
-  "GC-QUAN-003": 1600, // Anh Thơ
-  "GC-QUAN-004": 1500, // Chị Hương
-
-  // May Chung / Đa Năng
-  "GC-ALL-01": 1500, // Xưởng may anh Long
-
-  // XƯỞNG THÊU (Tách riêng)
-  "GC-IN-002": 2500, // Thêu chị Hạnh
-  "GC-IN-006": 3000, // Thêu anh Vui
-
-  // XƯỞNG IN (Tách riêng)
-  "GC-IN-001": 2000, // In/thêu/dập Bảo Ngân
-  "GC-IN-003": 3000, // In/dập Thanh Sơn
-  "GC-IN-004": 3000, // In chuyển nhiệt Tiến Đạt
-  "GC-IN-007": 1500, // In anh Trung Nha Trang
-};
-
-interface SanLuongItem {
-  doiTac: DoiTacGiaCong;
-  nhom: NhomGiaCong;
-  sanLuongToiThieu: number;
-  sanLuongDaNhan: number;
-  sanLuongHoanThanh: number;
-  sanLuongDangMay: number;
-  soLenh: number;
-  tiLe: number;
-  chenhLech: number; // daNhan - toiThieu
-  trangThai: "DU_HANG" | "THIEU_HANG";
-  dsLenh: {
-    lcId: string;
-    maSP: string;
-    tenSP: string;
-    soLuong: number;
-    trangThaiCD: string;
-    ngay: string;
-    donGia: number;
-    congDoan: string;
-  }[];
-}
-
-// Matching hàm thông minh giữa tên xưởng trong lệnh cắt và đối tác gia công
-function isMatchPartner(pcNguoiTen: string, pcNguoiMa: string, partner: DoiTacGiaCong): boolean {
-  if (!pcNguoiTen && !pcNguoiMa) return false;
-  if (pcNguoiMa && pcNguoiMa.toLowerCase() === partner.ma.toLowerCase()) return true;
-  
-  const cleanName = (pcNguoiTen || "").toLowerCase().trim();
-  const pName = (partner.tenDonVi || "").toLowerCase().trim();
-  const pContact = (partner.nguoiLienHe || "").toLowerCase().trim();
-
-  if (cleanName.includes(pName) || pName.includes(cleanName)) return true;
-  if (cleanName.includes(pContact) || pContact.includes(cleanName)) return true;
-
-  if (partner.ma === "GC-TRU-005" && (cleanName.includes("thông") || cleanName.includes("thong"))) return true;
-  if (partner.ma === "GC-QUAN-003" && (cleanName.includes("thơ") || cleanName.includes("tho"))) return true;
-  if (partner.ma === "GC-TRON-006" && (cleanName.includes("cô liên") || cleanName.includes("co lien") || cleanName === "cô liên")) return true;
-  if (partner.ma === "GC-TRON-015" && (cleanName.includes("anh lanh") || cleanName.includes("lanh"))) return true;
-  if (partner.ma === "GC-TRU-008" && (cleanName.includes("vân") || cleanName.includes("van anh"))) return true;
-  if (partner.ma === "GC-ALL-01" && (cleanName.includes("anh long") || cleanName.includes("long"))) return true;
-  if (partner.ma === "GC-QUAN-001" && (cleanName.includes("chị dung") || cleanName.includes("chi dung") || cleanName.includes("dung"))) return true;
-  if (partner.ma === "GC-QUAN-004" && (cleanName.includes("hương") || cleanName.includes("huong"))) return true;
-  if (partner.ma === "GC-TRON-001" && (cleanName.includes("trai") || cleanName.includes("nguyễn ngọc trai"))) return true;
-  if (partner.ma === "GC-TRON-003" && (cleanName.includes("chiến") || cleanName.includes("chien"))) return true;
-  if (partner.ma === "GC-TRU-001" && (cleanName.includes("liễu") || cleanName.includes("lieu"))) return true;
-  if (partner.ma === "GC-TRU-002" && (cleanName.includes("tý sơn") || cleanName.includes("ty son"))) return true;
-  if (partner.ma === "GC-TRU-006" && (cleanName.includes("cúc") || cleanName.includes("cuc"))) return true;
-  if (partner.ma === "GC-IN-006" && (cleanName.includes("vui") || cleanName.includes("anh vui"))) return true;
-  if (partner.ma === "GC-IN-002" && (cleanName.includes("hạnh") || cleanName.includes("hanh"))) return true;
-  if (partner.ma === "GC-IN-007" && (cleanName.includes("nha trang") || cleanName.includes("trung"))) return true;
-  if (partner.ma === "GC-IN-003" && (cleanName.includes("thanh sơn") || cleanName.includes("thanh son"))) return true;
-  if (partner.ma === "GC-IN-001" && (cleanName.includes("bảo ngân") || cleanName.includes("bao ngan"))) return true;
-  if (partner.ma === "GC-IN-004" && (cleanName.includes("tiến đạt") || cleanName.includes("tien dat"))) return true;
-
-  return false;
-}
+type SanLuongItem = PartnerSanLuongStats;
 
 interface SanLuongGiaCongTabProps {
   dsLenhCat: LenhCat[];
@@ -246,8 +118,8 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
     };
   }, [refreshTargetsFromSupabase]);
 
-  // 2. Tháng được chọn (Mặc định là 2026-11 hoặc tháng gần nhất)
-  const [selectedMonth, setSelectedMonth] = useState<string>("2026-11");
+  // 2. Tháng được chọn (Mặc định là tháng hiện tại, VD 2026-12)
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
 
   // 3. Phân nhóm chính:
   // - Nếu scope === "MAY_ONLY" => luôn cố định "MAY"
@@ -282,13 +154,15 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
   const [filterStatus, setFilterStatus] = useState<"ALL" | "THIEU_HANG" | "DU_HANG">("ALL");
   const [searchTerm, setSearchTerm] = useState<string>("");
 
-  // Danh sách các tháng có dữ liệu
+  // Danh sách các tháng có dữ liệu (luôn bao gồm tháng hiện tại)
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
+    set.add(getCurrentMonthKey());
     dsLenhCat.forEach((lc) => {
-      const d = lc.ngayTao || lc.hanHoanThanh;
-      if (d && d.length >= 7) {
-        set.add(d.slice(0, 7));
+      if (lc.daAn) return;
+      const { monthKey } = resolveLenhCatDateAndMonth(lc);
+      if (monthKey) {
+        set.add(monthKey);
       }
     });
     set.add("2026-10");
@@ -344,78 +218,14 @@ export function SanLuongGiaCongTab({ dsLenhCat, scope = "MAY_ONLY", defaultGroup
     }
   };
 
-  // Tính toán dữ liệu sản lượng cho từng đối tác
+  // Tính toán dữ liệu sản lượng cho từng đối tác (dùng chung helper chuẩn với Lệnh cắt)
   const sanLuongData: SanLuongItem[] = useMemo(() => {
-    return mergedDoiTacList.map((partner) => {
-      const nhom = getNhomGiaCong(partner);
-      const toiThieu = targets[partner.ma] ?? DEFAULT_SAN_LUONG_TOI_THIEU[partner.ma] ?? 1200;
-      
-      let daNhan = 0;
-      let daHoanThanh = 0;
-      let dangMay = 0;
-      const dsLenh: SanLuongItem["dsLenh"] = [];
-
-      dsLenhCat.forEach((lc) => {
-        // Kiểm tra tháng
-        const dateStr = lc.ngayTao || lc.hanHoanThanh || "";
-        if (selectedMonth !== "ALL" && !dateStr.startsWith(selectedMonth)) {
-          return;
-        }
-
-        // Kiểm tra xem lệnh này có giao cho partner này không
-        (lc.phanCong || []).forEach((pc: any) => {
-          if (isMatchPartner(pc.nguoiTen, pc.nguoiMa, partner)) {
-            // Xác định số lượng chính xác theo công đoạn
-            let sl = pc.soLuong || 0;
-            if (sl === 0) {
-              if (pc.id === "may_ao" || pc.tenCongDoan?.toLowerCase().includes("áo")) {
-                sl = lc.tongSLThucTeAo || lc.tongSL || 0;
-              } else if (pc.id === "may_quan" || pc.tenCongDoan?.toLowerCase().includes("quần")) {
-                sl = lc.tongSLThucTeQuan || lc.tongSL || 0;
-              } else {
-                sl = lc.tongSLThucTe || lc.tongSL || 0;
-              }
-            }
-
-            daNhan += sl;
-            if (pc.trangThaiCD === "hoan_thanh") {
-              daHoanThanh += sl;
-            } else {
-              dangMay += sl;
-            }
-
-            dsLenh.push({
-              lcId: lc.id,
-              maSP: lc.maSP || "SP",
-              tenSP: lc.tenSP || "Sản phẩm",
-              soLuong: sl,
-              trangThaiCD: pc.trangThaiCD || "cho_giao",
-              ngay: dateStr,
-              donGia: pc.donGia || 0,
-              congDoan: pc.tenCongDoan || "Gia công",
-            });
-          }
-        });
-      });
-
-      const chenhLech = daNhan - toiThieu;
-      const tiLe = toiThieu > 0 ? Math.round((daNhan / toiThieu) * 100) : 100;
-      const trangThai = daNhan >= toiThieu ? "DU_HANG" : "THIEU_HANG";
-
-      return {
-        doiTac: partner,
-        nhom,
-        sanLuongToiThieu: toiThieu,
-        sanLuongDaNhan: daNhan,
-        sanLuongHoanThanh: daHoanThanh,
-        sanLuongDangMay: dangMay,
-        soLenh: dsLenh.length,
-        tiLe,
-        chenhLech,
-        trangThai,
-        dsLenh,
-      };
-    });
+    return computeAllPartnerMonthlyStats({
+      dsLenhCat,
+      partners: mergedDoiTacList,
+      targets,
+      monthKey: selectedMonth,
+    }).items;
   }, [targets, selectedMonth, dsLenhCat, mergedDoiTacList]);
 
   // Bộ lọc hiển thị theo Scope và Nhóm

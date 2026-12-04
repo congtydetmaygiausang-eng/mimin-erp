@@ -1,9 +1,18 @@
 import type { DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 
+export interface AssigneeQuotaInfo {
+  daNhan: number;
+  toiThieu: number;
+  chenhLech: number;
+  monthLabel: string;
+  soLenh?: number;
+}
+
 export interface AssigneeOption {
   ma: string;
   ten: string;
   keywords?: string;
+  quota?: AssigneeQuotaInfo;
 }
 
 /**
@@ -30,8 +39,11 @@ export function filterAssigneeOptions<T extends AssigneeOption>(
 
   const terms = normalizedQuery.split(/\s+/).filter(Boolean);
   return options.filter((opt) => {
+    const quotaKeywords = opt.quota
+      ? (opt.quota.chenhLech < 0 ? "thieu thieu hang" : "du du hang")
+      : "";
     const haystack = normalizeSearchText(
-      `${opt.ma} ${opt.ten} ${opt.keywords || ""}`
+      `${opt.ma} ${opt.ten} ${opt.keywords || ""} ${quotaKeywords}`
     );
     return terms.every((term) => haystack.includes(term));
   });
