@@ -325,6 +325,11 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
   }> = [];
   const errors: string[] = [];
 
+  if (drafts.length === 0) {
+    errors.push("Vui lòng chạm chọn ít nhất 1 khâu công việc bạn đã làm hôm nay.");
+    return { valid, errors };
+  }
+
   drafts.forEach((draft, idx) => {
     const def = KHAU_DEF_MAP.get(draft.khau);
     const label = def ? def.label : draft.khau;

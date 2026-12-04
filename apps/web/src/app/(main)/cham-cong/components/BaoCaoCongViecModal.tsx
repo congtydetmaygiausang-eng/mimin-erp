@@ -2,15 +2,17 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   Camera,
   CheckCircle2,
   ClipboardCheck,
   Clock3,
+  HelpCircle,
   Layers,
+  MessageSquareHeart,
   Package,
   Palette,
   Plus,
-  Scissors,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -60,16 +62,6 @@ interface BaoCaoCongViecModalProps {
     chamCongId?: string;
     replaceForDay?: boolean;
   }) => Promise<{ ok: boolean; synced: boolean; savedCount: number; error?: string }>;
-}
-
-function guessDefaultKhau(boPhan?: string): KhauBaoCao {
-  const b = (boPhan || "").toLowerCase();
-  if (b.includes("media") || b.includes("hình ảnh") || b.includes("marketing")) return "media";
-  if (b.includes("cắt") || b.includes("cat")) return "cat";
-  if (b.includes("khuy") || b.includes("nút")) return "khuy_nut";
-  if (b.includes("gấp") || b.includes("đóng gói") || b.includes("kho thành phẩm")) return "gap_xep";
-  if (b.includes("ủi") || b.includes("hoàn thiện")) return "ui";
-  return "cat";
 }
 
 function createEmptyRow(khau: KhauBaoCao, hours: number): BaoCaoDraftItem {
@@ -171,9 +163,23 @@ export function BaoCaoCongViecModal({
         }))
       );
     } else {
-      setRows([createEmptyRow(guessDefaultKhau(activeEmployee.boPhan), suggestedTotalHours)]);
+      // Bắt đầu trống để nhân sự chủ động chọn đúng khâu đã làm hôm nay (hoặc đọc hướng dẫn bên dưới)
+      setRows([]);
     }
-  }, [open, activeEmployee.maNV, activeEmployee.boPhan, ngay, existingReports, suggestedTotalHours]);
+  }, [open, activeEmployee.maNV, ngay, existingReports]);
+
+  // Chạm lần 1: thêm khâu đã làm; chạm lại lần nữa: hủy chọn khâu đó và ẩn toàn bộ form của khâu đó ở bên dưới
+  const handleToggleStageTile = (khau: KhauBaoCao) => {
+    setRows((prev) => {
+      const alreadySelected = prev.some((r) => r.khau === khau);
+      if (alreadySelected) {
+        return prev.filter((r) => r.khau !== khau);
+      }
+      const nextCount = prev.length + 1;
+      const evenHours = Math.max(0.5, Math.round((suggestedTotalHours / nextCount) * 10) / 10);
+      return [...prev, createEmptyRow(khau, evenHours)];
+    });
+  };
 
   const handleAddStageRow = (khau: KhauBaoCao) => {
     setRows((prev) => {
@@ -239,7 +245,6 @@ export function BaoCaoCongViecModal({
   };
 
   const handleRemoveRow = (index: number) => {
-    if (rows.length <= 1) return;
     setRows((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -321,7 +326,7 @@ export function BaoCaoCongViecModal({
         </div>
       }
     >
-      <div className="flex flex-col min-h-full">
+      <div className="flex flex-col min-h-full bg-white dark:bg-[#1C2128]">
         {/* Phần nội dung chính cuộn mượt */}
         <div className="flex-1 p-3.5 sm:p-5 space-y-4">
           {/* 1. Thanh Thông tin nhân sự & Ngày gọn gàng */}
@@ -390,12 +395,14 @@ export function BaoCaoCongViecModal({
             </div>
           </div>
 
-          {/* 2. Lưới 6 khâu chọn nhanh (chạm 1 phát thêm khâu) */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              <span>Thêm nhanh khâu đã làm hôm nay</span>
-              <span className="text-teal-700 font-extrabold normal-case">
-                Đang khai báo: {rows.length} khâu
+          {/* 2. Lưới 6 khâu chọn nhanh (chạm để chọn, chạm lại lần nữa để hủy chọn) */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <span>Chọn khâu đã làm hôm nay</span>
+              <span className="text-teal-700 dark:text-teal-300 font-extrabold normal-case">
+                {rows.length > 0
+                  ? `Đang chọn ${rows.length} khâu (chạm lại để hủy)`
+                  : "Chưa chọn khâu nào"}
               </span>
             </div>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
@@ -406,20 +413,23 @@ export function BaoCaoCongViecModal({
                   <button
                     key={def.key}
                     type="button"
-                    onClick={() => handleAddStageRow(def.key)}
-                    className={`px-2.5 py-2 rounded-xl border text-left transition cursor-pointer flex flex-col gap-0.5 ${
+                    aria-pressed={isSelected}
+                    onClick={() => handleToggleStageTile(def.key)}
+                    className={`px-2.5 py-2 rounded-xl border text-left transition cursor-pointer flex flex-col gap-0.5 active:scale-95 ${
                       isMedia
                         ? isSelected
-                          ? "bg-violet-600 text-white border-violet-600 shadow-xs"
+                          ? "bg-violet-600 text-white border-violet-600 shadow-xs ring-2 ring-violet-300 dark:ring-violet-700"
                           : "bg-violet-50/70 text-violet-800 border-violet-200 hover:bg-violet-100"
                         : isSelected
-                          ? "bg-teal-600 text-white border-teal-600 shadow-xs"
+                          ? "bg-teal-600 text-white border-teal-600 shadow-xs ring-2 ring-teal-300 dark:ring-teal-700"
                           : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400 hover:bg-teal-50/50"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-black truncate">{def.label}</span>
-                      {isMedia ? (
+                      {isSelected ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-white" />
+                      ) : isMedia ? (
                         <Camera className="w-3.5 h-3.5 shrink-0 opacity-85" />
                       ) : def.key === "gap_xep" ? (
                         <Package className="w-3.5 h-3.5 shrink-0 opacity-85" />
@@ -429,10 +439,10 @@ export function BaoCaoCongViecModal({
                     </div>
                     <span
                       className={`text-[10px] font-medium ${
-                        isSelected ? "text-white/85" : "text-slate-400"
+                        isSelected ? "text-white/90" : "text-slate-400"
                       }`}
                     >
-                      Đơn vị: {def.unit}
+                      {isSelected ? "Đã chọn · Bấm hủy" : `Đơn vị: ${def.unit}`}
                     </span>
                   </button>
                 );
@@ -440,7 +450,57 @@ export function BaoCaoCongViecModal({
             </div>
           </div>
 
-          {/* 3. Danh sách Card từng khâu */}
+          {/* 3. Khi chưa chọn khâu nào (hoặc vừa hủy chọn hết) -> Hiện hướng dẫn rõ ràng thay vì form trống */}
+          {rows.length === 0 ? (
+            <div className="rounded-2xl border-2 border-dashed border-teal-300/80 bg-gradient-to-br from-teal-50/70 via-white to-amber-50/50 dark:from-teal-950/20 dark:via-slate-900 dark:to-amber-950/10 p-4 sm:p-5 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-900/50 dark:text-teal-300 flex items-center justify-center shrink-0">
+                  <HelpCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                    Hướng dẫn chọn đúng công việc đã làm hôm nay
+                  </h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                    Hãy chọn đúng khâu bạn đã trực tiếp thực hiện trong ca làm việc hôm nay để công ty thống kê đúng sản lượng thực tế và điều phối nhân lực kịp thời.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-200">
+                <div className="rounded-xl bg-white/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2.5 flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                    1
+                  </span>
+                  <span>
+                    <b>Chạm chọn khâu</b> bạn đã làm ở phía trên (Cắt, Khuy nút, Ủi, Gấp xếp, Media hoặc Khác).
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2.5 flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                    2
+                  </span>
+                  <span>
+                    <b>Lỡ chọn nhầm?</b> Chạm lại vào ô khâu đang bật màu xanh một lần nữa để <b>hủy chọn</b>.
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2.5 flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                    3
+                  </span>
+                  <span>
+                    Có thể chọn <b>nhiều khâu cùng ngày</b> (ví dụ sáng làm Khuy nút, chiều phụ Ủi).
+                  </span>
+                </div>
+                <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 p-2.5 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Nếu gặp <b>khó khăn, thiếu phụ liệu hoặc máy trục trặc</b>, hãy ghi ở mục chia sẻ bên trong từng khâu để công ty tìm hướng xử lý giúp bạn.
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
           <div className="space-y-3">
             {rows.map((row, idx) => {
               const def = KHAU_DEF_MAP.get(row.khau) || KHAU_BAO_CAO_DEFS[0];
@@ -538,16 +598,15 @@ export function BaoCaoCongViecModal({
                       >
                         + Thêm dòng
                       </button>
-                      {rows.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveRow(idx)}
-                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100/70 cursor-pointer"
-                          title="Xóa khâu này"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRow(idx)}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100/70 cursor-pointer"
+                        title="Hủy chọn / Xóa khâu này"
+                        aria-label={`Hủy khâu ${def.label}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
 
@@ -557,11 +616,11 @@ export function BaoCaoCongViecModal({
                       /* KHÂU ỦI & GẤP XẾP: Nhập chi tiết 4 loại (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ) */
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <label className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                            <Layers className="w-3.5 h-3.5 text-teal-600" />
-                            <span>Chi tiết số lượng theo loại SP ({def.label}) *</span>
+                          <label className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 min-w-0">
+                            <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                            <span>Chi tiết theo loại ({def.label}) *</span>
                           </label>
-                          <span className="px-2.5 py-0.5 rounded-full bg-teal-600 text-white text-xs font-black tabular-nums">
+                          <span className="px-2.5 py-0.5 rounded-full bg-teal-600 text-white text-xs font-black tabular-nums whitespace-nowrap shrink-0">
                             Tổng: {effectiveQty.toLocaleString("vi-VN")} SP
                           </span>
                         </div>
@@ -749,9 +808,9 @@ export function BaoCaoCongViecModal({
                       </div>
                     )}
 
-                    {/* Hàng thông số phụ chung (Lỗi + Giờ làm + Lệnh cắt nếu breakdown + Ghi chú) */}
+                    {/* Hàng thông số phụ chung (Lỗi + Giờ làm + Lệnh cắt nếu breakdown) */}
                     <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-                      <div className="sm:col-span-2">
+                      <div className="sm:col-span-3">
                         <label className="text-[10px] font-bold text-slate-500 block mb-1">
                           {isMedia ? "Cần chỉnh lại" : "Lỗi (SP)"}
                         </label>
@@ -765,7 +824,7 @@ export function BaoCaoCongViecModal({
                         />
                       </div>
 
-                      <div className="sm:col-span-2">
+                      <div className="sm:col-span-3">
                         <label className="text-[10px] font-bold text-slate-500 block mb-1">
                           Số giờ làm
                         </label>
@@ -781,7 +840,7 @@ export function BaoCaoCongViecModal({
                       </div>
 
                       {hasBreakdown && (
-                        <div className="col-span-2 sm:col-span-4">
+                        <div className="col-span-2 sm:col-span-6">
                           <label className="text-[10px] font-bold text-slate-500 block mb-1">
                             Lệnh cắt / Mã hàng (tùy chọn)
                           </label>
@@ -806,29 +865,39 @@ export function BaoCaoCongViecModal({
                           </select>
                         </div>
                       )}
+                    </div>
 
-                      <div className={`col-span-2 ${hasBreakdown ? "sm:col-span-4" : "sm:col-span-8"}`}>
-                        <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                          Ghi chú / Khó khăn
-                        </label>
-                        <input
-                          type="text"
-                          value={row.ghiChu || ""}
-                          onChange={(e) => handleUpdateRow(idx, { ghiChu: e.target.value })}
-                          placeholder={
-                            isMedia
-                              ? "VD: Retouch xong BST Polo..."
-                              : "VD: Thiếu nút, chờ hàng..."
-                          }
-                          className="input h-8 text-xs w-full"
-                        />
+                    {/* Khu vực Ghi chú khó khăn & Chia sẻ đến công ty để cùng tìm hướng xử lý */}
+                    <div className="rounded-xl border border-amber-200/80 bg-amber-50/45 dark:border-amber-800/50 dark:bg-amber-950/15 p-2.5 space-y-1.5">
+                      <div className="flex items-start gap-1.5">
+                        <MessageSquareHeart className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <label className="text-[11px] font-extrabold text-amber-900 dark:text-amber-300 block leading-tight">
+                            Khó khăn &amp; Chia sẻ gửi công ty
+                          </label>
+                          <p className="text-[10px] text-amber-800/80 dark:text-amber-200/80 mt-0.5 leading-snug">
+                            Nếu gặp khó khăn về máy móc, thiếu phụ liệu, chờ hàng hay cần hỗ trợ nhân lực, hãy chia sẻ lại — công ty sẽ lắng nghe và tìm hướng xử lý giúp bạn.
+                          </p>
+                        </div>
                       </div>
+                      <textarea
+                        rows={3}
+                        value={row.ghiChu || ""}
+                        onChange={(e) => handleUpdateRow(idx, { ghiChu: e.target.value })}
+                        placeholder={
+                          isMedia
+                            ? "VD: Chụp xong BST Polo; mẫu bị nhăn cần ủi kỹ trước khi chụp..."
+                            : "VD: Thiếu nút màu đen, chờ chuyền may chuyển hàng sang chậm, máy vắt sổ bị kẹt chỉ..."
+                        }
+                        className="input min-h-[74px] py-2 text-xs w-full bg-white dark:bg-slate-900 resize-none leading-relaxed"
+                      />
                     </div>
                   </div>
                 </div>
               );
             })}
           </div>
+          )}
         </div>
 
         {/* Sticky Bottom Footer (1 dòng gọn trên cả mobile & desktop, không bao giờ bị cắt) */}
@@ -861,7 +930,9 @@ export function BaoCaoCongViecModal({
               <span>
                 {saving
                   ? "Đang lưu..."
-                  : `Gửi báo cáo (${liveTotals.count} khâu)`}
+                  : liveTotals.count === 0
+                    ? "Chọn khâu để gửi báo cáo"
+                    : `Gửi báo cáo (${liveTotals.count} khâu)`}
               </span>
             </button>
           </div>
