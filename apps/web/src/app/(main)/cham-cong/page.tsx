@@ -802,20 +802,29 @@ export default function ChamCongPage() {
 
       <section className="card p-3 md:p-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex w-full sm:w-fit flex-wrap sm:flex-nowrap rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
-            <TabButton active={tab === "hang-ngay"} onClick={() => setTab("hang-ngay")} icon={CalendarDays}>Chấm công hằng ngày</TabButton>
-            <TabButton active={tab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={TableProperties}>Tổng hợp tháng</TabButton>
-            <TabButton active={tab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>Báo cáo sản lượng</TabButton>
+          <div className="grid grid-cols-3 gap-1 w-full sm:inline-flex sm:w-fit rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
+            <TabButton active={tab === "hang-ngay"} onClick={() => setTab("hang-ngay")} icon={CalendarDays}>
+              <span className="sm:hidden">Hằng ngày</span>
+              <span className="hidden sm:inline">Chấm công hằng ngày</span>
+            </TabButton>
+            <TabButton active={tab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={TableProperties}>
+              <span className="sm:hidden">Tổng hợp</span>
+              <span className="hidden sm:inline">Tổng hợp tháng</span>
+            </TabButton>
+            <TabButton active={tab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>
+              <span className="sm:hidden">Sản lượng</span>
+              <span className="hidden sm:inline">Báo cáo sản lượng</span>
+            </TabButton>
           </div>
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full xl:w-auto">
-            {/* Row 1 on mobile: Month navigator + Reset button */}
-            <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
-              <div className="flex items-center gap-1.5 flex-1 sm:flex-none">
-                <button className="btn-secondary h-10 w-10 p-0 shrink-0" onClick={() => moveMonth(-1)} aria-label="Tháng trước">
+            {/* Row 1 on mobile: Month navigator (+ Admin Reset button) */}
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2 w-full sm:w-auto min-w-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0 sm:flex-none">
+                <button className="btn-secondary h-10 w-9 sm:w-10 p-0 shrink-0" onClick={() => moveMonth(-1)} aria-label="Tháng trước">
                   <ChevronLeft className="mx-auto h-4 w-4" />
                 </button>
-                <input className="input h-10 flex-1 sm:w-40 text-center font-bold text-xs sm:text-sm" type="month" value={monthKey} onChange={(event) => setMonthKey(event.target.value)} />
-                <button className="btn-secondary h-10 w-10 p-0 shrink-0" onClick={() => moveMonth(1)} aria-label="Tháng sau">
+                <input className="input h-10 min-w-0 flex-1 sm:w-40 px-1.5 sm:px-3 text-center font-bold text-xs sm:text-sm" type="month" value={monthKey} onChange={(event) => setMonthKey(event.target.value)} />
+                <button className="btn-secondary h-10 w-9 sm:w-10 p-0 shrink-0" onClick={() => moveMonth(1)} aria-label="Tháng sau">
                   <ChevronRight className="mx-auto h-4 w-4" />
                 </button>
               </div>
@@ -824,9 +833,9 @@ export default function ChamCongPage() {
                 <>
                   <button
                     onClick={() => setShowConfirmReset(true)}
-                    className="flex h-10 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 sm:px-3 text-xs sm:text-sm font-medium text-red-600 transition hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400 dark:hover:bg-red-900/40 shrink-0"
+                    className="flex h-10 items-center gap-1 sm:gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2 sm:px-3 text-xs sm:text-sm font-medium text-red-600 transition hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400 dark:hover:bg-red-900/40 shrink-0"
                   >
-                    <Trash2 className="h-4 w-4" /> <span className="hidden sm:inline">Reset toàn bộ</span><span className="sm:hidden">Reset</span>
+                    <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" /> <span className="hidden sm:inline">Reset toàn bộ</span><span className="sm:hidden">Reset</span>
                   </button>
                   <ConfirmDialog
                     open={showConfirmReset}
@@ -841,24 +850,27 @@ export default function ChamCongPage() {
               )}
             </div>
 
-            {/* Row 2 on mobile: 2 dropdown selects side-by-side */}
-            <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
-              <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={boPhan} onChange={(event) => setBoPhan(event.target.value)}>
-                <option value="all">Tất cả bộ phận</option>
-                {departments.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
-              <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={filterTrangThai} onChange={(event) => setFilterTrangThai(event.target.value as "all" | "dang_lam" | "nghi_viec")}>
-                <option value="all">Tất cả ({nhanSu.length})</option>
-                <option value="dang_lam">Đang làm ({activeEmployeesCount})</option>
-                <option value="nghi_viec">Đã nghỉ ({resignedEmployeesCount})</option>
-              </select>
-            </div>
+            {/* Chỉ hiển thị 2 bộ lọc & thanh tìm kiếm nhân sự cho Admin (tài khoản cá nhân chỉ xem 1 mình) */}
+            {isAdmin && (
+              <>
+                <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
+                  <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={boPhan} onChange={(event) => setBoPhan(event.target.value)}>
+                    <option value="all">Tất cả bộ phận</option>
+                    {departments.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={filterTrangThai} onChange={(event) => setFilterTrangThai(event.target.value as "all" | "dang_lam" | "nghi_viec")}>
+                    <option value="all">Tất cả ({nhanSu.length})</option>
+                    <option value="dang_lam">Đang làm ({activeEmployeesCount})</option>
+                    <option value="nghi_viec">Đã nghỉ ({resignedEmployeesCount})</option>
+                  </select>
+                </div>
 
-            {/* Row 3 on mobile: Full-width search bar */}
-            <label className="relative w-full sm:w-52 xl:flex-none">
-              <Search className="absolute left-3 top-3 h-4 w-4 opacity-50" />
-              <input className="input h-10 pl-9 w-full text-xs sm:text-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm mã hoặc tên NV..." />
-            </label>
+                <label className="relative w-full sm:w-52 xl:flex-none">
+                  <Search className="absolute left-3 top-3 h-4 w-4 opacity-50" />
+                  <input className="input h-10 pl-9 w-full text-xs sm:text-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm mã hoặc tên NV..." />
+                </label>
+              </>
+            )}
           </div>
         </div>
       </section>
@@ -871,7 +883,7 @@ export default function ChamCongPage() {
               <span className="text-xs opacity-70">
                 {isAdmin
                   ? "Admin có thể chỉnh trực tiếp ô trạng thái bên dưới."
-                  : "Bảng xem chung — nhân viên chấm công bằng nút Vào làm & Kết thúc phía trên."}
+                  : "Bảng chấm công cá nhân — dùng nút Vào làm & Kết thúc phía trên."}
               </span>
             </div>
             <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
@@ -882,7 +894,7 @@ export default function ChamCongPage() {
             <table className="min-w-max text-xs border-collapse">
               <thead className="bg-slate-50 dark:bg-slate-850">
                 <tr className="border-b" style={{ borderColor: "var(--border)" }}>
-                  <th className="sticky left-0 z-30 min-w-44 sm:min-w-52 bg-slate-50 dark:bg-slate-900 p-3 text-left border-r border-slate-200 dark:border-slate-800 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.08)]">Nhân viên</th>
+                  <th className="sticky left-0 z-30 min-w-36 sm:min-w-52 bg-slate-50 dark:bg-slate-900 p-2.5 sm:p-3 text-left border-r border-slate-200 dark:border-slate-800 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.08)]">Nhân viên</th>
                   {days.map((day) => {
                     const ngay = toIsoDate(day);
                     const isToday = ngay === today;
@@ -1180,21 +1192,24 @@ function SelfAttendanceCard({ employee, record, todayReportsCount = 0, submittin
         </span>
       </div>
       <div className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center md:p-5">
-        <div className="grid grid-cols-3 gap-2.5">
-          <div className="rounded-xl bg-slate-100 p-3 text-center dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/50">
-            <p className="text-[11px] font-semibold text-slate-500 uppercase">Giờ vào</p>
-            <p className="mt-1 text-xl sm:text-2xl font-bold text-emerald-600">{record?.gioVao?.slice(0, 5) || "--:--"}</p>
+        <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+          <div className="flex flex-col justify-between rounded-xl bg-slate-100 p-2.5 sm:p-3 text-center dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/50">
+            <p className="text-[10px] sm:text-[11px] font-semibold text-slate-500 uppercase whitespace-nowrap">Giờ vào</p>
+            <p className="mt-1 text-lg sm:text-2xl font-bold text-emerald-600 tabular-nums">{record?.gioVao?.slice(0, 5) || "--:--"}</p>
           </div>
-          <div className="rounded-xl bg-slate-100 p-3 text-center dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/50">
-            <p className="text-[11px] font-semibold text-slate-500 uppercase">Giờ kết thúc</p>
-            <p className="mt-1 text-xl sm:text-2xl font-bold text-cyan-600">{record?.gioRa?.slice(0, 5) || "--:--"}</p>
+          <div className="flex flex-col justify-between rounded-xl bg-slate-100 p-2.5 sm:p-3 text-center dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/50">
+            <p className="text-[10px] sm:text-[11px] font-semibold text-slate-500 uppercase whitespace-nowrap">
+              <span className="sm:hidden">Giờ ra</span>
+              <span className="hidden sm:inline">Giờ kết thúc</span>
+            </p>
+            <p className="mt-1 text-lg sm:text-2xl font-bold text-cyan-600 tabular-nums">{record?.gioRa?.slice(0, 5) || "--:--"}</p>
           </div>
-          <div className="rounded-xl bg-amber-50/80 p-3 text-center dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/60">
-            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase flex items-center justify-center gap-1">
-              <Flame className="h-3 w-3 text-amber-600 animate-pulse" />
+          <div className="flex flex-col justify-between rounded-xl bg-amber-50/80 p-2.5 sm:p-3 text-center dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/60">
+            <p className="text-[10px] sm:text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase flex items-center justify-center gap-1 whitespace-nowrap">
+              <Flame className="h-3 w-3 text-amber-600 animate-pulse shrink-0" />
               <span>Tăng ca</span>
             </p>
-            <p className="mt-1 text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400">
+            <p className="mt-1 text-lg sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
               {soGioTangCa > 0 ? `${soGioTangCa}h` : "0h"}
             </p>
           </div>
@@ -1305,5 +1320,5 @@ function Kpi({ icon: Icon, label, value, tone = "", subtext }: { icon: LucideIco
 }
 
 function TabButton({ active, onClick, icon: Icon, children }: { active: boolean; onClick: () => void; icon: LucideIcon; children: ReactNode }) {
-  return <button onClick={onClick} className={`flex flex-1 sm:flex-none justify-center items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition md:text-sm whitespace-nowrap ${active ? "bg-white text-teal-700 shadow-sm dark:bg-slate-700 dark:text-teal-300" : "opacity-65 hover:opacity-100"}`}><Icon className="h-4 w-4" />{children}</button>;
+  return <button type="button" onClick={onClick} className={`flex sm:flex-none justify-center items-center gap-1 sm:gap-1.5 rounded-lg px-2 py-2 sm:px-3 text-[11px] font-semibold transition sm:text-xs md:text-sm whitespace-nowrap ${active ? "bg-white text-teal-700 shadow-sm dark:bg-slate-700 dark:text-teal-300" : "opacity-65 hover:opacity-100"}`}><Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />{children}</button>;
 }
