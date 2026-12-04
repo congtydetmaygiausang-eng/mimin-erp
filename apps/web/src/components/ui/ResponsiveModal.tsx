@@ -83,9 +83,9 @@ export function ResponsiveModal({
     const modalContent = (
       <div className={`print-modal-root fixed inset-0 z-[100] flex flex-col ${className} animate-fade-in print:block print:p-0 print:static`}>
         {title && (
-          <div className="flex items-center justify-between p-4 border-b border-slate-100 dark:border-white/10 shrink-0 print:hidden">
-            <h2 className="text-lg font-semibold text-inherit">{title}</h2>
-            <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 transition-colors text-inherit opacity-70 hover:opacity-100" aria-label="Đóng">
+          <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 dark:border-white/10 shrink-0 print:hidden">
+            <h2 className="text-lg font-semibold text-inherit flex-1 min-w-0">{title}</h2>
+            <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 transition-colors text-inherit opacity-70 hover:opacity-100 shrink-0" aria-label="Đóng">
               <X className="w-5 h-5" />
             </button>
           </div>

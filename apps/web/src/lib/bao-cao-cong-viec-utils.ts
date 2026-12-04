@@ -96,6 +96,24 @@ export const DINH_MUC_KHAU_FALLBACK_DOC_ID = "__cau_hinh_dinh_muc_khau_v1__";
 
 export type TrangThaiDuyetBaoCao = "da_gui" | "da_duyet";
 
+export interface BaoCaoChiTietLoaiSP {
+  aoTron: number;
+  aoTru: number;
+  boTron: number;
+  boTru: number;
+}
+
+export const EMPTY_CHI_TIET_LOAI_SP: BaoCaoChiTietLoaiSP = {
+  aoTron: 0,
+  aoTru: 0,
+  boTron: 0,
+  boTru: 0,
+};
+
+export function isBreakdownStage(khau: KhauBaoCao): boolean {
+  return khau === "ui" || khau === "gap_xep";
+}
+
 export interface BaoCaoCongViecRecord {
   id: string;
   maNV: string;
@@ -106,6 +124,8 @@ export interface BaoCaoCongViecRecord {
   khau: KhauBaoCao;
   lenhCatId?: string;
   maSP?: string;
+  mauSac?: string;
+  chiTiet?: BaoCaoChiTietLoaiSP;
   sanLuong: number;
   sanLuongLoi: number;
   soGioLam: number;
@@ -123,6 +143,13 @@ export interface BaoCaoDraftItem {
   khau: KhauBaoCao;
   lenhCatId?: string;
   maSP?: string;
+  mauSac?: string;
+  chiTiet?: {
+    aoTron?: number | string;
+    aoTru?: number | string;
+    boTron?: number | string;
+    boTru?: number | string;
+  };
   sanLuong: number | string;
   sanLuongLoi?: number | string;
   soGioLam: number | string;
@@ -215,10 +242,31 @@ export function estimateAttendanceHours(record?: {
   return Math.min(24, Math.round((8.5 + ot) * 100) / 100);
 }
 
+export function normalizeBreakdownChiTiet(raw: unknown): BaoCaoChiTietLoaiSP {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...EMPTY_CHI_TIET_LOAI_SP };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    aoTron: parseNonNegativeInt(obj.aoTron ?? obj.ao_tron) ?? 0,
+    aoTru: parseNonNegativeInt(obj.aoTru ?? obj.ao_tru) ?? 0,
+    boTron: parseNonNegativeInt(obj.boTron ?? obj.bo_tron) ?? 0,
+    boTru: parseNonNegativeInt(obj.boTru ?? obj.bo_tru) ?? 0,
+  };
+}
+
+export function sumBreakdownChiTiet(ct?: BaoCaoChiTietLoaiSP | null): number {
+  if (!ct) return 0;
+  return (ct.aoTron || 0) + (ct.aoTru || 0) + (ct.boTron || 0) + (ct.boTru || 0);
+}
+
 export function normalizeBaoCaoFromDB(row: Record<string, unknown>): BaoCaoCongViecRecord {
   const khauRaw = String(row.khau || "").trim();
   const khau: KhauBaoCao = isValidKhauBaoCao(khauRaw) ? khauRaw : "khac";
-  const sanLuong = parseNonNegativeInt(row.san_luong ?? row.sanLuong) ?? 0;
+  const normalizedChiTiet = normalizeBreakdownChiTiet(row.chi_tiet ?? row.chiTiet);
+  const hasChiTiet = sumBreakdownChiTiet(normalizedChiTiet) > 0;
+  const rawQty = parseNonNegativeInt(row.san_luong ?? row.sanLuong) ?? 0;
+  const sanLuong = rawQty > 0 ? rawQty : sumBreakdownChiTiet(normalizedChiTiet);
   const sanLuongLoi = parseNonNegativeInt(row.san_luong_loi ?? row.sanLuongLoi) ?? 0;
   const dinhMucNgay = parseNonNegativeInt(row.dinh_muc_ngay ?? row.dinhMucNgay) ?? 0;
   const trangThaiRaw = String(row.trang_thai_duyet ?? row.trangThaiDuyet ?? "da_gui");
@@ -233,6 +281,8 @@ export function normalizeBaoCaoFromDB(row: Record<string, unknown>): BaoCaoCongV
     khau,
     lenhCatId: (row.lenh_cat_id ?? row.lenhCatId) ? String(row.lenh_cat_id ?? row.lenhCatId) : undefined,
     maSP: (row.ma_sp ?? row.maSP) ? String(row.ma_sp ?? row.maSP) : undefined,
+    mauSac: (row.mau_sac ?? row.mauSac) ? String(row.mau_sac ?? row.mauSac).trim() : undefined,
+    chiTiet: hasChiTiet ? normalizedChiTiet : undefined,
     sanLuong,
     sanLuongLoi,
     soGioLam: parseWorkingHours(row.so_gio_lam ?? row.soGioLam),
@@ -252,6 +302,8 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     khau: KhauBaoCao;
     lenhCatId?: string;
     maSP?: string;
+    mauSac?: string;
+    chiTiet?: BaoCaoChiTietLoaiSP;
     sanLuong: number;
     sanLuongLoi: number;
     soGioLam: number;
@@ -264,6 +316,8 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     khau: KhauBaoCao;
     lenhCatId?: string;
     maSP?: string;
+    mauSac?: string;
+    chiTiet?: BaoCaoChiTietLoaiSP;
     sanLuong: number;
     sanLuongLoi: number;
     soGioLam: number;
@@ -278,32 +332,66 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
       errors.push(`Dòng #${idx + 1}: Khâu không hợp lệ.`);
       return;
     }
-    const qty = parseNonNegativeInt(draft.sanLuong);
-    if (qty === null || qty <= 0) {
+
+    let chiTiet: BaoCaoChiTietLoaiSP | undefined;
+    let qty = parseNonNegativeInt(draft.sanLuong);
+
+    if (isBreakdownStage(draft.khau)) {
+      const normalized = normalizeBreakdownChiTiet(draft.chiTiet);
+      const breakdownSum = sumBreakdownChiTiet(normalized);
+      if (breakdownSum > 0) {
+        chiTiet = normalized;
+        qty = breakdownSum;
+      } else if (qty === null || qty <= 0) {
+        errors.push(
+          `Khâu ${label}: Vui lòng nhập số lượng ít nhất 1 loại (Áo tròn, Áo trụ, Bộ tròn hoặc Bộ trụ) > 0.`
+        );
+        return;
+      }
+    } else if (qty === null || qty <= 0) {
       errors.push(
-        `Dòng #${idx + 1} (${label}): Vui lòng nhập ${draft.khau === "media" ? "số lượng mã ảnh" : "sản lượng"} > 0.`
+        `Khâu ${label}: Vui lòng nhập ${draft.khau === "media" ? "số lượng mã ảnh" : "sản lượng"} > 0.`
       );
       return;
     }
+
+    const cleanLenhCatId = draft.lenhCatId?.trim() || undefined;
+    const cleanMaSP = draft.maSP?.trim() || undefined;
+    const cleanMauSac = draft.mauSac?.trim() || undefined;
+
+    if (draft.khau === "khuy_nut") {
+      if (!cleanMaSP && !cleanLenhCatId) {
+        errors.push(`Khâu ${label}: Vui lòng chọn hoặc nhập Mã hàng đã làm.`);
+        return;
+      }
+      if (!cleanMauSac) {
+        errors.push(`Khâu ${label}: Vui lòng nhập Màu sắc đã làm.`);
+        return;
+      }
+    }
+
     const errQty =
       draft.sanLuongLoi === undefined || draft.sanLuongLoi === ""
         ? 0
         : (parseNonNegativeInt(draft.sanLuongLoi) ?? -1);
     if (errQty < 0) {
-      errors.push(`Dòng #${idx + 1} (${label}): Số lượng lỗi không hợp lệ.`);
+      errors.push(`Khâu ${label}: Số lượng lỗi không hợp lệ.`);
       return;
     }
     const hours = parseWorkingHours(draft.soGioLam);
     if (hours <= 0) {
-      errors.push(`Dòng #${idx + 1} (${label}): Số giờ làm phải > 0.`);
+      errors.push(`Khâu ${label}: Số giờ làm phải > 0.`);
       return;
     }
+
     valid.push({
       id: draft.id,
       khau: draft.khau,
-      lenhCatId: draft.lenhCatId?.trim() || undefined,
-      maSP: draft.maSP?.trim() || undefined,
-      sanLuong: qty,
+      lenhCatId: cleanLenhCatId,
+      maSP: cleanMaSP,
+      mauSac: cleanMauSac,
+      chiTiet,
+      sanLuong: qty!,
       sanLuongLoi: errQty,
       soGioLam: hours,
       ghiChu: String(draft.ghiChu || "").trim(),
@@ -328,6 +416,7 @@ export interface StageProductionStat {
   dinhMucNgay: number;
   tongMucTieu: number;
   tyLeDatDinhMuc: number | null;
+  breakdown?: BaoCaoChiTietLoaiSP;
 }
 
 export interface StageBottleneckAlert {
@@ -389,11 +478,18 @@ export function summarizeCompanyProduction(params: {
     let tongSanLuong = 0;
     let tongLoi = 0;
     let tongGio = 0;
+    const breakdown: BaoCaoChiTietLoaiSP = { ...EMPTY_CHI_TIET_LOAI_SP };
 
     for (const row of stageRows) {
       tongSanLuong += Number(row.sanLuong) || 0;
       tongLoi += Number(row.sanLuongLoi) || 0;
       tongGio += Number(row.soGioLam) || 0;
+      if (isBreakdownStage(def.key) && row.chiTiet) {
+        breakdown.aoTron += Number(row.chiTiet.aoTron) || 0;
+        breakdown.aoTru += Number(row.chiTiet.aoTru) || 0;
+        breakdown.boTron += Number(row.chiTiet.boTron) || 0;
+        breakdown.boTru += Number(row.chiTiet.boTru) || 0;
+      }
       const empKey = normalizeEmpCode(row.maNV);
       if (empKey) {
         distinctPeople.add(empKey);
@@ -427,6 +523,7 @@ export function summarizeCompanyProduction(params: {
       dinhMucNgay,
       tongMucTieu,
       tyLeDatDinhMuc,
+      breakdown: isBreakdownStage(def.key) ? breakdown : undefined,
     };
   });
 

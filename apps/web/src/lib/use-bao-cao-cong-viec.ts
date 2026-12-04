@@ -20,6 +20,7 @@ import {
 } from "./bao-cao-cong-viec-utils";
 
 const BAO_CAO_BROADCAST_CHANNEL = "mimin_bao_cao_cong_viec_sync_v1";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function loadLocalReports(): BaoCaoCongViecRecord[] {
   if (typeof window === "undefined") return [];
@@ -120,13 +121,15 @@ function toSupabaseBaoCaoRow(rec: BaoCaoCongViecRecord) {
     khau: rec.khau,
     lenh_cat_id: rec.lenhCatId ?? null,
     ma_sp: rec.maSP ?? null,
+    mau_sac: rec.mauSac || "",
+    chi_tiet: rec.chiTiet || {},
     san_luong: Math.max(0, Math.round(Number(rec.sanLuong) || 0)),
     san_luong_loi: Math.max(0, Math.round(Number(rec.sanLuongLoi) || 0)),
     so_gio_lam: Math.max(0, Math.round((Number(rec.soGioLam) || 0) * 100) / 100),
     dinh_muc_ngay: Math.max(0, Math.round(Number(rec.dinhMucNgay) || 0)),
     ghi_chu: rec.ghiChu || "",
     trang_thai_duyet: rec.trangThaiDuyet || "da_gui",
-    auth_user_id: rec.authUserId ?? null,
+    auth_user_id: rec.authUserId && UUID_RE.test(rec.authUserId) ? rec.authUserId : null,
     updated_by: rec.updatedBy || "",
     updated_at: rec.updatedAt || new Date().toISOString(),
   };
@@ -337,6 +340,8 @@ export function useBaoCaoCongViec() {
         khau: item.khau,
         lenhCatId: item.lenhCatId,
         maSP: item.maSP,
+        mauSac: item.mauSac,
+        chiTiet: item.chiTiet,
         sanLuong: item.sanLuong,
         sanLuongLoi: item.sanLuongLoi,
         soGioLam: item.soGioLam,
