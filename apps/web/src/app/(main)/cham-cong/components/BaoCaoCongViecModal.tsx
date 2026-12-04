@@ -2,12 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle,
   Camera,
   CheckCircle2,
   ClipboardCheck,
   Clock3,
-  HelpCircle,
   Layers,
   MessageSquareHeart,
   Package,
@@ -450,55 +448,10 @@ export function BaoCaoCongViecModal({
             </div>
           </div>
 
-          {/* 3. Khi chưa chọn khâu nào (hoặc vừa hủy chọn hết) -> Hiện hướng dẫn rõ ràng thay vì form trống */}
+          {/* 3. Danh sách Card từng khâu (ẩn hoàn toàn khi chưa chọn hoặc đã hủy chọn) */}
           {rows.length === 0 ? (
-            <div className="rounded-2xl border-2 border-dashed border-teal-300/80 bg-gradient-to-br from-teal-50/70 via-white to-amber-50/50 dark:from-teal-950/20 dark:via-slate-900 dark:to-amber-950/10 p-4 sm:p-5 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-900/50 dark:text-teal-300 flex items-center justify-center shrink-0">
-                  <HelpCircle className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                    Hướng dẫn chọn đúng công việc đã làm hôm nay
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
-                    Hãy chọn đúng khâu bạn đã trực tiếp thực hiện trong ca làm việc hôm nay để công ty thống kê đúng sản lượng thực tế và điều phối nhân lực kịp thời.
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-200">
-                <div className="rounded-xl bg-white/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2.5 flex items-start gap-2">
-                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
-                    1
-                  </span>
-                  <span>
-                    <b>Chạm chọn khâu</b> bạn đã làm ở phía trên (Cắt, Khuy nút, Ủi, Gấp xếp, Media hoặc Khác).
-                  </span>
-                </div>
-                <div className="rounded-xl bg-white/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2.5 flex items-start gap-2">
-                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
-                    2
-                  </span>
-                  <span>
-                    <b>Lỡ chọn nhầm?</b> Chạm lại vào ô khâu đang bật màu xanh một lần nữa để <b>hủy chọn</b>.
-                  </span>
-                </div>
-                <div className="rounded-xl bg-white/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2.5 flex items-start gap-2">
-                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
-                    3
-                  </span>
-                  <span>
-                    Có thể chọn <b>nhiều khâu cùng ngày</b> (ví dụ sáng làm Khuy nút, chiều phụ Ủi).
-                  </span>
-                </div>
-                <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 p-2.5 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    Nếu gặp <b>khó khăn, thiếu phụ liệu hoặc máy trục trặc</b>, hãy ghi ở mục chia sẻ bên trong từng khâu để công ty tìm hướng xử lý giúp bạn.
-                  </span>
-                </div>
-              </div>
+            <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 px-3.5 py-4 text-center text-xs font-medium text-slate-400">
+              Chạm chọn khâu bạn đã làm ở phía trên để nhập sản lượng (chạm lại để hủy chọn).
             </div>
           ) : (
           <div className="space-y-3">

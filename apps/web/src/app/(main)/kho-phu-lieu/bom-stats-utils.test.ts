@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { type KhoAccessoryItem } from "./accessory-utils";
 import {
+  applyLenhCatAccessoryDefaults,
   applyShirtPressingDefaults,
   buildDefaultBomFromInventory,
   buildLenhCatPhuLieuFromBom,
@@ -352,4 +353,54 @@ test("reconcileDsPhuLieuWithKho upgrades THEBAI -> PL-114 & THUNQUAN -> PL-110 d
   });
   assert.equal(cogsAo.binhQuanPhuLieu, 1000);
   assert.equal(cogsAo.giaVonBinhQuan, 24000 + 1000 + 15000);
+});
+
+test("applyLenhCatAccessoryDefaults always populates Dây kéo + Đóng gói & Chung for BoCoTron even when live Kho only has Thun quần", () => {
+  const partialLiveKho: KhoAccessoryItem[] = [
+    { maVT: "PL-110", tenVT: "Dây thun quần", loai: "Phụ liệu", mauSac: "", dvt: "kg", donGia: 54000, tonKho: 200, tonToiThieu: 0 },
+  ];
+  const fallbackCatalog: KhoAccessoryItem[] = [
+    { maVT: "DAYKEO", tenVT: "Dây kéo", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 1400, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "GIAYCOTRON", tenVT: "Giấy cổ tròn", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 300, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "THEBAI", tenVT: "Thẻ bài", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 700, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "DAYXOMAC", tenVT: "Dây xỏ mác", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 200, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì + Giấy", loai: "Phụ liệu", mauSac: "", dvt: "sp", donGia: 700, tonKho: 0, tonToiThieu: 0 },
+  ];
+
+  // Simulate BoCoTron saved BOM having only Dây thun quần
+  const baseBom = buildLenhCatPhuLieuFromBom({
+    loaiSP: "BoCoTron",
+    tongSL: 750,
+    dsMau: [{ ten: "TRẮNG", maVai: "VAI-01", slDuKien: 750 }],
+    khoPhuLieuList: partialLiveKho,
+  });
+  const withPressing = applyShirtPressingDefaults(baseBom, "BoCoTron", 750, partialLiveKho);
+  const full = applyLenhCatAccessoryDefaults(withPressing, "BoCoTron", 750, partialLiveKho, fallbackCatalog);
+
+  assert.deepEqual(
+    full.filter((r) => r.apDungCho === "ao").map((r) => r.maPL),
+    ["EPNHAN"]
+  );
+  assert.deepEqual(
+    full.filter((r) => r.apDungCho === "quan").map((r) => `${r.maPL}:${r.tenPL}:${r.soLuong}`),
+    ["PL-110:Dây thun quần:750", "DAYKEO:Dây kéo:750"]
+  );
+  assert.deepEqual(
+    full.filter((r) => r.apDungCho === "chung").map((r) => `${r.maPL}:${r.soLuong}`),
+    ["GIAYCOTRON:750", "THEBAI:750", "DAYXOMAC:750", "BAOBI_GIAY:750"]
+  );
+
+  // AoCoTron must NEVER receive Thun quần or Dây kéo
+  const aoTronFull = applyLenhCatAccessoryDefaults(
+    applyShirtPressingDefaults([] as BomLenhCatPhuLieuRow[], "AoCoTron", 200, partialLiveKho),
+    "AoCoTron",
+    200,
+    partialLiveKho,
+    fallbackCatalog
+  );
+  assert.equal(aoTronFull.some((r) => r.apDungCho === "quan"), false);
+  assert.deepEqual(
+    aoTronFull.filter((r) => r.apDungCho === "chung").map((r) => r.maPL),
+    ["GIAYCOTRON", "THEBAI", "DAYXOMAC", "BAOBI_GIAY"]
+  );
 });
