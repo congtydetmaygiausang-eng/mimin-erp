@@ -23,6 +23,7 @@ import {
   filterReportsByDateOrPrefix,
   KHAU_BAO_CAO_DEFS,
   KHAU_DEF_MAP,
+  normalizeEmpCode,
   summarizeCompanyProduction,
   summarizeEmployeePerformance,
   type BaoCaoCongViecRecord,
@@ -69,52 +70,87 @@ export function BaoCaoSanLuongTab({
   const [khauFilter, setKhauFilter] = useState<"all" | KhauBaoCao>("all");
 
   const dateOrPrefix = scope === "day" ? selectedDate : monthKey;
+  const normalizedSelfCode = useMemo(
+    () => (currentEmployeeMaNV ? normalizeEmpCode(currentEmployeeMaNV) : ""),
+    [currentEmployeeMaNV]
+  );
+
+  // Phân quyền dữ liệu (RBAC fail-closed):
+  // - Admin: xem toàn bộ công ty
+  // - Nhân sự thường (!isAdmin): CHỈ xem đúng dữ liệu & báo cáo của chính mình
+  const scopedReports = useMemo(() => {
+    if (isAdmin) return reports;
+    if (!normalizedSelfCode) return [];
+    return reports.filter((r) => normalizeEmpCode(r.maNV) === normalizedSelfCode);
+  }, [isAdmin, reports, normalizedSelfCode]);
 
   const filteredNhanSu = useMemo(() => {
+    if (!isAdmin) {
+      if (!normalizedSelfCode) return [];
+      return nhanSu.filter((e) => normalizeEmpCode(e.maNV) === normalizedSelfCode);
+    }
     const q = searchQuery.trim().toLowerCase();
     return nhanSu.filter((e) => {
       if (boPhanFilter !== "all" && e.boPhan !== boPhanFilter) return false;
       if (q && !`${e.maNV} ${e.hoTen} ${e.boPhan}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [nhanSu, boPhanFilter, searchQuery]);
+  }, [isAdmin, normalizedSelfCode, nhanSu, boPhanFilter, searchQuery]);
 
   const filteredReportsScope = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const byDate = filterReportsByDateOrPrefix(reports, dateOrPrefix);
+    const q = isAdmin ? searchQuery.trim().toLowerCase() : "";
+    const byDate = filterReportsByDateOrPrefix(scopedReports, dateOrPrefix);
     return byDate.filter((r) => {
-      if (boPhanFilter !== "all" && r.boPhan !== boPhanFilter) return false;
+      if (isAdmin && boPhanFilter !== "all" && r.boPhan !== boPhanFilter) return false;
       if (khauFilter !== "all" && r.khau !== khauFilter) return false;
       if (q && !`${r.maNV} ${r.hoTen} ${r.maSP || ""} ${r.lenhCatId || ""} ${r.ghiChu}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [reports, dateOrPrefix, boPhanFilter, khauFilter, searchQuery]);
+  }, [isAdmin, scopedReports, dateOrPrefix, boPhanFilter, khauFilter, searchQuery]);
 
-  const companySummary = useMemo(
-    () =>
-      summarizeCompanyProduction({
-        reports: boPhanFilter === "all" && !searchQuery ? reports : filteredReportsScope,
-        nhanSu: filteredNhanSu,
-        chamCongRecords,
-        dateOrPrefix,
-        quotas,
-      }),
-    [reports, filteredReportsScope, boPhanFilter, searchQuery, filteredNhanSu, chamCongRecords, dateOrPrefix, quotas]
-  );
+  const personalSummary = useMemo(() => {
+    let tongSP = 0;
+    let tongLoi = 0;
+    let tongMaAnh = 0;
+    let tongGio = 0;
+    for (const r of filteredReportsScope) {
+      if (r.khau === "media") tongMaAnh += r.sanLuong || 0;
+      else tongSP += r.sanLuong || 0;
+      tongLoi += r.sanLuongLoi || 0;
+      tongGio += r.soGioLam || 0;
+    }
+    return {
+      tongSP,
+      tongLoi,
+      tongMaAnh,
+      tongGio: Math.round(tongGio * 10) / 10,
+      soMuc: filteredReportsScope.length,
+    };
+  }, [filteredReportsScope]);
 
-  const employeePerf = useMemo(
-    () =>
-      summarizeEmployeePerformance({
-        reports: filteredReportsScope,
-        nhanSu: filteredNhanSu,
-        chamCongRecords,
-        dateOrPrefix,
-        quotas,
-      }),
-    [filteredReportsScope, filteredNhanSu, chamCongRecords, dateOrPrefix, quotas]
-  );
+  const companySummary = useMemo(() => {
+    if (!isAdmin) return null;
+    return summarizeCompanyProduction({
+      reports: boPhanFilter === "all" && !searchQuery ? scopedReports : filteredReportsScope,
+      nhanSu: filteredNhanSu,
+      chamCongRecords,
+      dateOrPrefix,
+      quotas,
+    });
+  }, [isAdmin, scopedReports, filteredReportsScope, boPhanFilter, searchQuery, filteredNhanSu, chamCongRecords, dateOrPrefix, quotas]);
+
+  const employeePerf = useMemo(() => {
+    if (!isAdmin) return [];
+    return summarizeEmployeePerformance({
+      reports: filteredReportsScope,
+      nhanSu: filteredNhanSu,
+      chamCongRecords,
+      dateOrPrefix,
+      quotas,
+    });
+  }, [isAdmin, filteredReportsScope, filteredNhanSu, chamCongRecords, dateOrPrefix, quotas]);
 
   const handleDelete = async (row: BaoCaoCongViecRecord) => {
     const def = KHAU_DEF_MAP.get(row.khau);
@@ -221,8 +257,58 @@ export function BaoCaoSanLuongTab({
         </div>
       </section>
 
-      {/* 4 KPI Tổng Công Ty */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Tóm tắt cá nhân gọn nhẹ cho nhân sự thường (!isAdmin) */}
+      {!isAdmin && (
+        <div className={`grid gap-2.5 sm:gap-3 ${personalSummary.tongMaAnh > 0 ? "grid-cols-3" : "grid-cols-2"}`}>
+          <div className="card p-3.5 sm:p-4 border border-teal-200/70 dark:border-teal-800/40">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Scissors className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+              <span>Sản lượng của tôi</span>
+            </div>
+            <div className="mt-1 text-xl sm:text-2xl font-black text-teal-700 dark:text-teal-300 tabular-nums">
+              {personalSummary.tongSP.toLocaleString("vi-VN")}{" "}
+              <span className="text-xs font-bold">SP</span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {personalSummary.tongLoi > 0 ? `${personalSummary.tongLoi.toLocaleString("vi-VN")} lỗi` : "Không có lỗi"}
+            </div>
+          </div>
+
+          {personalSummary.tongMaAnh > 0 && (
+            <div className="card p-3.5 sm:p-4 border border-violet-200/70 dark:border-violet-800/40 bg-violet-50/30 dark:bg-violet-950/10">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                <span>Media của tôi</span>
+              </div>
+              <div className="mt-1 text-xl sm:text-2xl font-black text-violet-700 dark:text-violet-300 tabular-nums">
+                {personalSummary.tongMaAnh.toLocaleString("vi-VN")}{" "}
+                <span className="text-xs font-bold">mã ảnh</span>
+              </div>
+              <div className="text-[11px] text-violet-600/80 mt-0.5">Đã hoàn tất</div>
+            </div>
+          )}
+
+          <div className="card p-3.5 sm:p-4 border border-sky-200/70 dark:border-sky-800/40">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <ClipboardCheck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span>Đã báo cáo</span>
+            </div>
+            <div className="mt-1 text-xl sm:text-2xl font-black text-sky-700 dark:text-sky-300 tabular-nums">
+              {personalSummary.soMuc}{" "}
+              <span className="text-xs font-bold">mục</span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Tổng giờ khai: {personalSummary.tongGio}h
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bảng điều hành toàn công ty: CHỈ dành cho Admin (isAdmin) */}
+      {isAdmin && companySummary && (
+        <>
+          {/* 4 KPI Tổng Công Ty */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="card p-4 border border-teal-200/60 dark:border-teal-800/40">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
             <Scissors className="w-3.5 h-3.5 text-teal-600" />
@@ -565,20 +651,113 @@ export function BaoCaoSanLuongTab({
           </table>
         </div>
       </section>
+        </>
+      )}
 
-      {/* Nhật ký chi tiết từng phiếu báo cáo */}
+      {/* Nhật ký chi tiết từng phiếu báo cáo (Admin xem toàn cty, nhân sự chỉ thấy phiếu của mình) */}
       <section className="card overflow-hidden">
-        <div className="border-b px-4 py-3 flex items-center justify-between" style={{ borderColor: "var(--border)" }}>
+        <div className="border-b px-4 py-3 flex items-center justify-between gap-2" style={{ borderColor: "var(--border)" }}>
           <div className="font-bold text-sm">
-            Nhật ký chi tiết báo cáo công việc ({filteredReportsScope.length} dòng)
+            {isAdmin
+              ? `Nhật ký chi tiết báo cáo công việc (${filteredReportsScope.length} dòng)`
+              : `Báo cáo công việc của tôi (${filteredReportsScope.length} mục)`}
           </div>
+          <span className="text-xs text-slate-500 font-medium">{dateOrPrefix}</span>
         </div>
-        <div className="overflow-x-auto no-scrollbar">
+
+        {/* Giao diện Card gọn cho Mobile PWA */}
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+          {filteredReportsScope.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-400">
+              {isAdmin ? "Không có dòng báo cáo nào phù hợp bộ lọc." : `Bạn chưa có báo cáo công việc nào trong kỳ ${dateOrPrefix}.`}
+            </div>
+          ) : (
+            filteredReportsScope.map((r) => {
+              const def = KHAU_DEF_MAP.get(r.khau);
+              const canModify = isAdmin || (normalizedSelfCode && normalizeEmpCode(r.maNV) === normalizedSelfCode);
+              const breakdownParts = r.chiTiet
+                ? [
+                    r.chiTiet.aoTron > 0 ? `Áo tròn: ${r.chiTiet.aoTron}` : "",
+                    r.chiTiet.aoTru > 0 ? `Áo trụ: ${r.chiTiet.aoTru}` : "",
+                    r.chiTiet.boTron > 0 ? `Bộ tròn: ${r.chiTiet.boTron}` : "",
+                    r.chiTiet.boTru > 0 ? `Bộ trụ: ${r.chiTiet.boTru}` : "",
+                  ].filter(Boolean)
+                : [];
+
+              return (
+                <div key={r.id} className="p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-xs font-bold shrink-0 ${
+                          r.khau === "media" ? "bg-violet-100 text-violet-700" : "bg-teal-100 text-teal-800"
+                        }`}
+                      >
+                        {def?.label || r.khau}
+                      </span>
+                      <span className="text-xs font-mono text-slate-500">{r.ngay}</span>
+                      {isAdmin && <span className="text-xs font-bold truncate">{r.hoTen}</span>}
+                    </div>
+                    {canModify && (
+                      <div className="inline-flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenReportModal({ maNV: r.maNV, hoTen: r.hoTen, boPhan: r.boPhan }, r.ngay)}
+                          className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 cursor-pointer"
+                          title="Sửa báo cáo"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(r)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          title="Xóa báo cáo"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <span className="font-black text-slate-900 dark:text-white">
+                      {r.sanLuong.toLocaleString("vi-VN")} {def?.unit || "SP"}
+                    </span>
+                    <span className="font-mono text-slate-500">{r.soGioLam}h</span>
+                    {r.sanLuongLoi > 0 && (
+                      <span className="text-rose-600 font-semibold">Lỗi: {r.sanLuongLoi.toLocaleString("vi-VN")}</span>
+                    )}
+                  </div>
+
+                  {(r.lenhCatId || r.maSP || r.mauSac || breakdownParts.length > 0 || r.ghiChu) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      {(r.lenhCatId || r.maSP) && (
+                        <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-bold text-teal-800">
+                          {r.lenhCatId ? `${r.lenhCatId}${r.maSP ? ` · ${r.maSP}` : ""}` : r.maSP}
+                        </span>
+                      )}
+                      {r.mauSac && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-bold text-amber-800">
+                          Màu: {r.mauSac}
+                        </span>
+                      )}
+                      {breakdownParts.length > 0 && <span className="font-semibold">{breakdownParts.join(" · ")}</span>}
+                      {r.ghiChu && <span className="text-slate-500 w-full">{r.ghiChu}</span>}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto no-scrollbar">
           <table className="w-full min-w-[820px] text-xs sm:text-sm">
             <thead>
               <tr className="border-b text-left bg-slate-50/70 dark:bg-slate-800/40" style={{ borderColor: "var(--border)" }}>
                 <th className="p-3">Ngày</th>
-                <th className="p-3">Nhân sự</th>
+                {isAdmin && <th className="p-3">Nhân sự</th>}
                 <th className="p-3">Khâu</th>
                 <th className="p-3 text-right">Sản lượng</th>
                 <th className="p-3 text-right">Lỗi</th>
@@ -590,26 +769,25 @@ export function BaoCaoSanLuongTab({
             <tbody>
               {filteredReportsScope.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-6 text-center text-slate-400">
-                    Không có dòng báo cáo nào phù hợp bộ lọc.
+                  <td colSpan={isAdmin ? 8 : 7} className="p-6 text-center text-slate-400">
+                    {isAdmin ? "Không có dòng báo cáo nào phù hợp bộ lọc." : `Bạn chưa có báo cáo công việc nào trong kỳ ${dateOrPrefix}.`}
                   </td>
                 </tr>
               ) : (
                 filteredReportsScope.map((r) => {
                   const def = KHAU_DEF_MAP.get(r.khau);
                   const canModify =
-                    isAdmin ||
-                    (currentEmployeeMaNV &&
-                      r.maNV.replace(/[^a-zA-Z0-9]/g, "").toUpperCase() ===
-                        currentEmployeeMaNV.replace(/[^a-zA-Z0-9]/g, "").toUpperCase());
+                    isAdmin || (normalizedSelfCode && normalizeEmpCode(r.maNV) === normalizedSelfCode);
 
                   return (
                     <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50/40" style={{ borderColor: "var(--border)" }}>
                       <td className="p-3 font-mono text-xs">{r.ngay}</td>
-                      <td className="p-3">
-                        <span className="font-bold">{r.hoTen}</span>
-                        <span className="text-[11px] font-mono text-slate-500 ml-1">({r.maNV})</span>
-                      </td>
+                      {isAdmin && (
+                        <td className="p-3">
+                          <span className="font-bold">{r.hoTen}</span>
+                          <span className="text-[11px] font-mono text-slate-500 ml-1">({r.maNV})</span>
+                        </td>
+                      )}
                       <td className="p-3">
                         <span
                           className={`px-2 py-0.5 rounded-md text-xs font-bold ${
