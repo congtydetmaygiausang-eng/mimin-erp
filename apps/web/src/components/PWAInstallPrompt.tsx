@@ -121,7 +121,7 @@ export function PWAInstallPrompt() {
   if (!showPrompt || isInstalled) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:w-96 z-[9999] animate-slide-up">
+    <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:w-96 z-40 animate-slide-up">
       <div className="card p-4 shadow-2xl border-2 border-brand-500/30 bg-gradient-to-br from-white via-white to-brand-50/30 dark:from-slate-900 dark:via-slate-900 dark:to-brand-950/30">
         <button
           onClick={handleDismiss}

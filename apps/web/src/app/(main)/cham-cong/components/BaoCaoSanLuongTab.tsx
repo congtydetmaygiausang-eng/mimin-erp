@@ -327,6 +327,27 @@ export function BaoCaoSanLuongTab({
                 </div>
               </div>
 
+              {st.breakdown && (st.breakdown.aoTron + st.breakdown.aoTru + st.breakdown.boTron + st.breakdown.boTru > 0) && (
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-[10px]">
+                  {[
+                    { k: "Áo tròn", v: st.breakdown.aoTron },
+                    { k: "Áo trụ", v: st.breakdown.aoTru },
+                    { k: "Bộ tròn", v: st.breakdown.boTron },
+                    { k: "Bộ trụ", v: st.breakdown.boTru },
+                  ].map((item) => (
+                    <div
+                      key={item.k}
+                      className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-1.5 py-1 text-center border border-slate-200/70 dark:border-slate-700"
+                    >
+                      <div className="text-slate-400 font-semibold truncate">{item.k}</div>
+                      <div className="font-black text-slate-800 dark:text-white tabular-nums">
+                        {item.v.toLocaleString("vi-VN")}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                 {st.dinhMucNgay > 0 ? (
                   <div className="space-y-1.5">
@@ -608,13 +629,36 @@ export function BaoCaoSanLuongTab({
                         {r.sanLuongLoi > 0 ? r.sanLuongLoi.toLocaleString("vi-VN") : "-"}
                       </td>
                       <td className="p-3 text-center font-mono">{r.soGioLam}h</td>
-                      <td className="p-3 text-xs text-slate-600 dark:text-slate-300">
-                        {r.lenhCatId && (
-                          <span className="font-mono font-bold text-teal-700 mr-1.5">
-                            {r.lenhCatId}{r.maSP ? ` (${r.maSP})` : ""}
-                          </span>
+                      <td className="p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(r.lenhCatId || r.maSP) && (
+                            <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-bold text-teal-800 text-[11px]">
+                              {r.lenhCatId ? `${r.lenhCatId}${r.maSP ? ` · ${r.maSP}` : ""}` : r.maSP}
+                            </span>
+                          )}
+                          {r.mauSac && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-bold text-amber-800 text-[11px]">
+                              Màu: {r.mauSac}
+                            </span>
+                          )}
+                          {r.chiTiet && (
+                            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                              {[
+                                r.chiTiet.aoTron > 0 ? `Áo tròn: ${r.chiTiet.aoTron}` : "",
+                                r.chiTiet.aoTru > 0 ? `Áo trụ: ${r.chiTiet.aoTru}` : "",
+                                r.chiTiet.boTron > 0 ? `Bộ tròn: ${r.chiTiet.boTron}` : "",
+                                r.chiTiet.boTru > 0 ? `Bộ trụ: ${r.chiTiet.boTru}` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          )}
+                        </div>
+                        {r.ghiChu ? (
+                          <div className="text-slate-500">{r.ghiChu}</div>
+                        ) : (
+                          !r.lenhCatId && !r.maSP && !r.mauSac && !r.chiTiet && <span className="text-slate-400">-</span>
                         )}
-                        {r.ghiChu || <span className="text-slate-400">-</span>}
                       </td>
                       <td className="p-3 text-center">
                         {canModify ? (

@@ -241,3 +241,72 @@ test("sanitizeReportDrafts & normalizeBaoCaoFromDB enforce strict types and non-
   assert.equal(normalized.soGioLam, 7.5);
   assert.equal(normalized.dinhMucNgay, 20);
 });
+
+test("ui & gap_xep auto-sum aoTron/aoTru/boTron/boTru and khuy_nut validates product code + color", () => {
+  const { valid, errors } = sanitizeReportDrafts([
+    {
+      khau: "ui",
+      sanLuong: 0,
+      soGioLam: 4,
+      chiTiet: { aoTron: 50, aoTru: 80, boTron: 20, boTru: 30 },
+    },
+    {
+      khau: "gap_xep",
+      sanLuong: 0,
+      soGioLam: 4.5,
+      chiTiet: { aoTron: 40, aoTru: 60, boTron: 10, boTru: 15 },
+    },
+    {
+      khau: "khuy_nut",
+      sanLuong: 200,
+      maSP: "A-LONG-01",
+      mauSac: "ĐEN CM, TRẮNG",
+      soGioLam: 4,
+    },
+    {
+      // Missing mauSac for khuy_nut should fail validation
+      khau: "khuy_nut",
+      sanLuong: 100,
+      maSP: "BPJ-341",
+      mauSac: "",
+      soGioLam: 4,
+    },
+  ]);
+
+  assert.equal(valid.length, 3);
+  assert.equal(errors.length, 1);
+  assert.equal(valid[0].sanLuong, 180);
+  assert.deepEqual(valid[0].chiTiet, { aoTron: 50, aoTru: 80, boTron: 20, boTru: 30 });
+  assert.equal(valid[1].sanLuong, 125);
+  assert.equal(valid[2].maSP, "A-LONG-01");
+  assert.equal(valid[2].mauSac, "ĐEN CM, TRẮNG");
+
+  const summary = summarizeCompanyProduction({
+    reports: valid.map((v, i) => ({
+      id: `R-${i}`,
+      maNV: "NV01",
+      hoTen: "An",
+      boPhan: "Hoàn thiện",
+      ngay: "2026-12-04",
+      khau: v.khau,
+      sanLuong: v.sanLuong,
+      sanLuongLoi: v.sanLuongLoi,
+      soGioLam: v.soGioLam,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+      maSP: v.maSP,
+      mauSac: v.mauSac,
+      chiTiet: v.chiTiet,
+    })),
+    nhanSu: [{ maNV: "NV01", hoTen: "An", boPhan: "Hoàn thiện", trangThai: "dang_lam" }],
+    chamCongRecords: [],
+    dateOrPrefix: "2026-12-04",
+    quotas: DEFAULT_DINH_MUC_KHAU,
+  });
+
+  const uiStat = summary.stages.find((s) => s.khau === "ui")!;
+  const gapXepStat = summary.stages.find((s) => s.khau === "gap_xep")!;
+  assert.deepEqual(uiStat.breakdown, { aoTron: 50, aoTru: 80, boTron: 20, boTru: 30 });
+  assert.deepEqual(gapXepStat.breakdown, { aoTron: 40, aoTru: 60, boTron: 10, boTru: 15 });
+});
