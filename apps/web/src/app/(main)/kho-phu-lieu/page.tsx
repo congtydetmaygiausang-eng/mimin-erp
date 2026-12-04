@@ -38,15 +38,56 @@ import {
   buildKhoPhuLieuInsertPayload,
   buildKhoPhuLieuPatchPayload,
   buildKhoPhuLieuUpdatePayload,
+  buildRemoteAccessoryRows,
+  compactAccessoryForCache,
   computeNextAccessoryCode,
   hasLegacyReplacedAccessory,
+  hydrateAccessoryNotesIntoList,
   isLegacyReplacedAccessory,
   isStandardBoSku,
   isStandardNutSku,
   mergeAccessoryInventory,
   parseAccessoryNote,
-  resolveRemoteAccessoryMetadata,
+  type KhoAccessoryItem,
+  type ParsedAccessoryNote,
+  type RemoteKhoLightweightRow,
 } from "./accessory-utils";
+
+const PL_IMAGES_KEY = "mimin_kho_phuLieu_images";
+const PL_INVENTORY_KEY = "mimin_kho_phuLieu_custom";
+const PL_DELETED_KEY = "mimin_kho_phuLieu_deleted";
+
+let sessionAccessoryInventoryCache: KhoVai[] | null = null;
+let sessionAccessoryImagesCache: Record<string, string> | null = null;
+
+function writeInventoryCache(items: KhoVai[]) {
+  sessionAccessoryInventoryCache = items;
+  if (typeof window === "undefined") return;
+  try {
+    const compacted = items.map((item) => compactAccessoryForCache(item, false));
+    localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(compacted));
+  } catch {
+    try {
+      const minimal = items.map((item) => compactAccessoryForCache(item, true));
+      localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(minimal));
+    } catch {}
+  }
+}
+
+function writeImagesCache(images: Record<string, string>) {
+  sessionAccessoryImagesCache = images;
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(images));
+  } catch {
+    try {
+      const urlsOnly = Object.fromEntries(
+        Object.entries(images).filter(([, src]) => typeof src === "string" && !src.startsWith("data:"))
+      );
+      localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(urlsOnly));
+    } catch {}
+  }
+}
 
 export default function KhoPhuLieuPage() {
   const { giaoDich } = useKho();
@@ -81,9 +122,9 @@ export default function KhoPhuLieuPage() {
     prefilledSku: null,
   });
 
-  const PL_IMAGES_KEY = "mimin_kho_phuLieu_images";
-  const PL_INVENTORY_KEY = "mimin_kho_phuLieu_custom";
-  const PL_DELETED_KEY = "mimin_kho_phuLieu_deleted";
+  const [isSyncingRemote, setIsSyncingRemote] = useState(
+    () => isSupabaseEnabled && Boolean(supabase) && !sessionAccessoryInventoryCache
+  );
 
   const readDeletedSkus = (): string[] => {
     if (typeof window === "undefined") return [];
@@ -135,9 +176,15 @@ export default function KhoPhuLieuPage() {
   };
 
   const [inventory, setInventory] = useState<KhoVai[]>(() => {
+    if (sessionAccessoryInventoryCache && sessionAccessoryInventoryCache.length > 0) {
+      const deletedSet = new Set(readDeletedSkus());
+      return deletedSet.size > 0
+        ? sessionAccessoryInventoryCache.filter((item) => !deletedSet.has(String(item.maVT || "").trim().toUpperCase()))
+        : sessionAccessoryInventoryCache;
+    }
     if (typeof window !== "undefined") {
       try {
-        const raw = localStorage.getItem("mimin_kho_phuLieu_custom");
+        const raw = localStorage.getItem(PL_INVENTORY_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -147,9 +194,10 @@ export default function KhoPhuLieuPage() {
               : parsed;
             if (hasLegacyReplacedAccessory(filteredParsed)) {
               const cleaned = cleanAndMergeInventory(filteredParsed);
-              localStorage.setItem("mimin_kho_phuLieu_custom", JSON.stringify(cleaned));
+              writeInventoryCache(cleaned);
               return cleaned;
             }
+            sessionAccessoryInventoryCache = filteredParsed;
             return filteredParsed;
           }
         }
@@ -163,10 +211,24 @@ export default function KhoPhuLieuPage() {
   const [editingVT, setEditingVT] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<KhoVai>>({});
 
-  const [inventoryImages, setInventoryImages] = useState<Record<string, string>>({});
+  const [inventoryImages, setInventoryImages] = useState<Record<string, string>>(() => {
+    if (sessionAccessoryImagesCache) return sessionAccessoryImagesCache;
+    if (typeof window !== "undefined") {
+      try {
+        const imgRaw = localStorage.getItem(PL_IMAGES_KEY);
+        if (imgRaw) {
+          const parsed = JSON.parse(imgRaw) || {};
+          sessionAccessoryImagesCache = parsed;
+          return parsed;
+        }
+      } catch {}
+    }
+    return {};
+  });
   const [uploadingVT, setUploadingVT] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const loadSeqRef = useRef(0);
+  const lastRemoteTriggerAtRef = useRef(0);
 
   const handleSetViewMode = (mode: "list" | "card") => {
     setViewMode(mode);
@@ -252,7 +314,7 @@ export default function KhoPhuLieuPage() {
       );
       const combined = mergeAccessoryInventory([...newBoList, ...newNutList, ...otherItems], KHO_VAT_TU, deletedSet);
       setInventory(combined);
-      localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(combined));
+      writeInventoryCache(combined);
 
       // Cập nhật ảnh bo và nút
       const newImages: Record<string, string> = { ...inventoryImages };
@@ -260,7 +322,7 @@ export default function KhoPhuLieuPage() {
         if (item.hinhAnh) newImages[item.maVT] = item.hinhAnh;
       });
       setInventoryImages(newImages);
-      localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(newImages));
+      writeImagesCache(newImages);
 
       // Đồng bộ lên Supabase nếu có
       if (isSupabaseEnabled && supabase) {
@@ -295,178 +357,188 @@ export default function KhoPhuLieuPage() {
     }
   };
 
-  // Supabase là nguồn dữ liệu chính
+  // Supabase là nguồn dữ liệu chính (tải 2 pha không chặn UI):
+  // - Pha 1: Tải toàn bộ danh mục + tồn kho + đơn giá nhẹ (~1 request) -> hiển thị đủ nhóm (Dây kéo, Nhãn, Bao bì, Phụ liệu khác...) & KPI tức thì.
+  // - Pha 2: Hydrate ghi_chu/ảnh & allSkus song song dưới nền, không chặn hiển thị danh mục.
   useEffect(() => {
     let mounted = true;
-    try {
-      const imgRaw = localStorage.getItem(PL_IMAGES_KEY);
-      if (imgRaw) setInventoryImages(JSON.parse(imgRaw));
-      const inventoryRaw = localStorage.getItem(PL_INVENTORY_KEY);
-      if (inventoryRaw) {
-        const cached = JSON.parse(inventoryRaw);
-        if (Array.isArray(cached) && cached.length > 0) {
-          const cleaned = cleanAndMergeInventory(cached);
-          setInventory(cleaned);
-        }
-      }
-    } catch {}
 
     const fetchAllSkus = async (): Promise<string[]> => {
       if (!supabase) return [];
       const skus: string[] = [];
-      for (let offset = 0; ; offset += 500) {
+      for (let offset = 0; ; offset += 1000) {
         const { data, error } = await supabase
           .from("kho")
           .select("sku")
           .order("sku")
-          .range(offset, offset + 499);
+          .range(offset, offset + 999);
         if (error || !data) break;
         data.forEach((row: { sku?: string | null }) => {
           if (row.sku) skus.push(row.sku);
         });
-        if (data.length < 500) break;
+        if (data.length < 1000) break;
       }
       return skus;
     };
 
-    const loadRemote = async () => {
-      if (!isSupabaseEnabled || !supabase) return;
+    const loadRemote = async (force = false) => {
+      if (!isSupabaseEnabled || !supabase) {
+        if (mounted) setIsSyncingRemote(false);
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - lastRemoteTriggerAtRef.current < 800) {
+        return;
+      }
+      lastRemoteTriggerAtRef.current = now;
       const seq = ++loadSeqRef.current;
+      if (mounted) setIsSyncingRemote(true);
+
       try {
-        // Query lightweight columns (without ghi_chu) + paginate to avoid statement timeout
-        // on legacy base64 blobs and avoid .limit(100) truncating PL-* SKUs.
-        const remoteRows: any[] = [];
+        // Pha 1: Tải cột nhẹ (bỏ ghi_chu có thể chứa base64 lớn) với batch 1000 để hoàn thành trong 1 request.
+        const remoteRows: RemoteKhoLightweightRow[] = [];
         let queryError: { message: string } | null = null;
-        for (let offset = 0; ; offset += 200) {
+        for (let offset = 0; ; offset += 1000) {
           const { data, error } = await supabase
             .from("kho")
             .select("sku, ten_vt, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, so_cay_nhap, ton_cay, ty_le_hao_hut, kho")
             .eq("loai", "Phu lieu")
             .order("sku")
-            .range(offset, offset + 199);
+            .range(offset, offset + 999);
           if (error) {
             queryError = error;
             break;
           }
-          const batch = data || [];
+          const batch = (data || []) as RemoteKhoLightweightRow[];
           remoteRows.push(...batch);
-          if (batch.length < 200) break;
-        }
-
-        const allSkus = await fetchAllSkus();
-        if (mounted && seq === loadSeqRef.current && allSkus.length > 0) {
-          setRemoteAllSkus(allSkus);
+          if (batch.length < 1000) break;
         }
 
         if (queryError) {
           console.warn("[KhoPhuLieu] Supabase remote query warning (using local cache):", queryError.message);
           return;
         }
-
         if (remoteRows.length === 0 || !mounted || seq !== loadSeqRef.current) {
           return;
         }
 
-        let cachedMap = new Map<string, KhoVai>();
-        let cachedImagesMap: Record<string, string> = {};
-        try {
-          const rawCached = localStorage.getItem(PL_INVENTORY_KEY);
-          if (rawCached) {
-            const parsedCached = JSON.parse(rawCached);
-            if (Array.isArray(parsedCached)) {
-              cachedMap = new Map(parsedCached.map((item: KhoVai) => [item.maVT, item]));
+        const cachedList = sessionAccessoryInventoryCache || [];
+        let cachedMap = new Map<string, KhoVai>(cachedList.map((item) => [item.maVT, item]));
+        let cachedImagesMap: Record<string, string> = sessionAccessoryImagesCache ? { ...sessionAccessoryImagesCache } : {};
+        if (cachedMap.size === 0 || Object.keys(cachedImagesMap).length === 0) {
+          try {
+            if (cachedMap.size === 0) {
+              const rawCached = localStorage.getItem(PL_INVENTORY_KEY);
+              if (rawCached) {
+                const parsedCached = JSON.parse(rawCached);
+                if (Array.isArray(parsedCached)) {
+                  cachedMap = new Map(parsedCached.map((item: KhoVai) => [item.maVT, item]));
+                }
+              }
             }
-          }
-          const rawImgs = localStorage.getItem(PL_IMAGES_KEY);
-          if (rawImgs) {
-            cachedImagesMap = JSON.parse(rawImgs) || {};
-          }
-        } catch {}
+            if (Object.keys(cachedImagesMap).length === 0) {
+              const rawImgs = localStorage.getItem(PL_IMAGES_KEY);
+              if (rawImgs) {
+                cachedImagesMap = JSON.parse(rawImgs) || {};
+              }
+            }
+          } catch {}
+        }
 
-        // Hydrate ghi_chu (note + Storage imageUrl) theo lô nhỏ để giữ dữ liệu sau F5
-        const remoteNotesMap = new Map<string, { note: string; imageUrl: string }>();
-        const hydratedNoteSkus = new Set<string>();
+        const deletedSkus = readDeletedSkus();
+        const fastMerged = buildRemoteAccessoryRows({
+          remoteRows,
+          standardCatalog: KHO_VAT_TU,
+          cachedMap,
+          cachedImagesMap,
+          deletedSkus,
+        });
+
+        if (fastMerged.length > 0 && mounted && seq === loadSeqRef.current) {
+          setInventory(fastMerged);
+          writeInventoryCache(fastMerged);
+          setIsSyncingRemote(false);
+        }
+
+        // Pha 2 (nền, song song): Tải remoteAllSkus + hydrate ghi_chu/hinhAnh theo worker concurrency 4
         const remoteSkus = remoteRows
-          .map((row: { sku?: string | null }) => String(row.sku || "").trim())
+          .map((row) => String(row.sku || "").trim())
           .filter(Boolean);
         const prioritizedSkus = [
           ...remoteSkus.filter((sku) => !isStandardBoSku(sku) && !isStandardNutSku(sku)),
           ...remoteSkus.filter((sku) => isStandardBoSku(sku) || isStandardNutSku(sku)),
         ];
-        for (let i = 0; i < prioritizedSkus.length; i += 25) {
-          if (!mounted || seq !== loadSeqRef.current) break;
-          const chunk = prioritizedSkus.slice(i, i + 25);
-          try {
-            const { data: noteRows, error: noteErr } = await supabase
-              .from("kho")
-              .select("sku, ghi_chu")
-              .in("sku", chunk);
-            if (!noteErr && noteRows) {
-              noteRows.forEach((nr: { sku?: string | null; ghi_chu?: string | null }) => {
-                if (nr.sku) {
-                  hydratedNoteSkus.add(nr.sku);
-                  remoteNotesMap.set(nr.sku, parseAccessoryNote(nr.ghi_chu));
-                }
-              });
-            }
-          } catch {
-            // Bỏ qua chunk lỗi (ví dụ blob quá lớn) để không chặn phần còn lại
-          }
+        const chunks: string[][] = [];
+        for (let i = 0; i < prioritizedSkus.length; i += 30) {
+          chunks.push(prioritizedSkus.slice(i, i + 30));
         }
 
+        const remoteNotesMap = new Map<string, ParsedAccessoryNote>();
+        const hydratedNoteSkus = new Set<string>();
+        let nextChunkIdx = 0;
+
+        const runNoteHydrationWorkers = async () => {
+          const workerCount = Math.min(4, chunks.length);
+          await Promise.all(
+            Array.from({ length: workerCount }, async () => {
+              while (nextChunkIdx < chunks.length) {
+                if (!mounted || seq !== loadSeqRef.current) return;
+                const chunk = chunks[nextChunkIdx++];
+                try {
+                  const { data: noteRows, error: noteErr } = await supabase!
+                    .from("kho")
+                    .select("sku, ghi_chu")
+                    .in("sku", chunk);
+                  if (!noteErr && noteRows) {
+                    noteRows.forEach((nr: { sku?: string | null; ghi_chu?: string | null }) => {
+                      if (nr.sku) {
+                        hydratedNoteSkus.add(nr.sku);
+                        remoteNotesMap.set(nr.sku, parseAccessoryNote(nr.ghi_chu));
+                      }
+                    });
+                  }
+                } catch {
+                  // Bỏ qua chunk lỗi (vd blob quá lớn) để không chặn phần còn lại
+                }
+              }
+            })
+          );
+        };
+
+        const [allSkus] = await Promise.all([fetchAllSkus(), runNoteHydrationWorkers()]);
         if (!mounted || seq !== loadSeqRef.current) return;
 
-        const remote = remoteRows.map((row: any) => {
-          const fallback = KHO_VAT_TU.find((item) => item.maVT === row.sku);
-          const cached = cachedMap.get(row.sku);
-          const resolvedMeta = resolveRemoteAccessoryMetadata({
-            noteHydrated: hydratedNoteSkus.has(row.sku),
-            remoteNote: remoteNotesMap.get(row.sku),
-            cachedNote: parseAccessoryNote(cached?.ghiChu),
-            cachedImage: cachedImagesMap[row.sku] || cached?.hinhAnh,
-            fallbackNote: fallback?.ghiChu,
-            fallbackImage: fallback?.hinhAnh,
-          });
-          return {
-            ...(fallback || {}),
-            maVT: row.sku,
-            tenVT: row.ten_vt,
-            loai: row.loai_chi_tiet || fallback?.loai || "Phụ liệu",
-            mauSac: row.mau_sac || "",
-            dvt: row.dvt || "cái",
-            donGia: Number(row.don_gia) || 0,
-            tonKho: Number(row.ton_kho) || 0,
-            tonToiThieu: Number(row.ton_toi_thieu) || 0,
-            soCayNhap: Number(row.so_cay_nhap) || 0,
-            tonCay: Number(row.ton_cay) || 0,
-            tyLeHaoHut: Number(row.ty_le_hao_hut) || 0,
-            kho: row.kho || "Kho phụ liệu",
-            ghiChu: resolvedMeta.ghiChu,
-            hinhAnh: resolvedMeta.hinhAnh,
-          } satisfies KhoVai;
-        });
+        if (allSkus.length > 0) {
+          setRemoteAllSkus(allSkus);
+        }
 
-        const cleanedRemote = cleanAndMergeInventory(remote);
-        const remoteImages = Object.fromEntries(
-          cleanedRemote
-            .map((item) => [item.maVT, item.hinhAnh || readSharedImage(item.ghiChu)])
-            .filter(([, image]) => Boolean(image))
-        );
-        setInventoryImages(remoteImages);
-        try {
-          localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(remoteImages));
-        } catch {}
-        if (cleanedRemote.length > 0) {
-          setInventory(cleanedRemote);
-          localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(cleanedRemote));
+        if (hydratedNoteSkus.size > 0) {
+          setInventory((prev) => {
+            const hydrated = hydrateAccessoryNotesIntoList(prev, hydratedNoteSkus, remoteNotesMap);
+            if (hydrated !== prev) {
+              writeInventoryCache(hydrated);
+            }
+            const nextImages: Record<string, string> = {};
+            for (const item of hydrated) {
+              const img = item.hinhAnh || readSharedImage(item.ghiChu);
+              if (img) nextImages[item.maVT] = img;
+            }
+            setInventoryImages(nextImages);
+            writeImagesCache(nextImages);
+            return hydrated;
+          });
         }
       } catch (err) {
         console.warn("[KhoPhuLieu] loadRemote exception:", err);
+      } finally {
+        if (mounted && seq === loadSeqRef.current) {
+          setIsSyncingRemote(false);
+        }
       }
     };
 
-    void loadRemote();
-    const handleAuthChanged = () => { void loadRemote(); };
+    void loadRemote(true);
+    const handleAuthChanged = () => { void loadRemote(false); };
     if (typeof window !== "undefined") {
       window.addEventListener("mimin_auth_changed", handleAuthChanged);
     }
@@ -480,7 +552,7 @@ export default function KhoPhuLieuPage() {
     }
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
-        void loadRemote();
+        void loadRemote(false);
       }
     });
     const channel = supabase
@@ -488,7 +560,7 @@ export default function KhoPhuLieuPage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "kho", filter: "loai=eq.Phu lieu" },
-        () => { void loadRemote(); }
+        () => { void loadRemote(true); }
       )
       .subscribe();
     return () => {
@@ -595,12 +667,12 @@ export default function KhoPhuLieuPage() {
 
       setInventoryImages((prev) => {
         const next = { ...prev, [targetVT]: confirmedImage };
-        localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
+        writeImagesCache(next);
         return next;
       });
       setInventory((prev) => {
         const next = prev.map((row) => (row.maVT === targetVT ? { ...row, ...confirmed, hinhAnh: confirmedImage } : row));
-        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
+        writeInventoryCache(next);
         return next;
       });
       toast.success("Đã tải ảnh và đồng bộ thành công!");
@@ -609,36 +681,55 @@ export default function KhoPhuLieuPage() {
     }
   };
 
-  // KPIs
+  // KPIs (dùng Map/Set O(1) thay vì filter lồng O(N*M))
+  const giaoDichBySku = useMemo(() => {
+    const map = new Map<string, { tongNhapQty: number; tongXuatQty: number }>();
+    for (const row of giaoDich) {
+      const current = map.get(row.maVT) || { tongNhapQty: 0, tongXuatQty: 0 };
+      if (row.loai === "NHAP") current.tongNhapQty += row.soLuong;
+      else if (row.loai === "XUAT") current.tongXuatQty += row.soLuong;
+      map.set(row.maVT, current);
+    }
+    return map;
+  }, [giaoDich]);
+
   const dsTrangThai = useMemo(() => {
     return inventory.map((item) => {
       const tonKho = Number(item.tonKho) || 0;
       const tonToiThieu = Number(item.tonToiThieu) || 0;
-      const giaoDichVatTu = giaoDich.filter((row) => row.maVT === item.maVT);
+      const stats = giaoDichBySku.get(item.maVT);
       return {
         maVT: item.maVT,
         tonKho,
         tonToiThieu,
         canhBao: tonToiThieu > 0 && tonKho < tonToiThieu,
         giaTriTon: tonKho * (Number(item.donGia) || 0),
-        tongNhap: giaoDichVatTu.filter((row) => row.loai === "NHAP").reduce((sum, row) => sum + row.soLuong, 0),
-        tongXuat: giaoDichVatTu.filter((row) => row.loai === "XUAT").reduce((sum, row) => sum + row.soLuong, 0),
+        tongNhap: stats?.tongNhapQty || 0,
+        tongXuat: stats?.tongXuatQty || 0,
       };
     });
-  }, [inventory, giaoDich]);
+  }, [inventory, giaoDichBySku]);
+
+  const trangThaiMap = useMemo(() => new Map(dsTrangThai.map((t) => [t.maVT, t])), [dsTrangThai]);
+  const inventorySkuSet = useMemo(() => new Set(inventory.map((v) => v.maVT)), [inventory]);
 
   const tongGiaTri = useMemo(() => dsTrangThai.reduce((s, t) => s + t.giaTriTon, 0), [dsTrangThai]);
   const dsCanhBao = useMemo(() => dsTrangThai.filter((t) => t.canhBao), [dsTrangThai]);
   const tongNhap = useMemo(() => {
-    return giaoDich
-      .filter((g) => g.loai === "NHAP" && inventory.find((v) => v.maVT === g.maVT))
-      .reduce((s, g) => s + g.thanhTien, 0);
-  }, [giaoDich, inventory]);
+    let sum = 0;
+    for (const g of giaoDich) {
+      if (g.loai === "NHAP" && inventorySkuSet.has(g.maVT)) {
+        sum += g.thanhTien;
+      }
+    }
+    return sum;
+  }, [giaoDich, inventorySkuSet]);
 
   const dsCanhBaoDetails = useMemo(() => {
     if (dsCanhBao.length === 0) return "";
+    const invBySku = new Map(inventory.map((v) => [v.maVT, v]));
     return dsCanhBao.slice(0, 5).map((t) => {
-      const vt = inventory.find((v) => v.maVT === t.maVT);
+      const vt = invBySku.get(t.maVT);
       return `${vt?.tenVT || t.maVT} (còn ${t.tonKho.toLocaleString("vi-VN")})`;
     }).join(", ") + (dsCanhBao.length > 5 ? `, ... và ${dsCanhBao.length - 5} mã khác.` : ".");
   }, [dsCanhBao, inventory]);
@@ -682,7 +773,7 @@ export default function KhoPhuLieuPage() {
 
         // 4. Filter theo Mức tồn kho
         if (filterTrangThai !== "all") {
-          const st = dsTrangThai.find((t) => t.maVT === v.maVT);
+          const st = trangThaiMap.get(v.maVT);
           const ton = st ? st.tonKho : (Number(v.tonKho) || 0);
 
           if (filterTrangThai === "het-hang") {
@@ -697,8 +788,8 @@ export default function KhoPhuLieuPage() {
         return true;
       })
       .sort((a, b) => {
-        const stA = dsTrangThai.find((t) => t.maVT === a.maVT);
-        const stB = dsTrangThai.find((t) => t.maVT === b.maVT);
+        const stA = trangThaiMap.get(a.maVT);
+        const stB = trangThaiMap.get(b.maVT);
         const tonA = stA ? stA.tonKho : (Number(a.tonKho) || 0);
         const tonB = stB ? stB.tonKho : (Number(b.tonKho) || 0);
         const gtA = stA ? stA.giaTriTon : (tonA * (Number(a.donGia) || 0));
@@ -711,13 +802,13 @@ export default function KhoPhuLieuPage() {
         if (sortBy === "ten") return a.tenVT.localeCompare(b.tenVT, "vi");
         return a.maVT.localeCompare(b.maVT, "vi");
       });
-  }, [inventory, search, filterLoai, filterDvt, filterTrangThai, sortBy, dsTrangThai]);
+  }, [inventory, search, filterLoai, filterDvt, filterTrangThai, sortBy, trangThaiMap]);
 
   const { totalQtyFiltered, totalValFiltered } = useMemo(() => {
     let qty = 0;
     let val = 0;
     filteredVT.forEach((item) => {
-      const st = dsTrangThai.find((t) => t.maVT === item.maVT);
+      const st = trangThaiMap.get(item.maVT);
       if (st) {
         qty += st.tonKho;
         val += st.giaTriTon;
@@ -728,7 +819,7 @@ export default function KhoPhuLieuPage() {
       }
     });
     return { totalQtyFiltered: qty, totalValFiltered: val };
-  }, [filteredVT, dsTrangThai]);
+  }, [filteredVT, trangThaiMap]);
 
   const handleResetFilters = () => {
     setSearch("");
@@ -793,14 +884,14 @@ export default function KhoPhuLieuPage() {
   };
 
   const filteredGD = useMemo(() => giaoDich
-    .filter((g) => inventory.find((v) => v.maVT === g.maVT))
+    .filter((g) => inventorySkuSet.has(g.maVT))
     .filter((g) => {
       const matchSearch = [g.maVT, g.tenVT, g.nguonNhap, g.nguoiThucHien].some((x) => (x || "").toLowerCase().includes(search.toLowerCase()));
       const matchLoai = tab === "nhap" ? g.loai === "NHAP" : tab === "xuat" ? g.loai === "XUAT" : true;
       return matchSearch && matchLoai;
     })
     .sort((a, b) => b.ngay.localeCompare(a.ngay)),
-  [giaoDich, search, tab, inventory]);
+  [giaoDich, search, tab, inventorySkuSet]);
 
   const nextAccessoryCode = useMemo(() => {
     return computeNextAccessoryCode(
@@ -1002,7 +1093,7 @@ export default function KhoPhuLieuPage() {
       const confirmed = await persistUpdatedAccessoryToSupabase(updated, inventoryImages[v.maVT]);
       setInventory((prev) => {
         const newInventory = prev.map((item) => (item.maVT === v.maVT ? confirmed : item));
-        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(newInventory));
+        writeInventoryCache(newInventory);
         return newInventory;
       });
       toast.success(
@@ -1051,9 +1142,7 @@ export default function KhoPhuLieuPage() {
 
     setInventory((prev) => {
       const next = prev.map((item) => (item.maVT === confirmed.maVT ? confirmed : item));
-      try {
-        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
-      } catch {}
+      writeInventoryCache(next);
       return next;
     });
 
@@ -1064,9 +1153,7 @@ export default function KhoPhuLieuPage() {
       } else {
         delete next[confirmed.maVT];
       }
-      try {
-        localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
-      } catch {}
+      writeImagesCache(next);
       return next;
     });
   };
@@ -1086,17 +1173,13 @@ export default function KhoPhuLieuPage() {
       setRemoteAllSkus((prev) => prev.filter((sku) => sku.trim().toUpperCase() !== item.maVT.trim().toUpperCase()));
       setInventory((prev) => {
         const next = prev.filter((row) => row.maVT !== item.maVT);
-        try {
-          localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
-        } catch {}
+        writeInventoryCache(next);
         return next;
       });
       setInventoryImages((prev) => {
         const next = { ...prev };
         delete next[item.maVT];
-        try {
-          localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
-        } catch {}
+        writeImagesCache(next);
         return next;
       });
       if (selectedNhapMaVT === item.maVT) setSelectedNhapMaVT("");
@@ -1209,17 +1292,13 @@ export default function KhoPhuLieuPage() {
       const next = [...prev.filter((item) => item.maVT !== newItem.maVT), newItem].sort((a, b) =>
         a.maVT.localeCompare(b.maVT)
       );
-      try {
-        localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
-      } catch {}
+      writeInventoryCache(next);
       return next;
     });
     if (newItem.hinhAnh) {
       setInventoryImages((prev) => {
         const next = { ...prev, [newItem.maVT]: newItem.hinhAnh as string };
-        try {
-          localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
-        } catch {}
+        writeImagesCache(next);
         return next;
       });
     }
@@ -1240,6 +1319,7 @@ export default function KhoPhuLieuPage() {
           onExportCSV={exportCSV}
           onSyncBo={dongBoBoTuKhoVai}
           isSyncingBo={isSyncingBo}
+          isSyncingRemote={isSyncingRemote}
           tab={tab}
           setTab={setTab}
         />
@@ -1372,7 +1452,13 @@ export default function KhoPhuLieuPage() {
             loai="phu-lieu"
             simple
             onClose={() => setShowNhap(null)}
-            onImageSaved={(maVT, imageUrl) => setInventoryImages((prev) => ({ ...prev, [maVT]: imageUrl }))}
+            onImageSaved={(maVT, imageUrl) =>
+              setInventoryImages((prev) => {
+                const next = { ...prev, [maVT]: imageUrl };
+                writeImagesCache(next);
+                return next;
+              })
+            }
           />
         )}
         {showXuat && (

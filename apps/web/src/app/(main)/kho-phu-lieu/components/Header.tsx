@@ -19,6 +19,7 @@ interface HeaderProps {
   onExportCSV?: () => void;
   onSyncBo?: () => void;
   isSyncingBo?: boolean;
+  isSyncingRemote?: boolean;
   tab: Tab;
   setTab: (v: Tab) => void;
 }
@@ -33,6 +34,7 @@ export function Header({
   onExportCSV,
   onSyncBo,
   isSyncingBo,
+  isSyncingRemote,
   tab,
   setTab,
 }: HeaderProps) {
@@ -119,8 +121,9 @@ export function Header({
             <span className="font-semibold flex items-center gap-1.5">
               <Package className="w-4 h-4 text-teal-200" /> Tổng mã phụ liệu
             </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/15 text-white border border-white/20">
-              Đang quản lý
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/15 text-white border border-white/20 flex items-center gap-1">
+              {isSyncingRemote && <RefreshCw className="w-2.5 h-2.5 animate-spin text-teal-200" />}
+              <span>{isSyncingRemote ? "Đang tải kho..." : "Đang quản lý"}</span>
             </span>
           </div>
           <div className="text-2xl lg:text-3xl font-black text-white mt-2 tabular-nums">
