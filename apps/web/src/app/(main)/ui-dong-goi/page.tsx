@@ -18,6 +18,7 @@ import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-
 import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isUiStage } from "@/lib/production-stage-order";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
@@ -42,6 +43,7 @@ export default function UiDongGoiPage() {
 
   const { dsSanPham: dsDanhMuc, suaSP, themSP } = useDanhMucSP();
   const [khuVuc, setKhuVuc] = useState<Record<string, string>>({});
+  const [nhapKhoModalLc, setNhapKhoModalLc] = useState<LenhCat | null>(null);
 
   const { user } = useSession();
 
@@ -92,7 +94,8 @@ export default function UiDongGoiPage() {
         if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
         return false;
       }
-      capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      const saved = await capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      if (!saved) return false;
       toast.success(
         `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
           (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +
@@ -102,7 +105,7 @@ export default function UiDongGoiPage() {
     return true;
   }
 
-  function handleXong(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
+  async function handleXong(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
     // Bắt buộc khai báo đạt/lỗi theo màu + chặn số vượt khâu trước.
     const kiemTra = kiemTraTruocHoanThanh(lc, pc);
     if (!kiemTra.ok) {
@@ -113,7 +116,7 @@ export default function UiDongGoiPage() {
 
     const thanhTienDat = slDat * (pc.donGia || 0);
 
-    capNhatCongDoan(lc.id, pc.id, {
+    const saved = await capNhatCongDoan(lc.id, pc.id, {
       trangThaiCD: "hoan_thanh",
       soLuongHoanThanh: slDat,
       soLuongLoi: slLoi,
@@ -122,6 +125,7 @@ export default function UiDongGoiPage() {
       thanhTien: thanhTienDat, // Cập nhật lại công nợ theo SP đạt
       conLai: thanhTienDat - (pc.daThanhToan || 0)
     });
+    if (!saved) return;
 
     // Nếu tất cả công đoạn HT đã xong → cập nhật LC HoanThanh
     const allPCs = getHTPC(lc);
@@ -129,11 +133,236 @@ export default function UiDongGoiPage() {
       p.id === pc.id ? true : p.trangThaiCD === "hoan_thanh"
     );
     if (allDone) {
-      toast.success(`🎉 ${lc.id} hoàn thành toàn bộ – Đang chờ Nhập kho thành phẩm!`);
+      toast.success(`🎉 ${lc.id} hoàn thành đóng gói – Bấm Nhập kho để chốt thành phẩm!`);
     } else {
       toast.success(`✅ Xong: ${slDat} Đạt (Lỗi: ${slLoi})`);
     }
     setUploadModal(null);
+  }
+
+  async function handleNhapKhoThanhPham(lc: LenhCat, selectedKhuVuc: string) {
+    if (lc.trangThai === "HoanThanh") {
+      toast.info("Lệnh cắt này đã hoàn thành và nhập kho trước đó!");
+      return;
+    }
+    if (!selectedKhuVuc) {
+      toast.error("Vui lòng chọn khu vực nhập kho!");
+      return;
+    }
+
+    // Kiểm tra giá vốn TRƯỚC khi cập nhật trạng thái hoàn thành / nhập kho
+    const ketQuaGiaVon = tinhGiaVonLenhCat(lc, giaoDich);
+    const giaVon1SP = ketQuaGiaVon.giaVon1SP;
+    if (giaVon1SP <= 0) {
+      const chiTiet = ketQuaGiaVon.maVatTuThieuGia.length > 0 ? ` Thiếu đơn giá nhập của: ${ketQuaGiaVon.maVatTuThieuGia.join(", ")}.` : "";
+      toast.error(`Lệnh cắt chưa tính được giá vốn.${chiTiet}`, { duration: 7000 });
+      return;
+    }
+
+    const dongGoiPCs = getHTPC(lc);
+    const chiTietMauAll: any[] = dongGoiPCs.flatMap((pc: any) => pc.chiTietMau || []);
+    const dsMauLC = lc.dsMau && lc.dsMau.length > 0 ? lc.dsMau : [{ ten: "Mặc định", img: "" } as any];
+
+    const dongGoiPCToUpdate = dongGoiPCs[0];
+    const uiPCForSize = (lc.phanCong || []).find((p: any) => isUiStage(p));
+    const khuyNutPCForSize = (lc.phanCong || []).find((p: any) => isKhuyNutStage(p));
+
+    const newDsMau = dongGoiPCToUpdate
+      ? [...dsMauLC].map((mau) => {
+          let dongGoiSizes = mau.tyLeSizeChiTiet?.["dongGoi"] || mau.tyLeSizeChiTiet?.["dong_goi"] || [];
+          if (dongGoiSizes.length === 0 && mau.tyLeSizeChiTiet?.[dongGoiPCToUpdate.id]) {
+            dongGoiSizes = mau.tyLeSizeChiTiet[dongGoiPCToUpdate.id];
+          }
+          if (dongGoiSizes.length === 0) {
+            dongGoiSizes =
+              (uiPCForSize ? mau.tyLeSizeChiTiet?.[uiPCForSize.id] : undefined) ||
+              mau.tyLeSizeChiTiet?.["ui"] ||
+              (khuyNutPCForSize ? mau.tyLeSizeChiTiet?.[khuyNutPCForSize.id] : undefined) ||
+              mau.tyLeSizeChiTiet?.["khuy_nut"] ||
+              [];
+          }
+          return {
+            ...mau,
+            tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [dongGoiPCToUpdate.id]: dongGoiSizes }
+          };
+        })
+      : lc.dsMau;
+
+    const nextPhanCong = (lc.phanCong || []).map((pc: any) => {
+      if (dongGoiPCToUpdate && pc.id === dongGoiPCToUpdate.id) {
+        const tongNhap = chiTietMauAll.reduce((s, c) => s + (c.soLuongDat || 0), 0) || pc.soLuongHoanThanh || pc.soLuong || 0;
+        return {
+          ...pc,
+          trangThaiCD: "hoan_thanh" as const,
+          soLuongHoanThanh: tongNhap,
+          soLuongDatCuoi: tongNhap,
+          chiTietMau: chiTietMauAll.length > 0
+            ? chiTietMauAll.map((c: any) => ({
+                ...c,
+                soLuongNhan: c.soLuongDat,
+                soLuongLoi: 0
+              }))
+            : pc.chiTietMau
+        };
+      }
+      if (isNhapKhoStage(pc)) {
+        const tongNhap = chiTietMauAll.reduce((s, c) => s + (c.soLuongDat || 0), 0) || pc.soLuong || 0;
+        return {
+          ...pc,
+          trangThaiCD: "hoan_thanh" as const,
+          soLuongHoanThanh: tongNhap,
+          soLuongDatCuoi: tongNhap,
+          ngayHoanThanh: new Date().toISOString().split("T")[0]
+        };
+      }
+      return pc;
+    });
+
+    const maSPChuan = lc.maSP || lc.id;
+    const newSPs: SanPhamTP[] = dsMauLC.map((m: any, idx: number) => {
+      const ct = chiTietMauAll.find((c: any) => c.mau === m.ten);
+      const sl = ct?.soLuongDat ?? Math.round((lc.tongSL || 0) / dsMauLC.length);
+      const chiTietSz = (ct?.sizes || m.phanBoSize || []) as Array<{ size: string; sl: number }>;
+      const strTiLeSize = chiTietSz.filter((x: any) => x.sl > 0).map((x: any) => `${x.size}:${x.sl}`).join(", ");
+      const variantKey = String(m.maSKU || m.ten || idx).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]/g, "-").toUpperCase();
+      const anhMau = m.img || (lc.hinhMauInTheu ? lc.hinhMauInTheu : "") || (lc.hinhAnh ? lc.hinhAnh : "") || (maSPChuan && /^M\d{2}$/i.test(maSPChuan) ? `/product-models/${maSPChuan}.png` : "");
+      return {
+        id: `TP-${lc.id}-${variantKey}`,
+        maSP: maSPChuan,
+        tenSP: lc.tenSP,
+        phanLoai: lc.loaiSP === "BoTru" ? "Bộ Trụ" : lc.loaiSP === "AoTru" ? "Áo Trụ" : lc.loaiSP === "AoCoTron" ? "Áo Cổ Tròn" : lc.loaiSP === "BoCoTron" ? "Bộ Cổ Tròn" : lc.loaiSP === "AoPolo" ? "Áo Polo" : lc.loaiSP === "PhuKien" ? "Phụ Kiện" : "Áo",
+        mau: m.ten,
+        size: chiTietSz.filter((item) => item.sl > 0).map((item) => item.size).join(", ") || "Chưa có size",
+        lsx: taoMaLoTonKhoTheoDong(`TP-${lc.id}-${variantKey}`, new Date().toISOString().split("T")[0]),
+        maLenhCat: lc.id,
+        ngayNhap: new Date().toISOString().split("T")[0],
+        soLuong: sl,
+        donGia: giaVon1SP,
+        giaTri: sl * giaVon1SP,
+        viTri: selectedKhuVuc,
+        trangThai: "con",
+        hinhAnh: anhMau ? [anhMau] : [],
+        imgQuan: m.imgQuan || undefined,
+        chiTietSize: chiTietSz,
+        tiLeSize: strTiLeSize,
+      };
+    });
+
+    try {
+      await Promise.all(newSPs.map((sp) => supabaseUpsertRaw("kho_thanh_pham", toSupabaseRow(sp))));
+      const khoKey = "mimin_kho_thanh_pham_v2";
+      const currentKho = JSON.parse(localStorage.getItem(khoKey) || "[]") as SanPhamTP[];
+      const incomingIds = new Set(newSPs.map((sp) => sp.id));
+      localStorage.setItem(khoKey, JSON.stringify([...newSPs, ...currentKho.filter((sp) => !incomingIds.has(sp.id))]));
+    } catch (e) {
+      console.error("Lỗi khi thêm vào kho thành phẩm", e);
+      toast.error("Chưa thể đồng bộ Kho thành phẩm. Lệnh chưa được chốt để anh có thể thử lại.", { duration: 7000 });
+      return;
+    }
+
+    await suaLenhCat(lc.id, { dsMau: newDsMau, phanCong: nextPhanCong }, user as any);
+
+    const congNoCongDoan = nextPhanCong.filter((pc: any) =>
+      !isNhapKhoStage(pc) && pc.trangThaiCD === "hoan_thanh" && pc.nguoiMa && (pc.donGia || 0) > 0
+    );
+    congNoCongDoan.forEach((pc: any) => {
+      const soLuongDat = pc.soLuongDatCuoi ?? pc.soLuongHoanThanh ?? pc.soLuong ?? 0;
+      upsertTuLenhCat({
+        lenhCatId: lc.id,
+        congDoan: pc.tenCongDoan || "Gia công",
+        nguoiMa: pc.nguoiMa,
+        nguoiTen: pc.nguoiTen || "Chưa rõ",
+        donGia: pc.donGia,
+        soLuongGiao: soLuongDat,
+        ngayGiao: pc.ngayNhanViec,
+        daThanhToan: pc.daThanhToan || 0,
+      });
+    });
+    await capNhatTrangThai(lc.id, "HoanThanh", null);
+
+    // Cập nhật lại màu và size chuẩn vào Danh mục sản phẩm
+    const existingDM = dsDanhMuc.find(d => d.id === maSPChuan || d.maSP === maSPChuan);
+    const anhDaiDien = newSPs.find(sp => sp.hinhAnh?.[0])?.hinhAnh?.[0] || (maSPChuan && /^M\d{2}$/i.test(maSPChuan) ? `/product-models/${maSPChuan}.png` : "");
+
+    if (existingDM) {
+      const newDM = { ...existingDM };
+      let changed = false;
+
+      const allSizesMap: Record<string, number> = {};
+      newSPs.forEach(sp => {
+        sp.chiTietSize?.forEach((sz: any) => {
+          allSizesMap[sz.size] = (allSizesMap[sz.size] || 0) + sz.sl;
+        });
+      });
+
+      const totalTiLeStr = Object.entries(allSizesMap).map(([size, sl]) => `${size}:${sl}`).join(", ");
+      if (totalTiLeStr && newDM.tiLeSize !== totalTiLeStr) {
+        newDM.tiLeSize = totalTiLeStr;
+        changed = true;
+      }
+
+      const newDsMau = [...(newDM.dsMau || [])];
+      newSPs.forEach(sp => {
+        const mIdx = newDsMau.findIndex(m => m.ten === sp.mau);
+        if (mIdx >= 0) {
+          if (sp.hinhAnh?.[0] && !newDsMau[mIdx].img) {
+            newDsMau[mIdx].img = sp.hinhAnh[0];
+            changed = true;
+          }
+          newDsMau[mIdx].soLuongKho = sp.soLuong;
+        } else {
+          newDsMau.push({ ten: sp.mau, maSKU: `${newDM.id}-${sp.mau}`, dinhMuc: 0.26, img: sp.hinhAnh?.[0] || "", soLuongKho: sp.soLuong });
+          changed = true;
+        }
+      });
+
+      if (changed || !newDM.hinhAnh) {
+        newDM.dsMau = newDsMau;
+        if (!newDM.hinhAnh && anhDaiDien) newDM.hinhAnh = anhDaiDien;
+        newDM.trangThai = "con-hang";
+        suaSP(newDM.id, newDM);
+      }
+    } else {
+      const dsMauChoDM = newSPs.map((sp, idx) => ({
+        ten: sp.mau,
+        maSKU: `${maSPChuan}-${sp.mau}`,
+        dinhMuc: lc.dsMau?.[idx]?.dinhMuc || 0.26,
+        img: sp.hinhAnh?.[0] || "",
+        soLuongKho: sp.soLuong,
+      }));
+      themSP({
+        id: maSPChuan,
+        maSP: maSPChuan,
+        tenSP: lc.tenSP || maSPChuan,
+        loaiSP: lc.loaiSP || "BoTru",
+        giaBanDuKien: 199000,
+        giaVonDuKien: giaVon1SP,
+        giaBanLe: 199000,
+        giaBanSi: 155000,
+        tiLeSize: lc.tiLeSize || "1:1:1:1",
+        bangSize: {
+          sizes: lc.dsMau?.[0]?.phanBoSize?.map((s: any) => s.size) || ["L", "XL", "XXL", "3XL"],
+          ratios: (lc.tiLeSize || "").split(":").map((n: string) => parseInt(n) || 1),
+          riSo: 4,
+        },
+        dsMau: dsMauChoDM,
+        ghiChu: `Từ lệnh cắt ${lc.id}`,
+        ngayTao: new Date().toISOString().split("T")[0],
+        trangThai: "con-hang",
+        hinhAnh: anhDaiDien,
+        ncc: lc.khachHang || "MANPJ / POLOMIMIN",
+        thuongHieu: "Polomimin",
+        chatLieu: "Cotton CVC",
+      });
+    }
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("mimin:kho-thanh-pham-changed"));
+      window.dispatchEvent(new CustomEvent("mimin:danh-muc-sp-changed"));
+    }
+
+    setNhapKhoModalLc(null);
+    toast.success(`📦 Đã nhập kho ${lc.id} (${newSPs.length} màu) thành công!`);
   }
 
   return (
@@ -174,6 +403,14 @@ export default function UiDongGoiPage() {
           getHTPC(lc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "cho_giao").forEach((p: any) => handleNhanHang(lc, p));
         }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
+        extraActionLabel="Nhập kho"
+        onExtraActionClick={(lc) => {
+          if (lc.trangThai === "HoanThanh") {
+            toast.info("Lệnh cắt này đã hoàn thành và nhập kho trước đó!");
+            return;
+          }
+          setNhapKhoModalLc(lc);
+        }}
         emptyMessage="Không có việc Đóng Gói nào"
         renderCard={(lc) => {
 
@@ -355,237 +592,8 @@ export default function UiDongGoiPage() {
                         </select>
                       </div>
                       <button
-                        onClick={async () => {
-                          if (lc.trangThai === "HoanThanh") {
-                            toast.info("Lệnh cắt này đã hoàn thành và nhập kho trước đó!");
-                            return;
-                          }
-                          if (!khuVuc[lc.id]) {
-                            toast.error("Vui lòng chọn khu vực nhập kho!");
-                            return;
-                          }
-                          // Thêm vào kho thành phẩm: 1 dòng riêng cho MỖI MÀU (không gộp
-                          // "Nhiều màu") - lấy ảnh từ dsMau gốc, số lượng thật từ chiTietMau
-                          // của khâu Đóng gói (nếu có), fallback chia đều theo tổng SL.
-                          const dongGoiPCs = getHTPC(lc);
-                          const chiTietMauAll: any[] = dongGoiPCs.flatMap((pc: any) => pc.chiTietMau || []);
-                          const dsMauLC = lc.dsMau && lc.dsMau.length > 0 ? lc.dsMau : [{ ten: "Mặc định", img: "" } as any];
-
-                          // BUG FIX: Tự động copy số lượng sang khâu Đóng Gói để hiển thị trong Bảng Tỷ Lệ Size
-                          const dongGoiPCToUpdate = dongGoiPCs[0];
-                          const uiPCForSize = (lc.phanCong || []).find((p: any) => isUiStage(p));
-                          const khuyNutPCForSize = (lc.phanCong || []).find((p: any) => isKhuyNutStage(p));
-                          let nextPhanCong = lc.phanCong || [];
-                          if (dongGoiPCToUpdate) {
-                            const newDsMau = [...dsMauLC].map((mau) => {
-                              let dongGoiSizes = mau.tyLeSizeChiTiet?.["dongGoi"] || mau.tyLeSizeChiTiet?.["dong_goi"] || [];
-                              if (dongGoiSizes.length === 0 && mau.tyLeSizeChiTiet?.[dongGoiPCToUpdate.id]) {
-                                dongGoiSizes = mau.tyLeSizeChiTiet[dongGoiPCToUpdate.id];
-                              }
-                              // Nếu vẫn trống thì lấy từ khâu Ủi hoặc Khuy nút (khâu trước đó)
-                              if (dongGoiSizes.length === 0) {
-                                dongGoiSizes =
-                                  (uiPCForSize ? mau.tyLeSizeChiTiet?.[uiPCForSize.id] : undefined) ||
-                                  mau.tyLeSizeChiTiet?.["ui"] ||
-                                  (khuyNutPCForSize ? mau.tyLeSizeChiTiet?.[khuyNutPCForSize.id] : undefined) ||
-                                  mau.tyLeSizeChiTiet?.["khuy_nut"] ||
-                                  [];
-                              }
-                              return {
-                                ...mau,
-                                tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [dongGoiPCToUpdate.id]: dongGoiSizes }
-                              };
-                            });
-                            
-                            nextPhanCong = (lc.phanCong || []).map((pc: any) => {
-                              if (pc.id === dongGoiPCToUpdate.id) {
-                                const tongNhap = chiTietMauAll.reduce((s, c) => s + (c.soLuongDat || 0), 0) || pc.soLuongHoanThanh || pc.soLuong || 0;
-                                return {
-                                  ...pc,
-                                  trangThaiCD: "hoan_thanh",
-                                  soLuongHoanThanh: tongNhap,
-                                  soLuongDatCuoi: tongNhap,
-                                  chiTietMau: chiTietMauAll.length > 0
-                                    ? chiTietMauAll.map((c: any) => ({
-                                        ...c,
-                                        soLuongNhan: c.soLuongDat,
-                                        soLuongLoi: 0
-                                      }))
-                                    : pc.chiTietMau
-                                };
-                              }
-                              if (isNhapKhoStage(pc)) {
-                                const tongNhap = chiTietMauAll.reduce((s, c) => s + (c.soLuongDat || 0), 0) || pc.soLuong || 0;
-                                return {
-                                  ...pc,
-                                  trangThaiCD: "hoan_thanh",
-                                  soLuongHoanThanh: tongNhap,
-                                  soLuongDatCuoi: tongNhap,
-                                  ngayHoanThanh: new Date().toISOString().split("T")[0]
-                                };
-                              }
-                              return pc;
-                            });
-                            await suaLenhCat(lc.id, { dsMau: newDsMau, phanCong: nextPhanCong }, user as any);
-                          }
-
-                          // Giá vốn 1 SP đã được tính sẵn lúc tạo lệnh cắt (vải + phụ liệu
-                          // + gia công + chi phí cố định). Trước đây bị gán cứng donGia: 0
-                          // nên cột "Giá trị" của Kho thành phẩm luôn hiện 0đ.
-                          const ketQuaGiaVon = tinhGiaVonLenhCat(lc, giaoDich);
-                          const giaVon1SP = ketQuaGiaVon.giaVon1SP;
-                          if (giaVon1SP <= 0) {
-                            const chiTiet = ketQuaGiaVon.maVatTuThieuGia.length > 0 ? ` Thiếu đơn giá nhập của: ${ketQuaGiaVon.maVatTuThieuGia.join(", ")}.` : "";
-                            toast.error(`Lệnh cắt chưa tính được giá vốn.${chiTiet}`, { duration: 7000 });
-                            return;
-                          }
-
-                          const maSPChuan = lc.maSP || lc.id;
-                          const newSPs: SanPhamTP[] = dsMauLC.map((m: any, idx: number) => {
-                            const ct = chiTietMauAll.find((c: any) => c.mau === m.ten);
-                            const sl = ct?.soLuongDat ?? Math.round((lc.tongSL || 0) / dsMauLC.length);
-                            const chiTietSz = (ct?.sizes || m.phanBoSize || []) as Array<{ size: string; sl: number }>;
-                            const strTiLeSize = chiTietSz.filter((x: any) => x.sl > 0).map((x: any) => `${x.size}:${x.sl}`).join(", ");
-                            const variantKey = String(m.maSKU || m.ten || idx).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]/g, "-").toUpperCase();
-                            const anhMau = m.img || (lc.hinhMauInTheu ? lc.hinhMauInTheu : "") || (lc.hinhAnh ? lc.hinhAnh : "") || (maSPChuan && /^M\d{2}$/i.test(maSPChuan) ? `/product-models/${maSPChuan}.png` : "");
-                            return {
-                              id: `TP-${lc.id}-${variantKey}`,
-                              maSP: maSPChuan,
-                              tenSP: lc.tenSP,
-                              phanLoai: lc.loaiSP === "BoTru" ? "Bộ Trụ" : lc.loaiSP === "AoTru" ? "Áo Trụ" : lc.loaiSP === "AoCoTron" ? "Áo Cổ Tròn" : lc.loaiSP === "BoCoTron" ? "Bộ Cổ Tròn" : lc.loaiSP === "AoPolo" ? "Áo Polo" : lc.loaiSP === "PhuKien" ? "Phụ Kiện" : "Áo",
-                              mau: m.ten,
-                              size: chiTietSz.filter((item) => item.sl > 0).map((item) => item.size).join(", ") || "Chưa có size",
-                              lsx: taoMaLoTonKhoTheoDong(`TP-${lc.id}-${variantKey}`, new Date().toISOString().split("T")[0]),
-                              maLenhCat: lc.id,
-                              ngayNhap: new Date().toISOString().split("T")[0],
-                              soLuong: sl,
-                              donGia: giaVon1SP,
-                              giaTri: sl * giaVon1SP,
-                              viTri: khuVuc[lc.id],
-                              trangThai: "con",
-                              hinhAnh: anhMau ? [anhMau] : [],
-                              imgQuan: m.imgQuan || undefined,
-                              chiTietSize: chiTietSz,
-                              tiLeSize: strTiLeSize,
-                            };
-                          });
-
-                          try {
-                            await Promise.all(newSPs.map((sp) => supabaseUpsertRaw("kho_thanh_pham", toSupabaseRow(sp))));
-                            const khoKey = "mimin_kho_thanh_pham_v2";
-                            const currentKho = JSON.parse(localStorage.getItem(khoKey) || "[]") as SanPhamTP[];
-                            const incomingIds = new Set(newSPs.map((sp) => sp.id));
-                            localStorage.setItem(khoKey, JSON.stringify([...newSPs, ...currentKho.filter((sp) => !incomingIds.has(sp.id))]));
-                          } catch (e) {
-                            console.error("Lỗi khi thêm vào kho thành phẩm", e);
-                            toast.error("Chưa thể đồng bộ Kho thành phẩm. Lệnh chưa được chốt để anh có thể thử lại.", { duration: 7000 });
-                            return;
-                          }
-
-                          // Chốt công nợ tại thời điểm nhập kho. Hàm upsert dùng khóa
-                          // lệnh + công đoạn + người phụ trách nên chạy lại vẫn không
-                          // cộng trùng, đồng thời cập nhật đúng SL đạt và đơn giá mới nhất.
-                          const congNoCongDoan = nextPhanCong.filter((pc: any) =>
-                            !isNhapKhoStage(pc) && pc.trangThaiCD === "hoan_thanh" && pc.nguoiMa && (pc.donGia || 0) > 0
-                          );
-                          congNoCongDoan.forEach((pc: any) => {
-                            const soLuongDat = pc.soLuongDatCuoi ?? pc.soLuongHoanThanh ?? pc.soLuong ?? 0;
-                            upsertTuLenhCat({
-                              lenhCatId: lc.id,
-                              congDoan: pc.tenCongDoan || "Gia công",
-                              nguoiMa: pc.nguoiMa,
-                              nguoiTen: pc.nguoiTen || "Chưa rõ",
-                              donGia: pc.donGia,
-                              soLuongGiao: soLuongDat,
-                              ngayGiao: pc.ngayNhanViec,
-                              daThanhToan: pc.daThanhToan || 0,
-                            });
-                          });
-                          capNhatTrangThai(lc.id, "HoanThanh", null);
-
-                          // Cập nhật lại màu và size chuẩn vào Danh mục sản phẩm
-                          const existingDM = dsDanhMuc.find(d => d.id === maSPChuan || d.maSP === maSPChuan);
-                          const anhDaiDien = newSPs.find(sp => sp.hinhAnh?.[0])?.hinhAnh?.[0] || (maSPChuan && /^M\d{2}$/i.test(maSPChuan) ? `/product-models/${maSPChuan}.png` : "");
-
-                          if (existingDM) {
-                            const newDM = { ...existingDM };
-                            let changed = false;
-
-                            const allSizesMap: Record<string, number> = {};
-                            newSPs.forEach(sp => {
-                              sp.chiTietSize?.forEach((sz: any) => {
-                                allSizesMap[sz.size] = (allSizesMap[sz.size] || 0) + sz.sl;
-                              });
-                            });
-                            
-                            const totalTiLeStr = Object.entries(allSizesMap).map(([size, sl]) => `${size}:${sl}`).join(", ");
-                            if (totalTiLeStr && newDM.tiLeSize !== totalTiLeStr) {
-                              newDM.tiLeSize = totalTiLeStr;
-                              changed = true;
-                            }
-
-                            const newDsMau = [...(newDM.dsMau || [])];
-                            newSPs.forEach(sp => {
-                              const mIdx = newDsMau.findIndex(m => m.ten === sp.mau);
-                              if (mIdx >= 0) {
-                                if (sp.hinhAnh?.[0] && !newDsMau[mIdx].img) {
-                                  newDsMau[mIdx].img = sp.hinhAnh[0];
-                                  changed = true;
-                                }
-                                newDsMau[mIdx].soLuongKho = sp.soLuong;
-                              } else {
-                                newDsMau.push({ ten: sp.mau, maSKU: `${newDM.id}-${sp.mau}`, dinhMuc: 0.26, img: sp.hinhAnh?.[0] || "", soLuongKho: sp.soLuong });
-                                changed = true;
-                              }
-                            });
-
-                            if (changed || !newDM.hinhAnh) {
-                              newDM.dsMau = newDsMau;
-                              if (!newDM.hinhAnh && anhDaiDien) newDM.hinhAnh = anhDaiDien;
-                              newDM.trangThai = "con-hang";
-                              suaSP(newDM.id, newDM);
-                            }
-                          } else {
-                            // Tự động thêm mới vào Danh Mục Sản Phẩm nếu chưa có
-                            const dsMauChoDM = newSPs.map((sp, idx) => ({
-                              ten: sp.mau,
-                              maSKU: `${maSPChuan}-${sp.mau}`,
-                              dinhMuc: lc.dsMau?.[idx]?.dinhMuc || 0.26,
-                              img: sp.hinhAnh?.[0] || "",
-                              soLuongKho: sp.soLuong,
-                            }));
-                            themSP({
-                              id: maSPChuan,
-                              maSP: maSPChuan,
-                              tenSP: lc.tenSP || maSPChuan,
-                              loaiSP: lc.loaiSP || "BoTru",
-                              giaBanDuKien: 199000,
-                              giaVonDuKien: giaVon1SP,
-                              giaBanLe: 199000,
-                              giaBanSi: 155000,
-                              tiLeSize: lc.tiLeSize || "1:1:1:1",
-                              bangSize: {
-                                sizes: lc.dsMau?.[0]?.phanBoSize?.map((s: any) => s.size) || ["L", "XL", "XXL", "3XL"],
-                                ratios: (lc.tiLeSize || "").split(":").map((n: string) => parseInt(n) || 1),
-                                riSo: 4,
-                              },
-                              dsMau: dsMauChoDM,
-                              ghiChu: `Từ lệnh cắt ${lc.id}`,
-                              ngayTao: new Date().toISOString().split("T")[0],
-                              trangThai: "con-hang",
-                              hinhAnh: anhDaiDien,
-                              ncc: lc.khachHang || "MANPJ / POLOMIMIN",
-                              thuongHieu: "Polomimin",
-                              chatLieu: "Cotton CVC",
-                            });
-                          }
-
-                          if (typeof window !== "undefined") {
-                            window.dispatchEvent(new CustomEvent("mimin:kho-thanh-pham-changed"));
-                            window.dispatchEvent(new CustomEvent("mimin:danh-muc-sp-changed"));
-                          }
-
-                          toast.success(`📦 Đã nhập kho ${lc.id} (${newSPs.length} màu) và chốt ${congNoCongDoan.length} khoản công đoạn`);
+                        onClick={() => {
+                          void handleNhapKhoThanhPham(lc, khuVuc[lc.id] || "");
                         }}
                         className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-black hover:from-emerald-600 hover:to-teal-600 flex items-center justify-center gap-2 shadow-lg shadow-emerald-200 transition-all hover:scale-[1.02]"
                       >
@@ -638,6 +646,58 @@ export default function UiDongGoiPage() {
 
       {viewDetailId && (
         <LenhCatModal isOpen editId={viewDetailId} onClose={() => setViewDetailId(null)} />
+      )}
+
+      {nhapKhoModalLc && (
+        <ResponsiveModal
+          open={!!nhapKhoModalLc}
+          onClose={() => setNhapKhoModalLc(null)}
+          title={`Nhập kho thành phẩm – ${nhapKhoModalLc.id}`}
+          maxWidth="md"
+        >
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="text-xs text-slate-600">
+              Sản phẩm: <b className="text-slate-900">{nhapKhoModalLc.tenSP}</b> ({nhapKhoModalLc.maSP || nhapKhoModalLc.id})
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-1.5">Khu vực Nhập kho *</label>
+              <select
+                value={khuVuc[nhapKhoModalLc.id] || ""}
+                onChange={(e) => setKhuVuc((p) => ({ ...p, [nhapKhoModalLc.id]: e.target.value }))}
+                className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400/30"
+              >
+                <option value="">-- Chọn khu vực lưu trữ --</option>
+                {(() => {
+                  const isBo = nhapKhoModalLc.loaiSP?.toLowerCase().startsWith("bo");
+                  const prefix = isBo ? "Bộ" : "Áo";
+                  return ["A", "B", "C", "D", "E", "F"].map((khu) => (
+                    <option key={khu} value={`${prefix} - Khu ${khu}`}>
+                      {prefix} - Khu {khu}
+                    </option>
+                  ));
+                })()}
+              </select>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setNhapKhoModalLc(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleNhapKhoThanhPham(nhapKhoModalLc, khuVuc[nhapKhoModalLc.id] || "");
+                }}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-xs font-black hover:from-emerald-600 hover:to-teal-600 flex items-center gap-1.5 shadow-sm"
+              >
+                <Box className="w-4 h-4" /> Xác nhận nhập kho
+              </button>
+            </div>
+          </div>
+        </ResponsiveModal>
       )}
     </div>
   );

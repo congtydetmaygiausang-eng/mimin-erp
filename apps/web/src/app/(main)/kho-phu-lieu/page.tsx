@@ -15,10 +15,28 @@ import { InventoryGrid } from "./components/InventoryGrid";
 import { TransactionTable } from "./components/TransactionTable";
 import { PLNhapKho, PLXuatKho, PLLichSu } from "./components/Modals";
 import { AccessoryFormModal, type AccessoryFormValues } from "./components/AccessoryFormModal";
+import { BomStatsPanel } from "./components/BomStatsPanel";
+import { BomItemModal } from "./components/BomItemModal";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { uploadProductFile } from "@/lib/product-upload";
 import {
+  buildBomItemId,
+  buildDefaultBomForProductType,
+  buildDefaultBomFromInventory,
+  PRODUCT_TYPE_DEFS,
+  type BomPartType,
+  type BomTargetType,
+  type ProductBomItem,
+  type ProductTypeKey,
+} from "./bom-stats-utils";
+import {
+  loadBomFromSupabase,
+  saveBomToSupabase,
+  type BomStorageBackend,
+} from "./bom-stats-storage";
+import {
   buildKhoPhuLieuInsertPayload,
+  buildKhoPhuLieuPatchPayload,
   buildKhoPhuLieuUpdatePayload,
   computeNextAccessoryCode,
   hasLegacyReplacedAccessory,
@@ -27,6 +45,7 @@ import {
   isStandardNutSku,
   mergeAccessoryInventory,
   parseAccessoryNote,
+  resolveRemoteAccessoryMetadata,
 } from "./accessory-utils";
 
 export default function KhoPhuLieuPage() {
@@ -43,6 +62,24 @@ export default function KhoPhuLieuPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [addModalCode, setAddModalCode] = useState("");
   const [remoteAllSkus, setRemoteAllSkus] = useState<string[]>([]);
+  const [bomItems, setBomItems] = useState<ProductBomItem[]>([]);
+  const [hasBomConfig, setHasBomConfig] = useState(false);
+  const [bomLoading, setBomLoading] = useState(true);
+  const [bomSaving, setBomSaving] = useState(false);
+  const [bomBackend, setBomBackend] = useState<BomStorageBackend>("local");
+  const [bomModal, setBomModal] = useState<{
+    open: boolean;
+    mode: "create" | "edit";
+    loaiSP: ProductTypeKey;
+    editingItem: ProductBomItem | null;
+    prefilledSku: string | null;
+  }>({
+    open: false,
+    mode: "create",
+    loaiSP: "AoTru",
+    editingItem: null,
+    prefilledSku: null,
+  });
 
   const PL_IMAGES_KEY = "mimin_kho_phuLieu_images";
   const PL_INVENTORY_KEY = "mimin_kho_phuLieu_custom";
@@ -129,6 +166,7 @@ export default function KhoPhuLieuPage() {
   const [inventoryImages, setInventoryImages] = useState<Record<string, string>>({});
   const [uploadingVT, setUploadingVT] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadSeqRef = useRef(0);
 
   const handleSetViewMode = (mode: "list" | "card") => {
     setViewMode(mode);
@@ -293,6 +331,7 @@ export default function KhoPhuLieuPage() {
 
     const loadRemote = async () => {
       if (!isSupabaseEnabled || !supabase) return;
+      const seq = ++loadSeqRef.current;
       try {
         // Query lightweight columns (without ghi_chu) + paginate to avoid statement timeout
         // on legacy base64 blobs and avoid .limit(100) truncating PL-* SKUs.
@@ -315,7 +354,7 @@ export default function KhoPhuLieuPage() {
         }
 
         const allSkus = await fetchAllSkus();
-        if (mounted && allSkus.length > 0) {
+        if (mounted && seq === loadSeqRef.current && allSkus.length > 0) {
           setRemoteAllSkus(allSkus);
         }
 
@@ -324,7 +363,7 @@ export default function KhoPhuLieuPage() {
           return;
         }
 
-        if (remoteRows.length === 0 || !mounted) {
+        if (remoteRows.length === 0 || !mounted || seq !== loadSeqRef.current) {
           return;
         }
 
@@ -346,6 +385,7 @@ export default function KhoPhuLieuPage() {
 
         // Hydrate ghi_chu (note + Storage imageUrl) theo lô nhỏ để giữ dữ liệu sau F5
         const remoteNotesMap = new Map<string, { note: string; imageUrl: string }>();
+        const hydratedNoteSkus = new Set<string>();
         const remoteSkus = remoteRows
           .map((row: { sku?: string | null }) => String(row.sku || "").trim())
           .filter(Boolean);
@@ -354,28 +394,39 @@ export default function KhoPhuLieuPage() {
           ...remoteSkus.filter((sku) => isStandardBoSku(sku) || isStandardNutSku(sku)),
         ];
         for (let i = 0; i < prioritizedSkus.length; i += 25) {
-          if (!mounted) break;
+          if (!mounted || seq !== loadSeqRef.current) break;
           const chunk = prioritizedSkus.slice(i, i + 25);
           try {
-            const { data: noteRows } = await supabase
+            const { data: noteRows, error: noteErr } = await supabase
               .from("kho")
               .select("sku, ghi_chu")
               .in("sku", chunk);
-            (noteRows || []).forEach((nr: { sku?: string | null; ghi_chu?: string | null }) => {
-              if (nr.sku) {
-                remoteNotesMap.set(nr.sku, parseAccessoryNote(nr.ghi_chu));
-              }
-            });
+            if (!noteErr && noteRows) {
+              noteRows.forEach((nr: { sku?: string | null; ghi_chu?: string | null }) => {
+                if (nr.sku) {
+                  hydratedNoteSkus.add(nr.sku);
+                  remoteNotesMap.set(nr.sku, parseAccessoryNote(nr.ghi_chu));
+                }
+              });
+            }
           } catch {
             // Bỏ qua chunk lỗi (ví dụ blob quá lớn) để không chặn phần còn lại
           }
         }
 
+        if (!mounted || seq !== loadSeqRef.current) return;
+
         const remote = remoteRows.map((row: any) => {
           const fallback = KHO_VAT_TU.find((item) => item.maVT === row.sku);
           const cached = cachedMap.get(row.sku);
-          const remoteParsedNote = remoteNotesMap.get(row.sku);
-          const parsedCachedNote = parseAccessoryNote(cached?.ghiChu);
+          const resolvedMeta = resolveRemoteAccessoryMetadata({
+            noteHydrated: hydratedNoteSkus.has(row.sku),
+            remoteNote: remoteNotesMap.get(row.sku),
+            cachedNote: parseAccessoryNote(cached?.ghiChu),
+            cachedImage: cachedImagesMap[row.sku] || cached?.hinhAnh,
+            fallbackNote: fallback?.ghiChu,
+            fallbackImage: fallback?.hinhAnh,
+          });
           return {
             ...(fallback || {}),
             maVT: row.sku,
@@ -390,13 +441,8 @@ export default function KhoPhuLieuPage() {
             tonCay: Number(row.ton_cay) || 0,
             tyLeHaoHut: Number(row.ty_le_hao_hut) || 0,
             kho: row.kho || "Kho phụ liệu",
-            ghiChu: remoteParsedNote?.note || parsedCachedNote.note || fallback?.ghiChu || "",
-            hinhAnh:
-              remoteParsedNote?.imageUrl ||
-              cachedImagesMap[row.sku] ||
-              cached?.hinhAnh ||
-              parsedCachedNote.imageUrl ||
-              fallback?.hinhAnh,
+            ghiChu: resolvedMeta.ghiChu,
+            hinhAnh: resolvedMeta.hinhAnh,
           } satisfies KhoVai;
         });
 
@@ -406,13 +452,10 @@ export default function KhoPhuLieuPage() {
             .map((item) => [item.maVT, item.hinhAnh || readSharedImage(item.ghiChu)])
             .filter(([, image]) => Boolean(image))
         );
-        setInventoryImages((current) => {
-          const next = { ...current, ...remoteImages };
-          try {
-            localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
-          } catch {}
-          return next;
-        });
+        setInventoryImages(remoteImages);
+        try {
+          localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(remoteImages));
+        } catch {}
         if (cleanedRemote.length > 0) {
           setInventory(cleanedRemote);
           localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(cleanedRemote));
@@ -423,7 +466,23 @@ export default function KhoPhuLieuPage() {
     };
 
     void loadRemote();
-    if (!isSupabaseEnabled || !supabase) return () => { mounted = false; };
+    const handleAuthChanged = () => { void loadRemote(); };
+    if (typeof window !== "undefined") {
+      window.addEventListener("mimin_auth_changed", handleAuthChanged);
+    }
+    if (!isSupabaseEnabled || !supabase) {
+      return () => {
+        mounted = false;
+        if (typeof window !== "undefined") {
+          window.removeEventListener("mimin_auth_changed", handleAuthChanged);
+        }
+      };
+    }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        void loadRemote();
+      }
+    });
     const channel = supabase
       .channel(`kho-phu-lieu-${Math.random().toString(36).slice(2)}`)
       .on(
@@ -434,9 +493,75 @@ export default function KhoPhuLieuPage() {
       .subscribe();
     return () => {
       mounted = false;
+      subscription.unsubscribe();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mimin_auth_changed", handleAuthChanged);
+      }
       void supabase?.removeChannel(channel);
     };
   }, []);
+
+  const persistUpdatedAccessoryToSupabase = async (
+    updated: KhoVai,
+    fallbackImage?: string
+  ): Promise<KhoVai> => {
+    if (!isSupabaseEnabled || !supabase) return updated;
+
+    loadSeqRef.current += 1;
+    const targetSku = updated.maVT.trim();
+    const returningCols =
+      "sku, ten_vt, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, so_cay_nhap, ton_cay, ty_le_hao_hut, kho, ghi_chu";
+
+    const { data: updatedRow, error: updateError } = await supabase
+      .from("kho")
+      .update(buildKhoPhuLieuPatchPayload(updated, fallbackImage))
+      .eq("sku", targetSku)
+      .select(returningCols)
+      .maybeSingle();
+
+    if (updateError) {
+      throw new Error(`Lỗi đồng bộ Supabase: ${updateError.message}`);
+    }
+
+    let savedRow = updatedRow;
+    if (!savedRow) {
+      const { data: upsertedRow, error: upsertError } = await supabase
+        .from("kho")
+        .upsert(buildKhoPhuLieuUpdatePayload(updated, fallbackImage), { onConflict: "sku" })
+        .select(returningCols)
+        .maybeSingle();
+
+      if (upsertError) {
+        throw new Error(`Lỗi đồng bộ Supabase: ${upsertError.message}`);
+      }
+      savedRow = upsertedRow;
+    }
+
+    if (!savedRow) {
+      throw new Error(
+        "Chưa xác nhận được bản ghi sau khi lưu lên Supabase (kiểm tra phiên đăng nhập hoặc quyền ghi bảng kho)."
+      );
+    }
+
+    const parsedSavedNote = parseAccessoryNote(savedRow.ghi_chu);
+    return {
+      ...updated,
+      maVT: savedRow.sku,
+      tenVT: savedRow.ten_vt,
+      loai: savedRow.loai_chi_tiet || updated.loai,
+      mauSac: savedRow.mau_sac || "",
+      dvt: savedRow.dvt || updated.dvt,
+      donGia: Number(savedRow.don_gia) || 0,
+      tonKho: Number(savedRow.ton_kho) || 0,
+      tonToiThieu: Number(savedRow.ton_toi_thieu) || 0,
+      soCayNhap: Number(savedRow.so_cay_nhap) || 0,
+      tonCay: Number(savedRow.ton_cay) || 0,
+      tyLeHaoHut: Number(savedRow.ty_le_hao_hut) || 0,
+      kho: savedRow.kho || "Kho phụ liệu",
+      ghiChu: parsedSavedNote.note,
+      hinhAnh: parsedSavedNote.imageUrl || undefined,
+    };
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -447,46 +572,37 @@ export default function KhoPhuLieuPage() {
 
     try {
       const url = await uploadProductFile(file, `kho-phu-lieu-${targetVT}`);
+      const item = inventory.find((value) => value.maVT === targetVT);
+      const nextItem: KhoVai = {
+        ...(item || {
+          maVT: targetVT,
+          tenVT: targetVT,
+          loai: "Phụ liệu khác",
+          mauSac: "",
+          dvt: "cái",
+          donGia: 0,
+          tonKho: 0,
+          tonToiThieu: 0,
+          kho: "Kho phụ liệu",
+          ghiChu: "",
+          soCayNhap: 0,
+          tonCay: 0,
+        }),
+        hinhAnh: url,
+      };
+      const confirmed = await persistUpdatedAccessoryToSupabase(nextItem, url);
+      const confirmedImage = confirmed.hinhAnh || url;
+
       setInventoryImages((prev) => {
-        const next = { ...prev, [targetVT]: url };
+        const next = { ...prev, [targetVT]: confirmedImage };
         localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
         return next;
       });
       setInventory((prev) => {
-        const next = prev.map((item) => (item.maVT === targetVT ? { ...item, hinhAnh: url } : item));
+        const next = prev.map((row) => (row.maVT === targetVT ? { ...row, ...confirmed, hinhAnh: confirmedImage } : row));
         localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
         return next;
       });
-      if (isSupabaseEnabled && supabase) {
-        const item = inventory.find((value) => value.maVT === targetVT);
-        const upsertPayload = buildKhoPhuLieuUpdatePayload(
-          {
-            ...(item || {
-              maVT: targetVT,
-              tenVT: targetVT,
-              loai: "Phụ liệu khác",
-              mauSac: "",
-              dvt: "cái",
-              donGia: 0,
-              tonKho: 0,
-              tonToiThieu: 0,
-              kho: "Kho phụ liệu",
-              ghiChu: "",
-            }),
-            hinhAnh: url,
-          },
-          url
-        );
-        const { error } = await supabase
-          .from("kho")
-          .upsert(upsertPayload, { onConflict: "sku" })
-          .select("sku")
-          .single();
-        if (error) {
-          toast.error(`Chưa lưu được ảnh lên Supabase: ${error.message}`);
-          return;
-        }
-      }
       toast.success("Đã tải ảnh và đồng bộ thành công!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Không tải được ảnh phụ liệu");
@@ -693,35 +809,211 @@ export default function KhoPhuLieuPage() {
     );
   }, [inventory, remoteAllSkus]);
 
+  const effectiveBomItems = useMemo(
+    () => (hasBomConfig ? bomItems : buildDefaultBomFromInventory(inventory)),
+    [hasBomConfig, bomItems, inventory]
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    const syncBom = async () => {
+      try {
+        const loaded = await loadBomFromSupabase();
+        if (!mounted) return;
+        setBomItems(loaded.items);
+        setHasBomConfig(loaded.initialized);
+        setBomBackend(loaded.backend);
+      } catch (err) {
+        console.warn("[KhoPhuLieu/BOM] Không tải được cấu hình BOM:", err);
+      } finally {
+        if (mounted) setBomLoading(false);
+      }
+    };
+    void syncBom();
+    const onAuthChanged = () => { void syncBom(); };
+    if (typeof window !== "undefined") {
+      window.addEventListener("mimin_auth_changed", onAuthChanged);
+    }
+    if (!isSupabaseEnabled || !supabase) {
+      return () => {
+        mounted = false;
+        if (typeof window !== "undefined") {
+          window.removeEventListener("mimin_auth_changed", onAuthChanged);
+        }
+      };
+    }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        void syncBom();
+      }
+    });
+    const bomChannel = supabase
+      .channel(`kho-phu-lieu-bom-${Math.random().toString(36).slice(2)}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "dinh_muc_vat_tu_mau" },
+        () => { void syncBom(); }
+      )
+      .subscribe();
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mimin_auth_changed", onAuthChanged);
+      }
+      void supabase?.removeChannel(bomChannel);
+    };
+  }, []);
+
+  const handleSaveNewBomItems = async (payload: {
+    loaiSPList: ProductTypeKey[];
+    targetType: BomTargetType;
+    maVT: string;
+    tenVTThamChieu: string;
+    boPhan: BomPartType;
+    soLuong1SP: number;
+    dvtMacDinh: string;
+    batBuoc: boolean;
+    ghiChu: string;
+  }) => {
+    setBomSaving(true);
+    try {
+      const next = [...effectiveBomItems];
+      for (const loaiSP of payload.loaiSPList) {
+        const targetId = buildBomItemId(loaiSP, payload.targetType, payload.maVT);
+        const existingIdx = next.findIndex(
+          (row) =>
+            row.id === targetId ||
+            (row.loaiSP === loaiSP &&
+              row.targetType === payload.targetType &&
+              row.maVT.trim().toUpperCase() === payload.maVT.trim().toUpperCase())
+        );
+        const maxOrder = next
+          .filter((row) => row.loaiSP === loaiSP)
+          .reduce((max, row) => Math.max(max, row.thuTu), 0);
+        const entry: ProductBomItem = {
+          id: existingIdx >= 0 ? next[existingIdx].id : targetId,
+          loaiSP,
+          targetType: payload.targetType,
+          maVT: payload.maVT,
+          tenVTThamChieu: payload.tenVTThamChieu,
+          boPhan: payload.boPhan,
+          soLuong1SP: payload.soLuong1SP,
+          dvtMacDinh: payload.dvtMacDinh,
+          batBuoc: payload.batBuoc,
+          ghiChu: payload.ghiChu,
+          thuTu: existingIdx >= 0 ? next[existingIdx].thuTu : maxOrder + 1,
+        };
+        if (existingIdx >= 0) next[existingIdx] = entry;
+        else next.push(entry);
+      }
+      const saved = await saveBomToSupabase(next);
+      setBomItems(saved.items);
+      setHasBomConfig(true);
+      setBomBackend(saved.backend);
+      toast.success(`✅ Đã lưu định mức ${payload.tenVTThamChieu} lên Supabase!`);
+    } finally {
+      setBomSaving(false);
+    }
+  };
+
+  const handleEditBomItem = async (updated: ProductBomItem) => {
+    setBomSaving(true);
+    try {
+      const next = effectiveBomItems.map((row) => (row.id === updated.id ? updated : row));
+      const saved = await saveBomToSupabase(next);
+      setBomItems(saved.items);
+      setHasBomConfig(true);
+      setBomBackend(saved.backend);
+      toast.success("✅ Đã cập nhật định mức vật tư lên Supabase!");
+    } finally {
+      setBomSaving(false);
+    }
+  };
+
+  const handleDeleteBomItem = async (target: ProductBomItem) => {
+    setBomSaving(true);
+    try {
+      const next = effectiveBomItems.filter((row) => row.id !== target.id);
+      const deletedIds = effectiveBomItems
+        .filter((row) => row.id === target.id)
+        .map((row) => row.id);
+      const saved = await saveBomToSupabase(next, deletedIds);
+      setBomItems(saved.items);
+      setHasBomConfig(true);
+      setBomBackend(saved.backend);
+      toast.success(`🗑️ Đã xóa ${target.tenVTThamChieu} khỏi định mức ${PRODUCT_TYPE_DEFS[target.loaiSP].shortLabel}!`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể xóa dòng định mức trên Supabase");
+    } finally {
+      setBomSaving(false);
+    }
+  };
+
+  const handleResetBomFromKho = async (loaiSP?: ProductTypeKey) => {
+    setBomSaving(true);
+    try {
+      const previousIds = effectiveBomItems
+        .filter((row) => !loaiSP || row.loaiSP === loaiSP)
+        .map((row) => row.id);
+      const replacement = loaiSP
+        ? [
+            ...effectiveBomItems.filter((row) => row.loaiSP !== loaiSP),
+            ...buildDefaultBomForProductType(loaiSP, inventory),
+          ]
+        : buildDefaultBomFromInventory(inventory);
+      const nextIdSet = new Set(replacement.map((row) => row.id));
+      const deletedIds = previousIds.filter((id) => !nextIdSet.has(id));
+      const saved = await saveBomToSupabase(replacement, deletedIds);
+      setBomItems(saved.items);
+      setHasBomConfig(true);
+      setBomBackend(saved.backend);
+      toast.success(
+        loaiSP
+          ? `✅ Đã đối chiếu chuẩn ${PRODUCT_TYPE_DEFS[loaiSP].label} từ Kho và lưu lên Supabase!`
+          : "✅ Đã đối chiếu chuẩn cả 4 mẫu SP từ Kho và lưu lên Supabase!"
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể đồng bộ định mức từ Kho");
+    } finally {
+      setBomSaving(false);
+    }
+  };
+
+  const handlePersistInitialBom = async () => {
+    setBomSaving(true);
+    try {
+      const saved = await saveBomToSupabase(effectiveBomItems);
+      setBomItems(saved.items);
+      setHasBomConfig(true);
+      setBomBackend(saved.backend);
+      toast.success("✅ Đã lưu bảng thống kê vật tư 4 mẫu lên Supabase!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể lưu bảng định mức lên Supabase");
+    } finally {
+      setBomSaving(false);
+    }
+  };
+
   const handleSaveEdit = async (v: KhoVai) => {
     const updated = { ...v, ...editForm };
 
-    if (isSupabaseEnabled && supabase) {
-      const payload = buildKhoPhuLieuUpdatePayload(updated, inventoryImages[v.maVT]);
-      const { error } = await supabase
-        .from("kho")
-        .upsert(payload, { onConflict: "sku" })
-        .select("sku")
-        .single();
-
-      if (error) {
-        toast.error("Lỗi đồng bộ Supabase: " + error.message);
-        return;
-      }
-      toast.success("✅ Đã lưu thông tin phụ liệu lên hệ thống!");
-    } else {
-      toast.success("Đã lưu thông tin phụ liệu thành công!");
-    }
-
     try {
+      const confirmed = await persistUpdatedAccessoryToSupabase(updated, inventoryImages[v.maVT]);
       setInventory((prev) => {
-        const newInventory = prev.map((item) => (item.maVT === v.maVT ? updated : item));
+        const newInventory = prev.map((item) => (item.maVT === v.maVT ? confirmed : item));
         localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(newInventory));
         return newInventory;
       });
-    } catch {}
-
-    setEditingVT(null);
+      toast.success(
+        isSupabaseEnabled && supabase
+          ? "✅ Đã lưu thông tin phụ liệu lên hệ thống!"
+          : "Đã lưu thông tin phụ liệu thành công!"
+      );
+      setEditingVT(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Lỗi đồng bộ Supabase khi lưu phụ liệu");
+    }
   };
 
   const handleOpenEditModal = (item: KhoVai) => {
@@ -750,24 +1042,15 @@ export default function KhoPhuLieuPage() {
       kho: editingModalItem.kho || "Kho phụ liệu",
     };
 
-    if (isSupabaseEnabled && supabase) {
-      const payload = buildKhoPhuLieuUpdatePayload(updated, values.hinhAnh);
-      const { error } = await supabase
-        .from("kho")
-        .upsert(payload, { onConflict: "sku" })
-        .select("sku")
-        .single();
-
-      if (error) {
-        throw new Error(`Lỗi đồng bộ Supabase: ${error.message}`);
-      }
-      toast.success(`✅ Đã cập nhật ${updated.maVT} lên Supabase!`);
-    } else {
-      toast.success(`Đã cập nhật ${updated.maVT} thành công!`);
-    }
+    const confirmed = await persistUpdatedAccessoryToSupabase(updated, values.hinhAnh);
+    toast.success(
+      isSupabaseEnabled && supabase
+        ? `✅ Đã cập nhật ${confirmed.maVT} lên Supabase!`
+        : `Đã cập nhật ${confirmed.maVT} thành công!`
+    );
 
     setInventory((prev) => {
-      const next = prev.map((item) => (item.maVT === updated.maVT ? updated : item));
+      const next = prev.map((item) => (item.maVT === confirmed.maVT ? confirmed : item));
       try {
         localStorage.setItem(PL_INVENTORY_KEY, JSON.stringify(next));
       } catch {}
@@ -776,10 +1059,10 @@ export default function KhoPhuLieuPage() {
 
     setInventoryImages((prev) => {
       const next = { ...prev };
-      if (values.hinhAnh) {
-        next[updated.maVT] = values.hinhAnh;
+      if (confirmed.hinhAnh) {
+        next[confirmed.maVT] = confirmed.hinhAnh;
       } else {
-        delete next[updated.maVT];
+        delete next[confirmed.maVT];
       }
       try {
         localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(next));
@@ -1048,6 +1331,40 @@ export default function KhoPhuLieuPage() {
           </div>
         )}
 
+        {tab === "thongke" && (
+          <BomStatsPanel
+            inventory={inventory}
+            inventoryImages={inventoryImages}
+            bomItems={effectiveBomItems}
+            bomLoading={bomLoading}
+            bomSaving={bomSaving}
+            storageBackend={bomBackend}
+            hasPersistedConfig={hasBomConfig}
+            onAddNew={(loaiSP, prefilledSku) =>
+              setBomModal({
+                open: true,
+                mode: "create",
+                loaiSP,
+                editingItem: null,
+                prefilledSku: prefilledSku || null,
+              })
+            }
+            onEditItem={(item) =>
+              setBomModal({
+                open: true,
+                mode: "edit",
+                loaiSP: item.loaiSP,
+                editingItem: item,
+                prefilledSku: null,
+              })
+            }
+            onDeleteItem={handleDeleteBomItem}
+            onResetFromKho={handleResetBomFromKho}
+            onPersistInitialToSupabase={handlePersistInitialBom}
+            onQuickNhapKho={(maVT) => setShowNhap(maVT)}
+          />
+        )}
+
         {showNhap && (
           <PLNhapKho
             maVT={showNhap}
@@ -1198,6 +1515,25 @@ export default function KhoPhuLieuPage() {
           }
           onImageUpload={(file, sku) => uploadProductFile(file, `kho-phu-lieu-${sku}`)}
           onSubmit={editingModalItem ? handleSaveEditModal : handleAddAccessory}
+        />
+
+        <BomItemModal
+          open={bomModal.open}
+          mode={bomModal.mode}
+          onClose={() =>
+            setBomModal((prev) => ({
+              ...prev,
+              open: false,
+              editingItem: null,
+              prefilledSku: null,
+            }))
+          }
+          inventory={inventory}
+          initialLoaiSP={bomModal.loaiSP}
+          editingItem={bomModal.editingItem}
+          prefilledSku={bomModal.prefilledSku}
+          onSubmitCreate={handleSaveNewBomItems}
+          onSubmitEdit={handleEditBomItem}
         />
       </div>
     </div>

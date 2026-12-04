@@ -148,8 +148,8 @@ export type LenhCatPhuLieu = {
   soLuong: number;
   donGia: number;
   dvt: string;
-  // Vật tư thuộc Áo hay Quần (hàng Bộ) - không set = dùng chung
-  apDungCho?: "ao" | "quan";
+  // Vật tư thuộc Áo, Quần, hay Đóng gói & Chung (không set = dùng chung dữ liệu cũ)
+  apDungCho?: "ao" | "quan" | "chung";
   // Index vào dsMau - vật tư này gắn với màu vải nào (để hiện ngay trong card màu đó
   // cho bên gia công biết đúng màu). Không set = dùng chung mọi màu (dữ liệu cũ).
   mauIdx?: number;
@@ -609,7 +609,9 @@ interface LenhCatStore {
     lichSuNhapSL?: any[];
     bangChungURLs?: string[];
     chuKy?: string;
-  }) => void;
+    tongSLThucTe?: number;
+    trangThai?: TrangThaiLenhCat;
+  }) => Promise<boolean>;
   reset: () => void;
   loading: boolean;
 }
@@ -1948,7 +1950,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       dongBoToanBoCongNoTuLenhCat(updatedOrder);
     }
   }, [dongBoToanBoCongNoTuLenhCat, broadcastLenhCatChanged]);
-  const capNhatCongDoan = useCallback((lenhId: string, congDoanId: string, data: {
+  const capNhatCongDoan = useCallback(async (lenhId: string, congDoanId: string, data: {
     trangThaiCD?: TrangThaiCongDoan;
     soLuongHoanThanh?: number;
     soLuongLoi?: number;
@@ -1965,11 +1967,13 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     lichSuNhapSL?: LichSuNhapSLItem[];
     bangChungURLs?: string[];
     chuKy?: string;
-  }) => {
+    tongSLThucTe?: number;
+    trangThai?: TrangThaiLenhCat;
+  }): Promise<boolean> => {
     // 1. Lấy thông tin bản ghi mới nhất từ ref (tránh mất dữ liệu khi gọi nối tiếp trong 1 tick)
     const baseList = dsLenhCatRef.current;
     const lcCurrent = baseList.find(x => x.id === lenhId);
-    if (!lcCurrent) return; // Không tìm thấy lệnh cắt
+    if (!lcCurrent) return false; // Không tìm thấy lệnh cắt
 
     // 2. Tính toán finalPhanCong
     const finalPhanCong = (lcCurrent.phanCong || []).map((pc: any) => {
@@ -2028,50 +2032,53 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    const nextList = baseList.map(lc => lc.id === lenhId ? { ...lc, phanCong: finalPhanCong } : lc);
+    const nextList = baseList.map(lc => lc.id === lenhId ? {
+      ...lc,
+      phanCong: finalPhanCong,
+      ...(data.tongSLThucTe !== undefined ? { tongSLThucTe: data.tongSLThucTe } : {}),
+      ...(data.trangThai !== undefined ? { trangThai: data.trangThai } : {}),
+    } : lc);
     dsLenhCatRef.current = nextList;
     saveLenhCatCache(nextList);
     setDsLenhCat(nextList);
 
     const newPhanCong = finalPhanCong;
 
-    // Đồng bộ công nợ công đoạn qua store thật (=> lên Supabase) - KHÔNG ghi thẳng
-    // localStorage["mimin_phan_cong_v2"] nữa, vì làm vậy sẽ bị useSupabaseSync ghi
-    // đè mất ở lần tải trang kế tiếp (Supabase là nguồn sự thật, không biết dòng
-    // này tồn tại vì chưa từng được đẩy lên).
+    // Đồng bộ Supabase (nguồn sự thật) trước, sau đó mới chốt công nợ sang bảng phan_cong
+    if (newPhanCong && !LOCAL_ACCOUNT_MODE) {
+      try {
+        const { supabase } = await import("@/lib/supabase/client");
+        if (supabase) {
+          const lenhUpdatePayload: Record<string, any> = { phan_cong: newPhanCong };
+          if (data.tongSLThucTe !== undefined) lenhUpdatePayload.tong_sl_thuc_te = data.tongSLThucTe;
+          if (data.trangThai !== undefined) lenhUpdatePayload.trang_thai = data.trangThai;
+          const { error } = await supabase.from("lenh_cat").update(lenhUpdatePayload).eq("id", lenhId);
+          if (error) {
+            const rolledBack = dsLenhCatRef.current.map(lc => lc.id === lenhId ? lcCurrent : lc);
+            dsLenhCatRef.current = rolledBack;
+            saveLenhCatCache(rolledBack);
+            setDsLenhCat(rolledBack);
+            console.error("[LenhCat] Đồng bộ phan_cong lên Supabase thất bại:", error);
+            toast.error(`Chưa đồng bộ được khâu của ${lenhId} lên máy chủ: ${error.message}`);
+            return false;
+          }
+          broadcastLenhCatChanged();
+        }
+      } catch (e: any) {
+        const rolledBack = dsLenhCatRef.current.map(lc => lc.id === lenhId ? lcCurrent : lc);
+        dsLenhCatRef.current = rolledBack;
+        saveLenhCatCache(rolledBack);
+        setDsLenhCat(rolledBack);
+        console.error("[LenhCat] Đồng bộ phan_cong lên Supabase lỗi:", e);
+        toast.error(`Lỗi mạng khi đồng bộ ${lenhId} lên Supabase.`);
+        return false;
+      }
+    }
+
     if (congNoSyncInfo) {
       upsertTuLenhCat(congNoSyncInfo);
     }
-
-    // Đồng bộ Supabase (nguồn sự thật) - thiếu bước này thì effect load-lại-từ-Supabase
-    // khi mount trang sẽ ghi đè mất thay đổi công đoạn vừa lưu (chỉ có ở localStorage).
-    if (newPhanCong) {
-      (async () => {
-        try {
-          const { supabase } = await import("@/lib/supabase/client");
-          if (supabase) {
-            const { error } = await supabase.from("lenh_cat").update({ phan_cong: newPhanCong }).eq("id", lenhId);
-            if (error) {
-              const rolledBack = dsLenhCatRef.current.map(lc => lc.id === lenhId ? { ...lc, phanCong: lcCurrent.phanCong } : lc);
-              dsLenhCatRef.current = rolledBack;
-              saveLenhCatCache(rolledBack);
-              setDsLenhCat(rolledBack);
-              console.error("[LenhCat] Đồng bộ phan_cong lên Supabase thất bại:", error);
-              toast.error(`Chưa đồng bộ được khâu của ${lenhId} lên máy chủ: ${error.message}`);
-            } else {
-              broadcastLenhCatChanged();
-            }
-          }
-        } catch (e: any) {
-          const rolledBack = dsLenhCatRef.current.map(lc => lc.id === lenhId ? { ...lc, phanCong: lcCurrent.phanCong } : lc);
-          dsLenhCatRef.current = rolledBack;
-          saveLenhCatCache(rolledBack);
-          setDsLenhCat(rolledBack);
-          console.error("[LenhCat] Đồng bộ phan_cong lên Supabase lỗi:", e);
-          toast.error(`Lỗi mạng khi đồng bộ ${lenhId} lên Supabase.`);
-        }
-      })();
-    }
+    return true;
   }, [upsertTuLenhCat, broadcastLenhCatChanged]);
 
   const refreshLenhCat = useCallback(async () => {

@@ -6,22 +6,27 @@
 import { useState, useMemo } from "react";
 import {
   Users, Search, Phone, MapPin, Building2, CreditCard, FileText,
-  CheckCircle2, XCircle, Briefcase, Filter, Scissors, Shirt,
+  CheckCircle2, XCircle, Briefcase, Scissors, Shirt,
   Hash, Banknote, Shield, AlertTriangle, X, Plus, Edit2, Trash2, Star,
-  Layers, Wallet
+  Layers, Wallet, Eye
 } from "lucide-react";
-import { DOI_TAC_GIA_CONG, thongKeDoiTac, type DoiTacGiaCong, type LoaiDoiTac } from "@/lib/doi-tac-gia-cong";
+import { DOI_TAC_GIA_CONG, type DoiTacGiaCong, type LoaiDoiTac } from "@/lib/doi-tac-gia-cong";
 import { formatVNDShort } from "@/lib/data/real-data";
 import { usePermission } from "@/components/PermissionGuard";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
-import { Avatar } from "@/components/Avatar";
 import { EntityCard, EntityCardGrid } from "@/components/EntityCard";
 import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { toast } from "sonner";
+import {
+  filterOutsourceDirectory,
+  matchesPartnerCategory,
+  mergeOutsourcePartners,
+  type PartnerFilterCategory,
+} from "@/lib/assignee-search";
 
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 
-const LOAI_TABS: { key: LoaiDoiTac | "ALL"; label: string; icon: any; color: string }[] = [
+const LOAI_TABS: { key: PartnerFilterCategory; label: string; icon: any; color: string }[] = [
   { key: "ALL", label: "Tất cả", icon: Users, color: "bg-slate-500" },
   { key: "GC-IN", label: "In / Thêu / Dập", icon: Scissors, color: "bg-violet-500" },
   { key: "GC-QUAN", label: "May quần", icon: Shirt, color: "bg-blue-500" },
@@ -29,38 +34,85 @@ const LOAI_TABS: { key: LoaiDoiTac | "ALL"; label: string; icon: any; color: str
   { key: "GC-TRU", label: "May áo trụ", icon: Shirt, color: "bg-amber-500" },
 ];
 
+function getSpecialtyTone(dt: DoiTacGiaCong) {
+  if (dt.ma.startsWith("GC-IN-")) {
+    return {
+      badge: "bg-violet-50 text-violet-700 border-violet-200",
+      avatar: "bg-violet-100 text-violet-700 border-violet-200",
+      code: "text-violet-700 bg-violet-50 border-violet-200",
+    };
+  }
+  if (dt.ma.startsWith("GC-QUAN-")) {
+    return {
+      badge: "bg-blue-50 text-blue-700 border-blue-200",
+      avatar: "bg-blue-100 text-blue-700 border-blue-200",
+      code: "text-blue-700 bg-blue-50 border-blue-200",
+    };
+  }
+  if (dt.ma.startsWith("GC-TRON-")) {
+    return {
+      badge: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      avatar: "bg-emerald-100 text-emerald-700 border-emerald-200",
+      code: "text-emerald-700 bg-emerald-50 border-emerald-200",
+    };
+  }
+  if (dt.ma.startsWith("GC-TRU-")) {
+    return {
+      badge: "bg-amber-50 text-amber-700 border-amber-200",
+      avatar: "bg-amber-100 text-amber-700 border-amber-200",
+      code: "text-amber-700 bg-amber-50 border-amber-200",
+    };
+  }
+  return {
+    badge: "bg-teal-50 text-teal-700 border-teal-200",
+    avatar: "bg-teal-100 text-teal-700 border-teal-200",
+    code: "text-teal-700 bg-teal-50 border-teal-200",
+  };
+}
+
+function getPartnerInitials(tenDonVi: string) {
+  const clean = (tenDonVi || "").replace(/^(Xưởng may tròn|Xưởng may trụ|Xưởng may|Xưởng thêu|Xưởng in|Xưởng|GC)\s+/i, "").trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+  }
+  return (clean || tenDonVi || "GC").slice(0, 2).toUpperCase();
+}
+
 export default function DoiTacGiaCongPage() {
-  const { list, themDoiTac, suaDoiTac, xoaDoiTac, loading } = useDoiTac();
+  const { list: rawList, themDoiTac, suaDoiTac, xoaDoiTac } = useDoiTac();
+  const list = useMemo(() => mergeOutsourcePartners(rawList, DOI_TAC_GIA_CONG), [rawList]);
   const [search, setSearch] = useState("");
-  const [loaiFilter, setLoaiFilter] = useState<LoaiDoiTac | "ALL">("ALL");
+  const [loaiFilter, setLoaiFilter] = useState<PartnerFilterCategory>("ALL");
   const [trangThaiFilter, setTrangThaiFilter] = useState<"ALL" | "dang_hop_tac" | "ngung_hop_tac">("ALL");
-  const [viewMode, setViewMode] = useState<ViewMode>("table");
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selected, setSelected] = useState<DoiTacGiaCong | null>(null);
   const [showForm, setShowForm] = useState<{ mode: "add" | "edit"; dt?: DoiTacGiaCong } | null>(null);
-  const perm = usePermission();
+  usePermission();
 
   const stats = useMemo(() => {
     return {
       tong: list.length,
-      inTheuDap: list.filter(d => d.ma.startsWith("GC-IN-")).length,
-      mayQuan: list.filter(d => d.ma.startsWith("GC-QUAN-")).length,
-      mayTron: list.filter(d => d.ma.startsWith("GC-TRON-")).length,
-      mayTru: list.filter(d => d.ma.startsWith("GC-TRU-")).length,
+      inTheuDap: list.filter(d => matchesPartnerCategory(d, "GC-IN")).length,
+      mayQuan: list.filter(d => matchesPartnerCategory(d, "GC-QUAN")).length,
+      mayTron: list.filter(d => matchesPartnerCategory(d, "GC-TRON")).length,
+      mayTru: list.filter(d => matchesPartnerCategory(d, "GC-TRU")).length,
       dangHopTac: list.filter(d => d.trangThai === "dang_hop_tac").length,
       ngungHopTac: list.filter(d => d.trangThai === "ngung_hop_tac").length,
-    }
+    };
   }, [list]);
 
-  const filtered = useMemo(() => {
-    return list.filter((d) => {
-      const matchSearch = [d.tenDonVi, d.nguoiLienHe, d.sdt, d.diaChi, d.ma, d.maSoThue].some(
-        (y) => (y || "").toLowerCase().includes(search.toLowerCase())
-      );
-      const matchLoai = loaiFilter === "ALL" || d.ma.startsWith(loaiFilter + "-");
-      const matchTrangThai = trangThaiFilter === "ALL" || d.trangThai === trangThaiFilter;
-      return matchSearch && matchLoai && matchTrangThai;
-    });
-  }, [list, search, loaiFilter, trangThaiFilter]);
+  const filtered = useMemo(
+    () =>
+      filterOutsourceDirectory(list, {
+        search,
+        category: loaiFilter,
+        trangThai: trangThaiFilter,
+      }),
+    [list, search, loaiFilter, trangThaiFilter]
+  );
+
+  const isListView = viewMode === "list" || viewMode === "table";
 
   return (
     <div className="space-y-5 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
@@ -100,10 +152,18 @@ export default function DoiTacGiaCongPage() {
             </div>
           </div>
 
-          {/* Bottom row: 5 Stat Cards kính mờ đồng nhất giao diện */}
+          {/* Bottom row: 5 Stat Cards kính mờ đồng nhất giao diện (bấm để lọc nhanh) */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4 pt-1">
             {/* KPI 1: Tổng đối tác */}
-            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+            <button
+              type="button"
+              onClick={() => setLoaiFilter("ALL")}
+              className={`text-left p-4 rounded-2xl border backdrop-blur-md transition-all shadow-sm cursor-pointer ${
+                loaiFilter === "ALL"
+                  ? "bg-white/20 border-white/50 ring-2 ring-white/30"
+                  : "bg-white/10 hover:bg-white/15 border-white/15"
+              }`}
+            >
               <div className="flex items-center justify-between text-teal-200 text-xs">
                 <span className="font-semibold flex items-center gap-1.5">
                   <Users className="w-4 h-4" /> Tổng đối tác
@@ -118,10 +178,18 @@ export default function DoiTacGiaCongPage() {
               <div className="text-[11px] text-teal-200/80 mt-1 truncate">
                 {stats.dangHopTac} đang hợp tác
               </div>
-            </div>
+            </button>
 
             {/* KPI 2: In / Thêu / Dập */}
-            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+            <button
+              type="button"
+              onClick={() => setLoaiFilter("GC-IN")}
+              className={`text-left p-4 rounded-2xl border backdrop-blur-md transition-all shadow-sm cursor-pointer ${
+                loaiFilter === "GC-IN"
+                  ? "bg-white/20 border-violet-300/60 ring-2 ring-violet-300/30"
+                  : "bg-white/10 hover:bg-white/15 border-white/15"
+              }`}
+            >
               <div className="flex items-center justify-between text-teal-200 text-xs">
                 <span className="font-semibold flex items-center gap-1.5">
                   <Scissors className="w-4 h-4 text-violet-300" /> In / Thêu / Dập
@@ -136,10 +204,18 @@ export default function DoiTacGiaCongPage() {
               <div className="text-[11px] text-teal-200/80 mt-1 truncate">
                 In lụa, ép decal, thêu vi tính
               </div>
-            </div>
+            </button>
 
             {/* KPI 3: May quần */}
-            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+            <button
+              type="button"
+              onClick={() => setLoaiFilter("GC-QUAN")}
+              className={`text-left p-4 rounded-2xl border backdrop-blur-md transition-all shadow-sm cursor-pointer ${
+                loaiFilter === "GC-QUAN"
+                  ? "bg-white/20 border-blue-300/60 ring-2 ring-blue-300/30"
+                  : "bg-white/10 hover:bg-white/15 border-white/15"
+              }`}
+            >
               <div className="flex items-center justify-between text-teal-200 text-xs">
                 <span className="font-semibold flex items-center gap-1.5">
                   <Shirt className="w-4 h-4 text-blue-300" /> May quần
@@ -154,10 +230,18 @@ export default function DoiTacGiaCongPage() {
               <div className="text-[11px] text-teal-200/80 mt-1 truncate">
                 Shorts, jogger, thể thao
               </div>
-            </div>
+            </button>
 
             {/* KPI 4: May áo tròn */}
-            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+            <button
+              type="button"
+              onClick={() => setLoaiFilter("GC-TRON")}
+              className={`text-left p-4 rounded-2xl border backdrop-blur-md transition-all shadow-sm cursor-pointer ${
+                loaiFilter === "GC-TRON"
+                  ? "bg-white/20 border-emerald-300/60 ring-2 ring-emerald-300/30"
+                  : "bg-white/10 hover:bg-white/15 border-white/15"
+              }`}
+            >
               <div className="flex items-center justify-between text-teal-200 text-xs">
                 <span className="font-semibold flex items-center gap-1.5">
                   <Shirt className="w-4 h-4 text-emerald-300" /> May áo cổ tròn
@@ -172,10 +256,18 @@ export default function DoiTacGiaCongPage() {
               <div className="text-[11px] text-teal-200/80 mt-1 truncate">
                 Áo phông, thun trơn, raglan
               </div>
-            </div>
+            </button>
 
             {/* KPI 5: May áo trụ */}
-            <div className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm">
+            <button
+              type="button"
+              onClick={() => setLoaiFilter("GC-TRU")}
+              className={`text-left p-4 rounded-2xl border backdrop-blur-md transition-all shadow-sm cursor-pointer ${
+                loaiFilter === "GC-TRU"
+                  ? "bg-white/20 border-amber-300/60 ring-2 ring-amber-300/30"
+                  : "bg-white/10 hover:bg-white/15 border-white/15"
+              }`}
+            >
               <div className="flex items-center justify-between text-teal-200 text-xs">
                 <span className="font-semibold flex items-center gap-1.5">
                   <Shirt className="w-4 h-4 text-amber-300" /> May áo cổ trụ
@@ -190,7 +282,7 @@ export default function DoiTacGiaCongPage() {
               <div className="text-[11px] text-teal-200/80 mt-1 truncate">
                 Polo cổ bẻ, nẹp cúc
               </div>
-            </div>
+            </button>
           </div>
         </div>
       </div>
@@ -236,7 +328,7 @@ export default function DoiTacGiaCongPage() {
               <option value="dang_hop_tac">🟢 Đang hợp tác</option>
               <option value="ngung_hop_tac">🔴 Ngừng hợp tác</option>
             </select>
-            <DataViewToggle onChange={setViewMode} />
+            <DataViewToggle value={viewMode} onChange={setViewMode} />
           </div>
         </div>
 
@@ -266,163 +358,304 @@ export default function DoiTacGiaCongPage() {
         </div>
       </div>
 
-      {/* Table view & Mobile Cards */}
-      {viewMode === "table" && (
-        <div className="card overflow-hidden">
+      {/* List / Table View & Responsive Cards */}
+      {isListView && (
+        <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-teal-600"></span>
+              Danh sách xưởng & đối tác gia công
+              <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 font-mono text-[11px]">
+                {filtered.length} xưởng
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              Bấm vào dòng để xem hồ sơ chi tiết hoặc bấm <b className="text-slate-700 dark:text-slate-200">Sửa</b> để cập nhật nhanh
+            </div>
+          </div>
+
           {/* Desktop Table */}
-          <div className="overflow-x-auto hidden md:block">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto hidden lg:block">
+            <table className="w-full text-sm border-collapse">
               <thead>
-                <tr className="text-left border-b bg-slate-50" style={{ borderColor: "var(--border)" }}>
-                  <th className="p-3 font-semibold">Mã</th>
-                  <th className="p-3 font-semibold">Tên đơn vị / Người LH</th>
-                  <th className="p-3 font-semibold">Loại</th>
-                  <th className="p-3 font-semibold">SĐT</th>
-                  <th className="p-3 font-semibold">Địa chỉ</th>
-                  <th className="p-3 font-semibold">MST</th>
-                  <th className="p-3 font-semibold text-center">Trạng thái</th>
-                  <th className="p-3 font-semibold text-center">Thao tác</th>
+                <tr className="text-left border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <th className="py-3 pl-5 pr-2 font-bold w-14">STT</th>
+                  <th className="py-3 px-3 font-bold">Xưởng gia công / Liên hệ</th>
+                  <th className="py-3 px-3 font-bold">Chuyên môn</th>
+                  <th className="py-3 px-3 font-bold">SĐT & Địa chỉ</th>
+                  <th className="py-3 px-3 font-bold">Ngân hàng / MST</th>
+                  <th className="py-3 px-3 font-bold text-right">Công nợ</th>
+                  <th className="py-3 px-3 font-bold text-center">Trạng thái</th>
+                  <th className="py-3 pl-3 pr-5 font-bold text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {filtered.length === 0 ? (
-                  <tr><td colSpan={8} className="p-8 text-center text-slate-500 text-sm">Không tìm thấy đối tác nào</td></tr>
-                ) : filtered.map((d) => (
-                  <tr key={d.ma} className="border-b last:border-0 hover:bg-slate-50/50" style={{ borderColor: "var(--border)" }}>
-                    <td className="p-3 font-mono text-xs">
-                      <div className="font-semibold text-brand-600">{d.ma}</div>
-                      <div className="text-[10px] text-slate-400">STT {d.stt}</div>
-                    </td>
-                    <td className="p-3">
-                      <div className="font-medium">{d.tenDonVi}</div>
-                      <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                        <Users className="w-3 h-3" /> {d.nguoiLienHe}
-                      </div>
-                    </td>
-                    <td className="p-3 text-xs">
-                      <span className="px-2 py-0.5 rounded bg-violet-500/10 text-violet-700">{d.chuyenMon}</span>
-                    </td>
-                    <td className="p-3 text-xs">
-                      {d.sdt ? (
-                        <a href={`tel:${d.sdt}`} className="flex items-center gap-1 text-brand-600 hover:underline">
-                          <Phone className="w-3 h-3" /> {d.sdt}
-                        </a>
-                      ) : <span className="text-slate-400">—</span>}
-                    </td>
-                    <td className="p-3 text-xs max-w-xs">
-                      {d.diaChi ? (
-                        <div className="flex items-start gap-1 text-slate-700">
-                          <MapPin className="w-3 h-3 mt-0.5 flex-shrink-0" />
-                          <span className="line-clamp-2">{d.diaChi}</span>
-                        </div>
-                      ) : <span className="text-slate-400">—</span>}
-                    </td>
-                    <td className="p-3 text-xs font-mono text-slate-600">{d.maSoThue && d.maSoThue !== "---" ? d.maSoThue : <span className="text-slate-400">—</span>}</td>
-                    <td className="p-3 text-center">
-                      {d.trangThai === "dang_hop_tac" ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-700">
-                          <CheckCircle2 className="w-3 h-3" /> Đang hợp tác
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-rose-100 text-rose-700">
-                          <XCircle className="w-3 h-3" /> Ngừng
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3 text-center">
-                      <button
-                        onClick={() => setSelected(d)}
-                        className="text-xs px-2.5 py-1 rounded bg-brand-500 text-white hover:bg-brand-600"
-                      >
-                        Xem chi tiết
-                      </button>
+                  <tr>
+                    <td colSpan={8} className="p-10 text-center text-slate-500 text-sm">
+                      Không tìm thấy đối tác gia công nào phù hợp với bộ lọc hiện tại.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filtered.map((d, idx) => {
+                    const tone = getSpecialtyTone(d);
+                    const hasDebt = (d.congNo || 0) > 0;
+                    const hasTax = d.maSoThue && d.maSoThue !== "---";
+                    return (
+                      <tr
+                        key={d.ma}
+                        onClick={() => setSelected(d)}
+                        className="group hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-colors cursor-pointer"
+                      >
+                        <td className="py-3.5 pl-5 pr-2 align-top">
+                          <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-xs font-bold">
+                            {d.stt ?? idx + 1}
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-top">
+                          <div className="flex items-start gap-3">
+                            <div className={`w-9 h-9 rounded-xl border flex items-center justify-center font-extrabold text-xs shrink-0 ${tone.avatar}`}>
+                              {getPartnerInitials(d.tenDonVi)}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 dark:text-white group-hover:text-teal-700 transition-colors leading-snug">
+                                {d.tenDonVi}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                <span className={`px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold ${tone.code}`}>
+                                  {d.ma}
+                                </span>
+                                {d.nguoiLienHe && (
+                                  <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                                    <Users className="w-3 h-3 text-slate-400" /> {d.nguoiLienHe}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-top">
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${tone.badge}`}>
+                            {d.chuyenMon}
+                          </span>
+                          {d.chuyenMonChiTiet && d.chuyenMonChiTiet.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1.5 max-w-[180px]">
+                              {d.chuyenMonChiTiet.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-medium"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-3 align-top max-w-xs">
+                          <div className="space-y-1">
+                            {d.sdt ? (
+                              <a
+                                href={`tel:${d.sdt}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 text-xs font-mono font-bold transition"
+                              >
+                                <Phone className="w-3 h-3" /> {d.sdt}
+                              </a>
+                            ) : (
+                              <span className="text-xs text-slate-400">Chưa có SĐT</span>
+                            )}
+                            <div className="text-xs text-slate-600 dark:text-slate-400 flex items-start gap-1" title={d.diaChi || ""}>
+                              <MapPin className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />
+                              <span className="line-clamp-2 leading-relaxed">{d.diaChi || "Chưa cập nhật địa chỉ"}</span>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-top text-xs">
+                          <div className="space-y-1">
+                            {d.soTaiKhoan || d.nganHang ? (
+                              <div className="text-slate-700 dark:text-slate-300">
+                                <span className="font-semibold">{d.nganHang || "STK"}:</span>{" "}
+                                <span className="font-mono text-slate-600 dark:text-slate-400">{d.soTaiKhoan || "—"}</span>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Chưa có TK NH</span>
+                            )}
+                            <div className="text-[11px] font-mono text-slate-500">
+                              MST: {hasTax ? d.maSoThue : "—"}
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-top text-right whitespace-nowrap tabular-nums">
+                          {hasDebt ? (
+                            <span className="text-xs font-extrabold text-rose-600">
+                              {(d.congNo || 0).toLocaleString("vi-VN")} ₫
+                            </span>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-400">0 ₫</span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-3 align-top text-center">
+                          {d.trangThai === "dang_hop_tac" ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Đang hợp tác
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Ngừng
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 pl-3 pr-5 align-top text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => setSelected(d)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-2xs transition cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Chi tiết
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowForm({ mode: "edit", dt: d })}
+                              title="Chỉnh sửa thông tin xưởng"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" /> Sửa
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
-          
-          {/* Mobile Cards for Table View */}
-          <div className="md:hidden flex flex-col gap-2 p-2 bg-slate-50">
+
+          {/* Mobile & Tablet Compact List View */}
+          <div className="lg:hidden p-3 sm:p-4 bg-slate-50/70 dark:bg-slate-900/50 grid grid-cols-1 md:grid-cols-2 gap-3">
             {filtered.length === 0 ? (
-              <div className="p-8 text-center text-slate-500 text-sm">Không tìm thấy đối tác nào</div>
-            ) : filtered.map((d) => (
-              <div key={d.ma} className="bg-white border rounded-xl p-3 shadow-sm flex flex-col gap-2">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <div className="font-semibold text-brand-700">{d.tenDonVi}</div>
-                    <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
-                      <span className="font-mono">{d.ma}</span> • <Users className="w-3 h-3" /> {d.nguoiLienHe}
+              <div className="md:col-span-2 p-8 text-center text-slate-500 text-sm bg-white rounded-2xl border border-slate-200">
+                Không tìm thấy đối tác gia công nào phù hợp.
+              </div>
+            ) : (
+              filtered.map((d) => {
+                const tone = getSpecialtyTone(d);
+                return (
+                  <div
+                    key={d.ma}
+                    onClick={() => setSelected(d)}
+                    className="bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 rounded-2xl p-3.5 shadow-2xs flex flex-col gap-2.5 hover:border-teal-300 transition cursor-pointer"
+                  >
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className={`w-9 h-9 rounded-xl border flex items-center justify-center font-extrabold text-xs shrink-0 ${tone.avatar}`}>
+                          {getPartnerInitials(d.tenDonVi)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white leading-snug truncate">{d.tenDonVi}</div>
+                          <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
+                            <span className={`px-1.5 py-0.2 rounded border font-mono text-[10px] font-bold ${tone.code}`}>{d.ma}</span>
+                            <span>• {d.nguoiLienHe || "Chưa rõ người LH"}</span>
+                          </div>
+                        </div>
+                      </div>
+                      {d.trangThai === "dang_hop_tac" ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                          Đang hợp tác
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                          Ngừng
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${tone.badge}`}>{d.chuyenMon}</span>
+                      {d.sdt && (
+                        <a
+                          href={`tel:${d.sdt}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-mono font-bold"
+                        >
+                          <Phone className="w-3 h-3" /> {d.sdt}
+                        </a>
+                      )}
+                    </div>
+
+                    <div className="flex justify-between items-center pt-2 border-t border-slate-100 dark:border-slate-700 gap-2">
+                      <div className="text-[11px] text-slate-500 flex items-start gap-1 min-w-0">
+                        <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
+                        <span className="line-clamp-1">{d.diaChi || "Chưa có địa chỉ"}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setShowForm({ mode: "edit", dt: d })}
+                          className="text-[11px] px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+                        >
+                          Sửa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelected(d)}
+                          className="text-[11px] px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold"
+                        >
+                          Chi tiết
+                        </button>
+                      </div>
                     </div>
                   </div>
-                  {d.trangThai === "dang_hop_tac" ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
-                      <CheckCircle2 className="w-3 h-3" /> Đang hợp tác
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">
-                      <XCircle className="w-3 h-3" /> Ngừng
-                    </span>
-                  )}
-                </div>
-                
-                <div className="flex flex-wrap items-center gap-2 mt-1">
-                  <span className="px-2 py-0.5 rounded bg-violet-500/10 text-violet-700 text-[10px] font-medium">{d.chuyenMon}</span>
-                  {d.sdt && (
-                    <a href={`tel:${d.sdt}`} className="flex items-center gap-1 text-[11px] text-brand-600 hover:underline">
-                      <Phone className="w-3 h-3" /> {d.sdt}
-                    </a>
-                  )}
-                </div>
-
-                <div className="flex justify-between items-center mt-2 pt-2 border-t border-slate-100">
-                  <div className="text-[11px] text-slate-500 flex items-start gap-1 max-w-[70%]">
-                    <MapPin className="w-3 h-3 mt-0.5 flex-shrink-0" />
-                    <span className="line-clamp-1">{d.diaChi || "Chưa có địa chỉ"}</span>
-                  </div>
-                  <button
-                    onClick={() => setSelected(d)}
-                    className="text-[10px] px-2 py-1 rounded bg-brand-50 text-brand-600 hover:bg-brand-100 font-semibold"
-                  >
-                    Chi tiết
-                  </button>
-                </div>
-              </div>
-            ))}
+                );
+              })
+            )}
           </div>
         </div>
       )}
 
       {/* Card view */}
       {viewMode === "card" && (
-        <EntityCardGrid cols={4}>
-          {filtered.map((d) => (
-            <EntityCard
-              key={d.ma}
-              name={d.tenDonVi}
-              avatarSize="lg"
-              contactPhone={d.sdt}
-              badges={[
-                { label: d.chuyenMon, bg: "bg-violet-500/15", color: "text-violet-700" },
-                {
-                  label: d.trangThai === "dang_hop_tac" ? "Đang hợp tác" : "Ngừng",
-                  bg: d.trangThai === "dang_hop_tac" ? "bg-emerald-500/15" : "bg-rose-500/15",
-                  color: d.trangThai === "dang_hop_tac" ? "text-emerald-700" : "text-rose-700",
-                },
-              ]}
-              subtitle={<span className="font-mono text-[10px]">{d.ma} · {d.nguoiLienHe}</span>}
-              stats={[
-                { label: "SĐT", value: d.sdt || "—", icon: Phone },
-                { label: "MST", value: d.maSoThue && d.maSoThue !== "---" ? d.maSoThue : "—", icon: FileText },
-                { label: "NH", value: d.nganHang || "—", icon: Banknote },
-                { label: "Số lô đã làm", value: "—", icon: Layers },
-                { label: "Công nợ", value: d.congNo && d.congNo > 0 ? formatVNDShort(d.congNo) : "—", icon: Wallet },
-              ]}
-              onView={() => setSelected(d)}
-            />
-          ))}
-        </EntityCardGrid>
+        filtered.length === 0 ? (
+          <div className="rounded-3xl border border-slate-200/90 bg-white p-12 text-center text-slate-500 text-sm shadow-sm">
+            Không tìm thấy đối tác gia công nào phù hợp với bộ lọc hiện tại.
+          </div>
+        ) : (
+          <EntityCardGrid cols={4}>
+            {filtered.map((d) => (
+              <EntityCard
+                key={d.ma}
+                name={d.tenDonVi}
+                avatarSize="lg"
+                contactPhone={d.sdt}
+                badges={[
+                  { label: d.chuyenMon, bg: "bg-teal-500/15", color: "text-teal-700" },
+                  {
+                    label: d.trangThai === "dang_hop_tac" ? "Đang hợp tác" : "Ngừng",
+                    bg: d.trangThai === "dang_hop_tac" ? "bg-emerald-500/15" : "bg-rose-500/15",
+                    color: d.trangThai === "dang_hop_tac" ? "text-emerald-700" : "text-rose-700",
+                  },
+                ]}
+                subtitle={<span className="font-mono text-[10px]">{d.ma} · {d.nguoiLienHe}</span>}
+                stats={[
+                  { label: "SĐT", value: d.sdt || "—", icon: Phone },
+                  { label: "MST", value: d.maSoThue && d.maSoThue !== "---" ? d.maSoThue : "—", icon: FileText },
+                  { label: "NH", value: d.nganHang || "—", icon: Banknote },
+                  { label: "Số lô đã làm", value: "—", icon: Layers },
+                  { label: "Công nợ", value: d.congNo && d.congNo > 0 ? formatVNDShort(d.congNo) : "—", icon: Wallet },
+                ]}
+                onView={() => setSelected(d)}
+              />
+            ))}
+          </EntityCardGrid>
+        )
       )}
 
       {/* Detail Modal */}
@@ -556,7 +789,12 @@ function DoiTacFormModal({ mode, dt, onClose, onSave }: { mode: "add" | "edit"; 
             </div>
             <div>
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Loại gia công *</label>
-              <select className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold focus:ring-2 focus:ring-violet-500" value={form.chuyenMon} onChange={(e) => setForm({ ...form, chuyenMon: e.target.value })}>
+              <select className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold focus:ring-2 focus:ring-teal-500" value={form.chuyenMon} onChange={(e) => setForm({ ...form, chuyenMon: e.target.value })}>
+                <option value="May áo tròn">May áo tròn</option>
+                <option value="May áo trụ">May áo trụ</option>
+                <option value="May quần">May quần</option>
+                <option value="In – Dập">In – Dập</option>
+                <option value="Đa công đoạn">Đa công đoạn</option>
                 <option value="In">In</option>
                 <option value="Thêu">Thêu</option>
                 <option value="Wash">Wash (Giặt)</option>

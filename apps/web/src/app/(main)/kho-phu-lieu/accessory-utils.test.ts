@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildKhoPhuLieuInsertPayload,
+  buildKhoPhuLieuPatchPayload,
   buildKhoPhuLieuUpdatePayload,
   computeNextAccessoryCode,
   hasLegacyReplacedAccessory,
   mergeAccessoryInventory,
   parseAccessoryNote,
+  resolveRemoteAccessoryMetadata,
   serializeAccessoryNote,
   type KhoAccessoryItem,
 } from "./accessory-utils";
@@ -195,4 +197,57 @@ test("mergeAccessoryInventory excludes deletedSkus across custom and default cat
   assert.equal(skus.includes("BAOBI_GIAY"), false);
   assert.equal(skus.includes("PL-110"), true);
   assert.equal(skus.includes("NUT-01"), true);
+});
+
+test("buildKhoPhuLieuPatchPayload omits sku and preserves updated fields cleanly", () => {
+  const patch = buildKhoPhuLieuPatchPayload({
+    maVT: "PL-110",
+    tenVT: "  Thun quần bản 3cm  ",
+    loai: "Thun",
+    mauSac: "Trắng",
+    dvt: "kg",
+    donGia: 56000,
+    tonKho: 185,
+    tonToiThieu: 20,
+    kho: "Kho phụ liệu",
+    hinhAnh: "",
+    ghiChu: "Mới cập nhật",
+  });
+
+  assert.equal("sku" in patch, false);
+  assert.equal(patch.ten_vt, "Thun quần bản 3cm");
+  assert.equal(patch.loai_chi_tiet, "Thun");
+  assert.equal(patch.don_gia, 56000);
+  assert.equal(patch.ton_kho, 185);
+  assert.equal(patch.ton_toi_thieu, 20);
+  assert.equal(patch.ghi_chu, "Mới cập nhật");
+});
+
+test("resolveRemoteAccessoryMetadata respects cleared remote note/image on F5", () => {
+  const hydratedCleared = resolveRemoteAccessoryMetadata({
+    noteHydrated: true,
+    remoteNote: { note: "", imageUrl: "" },
+    cachedNote: { note: "Ghi chu cu", imageUrl: "https://cdn.example.com/old.jpg" },
+    cachedImage: "https://cdn.example.com/old.jpg",
+    fallbackNote: "Chi phi co dinh",
+    fallbackImage: "https://cdn.example.com/default.jpg",
+  });
+
+  assert.deepEqual(hydratedCleared, {
+    ghiChu: "",
+    hinhAnh: undefined,
+  });
+
+  const unhydratedFallback = resolveRemoteAccessoryMetadata({
+    noteHydrated: false,
+    cachedNote: { note: "Ghi chu cache", imageUrl: "" },
+    cachedImage: "https://cdn.example.com/cached.jpg",
+    fallbackNote: "Fallback note",
+    fallbackImage: "https://cdn.example.com/default.jpg",
+  });
+
+  assert.deepEqual(unhydratedFallback, {
+    ghiChu: "Ghi chu cache",
+    hinhAnh: "https://cdn.example.com/cached.jpg",
+  });
 });

@@ -42,16 +42,22 @@ export const ACCESSORY_CATEGORY_OPTIONS = [
   { value: "Chỉ may", label: "Chỉ may" },
   { value: "Nhãn", label: "Nhãn / Thẻ bài" },
   { value: "Bao bì", label: "Bao bì đóng gói" },
+  { value: "Phụ liệu", label: "Phụ liệu" },
   { value: "Phụ liệu khác", label: "Phụ liệu khác" },
 ] as const;
 
 export const ACCESSORY_UNIT_OPTIONS = [
   { value: "cái", label: "Cái" },
+  { value: "sp", label: "SP (Sản phẩm)" },
   { value: "bộ", label: "Bộ" },
+  { value: "cặp", label: "Cặp" },
   { value: "m", label: "Mét" },
   { value: "kg", label: "Kg" },
   { value: "cuộn", label: "Cuộn" },
   { value: "gói", label: "Gói" },
+  { value: "bịch", label: "Bịch" },
+  { value: "lố", label: "Lố" },
+  { value: "hộp", label: "Hộp" },
   { value: "thùng", label: "Thùng" },
 ] as const;
 
@@ -100,15 +106,18 @@ export function AccessoryFormModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const initialDataRef = useRef(initialData);
+  initialDataRef.current = initialData;
+  const targetSkuKey = initialData?.maVT || "";
 
   useEffect(() => {
     if (!open) return;
-    setForm(buildInitialForm(mode, suggestedCode, initialData));
+    setForm(buildInitialForm(mode, suggestedCode, initialDataRef.current));
     setManualSku(false);
     setError(null);
     setSubmitting(false);
     setUploadingImage(false);
-  }, [open, mode, suggestedCode, initialData]);
+  }, [open, mode, suggestedCode, targetSkuKey]);
 
   const handleImageFile = async (file: File | undefined) => {
     if (!file) return;
@@ -410,6 +419,9 @@ export function AccessoryFormModal({
                           {opt.label}
                         </option>
                       ))}
+                      {form.loai && !ACCESSORY_CATEGORY_OPTIONS.some((opt) => opt.value === form.loai) && (
+                        <option value={form.loai}>{form.loai}</option>
+                      )}
                     </select>
                   </div>
 
@@ -450,6 +462,9 @@ export function AccessoryFormModal({
                           {opt.label}
                         </option>
                       ))}
+                      {form.dvt && !ACCESSORY_UNIT_OPTIONS.some((opt) => opt.value === form.dvt) && (
+                        <option value={form.dvt}>{form.dvt}</option>
+                      )}
                     </select>
                   </div>
 

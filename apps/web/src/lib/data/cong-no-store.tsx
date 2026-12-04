@@ -3,6 +3,7 @@
 import { createContext, useContext, useCallback, ReactNode } from "react";
 import { type PhanCongCongDoan, type CongDoanKey, type NguoiPhuTrach } from "./cong-no";
 import { layDanhSachNguoiPT } from "./cong-no";
+import { shouldSyncPhanCongToLedger } from "./phan-cong-filter";
 import { useSupabaseSync, camelToSnake } from "@/lib/supabase/client";
 
 // Bảng phan_cong trên Supabase có 4 cột phẳng `nguoi_ma` (NOT NULL), `nguoi_ten`,
@@ -88,6 +89,9 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
   }, [setPhanCong]);
 
   const themPhanCong = useCallback((pc: Omit<PhanCongCongDoan, "id">) => {
+    if (!shouldSyncPhanCongToLedger(pc.nguoiPhuTrach?.ma, pc.nguoiPhuTrach?.loai)) {
+      return;
+    }
     setPhanCong((prev) => {
       const nextNum = prev.length + 1;
       const newId = `PC-${pc.lenhCatId.replace("LC-", "")}-${String(nextNum).padStart(2, "0")}`;
@@ -122,14 +126,25 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
     ngayGiao?: string;
     daThanhToan?: number;
   }) => {
+    const loaiNguoi: "Đối tác gia công" | "Nhân viên nội bộ" =
+      params.nguoiMa.startsWith("GC") || params.nguoiMa.startsWith("DT")
+        ? "Đối tác gia công"
+        : "Nhân viên nội bộ";
+    const canSync = shouldSyncPhanCongToLedger(params.nguoiMa, loaiNguoi);
+
     setPhanCong((prev) => {
-      const idx = prev.findIndex(
+      const sanitized = prev.filter((c) => shouldSyncPhanCongToLedger(c.nguoiPhuTrach?.ma, c.nguoiPhuTrach?.loai));
+      if (!canSync) {
+        return sanitized.length === prev.length ? prev : sanitized;
+      }
+
+      const idx = sanitized.findIndex(
         (c) => c.lenhCatId === params.lenhCatId &&
           c.congDoan === params.congDoan &&
           c.nguoiPhuTrach?.ma === params.nguoiMa
       );
       if (idx >= 0) {
-        const next = [...prev];
+        const next = [...sanitized];
         next[idx] = {
           ...next[idx],
           trangThai: next[idx].trangThai === "Đã thanh toán" ? "Đã thanh toán" : "Hoàn thành",
@@ -143,14 +158,14 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
         };
         return next;
       }
-      const nextNum = prev.length + 1;
+      const nextNum = sanitized.length + 1;
       const newId = `PC-${params.lenhCatId.replace("LC-", "")}-${String(nextNum).padStart(2, "0")}`;
       const newPc: PhanCongCongDoan = {
         id: newId,
         lenhCatId: params.lenhCatId,
         congDoan: params.congDoan || "Gia công",
         nguoiPhuTrach: {
-          loai: params.nguoiMa.startsWith("GC") ? "Đối tác gia công" : "Nhân viên nội bộ",
+          loai: loaiNguoi,
           ma: params.nguoiMa,
           ten: params.nguoiTen || "Chưa rõ",
         },
@@ -163,7 +178,7 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
         daThanhToan: params.daThanhToan || 0,
         ghiChu: "Tự động đồng bộ từ Lệnh cắt",
       };
-      return [...prev, newPc];
+      return [...sanitized, newPc];
     });
   }, [setPhanCong]);
 
@@ -183,7 +198,8 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
       let count = 0;
 
       setPhanCong((prev) => {
-        const currentList = [...prev];
+        const currentList = prev.filter((c) => shouldSyncPhanCongToLedger(c.nguoiPhuTrach?.ma, c.nguoiPhuTrach?.loai));
+        let mutated = currentList.length !== prev.length;
 
         for (const pc of lc.phanCong!) {
           const hasWorker = !!(pc.nguoiMa || pc.nguoiTen);
@@ -194,6 +210,10 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
           if (tenCD.includes("nhập kho") && !hasPrice) continue;
 
           const maNguoi = pc.nguoiMa || (pc.nguoiTen ? `GC-${pc.id}` : `THO-${pc.id}`);
+          const loaiNguoi: "Đối tác gia công" | "Nhân viên nội bộ" =
+            (maNguoi.startsWith("GC") || maNguoi.startsWith("DT")) ? "Đối tác gia công" : "Nhân viên nội bộ";
+          if (!shouldSyncPhanCongToLedger(maNguoi, loaiNguoi)) continue;
+
           const tenNguoi = pc.nguoiTen || "Chưa rõ";
           const donGia = pc.donGia || 0;
           const slGiao = pc.soLuongDatCuoi ?? pc.soLuongHoanThanh ?? (pc.soLuong && pc.soLuong > 0 ? pc.soLuong : slChotMacDinh);
@@ -226,7 +246,7 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
               lenhCatId: lc.id,
               congDoan: pc.tenCongDoan || "Gia công",
               nguoiPhuTrach: {
-                loai: (maNguoi.startsWith("GC") || maNguoi.startsWith("DT")) ? "Đối tác gia công" : "Nhân viên nội bộ",
+                loai: loaiNguoi,
                 ma: maNguoi,
                 ten: tenNguoi,
               },
@@ -242,9 +262,10 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
             currentList.push(newPc);
           }
           count++;
+          mutated = true;
         }
 
-        return currentList;
+        return mutated ? currentList : prev;
       });
 
       return count;

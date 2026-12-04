@@ -122,25 +122,32 @@ export function generatePhieuLenhCatA4HTML(
   const slBinhQuan = soMau > 0 ? Math.round(tongSL / soMau) : tongSL;
   const coCauText = `${soMau} MÀU × ~${slBinhQuan} ${donViTinh}/MÀU`;
 
-  // Quét tìm mã M01..M16 để lấy ảnh sản phẩm gốc có độ phân giải cao
+  // Quét tìm mã M01..M29 để lấy ảnh sản phẩm gốc có độ phân giải cao (chỉ dùng các mã có file thật trong /product-models/)
+  const KNOWN_M_MODEL_NUMS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 24, 25, 26, 27, 28, 29]);
   const scanCode = `${lc.maSP || ""} ${lc.tenSP || ""}`.toUpperCase();
-  const mMatch = scanCode.match(/\bM0?([1-9]|1[0-6])\b/);
-  const normalizedMCode = mMatch ? (parseInt(mMatch[1], 10) < 10 ? `M0${parseInt(mMatch[1], 10)}` : `M${parseInt(mMatch[1], 10)}`) : "";
+  const mMatch = scanCode.match(/\bM0?([1-9]|[12][0-9])\b/);
+  const mNum = mMatch ? parseInt(mMatch[1], 10) : 0;
+  const normalizedMCode = mNum && KNOWN_M_MODEL_NUMS.has(mNum) ? (mNum < 10 ? `M0${mNum}` : `M${mNum}`) : "";
 
   // Tìm ảnh sản phẩm đại diện (Ưu tiên ảnh chụp mẫu lớn từ /product-models/)
   let productImg = "";
   let pantsImg = "";
-  if (normalizedMCode) {
-    productImg = `/product-models/${normalizedMCode}.png`;
+  let fallbackImg = "";
+  if (lc.hinhAnhDaiDien && !lc.hinhAnhDaiDien.includes("Phieu_Giao_Nhan")) {
+    fallbackImg = lc.hinhAnhDaiDien;
   }
-  if (!productImg && lc.hinhAnhDaiDien && !lc.hinhAnhDaiDien.includes("Phieu_Giao_Nhan")) {
-    productImg = lc.hinhAnhDaiDien;
-  }
-  if (!productImg && dsMau.length > 0) {
-    const foundWithImg = dsMau.find(m => m.img && m.img.trim().length > 0 && !m.img.includes("Phieu_Giao_Nhan"));
-    if (foundWithImg) productImg = foundWithImg.img;
+  if (dsMau.length > 0) {
+    if (!fallbackImg) {
+      const foundWithImg = dsMau.find(m => m.img && m.img.trim().length > 0 && !m.img.includes("Phieu_Giao_Nhan"));
+      if (foundWithImg) fallbackImg = foundWithImg.img;
+    }
     const foundWithPants = dsMau.find(m => m.imgQuan && m.imgQuan.trim().length > 0 && !m.imgQuan.includes("Phieu_Giao_Nhan"));
     if (foundWithPants) pantsImg = foundWithPants.imgQuan || "";
+  }
+  if (normalizedMCode) {
+    productImg = `/product-models/${normalizedMCode}.png`;
+  } else {
+    productImg = fallbackImg;
   }
   if (!productImg && normalizedMCode) {
     productImg = `/phieu-cat/Phieu_Giao_Nhan_${normalizedMCode}.png`;
@@ -217,8 +224,8 @@ export function generatePhieuLenhCatA4HTML(
     { stt: isBo ? 9 : 8, tenCongDoan: "Nhập kho", nguoiTen: "Kho thành phẩm", hinhThuc: "Nội bộ" },
   ];
 
-  // Kích thước swatch / ảnh màu lớn (64px cho <=4 màu, 54px cho >=5 màu để vừa khít 1 trang A4)
-  const swatchSize = dsMau.length <= 4 ? 64 : (dsMau.length === 5 ? 54 : 48);
+  // Kích thước swatch / ảnh màu lớn (76px cho <=4 màu, 64px cho 5 màu, 52px cho >=6 màu để vừa khít 1 trang A4)
+  const swatchSize = dsMau.length <= 4 ? 76 : (dsMau.length === 5 ? 64 : 52);
 
   // Tính tổng theo từng cột size
   const totalPerSize: Record<string, number> = {};
@@ -268,7 +275,7 @@ export function generatePhieuLenhCatA4HTML(
         <td style="padding: 5px 8px;">
           <div style="display: flex; align-items: center; gap: 10px;">
             ${hasRealImg ? `
-              <img src="${m.img}" style="width: ${swatchSize}px; height: ${swatchSize}px; object-fit: cover; border-radius: 6px; border: 2px solid #cbd5e1; background: #ffffff; flex-shrink: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.1);" alt="${tenMauChinh}" />
+              <img src="${m.img}" style="width: ${swatchSize}px; height: ${swatchSize}px; object-fit: cover; object-position: center 18%; border-radius: 6px; border: 1.5px solid #cbd5e1; background: #ffffff; flex-shrink: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.08);" alt="${tenMauChinh}" />
             ` : `
               <div style="width: ${swatchSize}px; height: ${swatchSize}px; border-radius: 6px; border: 2px solid ${swatch.border}; background: ${swatch.hex}; box-shadow: inset 0 0 10px rgba(0,0,0,0.32), 0 2px 4px rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 900; color: ${swatch.text}; flex-shrink: 0; letter-spacing: 0.3px; text-transform: uppercase;">
                 ${swatch.short}
@@ -283,7 +290,7 @@ export function generatePhieuLenhCatA4HTML(
         <td style="padding: 5px 8px;">
           <div style="display: flex; align-items: center; gap: 6px;">
             ${m.imgQuan && !m.imgQuan.includes("Phieu_Giao_Nhan") ? `
-              <img src="${m.imgQuan}" style="width: 32px; height: 32px; object-fit: contain; border-radius: 4px; border: 1.5px solid #cbd5e1; background: #ffffff; flex-shrink: 0;" alt="Quần" />
+              <img src="${m.imgQuan}" style="width: 44px; height: 44px; object-fit: cover; object-position: center 18%; border-radius: 4px; border: 1.5px solid #cbd5e1; background: #ffffff; flex-shrink: 0;" alt="Quần" />
             ` : ""}
             <span class="text-slate-800 font-bold" style="font-size: 12px;">${mauQuan}</span>
           </div>
@@ -339,8 +346,8 @@ export function generatePhieuLenhCatA4HTML(
     /* Khung A4 sheet */
     .a4-sheet {
       width: 198mm;
-      height: 288mm;
-      max-height: 288mm;
+      height: 286mm;
+      max-height: 286mm;
       margin: 8px auto;
       background: #ffffff;
       padding: 0;
@@ -504,22 +511,23 @@ export function generatePhieuLenhCatA4HTML(
     .bg-emerald-50 { background: #ecfdf5; }
     .text-emerald-700 { color: #047857; }
 
-    /* Khối Section 2: Bảng quy trình gia công (47%) + HÌNH ẢNH MẪU SẢN PHẨM LỚN (53%) */
+    /* Khối Section 2: Bảng quy trình gia công + HÌNH ẢNH MẪU SẢN PHẨM FULL Ô */
     .section-two-container {
       display: flex;
+      align-items: stretch;
       width: 100%;
       border-bottom: 1.5px solid #64748b;
     }
     .section-two-left {
-      flex: 0 0 47%;
-      width: 47%;
+      flex: 0 0 ${pantsImg ? 50 : 60}%;
+      width: ${pantsImg ? 50 : 60}%;
       border-right: 1.5px solid #64748b;
       display: flex;
       flex-direction: column;
     }
     .section-two-right {
-      flex: 0 0 53%;
-      width: 53%;
+      flex: 0 0 ${pantsImg ? 50 : 40}%;
+      width: ${pantsImg ? 50 : 40}%;
       display: flex;
       flex-direction: column;
       background: #ffffff;
@@ -528,22 +536,28 @@ export function generatePhieuLenhCatA4HTML(
     .product-img-box {
       flex: 1 1 auto;
       display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 6px;
+      align-items: stretch;
+      justify-content: stretch;
+      padding: 0;
       background: #ffffff;
       overflow: hidden;
-      min-height: 215px;
-      max-height: 240px;
+      width: 100%;
+      height: ${dsMau.length <= 5 ? 274 : 238}px;
+      min-height: ${dsMau.length <= 5 ? 255 : 225}px;
+      max-height: ${dsMau.length <= 5 ? 274 : 238}px;
     }
     .product-img {
+      flex: 1 1 0;
+      min-width: 0;
+      width: 100%;
+      height: 100%;
       max-width: 100%;
-      max-height: 225px;
-      object-fit: contain;
-      border-radius: 6px;
-      border: 1.5px solid #cbd5e1;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+      max-height: ${dsMau.length <= 5 ? 274 : 238}px;
+      object-fit: cover;
+      object-position: center 15%;
+      border-radius: 0;
       background: #ffffff;
+      display: block;
     }
 
     /* Khối Ghi chú & Xác nhận bàn giao ngay trên chữ ký */
@@ -601,6 +615,8 @@ export function generatePhieuLenhCatA4HTML(
     .sign-table td .sign-name {
       margin-top: 32px;
       font-weight: bold;
+      color: #1e293b;
+      font-size: 11.5px;
     }
     .sign-table td .sign-blank {
       margin-top: 34px;
@@ -608,9 +624,6 @@ export function generatePhieuLenhCatA4HTML(
       font-weight: normal;
       letter-spacing: 1px;
       font-size: 10px;
-    }
-      color: #1e293b;
-      font-size: 11.5px;
     }
 
     /* ================= PRINT MEDIA ================= */
@@ -628,8 +641,8 @@ export function generatePhieuLenhCatA4HTML(
       }
       .a4-sheet {
         width: 100% !important;
-        height: 100% !important;
-        max-height: 288mm !important;
+        height: 286mm !important;
+        max-height: 286mm !important;
         box-shadow: none !important;
         border: 1.5px solid #0f172a !important;
         margin: 0 !important;
@@ -755,8 +768,8 @@ export function generatePhieuLenhCatA4HTML(
           </div>
           <div class="product-img-box">
             ${productImg ? `
-              <div style="display: flex; gap: 8px; align-items: center; justify-content: center; height: 100%; width: 100%;">
-                <img src="${productImg}" class="product-img" alt="${lc.tenSP || "Mẫu sản phẩm"}" />
+              <div style="display: flex; gap: 2px; align-items: stretch; justify-content: stretch; height: 100%; width: 100%;">
+                <img src="${productImg}" class="product-img" ${fallbackImg && fallbackImg !== productImg ? `onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${fallbackImg}';}"` : ""} alt="${lc.tenSP || "Mẫu sản phẩm"}" />
                 ${pantsImg ? `<img src="${pantsImg}" class="product-img" alt="Mẫu quần" />` : ""}
               </div>
             ` : `

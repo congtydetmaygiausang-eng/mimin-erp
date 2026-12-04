@@ -22,7 +22,9 @@ import { toast } from "sonner";
 import { KHO_VAT_TU, formatVND, formatVNDShort, type KhoVai } from "@/lib/data/real-data";
 import { supabase, useSupabaseSync } from "@/lib/supabase/client";
 import { useSession, type AppUser } from "@/components/session-provider";
-import { DOI_TAC_GIA_CONG } from "@/lib/doi-tac-gia-cong";
+import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
+import { useDoiTac } from "@/lib/data/doi-tac-store";
+import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
 import { getInTheuTarget } from "@/lib/production-stage-order";
 import { AIMockupModal } from "@/components/AIMockupModal";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
@@ -42,6 +44,17 @@ import { getAllInventory, subscribeInventoryChanges, syncInventoryWithSupabase }
 import { loadSharedSizeRatioPresets, type SizeRatioPreset } from "@/lib/size-ratio-presets";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ui/ChonPhieuInModal";
+import {
+  applyShirtPressingDefaults,
+  buildLenhCatPhuLieuFromBom,
+  isBoInventoryItem,
+  isEpKeoTruRow,
+  isEpNhanRow,
+  mapLoaiSPToProductTypeKey,
+  PRODUCT_TYPE_DEFS,
+  type ProductBomItem,
+} from "@/app/(main)/kho-phu-lieu/bom-stats-utils";
+import { loadBomFromSupabase } from "@/app/(main)/kho-phu-lieu/bom-stats-storage";
 import { AddSizeRatioModal } from "@/app/(main)/kho-thanh-pham/components/AddSizeRatioModal";
 
 type NhanVienOption = { ma: string; ten: string; boPhan?: string; ghiChu?: string; sdt?: string };
@@ -309,48 +322,66 @@ const INTERNAL_NAMES: Record<string, string> = {
   "KHO_THANH_PHAM": "Kho thành phẩm",
 };
 
-const getAllOutsourceOptions = (suffix = "Gia công ngoài", excludePrefix?: string) => DOI_TAC_GIA_CONG
-  .filter(dt => !excludePrefix || !dt.ma.startsWith(excludePrefix))
-  .map(dt => ({
-    ma: dt.ma,
-    ten: `${dt.ma} - ${dt.tenDonVi} (${suffix})`,
+const toOutsourceOption = (dt: DoiTacGiaCong, suffix: string): AssigneeOption => ({
+  ma: dt.ma,
+  ten: `${dt.ma} - ${dt.tenDonVi} (${suffix})`,
+  keywords: [dt.nguoiLienHe, dt.sdt, dt.chuyenMon, ...(dt.chuyenMonChiTiet || []), dt.ghiChu].filter(Boolean).join(" "),
+});
+
+const getAllOutsourceOptions = (
+  doiTacList: DoiTacGiaCong[] = DOI_TAC_GIA_CONG,
+  suffix = "Gia công ngoài",
+  excludePrefix?: string
+): AssigneeOption[] =>
+  doiTacList
+    .filter(dt => !excludePrefix || !dt.ma.startsWith(excludePrefix))
+    .map(dt => toOutsourceOption(dt, suffix));
+
+const getDoiTuongOptions = (
+  tenCongDoan: string,
+  loaiSP: string,
+  nhanVienOptions: NhanVienOption[],
+  doiTacList: DoiTacGiaCong[] = DOI_TAC_GIA_CONG
+): AssigneeOption[] => {
+  const cd = (tenCongDoan || "").toLowerCase();
+  const staffOptions: AssigneeOption[] = nhanVienOptions.map(nv => ({
+    ma: nv.ma,
+    ten: `${nv.ma} - ${nv.ten}`,
+    keywords: [nv.boPhan, nv.sdt, nv.ghiChu].filter(Boolean).join(" "),
   }));
 
-const getDoiTuongOptions = (tenCongDoan: string, loaiSP: string, nhanVienOptions: NhanVienOption[]) => {
-  const cd = (tenCongDoan || "").toLowerCase();
-  
   // 1. Cắt
   if (cd.includes("cắt") || cd.includes("cat")) {
     return [
       { ma: "XUONG_NHA", ten: "Xưởng nhà (Tổ cắt nội bộ)" },
-      ...nhanVienOptions.map(nv => ({ ma: nv.ma, ten: `${nv.ma} - ${nv.ten} (Cắt)` })),
-      ...getAllOutsourceOptions("Gia công ngoài - Cắt"),
+      ...staffOptions.map(nv => ({ ...nv, ten: `${nv.ten} (Cắt)` })),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài - Cắt"),
     ];
   }
-  
+
   // 2. Khuy nút
   if (cd.includes("khuy") || cd.includes("nút") || cd.includes("cúc")) {
     return [
       { ma: "TO_KHUY_NUT", ten: "Tổ Khuy Nút (Nội bộ)" },
-      ...nhanVienOptions.map(nv => ({ ma: nv.ma, ten: `${nv.ma} - ${nv.ten} (Khuy nút)` })),
-      ...getAllOutsourceOptions("Gia công ngoài - Khuy nút"),
+      ...staffOptions.map(nv => ({ ...nv, ten: `${nv.ten} (Khuy nút)` })),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài - Khuy nút"),
     ];
   }
-  
+
   // 3. Ủi
   if (cd.includes("ủi") || cd.includes("ui")) {
     return [
       { ma: "TO_UI", ten: "Tổ Ủi (Nội bộ)" },
-      ...nhanVienOptions.map(nv => ({ ma: nv.ma, ten: `${nv.ma} - ${nv.ten} (Ủi)` })),
-      ...getAllOutsourceOptions("Gia công ngoài - Ủi"),
+      ...staffOptions.map(nv => ({ ...nv, ten: `${nv.ten} (Ủi)` })),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài - Ủi"),
     ];
   }
-  
+
   // 4. Đóng Gói
   if (cd.includes("đóng gói") || cd.includes("gấp xếp") || cd.includes("gấp") || cd.includes("xếp") || cd.includes("bao bì") || cd.includes("hoàn thiện")) {
     return [
       { ma: "TO_DONG_GOI", ten: "Tổ Đóng Gói (Nội bộ)" },
-      ...nhanVienOptions.map(nv => ({ ma: nv.ma, ten: `${nv.ma} - ${nv.ten} (Đóng gói)` })),
+      ...staffOptions.map(nv => ({ ...nv, ten: `${nv.ten} (Đóng gói)` })),
     ];
   }
 
@@ -358,7 +389,7 @@ const getDoiTuongOptions = (tenCongDoan: string, loaiSP: string, nhanVienOptions
   if (cd.includes("qc") || cd.includes("kiểm") || cd.includes("kiem")) {
     return [
       { ma: "TO_QC", ten: "Tổ QC (Nội bộ)" },
-      ...nhanVienOptions.map(nv => ({ ma: nv.ma, ten: `${nv.ma} - ${nv.ten} (QC)` })),
+      ...staffOptions.map(nv => ({ ...nv, ten: `${nv.ten} (QC)` })),
     ];
   }
 
@@ -366,49 +397,54 @@ const getDoiTuongOptions = (tenCongDoan: string, loaiSP: string, nhanVienOptions
   if (cd.includes("nhập kho") || cd.includes("nhap kho")) {
     return [
       { ma: "KHO_THANH_PHAM", ten: "Kho thành phẩm (Nội bộ)" },
-      ...nhanVienOptions.map(nv => ({ ma: nv.ma, ten: `${nv.ma} - ${nv.ten} (Kho)` })),
+      ...staffOptions.map(nv => ({ ...nv, ten: `${nv.ten} (Kho)` })),
     ];
   }
 
   // 5. May Áo / In / Thêu / Dập / Gia công khác -> Lọc đối tác gia công ngoại
   if (cd.includes("trụ") || cd.includes("tru") || (cd.includes("may áo") && (loaiSP === "AoTru" || loaiSP === "BoTru" || loaiSP === "AoPolo"))) {
     return [
-      ...DOI_TAC_GIA_CONG.filter(dt => dt.ma.startsWith("GC-TRU") || (dt.chuyenMonChiTiet && dt.chuyenMonChiTiet.includes("May áo trụ")))
-        .map(dt => ({ ma: dt.ma, ten: `${dt.ma} - ${dt.tenDonVi} (Gia công Trụ)` })),
-      ...getAllOutsourceOptions("Gia công ngoài", "GC-TRU"),
+      ...doiTacList
+        .filter(dt => dt.ma.startsWith("GC-TRU") || (dt.chuyenMonChiTiet && dt.chuyenMonChiTiet.includes("May áo trụ")))
+        .map(dt => toOutsourceOption(dt, "Gia công Trụ")),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-TRU"),
     ];
   }
   if (cd.includes("tròn") || cd.includes("tron") || (cd.includes("may áo") && (loaiSP === "AoCoTron" || loaiSP === "BoCoTron"))) {
     return [
-      ...DOI_TAC_GIA_CONG.filter(dt => dt.ma.startsWith("GC-TRON") || (dt.chuyenMonChiTiet && dt.chuyenMonChiTiet.includes("May áo tròn")))
-        .map(dt => ({ ma: dt.ma, ten: `${dt.ma} - ${dt.tenDonVi} (Gia công Tròn)` })),
-      ...getAllOutsourceOptions("Gia công ngoài", "GC-TRON"),
+      ...doiTacList
+        .filter(dt => dt.ma.startsWith("GC-TRON") || (dt.chuyenMonChiTiet && dt.chuyenMonChiTiet.includes("May áo tròn")))
+        .map(dt => toOutsourceOption(dt, "Gia công Tròn")),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-TRON"),
     ];
   }
   if (cd.includes("quần") || cd.includes("quan")) {
     return [
-      ...DOI_TAC_GIA_CONG.filter(dt => dt.ma.startsWith("GC-QUAN"))
-        .map(dt => ({ ma: dt.ma, ten: `${dt.ma} - ${dt.tenDonVi} (Gia công Quần)` })),
-      ...getAllOutsourceOptions("Gia công ngoài", "GC-QUAN"),
+      ...doiTacList
+        .filter(dt => dt.ma.startsWith("GC-QUAN"))
+        .map(dt => toOutsourceOption(dt, "Gia công Quần")),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài", "GC-QUAN"),
     ];
   }
   if (cd.includes("in") || cd.includes("thêu") || cd.includes("dập")) {
     return [
-      ...DOI_TAC_GIA_CONG.filter(dt => dt.ma.startsWith("GC-IN"))
-        .map(dt => ({ ma: dt.ma, ten: `${dt.ma} - ${dt.tenDonVi} (Gia công In/Thêu)` })),
-      ...getAllOutsourceOptions("Gia công ngoài - In/Thêu", "GC-IN"),
+      ...doiTacList
+        .filter(dt => dt.ma.startsWith("GC-IN"))
+        .map(dt => toOutsourceOption(dt, "Gia công In/Thêu")),
+      ...getAllOutsourceOptions(doiTacList, "Gia công ngoài - In/Thêu", "GC-IN"),
     ];
   }
 
   if (cd.includes("may") || cd.includes("gia công") || cd.includes("outsource")) {
     // Chỉ hiển thị các xưởng may nếu không phải in/thêu
-    return DOI_TAC_GIA_CONG.filter(dt => dt.ma.startsWith("GC-TRU") || dt.ma.startsWith("GC-TRON") || dt.ma.startsWith("GC-QUAN") || dt.ma.startsWith("GC-ALL"))
-      .map(dt => ({ ma: dt.ma, ten: `${dt.ma} - ${dt.tenDonVi} (Gia công)` }));
+    return doiTacList
+      .filter(dt => dt.ma.startsWith("GC-TRU") || dt.ma.startsWith("GC-TRON") || dt.ma.startsWith("GC-QUAN") || dt.ma.startsWith("GC-ALL"))
+      .map(dt => toOutsourceOption(dt, "Gia công"));
   }
 
   return [
-    ...nhanVienOptions.map(nv => ({ ma: nv.ma, ten: `${nv.ma} - ${nv.ten} (Nội bộ)` })),
-    ...DOI_TAC_GIA_CONG.map(dt => ({ ma: dt.ma, ten: `${dt.ma} - ${dt.tenDonVi} (Gia công)` }))
+    ...staffOptions.map(nv => ({ ...nv, ten: `${nv.ten} (Nội bộ)` })),
+    ...doiTacList.map(dt => toOutsourceOption(dt, "Gia công")),
   ];
 };
 
@@ -778,6 +814,11 @@ const MAU_CARD_ACCENT = [
 ] as const;
 
 export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: { isOpen: boolean; onClose: () => void; editId?: string | null; initialSP?: import("@/lib/data/danh-muc-sp-store").SanPham | null; onCreated?: (lenh: LenhCat) => void }) {
+  const { list: liveDoiTacList } = useDoiTac();
+  const mergedDoiTacList = useMemo(
+    () => mergeOutsourcePartners(liveDoiTacList, DOI_TAC_GIA_CONG),
+    [liveDoiTacList]
+  );
   const { list: nhanSuList } = useNhanSu();
   const nhanVienOptions: NhanVienOption[] = nhanSuList.map(nv => ({
     ma: nv.maNV,
@@ -837,26 +878,57 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
   const { data: rawKho } = useSupabaseSync<any>("mimin_kho_all_real", "kho");
   const khoPhuLieuReals = useMemo(() => {
-    if (!rawKho) return KHO_VAT_TU;
-    const phuLieu = rawKho.filter((x: any) => x.loai === "Phu lieu");
-    if (phuLieu.length === 0) return KHO_VAT_TU;
-    return phuLieu.map((r: any) => ({
-      maVT: r.sku || "",
-      tenVT: r.tenVt || "",
-      mauSac: r.mauSac || "",
-      dvt: r.dvt || "cái",
-      donGia: Number(r.donGia) || 0,
-      loai: r.loaiChiTiet || "Phụ liệu", 
-      tonKho: r.tonKho || 0, 
-      tonToiThieu: r.tonToiThieu || 0, 
-      kho: "Kho phụ liệu",
-      ghiChu: r.ghiChu || "",
-      soCayNhap: r.soCayNhap || 0,
-      tonCay: r.tonCay || 0,
-      tenChuan: r.tenVt || "",
-      maMoi: r.maMoi || "",
-    }));
+    const phuLieu = rawKho ? rawKho.filter((x: any) => x.loai === "Phu lieu") : [];
+    if (phuLieu.length > 0) {
+      return phuLieu.map((r: any) => ({
+        maVT: r.sku || "",
+        tenVT: r.tenVt || "",
+        mauSac: r.mauSac || "",
+        dvt: r.dvt || "cái",
+        donGia: Number(r.donGia) || 0,
+        loai: r.loaiChiTiet || "Phụ liệu",
+        tonKho: Number(r.tonKho) || 0,
+        tonToiThieu: Number(r.tonToiThieu) || 0,
+        kho: "Kho phụ liệu",
+        ghiChu: r.ghiChu || "",
+        soCayNhap: Number(r.soCayNhap) || 0,
+        tonCay: Number(r.tonCay) || 0,
+        tenChuan: r.tenVt || "",
+        maMoi: r.maMoi || "",
+      }));
+    }
+    if (typeof window !== "undefined") {
+      try {
+        const cachedRaw = localStorage.getItem("mimin_kho_phuLieu_custom");
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return KHO_VAT_TU;
   }, [rawKho]);
+
+  const [bomState, setBomState] = useState<{
+    items: ProductBomItem[];
+    initialized: boolean;
+    loaded: boolean;
+  }>({ items: [], initialized: false, loaded: false });
+
+  useEffect(() => {
+    let active = true;
+    loadBomFromSupabase()
+      .then((res) => {
+        if (!active) return;
+        setBomState({ items: res.items, initialized: res.initialized, loaded: true });
+      })
+      .catch(() => {
+        if (active) setBomState((prev) => ({ ...prev, loaded: true }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [editId]);
 
   const { user } = useSession();
   const editing = editId ? dsLenhCat.find((l) => l.id === editId) : null;
@@ -1742,13 +1814,24 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       dsMau.forEach((mau, idx) => {
         const maPLAuto = `BOCO-AUTO-${idx}`;
         const existingIdx = next.findIndex(p => p.maPL === maPLAuto);
+        const existingRealBoIdx = next.findIndex(
+          (p) => p.mauIdx === idx && p.maPL !== maPLAuto && isBoInventoryItem({ maVT: p.maPL, tenVT: p.tenPL, loai: "Bo cổ" })
+        );
         const tenMau = mau.boCoTheoMau ? resolveMauBoCo(mau) : "";
         if (!tenMau) {
           if (existingIdx !== -1) { next.splice(existingIdx, 1); changed = true; }
           return;
         }
-        const tenPLMoi = `Bo cổ - ${tenMau}`;
         const soLuongMoi = mau.slDuKien || 0;
+        if (existingRealBoIdx !== -1) {
+          if (existingIdx !== -1) { next.splice(existingIdx, 1); changed = true; }
+          if (next[existingRealBoIdx].soLuong !== soLuongMoi) {
+            next[existingRealBoIdx] = { ...next[existingRealBoIdx], soLuong: soLuongMoi };
+            changed = true;
+          }
+          return;
+        }
+        const tenPLMoi = `Bo cổ - ${tenMau}`;
         if (existingIdx === -1) {
           const boCoKho = khoPhuLieuReals.find(v => /bo\s*c[oổ]/i.test(v.tenVT || ""));
           next.push({
@@ -1766,6 +1849,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     });
   }, [dsMau, isAoTruType, khoPhuLieuReals, khoVaiReals]);
 
+  const effectiveOrderQty = useMemo(
+    () => Number(tongSL) || dsMau.reduce((s, m) => s + (m.slDuKien || 0), 0) || 0,
+    [tongSL, dsMau]
+  );
+  const prevLoaiSPForPressingRef = useRef<string | null>(null);
+  const prevEffectiveQtyForPressingRef = useRef<number>(effectiveOrderQty);
   // Section 4 - Phân công
   const [mauCongDoan, setMauCongDoan] = useState<string>("");
   const [phanCong, setPhanCong] = useState<PhanCongGiaCong>([]);
@@ -1890,6 +1979,64 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     }
   }, [loaiLenh, khachHang, loaiSP, maSP, tenSP, tongSL, tongSLThucTe, ngayBatDau, sdtLienHe, hanHoanThanh, phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat, tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, chiPhiCoDinh, loaiSoDoPhoi, daiSoDoAo, soDoAo, hinhAnhSoDoAo, daiSoDoQuan, soDoQuan, hinhAnhSoDoQuan, soDoChinh, pdfSoDoChinh, khoSoDoChinh, daiSoDoChinh, soDoPhoiAo, soDoPhoiQuan, pdfSoDoPhoi, khoSoDoPhoi, daiSoDoPhoi, ghiChuSoDoChinh, ghiChuSoDoPhoi, daCoSoDo, hinhMauInTheu, fileGocInTheu, ghiChuInTheu, editId, draftLoaded]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      prevLoaiSPForPressingRef.current = null;
+      prevEffectiveQtyForPressingRef.current = 0;
+      return;
+    }
+    prevLoaiSPForPressingRef.current = editId ? (editing?.loaiSP || null) : null;
+    prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+  }, [editId, editing?.id, isOpen]);
+
+  // Tự động mặc định vật tư Ép keo trụ (EPKEOTRU) & Ép nhãn (EPNHAN) trong nhóm Vật tư ÁO:
+  // - Áo trụ / Bộ trụ / Áo Polo: luôn bao gồm EPKEOTRU và EPNHAN.
+  // - Áo tròn / Bộ tròn: chỉ cần EPNHAN, không dùng EPKEOTRU.
+  useEffect(() => {
+    if (!editId && !draftLoaded) return;
+    if (editId && !editing) return;
+
+    const isInitialForNewOrder = !editId && prevLoaiSPForPressingRef.current === null;
+    const isLoaiSPChanged =
+      prevLoaiSPForPressingRef.current !== null && prevLoaiSPForPressingRef.current !== loaiSP;
+
+    if (isInitialForNewOrder || isLoaiSPChanged) {
+      prevLoaiSPForPressingRef.current = loaiSP;
+      prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+      setDsPhuLieu((prev) => {
+        const next = applyShirtPressingDefaults(prev, loaiSP, effectiveOrderQty, khoPhuLieuReals);
+        const same =
+          next.length === prev.length &&
+          next.every(
+            (item, idx) =>
+              item.maPL === prev[idx]?.maPL &&
+              item.apDungCho === prev[idx]?.apDungCho &&
+              item.donGia === prev[idx]?.donGia
+          );
+        return same ? prev : next;
+      });
+      return;
+    }
+
+    if (prevEffectiveQtyForPressingRef.current !== effectiveOrderQty) {
+      const prevQty = prevEffectiveQtyForPressingRef.current;
+      prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+      setDsPhuLieu((prev) => {
+        let changed = false;
+        const next = prev.map((row) => {
+          if ((isEpKeoTruRow(row) || isEpNhanRow(row)) && (row.soLuong === 0 || row.soLuong === prevQty)) {
+            if (row.soLuong !== effectiveOrderQty) {
+              changed = true;
+              return { ...row, soLuong: effectiveOrderQty };
+            }
+          }
+          return row;
+        });
+        return changed ? next : prev;
+      });
+    }
+  }, [editId, editing, draftLoaded, loaiSP, effectiveOrderQty, khoPhuLieuReals]);
+
   // GIA CÔNG SẢN XUẤT (công đoạn gia công) KHÔNG còn tự động điền mẫu mặc định khi
   // tạo lệnh cắt mới — bảng để trắng, anh tự bấm chọn mẫu công đoạn (dropdown) hoặc
   // tự thêm từng công đoạn. (Trước đây 2 effect ở đây tự áp 1 trong 4 mẫu công đoạn
@@ -1931,6 +2078,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     dsPhuLieu.forEach((p) => {
       if (p.maPL && p.soLuong) {
         const v = khoPhuLieuReals.find(x => x.maVT === p.maPL);
+        if (!v && (isEpKeoTruRow(p) || isEpNhanRow(p))) return;
         const tonKhoThuc = v ? (v.tonKho || 1000) : 1000;
         if (p.soLuong > tonKhoThuc) {
           alerts.push(`Thiếu phụ liệu ${p.tenPL}: Cần ${p.soLuong}, chỉ còn ${tonKhoThuc}`);
@@ -2009,39 +2157,50 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   };
 
 
-  // ============ Vật tư mặc định theo loại SP ============
-  const VATU_MAC_DINH_MAP: Record<string, Array<{ ma: string; apDungCho: "ao" | "quan"; soLuongX?: number }>> = {
-    "AoTru":    [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"ao", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"ao", soLuongX:2 }],
-    "BoTru":    [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
-    "AoCoTron": [{ ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"ao", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"ao", soLuongX:2 }],
-    "BoCoTron": [{ ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
-    "AoPolo":   [{ ma:"EPKEOTRU", apDungCho:"ao", soLuongX:1 }, { ma:"EPNHAN", apDungCho:"ao", soLuongX:1 }, { ma:"BAOBI_GIAY", apDungCho:"ao", soLuongX:1 }, { ma:"THEBAI", apDungCho:"ao", soLuongX:1 }],
-    "PhuKien":  [{ ma:"BAOBI_GIAY", apDungCho:"quan", soLuongX:1 }, { ma:"THEBAI", apDungCho:"quan", soLuongX:1 }, { ma:"DAYKEO", apDungCho:"quan", soLuongX:2 }, { ma:"THUNQUAN", apDungCho:"quan", soLuongX:2 }],
-  };
-  const vatTuMacDinhLoaiSP = VATU_MAC_DINH_MAP[loaiSP] || [];
+  // ============ Vật tư mặc định theo Bảng vật tư 4 mẫu SP (Kho Phụ Liệu + Supabase) ============
+  const bomProductType = mapLoaiSPToProductTypeKey(loaiSP);
+  const bomTypeLabel = bomProductType
+    ? PRODUCT_TYPE_DEFS[bomProductType].shortLabel
+    : (LOAI_SP_LABELS[loaiSP as keyof typeof LOAI_SP_LABELS] || loaiSP);
 
-  // Mã vật tư mặc định ở trên là mã cũ, Kho phụ liệu thật lại lưu mã khác -> trước đây
-  // không tra ra được nên rơi hết về "nguyên liệu mới" phải gõ tay, hiện ra mã thô
-  // (THUNQUAN, THEBAI...) thay vì tên tiếng Việt. Map lại sang đúng mã trong kho.
-  const ALIAS_VAT_TU_KHO: Record<string, string> = {
-    THUNQUAN: "PL-110", // Thun quần
-    THEBAI: "PL-114",   // Thẻ bài
-    EPNHAN: "PL-111",   // Nhãn size ép Polomimin
-  };
-  const timVatTuTrongKho = (ma: string) =>
-    khoPhuLieuReals.find(v => v.maVT === ma)
-    || (ALIAS_VAT_TU_KHO[ma] ? khoPhuLieuReals.find(v => v.maVT === ALIAS_VAT_TU_KHO[ma]) : undefined);
+  const handleDienVatTuMacDinh = async () => {
+    const label = bomProductType
+      ? PRODUCT_TYPE_DEFS[bomProductType].label
+      : (LOAI_SP_LABELS[loaiSP as keyof typeof LOAI_SP_LABELS] || loaiSP);
 
-  const handleDienVatTuMacDinh = () => {
-    const sl = (tongSL as number) || 0;
-    const rows = vatTuMacDinhLoaiSP.map(item => {
-      const kho = timVatTuTrongKho(item.ma);
-      return kho
-        ? { maPL: kho.maVT, tenPL: kho.tenVT, soLuong: sl * (item.soLuongX || 1), donGia: kho.donGia || 0, dvt: kho.dvt || "cái", apDungCho: item.apDungCho }
-        : { maPL: `PL-MOI-${Date.now()}-${item.ma}`, tenPL: item.ma, soLuong: sl * (item.soLuongX || 1), donGia: 0, dvt: "cái", apDungCho: item.apDungCho };
+    if (
+      dsPhuLieu.length > 0 &&
+      !window.confirm(`Thay thế ${dsPhuLieu.length} vật tư hiện có bằng Bảng vật tư chuẩn (${label}) từ Kho phụ liệu?`)
+    ) {
+      return;
+    }
+
+    let currentBomItems = bomState.items;
+    let currentInitialized = bomState.initialized;
+    if (!bomState.loaded) {
+      try {
+        const res = await loadBomFromSupabase();
+        currentBomItems = res.items;
+        currentInitialized = res.initialized;
+        setBomState({ items: res.items, initialized: res.initialized, loaded: true });
+      } catch {}
+    }
+
+    const bomRows = buildLenhCatPhuLieuFromBom({
+      loaiSP,
+      tongSL: effectiveOrderQty,
+      dsMau,
+      khoVaiList: khoVaiReals,
+      khoPhuLieuList: khoPhuLieuReals,
+      bomItems: currentBomItems,
+      hasBomConfig: currentInitialized,
     });
-    if (dsPhuLieu.length > 0 && !window.confirm(`Thay thế ${dsPhuLieu.length} vật tư hiện có bằng bộ mặc định cho ${LOAI_SP_LABELS[loaiSP as keyof typeof LOAI_SP_LABELS] || loaiSP}?`)) return;
+    const rows = applyShirtPressingDefaults(bomRows, loaiSP, effectiveOrderQty, khoPhuLieuReals);
+    prevLoaiSPForPressingRef.current = loaiSP;
+    prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+
     setDsPhuLieu(rows);
+    toast.success(`Đã điền ${rows.length} dòng vật tư ${label} chuẩn theo Kho phụ liệu!`);
   };
 
   // ============ Calculate Auto Values ============
@@ -2450,7 +2609,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       toast.error("Không sao chép được, trình duyệt chặn clipboard");
     }
 
-    const doiTac = item.loaiNguoi === "xuong_ngoai" ? DOI_TAC_GIA_CONG.find(d => d.ma === item.nguoiMa) : null;
+    const doiTac = item.loaiNguoi === "xuong_ngoai" ? mergedDoiTacList.find(d => d.ma === item.nguoiMa) : null;
     const sdt = doiTac?.sdt;
     if (sdt) {
       window.open(`https://zalo.me/${sdt.replace(/\D/g, "")}`, "_blank");
@@ -3576,53 +3735,46 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <span className="text-sm font-black text-orange-800 whitespace-nowrap shrink-0">
                     GIA CÔNG IN/THÊU{loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? " ÁO:" : loaiInTheu === "quan" ? " QUẦN:" : ":") : ":"}
                   </span>
-                  <select 
-                    className="w-full flex-1 min-w-0 px-2 py-1.5 border border-orange-300 rounded text-sm focus:outline-none bg-white font-semibold text-orange-900"
-                    value={((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""))?.nguoiMa || ""}
-                    onChange={e => {
-                      setPhanCong(p => {
-                        const next = [...(p as any[])];
-                        const idx = next.findIndex(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
-                        const selectedVal = e.target.value;
-                        const nv = nhanVienOptions.find(n => n.ma === selectedVal);
-                        const dt = DOI_TAC_GIA_CONG.find(d => d.ma === selectedVal);
-                        const selectedTen = nv?.ten || dt?.tenDonVi || selectedVal;
+                  {(() => {
+                    const inTheuCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
+                    const inTheuOpts = getDoiTuongOptions(congDoanInTheu || "In/Thêu", loaiSP, nhanVienOptions, mergedDoiTacList);
+                    return (
+                      <SearchableAssigneeSelect
+                        tone="orange"
+                        ariaLabel="Chọn xưởng In/Thêu"
+                        value={inTheuCurrent?.nguoiMa || ""}
+                        fallbackLabel={inTheuCurrent?.nguoiTen || inTheuCurrent?.nguoiMa}
+                        options={inTheuOpts}
+                        onChange={(selectedVal) => {
+                          setPhanCong(p => {
+                            const next = [...(p as any[])];
+                            const idx = next.findIndex(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
+                            const nv = nhanVienOptions.find(n => n.ma === selectedVal);
+                            const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
+                            const selectedTen = nv?.ten || dt?.tenDonVi || selectedVal;
 
-                        if (idx >= 0) {
-                          next[idx] = { ...next[idx], nguoiMa: selectedVal, nguoiTen: selectedTen };
-                        } else {
-                          // Thêm mới nếu chưa có
-                          const baseName = congDoanInTheu || "In/Thêu";
-                          const suffix = loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? " Áo" : loaiInTheu === "quan" ? " Quần" : "") : "";
-                          next.push({
-                            id: loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? "in_theu_ao" : loaiInTheu === "quan" ? "in_theu_quan" : "in_theu") : "in_theu",
-                            tenCongDoan: `${baseName}${suffix}`,
-                            loaiNguoi: "xuong_ngoai",
-                            nguoiMa: selectedVal,
-                            nguoiTen: selectedTen,
-                            donGia: 0,
-                            soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra"
+                            if (idx >= 0) {
+                              next[idx] = { ...next[idx], nguoiMa: selectedVal, nguoiTen: selectedTen };
+                            } else {
+                              // Thêm mới nếu chưa có
+                              const baseName = congDoanInTheu || "In/Thêu";
+                              const suffix = loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? " Áo" : loaiInTheu === "quan" ? " Quần" : "") : "";
+                              next.push({
+                                id: loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? "in_theu_ao" : loaiInTheu === "quan" ? "in_theu_quan" : "in_theu") : "in_theu",
+                                tenCongDoan: `${baseName}${suffix}`,
+                                loaiNguoi: "xuong_ngoai",
+                                nguoiMa: selectedVal,
+                                nguoiTen: selectedTen,
+                                donGia: 0,
+                                soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra"
+                              });
+                            }
+                            return next as any;
                           });
-                        }
-                        return next as any;
-                      });
-                    }}
-                  >
-                     <option value="">-- Chọn NV/Xưởng --</option>
-                     {(() => {
-                       const inTheuCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id?.startsWith("in_theu") || isInTheuStage(k.tenCongDoan || ""));
-                       const inTheuOpts = getDoiTuongOptions(congDoanInTheu || "In/Thêu", loaiSP, nhanVienOptions);
-                       const hasSelected = inTheuCurrent?.nguoiMa && inTheuOpts.some(opt => opt.ma === inTheuCurrent.nguoiMa);
-                       return (
-                         <>
-                           {inTheuCurrent?.nguoiMa && !hasSelected && (
-                             <option value={inTheuCurrent.nguoiMa}>{inTheuCurrent.nguoiTen || inTheuCurrent.nguoiMa}</option>
-                           )}
-                           {inTheuOpts.map(opt => <option key={opt.ma} value={opt.ma}>{opt.ten}</option>)}
-                         </>
-                       );
-                     })()}
-                  </select>
+                        }}
+                      />
+                    );
+                  })()}
                   <div className="flex items-center gap-1 w-full md:w-auto">
                     <span className="text-xs font-bold text-orange-700">Đơn giá:</span>
                     <input 
@@ -3681,47 +3833,41 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
               {/* Box Áo */}
               <div className="flex-1 bg-emerald-50/80 border-2 border-emerald-400 p-3 rounded-lg grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-start md:items-center gap-3 shadow-sm min-w-0">
                 <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG ÁO:</span>
-                <select 
-                  className="w-full flex-1 min-w-0 px-2 py-1.5 border border-emerald-300 rounded text-sm focus:outline-none bg-white font-semibold text-emerald-900"
-                  value={((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao")?.nguoiMa || ""}
-                  onChange={e => {
-                    setPhanCong(p => {
-                      const next = [...(p as any[])];
-                      const idx = next.findIndex(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
-                      const nv = nhanVienOptions.find(n => n.ma === e.target.value);
-                      const dt = DOI_TAC_GIA_CONG.find(d => d.ma === e.target.value);
-                      const ten = nv?.ten || dt?.tenDonVi || e.target.value;
-                      if (idx >= 0) {
-                        next[idx] = { ...next[idx], nguoiMa: e.target.value, nguoiTen: ten };
-                      } else {
-                        next.push({
-                          id: loaiSP?.toLowerCase().includes("bo") ? "may_ao" : "may",
-                          tenCongDoan: loaiSP?.toLowerCase().includes("bo") ? "May Áo" : "May",
-                          nguoiMa: e.target.value,
-                          nguoiTen: ten,
-                          donGia: 0,
-                          trangThaiCD: "chua_bat_dau"
+                {(() => {
+                  const mayAoCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
+                  const mayAoOpts = getDoiTuongOptions("May Áo", loaiSP, nhanVienOptions, mergedDoiTacList);
+                  return (
+                    <SearchableAssigneeSelect
+                      tone="emerald"
+                      ariaLabel="Chọn xưởng gia công áo"
+                      value={mayAoCurrent?.nguoiMa || ""}
+                      fallbackLabel={mayAoCurrent?.nguoiTen || mayAoCurrent?.nguoiMa}
+                      options={mayAoOpts}
+                      onChange={(selectedVal) => {
+                        setPhanCong(p => {
+                          const next = [...(p as any[])];
+                          const idx = next.findIndex(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
+                          const nv = nhanVienOptions.find(n => n.ma === selectedVal);
+                          const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
+                          const ten = nv?.ten || dt?.tenDonVi || selectedVal;
+                          if (idx >= 0) {
+                            next[idx] = { ...next[idx], nguoiMa: selectedVal, nguoiTen: ten };
+                          } else {
+                            next.push({
+                              id: loaiSP?.toLowerCase().includes("bo") ? "may_ao" : "may",
+                              tenCongDoan: loaiSP?.toLowerCase().includes("bo") ? "May Áo" : "May",
+                              nguoiMa: selectedVal,
+                              nguoiTen: ten,
+                              donGia: 0,
+                              trangThaiCD: "chua_bat_dau"
+                            });
+                          }
+                          return next as any;
                         });
-                      }
-                      return next as any;
-                    });
-                  }}
-                >
-                   <option value="">-- Chọn NV/Xưởng --</option>
-                   {(() => {
-                     const mayAoCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayAo" || k.id === "may" || k.id === "may_ao");
-                     const mayAoOpts = getDoiTuongOptions("May Áo", loaiSP, nhanVienOptions);
-                     const hasSelected = mayAoCurrent?.nguoiMa && mayAoOpts.some(opt => opt.ma === mayAoCurrent.nguoiMa);
-                     return (
-                       <>
-                         {mayAoCurrent?.nguoiMa && !hasSelected && (
-                           <option value={mayAoCurrent.nguoiMa}>{mayAoCurrent.nguoiTen || mayAoCurrent.nguoiMa}</option>
-                         )}
-                         {mayAoOpts.map(opt => <option key={opt.ma} value={opt.ma}>{opt.ten}</option>)}
-                       </>
-                     );
-                   })()}
-                </select>
+                      }}
+                    />
+                  );
+                })()}
                 <div className="flex items-center gap-1 w-full md:w-auto">
                   <span className="text-xs font-bold text-emerald-700">Đơn giá:</span>
                   <input 
@@ -3758,47 +3904,41 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
               {loaiSP?.toLowerCase().includes("bo") && (
                 <div className="flex-1 bg-emerald-50/80 border-2 border-emerald-400 p-3 rounded-lg grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-start md:items-center gap-3 shadow-sm min-w-0">
                   <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG QUẦN:</span>
-                  <select 
-                    className="w-full flex-1 min-w-0 px-2 py-1.5 border border-emerald-300 rounded text-sm focus:outline-none bg-white font-semibold text-emerald-900"
-                    value={((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayQuan" || k.id === "may_quan")?.nguoiMa || ""}
-                    onChange={e => {
-                      setPhanCong(p => {
-                        const next = [...(p as any[])];
-                        const idx = next.findIndex(k => k.id === "mayQuan" || k.id === "may_quan");
-                        const nv = nhanVienOptions.find(n => n.ma === e.target.value);
-                        const dt = DOI_TAC_GIA_CONG.find(d => d.ma === e.target.value);
-                        const ten = nv?.ten || dt?.tenDonVi || e.target.value;
-                        if (idx >= 0) {
-                          next[idx] = { ...next[idx], nguoiMa: e.target.value, nguoiTen: ten };
-                        } else {
-                          next.push({
-                            id: "may_quan",
-                            tenCongDoan: "May Quần",
-                            nguoiMa: e.target.value,
-                            nguoiTen: ten,
-                            donGia: 0,
-                            trangThaiCD: "chua_bat_dau"
+                  {(() => {
+                    const mayQuanCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayQuan" || k.id === "may_quan");
+                    const mayQuanOpts = getDoiTuongOptions("May Quần", loaiSP, nhanVienOptions, mergedDoiTacList);
+                    return (
+                      <SearchableAssigneeSelect
+                        tone="emerald"
+                        ariaLabel="Chọn xưởng gia công quần"
+                        value={mayQuanCurrent?.nguoiMa || ""}
+                        fallbackLabel={mayQuanCurrent?.nguoiTen || mayQuanCurrent?.nguoiMa}
+                        options={mayQuanOpts}
+                        onChange={(selectedVal) => {
+                          setPhanCong(p => {
+                            const next = [...(p as any[])];
+                            const idx = next.findIndex(k => k.id === "mayQuan" || k.id === "may_quan");
+                            const nv = nhanVienOptions.find(n => n.ma === selectedVal);
+                            const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
+                            const ten = nv?.ten || dt?.tenDonVi || selectedVal;
+                            if (idx >= 0) {
+                              next[idx] = { ...next[idx], nguoiMa: selectedVal, nguoiTen: ten };
+                            } else {
+                              next.push({
+                                id: "may_quan",
+                                tenCongDoan: "May Quần",
+                                nguoiMa: selectedVal,
+                                nguoiTen: ten,
+                                donGia: 0,
+                                trangThaiCD: "chua_bat_dau"
+                              });
+                            }
+                            return next as any;
                           });
-                        }
-                        return next as any;
-                      });
-                    }}
-                  >
-                     <option value="">-- Chọn NV/Xưởng --</option>
-                     {(() => {
-                       const mayQuanCurrent = ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => k.id === "mayQuan" || k.id === "may_quan");
-                       const mayQuanOpts = getDoiTuongOptions("May Quần", loaiSP, nhanVienOptions);
-                       const hasSelected = mayQuanCurrent?.nguoiMa && mayQuanOpts.some(opt => opt.ma === mayQuanCurrent.nguoiMa);
-                       return (
-                         <>
-                           {mayQuanCurrent?.nguoiMa && !hasSelected && (
-                             <option value={mayQuanCurrent.nguoiMa}>{mayQuanCurrent.nguoiTen || mayQuanCurrent.nguoiMa}</option>
-                           )}
-                           {mayQuanOpts.map(opt => <option key={opt.ma} value={opt.ma}>{opt.ten}</option>)}
-                         </>
-                       );
-                     })()}
-                  </select>
+                        }}
+                      />
+                    );
+                  })()}
                   <div className="flex items-center gap-1 w-full md:w-auto">
                     <span className="text-xs font-bold text-emerald-700">Đơn giá thực tế:</span>
                     <input 
@@ -3931,6 +4071,37 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     
                     const tienVai1SP = tienVaiAo1SP + tienVaiQuan1SP;
                     const tongTienVaiMau = tienVai1SP * (mau.slDuKien || 0);
+                    const ghiChuAndTotalBlock = (
+                      <>
+                        {/* Ghi chú */}
+                        <div className="flex flex-col bg-amber-50/50 p-2 rounded border border-amber-200/50">
+                          <label className="text-[10px] font-bold text-amber-700 mb-1">Ghi chú (Màu sắc phối, chú ý kỹ thuật may):</label>
+                          <textarea
+                            rows={2}
+                            className="w-full px-2 py-1.5 border border-amber-200 rounded text-sm focus:outline-none focus:border-amber-400 resize-none bg-white"
+                            placeholder="Nhập ghi chú kỹ thuật riêng cho màu này..."
+                            value={mau.ghiChu || ""}
+                            onChange={(e) => {
+                              const next = [...dsMau];
+                              next[idx].ghiChu = e.target.value;
+                              setDsMau(next);
+                            }}
+                          />
+                        </div>
+
+                        {/* Tổng tiền vải màu này */}
+                        <div className="bg-emerald-50 p-2 rounded border border-emerald-300">
+                          <div className="flex items-center justify-between">
+                            <div className="text-[10px] font-bold text-emerald-800">
+                              Tổng tiền vải màu này ({mau.slDuKien || 0} SP)
+                            </div>
+                            <div className="text-sm font-black text-emerald-900 font-mono">
+                              {formatVND(tongTienVaiMau)}
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    );
 
                     return (
                       <div className={`flex-1 min-w-0 grid grid-cols-1 ${isBo ? 'md:grid-cols-[minmax(0,380px)_minmax(0,1fr)]' : ''} gap-4 md:gap-5`}>
@@ -4256,9 +4427,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             </div>
                             <div className="text-sm font-bold text-amber-900 mt-0.5">{formatVND(tienVai1SP)}</div>
                           </div>
+                          {!isBo && ghiChuAndTotalBlock}
                         </div>
 
-                        {/* CỘT 2: Quần và Thông tin Bổ sung (Ghi chú, Tổng tiền) */}
+                        {/* CỘT 2: Quần và Thông tin Bổ sung (Chỉ hiển thị khi SP là Bộ Trụ / Bộ Cổ Tròn) */}
+                        {isBo && (
                         <div className="flex flex-col gap-2 min-w-0 min-h-[300px] rounded-lg border-2 border-teal-300 bg-white/95 p-2.5 text-xs shadow-sm [&_input]:py-1 [&_select]:py-1 [&_textarea]:py-1">
                           {/* Header Khối Quần đồng bộ chuẩn mực với Khối Áo */}
                           <div className="flex items-center justify-between border-b border-teal-300 pb-2">
@@ -4420,36 +4593,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 />
                               </div>
 
-                              {/* Ghi chú */}
-                              <div className="flex flex-col bg-amber-50/50 p-2 rounded border border-amber-200/50">
-                                <label className="text-[10px] font-bold text-amber-700 mb-1">Ghi chú (Màu sắc phối, chú ý kỹ thuật may):</label>
-                                <textarea 
-                                  rows={2}
-                                  className="w-full px-2 py-1.5 border border-amber-200 rounded text-sm focus:outline-none focus:border-amber-400 resize-none bg-white"
-                                  placeholder="Nhập ghi chú kỹ thuật riêng cho màu này..."
-                                  value={mau.ghiChu || ""}
-                                  onChange={(e) => {
-                                    const next = [...dsMau]; 
-                                    next[idx].ghiChu = e.target.value; 
-                                    setDsMau(next);
-                                  }}
-                                />
-                              </div>
-
-                              {/* Tổng tiền vải màu này */}
-                              <div className="bg-emerald-50 p-2 rounded border border-emerald-300">
-                                <div className="flex items-center justify-between">
-                                  <div className="text-[10px] font-bold text-emerald-800">
-                                    Tổng tiền vải màu này ({mau.slDuKien || 0} SP)
-                                  </div>
-                                  <div className="text-sm font-black text-emerald-900 font-mono">
-                                    {formatVND(tongTienVaiMau)}
-                                  </div>
-                                </div>
-                              </div>
+                              {ghiChuAndTotalBlock}
                             </div>
                           </div>
                         </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -4458,43 +4606,53 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
               })}
             </div>
 
-            {/* Nguyên Phụ Liệu - tách theo Áo/Quần, không còn là 1 bảng gộp chung.
-                Khi hàng Bộ (có cả Áo + Quần): 2 khối đặt song song trái/phải cho gọn,
-                mỗi khối có khung + màu riêng để phân biệt ngay, đỡ phải cuộn dài. */}
+            {/* Nguyên Phụ Liệu - tách rõ Áo / Quần / Đóng gói & Chung để khi in phiếu gia công
+                chỉ xuất đúng vật tư của xưởng May Áo hoặc May Quần, đồng thời vẫn cộng đủ
+                chi phí Đóng gói vào tổng giá vốn lệnh cắt. */}
             <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
-              {/* Nút điền vật tư mặc định theo loại SP */}
-              {vatTuMacDinhLoaiSP.length > 0 && (
-                <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
-                  <span className="text-xs text-slate-500">Vật tư nguyên phụ liệu cho lệnh cắt</span>
-                  <button
-                    type="button"
-                    onClick={handleDienVatTuMacDinh}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-emerald-700 text-white text-xs rounded-lg font-bold hover:bg-emerald-800 transition shadow-sm"
-                  >
-                    <Wand2 className="w-3.5 h-3.5" /> Điền mặc định ({LOAI_SP_LABELS[loaiSP as keyof typeof LOAI_SP_LABELS] || loaiSP})
-                  </button>
-                </div>
-              )}
+              {/* Nút điền vật tư mặc định theo Bảng vật tư 4 mẫu SP trong Kho Phụ Liệu */}
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-100">
+                <span className="text-xs text-slate-500">
+                  Vật tư nguyên phụ liệu (đồng bộ theo <b>Bảng vật tư 4 mẫu SP</b> trong Kho phụ liệu)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleDienVatTuMacDinh()}
+                  className="flex items-center gap-1 px-3 py-1.5 bg-emerald-700 text-white text-xs rounded-lg font-bold hover:bg-emerald-800 transition shadow-sm cursor-pointer"
+                >
+                  <Wand2 className="w-3.5 h-3.5" /> Điền mặc định ({bomTypeLabel})
+                </button>
+              </div>
               <div className={`grid grid-cols-1 gap-4 ${isBo ? "lg:grid-cols-2" : ""}`}>
-              {([["ao", "👕 Vật tư ÁO (bo cổ, bo tay, nút, nhãn...)"], ...(isBo ? [["quan", "👖 Vật tư QUẦN (thun/dây rút, nhãn...)"]] as const : [])] as const).map(([nhom, tieuDe]) => {
-                const dsNhom = dsPhuLieu.filter(p => (nhom === "ao" ? (p.apDungCho || "ao") === "ao" : p.apDungCho === "quan"));
+              {(
+                [
+                  ["ao", "👕 Vật tư ÁO (Xuất kèm phiếu May Áo: bo cổ, nút...)"],
+                  ...(isBo ? [["quan", "👖 Vật tư QUẦN (Xuất kèm phiếu May Quần: thun quần, dây kéo...)"]] as const : []),
+                  ["chung", "📦 Đóng gói & Chung (Thẻ bài, Bao bì, Giấy cổ — Tổ Đóng Gói & Giá vốn)"],
+                ] as const
+              ).map(([nhom, tieuDe]) => {
+                const dsNhom = dsPhuLieu.filter((p) => {
+                  if (nhom === "ao") return (p.apDungCho || "ao") === "ao";
+                  if (nhom === "quan") return p.apDungCho === "quan";
+                  return p.apDungCho === "chung";
+                });
                 const theme = nhom === "ao"
-                  ? { box: "border-sky-200 bg-sky-50/40", head: "border-sky-200" }
-                  : { box: "border-violet-200 bg-violet-50/40", head: "border-violet-200" };
+                  ? { box: "border-sky-200 bg-sky-50/40", head: "border-sky-200", span: "" }
+                  : nhom === "quan"
+                    ? { box: "border-violet-200 bg-violet-50/40", head: "border-violet-200", span: "" }
+                    : { box: "border-amber-200 bg-amber-50/40", head: "border-amber-200", span: isBo ? "lg:col-span-2" : "" };
                 return (
-                  <div key={nhom} className={`rounded-xl border ${theme.box} p-3`}>
+                  <div key={nhom} className={`rounded-xl border ${theme.box} ${theme.span} p-3`}>
                     <div className={`flex items-center justify-between mb-3 pb-2 border-b ${theme.head}`}>
                       <h3 className="font-bold text-slate-800 text-sm">{tieuDe}</h3>
                       <button
+                        type="button"
                         onClick={() => {
-                          // Lần đầu bấm cho nhóm QUẦN (chưa có vật tư nào) — tự thêm sẵn
-                          // Thun quần + Dây kéo (lấy đúng mã trong Kho phụ liệu), số lượng
-                          // mặc định = 2 × tổng số lượng cắt (mỗi quần dùng 2 đơn vị thun/dây
-                          // kéo — eo + gấu, hoặc theo định mức xưởng đang dùng).
                           if (nhom === "quan" && dsNhom.length === 0) {
-                            const soLuongMacDinh = ((tongSL as number) || 0) * 2;
-                            const thunQuan = timVatTuTrongKho("THUNQUAN");
-                            const dayKeo = timVatTuTrongKho("DAYKEO");
+                            const soLuongMacDinh = (tongSL as number) || 0;
+                            const timPL = (ma: string) => khoPhuLieuReals.find(v => v.maVT === ma);
+                            const thunQuan = timPL("THUNQUAN");
+                            const dayKeo = timPL("DAYKEO");
                             setDsPhuLieu(prev => [
                               ...prev,
                               thunQuan
@@ -4510,7 +4668,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                           // (trước đây tạo mã PL-MOI-... nên rơi thẳng vào ô gõ tay).
                           setDsPhuLieu(prev => [...prev, { maPL: "", tenPL: "", soLuong: (tongSL as number) || 0, donGia: 0, dvt: "cái", apDungCho: nhom }]);
                         }}
-                        className="px-3 py-1 bg-white border-2 border-[#2B4C3E] text-[#2B4C3E] text-xs rounded hover:bg-[#2B4C3E]/10 transition flex items-center gap-1"
+                        className="px-3 py-1 bg-white border-2 border-[#2B4C3E] text-[#2B4C3E] text-xs rounded hover:bg-[#2B4C3E]/10 transition flex items-center gap-1 cursor-pointer"
                       >
                         <Plus className="w-3 h-3"/> Nguyên liệu mới
                       </button>
@@ -4692,31 +4850,32 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                           <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold overflow-hidden border flex-shrink-0 text-[10px] ${kh.loaiNguoi === "xuong_ngoai" || isOutsourceStage(kh.tenCongDoan) ? "bg-fuchsia-100 text-fuchsia-700 border-fuchsia-200" : "bg-blue-100 text-blue-700 border-blue-200"}`}>
                             {kh.nguoiMa ? (
                               INTERNAL_NAMES[kh.nguoiMa] ? INTERNAL_NAMES[kh.nguoiMa].substring(0, 2) :
-                              (nhanVienOptions.find(x => x.ma === kh.nguoiMa)?.ten?.substring(0, 2) || 
-                               DOI_TAC_GIA_CONG.find(x => x.ma === kh.nguoiMa)?.tenDonVi?.replace("Xưởng ", "")?.substring(0, 2) || 
+                              (nhanVienOptions.find(x => x.ma === kh.nguoiMa)?.ten?.substring(0, 2) ||
+                               mergedDoiTacList.find(x => x.ma === kh.nguoiMa)?.tenDonVi?.replace("Xưởng ", "")?.substring(0, 2) ||
                                (kh.nguoiTen ? kh.nguoiTen.replace("Xưởng ", "").substring(0, 2) : "GC"))
                             ) : (isOutsourceStage(kh.tenCongDoan) ? "GC" : "NV")}
                           </div>
                           {(() => {
-                            const stageOpts = getDoiTuongOptions(kh.tenCongDoan, loaiSP, nhanVienOptions);
-                            const hasSelected = stageOpts.some(opt => opt.ma === kh.nguoiMa);
+                            const stageOpts = getDoiTuongOptions(kh.tenCongDoan, loaiSP, nhanVienOptions, mergedDoiTacList);
                             return (
-                              <select 
-                                className={`flex-1 min-w-0 px-2 py-1.5 border rounded text-sm focus:outline-none ${kh.nguoiMa ? "border-slate-200 font-medium text-slate-800" : "border-rose-300 bg-rose-50/50"}`}
+                              <SearchableAssigneeSelect
+                                ariaLabel={`Chọn phụ trách công đoạn ${kh.tenCongDoan}`}
                                 value={kh.nguoiMa || ""}
-                                onChange={(e) => {
-                                  const val = e.target.value;
+                                fallbackLabel={kh.nguoiTen || INTERNAL_NAMES[kh.nguoiMa] || kh.nguoiMa}
+                                options={stageOpts}
+                                invalid={!kh.nguoiMa}
+                                onChange={(val) => {
                                   const nv = nhanVienOptions.find(n => n.ma === val);
-                                  const dt = DOI_TAC_GIA_CONG.find(d => d.ma === val);
+                                  const dt = mergedDoiTacList.find(d => d.ma === val);
                                   const selectedName = INTERNAL_NAMES[val] || nv?.ten || dt?.tenDonVi || val;
                                   const isOutsource = val.startsWith("GC-");
                                   setPhanCong(p => {
                                     const next = [...(p as any[])];
                                     const actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
                                     if (actualIdx !== -1) {
-                                      next[actualIdx] = { 
-                                        ...next[actualIdx], 
-                                        nguoiMa: val, 
+                                      next[actualIdx] = {
+                                        ...next[actualIdx],
+                                        nguoiMa: val,
                                         nguoiTen: selectedName,
                                         loaiNguoi: isOutsource ? "xuong_ngoai" : "noi_bo"
                                       };
@@ -4724,15 +4883,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                     return next as any;
                                   });
                                 }}
-                              >
-                                <option value="">-- Chọn NV/Xưởng --</option>
-                                {kh.nguoiMa && !hasSelected && (
-                                  <option value={kh.nguoiMa}>{kh.nguoiTen || INTERNAL_NAMES[kh.nguoiMa] || kh.nguoiMa}</option>
-                                )}
-                                {stageOpts.map(opt => (
-                                  <option key={opt.ma} value={opt.ma}>{opt.ten}</option>
-                                ))}
-                              </select>
+                              />
                             );
                           })()}
                         </div>
