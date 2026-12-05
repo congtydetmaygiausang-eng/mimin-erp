@@ -13,6 +13,8 @@ export interface KhoAccessoryItem {
   kho?: string;
   hinhAnh?: string;
   ghiChu?: string;
+  maMoi?: string;
+  tenChuan?: string;
 }
 
 export interface ParsedAccessoryNote {

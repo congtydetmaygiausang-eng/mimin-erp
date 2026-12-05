@@ -304,6 +304,11 @@ export type BangCOGS = {
   // Chỉ ghi khi lệnh "Lưu & chuyển khâu". Dùng để lần lưu sau chỉ xử lý phần CHÊNH
   // LỆCH (xuất thêm / hoàn lại), tránh trừ kho 2 lần khi sửa & lưu lại lệnh cũ.
   khoDaTru?: Record<string, number>;
+
+  // Số lượng phụ liệu ĐÃ TRỪ khỏi Kho phụ liệu của lệnh này, theo từng SKU: { "PL-110": 750 }.
+  // Chỉ ghi khi lệnh "Hoàn tất lệnh" (DaTao) hoặc "Lưu & chuyển khâu" (ChuyenTiep).
+  // Lần sửa sau chỉ xử lý phần CHÊNH LỆCH, tránh trừ đúp và hoàn lại nếu giảm SL.
+  phuLieuDaTru?: Record<string, number>;
 };
 
 export type LenhCat = RecordAssignment & {
@@ -586,6 +591,7 @@ export function generateLenhCatId(
 
 interface LenhCatStore {
   dsLenhCat: LenhCat[];
+  getOrderById: (id: string) => LenhCat | undefined;
   themLenhCat: (lenh: LenhCat, nguoiTao: AppUser) => Promise<LenhCat>;
   suaLenhCat: (id: string, lenh: Partial<LenhCat>, nguoiSua: AppUser) => Promise<void>;
   xoaLenhCat: (id: string, nguoiXoa: AppUser) => Promise<void>;
@@ -2316,11 +2322,16 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   }, [fetchAndSyncFromSupabase]);
 
 
+  const getOrderById = useCallback(
+    (id: string) => dsLenhCatRef.current.find((item) => item.id === id),
+    []
+  );
+
   // Chỉ render khi cả localStorage và Supabase đều đã sẵn sàng
   if (!isLoaded || !isSupabaseDone) return null;
 
   return (
-    <LenhCatContext.Provider value={{ dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, anNhieuLenhCat, xoaNhieuLenhCat, refreshLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, reset, loading }}>
+    <LenhCatContext.Provider value={{ dsLenhCat, getOrderById, themLenhCat, suaLenhCat, xoaLenhCat, anNhieuLenhCat, xoaNhieuLenhCat, refreshLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, reset, loading }}>
       {children}
     </LenhCatContext.Provider>
   );
@@ -2333,7 +2344,7 @@ export function useLenhCat() {
   if (LOCAL_ACCOUNT_MODE) {
     const account = localActiveAccount();
     const getOrder = (id: string) => {
-      const order = ctx.dsLenhCat.find(item => item.id === id);
+      const order = ctx.getOrderById(id) || ctx.dsLenhCat.find(item => item.id === id);
       if (!order || !canAccessProductionOrder(localActiveAccount(), order, can)) throw new Error("Lệnh không thuộc phạm vi được giao");
       return order;
     };

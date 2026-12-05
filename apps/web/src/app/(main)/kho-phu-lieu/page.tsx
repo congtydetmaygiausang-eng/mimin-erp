@@ -4,8 +4,10 @@ import { useState, useMemo, useRef, useEffect } from "react";
 import { Plus, Search, Boxes, Download, AlertTriangle, Loader2, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
+import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
 import { useKho } from "@/lib/data/kho-store";
 import { KHO_VAT_TU, type KhoVai } from "@/lib/data/real-data";
+import { KHO_PHU_LIEU_UPDATED_EVENT } from "@/lib/kho-phu-lieu-deduct";
 import { getInventory } from "@/lib/inventory-engine";
 import type { Tab, LoaiKho } from "./data";
 import { Header } from "./components/Header";
@@ -382,7 +384,7 @@ export default function KhoPhuLieuPage() {
     };
 
     const loadRemote = async (force = false) => {
-      if (!isSupabaseEnabled || !supabase) {
+      if (!isSupabaseEnabled || !supabase || LOCAL_ACCOUNT_MODE) {
         if (mounted) setIsSyncingRemote(false);
         return;
       }
@@ -402,7 +404,7 @@ export default function KhoPhuLieuPage() {
           const { data, error } = await supabase
             .from("kho")
             .select("sku, ten_vt, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, so_cay_nhap, ton_cay, ty_le_hao_hut, kho")
-            .eq("loai", "Phu lieu")
+            .or("loai.eq.Phu lieu,loai.eq.Phụ liệu,kho.eq.Kho phụ liệu")
             .order("sku")
             .range(offset, offset + 999);
           if (error) {
@@ -539,14 +541,31 @@ export default function KhoPhuLieuPage() {
 
     void loadRemote(true);
     const handleAuthChanged = () => { void loadRemote(false); };
+    const handleKhoUpdated = () => {
+      sessionAccessoryInventoryCache = null;
+      if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem(PL_INVENTORY_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0 && mounted) {
+              setInventory(cleanAndMergeInventory(parsed));
+            }
+          }
+        } catch {}
+      }
+      void loadRemote(true);
+    };
     if (typeof window !== "undefined") {
       window.addEventListener("mimin_auth_changed", handleAuthChanged);
+      window.addEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleKhoUpdated);
     }
     if (!isSupabaseEnabled || !supabase) {
       return () => {
         mounted = false;
         if (typeof window !== "undefined") {
           window.removeEventListener("mimin_auth_changed", handleAuthChanged);
+          window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleKhoUpdated);
         }
       };
     }
@@ -568,6 +587,7 @@ export default function KhoPhuLieuPage() {
       subscription.unsubscribe();
       if (typeof window !== "undefined") {
         window.removeEventListener("mimin_auth_changed", handleAuthChanged);
+        window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleKhoUpdated);
       }
       void supabase?.removeChannel(channel);
     };

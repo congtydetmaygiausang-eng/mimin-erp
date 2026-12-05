@@ -404,3 +404,72 @@ test("applyLenhCatAccessoryDefaults always populates Dây kéo + Đóng gói & C
     ["GIAYCOTRON", "THEBAI", "DAYXOMAC", "BAOBI_GIAY"]
   );
 });
+
+test("applyLenhCatAccessoryDefaults & reconcileDsPhuLieuWithKho align strictly with real Kho & 4-SP BOM without phantom ngoai kho", () => {
+  const realKho: KhoAccessoryItem[] = [
+    { maVT: "PL-110", tenVT: "Dây thun quần", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 1500, tonKho: 2000, tonToiThieu: 0 },
+    { maVT: "PL-111", tenVT: "Nhãn size ép / Ép nhãn", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 300, tonKho: 5000, tonToiThieu: 0 },
+    { maVT: "PL-112", tenVT: "Bao bì + Giấy đóng gói", loai: "Bao bì", mauSac: "", dvt: "cái", donGia: 700, tonKho: 4000, tonToiThieu: 0 },
+    { maVT: "PL-114", tenVT: "Thẻ bài MIMIN", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 700, tonKho: 3000, tonToiThieu: 0 },
+    { maVT: "PL-115", tenVT: "Khóa kéo quần", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 1400, tonKho: 1500, tonToiThieu: 0, maMoi: "DK" },
+    { maVT: "PL-116", tenVT: "Giấy lót cổ tròn", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 300, tonKho: 1800, tonToiThieu: 0 },
+    { maVT: "PL-117", tenVT: "Dây treo mác", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 200, tonKho: 2200, tonToiThieu: 0 },
+  ];
+
+  const configuredBom: ProductBomItem[] = [
+    { id: "BOM-BoCoTron-PL-110", loaiSP: "BoCoTron", targetType: "sku", maVT: "PL-110", tenVTThamChieu: "Dây thun quần", boPhan: "quan", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 1 },
+    { id: "BOM-BoCoTron-PL-115", loaiSP: "BoCoTron", targetType: "sku", maVT: "PL-115", tenVTThamChieu: "Khóa kéo quần", boPhan: "quan", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 2 },
+    { id: "BOM-BoCoTron-PL-116", loaiSP: "BoCoTron", targetType: "sku", maVT: "PL-116", tenVTThamChieu: "Giấy lót cổ tròn", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 3 },
+    { id: "BOM-BoCoTron-PL-114", loaiSP: "BoCoTron", targetType: "sku", maVT: "PL-114", tenVTThamChieu: "Thẻ bài MIMIN", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 4 },
+    { id: "BOM-BoCoTron-PL-117", loaiSP: "BoCoTron", targetType: "sku", maVT: "PL-117", tenVTThamChieu: "Dây treo mác", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 5 },
+    { id: "BOM-BoCoTron-PL-112", loaiSP: "BoCoTron", targetType: "sku", maVT: "PL-112", tenVTThamChieu: "Bao bì + Giấy đóng gói", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 6 },
+  ];
+
+  const bomRows = buildLenhCatPhuLieuFromBom({
+    loaiSP: "BoCoTron",
+    tongSL: 750,
+    dsMau: [{ ten: "TRẮNG", maVai: "VAI-01", slDuKien: 750 }],
+    khoPhuLieuList: realKho,
+    bomItems: configuredBom,
+    hasBomConfig: true,
+  });
+  const withPressing = applyShirtPressingDefaults(bomRows, "BoCoTron", 750, realKho);
+  const full = applyLenhCatAccessoryDefaults(withPressing, "BoCoTron", 750, realKho, [], {
+    bomItems: configuredBom,
+    preferRealKhoOnly: true,
+  });
+
+  // Every single row must resolve cleanly to a real warehouse SKU in `realKho`
+  const realSkus = new Set(realKho.map((item) => item.maVT));
+  assert.equal(full.length, 7);
+  assert.equal(full.every((r) => realSkus.has(r.maPL)), true);
+  assert.deepEqual(
+    full.map((r) => `${r.maPL}:${r.apDungCho}:${r.soLuong}`),
+    [
+      "PL-110:quan:750",
+      "PL-115:quan:750",
+      "PL-116:chung:750",
+      "PL-114:chung:750",
+      "PL-117:chung:750",
+      "PL-112:chung:750",
+      "PL-111:ao:750",
+    ]
+  );
+
+  // Stale fallback codes (DAYKEO, GIAYCOTRON, DAYXOMAC, BAOBI_GIAY) must upgrade directly to real PL-* SKUs
+  const upgraded = reconcileDsPhuLieuWithKho(
+    [
+      { maPL: "DAYKEO", tenPL: "Dây kéo", soLuong: 750, donGia: 1400, dvt: "sp", apDungCho: "quan" },
+      { maPL: "GIAYCOTRON", tenPL: "Giấy cổ tròn", soLuong: 750, donGia: 300, dvt: "sp", apDungCho: "chung" },
+      { maPL: "DAYXOMAC", tenPL: "Dây xỏ mác", soLuong: 750, donGia: 200, dvt: "sp", apDungCho: "chung" },
+      { maPL: "BAOBI_GIAY", tenPL: "Bao bì + Giấy", soLuong: 750, donGia: 700, dvt: "sp", apDungCho: "chung" },
+    ] as BomLenhCatPhuLieuRow[],
+    realKho,
+    [],
+    { loaiSP: "BoCoTron", bomItems: configuredBom }
+  );
+  assert.deepEqual(
+    upgraded.map((r) => r.maPL),
+    ["PL-115", "PL-116", "PL-117", "PL-112"]
+  );
+});
