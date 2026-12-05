@@ -10,6 +10,7 @@ import {
 import { formatVND, type KhoVai } from "@/lib/data/real-data";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { parsePhuLieuGhiChuAndImage } from "./InventoryTable";
+import { buildAccessoryProductImageDataUrl } from "../accessory-utils";
 
 interface InventoryGridProps {
   filteredVT: KhoVai[];
@@ -87,7 +88,8 @@ export function InventoryGrid({
             v.maVT,
             inventoryImages,
             v.mauSac,
-            v.tenVT
+            v.tenVT,
+            v.loai
           );
 
           const editing = editingVT === v.maVT;
@@ -143,12 +145,14 @@ export function InventoryGrid({
                       onClick={() => setZoomImg({ src: imageUrl, alt: v.tenVT })}
                       onError={(e) => {
                         const target = e.currentTarget;
-                        const num = v.maVT.match(/\d+/)?.[0];
-                        if (num) {
-                          const local = `/swatches/vai-${num.padStart(2, "0")}.jpg`;
-                          if (target.src !== local && !target.src.endsWith(local)) {
-                            target.src = local;
-                          }
+                        const fallback = buildAccessoryProductImageDataUrl({
+                          maVT: v.maVT,
+                          tenVT: v.tenVT,
+                          loai: v.loai,
+                          mauSac: v.mauSac,
+                        });
+                        if (target.src !== fallback) {
+                          target.src = fallback;
                         }
                       }}
                     />

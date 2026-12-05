@@ -9,7 +9,10 @@ import {
 } from "lucide-react";
 import { formatVND, type KhoVai } from "@/lib/data/real-data";
 import ImageLightbox from "@/components/ui/ImageLightbox";
-import { getFabricSwatchImage } from "@/lib/fabric-swatches";
+import {
+  buildAccessoryProductImageDataUrl,
+  isGenericFabricSwatchUrl,
+} from "../accessory-utils";
 
 export function parsePhuLieuGhiChuAndImage(
   ghiChu: string | null | undefined,
@@ -17,7 +20,8 @@ export function parsePhuLieuGhiChuAndImage(
   maVT: string,
   inventoryImages: Record<string, string>,
   mauSac?: string,
-  tenVT?: string
+  tenVT?: string,
+  loai?: string
 ): { note: string; imageUrl: string } {
   let note = "";
   let imageUrl = hinhAnh || inventoryImages[maVT] || "";
@@ -55,8 +59,13 @@ export function parsePhuLieuGhiChuAndImage(
     note = "";
   }
 
-  if (!imageUrl) {
-    imageUrl = getFabricSwatchImage(mauSac || tenVT, maVT);
+  if (!imageUrl || isGenericFabricSwatchUrl(imageUrl)) {
+    imageUrl = buildAccessoryProductImageDataUrl({
+      maVT,
+      tenVT: tenVT || maVT,
+      loai,
+      mauSac,
+    });
   }
 
   return { note: note.trim(), imageUrl };
@@ -149,7 +158,10 @@ export function InventoryTable({
                     item.ghiChu,
                     item.hinhAnh,
                     item.maVT,
-                    inventoryImages
+                    inventoryImages,
+                    item.mauSac,
+                    item.tenVT,
+                    item.loai
                   );
 
                   const editing = editingVT === item.maVT;
@@ -193,12 +205,14 @@ export function InventoryTable({
                                   className="w-full h-full object-cover"
                                   onError={(e) => {
                                     const target = e.currentTarget;
-                                    const num = item.maVT.match(/\d+/)?.[0];
-                                    if (num) {
-                                      const local = `/swatches/vai-${num.padStart(2, "0")}.jpg`;
-                                      if (target.src !== local && !target.src.endsWith(local)) {
-                                        target.src = local;
-                                      }
+                                    const fallback = buildAccessoryProductImageDataUrl({
+                                      maVT: item.maVT,
+                                      tenVT: item.tenVT,
+                                      loai: item.loai,
+                                      mauSac: item.mauSac,
+                                    });
+                                    if (target.src !== fallback) {
+                                      target.src = fallback;
                                     }
                                   }}
                                 />

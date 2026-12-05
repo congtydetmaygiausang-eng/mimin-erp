@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { type KhoAccessoryItem } from "./accessory-utils";
 import {
+  applyBrandPackagingToPhuLieu,
   applyLenhCatAccessoryDefaults,
   applyShirtPressingDefaults,
   buildDefaultBomFromInventory,
   buildLenhCatPhuLieuFromBom,
   calculateLenhCatCogsSummary,
+  findBrandPackagingInKho,
   findUnassignedKhoItems,
   fromSupabaseBomRow,
   getScopeWarning,
@@ -15,7 +17,9 @@ import {
   matchColorVariantInKho,
   reconcileBomItemWithInventory,
   reconcileDsPhuLieuWithKho,
+  resolveStrictBomLenhCatPhuLieu,
   summarizeProductBom,
+  syncStrictBomQuantitiesAndColors,
   toSupabaseBomRow,
   type BomLenhCatPhuLieuRow,
   type ProductBomItem,
@@ -472,4 +476,162 @@ test("applyLenhCatAccessoryDefaults & reconcileDsPhuLieuWithKho align strictly w
     upgraded.map((r) => r.maPL),
     ["PL-115", "PL-116", "PL-117", "PL-112"]
   );
+});
+
+test("resolveStrictBomLenhCatPhuLieu & syncStrictBomQuantitiesAndColors mirror Bảng vật tư 4 mẫu SP 1-to-1 without adding/swapping items", () => {
+  const liveKho: KhoAccessoryItem[] = [
+    { maVT: "BO-12", tenVT: "Bo Cổ Trơn - XANH ĐEN CM", loai: "Bo cổ", mauSac: "XANH ĐEN CM", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0, maMoi: "BT-12", tenChuan: "Bo trơn XANH ĐEN CM" },
+    { maVT: "NUT-12", tenVT: "Nút - XANH ĐEN CM", loai: "Nút", mauSac: "XANH ĐEN CM", dvt: "cái", donGia: 100, tonKho: 500, tonToiThieu: 0 },
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì Polomimin", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 700, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "PL-112", tenVT: "Bọc Zip", loai: "Bao bì", mauSac: "", dvt: "cái", donGia: 900, tonKho: 15000, tonToiThieu: 0 },
+    { maVT: "GIAYCOTRON", tenVT: "Giấy cổ tròn", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 300, tonKho: 6720, tonToiThieu: 0 },
+    { maVT: "GIAYCOVUONG", tenVT: "Giấy cổ trụ", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 300, tonKho: 12180, tonToiThieu: 0 },
+    { maVT: "PL-110", tenVT: "Thun quần", loai: "Phụ liệu khác", mauSac: "", dvt: "cái", donGia: 1200, tonKho: 9000, tonToiThieu: 0 },
+    { maVT: "DAYKEO", tenVT: "Dây kéo", loai: "Dây kéo", mauSac: "", dvt: "sp", donGia: 700, tonKho: 20000, tonToiThieu: 0 },
+    { maVT: "PL-113", tenVT: "Túi lót", loai: "Phụ liệu khác", mauSac: "", dvt: "cái", donGia: 700, tonKho: 50000, tonToiThieu: 0 },
+    { maVT: "PL-114", tenVT: "Thẻ bài", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 700, tonKho: 30000, tonToiThieu: 0 },
+    { maVT: "DAYXOMAC", tenVT: "Dây xỏ mác", loai: "Nhãn", mauSac: "", dvt: "sp", donGia: 200, tonKho: 30000, tonToiThieu: 0 },
+    { maVT: "PL-111", tenVT: "Nhãn size ép Polomimin", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 400, tonKho: 20000, tonToiThieu: 0 },
+    { maVT: "EPKEOTRU", tenVT: "Ép keo trụ", loai: "Phụ liệu", mauSac: "", dvt: "cái", donGia: 300, tonKho: 0, tonToiThieu: 0 },
+  ];
+
+  // Exact BOM matching live Supabase __kho_phu_lieu_bom_v1__ (with AoCoTron intentionally omitting PL-111 to verify NO extra injection)
+  const bomItems: ProductBomItem[] = [
+    // AoCoTron (4 items: NO PL-111, NO EPKEOTRU)
+    { id: "1", loaiSP: "AoCoTron", targetType: "sku", maVT: "GIAYCOTRON", tenVTThamChieu: "Giấy cổ tròn", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 1 },
+    { id: "2", loaiSP: "AoCoTron", targetType: "sku", maVT: "PL-114", tenVTThamChieu: "Thẻ bài", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 2 },
+    { id: "3", loaiSP: "AoCoTron", targetType: "sku", maVT: "DAYXOMAC", tenVTThamChieu: "Dây xỏ mác", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 3 },
+    { id: "4", loaiSP: "AoCoTron", targetType: "sku", maVT: "BAOBI_GIAY", tenVTThamChieu: "Bao bì + Giấy", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 4 },
+    // BoTru (11 items with NUT x2 & DAYKEO x2)
+    { id: "5", loaiSP: "BoTru", targetType: "group_bo", maVT: GROUP_BO_SKU, tenVTThamChieu: "Bo cổ theo màu", boPhan: "ao", soLuong1SP: 1, dvtMacDinh: "bộ", batBuoc: true, ghiChu: "", thuTu: 1 },
+    { id: "6", loaiSP: "BoTru", targetType: "group_nut", maVT: GROUP_NUT_SKU, tenVTThamChieu: "Nút áo theo màu", boPhan: "ao", soLuong1SP: 2, dvtMacDinh: "bộ", batBuoc: true, ghiChu: "", thuTu: 2 },
+    { id: "7", loaiSP: "BoTru", targetType: "sku", maVT: "GIAYCOVUONG", tenVTThamChieu: "Giấy cổ trụ", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 3 },
+    { id: "8", loaiSP: "BoTru", targetType: "sku", maVT: "PL-110", tenVTThamChieu: "Thun quần", boPhan: "quan", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 4 },
+    { id: "9", loaiSP: "BoTru", targetType: "sku", maVT: "DAYKEO", tenVTThamChieu: "Dây kéo", boPhan: "quan", soLuong1SP: 2, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 5 },
+    { id: "10", loaiSP: "BoTru", targetType: "sku", maVT: "PL-113", tenVTThamChieu: "Túi lót", boPhan: "quan", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 6 },
+    { id: "11", loaiSP: "BoTru", targetType: "sku", maVT: "PL-114", tenVTThamChieu: "Thẻ bài", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 7 },
+    { id: "12", loaiSP: "BoTru", targetType: "sku", maVT: "DAYXOMAC", tenVTThamChieu: "Dây xỏ mác", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 8 },
+    { id: "13", loaiSP: "BoTru", targetType: "sku", maVT: "PL-111", tenVTThamChieu: "Nhãn size ép Polomimin", boPhan: "ao", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 9 },
+    { id: "14", loaiSP: "BoTru", targetType: "sku", maVT: "EPKEOTRU", tenVTThamChieu: "Ép keo trụ", boPhan: "ao", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 10 },
+    { id: "15", loaiSP: "BoTru", targetType: "sku", maVT: "BAOBI_GIAY", tenVTThamChieu: "Bao bì Polomimin", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 11 },
+  ];
+
+  // 1. AoCoTron: strictly returns ONLY the 4 items in BOM (does NOT inject PL-111) and keeps BAOBI_GIAY (never swaps to PL-112 Bọc Zip)
+  const aoTron = resolveStrictBomLenhCatPhuLieu({
+    loaiSP: "AoCoTron",
+    tongSL: 200,
+    dsMau: [{ ten: "XANH ĐEN CM", maVai: "VAI-12", slDuKien: 200 }],
+    khoPhuLieuList: liveKho,
+    bomItems,
+    hasBomConfig: true,
+  });
+  assert.deepEqual(
+    aoTron.map((r) => `${r.maPL}:${r.tenPL}:${r.soLuong}`),
+    [
+      "GIAYCOTRON:Giấy cổ tròn:200",
+      "PL-114:Thẻ bài:200",
+      "DAYXOMAC:Dây xỏ mác:200",
+      "BAOBI_GIAY:Bao bì Polomimin:200",
+    ]
+  );
+
+  // 2. BoTru: initial tongSL=0, then updated to 379 (color XANH ĐEN CM = 94, second color = 285? -> let's test single color 379 & scaling 0 -> 379)
+  const boTruInitial = resolveStrictBomLenhCatPhuLieu({
+    loaiSP: "BoTru",
+    tongSL: 0,
+    dsMau: [{ ten: "XANH ĐEN CM", maVai: "VAI-12", slDuKien: 0 }],
+    khoPhuLieuList: liveKho,
+    bomItems,
+    hasBomConfig: true,
+  });
+  const boTruScaled = syncStrictBomQuantitiesAndColors({
+    currentRows: boTruInitial,
+    loaiSP: "BoTru",
+    prevTongSL: 0,
+    nextTongSL: 379,
+    dsMau: [{ ten: "XANH ĐEN CM", maVai: "VAI-12", slDuKien: 379 }],
+    khoPhuLieuList: liveKho,
+    bomItems,
+    hasBomConfig: true,
+    syncColorGroups: true,
+  });
+
+  // DAYKEO rate=2 -> 758 (NOT 379!), NUT-12 rate=2 -> 758, BO-12 rate=1 -> 379, BAOBI_GIAY stays Bao bì Polomimin!
+  assert.equal(boTruScaled.length, 11);
+  assert.equal(boTruScaled.find((r) => r.maPL === "BO-12")?.soLuong, 379);
+  assert.equal(boTruScaled.find((r) => r.maPL === "NUT-12")?.soLuong, 758);
+  assert.equal(boTruScaled.find((r) => r.maPL === "DAYKEO")?.soLuong, 758);
+  assert.equal(boTruScaled.find((r) => r.maPL === "PL-110")?.soLuong, 379);
+  assert.equal(boTruScaled.find((r) => r.maPL === "PL-113")?.soLuong, 379);
+  assert.equal(boTruScaled.find((r) => r.maPL === "GIAYCOVUONG")?.tenPL, "Giấy cổ trụ");
+  assert.equal(boTruScaled.find((r) => r.maPL === "BAOBI_GIAY")?.tenPL, "Bao bì Polomimin");
+});
+
+test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLenhCatPhuLieu select exact brand packaging", () => {
+  const liveKho: KhoAccessoryItem[] = [
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì Polomimin", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 700, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "PL-115", tenVT: "Bao bì ManPJ", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 750, tonKho: 10000, tonToiThieu: 0 },
+    { maVT: "PL-112", tenVT: "Bọc Zip đóng hàng", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 1500, tonKho: 200, tonToiThieu: 0 },
+    { maVT: "GIAYCOTRON", tenVT: "Giấy cổ tròn", loai: "Giấy cổ", mauSac: "", dvt: "cái", donGia: 300, tonKho: 29172, tonToiThieu: 0 },
+    { maVT: "PL-114", tenVT: "Thẻ bài", loai: "Nhãn & Tag", mauSac: "", dvt: "cái", donGia: 700, tonKho: 9172, tonToiThieu: 0 },
+    { maVT: "DAYXOMAC", tenVT: "Dây xỏ mác", loai: "Phụ liệu khác", mauSac: "", dvt: "cái", donGia: 200, tonKho: 9172, tonToiThieu: 0 },
+  ];
+
+  const bomItems: ProductBomItem[] = [
+    { id: "c1", loaiSP: "AoCoTron", targetType: "sku", maVT: "GIAYCOTRON", tenVTThamChieu: "Giấy cổ tròn", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 1 },
+    { id: "c2", loaiSP: "AoCoTron", targetType: "sku", maVT: "PL-114", tenVTThamChieu: "Thẻ bài", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 2 },
+    { id: "c3", loaiSP: "AoCoTron", targetType: "sku", maVT: "DAYXOMAC", tenVTThamChieu: "Dây xỏ mác", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 3 },
+    { id: "c4", loaiSP: "AoCoTron", targetType: "sku", maVT: "BAOBI_GIAY", tenVTThamChieu: "Bao bì Polomimin", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 4 },
+  ];
+
+  assert.equal(findBrandPackagingInKho("ManPJ", liveKho)?.maVT, "PL-115");
+  assert.equal(findBrandPackagingInKho("Polomimin", liveKho)?.maVT, "BAOBI_GIAY");
+
+  const manPjRows = resolveStrictBomLenhCatPhuLieu({
+    loaiSP: "AoCoTron",
+    tongSL: 200,
+    dsMau: [{ ten: "TRẮNG", slDuKien: 200 }],
+    khoPhuLieuList: liveKho,
+    bomItems,
+    hasBomConfig: true,
+    thuongHieu: "ManPJ",
+  });
+  assert.deepEqual(
+    manPjRows.map((r) => `${r.maPL}:${r.tenPL}:${r.donGia}:${r.soLuong}:${r.apDungCho}`),
+    [
+      "GIAYCOTRON:Giấy cổ tròn:300:200:chung",
+      "PL-114:Thẻ bài:700:200:chung",
+      "DAYXOMAC:Dây xỏ mác:200:200:chung",
+      "PL-115:Bao bì ManPJ:750:200:chung",
+    ]
+  );
+
+  // Switch ManPJ -> Polomimin
+  const switchedToPolomimin = applyBrandPackagingToPhuLieu(manPjRows, "Polomimin", liveKho);
+  assert.deepEqual(
+    switchedToPolomimin.map((r) => `${r.maPL}:${r.tenPL}:${r.donGia}:${r.soLuong}`),
+    [
+      "GIAYCOTRON:Giấy cổ tròn:300:200",
+      "PL-114:Thẻ bài:700:200",
+      "DAYXOMAC:Dây xỏ mác:200:200",
+      "BAOBI_GIAY:Bao bì Polomimin:700:200",
+    ]
+  );
+
+  // Switch back Polomimin -> ManPJ and verify scaling preserves rate 1 when tongSL changes
+  const switchedBackToManPj = applyBrandPackagingToPhuLieu(switchedToPolomimin, "ManPJ", liveKho);
+  const scaledManPj = syncStrictBomQuantitiesAndColors({
+    currentRows: switchedBackToManPj,
+    loaiSP: "AoCoTron",
+    prevTongSL: 200,
+    nextTongSL: 379,
+    dsMau: [{ ten: "TRẮNG", slDuKien: 379 }],
+    khoPhuLieuList: liveKho,
+    bomItems,
+    hasBomConfig: true,
+  });
+  const pkgRow = scaledManPj.find((r) => r.maPL === "PL-115");
+  assert.equal(pkgRow?.tenPL, "Bao bì ManPJ");
+  assert.equal(pkgRow?.soLuong, 379);
+  assert.equal(pkgRow?.donGia, 750);
 });

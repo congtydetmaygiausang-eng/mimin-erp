@@ -45,6 +45,7 @@ import {
   computeNextAccessoryCode,
   hasLegacyReplacedAccessory,
   hydrateAccessoryNotesIntoList,
+  isGenericFabricSwatchUrl,
   isLegacyReplacedAccessory,
   isStandardBoSku,
   isStandardNutSku,
@@ -1129,7 +1130,8 @@ export default function KhoPhuLieuPage() {
 
   const handleOpenEditModal = (item: KhoVai) => {
     const parsedNote = parseAccessoryNote(item.ghiChu);
-    const resolvedImage = item.hinhAnh || inventoryImages[item.maVT] || parsedNote.imageUrl || "";
+    const rawResolvedImage = item.hinhAnh || inventoryImages[item.maVT] || parsedNote.imageUrl || "";
+    const resolvedImage = isGenericFabricSwatchUrl(rawResolvedImage) ? "" : rawResolvedImage;
     setEditingModalItem({
       ...item,
       ghiChu: parsedNote.note,

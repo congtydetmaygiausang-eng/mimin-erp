@@ -452,3 +452,194 @@ export function hydrateAccessoryNotesIntoList<T extends KhoAccessoryItem>(
   });
   return changed ? next : currentList;
 }
+
+/**
+ * Checks whether an image URL is a legacy/generic fabric swatch placeholder
+ * (printed with "MẪU VẢI POLOMIN") rather than a dedicated accessory photo.
+ */
+export function isGenericFabricSwatchUrl(url: string | null | undefined): boolean {
+  const normalized = (url || "").trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized.includes("/kho-vai-moi/swatch_") ||
+    normalized.includes("/swatches/vai-")
+  );
+}
+
+function escapeXmlText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function wrapProductTitle(title: string, maxCharsPerLine = 22): string[] {
+  const clean = title.trim();
+  if (!clean) return ["Phụ liệu"];
+  if (clean.length <= maxCharsPerLine) return [clean];
+
+  const words = clean.split(/\s+/);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+      if (lines.length === 1) {
+        // Put remaining words on second line and trim cleanly if overly long
+        const rest = [current, ...words.slice(words.indexOf(word) + 1)].join(" ");
+        lines.push(rest.length > maxCharsPerLine + 4 ? `${rest.slice(0, maxCharsPerLine + 2)}…` : rest);
+        return lines;
+      }
+    }
+  }
+  if (current && lines.length < 2) lines.push(current);
+  return lines.slice(0, 2);
+}
+
+const ACCESSORY_COLOR_PALETTES: Array<{ keys: string[]; top: string; bottom: string; accent: string }> = [
+  { keys: ["xanh lá", "xanh la", "green"], top: "#428f61", bottom: "#276640", accent: "#a7f3d0" },
+  { keys: ["xanh đá", "xanh da", "đá 08", "da 08"], top: "#5c838f", bottom: "#3d626e", accent: "#bae6fd" },
+  { keys: ["đậu xanh", "dau xanh", "114"], top: "#90ab7b", bottom: "#6e8a59", accent: "#d9f99d" },
+  { keys: ["xám xanh", "xam xanh", "111"], top: "#7b8e9c", bottom: "#586c7a", accent: "#cbd5e1" },
+  { keys: ["xám môn", "xam mon", "109"], top: "#9b93a8", bottom: "#787085", accent: "#e9d5ff" },
+  { keys: ["xám chì", "xam chi", "035", "066"], top: "#5b6270", bottom: "#3f4552", accent: "#e2e8f0" },
+  { keys: ["nâu đất", "nau dat"], top: "#7c543c", bottom: "#593926", accent: "#fed7aa" },
+  { keys: ["rêu", "reu", "036"], top: "#5d714c", bottom: "#405232", accent: "#d9f99d" },
+  { keys: ["cổ vịt", "co vit", "012"], top: "#226b66", bottom: "#134a46", accent: "#99f6e4" },
+  { keys: ["xanh đen", "xanh den", "012 cm", "cm"], top: "#293954", bottom: "#162238", accent: "#bfdbfe" },
+  { keys: ["đen", "den", "black"], top: "#323741", bottom: "#1b1e24", accent: "#e2e8f0" },
+  { keys: ["xanh nhớt", "xanh nhot", "069"], top: "#7595a8", bottom: "#527285", accent: "#bae6fd" },
+  { keys: ["bò", "bo 027", "bo 068", "027", "068"], top: "#cb9159", bottom: "#a16b38", accent: "#fde68a" },
+  { keys: ["đậu", "beige", "7036"], top: "#e2d9c8", bottom: "#cbbda6", accent: "#a7f3d0" },
+  { keys: ["gừng", "gung", "040"], top: "#ebd896", bottom: "#d2ba6d", accent: "#fef08a" },
+  { keys: ["kem vàng", "kem vang"], top: "#f4e09e", bottom: "#dcc373", accent: "#fef08a" },
+  { keys: ["kem", "cream", "029", "108"], top: "#efe4cf", bottom: "#d7c7a9", accent: "#fde68a" },
+  { keys: ["xám trắng", "xam trang"], top: "#e5e7eb", bottom: "#cfd5dd", accent: "#99f6e4" },
+  { keys: ["xám lợt", "xam lot", "061"], top: "#cdd6e0", bottom: "#aebbc9", accent: "#bae6fd" },
+  { keys: ["xám nhạt", "xam nhat", "81"], top: "#c2cbd4", bottom: "#a1acb8", accent: "#e2e8f0" },
+  { keys: ["xám", "xam", "005"], top: "#9fa7b2", bottom: "#7d8591", accent: "#e2e8f0" },
+  { keys: ["xanh ngọc", "xanh ngoc"], top: "#38c4b4", bottom: "#1d9c8d", accent: "#ccfbf1" },
+  { keys: ["xanh bích", "xanh bich"], top: "#2f62e0", bottom: "#1b43b2", accent: "#bfdbfe" },
+  { keys: ["cà phê", "ca phe", "cafe"], top: "#6f4e39", bottom: "#4f3525", accent: "#fed7aa" },
+  { keys: ["ca cao", "cacao", "063"], top: "#5f4233", bottom: "#422c21", accent: "#fed7aa" },
+  { keys: ["nâu", "nau", "11"], top: "#825b3e", bottom: "#5f4028", accent: "#fed7aa" },
+  { keys: ["cỏ úa", "co ua", "044"], top: "#868e53", bottom: "#636a37", accent: "#ecfccb" },
+  { keys: ["đỏ", "do 112", "red"], top: "#d94848", bottom: "#ad2c2c", accent: "#fecaca" },
+  { keys: ["trắng", "trang", "white"], top: "#f1f4f7", bottom: "#dde3ea", accent: "#86efac" },
+];
+
+function resolveAccessoryColorTheme(loai?: string, mauSac?: string, tenVT?: string) {
+  const colorHint = `${mauSac || ""} ${tenVT || ""}`.toLowerCase();
+  for (const entry of ACCESSORY_COLOR_PALETTES) {
+    if (entry.keys.some((k) => colorHint.includes(k))) {
+      return entry;
+    }
+  }
+  const cat = (loai || "").toLowerCase();
+  if (cat.includes("bao")) return { top: "#eaf4ef", bottom: "#d2e7dc", accent: "#6ee7b7" };
+  if (cat.includes("kéo") || cat.includes("keo")) return { top: "#ebeff4", bottom: "#d4dbe4", accent: "#fcd34d" };
+  if (cat.includes("nhãn") || cat.includes("nhan")) return { top: "#f4efe6", bottom: "#e4dac9", accent: "#fda4af" };
+  if (cat.includes("nút") || cat.includes("nut")) return { top: "#eef1f7", bottom: "#dce2ee", accent: "#a5b4fc" };
+  if (cat.includes("bo")) return { top: "#e7f3f2", bottom: "#cde4e2", accent: "#5eead4" };
+  return { top: "#eef2f6", bottom: "#dce3eb", accent: "#5eead4" };
+}
+
+function renderCategoryMotif(loai?: string): string {
+  const cat = (loai || "").toLowerCase();
+  if (cat.includes("nút") || cat.includes("nut")) {
+    return `<g opacity="0.16" stroke="#1e293b" fill="none" stroke-width="2.5">
+      <circle cx="332" cy="58" r="28" />
+      <circle cx="324" cy="50" r="3" fill="#1e293b" />
+      <circle cx="340" cy="50" r="3" fill="#1e293b" />
+      <circle cx="324" cy="66" r="3" fill="#1e293b" />
+      <circle cx="340" cy="66" r="3" fill="#1e293b" />
+    </g>`;
+  }
+  if (cat.includes("kéo") || cat.includes("keo")) {
+    return `<g opacity="0.16" stroke="#1e293b" fill="none" stroke-width="2.5">
+      <rect x="318" y="34" width="24" height="36" rx="4" />
+      <path d="M324 72 v160 M336 72 v160" stroke-dasharray="6 5" />
+    </g>`;
+  }
+  if (cat.includes("bao") || cat.includes("túi")) {
+    return `<g opacity="0.15" stroke="#0f766e" fill="none" stroke-width="2.5">
+      <rect x="308" y="32" width="52" height="60" rx="6" />
+      <line x1="308" y1="46" x2="360" y2="46" />
+    </g>`;
+  }
+  if (cat.includes("nhãn") || cat.includes("tem")) {
+    return `<g opacity="0.16" stroke="#9f1239" fill="none" stroke-width="2.5">
+      <path d="M308 38 h36 l16 16 v32 h-52 z" />
+      <circle cx="344" cy="54" r="3.5" fill="#9f1239" />
+    </g>`;
+  }
+  if (cat.includes("bo")) {
+    return `<g opacity="0.13" stroke="#0f172a" stroke-width="2">
+      <line x1="0" y1="24" x2="400" y2="24" />
+      <line x1="0" y1="44" x2="400" y2="44" />
+      <line x1="0" y1="256" x2="400" y2="256" />
+      <line x1="0" y1="276" x2="400" y2="276" />
+    </g>`;
+  }
+  return `<g opacity="0.14" stroke="#0f766e" fill="none" stroke-width="2.5">
+    <rect x="310" y="34" width="48" height="48" rx="10" />
+    <line x1="320" y1="58" x2="348" y2="58" />
+    <line x1="334" y1="44" x2="334" y2="72" />
+  </g>`;
+}
+
+/**
+ * Generates an inline SVG image with the exact accessory product name, SKU, category,
+ * and color tint printed cleanly onto the card image (replacing generic "MẪU VẢI POLOMIN" swatches).
+ */
+export function buildAccessoryProductImageDataUrl(params: {
+  maVT: string;
+  tenVT?: string;
+  loai?: string;
+  mauSac?: string;
+}): string {
+  const sku = (params.maVT || "PL").trim();
+  const productName = (params.tenVT || sku).trim();
+  const category = (params.loai || "Phụ liệu").trim();
+  const colorLabel = (params.mauSac || "").trim();
+  const theme = resolveAccessoryColorTheme(category, colorLabel, productName);
+
+  const lines = wrapProductTitle(productName, 21);
+  const headerText = escapeXmlText(`${category.toUpperCase()} · ${sku.toUpperCase()}`);
+  const footerText = escapeXmlText(
+    colorLabel ? `MÀU: ${colorLabel.toUpperCase()} · KHO PHỤ LIỆU` : "MIMIN ERP · KHO PHỤ LIỆU"
+  );
+
+  const titleMarkup =
+    lines.length === 1
+      ? `<text x="200" y="156" text-anchor="middle" fill="#FFFFFF" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="20" font-weight="800">${escapeXmlText(lines[0])}</text>`
+      : `<text x="200" y="142" text-anchor="middle" fill="#FFFFFF" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16.5" font-weight="800">${escapeXmlText(lines[0])}</text><text x="200" y="165" text-anchor="middle" fill="#FFFFFF" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16.5" font-weight="800">${escapeXmlText(lines[1])}</text>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${theme.top}" />
+      <stop offset="100%" stop-color="${theme.bottom}" />
+    </linearGradient>
+    <pattern id="weave" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <line x1="0" y1="0" x2="0" y2="16" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.5" />
+    </pattern>
+  </defs>
+  <rect width="400" height="300" fill="url(#bg)" />
+  <rect width="400" height="300" fill="url(#weave)" />
+  ${renderCategoryMotif(category)}
+  <rect x="28" y="84" width="344" height="132" rx="16" fill="#262c34" fill-opacity="0.91" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.2" />
+  <text x="200" y="114" text-anchor="middle" fill="${theme.accent}" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.3">${headerText}</text>
+  ${titleMarkup}
+  <line x1="78" y1="181" x2="322" y2="181" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1" />
+  <text x="200" y="200" text-anchor="middle" fill="#CBD5E1" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.9">${footerText}</text>
+</svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
