@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { useKHSX, type KHSX, type TrangThaiKHSX } from "@/lib/data/khsx-store";
 import { useLenhCat, generateLenhCatId, type LoaiSP } from "@/lib/data/lenh-cat-store";
+import { cloneChiPhiMap, DEFAULT_CHI_PHI_CO_DINH_FALLBACK, pickDefaultMauChiPhi } from "@/lib/mau-chi-phi-defaults";
 import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { ViewMode } from "@/components/DataViewToggle";
@@ -25,7 +26,7 @@ export default function KeHoachSXPage() {
   const router = useRouter();
   const { user } = useSession();
   const { khsx, themKHSX, suaKHSX, xoaKHSX, anNhieuKHSX, xoaNhieuKHSX } = useKHSX();
-  const { dsLenhCat, themLenhCat, xoaLenhCat } = useLenhCat();
+  const { dsLenhCat, themLenhCat, xoaLenhCat, dsMauChiPhi } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
 
   // Tab chính: Theo Mã / Kế Hoạch 30 Ngày / Kế Hoạch Tháng (MRP) / Điều Phối Lệnh Cắt
@@ -348,7 +349,20 @@ export default function KeHoachSXPage() {
                 trangThaiCD: "cho_giao",
               },
             ],
-        chiPhiCoDinh: sp?.chiPhiCoDinh || {},
+        ...(() => {
+          const savedSpChiPhi = sp?.chiPhiCoDinh && Object.keys(sp.chiPhiCoDinh).length > 0 ? sp.chiPhiCoDinh : null;
+          const defaultMauCP = pickDefaultMauChiPhi(dsMauChiPhi);
+          if (savedSpChiPhi) {
+            return { chiPhiCoDinh: savedSpChiPhi };
+          }
+          if (defaultMauCP) {
+            return {
+              mauChiPhi: defaultMauCP.id,
+              chiPhiCoDinh: cloneChiPhiMap(defaultMauCP.chiPhi),
+            };
+          }
+          return { chiPhiCoDinh: cloneChiPhiMap(DEFAULT_CHI_PHI_CO_DINH_FALLBACK) };
+        })(),
         phuTrachCat: "NV006",
         ghiChu: `Tạo từ kế hoạch ${item.maKHSX} bởi ${user?.name || "Người dùng"} lúc ${new Date().toLocaleTimeString(
           "vi-VN",

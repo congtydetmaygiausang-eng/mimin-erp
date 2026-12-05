@@ -97,6 +97,13 @@ import {
   shouldDeductAccessoryStockOnSave,
   truTonKhoPhuLieuTheoLenhCat,
 } from "@/lib/kho-phu-lieu-sync";
+import {
+  cloneChiPhiMap,
+  DEFAULT_CHI_PHI_CO_DINH_FALLBACK,
+  matchMauChiPhiId,
+  pickDefaultMauChiPhi,
+  shouldAutoApplyDefaultChiPhi,
+} from "@/lib/mau-chi-phi-defaults";
 import { AddSizeRatioModal } from "@/app/(main)/kho-thanh-pham/components/AddSizeRatioModal";
 
 type NhanVienOption = { ma: string; ten: string; boPhan?: string; ghiChu?: string; sdt?: string };
@@ -890,7 +897,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     sdt: nv.sdt,
   }));
   const { data: khachHangs } = useSupabaseSync<any>("mimin_khach_hang", "khach_hang");
-  const { dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi } = useLenhCat();
+  const { dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi, loading: lenhCatLoading } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
   const [khoVaiReals, setKhoVaiReals] = useState<KhoVai[]>([]);
   const [isKhoVaiLoading, setIsKhoVaiLoading] = useState(true);
@@ -1179,9 +1186,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         } else {
           setCongDoanInTheu("");
         }
-        // Không còn tự áp bảng chi phí cố định mặc định (BANG_CHI_PHI_CO_DINH) — chỉ
-        // khôi phục đúng chi phí đã lưu trong lệnh, chưa có thì để trắng.
-        setChiPhiCoDinh(editing.chiPhiCoDinh || {});
+        const savedChiPhi = editing.chiPhiCoDinh || {};
+        const resolvedMauCPId = matchMauChiPhiId(dsMauChiPhi, savedChiPhi, editing.mauChiPhi);
+        setMauChiPhi(resolvedMauCPId);
+        setChiPhiCoDinh(savedChiPhi);
+        userEditedChiPhiRef.current = Object.keys(savedChiPhi).length > 0 || Boolean(editing.mauChiPhi);
         setPhienBanDinhMuc(editing.phienBanDinhMuc || 1);
       }
 
@@ -2051,7 +2060,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const [customChiPhiName, setCustomChiPhiName] = useState("");
   
   // Chi Phí Cố Định
+  const [mauChiPhi, setMauChiPhi] = useState<string>("");
   const [chiPhiCoDinh, setChiPhiCoDinh] = useState<ChiPhiCoDinh>({});
+  const userEditedChiPhiRef = useRef<boolean>(false);
 
   const [draftLoaded, setDraftLoaded] = useState(false);
 
@@ -2089,7 +2100,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             }
             if (parsed.mauCongDoan) setMauCongDoan(parsed.mauCongDoan);
             if (parsed.phanCong && parsed.phanCong.length > 0) setPhanCong(parsed.phanCong);
-            if (parsed.chiPhiCoDinh) setChiPhiCoDinh(parsed.chiPhiCoDinh);
+            if (parsed.mauChiPhi) setMauChiPhi(parsed.mauChiPhi);
+            if (parsed.chiPhiCoDinh && Object.keys(parsed.chiPhiCoDinh).length > 0) {
+              setChiPhiCoDinh(parsed.chiPhiCoDinh);
+              userEditedChiPhiRef.current = true;
+            } else if (parsed.mauChiPhi) {
+              userEditedChiPhiRef.current = true;
+            }
             if (parsed.soDoChinh) setSoDoChinh(parsed.soDoChinh);
             if (parsed.pdfSoDoChinh) setPdfSoDoChinh(parsed.pdfSoDoChinh);
             if (parsed.khoSoDoChinh) setKhoSoDoChinh(parsed.khoSoDoChinh);
@@ -2150,7 +2167,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         ngayBatDau: formatDateForInput(ngayBatDau) || new Date().toISOString().slice(0, 10),
         ngayTao: formatDateForInput(ngayBatDau) || new Date().toISOString().slice(0, 10),
         sdtLienHe, hanHoanThanh: formatDateForInput(hanHoanThanh), phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat,
-        tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, chiPhiCoDinh,
+        tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, mauChiPhi, chiPhiCoDinh,
         loaiSoDoPhoi,
         daiSoDoAo, soDoAo: JSON.stringify({ file: soDoAo, image: hinhAnhSoDoAo }), daiSoDoQuan, soDoQuan: JSON.stringify({ file: soDoQuan, image: hinhAnhSoDoQuan }),
         soDoChinh, pdfSoDoChinh, khoSoDoChinh, daiSoDoChinh,
@@ -2158,7 +2175,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         hinhMauInTheu, fileGocInTheu, ghiChuInTheu,
       }));
     }
-  }, [loaiLenh, khachHang, loaiSP, thuongHieu, maSP, tenSP, tongSL, tongSLThucTe, ngayBatDau, sdtLienHe, hanHoanThanh, phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat, tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, chiPhiCoDinh, loaiSoDoPhoi, daiSoDoAo, soDoAo, hinhAnhSoDoAo, daiSoDoQuan, soDoQuan, hinhAnhSoDoQuan, soDoChinh, pdfSoDoChinh, khoSoDoChinh, daiSoDoChinh, soDoPhoiAo, soDoPhoiQuan, pdfSoDoPhoi, khoSoDoPhoi, daiSoDoPhoi, ghiChuSoDoChinh, ghiChuSoDoPhoi, daCoSoDo, hinhMauInTheu, fileGocInTheu, ghiChuInTheu, editId, draftLoaded]);
+  }, [loaiLenh, khachHang, loaiSP, thuongHieu, maSP, tenSP, tongSL, tongSLThucTe, ngayBatDau, sdtLienHe, hanHoanThanh, phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat, tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, mauChiPhi, chiPhiCoDinh, loaiSoDoPhoi, daiSoDoAo, soDoAo, hinhAnhSoDoAo, daiSoDoQuan, soDoQuan, hinhAnhSoDoQuan, soDoChinh, pdfSoDoChinh, khoSoDoChinh, daiSoDoChinh, soDoPhoiAo, soDoPhoiQuan, pdfSoDoPhoi, khoSoDoPhoi, daiSoDoPhoi, ghiChuSoDoChinh, ghiChuSoDoPhoi, daCoSoDo, hinhMauInTheu, fileGocInTheu, ghiChuInTheu, editId, draftLoaded]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -2166,6 +2183,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       prevThuongHieuRef.current = null;
       prevEffectiveQtyForPressingRef.current = 0;
       userEditedPhuLieuRef.current = false;
+      userEditedChiPhiRef.current = false;
       return;
     }
     if (!editId) {
@@ -2322,9 +2340,47 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     });
   }, [maSP, tenSP, loaiSP]);
 
-  // Bảng chi phí cố định KHÔNG còn tự động điền mặc định theo loại SP khi tạo lệnh mới
-  // (BANG_CHI_PHI_CO_DINH) — bảng để trắng, anh tự chọn mẫu (dropdown) hoặc tự thêm
-  // từng khoản chi phí, giống nguyên tắc đã áp dụng cho bảng công đoạn gia công.
+  // Mặc định chọn Mẫu Chi Phí Cố Định / Chi Phí Vận Hành khi tạo lệnh cắt mới (hoặc bản nháp chưa có khoản chi phí).
+  // Không ghi đè lệnh đã lưu dữ liệu chi phí hoặc khi người dùng chủ động chỉnh tay.
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!editId && !draftLoaded) return;
+    if (editId && (!editing || loadedEditId.current !== editing.id)) return;
+
+    const effectiveSavedId = mauChiPhi || (editId ? editing?.mauChiPhi : undefined);
+    if (
+      !shouldAutoApplyDefaultChiPhi({
+        isOpen,
+        isEditing: Boolean(editId),
+        trangThai: editing?.trangThai,
+        currentChiPhi: chiPhiCoDinh,
+        savedMauChiPhiId: effectiveSavedId,
+        userEdited: userEditedChiPhiRef.current,
+      })
+    ) {
+      return;
+    }
+
+    const defaultMau = pickDefaultMauChiPhi(dsMauChiPhi);
+    if (defaultMau) {
+      setMauChiPhi(defaultMau.id);
+      setChiPhiCoDinh(cloneChiPhiMap(defaultMau.chiPhi));
+      return;
+    }
+
+    if (!lenhCatLoading && dsMauChiPhi.length === 0) {
+      setChiPhiCoDinh(cloneChiPhiMap(DEFAULT_CHI_PHI_CO_DINH_FALLBACK));
+    }
+  }, [
+    isOpen,
+    editId,
+    editing,
+    draftLoaded,
+    dsMauChiPhi,
+    lenhCatLoading,
+    chiPhiCoDinh,
+    mauChiPhi,
+  ]);
 
   // Cảnh báo tồn kho
   useEffect(() => {
@@ -2695,6 +2751,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         dsPhuLieu: finalDsPhuLieu,
         mauCongDoan,
         phanCong: visiblePhanCong,
+        mauChiPhi: matchMauChiPhiId(dsMauChiPhi, chiPhiCoDinh, mauChiPhi) || mauChiPhi || undefined,
         chiPhiCoDinh,
         bangCOGS: cogsData,
         phuTrachCat: actualPhuTrachCat,
@@ -2763,6 +2820,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         dsPhuLieu: finalDsPhuLieu,
         mauCongDoan,
         phanCong: visiblePhanCong,
+        mauChiPhi: matchMauChiPhiId(dsMauChiPhi, chiPhiCoDinh, mauChiPhi) || mauChiPhi || undefined,
         chiPhiCoDinh,
         bangCOGS: cogsData,
         phuTrachCat: actualPhuTrachCat,
@@ -5283,11 +5341,23 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <div className="flex justify-between items-center border-b border-black/10 pb-2 mb-3">
                     <h3 className="font-bold text-slate-800">2. CHI PHÍ CỐ ĐỊNH / SẢN PHẨM</h3>
                     <div className="flex items-center gap-2">
-                      <select 
+                      <select
+                        aria-label="Mẫu chi phí cố định"
                         className="px-2 py-1 text-xs border rounded shadow-sm bg-white font-bold text-[#2B4C3E]"
+                        value={matchMauChiPhiId(dsMauChiPhi, chiPhiCoDinh, mauChiPhi)}
                         onChange={(e) => {
-                          const m = dsMauChiPhi.find(x => x.id === e.target.value);
-                          if (m) setChiPhiCoDinh(m.chiPhi);
+                          const selectedId = e.target.value;
+                          userEditedChiPhiRef.current = true;
+                          if (!selectedId) {
+                            setMauChiPhi("");
+                            setChiPhiCoDinh({});
+                            return;
+                          }
+                          const m = dsMauChiPhi.find((x) => x.id === selectedId);
+                          if (m) {
+                            setMauChiPhi(m.id);
+                            setChiPhiCoDinh(cloneChiPhiMap(m.chiPhi));
+                          }
                         }}
                       >
                         <option value="">-- Chọn mẫu --</option>
@@ -5300,7 +5370,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     {Object.entries(chiPhiCoDinh).map(([key, val]) => (
                       <div key={key} className="flex justify-between items-center bg-white p-2 rounded shadow-sm">
                         <span className="text-sm font-semibold text-slate-700">{key}</span>
-                        <input type="number" className="w-24 px-2 py-1 text-sm text-right border rounded font-mono font-bold text-[#2B4C3E]" value={val} onChange={e => setChiPhiCoDinh(p => ({...p, [key]: parseInt(e.target.value)||0}))} />
+                        <input type="number" className="w-24 px-2 py-1 text-sm text-right border rounded font-mono font-bold text-[#2B4C3E]" value={val} onChange={e => { userEditedChiPhiRef.current = true; setChiPhiCoDinh(p => ({...p, [key]: parseInt(e.target.value)||0})); }} />
                       </div>
                     ))}
                   </div>
@@ -5521,9 +5591,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           <button onClick={() => setShowTaoMauChiPhi(false)} className="px-4 py-2 border rounded text-slate-600">Huỷ</button>
           <button onClick={() => {
             if (!newMauChiPhi.ten.trim()) { toast.error("Vui lòng nhập tên mẫu"); return; }
-            themMauChiPhi({ id: newMauChiPhi.id || "cp_" + Date.now(), ten: newMauChiPhi.ten, chiPhi: newMauChiPhi.chiPhi });
+            const resolvedId = newMauChiPhi.id || "cp_" + Date.now();
+            themMauChiPhi({ id: resolvedId, ten: newMauChiPhi.ten, chiPhi: newMauChiPhi.chiPhi });
             setShowTaoMauChiPhi(false);
-            setChiPhiCoDinh(newMauChiPhi.chiPhi);
+            userEditedChiPhiRef.current = true;
+            setMauChiPhi(resolvedId);
+            setChiPhiCoDinh(cloneChiPhiMap(newMauChiPhi.chiPhi));
             toast.success("Đã lưu mẫu chi phí");
           }} className="px-4 py-2 bg-violet-600 text-white rounded font-bold">Lưu Mẫu</button>
         </div>
