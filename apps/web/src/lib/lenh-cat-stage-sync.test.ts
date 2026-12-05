@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PhanCongGiaCong } from "./data/lenh-cat-store";
+import type { MauVai, PhanCongGiaCong } from "./data/lenh-cat-store";
 import type { KhoVai } from "./data/real-data";
 import {
+  applySelectedFabricToMau,
   filterKhoVaiOptions,
   isMayAoStageEntry,
   isMayQuanStageEntry,
@@ -159,4 +160,65 @@ test("resolveFabricColorForSku and filterKhoVaiOptions match fabric color names 
     filterKhoVaiOptions(kho, "xanh nhot").map((k) => k.maVT),
     ["VAI-23"]
   );
+});
+
+test("applySelectedFabricToMau syncs both ten and maSKU when choosing Ao fabric without breaking Quan fabric", () => {
+  const vaiKem: KhoVai = {
+    maVT: "VAI-03",
+    tenVT: "KEM 029",
+    loai: "Vải",
+    dvt: "kg",
+    donGia: 74000,
+    tonKho: 400,
+    tonToiThieu: 0,
+    kho: "Kho vải",
+    mauSac: "KEM 029",
+    ghiChu: "",
+    soCayNhap: 20,
+    tonCay: 20,
+    maMoi: "VAI-03",
+    mauChuan: "KEM 029",
+  };
+  const vaiQuanDen: KhoVai = {
+    maVT: "VAI-12",
+    tenVT: "XANH ĐEN CM",
+    loai: "Vải",
+    dvt: "kg",
+    donGia: 74000,
+    tonKho: 400,
+    tonToiThieu: 0,
+    kho: "Kho vải",
+    mauSac: "XANH ĐEN CM",
+    ghiChu: "",
+    soCayNhap: 20,
+    tonCay: 20,
+    maMoi: "VAI-12",
+    mauChuan: "XANH ĐEN CM",
+  };
+
+  // Trường hợp màu có sẵn "TRẮNG" (từ danh mục SP), đổi ÁO - Kho Vải sang KEM 029
+  const initialMau: MauVai = {
+    ten: "TRẮNG",
+    maSKU: "",
+    maVai: "",
+    dinhMuc: 0.28,
+    slDuKien: 92,
+    ghiChu: "",
+    img: "https://example.com/ao.jpg",
+    phanBoSize: [],
+  };
+
+  const afterAo = applySelectedFabricToMau(initialMau, vaiKem, "ao");
+  assert.equal(afterAo.ten, "KEM 029");
+  assert.equal(afterAo.maSKU, "KEM 029");
+  assert.equal(afterAo.maVai, "VAI-03");
+  assert.equal(afterAo.donGiaVai, 74000);
+  assert.equal(afterAo.img, "https://example.com/ao.jpg");
+
+  // Chọn QUẦN - Kho Vải sau đó phải giữ nguyên tên màu & SKU của ÁO
+  const afterQuan = applySelectedFabricToMau(afterAo, vaiQuanDen, "quan");
+  assert.equal(afterQuan.ten, "KEM 029");
+  assert.equal(afterQuan.maSKU, "KEM 029");
+  assert.equal(afterQuan.maVaiQuan, "VAI-12");
+  assert.equal(afterQuan.donGiaVaiQuan, 74000);
 });
