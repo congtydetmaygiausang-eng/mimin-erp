@@ -51,6 +51,12 @@ import {
 
 export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
 export type LoaiLenh = "HangNha" | "HangDat";
+export type ThuongHieuLenhCat = "ManPJ" | "Polomimin";
+
+export const THUONG_HIEU_LABELS: Record<ThuongHieuLenhCat, string> = {
+  ManPJ: "Man PJ",
+  Polomimin: "Polomimin",
+};
 
 export const LOAI_SP_LABELS: Record<LoaiSP, string> = {
   "AoTru": "Áo Trụ",
@@ -319,6 +325,7 @@ export type BangCOGS = {
 export type LenhCat = RecordAssignment & {
   id: string; // Tự sinh VD: LC-2026-0001
   loaiLenh: LoaiLenh;
+  thuongHieu?: ThuongHieuLenhCat;
   khachHang?: string; // Nếu là Hàng Đặt
   loaiSP: LoaiSP;
   maSP: string;
@@ -705,6 +712,7 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
   const raw: LenhCat = {
     id: item.id,
     loaiLenh: item.loai_lenh || item.loaiLenh,
+    thuongHieu: (item.thuong_hieu || item.thuongHieu || tl.thuongHieu || undefined) as ThuongHieuLenhCat | undefined,
     khachHang: item.khach_hang || item.khachHang,
     loaiSP: item.loai_sp || item.loaiSP,
     maSP: item.ma_sp || item.maSp || item.maSP,
@@ -1528,6 +1536,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         ghiChuInTheu: lenh.ghiChuInTheu,
         ghiChuKyThuat: lenh.ghiChuKyThuat,
         phuTrachSoDo: lenh.phuTrachSoDo,
+        thuongHieu: lenh.thuongHieu,
         daAn: Boolean(lenh.daAn),
       }
     };
@@ -1711,6 +1720,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
       ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
       phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
+      thuongHieu: lenh.thuongHieu !== undefined ? lenh.thuongHieu : (currentItem?.thuongHieu ?? existingTaiLieu.thuongHieu),
       daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
     };
     const nextList = baseList.map((item) => item.id === id ? {
@@ -1780,6 +1790,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
         ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
         phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
+        thuongHieu: lenh.thuongHieu !== undefined ? lenh.thuongHieu : (currentItem?.thuongHieu ?? existingTaiLieu.thuongHieu),
         daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
       };
 

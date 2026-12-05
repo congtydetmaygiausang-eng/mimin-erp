@@ -1011,6 +1011,101 @@ export function buildLenhCatPhuLieuFromBom(params: {
  * is configured for `AoCoTron` / `AoTru` / `BoCoTron` / `BoTru` — without injecting
  * or removing extra items outside the configured BOM.
  */
+export type BrandKey = "ManPJ" | "Polomimin";
+
+export function isPackagingBomOrRow(item: {
+  maVT?: string;
+  maPL?: string;
+  tenVTThamChieu?: string;
+  tenPL?: string;
+  apDungCho?: string;
+  boPhan?: string;
+}): boolean {
+  const scope = item.apDungCho || item.boPhan;
+  if (scope && scope !== "chung") return false;
+  const code = String(item.maVT || item.maPL || "").trim().toUpperCase();
+  const norm = stripAccents(String(item.tenVTThamChieu || item.tenPL || ""));
+  if (norm.includes("giay co") || norm.includes("the bai") || norm.includes("day xo")) {
+    return false;
+  }
+  const explicitCodes = new Set(["BAOBI_GIAY", "PL-115", "PL-116", "PL-112", "BOCMIN", "BOCTRANG", "BOCKIENGDEN", "BOCZIP"]);
+  if (explicitCodes.has(code)) return true;
+  return norm.includes("bao bi");
+}
+
+export function findBrandPackagingInKho(
+  thuongHieu: BrandKey,
+  inventory: KhoAccessoryItem[]
+): KhoAccessoryItem | null {
+  if (!Array.isArray(inventory) || inventory.length === 0) return null;
+  const brandNeedles =
+    thuongHieu === "ManPJ" ? ["manpj", "man pj"] : ["polomimin"];
+
+  const matches = inventory.filter((item) => {
+    const normTen = stripAccents(`${item.tenVT || ""} ${item.tenChuan || ""}`);
+    const normLoai = stripAccents(item.loai || "");
+    const isBaoBi = normTen.includes("bao bi") || normLoai.includes("bao bi");
+    return isBaoBi && brandNeedles.some((needle) => normTen.includes(needle));
+  });
+
+  if (matches.length > 0) {
+    return matches.find((m) => (Number(m.tonKho) || 0) > 0) || matches[0];
+  }
+
+  if (thuongHieu === "Polomimin") {
+    return (
+      inventory.find((item) => (item.maVT || "").trim().toUpperCase() === "BAOBI_GIAY") ||
+      null
+    );
+  }
+  return null;
+}
+
+export function applyBrandPackagingToPhuLieu<
+  T extends {
+    maPL: string;
+    tenPL: string;
+    soLuong: number;
+    donGia: number;
+    dvt: string;
+    apDungCho?: "ao" | "quan" | "chung";
+  }
+>(
+  rows: T[],
+  thuongHieu: BrandKey | "" | undefined,
+  khoPhuLieuList: KhoAccessoryItem[]
+): T[] {
+  if (!thuongHieu || !Array.isArray(rows) || rows.length === 0) return rows;
+  const targetPkg = findBrandPackagingInKho(thuongHieu, khoPhuLieuList);
+  if (!targetPkg) return rows;
+
+  let changed = false;
+  const next = rows.map((row) => {
+    if (!isPackagingBomOrRow(row)) return row;
+    const nextPrice = Number(targetPkg.donGia) > 0 ? Number(targetPkg.donGia) : row.donGia;
+    const nextDvt = targetPkg.dvt || row.dvt || "sp";
+    if (
+      row.maPL === targetPkg.maVT &&
+      row.tenPL === targetPkg.tenVT &&
+      row.donGia === nextPrice &&
+      row.dvt === nextDvt
+    ) {
+      return row;
+    }
+    changed = true;
+    return {
+      ...row,
+      maPL: targetPkg.maVT,
+      tenPL: targetPkg.tenVT,
+      donGia: nextPrice,
+      dvt: nextDvt,
+      apDungCho: "chung" as const,
+    };
+  });
+
+  return changed ? next : rows;
+}
+
 export function resolveStrictBomLenhCatPhuLieu(params: {
   loaiSP?: string;
   tongSL: number;
@@ -1020,6 +1115,7 @@ export function resolveStrictBomLenhCatPhuLieu(params: {
   bomItems?: ProductBomItem[];
   hasBomConfig?: boolean;
   fallbackCatalog?: KhoAccessoryItem[];
+  thuongHieu?: BrandKey | "";
 }): BomLenhCatPhuLieuRow[] {
   const {
     loaiSP,
@@ -1030,6 +1126,7 @@ export function resolveStrictBomLenhCatPhuLieu(params: {
     bomItems = [],
     hasBomConfig = false,
     fallbackCatalog = [],
+    thuongHieu,
   } = params;
 
   const productType = mapLoaiSPToProductTypeKey(loaiSP);
@@ -1038,7 +1135,7 @@ export function resolveStrictBomLenhCatPhuLieu(params: {
     : [];
 
   if (productType && hasBomConfig && bomForType.length > 0) {
-    return buildLenhCatPhuLieuFromBom({
+    const strictRows = buildLenhCatPhuLieuFromBom({
       loaiSP,
       tongSL,
       dsMau,
@@ -1047,6 +1144,7 @@ export function resolveStrictBomLenhCatPhuLieu(params: {
       bomItems,
       hasBomConfig: true,
     });
+    return applyBrandPackagingToPhuLieu(strictRows, thuongHieu, khoPhuLieuList);
   }
 
   const baseRows = buildLenhCatPhuLieuFromBom({
@@ -1059,13 +1157,14 @@ export function resolveStrictBomLenhCatPhuLieu(params: {
     hasBomConfig: false,
   });
   const withPressing = applyShirtPressingDefaults(baseRows, loaiSP, tongSL, khoPhuLieuList);
-  return applyLenhCatAccessoryDefaults(
+  const withDefaults = applyLenhCatAccessoryDefaults(
     withPressing,
     loaiSP,
     tongSL,
     khoPhuLieuList,
     fallbackCatalog
   );
+  return applyBrandPackagingToPhuLieu(withDefaults, thuongHieu, khoPhuLieuList);
 }
 
 /**
@@ -1126,6 +1225,11 @@ export function syncStrictBomQuantitiesAndColors<
     if (isNutInventoryItem({ maVT: row.maPL, tenVT: row.tenPL, loai: "" })) {
       const nutBom = scopedBom.find((b) => b.targetType === "group_nut");
       return nutBom ? Math.max(0, Number(nutBom.soLuong1SP) || 0) : null;
+    }
+
+    if (isPackagingBomOrRow(row)) {
+      const pkgBom = scopedBom.find((b) => b.targetType === "sku" && isPackagingBomOrRow(b));
+      if (pkgBom) return Math.max(0, Number(pkgBom.soLuong1SP) || 0);
     }
 
     const matchedBom = scopedBom.find((b) => {

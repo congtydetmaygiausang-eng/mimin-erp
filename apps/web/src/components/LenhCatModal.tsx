@@ -55,8 +55,9 @@ import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import {
   type LenhCat, type LoaiSP, type MauVai, type LenhCatPhuLieu,
   type PhanCongGiaCong, type TrangThaiLenhCat, type LoaiLenh,
-  type ChiPhiCoDinh, type BangCOGS,
+  type ChiPhiCoDinh, type BangCOGS, type ThuongHieuLenhCat,
   LOAI_SP_LABELS,
+  THUONG_HIEU_LABELS,
   useLenhCat,
   generateLenhCatId,
 } from "@/lib/data/lenh-cat-store";
@@ -69,6 +70,7 @@ import { loadSharedSizeRatioPresets, type SizeRatioPreset } from "@/lib/size-rat
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ui/ChonPhieuInModal";
 import {
+  applyBrandPackagingToPhuLieu,
   calculateLenhCatCogsSummary,
   isBoInventoryItem,
   isEpKeoTruRow,
@@ -78,6 +80,7 @@ import {
   reconcileDsPhuLieuWithKho,
   resolveStrictBomLenhCatPhuLieu,
   syncStrictBomQuantitiesAndColors,
+  type BrandKey,
   type ProductBomItem,
 } from "@/app/(main)/kho-phu-lieu/bom-stats-utils";
 import { loadBomFromSupabase } from "@/app/(main)/kho-phu-lieu/bom-stats-storage";
@@ -1080,6 +1083,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         setLoaiLenh(editing.loaiLenh);
         setKhachHang(editing.khachHang || "");
         setLoaiSP(editing.loaiSP);
+        setThuongHieu(editing.thuongHieu || "");
         setMaSP(editing.maSP);
         setTenSP(editing.tenSP);
         setTongSL(editing.tongSL);
@@ -1156,6 +1160,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         userEditedPhuLieuRef.current = false;
         setDsPhuLieu(editing.dsPhuLieu || []);
         prevLoaiSPForPressingRef.current = null;
+        prevThuongHieuRef.current = null;
         prevEffectiveQtyForPressingRef.current =
           Number(editing.tongSL) || populatedDsMau.reduce((s, m) => s + (m.slDuKien || 0), 0) || 0;
         // Không còn tự áp mẫu công đoạn mặc định (getTemplateIdForProduct) — chỉ khôi
@@ -1300,6 +1305,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const [loaiLenh, setLoaiLenh] = useState<LoaiLenh>("HangNha");
   const [khachHang, setKhachHang] = useState("");
   const [loaiSP, setLoaiSP] = useState<LoaiSP>("BoTru");
+  const [thuongHieu, setThuongHieu] = useState<ThuongHieuLenhCat | "">("");
   const isBo = (loaiSP || "").toLowerCase().includes("bo");
   const [maSP, setMaSP] = useState("");
   const [tenSP, setTenSP] = useState("");
@@ -2023,6 +2029,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     return Number(tongSL) || byColors || 0;
   }, [tongSL, dsMau]);
   const prevLoaiSPForPressingRef = useRef<string | null>(null);
+  const prevThuongHieuRef = useRef<ThuongHieuLenhCat | "" | null>(null);
   const prevEffectiveQtyForPressingRef = useRef<number>(effectiveOrderQty);
   const userEditedPhuLieuRef = useRef<boolean>(false);
   // Section 4 - Phân công
@@ -2058,6 +2065,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             if (parsed.loaiLenh) setLoaiLenh(parsed.loaiLenh);
             if (parsed.khachHang) setKhachHang(parsed.khachHang);
             if (parsed.loaiSP) setLoaiSP(parsed.loaiSP);
+            if (parsed.thuongHieu) setThuongHieu(parsed.thuongHieu);
             if (parsed.maSP) setMaSP(parsed.maSP);
             if (parsed.tenSP) setTenSP(parsed.tenSP);
             if (parsed.tongSL) setTongSL(parsed.tongSL);
@@ -2138,7 +2146,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   useEffect(() => {
     if (!editId && draftLoaded) {
       localStorage.setItem("lenhCatDraft", JSON.stringify({
-        loaiLenh, khachHang, loaiSP, maSP, tenSP, tongSL, tongSLThucTe,
+        loaiLenh, khachHang, loaiSP, thuongHieu, maSP, tenSP, tongSL, tongSLThucTe,
         ngayBatDau: formatDateForInput(ngayBatDau) || new Date().toISOString().slice(0, 10),
         ngayTao: formatDateForInput(ngayBatDau) || new Date().toISOString().slice(0, 10),
         sdtLienHe, hanHoanThanh: formatDateForInput(hanHoanThanh), phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat,
@@ -2150,17 +2158,19 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         hinhMauInTheu, fileGocInTheu, ghiChuInTheu,
       }));
     }
-  }, [loaiLenh, khachHang, loaiSP, maSP, tenSP, tongSL, tongSLThucTe, ngayBatDau, sdtLienHe, hanHoanThanh, phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat, tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, chiPhiCoDinh, loaiSoDoPhoi, daiSoDoAo, soDoAo, hinhAnhSoDoAo, daiSoDoQuan, soDoQuan, hinhAnhSoDoQuan, soDoChinh, pdfSoDoChinh, khoSoDoChinh, daiSoDoChinh, soDoPhoiAo, soDoPhoiQuan, pdfSoDoPhoi, khoSoDoPhoi, daiSoDoPhoi, ghiChuSoDoChinh, ghiChuSoDoPhoi, daCoSoDo, hinhMauInTheu, fileGocInTheu, ghiChuInTheu, editId, draftLoaded]);
+  }, [loaiLenh, khachHang, loaiSP, thuongHieu, maSP, tenSP, tongSL, tongSLThucTe, ngayBatDau, sdtLienHe, hanHoanThanh, phuTrachCat, phuTrachSX, phuTrachSoDo, ghiChu, ghiChuKyThuat, tiLeSize, selectedPresetId, soMau, dsMau, dsPhuLieu, mauCongDoan, phanCong, chiPhiCoDinh, loaiSoDoPhoi, daiSoDoAo, soDoAo, hinhAnhSoDoAo, daiSoDoQuan, soDoQuan, hinhAnhSoDoQuan, soDoChinh, pdfSoDoChinh, khoSoDoChinh, daiSoDoChinh, soDoPhoiAo, soDoPhoiQuan, pdfSoDoPhoi, khoSoDoPhoi, daiSoDoPhoi, ghiChuSoDoChinh, ghiChuSoDoPhoi, daCoSoDo, hinhMauInTheu, fileGocInTheu, ghiChuInTheu, editId, draftLoaded]);
 
   useEffect(() => {
     if (!isOpen) {
       prevLoaiSPForPressingRef.current = null;
+      prevThuongHieuRef.current = null;
       prevEffectiveQtyForPressingRef.current = 0;
       userEditedPhuLieuRef.current = false;
       return;
     }
     if (!editId) {
       prevLoaiSPForPressingRef.current = null;
+      prevThuongHieuRef.current = null;
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
     }
   }, [editId, editing?.id, isOpen]);
@@ -2193,9 +2203,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     const isInitialSync = prevLoaiSPForPressingRef.current === null;
     const isLoaiSPChanged =
       prevLoaiSPForPressingRef.current !== null && prevLoaiSPForPressingRef.current !== loaiSP;
+    const isThuongHieuChanged =
+      prevThuongHieuRef.current !== null && prevThuongHieuRef.current !== thuongHieu;
 
     if (isInitialSync || isLoaiSPChanged) {
       prevLoaiSPForPressingRef.current = loaiSP;
+      prevThuongHieuRef.current = thuongHieu;
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
 
       if (isLoaiSPChanged) {
@@ -2216,25 +2229,35 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
               bomItems: bomState.items,
               hasBomConfig: bomState.initialized,
               fallbackCatalog: KHO_VAT_TU as KhoAccessoryItem[],
+              thuongHieu: (thuongHieu || undefined) as BrandKey | undefined,
             })
-          : syncStrictBomQuantitiesAndColors({
-              currentRows: reconcileDsPhuLieuWithKho(prev, khoPhuLieuReals, dsMau, {
+          : (() => {
+              const synced = syncStrictBomQuantitiesAndColors({
+                currentRows: reconcileDsPhuLieuWithKho(prev, khoPhuLieuReals, dsMau, {
+                  loaiSP,
+                  bomItems: bomState.items,
+                }),
                 loaiSP,
+                prevTongSL: effectiveOrderQty,
+                nextTongSL: effectiveOrderQty,
+                dsMau,
+                khoVaiList: khoVaiReals,
+                khoPhuLieuList: khoPhuLieuReals,
                 bomItems: bomState.items,
-              }),
-              loaiSP,
-              prevTongSL: effectiveOrderQty,
-              nextTongSL: effectiveOrderQty,
-              dsMau,
-              khoVaiList: khoVaiReals,
-              khoPhuLieuList: khoPhuLieuReals,
-              bomItems: bomState.items,
-              hasBomConfig: bomState.initialized,
-              syncColorGroups: false,
-            });
+                hasBomConfig: bomState.initialized,
+                syncColorGroups: false,
+              });
+              return (isThuongHieuChanged || (!editId && thuongHieu))
+                ? applyBrandPackagingToPhuLieu(synced, thuongHieu as BrandKey, khoPhuLieuReals)
+                : synced;
+            })();
         return isSameRowList(next as LenhCatPhuLieu[], prev) ? prev : (next as LenhCatPhuLieu[]);
       });
       return;
+    }
+
+    if (isThuongHieuChanged) {
+      prevThuongHieuRef.current = thuongHieu;
     }
 
     const prevQty = prevEffectiveQtyForPressingRef.current;
@@ -2247,7 +2270,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         loaiSP,
         bomItems: bomState.items,
       });
-      const next = syncStrictBomQuantitiesAndColors({
+      const synced = syncStrictBomQuantitiesAndColors({
         currentRows: reconciled,
         loaiSP,
         prevTongSL: prevQty,
@@ -2259,6 +2282,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         hasBomConfig: bomState.initialized,
         syncColorGroups: !editId && !userEditedPhuLieuRef.current,
       });
+      const next = isThuongHieuChanged && thuongHieu
+        ? applyBrandPackagingToPhuLieu(synced, thuongHieu as BrandKey, khoPhuLieuReals)
+        : synced;
       return isSameRowList(next as LenhCatPhuLieu[], prev) ? prev : (next as LenhCatPhuLieu[]);
     });
   }, [
@@ -2270,6 +2296,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     bomState.initialized,
     bomState.items,
     loaiSP,
+    thuongHieu,
     effectiveOrderQty,
     dsMau,
     khoVaiReals,
@@ -2433,8 +2460,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       bomItems: currentBomItems,
       hasBomConfig: currentInitialized,
       fallbackCatalog: KHO_VAT_TU as KhoAccessoryItem[],
+      thuongHieu: (thuongHieu || undefined) as BrandKey | undefined,
     });
     prevLoaiSPForPressingRef.current = loaiSP;
+    prevThuongHieuRef.current = thuongHieu;
     prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
     userEditedPhuLieuRef.current = false;
 
@@ -2509,6 +2538,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const validateLenhCatDayDu = (): string[] => {
     const thieu: string[] = [];
     if (!maSP || !tenSP) thieu.push("Sản phẩm (Mã SP/Tên SP - chọn từ Danh mục sản phẩm)");
+    if (!thuongHieu) thieu.push("Thương hiệu (bắt buộc chọn Man PJ hoặc Polomimin)");
     if (!dsMau || dsMau.length === 0 || dsMau.every(m => !m.ten && !m.maSKU)) thieu.push("Màu (chưa nhập màu nào)");
     if (!soSpTrongSoDo || soSpTrongSoDo <= 0) thieu.push("Tỉ lệ size");
     if (!daiSoDoAo || (isBo && !daiSoDoQuan)) thieu.push(`Sơ đồ ${!daiSoDoAo ? "áo" : "quần"} (chưa nhập chiều dài sơ đồ)`);
@@ -2563,6 +2593,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     // nhập xong để làm tiếp sau.
     if (!maSP || !tenSP) {
       toast.error("Vui lòng điền ít nhất Mã SP và Tên SP để lưu nháp!");
+      return;
+    }
+    if (!thuongHieu && (!editing || editing.thuongHieu || status !== "Nhap")) {
+      toast.error("Vui lòng chọn Thương hiệu (Man PJ hoặc Polomimin)!");
       return;
     }
     if (status !== "Nhap" && !tongSL) {
@@ -2648,6 +2682,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         loaiLenh,
         khachHang: loaiLenh === "HangDat" ? khachHang : undefined,
         loaiSP,
+        thuongHieu: thuongHieu || undefined,
         maSP,
         tenSP,
         tongSL: Number(tongSL) || 0,
@@ -2715,6 +2750,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         loaiLenh,
         khachHang: loaiLenh === "HangDat" ? khachHang : undefined,
         loaiSP,
+        thuongHieu: thuongHieu || undefined,
         maSP,
         tenSP,
         tongSL: Number(tongSL) || 0,
@@ -3182,7 +3218,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 <Shirt className="w-3.5 h-3.5 text-[#2B4C3E]" />
                 <span>1. Chi tiết sản phẩm</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Mã SP *</label>
                   <input 
@@ -3219,6 +3255,25 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     onChange={(e) => setLoaiSP(e.target.value as LoaiSP)}
                   >
                     {Object.entries(LOAI_SP_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">Thương hiệu *</label>
+                  <select
+                    aria-label="Thương hiệu"
+                    data-testid="lenh-cat-thuong-hieu-select"
+                    className={`w-full px-3 py-2 bg-white border rounded-lg focus:ring-2 focus:ring-[#2B4C3E] text-sm font-semibold ${
+                      !thuongHieu
+                        ? "border-rose-300 text-rose-600"
+                        : "border-slate-300 text-slate-800"
+                    }`}
+                    value={thuongHieu}
+                    onChange={(e) => setThuongHieu(e.target.value as ThuongHieuLenhCat | "")}
+                  >
+                    <option value="">-- Chọn thương hiệu --</option>
+                    {(Object.entries(THUONG_HIEU_LABELS) as [ThuongHieuLenhCat, string][]).map(([k, v]) => (
+                      <option key={k} value={k}>{v}</option>
+                    ))}
                   </select>
                 </div>
                 <div>

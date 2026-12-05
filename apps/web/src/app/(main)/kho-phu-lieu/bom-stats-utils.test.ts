@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { type KhoAccessoryItem } from "./accessory-utils";
 import {
+  applyBrandPackagingToPhuLieu,
   applyLenhCatAccessoryDefaults,
   applyShirtPressingDefaults,
   buildDefaultBomFromInventory,
   buildLenhCatPhuLieuFromBom,
   calculateLenhCatCogsSummary,
+  findBrandPackagingInKho,
   findUnassignedKhoItems,
   fromSupabaseBomRow,
   getScopeWarning,
@@ -563,4 +565,73 @@ test("resolveStrictBomLenhCatPhuLieu & syncStrictBomQuantitiesAndColors mirror B
   assert.equal(boTruScaled.find((r) => r.maPL === "PL-113")?.soLuong, 379);
   assert.equal(boTruScaled.find((r) => r.maPL === "GIAYCOVUONG")?.tenPL, "Giấy cổ trụ");
   assert.equal(boTruScaled.find((r) => r.maPL === "BAOBI_GIAY")?.tenPL, "Bao bì Polomimin");
+});
+
+test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLenhCatPhuLieu select exact brand packaging", () => {
+  const liveKho: KhoAccessoryItem[] = [
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì Polomimin", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 700, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "PL-115", tenVT: "Bao bì ManPJ", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 750, tonKho: 10000, tonToiThieu: 0 },
+    { maVT: "PL-112", tenVT: "Bọc Zip đóng hàng", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 1500, tonKho: 200, tonToiThieu: 0 },
+    { maVT: "GIAYCOTRON", tenVT: "Giấy cổ tròn", loai: "Giấy cổ", mauSac: "", dvt: "cái", donGia: 300, tonKho: 29172, tonToiThieu: 0 },
+    { maVT: "PL-114", tenVT: "Thẻ bài", loai: "Nhãn & Tag", mauSac: "", dvt: "cái", donGia: 700, tonKho: 9172, tonToiThieu: 0 },
+    { maVT: "DAYXOMAC", tenVT: "Dây xỏ mác", loai: "Phụ liệu khác", mauSac: "", dvt: "cái", donGia: 200, tonKho: 9172, tonToiThieu: 0 },
+  ];
+
+  const bomItems: ProductBomItem[] = [
+    { id: "c1", loaiSP: "AoCoTron", targetType: "sku", maVT: "GIAYCOTRON", tenVTThamChieu: "Giấy cổ tròn", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 1 },
+    { id: "c2", loaiSP: "AoCoTron", targetType: "sku", maVT: "PL-114", tenVTThamChieu: "Thẻ bài", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 2 },
+    { id: "c3", loaiSP: "AoCoTron", targetType: "sku", maVT: "DAYXOMAC", tenVTThamChieu: "Dây xỏ mác", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 3 },
+    { id: "c4", loaiSP: "AoCoTron", targetType: "sku", maVT: "BAOBI_GIAY", tenVTThamChieu: "Bao bì Polomimin", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 4 },
+  ];
+
+  assert.equal(findBrandPackagingInKho("ManPJ", liveKho)?.maVT, "PL-115");
+  assert.equal(findBrandPackagingInKho("Polomimin", liveKho)?.maVT, "BAOBI_GIAY");
+
+  const manPjRows = resolveStrictBomLenhCatPhuLieu({
+    loaiSP: "AoCoTron",
+    tongSL: 200,
+    dsMau: [{ ten: "TRẮNG", slDuKien: 200 }],
+    khoPhuLieuList: liveKho,
+    bomItems,
+    hasBomConfig: true,
+    thuongHieu: "ManPJ",
+  });
+  assert.deepEqual(
+    manPjRows.map((r) => `${r.maPL}:${r.tenPL}:${r.donGia}:${r.soLuong}:${r.apDungCho}`),
+    [
+      "GIAYCOTRON:Giấy cổ tròn:300:200:chung",
+      "PL-114:Thẻ bài:700:200:chung",
+      "DAYXOMAC:Dây xỏ mác:200:200:chung",
+      "PL-115:Bao bì ManPJ:750:200:chung",
+    ]
+  );
+
+  // Switch ManPJ -> Polomimin
+  const switchedToPolomimin = applyBrandPackagingToPhuLieu(manPjRows, "Polomimin", liveKho);
+  assert.deepEqual(
+    switchedToPolomimin.map((r) => `${r.maPL}:${r.tenPL}:${r.donGia}:${r.soLuong}`),
+    [
+      "GIAYCOTRON:Giấy cổ tròn:300:200",
+      "PL-114:Thẻ bài:700:200",
+      "DAYXOMAC:Dây xỏ mác:200:200",
+      "BAOBI_GIAY:Bao bì Polomimin:700:200",
+    ]
+  );
+
+  // Switch back Polomimin -> ManPJ and verify scaling preserves rate 1 when tongSL changes
+  const switchedBackToManPj = applyBrandPackagingToPhuLieu(switchedToPolomimin, "ManPJ", liveKho);
+  const scaledManPj = syncStrictBomQuantitiesAndColors({
+    currentRows: switchedBackToManPj,
+    loaiSP: "AoCoTron",
+    prevTongSL: 200,
+    nextTongSL: 379,
+    dsMau: [{ ten: "TRẮNG", slDuKien: 379 }],
+    khoPhuLieuList: liveKho,
+    bomItems,
+    hasBomConfig: true,
+  });
+  const pkgRow = scaledManPj.find((r) => r.maPL === "PL-115");
+  assert.equal(pkgRow?.tenPL, "Bao bì ManPJ");
+  assert.equal(pkgRow?.soLuong, 379);
+  assert.equal(pkgRow?.donGia, 750);
 });

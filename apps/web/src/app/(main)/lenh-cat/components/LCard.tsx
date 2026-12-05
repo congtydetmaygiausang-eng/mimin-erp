@@ -5,7 +5,7 @@ import React, { ReactNode } from "react";
 import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy, Eye, EyeOff, CheckSquare } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
 import { DateDisplay } from "@/components/ui";
-import { TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, LOAI_SP_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
+import { TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, LOAI_SP_LABELS, THUONG_HIEU_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { LenhCatColorCards } from "@/components/ui/LenhCatColorCards";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
@@ -200,6 +200,15 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
               <span className="inline-flex items-center px-2.5 py-0.5 rounded text-slate-600 text-xs font-semibold bg-slate-100 border border-slate-200/80">
                 {LOAI_SP_LABELS[lc.loaiSP] || "Sản phẩm"}
               </span>
+              {lc.thuongHieu && (
+                <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-bold border ${
+                  lc.thuongHieu === "ManPJ"
+                    ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                }`}>
+                  {THUONG_HIEU_LABELS[lc.thuongHieu] || lc.thuongHieu}
+                </span>
+              )}
               <span className="inline-flex items-center px-2.5 py-0.5 rounded text-slate-500 text-xs font-medium bg-slate-100 border border-slate-200/80">
                 Mã: <span className="font-bold text-slate-800 ml-1">{lc.maSP || "---"}</span>
               </span>

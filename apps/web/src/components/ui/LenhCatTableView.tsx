@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
-import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, LOAI_SP_LABELS, THUONG_HIEU_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, detectLoaiSP } from "@/lib/data/lenh-cat-store";
 import { formatVND } from "@/lib/data/real-data";
 import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isMayStage } from "@/lib/production-stage-order";
@@ -197,7 +197,7 @@ export function LenhCatListView({
   const selectable = Boolean(selectedIds && onToggleSelect);
   const allSelected = selectable && list.length > 0 && list.every((lc) => selectedIds!.has(lc.id));
   const someSelected = selectable && list.some((lc) => selectedIds!.has(lc.id)) && !allSelected;
-  const colCount = selectable ? 15 : 14;
+  const colCount = selectable ? 16 : 15;
   const { xoaLenhCat } = useLenhCat();
   let currentUser: any = null;
   try {
@@ -409,6 +409,15 @@ export function LenhCatListView({
                       <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${loaiInfo.style}`}>
                         {loaiInfo.label}
                       </span>
+                      {lc.thuongHieu && (
+                        <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${
+                          lc.thuongHieu === "ManPJ"
+                            ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        }`}>
+                          {THUONG_HIEU_LABELS[lc.thuongHieu] || lc.thuongHieu}
+                        </span>
+                      )}
                     </div>
                     <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-black rounded-md shrink-0 border ${style.bg} ${style.text}`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
@@ -609,6 +618,15 @@ export function LenhCatListView({
                     <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${loaiInfo.style}`}>
                       {loaiInfo.label}
                     </span>
+                    {lc.thuongHieu && (
+                      <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${
+                        lc.thuongHieu === "ManPJ"
+                          ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      }`}>
+                        {THUONG_HIEU_LABELS[lc.thuongHieu] || lc.thuongHieu}
+                      </span>
+                    )}
                   </div>
                   <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-black rounded-md shrink-0 border ${style.bg} ${style.text}`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
@@ -934,6 +952,7 @@ export function LenhCatListView({
               <th className="py-3 px-2 text-center">Ảnh</th>
               <th className="py-3 px-2 text-center">Mã SP</th>
               <th className="py-3 px-2 text-center">Loại SP</th>
+              <th className="py-3 px-2 text-center">Thương Hiệu</th>
               <th className="py-3 px-2">Lệnh Cắt & Sản Phẩm</th>
               <th className="py-3 px-2">Hạn Giao</th>
               <th className="py-3 px-2 text-right">Kế Hoạch</th>
@@ -1046,6 +1065,21 @@ export function LenhCatListView({
                         <span className={`font-bold text-xs px-2.5 py-1 rounded-md border shadow-2xs inline-block tracking-wide whitespace-nowrap ${loaiInfo.style}`}>
                           {loaiInfo.label}
                         </span>
+                      </td>
+
+                      {/* CỘT RIÊNG: THƯƠNG HIỆU (Man PJ / Polomimin) */}
+                      <td className="py-2.5 px-2 text-center">
+                        {lc.thuongHieu ? (
+                          <span className={`font-bold text-xs px-2.5 py-1 rounded-md border shadow-2xs inline-block tracking-wide whitespace-nowrap ${
+                            lc.thuongHieu === "ManPJ"
+                              ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          }`}>
+                            {THUONG_HIEU_LABELS[lc.thuongHieu] || lc.thuongHieu}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300 font-mono text-xs">---</span>
+                        )}
                       </td>
 
                       {/* Lệnh cắt & Tên sản phẩm */}
@@ -1515,7 +1549,7 @@ export function LenhCatListView({
           {list.length > 0 && (
             <tfoot>
               <tr className="bg-slate-100 border-t-2 border-slate-300 text-xs font-bold text-slate-800">
-                <td colSpan={selectable ? 7 : 6} className="py-3 px-3 uppercase tracking-wider font-black text-slate-700">
+                <td colSpan={selectable ? 8 : 7} className="py-3 px-3 uppercase tracking-wider font-black text-slate-700">
                   Tổng cộng ({list.length} lệnh sản xuất)
                 </td>
                 <td className="py-3 px-2 text-right font-mono font-black text-slate-800 text-sm">
