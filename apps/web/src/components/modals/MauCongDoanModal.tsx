@@ -223,15 +223,15 @@ export function MauCDModal({
                 <div className="text-[11px] font-medium text-teal-700 dark:text-teal-300">
                   Nội bộ ({summary.noiBoCount})
                 </div>
-                <div className="text-sm font-bold text-teal-800 dark:text-teal-200 mt-0.5">
+                <div className="text-sm font-bold text-slate-900 dark:text-teal-200 mt-0.5">
                   {summary.noiBoDonGia.toLocaleString("vi-VN")}đ
                 </div>
               </div>
-              <div className="rounded-xl bg-fuchsia-50/70 dark:bg-fuchsia-950/30 border border-fuchsia-200/80 dark:border-fuchsia-800 px-3 py-2">
-                <div className="text-[11px] font-medium text-fuchsia-700 dark:text-fuchsia-300">
+              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800 px-3 py-2">
+                <div className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
                   GC ngoài ({summary.ngoaiCount})
                 </div>
-                <div className="text-sm font-bold text-fuchsia-800 dark:text-fuchsia-200 mt-0.5">
+                <div className="text-sm font-bold text-slate-900 dark:text-amber-200 mt-0.5">
                   {summary.ngoaiDonGia.toLocaleString("vi-VN")}đ
                 </div>
               </div>
@@ -248,7 +248,7 @@ export function MauCDModal({
             {/* Preset quick-fill */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 mr-1">
-                <Sparkles className="w-3 h-3 text-violet-500" />
+                <Sparkles className="w-3 h-3 text-teal-600" />
                 Nạp mẫu chuẩn:
               </span>
               {STANDARD_MAU_CONG_DOAN.map((preset) => (
@@ -256,7 +256,7 @@ export function MauCDModal({
                   key={preset.id}
                   type="button"
                   onClick={() => handleRequestPreset(preset)}
-                  className="px-2.5 py-1 rounded-lg border border-violet-200 dark:border-violet-800 bg-white dark:bg-slate-900 hover:bg-violet-50 dark:hover:bg-violet-950/50 text-xs font-semibold text-violet-700 dark:text-violet-300 transition"
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-teal-50 hover:border-teal-300 dark:hover:bg-teal-950/50 text-xs font-semibold text-[#0F3D4C] dark:text-teal-300 transition"
                 >
                   {preset.ten} ({preset.giaCong.length})
                 </button>
@@ -292,7 +292,7 @@ export function MauCDModal({
                       <span
                         className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 ${
                           isOutsource
-                            ? "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-950/60 dark:text-fuchsia-300"
+                            ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                             : "bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300"
                         }`}
                       >
@@ -371,8 +371,8 @@ export function MauCDModal({
                         title="Bấm để đổi phân loại Nội bộ / Gia công ngoài"
                         className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition whitespace-nowrap ${
                           isOutsource
-                            ? "bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 hover:bg-fuchsia-100 dark:bg-fuchsia-950/40 dark:text-fuchsia-300 dark:border-fuchsia-800"
-                            : "bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800"
+                            ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                            : "bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800"
                         }`}
                       >
                         {isOutsource ? (
@@ -452,8 +452,8 @@ export function MauCDModal({
                   <span
                     className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold px-2 py-0.5 rounded-md ${
                       previewNewLoai === "xuong_ngoai"
-                        ? "bg-fuchsia-100 text-fuchsia-700"
-                        : "bg-teal-100 text-teal-700"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-teal-100 text-teal-800"
                     }`}
                   >
                     {previewNewLoai === "xuong_ngoai" ? "GC ngoài" : "Nội bộ"}
