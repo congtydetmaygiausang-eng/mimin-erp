@@ -16,6 +16,7 @@ import {
   type BaoCaoCongViecRecord,
   type BaoCaoDraftItem,
   type DinhMucKhauMap,
+  type TrangThaiDuyetBaoCao,
   sanitizeReportDrafts,
 } from "./bao-cao-cong-viec-utils";
 
@@ -327,32 +328,36 @@ export function useBaoCaoCongViec() {
 
       const nowIso = new Date().toISOString();
       const normEmp = normalizeEmpCode(employee.maNV);
+      const existingById = new Map(reports.map((r) => [r.id, r]));
 
-      const newRecords: BaoCaoCongViecRecord[] = valid.map((item, idx) => ({
-        id:
-          item.id ||
-          `BCCV-${normEmp || employee.maNV}-${ngay}-${item.khau}-${Date.now()}-${idx}`,
-        maNV: employee.maNV,
-        hoTen: employee.hoTen,
-        boPhan: employee.boPhan,
-        ngay,
-        chamCongId,
-        khau: item.khau,
-        lenhCatId: item.lenhCatId,
-        maSP: item.maSP,
-        mauSac: item.mauSac,
-        chiTiet: item.chiTiet,
-        sanLuong: item.sanLuong,
-        sanLuongLoi: item.sanLuongLoi,
-        soGioLam: item.soGioLam,
-        dinhMucNgay: Number(quotas[item.khau]) || 0,
-        ghiChu: item.ghiChu,
-        trangThaiDuyet: "da_gui",
-        authUserId,
-        updatedBy: updatedBy || employee.hoTen,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      }));
+      const newRecords: BaoCaoCongViecRecord[] = valid.map((item, idx) => {
+        const existingRec = item.id ? existingById.get(item.id) : undefined;
+        return {
+          id:
+            item.id ||
+            `BCCV-${normEmp || employee.maNV}-${ngay}-${item.khau}-${Date.now()}-${idx}`,
+          maNV: employee.maNV,
+          hoTen: employee.hoTen,
+          boPhan: employee.boPhan,
+          ngay,
+          chamCongId,
+          khau: item.khau,
+          lenhCatId: item.lenhCatId,
+          maSP: item.maSP,
+          mauSac: item.mauSac,
+          chiTiet: item.chiTiet,
+          sanLuong: item.sanLuong,
+          sanLuongLoi: item.sanLuongLoi,
+          soGioLam: item.soGioLam,
+          dinhMucNgay: Number(quotas[item.khau]) || 0,
+          ghiChu: item.ghiChu,
+          trangThaiDuyet: existingRec?.trangThaiDuyet || "da_gui",
+          authUserId: authUserId || existingRec?.authUserId,
+          updatedBy: updatedBy || employee.hoTen,
+          createdAt: existingRec?.createdAt || nowIso,
+          updatedAt: nowIso,
+        };
+      });
 
       const keepIds = new Set(newRecords.map((r) => r.id));
       const existingSameEmpDay = reports.filter(
@@ -447,6 +452,70 @@ export function useBaoCaoCongViec() {
     return true;
   }, []);
 
+  const updateReportApproval = useCallback(
+    async (
+      ids: string[],
+      trangThaiDuyet: TrangThaiDuyetBaoCao,
+      updatedBy = ""
+    ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+      const targetIds = Array.from(new Set(ids.filter(Boolean)));
+      if (targetIds.length === 0) return { ok: true, synced: true };
+      const idSet = new Set(targetIds);
+      const nowIso = new Date().toISOString();
+
+      let updatedRecords: BaoCaoCongViecRecord[] = [];
+      setReports((current) => {
+        const next = current.map((r) => {
+          if (!idSet.has(r.id)) return r;
+          const rec: BaoCaoCongViecRecord = {
+            ...r,
+            trangThaiDuyet,
+            updatedBy: updatedBy || r.updatedBy,
+            updatedAt: nowIso,
+          };
+          updatedRecords.push(rec);
+          return rec;
+        });
+        saveLocalReports(next);
+        return next;
+      });
+
+      if (!isSupabaseEnabled || !supabase) {
+        return { ok: true, synced: false };
+      }
+
+      try {
+        const { error } = await supabase
+          .from("bao_cao_cong_viec")
+          .update({
+            trang_thai_duyet: trangThaiDuyet,
+            ...(updatedBy ? { updated_by: updatedBy } : {}),
+            updated_at: nowIso,
+          })
+          .in("id", targetIds);
+
+        if (error) {
+          const pendingMap = loadPendingReportsMap();
+          for (const rec of updatedRecords) pendingMap[rec.id] = rec;
+          savePendingReportsMap(pendingMap);
+          setPendingCount(Object.keys(pendingMap).length);
+          return { ok: true, synced: false, error: error.message };
+        }
+
+        setSource("supabase");
+        broadcastWorkReportEvent("reports_updated");
+        return { ok: true, synced: true };
+      } catch (err) {
+        return {
+          ok: true,
+          synced: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
+    []
+  );
+
   const saveQuotas = useCallback(
     async (
       nextQuotas: DinhMucKhauMap,
@@ -504,6 +573,7 @@ export function useBaoCaoCongViec() {
     source,
     pendingCount,
     saveEmployeeDayReports,
+    updateReportApproval,
     deleteReport,
     saveQuotas,
     flushPending,

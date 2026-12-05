@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildWorkReportsCsv,
   DEFAULT_DINH_MUC_KHAU,
   estimateAttendanceHours,
+  filterReportsByDateOrPrefix,
+  formatAttendanceWindow,
+  formatWorkDetailsSummary,
   mergeDinhMucKhau,
   normalizeBaoCaoFromDB,
   sanitizeReportDrafts,
@@ -313,4 +317,79 @@ test("ui & gap_xep auto-sum aoTron/aoTru/boTron/boTru and khuy_nut validates pro
   const emptyRes = sanitizeReportDrafts([]);
   assert.equal(emptyRes.valid.length, 0);
   assert.equal(emptyRes.errors.length, 1);
+});
+
+test("summarizeEmployeePerformance & formatters aggregate notes, work details, approval counts, and ALL period", () => {
+  const reports: BaoCaoCongViecRecord[] = [
+    {
+      id: "R-1",
+      maNV: "NV08",
+      hoTen: "Nguyễn Hoàng Giang",
+      boPhan: "Tổ Ủi",
+      ngay: "2026-12-04",
+      khau: "ui",
+      lenhCatId: "LC-2026-0381",
+      maSP: "TINA-17",
+      chiTiet: { aoTron: 60, aoTru: 0, boTron: 90, boTru: 0 },
+      sanLuong: 150,
+      sanLuongLoi: 2,
+      soGioLam: 8.5,
+      dinhMucNgay: 200,
+      ghiChu: "Máy ủi hơi cần thay phớt",
+      trangThaiDuyet: "da_duyet",
+      updatedAt: "2026-12-04T17:35:00Z",
+    },
+    {
+      id: "R-2",
+      maNV: "NV08",
+      hoTen: "Nguyễn Hoàng Giang",
+      boPhan: "Tổ Ủi",
+      ngay: "2026-12-05",
+      khau: "gap_xep",
+      maSP: "BPJ-341",
+      mauSac: "ĐEN CM",
+      sanLuong: 120,
+      sanLuongLoi: 0,
+      soGioLam: 8.5,
+      dinhMucNgay: 200,
+      ghiChu: "Đã đóng thùng giao kho",
+      trangThaiDuyet: "da_gui",
+      updatedAt: "2026-12-05T17:40:00Z",
+    },
+  ];
+
+  assert.equal(filterReportsByDateOrPrefix(reports, "ALL").length, 2);
+  assert.equal(
+    formatWorkDetailsSummary(reports[0]),
+    "Ủi — LC-2026-0381 · TINA-17 — Áo tròn: 60 · Bộ tròn: 90"
+  );
+  assert.equal(
+    formatAttendanceWindow({ gioVao: "07:30:00", gioRa: "17:30:00", soGioTangCa: 1.5 }),
+    "07:30–17:30 (+1.5h OT)"
+  );
+
+  const perf = summarizeEmployeePerformance({
+    reports,
+    nhanSu: [{ maNV: "NV08", hoTen: "Nguyễn Hoàng Giang", boPhan: "Tổ Ủi", trangThai: "dang_lam" }],
+    chamCongRecords: [
+      { maNV: "NV08", ngay: "2026-12-04", trangThai: "di-lam", gioVao: "07:30:00", gioRa: "17:30:00", soGioTangCa: 0 },
+      { maNV: "NV08", ngay: "2026-12-05", trangThai: "di-lam", gioVao: "07:30:00", gioRa: "17:30:00", soGioTangCa: 1.5 },
+    ],
+    dateOrPrefix: "ALL",
+    quotas: { ...DEFAULT_DINH_MUC_KHAU, ui: 200, gap_xep: 200 },
+  });
+
+  assert.equal(perf.length, 1);
+  assert.equal(perf[0].soNgayBaoCao, 2);
+  assert.equal(perf[0].ngayGanNhat, "2026-12-05");
+  assert.equal(perf[0].tongGioTangCa, 1.5);
+  assert.equal(perf[0].soChoDuyet, 1);
+  assert.equal(perf[0].soDaDuyet, 1);
+  assert.equal(perf[0].ghiChuList.length, 2);
+  assert.equal(perf[0].ghiChuList[0].noiDung, "Đã đóng thùng giao kho");
+  assert.equal(perf[0].congViecChiTiet.length, 2);
+
+  const csv = buildWorkReportsCsv(reports);
+  assert(csv.includes("Ghi chú gửi công ty"));
+  assert(csv.includes("Máy ủi hơi cần thay phớt"));
 });
