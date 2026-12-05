@@ -23,6 +23,7 @@ import {
   summarizeProductBom,
   syncStrictBomQuantitiesAndColors,
   toSupabaseBomRow,
+  upgradeLegacyBoZipperRate,
   type BomLenhCatPhuLieuRow,
   type ProductBomItem,
 } from "./bom-stats-utils";
@@ -79,14 +80,14 @@ test("buildDefaultBomFromInventory adapts to custom PL-* SKUs and omits phantom 
 test("summarizeProductBom computes live cost, bottleneck maxProducibleUnits, and missing stock", () => {
   const bom = buildDefaultBomFromInventory(SAMPLE_KHO);
 
-  // Bộ Trụ: Bo(6000) + Nut(1000) + GiayCoVuong(300) + ThunQuan(1500) + DayKeo(1400) + TheBai(700) + DayXoMac(200) + BaoBi(700) = 11.800đ/sp
-  // Bottleneck với SAMPLE_KHO: GIAYCOVUONG tonKho = 150 -> max = 150 SP
+  // Bộ Trụ: Bo(6000) + Nut(1000) + GiayCoVuong(300) + ThunQuan(1500) + DayKeo x2(2800) + TheBai(700) + DayXoMac(200) + BaoBi(700) = 13.200đ/sp
+  // Bottleneck với SAMPLE_KHO: DAYKEO tonKho = 220 (cần 2/sp) -> max = 110 SP
   const boTru300 = summarizeProductBom("BoTru", bom, SAMPLE_KHO, 300);
-  assert.equal(boTru300.summary.costPerProduct, 11800);
-  assert.equal(boTru300.summary.totalBatchCost, 11800 * 300);
-  assert.equal(boTru300.summary.maxProducibleUnits, 150);
-  assert.equal(boTru300.summary.limitingItemName, "Giấy cổ vuông");
-  // Cho lô 300 SP: BO (200 < 300), GIAYCOVUONG (150 < 300), THUNQUAN (180 < 300), DAYKEO (220 < 300) -> 4 mục thiếu
+  assert.equal(boTru300.summary.costPerProduct, 13200);
+  assert.equal(boTru300.summary.totalBatchCost, 13200 * 300);
+  assert.equal(boTru300.summary.maxProducibleUnits, 110);
+  assert.equal(boTru300.summary.limitingItemName, "Dây kéo");
+  // Cho lô 300 SP: BO (200 < 300), GIAYCOVUONG (150 < 300), THUNQUAN (180 < 300), DAYKEO (220 < 600) -> 4 mục thiếu
   assert.equal(boTru300.summary.shortfallItemCount, 4);
 
   // Kiểm tra cập nhật tồn kho / giá trực tiếp từ Kho
@@ -162,7 +163,7 @@ test("buildLenhCatPhuLieuFromBom expands 4-model BOM per color and strictly sepa
   );
   assert.deepEqual(
     boTruRows.filter((r) => r.apDungCho === "quan").map((r) => `${r.maPL}:${r.soLuong}`),
-    ["THUNQUAN:200", "DAYKEO:200"]
+    ["THUNQUAN:200", "DAYKEO:400"]
   );
   assert.deepEqual(
     boTruRows.filter((r) => r.apDungCho === "chung").map((r) => `${r.maPL}:${r.soLuong}`),
@@ -389,7 +390,7 @@ test("applyLenhCatAccessoryDefaults always populates Dây kéo + Đóng gói & C
   );
   assert.deepEqual(
     full.filter((r) => r.apDungCho === "quan").map((r) => `${r.maPL}:${r.tenPL}:${r.soLuong}`),
-    ["PL-110:Dây thun quần:750", "DAYKEO:Dây kéo:750"]
+    ["PL-110:Dây thun quần:750", "DAYKEO:Dây kéo:1500"]
   );
   assert.deepEqual(
     full.filter((r) => r.apDungCho === "chung").map((r) => `${r.maPL}:${r.soLuong}`),
@@ -656,4 +657,43 @@ test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLe
   assert.equal(hangtagRow?.soLuong, 379);
   assert.equal(hangtagRow?.donGia, 750);
   assert.equal(hangtagRow?.apDungCho, "chung");
+});
+
+test("BoCoTron & BoTru strictly enforce 2 zippers (DAYKEO) per pant (e.g. 400 SP -> 800 zippers) and upgrade legacy v1 BOM", () => {
+  const defaultBom = buildDefaultBomFromInventory(SAMPLE_KHO);
+  assert.equal(defaultBom.find((b) => b.loaiSP === "BoCoTron" && b.maVT === "DAYKEO")?.soLuong1SP, 2);
+  assert.equal(defaultBom.find((b) => b.loaiSP === "BoTru" && b.maVT === "DAYKEO")?.soLuong1SP, 2);
+
+  // Legacy Supabase v1 BOM with BoTru DAYKEO = 1 must upgrade cleanly to 2
+  const legacyV1: ProductBomItem[] = [
+    { id: "BOM-BoCoTron-DAYKEO", loaiSP: "BoCoTron", targetType: "sku", maVT: "DAYKEO", tenVTThamChieu: "Dây kéo", boPhan: "quan", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 3 },
+    { id: "BOM-BoTru-DAYKEO", loaiSP: "BoTru", targetType: "sku", maVT: "DAYKEO", tenVTThamChieu: "Dây kéo", boPhan: "quan", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 5 },
+    { id: "BOM-BoTru-PL-110", loaiSP: "BoTru", targetType: "sku", maVT: "PL-110", tenVTThamChieu: "Thun quần", boPhan: "quan", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 4 },
+  ];
+  const upgraded = upgradeLegacyBoZipperRate(legacyV1);
+  assert.equal(upgraded.changed, true);
+  assert.equal(upgraded.items.find((b) => b.loaiSP === "BoCoTron")?.soLuong1SP, 2);
+  assert.equal(upgraded.items.find((b) => b.loaiSP === "BoTru" && b.maVT === "DAYKEO")?.soLuong1SP, 2);
+
+  for (const loaiSP of ["BoCoTron", "BoTru"] as const) {
+    const resolved = resolveStrictBomLenhCatPhuLieu({
+      loaiSP,
+      tongSL: 400,
+      dsMau: [{ ten: "TRẮNG", maVai: "VAI-01", slDuKien: 400 }],
+      khoPhuLieuList: SAMPLE_KHO,
+      bomItems: upgraded.items,
+      hasBomConfig: true,
+    });
+    assert.equal(resolved.find((r) => r.maPL === "DAYKEO")?.soLuong, 800, `${loaiSP} must use 800 zippers for 400 SP`);
+
+    const resolvedFallback = resolveStrictBomLenhCatPhuLieu({
+      loaiSP,
+      tongSL: 400,
+      dsMau: [{ ten: "TRẮNG", maVai: "VAI-01", slDuKien: 400 }],
+      khoPhuLieuList: SAMPLE_KHO,
+      bomItems: [],
+      hasBomConfig: false,
+    });
+    assert.equal(resolvedFallback.find((r) => r.maPL === "DAYKEO")?.soLuong, 800, `${loaiSP} fallback must use 800 zippers for 400 SP`);
+  }
 });

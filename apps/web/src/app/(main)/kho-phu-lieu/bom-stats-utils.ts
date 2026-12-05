@@ -434,7 +434,7 @@ export function buildDefaultBomForProductType(
 
   if (def.hasPants) {
     pushSku(thunQuan, "quan", 1, "Thun lưng quần (chỉ xuất cho xưởng May Quần)");
-    pushSku(dayKeo, "quan", 1, "Dây kéo túi quần (chỉ xuất cho xưởng May Quần)");
+    pushSku(dayKeo, "quan", 2, "Dây kéo túi quần (2 dây kéo/quần — chỉ xuất cho xưởng May Quần)");
     pushSku(tuiLot, "quan", 1, "Túi lót quần (nếu mẫu có túi)");
   }
 
@@ -1013,6 +1013,50 @@ export function buildLenhCatPhuLieuFromBom(params: {
  */
 export type BrandKey = "ManPJ" | "Polomimin";
 
+export function isDayKeoBomOrRow(item: {
+  maVT?: string;
+  maPL?: string;
+  tenVTThamChieu?: string;
+  tenPL?: string;
+  apDungCho?: string;
+  boPhan?: string;
+}): boolean {
+  const scope = item.apDungCho || item.boPhan;
+  if (scope && scope !== "quan") return false;
+  const code = String(item.maVT || item.maPL || "").trim().toUpperCase();
+  const norm = stripAccents(String(item.tenVTThamChieu || item.tenPL || ""));
+  if (code === "DAYKEO" || code === "DK") return true;
+  return norm.includes("day keo") || norm.includes("khoa keo") || norm.includes("daykeo");
+}
+
+/**
+ * Nâng cấp định mức legacy (version < 2): Bộ Tròn và Bộ Trụ sử dụng 2 dây kéo / 1 quần.
+ */
+export function upgradeLegacyBoZipperRate(items: ProductBomItem[]): {
+  items: ProductBomItem[];
+  changed: boolean;
+} {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { items: [], changed: false };
+  }
+  let changed = false;
+  const next = items.map((item) => {
+    if (
+      (item.loaiSP === "BoCoTron" || item.loaiSP === "BoTru") &&
+      isDayKeoBomOrRow(item) &&
+      Number(item.soLuong1SP) === 1
+    ) {
+      changed = true;
+      return {
+        ...item,
+        soLuong1SP: 2,
+      };
+    }
+    return item;
+  });
+  return { items: changed ? next : items, changed };
+}
+
 export function isPackagingBomOrRow(item: {
   maVT?: string;
   maPL?: string;
@@ -1370,6 +1414,11 @@ export function syncStrictBomQuantitiesAndColors<
       if (tagBom) return Math.max(0, Number(tagBom.soLuong1SP) || 0);
     }
 
+    if (isDayKeoBomOrRow(row)) {
+      const dkBom = scopedBom.find((b) => b.targetType === "sku" && isDayKeoBomOrRow(b));
+      if (dkBom) return Math.max(0, Number(dkBom.soLuong1SP) || 0);
+    }
+
     const matchedBom = scopedBom.find((b) => {
       if (b.targetType !== "sku") return false;
       if (row.apDungCho && b.boPhan !== row.apDungCho) return false;
@@ -1444,7 +1493,9 @@ export function syncStrictBomQuantitiesAndColors<
       return row;
     }
 
-    const rate = explicitRate ?? 1;
+    const defaultRate =
+      (productType === "BoCoTron" || productType === "BoTru") && isDayKeoBomOrRow(row) ? 2 : 1;
+    const rate = explicitRate ?? defaultRate;
     const prevExpected = Number((safePrev * rate).toFixed(2));
     const currentQty = Number(row.soLuong) || 0;
     if (currentQty === 0 || Math.abs(currentQty - prevExpected) < 0.01) {
@@ -1648,17 +1699,17 @@ export function applyLenhCatAccessoryDefaults<
     defaultDvt: string;
     defaultDonGia: number;
     apDungCho: "quan" | "chung";
+    defaultRate?: number;
   }): T | null => {
-    const { sku, defaultTen, defaultDvt, defaultDonGia, apDungCho } = params;
+    const { sku, defaultTen, defaultDvt, defaultDonGia, apDungCho, defaultRate = 1 } = params;
     const matchedLive = resolveAccessoryItemInKho(sku, defaultTen, khoPhuLieuList);
     if (matchedLive) {
       const matchedPrice = Number(matchedLive.donGia) || 0;
       const bomRate = bomForType.find(
         (b) => (b.maVT || "").trim().toUpperCase() === matchedLive.maVT.trim().toUpperCase()
       )?.soLuong1SP;
-      const qty = Number.isFinite(bomRate) && Number(bomRate) > 0
-        ? Math.max(0, Number((safeSL * Number(bomRate)).toFixed(2)))
-        : safeSL;
+      const rate = Number.isFinite(bomRate) && Number(bomRate) > 0 ? Number(bomRate) : defaultRate;
+      const qty = Math.max(0, Number((safeSL * rate).toFixed(2)));
       return {
         maPL: matchedLive.maVT,
         tenPL: matchedLive.tenVT,
@@ -1673,13 +1724,14 @@ export function applyLenhCatAccessoryDefaults<
       return null;
     }
 
+    const fallbackQty = Math.max(0, Number((safeSL * defaultRate).toFixed(2)));
     const matchedCatalog = resolveAccessoryItemInKho(sku, defaultTen, fallbackCatalog);
     if (matchedCatalog) {
       const catPrice = Number(matchedCatalog.donGia) || 0;
       return {
         maPL: matchedCatalog.maVT,
         tenPL: matchedCatalog.tenVT,
-        soLuong: safeSL,
+        soLuong: fallbackQty,
         donGia: catPrice > 0 ? catPrice : defaultDonGia,
         dvt: matchedCatalog.dvt || defaultDvt,
         apDungCho,
@@ -1689,7 +1741,7 @@ export function applyLenhCatAccessoryDefaults<
     return {
       maPL: sku,
       tenPL: defaultTen,
-      soLuong: safeSL,
+      soLuong: fallbackQty,
       donGia: defaultDonGia,
       dvt: defaultDvt,
       apDungCho,
@@ -1728,6 +1780,7 @@ export function applyLenhCatAccessoryDefaults<
           defaultDvt: "sp",
           defaultDonGia: 1400,
           apDungCho: "quan",
+          defaultRate: 2,
         })
       );
     }

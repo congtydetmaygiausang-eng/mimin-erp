@@ -3,12 +3,15 @@ import {
   fromSupabaseBomRow,
   normalizeBomItem,
   toSupabaseBomRow,
+  upgradeLegacyBoZipperRate,
   type ProductBomItem,
   type SupabaseBomRow,
 } from "./bom-stats-utils";
 
 const BOM_STORAGE_KEY = "mimin_kho_phu_lieu_bom_v1";
 const BOM_INIT_FLAG_KEY = "mimin_kho_phu_lieu_bom_initialized_v1";
+const BOM_VERSION_KEY = "mimin_kho_phu_lieu_bom_version_v1";
+const CURRENT_BOM_VERSION = 2;
 const FALLBACK_CONFIG_ROW_ID = "__kho_phu_lieu_bom_v1__";
 
 export type BomStorageBackend = "dinh_muc_vat_tu_mau" | "bang_chi_phi_co_dinh" | "local";
@@ -38,14 +41,20 @@ export function readLocalBomState(): { items: ProductBomItem[]; initialized: boo
   }
   try {
     const initialized = localStorage.getItem(BOM_INIT_FLAG_KEY) === "1";
+    const storedVersion = Number(localStorage.getItem(BOM_VERSION_KEY) || "1");
     const raw = localStorage.getItem(BOM_STORAGE_KEY);
     if (!raw) return { items: [], initialized };
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return { items: [], initialized };
-    const items = parsed
+    const parsedItems = parsed
       .map((entry, idx) => normalizeBomItem(entry, idx + 1))
       .filter((item): item is ProductBomItem => Boolean(item));
-    return { items, initialized: initialized || items.length > 0 };
+    if (storedVersion < CURRENT_BOM_VERSION && parsedItems.length > 0) {
+      const { items: upgraded } = upgradeLegacyBoZipperRate(parsedItems);
+      writeLocalBomState(upgraded, initialized || upgraded.length > 0);
+      return { items: upgraded, initialized: initialized || upgraded.length > 0 };
+    }
+    return { items: parsedItems, initialized: initialized || parsedItems.length > 0 };
   } catch {
     return { items: [], initialized: false };
   }
@@ -56,6 +65,7 @@ export function writeLocalBomState(items: ProductBomItem[], initialized = true):
   try {
     localStorage.setItem(BOM_STORAGE_KEY, JSON.stringify(items));
     localStorage.setItem(BOM_INIT_FLAG_KEY, initialized ? "1" : "0");
+    localStorage.setItem(BOM_VERSION_KEY, String(CURRENT_BOM_VERSION));
   } catch {}
 }
 
@@ -80,15 +90,39 @@ async function readFallbackConfigRow(): Promise<{
     return { found: false, items: [] };
   }
 
-  const rawChiPhi = data.chi_phi as { items?: unknown; initialized?: unknown };
+  const rawChiPhi = data.chi_phi as { items?: unknown; initialized?: unknown; version?: unknown };
   const rawItems = Array.isArray(rawChiPhi.items) ? rawChiPhi.items : [];
-  const items = rawItems
+  const parsedItems = rawItems
     .map((entry, idx) => normalizeBomItem(entry, idx + 1))
     .filter((item): item is ProductBomItem => Boolean(item));
+  const remoteVersion = Number(rawChiPhi.version) || 1;
+  if (remoteVersion < CURRENT_BOM_VERSION && parsedItems.length > 0) {
+    const { items: upgraded } = upgradeLegacyBoZipperRate(parsedItems);
+    void supabase
+      .from("bang_chi_phi_co_dinh")
+      .upsert(
+        {
+          id: FALLBACK_CONFIG_ROW_ID,
+          ten: "Bảng thống kê & định mức vật tư (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ)",
+          chi_phi: {
+            version: CURRENT_BOM_VERSION,
+            initialized: Boolean(rawChiPhi.initialized) || upgraded.length > 0,
+            updatedAt: new Date().toISOString(),
+            items: upgraded,
+          },
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "id" }
+      );
+    return {
+      found: Boolean(rawChiPhi.initialized) || upgraded.length > 0,
+      items: upgraded,
+    };
+  }
 
   return {
-    found: Boolean(rawChiPhi.initialized) || items.length > 0,
-    items,
+    found: Boolean(rawChiPhi.initialized) || parsedItems.length > 0,
+    items: parsedItems,
   };
 }
 
@@ -238,7 +272,7 @@ export async function saveBomToSupabase(
         id: FALLBACK_CONFIG_ROW_ID,
         ten: "Bảng thống kê & định mức vật tư (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ)",
         chi_phi: {
-          version: 1,
+          version: CURRENT_BOM_VERSION,
           initialized: true,
           updatedAt: new Date().toISOString(),
           items: normalized,
