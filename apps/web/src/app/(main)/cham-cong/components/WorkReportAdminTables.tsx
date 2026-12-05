@@ -7,7 +7,6 @@ import {
   ClipboardCheck,
   Clock3,
   Database,
-  Edit3,
   Eye,
   MessageSquareText,
   Plus,
@@ -596,16 +595,6 @@ export function BaoCaoChiTietTable({
                       )}
                       <button
                         type="button"
-                        onClick={() =>
-                          onOpenReportModal({ maNV: r.maNV, hoTen: r.hoTen, boPhan: r.boPhan }, r.ngay)
-                        }
-                        className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 cursor-pointer"
-                        title="Sửa báo cáo"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => onDeleteReport(r)}
                         className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
                         title="Xóa báo cáo"
@@ -636,13 +625,53 @@ export function BaoCaoChiTietTable({
                   </span>
                 </div>
 
-                {(r.lenhCatId || r.maSP || r.mauSac || breakdownParts.length > 0) && (
+                {(r.tenCongViec || r.catDetail || r.khuyNutDetail || r.lenhCatId || r.maSP || (r.maHangList && r.maHangList.length > 0) || r.mauSac || breakdownParts.length > 0) && (
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                    {(r.lenhCatId || r.maSP) && (
+                    {r.tenCongViec && (
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 font-bold text-indigo-800">
+                        Việc: {r.tenCongViec}
+                      </span>
+                    )}
+                    {r.catDetail && (
+                      <>
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 font-bold text-cyan-800">
+                          {r.catDetail.soBanTrai} bàn trải · {r.catDetail.soMa} mã
+                        </span>
+                        {r.catDetail.maList.map((m, mi) => (
+                          <span
+                            key={`${m.maHang}-${mi}`}
+                            className={`px-1.5 py-0.5 rounded border font-mono font-bold ${
+                              m.daTraiXong
+                                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                : "bg-amber-50 border-amber-200 text-amber-800"
+                            }`}
+                          >
+                            {m.maHang} · {m.daTraiXong ? "Đã trải xong" : "Chưa xong"}
+                          </span>
+                        ))}
+                      </>
+                    )}
+                    {r.khuyNutDetail && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-bold text-amber-900">
+                        {r.khuyNutDetail.soMau > 0 ? `${r.khuyNutDetail.soMau} mẫu` : ""}
+                        {r.khuyNutDetail.soMau > 0 && r.khuyNutDetail.tongSoAo > 0 ? " · " : ""}
+                        {r.khuyNutDetail.tongSoAo > 0 ? `${r.khuyNutDetail.tongSoAo} áo` : ""}
+                      </span>
+                    )}
+                    {!r.catDetail && (r.maHangList && r.maHangList.length > 0 ? (
+                      r.maHangList.map((code, ci) => (
+                        <span
+                          key={`${code}-${ci}`}
+                          className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-bold text-teal-800"
+                        >
+                          {code}
+                        </span>
+                      ))
+                    ) : (r.lenhCatId || r.maSP) ? (
                       <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-bold text-teal-800">
                         {r.lenhCatId ? `${r.lenhCatId}${r.maSP ? ` · ${r.maSP}` : ""}` : r.maSP}
                       </span>
-                    )}
+                    ) : null)}
                     {r.mauSac && (
                       <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-bold text-amber-800">
                         Màu: {r.mauSac}
@@ -743,17 +772,61 @@ export function BaoCaoChiTietTable({
                         >
                           {def?.label || r.khau}
                         </span>
-                        {(r.lenhCatId || r.maSP) && (
+                        {r.tenCongViec && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 font-bold text-indigo-800 text-[11px]">
+                            {r.tenCongViec}
+                          </span>
+                        )}
+                        {r.catDetail && (
+                          <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 font-bold text-cyan-800 text-[11px]">
+                            {r.catDetail.soBanTrai} bàn trải · {r.catDetail.soMa} mã
+                          </span>
+                        )}
+                        {!r.catDetail && (r.maHangList && r.maHangList.length > 0 ? (
+                          r.maHangList.map((code, ci) => (
+                            <span
+                              key={`${code}-${ci}`}
+                              className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-bold text-teal-800 text-[11px]"
+                            >
+                              {code}
+                            </span>
+                          ))
+                        ) : (r.lenhCatId || r.maSP) ? (
                           <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 font-mono font-bold text-teal-800 text-[11px]">
                             {r.lenhCatId ? `${r.lenhCatId}${r.maSP ? ` · ${r.maSP}` : ""}` : r.maSP}
                           </span>
-                        )}
+                        ) : null)}
                       </div>
-                      {r.mauSac && (
-                        <div>
-                          <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-bold text-amber-800 text-[11px]">
-                            Màu: {r.mauSac}
-                          </span>
+                      {r.catDetail && r.catDetail.maList.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {r.catDetail.maList.map((m, mi) => (
+                            <span
+                              key={`${m.maHang}-${mi}`}
+                              className={`px-1.5 py-0.5 rounded border font-mono font-bold text-[11px] ${
+                                m.daTraiXong
+                                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                  : "bg-amber-50 border-amber-200 text-amber-800"
+                              }`}
+                            >
+                              {m.maHang} ({m.daTraiXong ? "Đã trải xong" : "Chưa xong"})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {(r.mauSac || r.khuyNutDetail) && (
+                        <div className="flex flex-wrap gap-1">
+                          {r.khuyNutDetail && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-bold text-amber-900 text-[11px]">
+                              {r.khuyNutDetail.soMau > 0 ? `${r.khuyNutDetail.soMau} mẫu` : ""}
+                              {r.khuyNutDetail.soMau > 0 && r.khuyNutDetail.tongSoAo > 0 ? " · " : ""}
+                              {r.khuyNutDetail.tongSoAo > 0 ? `${r.khuyNutDetail.tongSoAo} áo` : ""}
+                            </span>
+                          )}
+                          {r.mauSac && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-bold text-amber-800 text-[11px]">
+                              Màu: {r.mauSac}
+                            </span>
+                          )}
                         </div>
                       )}
                       {breakdownParts.length > 0 && (
@@ -837,19 +910,6 @@ export function BaoCaoChiTietTable({
                               <Check className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenReportModal(
-                                { maNV: r.maNV, hoTen: r.hoTen, boPhan: r.boPhan },
-                                r.ngay
-                              )
-                            }
-                            className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 cursor-pointer"
-                            title="Sửa báo cáo"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
                           <button
                             type="button"
                             onClick={() => onDeleteReport(r)}

@@ -12,7 +12,9 @@ import {
   Palette,
   Plus,
   Sparkles,
+  Tag,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
@@ -26,6 +28,7 @@ import {
   normalizeEmpCode,
   sanitizeReportDrafts,
   sumBreakdownChiTiet,
+  type BaoCaoCatMaItem,
   type BaoCaoChiTietLoaiSP,
   type BaoCaoCongViecRecord,
   type BaoCaoDraftItem,
@@ -52,7 +55,7 @@ interface BaoCaoCongViecModalProps {
   chamCongRecords: ChamCongRecord[];
   existingReports: BaoCaoCongViecRecord[];
   quotas: DinhMucKhauMap;
-  dsLenhCat: LenhCat[];
+  dsLenhCat?: LenhCat[];
   onSave: (params: {
     employee: { maNV: string; hoTen: string; boPhan: string };
     ngay: string;
@@ -65,8 +68,14 @@ interface BaoCaoCongViecModalProps {
 function createEmptyRow(khau: KhauBaoCao, hours: number): BaoCaoDraftItem {
   return {
     khau,
-    lenhCatId: "",
     maSP: "",
+    maHangList: khau === "cat" ? undefined : [""],
+    tenCongViec: khau === "khac" ? "" : undefined,
+    soBanTrai: khau === "cat" ? "" : undefined,
+    soMaCat: khau === "cat" ? "" : undefined,
+    catMaList: khau === "cat" ? [{ maHang: "", daTraiXong: false }] : undefined,
+    soMauKhuyNut: khau === "khuy_nut" ? "" : undefined,
+    tongSoAo: khau === "khuy_nut" ? "" : undefined,
     mauSac: "",
     chiTiet: isBreakdownStage(khau) ? { ...EMPTY_CHI_TIET_LOAI_SP } : undefined,
     sanLuong: "",
@@ -96,7 +105,6 @@ export function BaoCaoCongViecModal({
   chamCongRecords,
   existingReports,
   quotas,
-  dsLenhCat,
   onSave,
 }: BaoCaoCongViecModalProps) {
   const [selectedEmpCode, setSelectedEmpCode] = useState(employee.maNV);
@@ -122,13 +130,12 @@ export function BaoCaoCongViecModal({
     [activeChamCong]
   );
 
-  const activeOrders = useMemo(
-    () =>
-      dsLenhCat
-        .filter((l) => !l.daAn && l.trangThai !== "HoanThanh")
-        .slice(0, 60),
-    [dsLenhCat]
-  );
+  const todaySubmittedCount = useMemo(() => {
+    const norm = normalizeEmpCode(activeEmployee.maNV);
+    return existingReports.filter(
+      (r) => r.ngay === ngay && normalizeEmpCode(r.maNV) === norm
+    ).length;
+  }, [existingReports, activeEmployee.maNV, ngay]);
 
   useEffect(() => {
     if (!open) return;
@@ -136,35 +143,11 @@ export function BaoCaoCongViecModal({
     setNgay(initialDate);
   }, [open, employee.maNV, initialDate]);
 
+  // Sau khi gửi xong chốt là xong 1 ngày: luôn mở form trống sạch, không nạp lại số liệu cũ vào ô nhập
   useEffect(() => {
     if (!open) return;
-    const norm = normalizeEmpCode(activeEmployee.maNV);
-    const prevRows = existingReports.filter(
-      (r) => r.ngay === ngay && normalizeEmpCode(r.maNV) === norm
-    );
-
-    if (prevRows.length > 0) {
-      setRows(
-        prevRows.map((r) => ({
-          id: r.id,
-          khau: r.khau,
-          lenhCatId: r.lenhCatId || "",
-          maSP: r.maSP || "",
-          mauSac: r.mauSac || "",
-          chiTiet: isBreakdownStage(r.khau)
-            ? normalizeBreakdownChiTiet(r.chiTiet)
-            : undefined,
-          sanLuong: r.sanLuong,
-          sanLuongLoi: r.sanLuongLoi,
-          soGioLam: r.soGioLam,
-          ghiChu: r.ghiChu,
-        }))
-      );
-    } else {
-      // Bắt đầu trống để nhân sự chủ động chọn đúng khâu đã làm hôm nay (hoặc đọc hướng dẫn bên dưới)
-      setRows([]);
-    }
-  }, [open, activeEmployee.maNV, ngay, existingReports]);
+    setRows([]);
+  }, [open, activeEmployee.maNV, ngay]);
 
   // Chạm lần 1: thêm khâu đã làm; chạm lại lần nữa: hủy chọn khâu đó và ẩn toàn bộ form của khâu đó ở bên dưới
   const handleToggleStageTile = (khau: KhauBaoCao) => {
@@ -193,12 +176,46 @@ export function BaoCaoCongViecModal({
         if (i !== index) return r;
         const nextKhau = patch.khau ?? r.khau;
         const nextRow: BaoCaoDraftItem = { ...r, ...patch };
-        if (patch.khau && isBreakdownStage(nextKhau) && !nextRow.chiTiet) {
-          nextRow.chiTiet = { ...EMPTY_CHI_TIET_LOAI_SP };
+        if (patch.khau) {
+          if (isBreakdownStage(nextKhau) && !nextRow.chiTiet) {
+            nextRow.chiTiet = { ...EMPTY_CHI_TIET_LOAI_SP };
+          }
+          if (nextKhau === "cat" && !nextRow.catMaList) {
+            nextRow.catMaList = [{ maHang: "", daTraiXong: false }];
+            nextRow.soBanTrai = nextRow.soBanTrai ?? "";
+            nextRow.soMaCat = nextRow.soMaCat ?? "";
+          }
+          if (nextKhau !== "cat" && !nextRow.maHangList) {
+            nextRow.maHangList = [""];
+          }
+          if (nextKhau === "khuy_nut") {
+            nextRow.soMauKhuyNut = nextRow.soMauKhuyNut ?? "";
+            nextRow.tongSoAo = nextRow.tongSoAo ?? nextRow.sanLuong;
+          }
+          if (nextKhau === "khac" && nextRow.tenCongViec === undefined) {
+            nextRow.tenCongViec = "";
+          }
         }
         return nextRow;
       })
     );
+  };
+
+  const handleUpdateMaHangList = (rowIdx: number, nextList: string[]) => {
+    handleUpdateRow(rowIdx, {
+      maHangList: nextList.length > 0 ? nextList : [""],
+      maSP: nextList.map((s) => s.trim()).filter(Boolean).join(", "),
+    });
+  };
+
+  const handleUpdateCatMaList = (rowIdx: number, nextList: BaoCaoCatMaItem[]) => {
+    const safeList = nextList.length > 0 ? nextList : [{ maHang: "", daTraiXong: false }];
+    const filled = safeList.filter((m) => m.maHang.trim().length > 0);
+    handleUpdateRow(rowIdx, {
+      catMaList: safeList,
+      maSP: filled.map((m) => m.maHang.trim()).join(", "),
+      soMaCat: filled.length > 0 ? filled.length : "",
+    });
   };
 
   const handleUpdateBreakdown = (
@@ -227,21 +244,6 @@ export function BaoCaoCongViecModal({
     );
   };
 
-  const handleToggleColorChip = (index: number, colorName: string) => {
-    const cleanColor = colorName.trim();
-    if (!cleanColor) return;
-    const current = String(rows[index]?.mauSac || "");
-    const parts = current
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const exists = parts.some((p) => p.toLowerCase() === cleanColor.toLowerCase());
-    const nextParts = exists
-      ? parts.filter((p) => p.toLowerCase() !== cleanColor.toLowerCase())
-      : [...parts, cleanColor];
-    handleUpdateRow(index, { mauSac: nextParts.join(", ") });
-  };
-
   const handleRemoveRow = (index: number) => {
     setRows((prev) => prev.filter((_, i) => i !== index));
   };
@@ -252,7 +254,9 @@ export function BaoCaoCongViecModal({
     for (const r of rows) {
       const val = isBreakdownStage(r.khau)
         ? sumBreakdownChiTiet(normalizeBreakdownChiTiet(r.chiTiet)) || (Number(r.sanLuong) || 0)
-        : Number(r.sanLuong) || 0;
+        : r.khau === "khuy_nut"
+          ? Number(r.tongSoAo) || Number(r.sanLuong) || 0
+          : Number(r.sanLuong) || 0;
       if (r.khau === "media") maAnh += val;
       else sp += val;
     }
@@ -279,7 +283,7 @@ export function BaoCaoCongViecModal({
         ngay,
         drafts: rows,
         chamCongId: activeChamCong?.id,
-        replaceForDay: true,
+        replaceForDay: false,
       });
 
       if (!res.ok) {
@@ -289,13 +293,14 @@ export function BaoCaoCongViecModal({
 
       if (res.synced) {
         toast.success(
-          `Đã lưu báo cáo công việc ngày ${ngay} cho ${activeEmployee.hoTen} (${res.savedCount} khâu)!`
+          `Đã chốt báo cáo ngày ${ngay} cho ${activeEmployee.hoTen} (${res.savedCount} khâu)!`
         );
       } else {
         toast.warning(
           `Đã lưu tạm ${res.savedCount} khâu trên máy (${res.error || "sẽ tự đồng bộ Supabase"}).`
         );
       }
+      setRows([]);
       onClose();
     } finally {
       setSaving(false);
@@ -393,6 +398,15 @@ export function BaoCaoCongViecModal({
             </div>
           </div>
 
+          {todaySubmittedCount > 0 && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 dark:border-emerald-800/50 dark:bg-emerald-950/20 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Ngày {ngay} đã chốt xong <b>{todaySubmittedCount} mục</b> báo cáo trước đó. Chọn khâu bên dưới nếu cần gửi bổ sung thêm.
+              </span>
+            </div>
+          )}
+
           {/* 2. Lưới 6 khâu chọn nhanh (chạm để chọn, chạm lại lần nữa để hủy chọn) */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -459,10 +473,16 @@ export function BaoCaoCongViecModal({
               const def = KHAU_DEF_MAP.get(row.khau) || KHAU_BAO_CAO_DEFS[0];
               const isMedia = row.khau === "media";
               const isKhuyNut = row.khau === "khuy_nut";
+              const isCat = row.khau === "cat";
+              const isKhac = row.khau === "khac";
               const hasBreakdown = isBreakdownStage(row.khau);
               const breakdownCt = normalizeBreakdownChiTiet(row.chiTiet);
               const breakdownTotal = sumBreakdownChiTiet(breakdownCt);
-              const effectiveQty = hasBreakdown && breakdownTotal > 0 ? breakdownTotal : Number(row.sanLuong) || 0;
+              const effectiveQty = hasBreakdown && breakdownTotal > 0
+                ? breakdownTotal
+                : isKhuyNut
+                  ? Number(row.tongSoAo) || Number(row.sanLuong) || 0
+                  : Number(row.sanLuong) || 0;
 
               const stageQuota = Number(quotas[row.khau]) || 0;
               const quotaPct =
@@ -470,10 +490,11 @@ export function BaoCaoCongViecModal({
                   ? Math.round((effectiveQty / stageQuota) * 100)
                   : null;
 
-              const linkedOrder = row.lenhCatId
-                ? dsLenhCat.find((o) => o.id === row.lenhCatId)
-                : undefined;
-              const orderColors = linkedOrder?.dsMau || [];
+              const maHangEntries = row.maHangList && row.maHangList.length > 0 ? row.maHangList : [""];
+              const catMaEntries =
+                row.catMaList && row.catMaList.length > 0
+                  ? row.catMaList
+                  : [{ maHang: "", daTraiXong: false }];
 
               return (
                 <div
@@ -566,132 +587,225 @@ export function BaoCaoCongViecModal({
                   {/* Card Body tailored by Stage */}
                   <div className="p-3.5 space-y-3">
                     {hasBreakdown ? (
-                      /* KHÂU ỦI & GẤP XẾP: Nhập chi tiết 4 loại (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ) */
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 min-w-0">
-                            <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                            <span>Chi tiết theo loại ({def.label}) *</span>
-                          </label>
-                          <span className="px-2.5 py-0.5 rounded-full bg-teal-600 text-white text-xs font-black tabular-nums whitespace-nowrap shrink-0">
-                            Tổng: {effectiveQty.toLocaleString("vi-VN")} SP
-                          </span>
+                      /* KHÂU ỦI & GẤP XẾP: Nhập chi tiết 4 loại (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ) + Tự nhập nhiều Mã hàng */
+                      <div className="space-y-3">
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 min-w-0">
+                              <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                              <span>Chi tiết theo loại ({def.label}) *</span>
+                            </label>
+                            <span className="px-2.5 py-0.5 rounded-full bg-teal-600 text-white text-xs font-black tabular-nums whitespace-nowrap shrink-0">
+                              Tổng: {effectiveQty.toLocaleString("vi-VN")} SP
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {GARMENT_BREAKDOWN_FIELDS.map((f) => (
+                              <div
+                                key={f.key}
+                                className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2"
+                              >
+                                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                                  {f.label}
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    inputMode="numeric"
+                                    value={
+                                      row.chiTiet?.[f.key] === undefined || row.chiTiet?.[f.key] === ""
+                                        ? ""
+                                        : row.chiTiet[f.key]
+                                    }
+                                    onChange={(e) => handleUpdateBreakdown(idx, f.key, e.target.value)}
+                                    placeholder="0"
+                                    aria-label={`${def.label} - ${f.label}`}
+                                    className="input h-9 text-sm font-black w-full pr-8 bg-white dark:bg-slate-900"
+                                  />
+                                  <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none">
+                                    SP
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          {GARMENT_BREAKDOWN_FIELDS.map((f) => (
-                            <div
-                              key={f.key}
-                              className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-2"
-                            >
-                              <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
-                                {f.label}
-                              </label>
-                              <div className="relative">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  inputMode="numeric"
-                                  value={
-                                    row.chiTiet?.[f.key] === undefined || row.chiTiet?.[f.key] === ""
-                                      ? ""
-                                      : row.chiTiet[f.key]
-                                  }
-                                  onChange={(e) => handleUpdateBreakdown(idx, f.key, e.target.value)}
-                                  placeholder="0"
-                                  aria-label={`${def.label} - ${f.label}`}
-                                  className="input h-9 text-sm font-black w-full pr-8 bg-white dark:bg-slate-900"
-                                />
-                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none">
-                                  SP
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                        <MaHangListEditor
+                          label="Mã hàng đã làm (tùy chọn — tự nhập, bấm + Thêm mã nếu làm nhiều mã)"
+                          entries={maHangEntries}
+                          onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
+                        />
                       </div>
                     ) : isKhuyNut ? (
-                      /* KHÂU KHUY NÚT: Mã hàng đã làm + Màu sắc đã làm + Số lượng */
-                      <div className="space-y-2.5">
+                      /* KHÂU KHUY NÚT: Số mẫu Khuy + Nút + Tổng số áo + Màu sắc + Tự nhập nhiều Mã hàng */
+                      <div className="space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                          <div className="sm:col-span-5">
+                          <div className="sm:col-span-4">
                             <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                              Mã hàng đã làm *
+                              Số mẫu (Khuy + Nút) <span className="text-rose-500">*</span>
                             </label>
-                            <div className="space-y-1.5">
-                              <select
-                                value={row.lenhCatId || ""}
-                                onChange={(e) => {
-                                  const selectedId = e.target.value;
-                                  const matched = activeOrders.find((o) => o.id === selectedId);
-                                  handleUpdateRow(idx, {
-                                    lenhCatId: selectedId,
-                                    maSP: matched ? matched.maSP : row.maSP,
-                                  });
-                                }}
-                                aria-label="Chọn lệnh cắt Khuy nút"
-                                className="input h-9 text-xs font-semibold w-full"
-                              >
-                                <option value="">-- Chọn từ Lệnh cắt hoặc gõ bên dưới --</option>
-                                {activeOrders.map((lc) => (
-                                  <option key={lc.id} value={lc.id}>
-                                    {lc.id} · {lc.maSP} ({lc.tenSP})
-                                  </option>
-                                ))}
-                              </select>
+                            <div className="relative">
                               <input
-                                type="text"
-                                value={row.maSP || ""}
-                                onChange={(e) => handleUpdateRow(idx, { maSP: e.target.value })}
-                                placeholder="Nhập mã hàng (VD: A-LONG-01, BPJ-341...)"
-                                aria-label="Mã hàng đã làm Khuy nút"
-                                className="input h-9 text-xs font-bold w-full"
+                                type="number"
+                                min={1}
+                                inputMode="numeric"
+                                value={row.soMauKhuyNut ?? ""}
+                                onChange={(e) => handleUpdateRow(idx, { soMauKhuyNut: e.target.value })}
+                                placeholder="VD: 3"
+                                aria-label="Số mẫu Khuy và Nút"
+                                className="input h-9 text-sm font-black w-full pr-12"
                               />
+                              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
+                                mẫu
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="sm:col-span-4">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                              Tổng số áo đã làm <span className="text-rose-500">*</span>
+                            </label>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={1}
+                                inputMode="numeric"
+                                value={row.tongSoAo ?? ""}
+                                onChange={(e) =>
+                                  handleUpdateRow(idx, {
+                                    tongSoAo: e.target.value,
+                                    sanLuong: e.target.value,
+                                  })
+                                }
+                                placeholder="VD: 350"
+                                aria-label="Tổng số áo Khuy nút"
+                                className="input h-9 text-sm font-black w-full pr-10"
+                              />
+                              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
+                                áo
+                              </span>
                             </div>
                           </div>
 
                           <div className="sm:col-span-4">
                             <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 mb-1">
                               <Palette className="w-3 h-3 text-amber-600" />
-                              <span>Màu sắc đã làm *</span>
+                              <span>Màu sắc đã làm <span className="text-rose-500">*</span></span>
                             </label>
                             <input
                               type="text"
                               value={row.mauSac || ""}
                               onChange={(e) => handleUpdateRow(idx, { mauSac: e.target.value })}
-                              placeholder="VD: ĐEN CM, KEM 029, TRẮNG..."
+                              placeholder="VD: ĐEN CM, KEM 029..."
                               aria-label="Màu sắc đã làm Khuy nút"
                               className="input h-9 text-xs font-bold w-full"
                             />
-                            {orderColors.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1.5">
-                                {orderColors.map((m, ci) => {
-                                  const colorName = m.ten || `Màu ${ci + 1}`;
-                                  const active = String(row.mauSac || "")
-                                    .toLowerCase()
-                                    .includes(colorName.toLowerCase());
-                                  return (
-                                    <button
-                                      key={`${colorName}-${ci}`}
-                                      type="button"
-                                      onClick={() => handleToggleColorChip(idx, colorName)}
-                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer transition ${
-                                        active
-                                          ? "bg-amber-600 text-white border-amber-600"
-                                          : "bg-white text-slate-700 border-slate-200 hover:border-amber-400"
-                                      }`}
-                                    >
-                                      {colorName}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
+                          </div>
+                        </div>
+
+                        <MaHangListEditor
+                          label="Mã hàng đã làm (tự nhập — bấm + Thêm mã nếu làm nhiều mã)"
+                          required
+                          entries={maHangEntries}
+                          onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
+                        />
+                      </div>
+                    ) : isCat ? (
+                      /* KHÂU CẮT: Sản lượng cắt + Số bàn trải + Số mã + Danh sách mã hàng & Trạng thái Đã trải xong / Chưa xong */
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                          <div className="sm:col-span-4">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                              Sản lượng đã cắt (SP) <span className="text-rose-500">*</span>
+                            </label>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={1}
+                                inputMode="numeric"
+                                value={row.sanLuong}
+                                onChange={(e) => handleUpdateRow(idx, { sanLuong: e.target.value })}
+                                placeholder="VD: 450"
+                                className="input h-9 text-sm font-black w-full pr-10"
+                              />
+                              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
+                                SP
+                              </span>
+                            </div>
                           </div>
 
-                          <div className="sm:col-span-3">
+                          <div className="sm:col-span-4">
                             <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                              Số lượng đã làm *
+                              Trải được bao nhiêu bàn <span className="text-rose-500">*</span>
+                            </label>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={0}
+                                inputMode="numeric"
+                                value={row.soBanTrai ?? ""}
+                                onChange={(e) => handleUpdateRow(idx, { soBanTrai: e.target.value })}
+                                placeholder="VD: 3"
+                                aria-label="Số bàn đã trải"
+                                className="input h-9 text-sm font-black w-full pr-11"
+                              />
+                              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
+                                bàn
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="sm:col-span-4">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                              Bao nhiêu mã hàng
+                            </label>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={0}
+                                inputMode="numeric"
+                                value={row.soMaCat ?? ""}
+                                onChange={(e) => handleUpdateRow(idx, { soMaCat: e.target.value })}
+                                placeholder="Tự đếm theo mã"
+                                aria-label="Số mã hàng cắt"
+                                className="input h-9 text-sm font-black w-full pr-10"
+                              />
+                              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
+                                mã
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <CatMaListEditor
+                          entries={catMaEntries}
+                          onChange={(nextList) => handleUpdateCatMaList(idx, nextList)}
+                        />
+                      </div>
+                    ) : isKhac ? (
+                      /* KHÂU KHÁC: Tự nhập tên công việc hỗ trợ + Sản lượng (nếu có) + Mã hàng tự nhập */
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                          <div className="sm:col-span-7">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                              Tên công việc Khác (hỗ trợ khâu khác) <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={row.tenCongViec || ""}
+                              onChange={(e) => handleUpdateRow(idx, { tenCongViec: e.target.value })}
+                              placeholder="VD: Hỗ trợ tổ may, kiểm hàng QC, dọn kho vải..."
+                              aria-label="Tên công việc Khác"
+                              className="input h-9 text-xs sm:text-sm font-bold w-full"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-5">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                              Số lượng hoàn thành (nếu có)
                             </label>
                             <div className="relative">
                               <input
@@ -700,8 +814,7 @@ export function BaoCaoCongViecModal({
                                 inputMode="numeric"
                                 value={row.sanLuong}
                                 onChange={(e) => handleUpdateRow(idx, { sanLuong: e.target.value })}
-                                placeholder="VD: 350"
-                                aria-label="Số lượng Khuy nút"
+                                placeholder="0 nếu không đếm SP"
                                 className="input h-9 text-sm font-black w-full pr-10"
                               />
                               <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
@@ -710,22 +823,28 @@ export function BaoCaoCongViecModal({
                             </div>
                           </div>
                         </div>
+
+                        <MaHangListEditor
+                          label="Mã hàng đã hỗ trợ (tùy chọn — tự nhập nếu có)"
+                          entries={maHangEntries}
+                          onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
+                        />
                       </div>
                     ) : (
-                      /* CẮT / MEDIA / KHÁC */
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                        <div className="sm:col-span-5">
+                      /* MEDIA */
+                      <div className="space-y-3">
+                        <div>
                           <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
                             {def.quantityLabel} <span className="text-rose-500">*</span>
                           </label>
-                          <div className="relative">
+                          <div className="relative sm:max-w-xs">
                             <input
                               type="number"
-                              min={0}
+                              min={1}
                               inputMode="numeric"
                               value={row.sanLuong}
                               onChange={(e) => handleUpdateRow(idx, { sanLuong: e.target.value })}
-                              placeholder={isMedia ? "VD: 15 mã ảnh..." : "VD: 250 SP..."}
+                              placeholder="VD: 15 mã ảnh..."
                               className="input h-9 text-sm font-black w-full pr-16"
                             />
                             <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
@@ -734,36 +853,17 @@ export function BaoCaoCongViecModal({
                           </div>
                         </div>
 
-                        <div className="sm:col-span-7">
-                          <label className="text-[11px] font-bold text-slate-500 block mb-1">
-                            {isMedia ? "Mã hàng / BST (tùy chọn)" : "Gắn Lệnh cắt (tùy chọn)"}
-                          </label>
-                          <select
-                            value={row.lenhCatId || ""}
-                            onChange={(e) => {
-                              const selectedId = e.target.value;
-                              const matched = activeOrders.find((o) => o.id === selectedId);
-                              handleUpdateRow(idx, {
-                                lenhCatId: selectedId,
-                                maSP: matched?.maSP || "",
-                              });
-                            }}
-                            className="input h-9 text-xs w-full"
-                          >
-                            <option value="">-- Chung trong ngày / Nhiều mã --</option>
-                            {activeOrders.map((lc) => (
-                              <option key={lc.id} value={lc.id}>
-                                {lc.id} · {lc.maSP} ({lc.tenSP})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <MaHangListEditor
+                          label="Mã hàng / BST đã chụp (tùy chọn — bấm + Thêm mã nếu chụp nhiều mã)"
+                          entries={maHangEntries}
+                          onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
+                        />
                       </div>
                     )}
 
-                    {/* Hàng thông số phụ chung (Lỗi + Giờ làm + Lệnh cắt nếu breakdown) */}
-                    <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-                      <div className="sm:col-span-3">
+                    {/* Hàng thông số phụ chung (Lỗi + Giờ làm) */}
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      <div>
                         <label className="text-[10px] font-bold text-slate-500 block mb-1">
                           {isMedia ? "Cần chỉnh lại" : "Lỗi (SP)"}
                         </label>
@@ -777,7 +877,7 @@ export function BaoCaoCongViecModal({
                         />
                       </div>
 
-                      <div className="sm:col-span-3">
+                      <div>
                         <label className="text-[10px] font-bold text-slate-500 block mb-1">
                           Số giờ làm
                         </label>
@@ -791,33 +891,6 @@ export function BaoCaoCongViecModal({
                           className="input h-8 text-xs font-bold w-full"
                         />
                       </div>
-
-                      {hasBreakdown && (
-                        <div className="col-span-2 sm:col-span-6">
-                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                            Lệnh cắt / Mã hàng (tùy chọn)
-                          </label>
-                          <select
-                            value={row.lenhCatId || ""}
-                            onChange={(e) => {
-                              const selectedId = e.target.value;
-                              const matched = activeOrders.find((o) => o.id === selectedId);
-                              handleUpdateRow(idx, {
-                                lenhCatId: selectedId,
-                                maSP: matched?.maSP || "",
-                              });
-                            }}
-                            className="input h-8 text-xs w-full"
-                          >
-                            <option value="">-- Chung trong ngày --</option>
-                            {activeOrders.map((lc) => (
-                              <option key={lc.id} value={lc.id}>
-                                {lc.id} · {lc.maSP}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
                     </div>
 
                     {/* Khu vực Ghi chú khó khăn & Chia sẻ đến công ty để cùng tìm hướng xử lý */}
@@ -892,5 +965,160 @@ export function BaoCaoCongViecModal({
         </div>
       </div>
     </ResponsiveModal>
+  );
+}
+
+function MaHangListEditor({
+  label,
+  required = false,
+  entries,
+  onChange,
+}: {
+  label: string;
+  required?: boolean;
+  entries: string[];
+  onChange: (nextList: string[]) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+          <Tag className="w-3 h-3 text-teal-600 shrink-0" />
+          <span>
+            {label} {required && <span className="text-rose-500">*</span>}
+          </span>
+        </label>
+        <button
+          type="button"
+          onClick={() => onChange([...entries, ""])}
+          className="px-2 py-0.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+        >
+          <Plus className="w-3 h-3" />
+          <span>Thêm mã</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        {entries.map((code, ci) => (
+          <div key={ci} className="flex items-center gap-1">
+            <input
+              type="text"
+              value={code}
+              onChange={(e) => {
+                const next = entries.map((item, idx) => (idx === ci ? e.target.value : item));
+                onChange(next);
+              }}
+              placeholder={`Mã hàng #${ci + 1} (VD: BPJ-347, TINA-17...)`}
+              aria-label={`Mã hàng #${ci + 1}`}
+              className="input h-9 text-xs font-bold flex-1"
+            />
+            {entries.length > 1 && (
+              <button
+                type="button"
+                onClick={() => onChange(entries.filter((_, idx) => idx !== ci))}
+                className="h-9 w-8 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 flex items-center justify-center cursor-pointer shrink-0"
+                title="Xóa ô mã hàng này"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CatMaListEditor({
+  entries,
+  onChange,
+}: {
+  entries: BaoCaoCatMaItem[];
+  onChange: (nextList: BaoCaoCatMaItem[]) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+          <Tag className="w-3 h-3 text-teal-600 shrink-0" />
+          <span>Danh sách mã đã cắt &amp; Trạng thái trải *</span>
+        </label>
+        <button
+          type="button"
+          onClick={() => onChange([...entries, { maHang: "", daTraiXong: false }])}
+          className="px-2 py-0.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+        >
+          <Plus className="w-3 h-3" />
+          <span>Thêm mã</span>
+        </button>
+      </div>
+
+      <div className="space-y-1.5">
+        {entries.map((item, ci) => (
+          <div
+            key={ci}
+            className="flex flex-col sm:flex-row sm:items-center gap-1.5 p-2 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700"
+          >
+            <input
+              type="text"
+              value={item.maHang}
+              onChange={(e) => {
+                const next = entries.map((rowItem, idx) =>
+                  idx === ci ? { ...rowItem, maHang: e.target.value } : rowItem
+                );
+                onChange(next);
+              }}
+              placeholder={`Nhập mã #${ci + 1} (VD: BPJ-347...)`}
+              aria-label={`Mã cắt #${ci + 1}`}
+              className="input h-8 text-xs font-bold flex-1 bg-white dark:bg-slate-900"
+            />
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = entries.map((rowItem, idx) =>
+                    idx === ci ? { ...rowItem, daTraiXong: true } : rowItem
+                  );
+                  onChange(next);
+                }}
+                className={`px-2.5 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  item.daTraiXong
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
+                    : "bg-white text-slate-600 border-slate-200 hover:border-emerald-400"
+                }`}
+              >
+                Đã trải xong
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = entries.map((rowItem, idx) =>
+                    idx === ci ? { ...rowItem, daTraiXong: false } : rowItem
+                  );
+                  onChange(next);
+                }}
+                className={`px-2.5 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  !item.daTraiXong
+                    ? "bg-amber-500 text-white border-amber-500 shadow-2xs"
+                    : "bg-white text-slate-600 border-slate-200 hover:border-amber-400"
+                }`}
+              >
+                Chưa xong
+              </button>
+              {entries.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onChange(entries.filter((_, idx) => idx !== ci))}
+                  className="h-8 w-8 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 flex items-center justify-center cursor-pointer"
+                  title="Xóa dòng mã này"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

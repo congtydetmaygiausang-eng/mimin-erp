@@ -26,6 +26,7 @@ import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
 import { SearchableFabricSelect } from "@/components/ui/SearchableFabricSelect";
+import { BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
 import {
   applySelectedFabricToMau,
   isMayAoStageEntry,
@@ -88,6 +89,8 @@ import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils
 import {
   buildDefaultGiaCongForModal,
   cloneGiaCongStages,
+  resolveMauCongDoanForLoaiSP,
+  shouldAutoApplyMauCongDoanForLoaiSP,
 } from "@/lib/mau-cong-doan-defaults";
 import { MauCDModal } from "@/components/modals/MauCongDoanModal";
 import {
@@ -611,7 +614,7 @@ export const applyAutoGiaCong = (
       return { ...item, nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", loaiNguoi: "noi_bo", donGia: item.donGia || (isBo ? 1200 : 700) };
     }
     if (id === "nhap_kho" || cd.includes("kho")) {
-      return { ...item, nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", loaiNguoi: "noi_bo", donGia: 0 };
+      return { ...item, nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", loaiNguoi: "noi_bo", donGia: item.donGia ?? 0 };
     }
     return item;
   });
@@ -1170,22 +1173,21 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         prevThuongHieuRef.current = null;
         prevEffectiveQtyForPressingRef.current =
           Number(editing.tongSL) || populatedDsMau.reduce((s, m) => s + (m.slDuKien || 0), 0) || 0;
-        // Không còn tự áp mẫu công đoạn mặc định (getTemplateIdForProduct) — chỉ khôi
-        // phục đúng mẫu đã lưu trong lệnh, nếu chưa có thì để trắng cho tự chọn.
-        setMauCongDoan(editing.mauCongDoan || "");
-        const templateCandidate = editing.mauCongDoan ? dsMauCongDoan.find(x => x.id === editing.mauCongDoan) : undefined;
+        // Khi mở lại lệnh đã lưu: giữ nguyên mẫu và phân công đã lưu (nếu bản nháp chưa
+        // có dữ liệu công đoạn thì effect đồng bộ theo loaiSP sẽ tự áp mẫu chuẩn).
+        const nextMauCongDoan = editing.mauCongDoan || "";
+        setMauCongDoan(nextMauCongDoan);
+        const templateCandidate = nextMauCongDoan ? dsMauCongDoan.find(x => x.id === nextMauCongDoan) : undefined;
         const initialPhanCong = (editing.phanCong && editing.phanCong.length > 0)
           ? editing.phanCong
-          : (templateCandidate ? templateCandidate.giaCong : []);
+          : (templateCandidate ? cloneGiaCongStages(templateCandidate.giaCong as any[]) : []);
         const autoPhanCong = applyAutoGiaCong(initialPhanCong, editing.maSP, editing.tenSP, editing.loaiSP);
         setPhanCong(autoPhanCong);
-        const inTheuItem = getInTheuStage(autoPhanCong);
-        if (inTheuItem) {
-          setCongDoanInTheu((IN_THEU_OPTIONS.find(option => inTheuItem.tenCongDoan?.toLowerCase().includes(option.toLowerCase())) || "In") as InTheuOption);
-          setLoaiInTheu(getInTheuTarget(inTheuItem));
-        } else {
-          setCongDoanInTheu("");
-        }
+        syncInTheuFromStages(autoPhanCong);
+        prevLoaiSPForStageTemplateRef.current = editing.loaiSP;
+        autoAppliedStageTemplateRef.current = false;
+        userEditedOutsourceManuallyRef.current = false;
+        userEditedPhanCongRef.current = Boolean(nextMauCongDoan) || initialPhanCong.length > 0;
         const savedChiPhi = editing.chiPhiCoDinh || {};
         const resolvedMauCPId = matchMauChiPhiId(dsMauChiPhi, savedChiPhi, editing.mauChiPhi);
         setMauChiPhi(resolvedMauCPId);
@@ -1502,6 +1504,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   };
 
   const handleSelectInTheu = (value: InTheuOption | "") => {
+    autoAppliedStageTemplateRef.current = false;
+    userEditedPhanCongRef.current = true;
     setCongDoanInTheu(value);
     setPhanCong(prev => {
       const next = [...prev];
@@ -2044,6 +2048,23 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   // Section 4 - Phân công
   const [mauCongDoan, setMauCongDoan] = useState<string>("");
   const [phanCong, setPhanCong] = useState<PhanCongGiaCong>([]);
+  const userEditedPhanCongRef = useRef<boolean>(false);
+  const userEditedOutsourceManuallyRef = useRef<boolean>(false);
+  const autoAppliedStageTemplateRef = useRef<boolean>(false);
+  const prevLoaiSPForStageTemplateRef = useRef<LoaiSP | null>(null);
+  const syncInTheuFromStages = (stages: PhanCongGiaCong) => {
+    const nextInTheu = getInTheuStage(stages);
+    if (nextInTheu) {
+      setCongDoanInTheu(
+        (IN_THEU_OPTIONS.find((option) =>
+          nextInTheu.tenCongDoan?.toLowerCase().includes(option.toLowerCase())
+        ) || "In") as InTheuOption
+      );
+      setLoaiInTheu(getInTheuTarget(nextInTheu));
+    } else {
+      setCongDoanInTheu("");
+    }
+  };
   const visiblePhanCong = useMemo(() => {
     const filtered = getVisibleStages(phanCong, loaiSP, congDoanInTheu);
     return applyAutoGiaCong(filtered, maSP, tenSP, loaiSP);
@@ -2100,6 +2121,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             }
             if (parsed.mauCongDoan) setMauCongDoan(parsed.mauCongDoan);
             if (parsed.phanCong && parsed.phanCong.length > 0) setPhanCong(parsed.phanCong);
+            if (parsed.mauCongDoan || (parsed.phanCong && parsed.phanCong.length > 0)) {
+              userEditedPhanCongRef.current = true;
+            }
             if (parsed.mauChiPhi) setMauChiPhi(parsed.mauChiPhi);
             if (parsed.chiPhiCoDinh && Object.keys(parsed.chiPhiCoDinh).length > 0) {
               setChiPhiCoDinh(parsed.chiPhiCoDinh);
@@ -2184,6 +2208,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       prevEffectiveQtyForPressingRef.current = 0;
       userEditedPhuLieuRef.current = false;
       userEditedChiPhiRef.current = false;
+      userEditedPhanCongRef.current = false;
+      userEditedOutsourceManuallyRef.current = false;
+      autoAppliedStageTemplateRef.current = false;
+      prevLoaiSPForStageTemplateRef.current = null;
       return;
     }
     if (!editId) {
@@ -2323,11 +2351,70 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     khoPhuLieuReals,
   ]);
 
-  // GIA CÔNG SẢN XUẤT (công đoạn gia công) KHÔNG còn tự động điền mẫu mặc định khi
-  // tạo lệnh cắt mới — bảng để trắng, anh tự bấm chọn mẫu công đoạn (dropdown) hoặc
-  // tự thêm từng công đoạn. (Trước đây 2 effect ở đây tự áp 1 trong 4 mẫu công đoạn
-  // cứng (xưởng/đơn giá có sẵn) ngay khi tạo lệnh mới hoặc đổi loại SP — gỡ bỏ theo
-  // yêu cầu "bảng trắng tự chọn, không mặc định gia công khi tạo lệnh cắt".)
+  // Tự động chọn đúng Mẫu Công Đoạn & Gia Công Sản Xuất (xưởng, đơn giá) theo Phân loại SP
+  // (vd: Áo Trụ / Áo Polo -> mẫu "Áo trụ" đã thiết lập sẵn trong dsMauCongDoan).
+  // Không ghi đè lệnh đã tạo/đang làm (trangThai !== "Nhap") hoặc chỉnh tay của user.
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!editId && !draftLoaded) return;
+    if (editId && (!editing || loadedEditId.current !== editing.id)) return;
+
+    const prevLoai = prevLoaiSPForStageTemplateRef.current;
+    const isLoaiSPChanged = prevLoai !== null && prevLoai !== loaiSP;
+    prevLoaiSPForStageTemplateRef.current = loaiSP;
+
+    if (
+      !shouldAutoApplyMauCongDoanForLoaiSP({
+        isOpen,
+        isEditing: Boolean(editId),
+        draftLoaded,
+        editLoaded: Boolean(editing && loadedEditId.current === editing.id),
+        trangThai: editing?.trangThai,
+        isLoaiSPChanged,
+        isAutoAppliedSynced: autoAppliedStageTemplateRef.current,
+        currentMauCongDoan: mauCongDoan,
+        currentPhanCongLength: Array.isArray(phanCong) ? phanCong.length : 0,
+        userEditedPhanCong: userEditedPhanCongRef.current,
+      })
+    ) {
+      return;
+    }
+
+    const resolved = resolveMauCongDoanForLoaiSP(dsMauCongDoan, loaiSP);
+    if (!resolved) {
+      if (isLoaiSPChanged) {
+        autoAppliedStageTemplateRef.current = false;
+      }
+      return;
+    }
+
+    userEditedPhanCongRef.current = false;
+    userEditedOutsourceManuallyRef.current = false;
+    autoAppliedStageTemplateRef.current = true;
+
+    const isSameTemplate = mauCongDoan === resolved.id;
+    const isSameStages =
+      Array.isArray(phanCong) &&
+      phanCong.length === resolved.giaCong.length &&
+      JSON.stringify(phanCong) === JSON.stringify(resolved.giaCong);
+
+    if (!isSameTemplate) {
+      setMauCongDoan(resolved.id);
+    }
+    if (!isSameStages) {
+      setPhanCong(resolved.giaCong as any);
+      syncInTheuFromStages(resolved.giaCong as any);
+    }
+  }, [
+    isOpen,
+    editId,
+    editing,
+    draftLoaded,
+    loaiSP,
+    dsMauCongDoan,
+    mauCongDoan,
+    phanCong,
+  ]);
 
   // Tự động phân công xưởng theo mã M01..M15 hoặc mặc định khi người dùng chọn/nhập Mã SP
   useEffect(() => {
@@ -3319,22 +3406,31 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Thương hiệu *</label>
-                  <select
-                    aria-label="Thương hiệu"
-                    data-testid="lenh-cat-thuong-hieu-select"
-                    className={`w-full px-3 py-2 bg-white border rounded-lg focus:ring-2 focus:ring-[#2B4C3E] text-sm font-semibold ${
-                      !thuongHieu
-                        ? "border-rose-300 text-rose-600"
-                        : "border-slate-300 text-slate-800"
-                    }`}
-                    value={thuongHieu}
-                    onChange={(e) => setThuongHieu(e.target.value as ThuongHieuLenhCat | "")}
-                  >
-                    <option value="">-- Chọn thương hiệu --</option>
-                    {(Object.entries(THUONG_HIEU_LABELS) as [ThuongHieuLenhCat, string][]).map(([k, v]) => (
-                      <option key={k} value={k}>{v}</option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    {thuongHieu && (
+                      <div className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 flex items-center">
+                        <BrandLogoIcon thuongHieu={thuongHieu} size="md" />
+                      </div>
+                    )}
+                    <select
+                      aria-label="Thương hiệu"
+                      data-testid="lenh-cat-thuong-hieu-select"
+                      className={`w-full py-2 bg-white border rounded-lg focus:ring-2 focus:ring-[#2B4C3E] text-sm font-semibold ${
+                        thuongHieu ? "pl-9 pr-3" : "px-3"
+                      } ${
+                        !thuongHieu
+                          ? "border-rose-300 text-rose-600"
+                          : "border-slate-300 text-slate-800"
+                      }`}
+                      value={thuongHieu}
+                      onChange={(e) => setThuongHieu(e.target.value as ThuongHieuLenhCat | "")}
+                    >
+                      <option value="">-- Chọn thương hiệu --</option>
+                      {(Object.entries(THUONG_HIEU_LABELS) as [ThuongHieuLenhCat, string][]).map(([k, v]) => (
+                        <option key={k} value={k}>{v}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
@@ -4124,6 +4220,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                           name="loaiInTheu"
                           checked={loaiInTheu === opt.value}
                           onChange={() => {
+                            autoAppliedStageTemplateRef.current = false;
+                            userEditedPhanCongRef.current = true;
                             setLoaiInTheu(opt.value);
                             setPhanCong(p => {
                               const next = [...(p as any[])];
@@ -4163,6 +4261,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         fallbackLabel={inTheuCurrent?.nguoiTen || inTheuCurrent?.nguoiMa}
                         options={inTheuOpts}
                         onChange={(selectedVal) => {
+                          autoAppliedStageTemplateRef.current = false;
+                          userEditedPhanCongRef.current = true;
+                          if (!mauCongDoan) userEditedOutsourceManuallyRef.current = true;
                           const nv = nhanVienOptions.find(n => n.ma === selectedVal);
                           const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
                           const selectedTen = selectedVal ? (nv?.ten || dt?.tenDonVi || selectedVal) : "";
@@ -4198,6 +4299,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isInTheuStageEntry(k))
                       )?.donGia || ""}
                       onChange={e => {
+                        autoAppliedStageTemplateRef.current = false;
+                        userEditedPhanCongRef.current = true;
+                        if (!mauCongDoan) userEditedOutsourceManuallyRef.current = true;
                         const val = parseInt(e.target.value) || 0;
                         const activeType = congDoanInTheu || (val > 0 ? "In" : "");
                         if (val > 0 && !congDoanInTheu) {
@@ -4272,6 +4376,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       fallbackLabel={mayAoCurrent?.nguoiTen || mayAoCurrent?.nguoiMa}
                       options={mayAoOpts}
                       onChange={(selectedVal) => {
+                        autoAppliedStageTemplateRef.current = false;
+                        userEditedPhanCongRef.current = true;
+                        if (!mauCongDoan) userEditedOutsourceManuallyRef.current = true;
                         const nv = nhanVienOptions.find(n => n.ma === selectedVal);
                         const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
                         const ten = selectedVal ? (nv?.ten || dt?.tenDonVi || selectedVal) : "";
@@ -4298,6 +4405,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isMayAoStageEntry(k))
                     )?.donGia || ""}
                     onChange={e => {
+                      autoAppliedStageTemplateRef.current = false;
+                      userEditedPhanCongRef.current = true;
+                      if (!mauCongDoan) userEditedOutsourceManuallyRef.current = true;
                       const val = parseInt(e.target.value) || 0;
                       setPhanCong(p =>
                         upsertOutsourceStageInPhanCong(p, "may_ao", { donGia: val }, loaiSP)
@@ -4325,6 +4435,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         fallbackLabel={mayQuanCurrent?.nguoiTen || mayQuanCurrent?.nguoiMa}
                         options={mayQuanOpts}
                         onChange={(selectedVal) => {
+                          autoAppliedStageTemplateRef.current = false;
+                          userEditedPhanCongRef.current = true;
+                          if (!mauCongDoan) userEditedOutsourceManuallyRef.current = true;
                           const nv = nhanVienOptions.find(n => n.ma === selectedVal);
                           const dt = mergedDoiTacList.find(d => d.ma === selectedVal);
                           const ten = selectedVal ? (nv?.ten || dt?.tenDonVi || selectedVal) : "";
@@ -4351,6 +4464,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isMayQuanStageEntry(k))
                       )?.donGia || ""}
                       onChange={e => {
+                        autoAppliedStageTemplateRef.current = false;
+                        userEditedPhanCongRef.current = true;
+                        if (!mauCongDoan) userEditedOutsourceManuallyRef.current = true;
                         const val = parseInt(e.target.value) || 0;
                         setPhanCong(p =>
                           upsertOutsourceStageInPhanCong(p, "may_quan", { donGia: val }, loaiSP)
@@ -5211,21 +5327,21 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     onChange={(e) => {
                       const nextId = e.target.value;
                       const prevTemplateId = mauCongDoan;
+                      autoAppliedStageTemplateRef.current = false;
+                      userEditedPhanCongRef.current = true;
                       setMauCongDoan(nextId);
                       const nextStages = cloneGiaCongStages(
                         (dsMauCongDoan.find(x => x.id === nextId)?.giaCong || []) as any[]
                       );
-                      const mergedStages = !prevTemplateId
-                        ? mergeManualOutsourceIntoTemplateStages(nextStages as any, phanCong, loaiSP)
-                        : nextStages;
-                      setPhanCong(mergedStages as any);
-                      const nextInTheu = getInTheuStage(mergedStages as any);
-                      if (nextInTheu) {
-                        setCongDoanInTheu((IN_THEU_OPTIONS.find(option => nextInTheu.tenCongDoan?.toLowerCase().includes(option.toLowerCase())) || "In") as InTheuOption);
-                        setLoaiInTheu(getInTheuTarget(nextInTheu));
-                      } else {
-                        setCongDoanInTheu("");
+                      const mergedStages =
+                        !prevTemplateId && userEditedOutsourceManuallyRef.current
+                          ? mergeManualOutsourceIntoTemplateStages(nextStages as any, phanCong, loaiSP)
+                          : nextStages;
+                      if (nextId) {
+                        userEditedOutsourceManuallyRef.current = false;
                       }
+                      setPhanCong(mergedStages as any);
+                      syncInTheuFromStages(mergedStages as any);
                     }}
                   >
                     <option value="">-- Chọn mẫu công đoạn --</option>
@@ -5270,6 +5386,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 options={stageOpts}
                                 invalid={!kh.nguoiMa}
                                 onChange={(val) => {
+                                  autoAppliedStageTemplateRef.current = false;
+                                  userEditedPhanCongRef.current = true;
                                   const nv = nhanVienOptions.find(n => n.ma === val);
                                   const dt = mergedDoiTacList.find(d => d.ma === val);
                                   const selectedName = INTERNAL_NAMES[val] || nv?.ten || dt?.tenDonVi || val;
@@ -5301,6 +5419,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             className={`w-full px-2 py-1.5 border rounded text-sm text-right pr-6 ${Number(kh.donGia) > 0 ? "border-slate-200" : "border-rose-300 bg-rose-50/50"}`}
                             value={kh.donGia}
                             onChange={(e) => {
+                              autoAppliedStageTemplateRef.current = false;
+                              userEditedPhanCongRef.current = true;
                               setPhanCong(p => {
                                 const next = [...(p as any[])];
                                 let actualIdx = kh.id ? next.findIndex(x => x.id === kh.id) : -1;
@@ -5527,6 +5647,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         const clonedStages = cloneGiaCongStages(newMauCD.giaCong as any[]);
         themMauCongDoan({ id: resolvedId, ten: newMauCD.ten.trim(), giaCong: clonedStages as any });
         setShowTaoMauCD(false);
+        autoAppliedStageTemplateRef.current = false;
+        userEditedPhanCongRef.current = true;
+        userEditedOutsourceManuallyRef.current = false;
         setMauCongDoan(resolvedId);
         setPhanCong(clonedStages as any);
       }}

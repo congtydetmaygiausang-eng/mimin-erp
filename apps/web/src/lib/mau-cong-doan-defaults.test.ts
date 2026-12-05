@@ -6,7 +6,9 @@ import {
   ensureCompleteMauCongDoan,
   moveStageImmutable,
   removeStageAtIndexImmutable,
+  resolveMauCongDoanForLoaiSP,
   resolveMauCongDoanIdForLoaiSP,
+  shouldAutoApplyMauCongDoanForLoaiSP,
   sortStagesByStandardOrder,
   STANDARD_MAU_CONG_DOAN,
   summarizeMauCongDoan,
@@ -137,5 +139,140 @@ test("removeStageAtIndexImmutable, moveStageImmutable, and sortStagesByStandardO
   assert.deepEqual(
     sorted.map((s) => s.id),
     ["cat", "in_theu", "may_ao", "qc", "ui", "dong_goi", "nhap_kho"]
+  );
+});
+
+test("resolveMauCongDoanForLoaiSP matches AoTru from dsMauCongDoan verbatim without overwriting saved prices/workshops", () => {
+  const configuredAoTru = cloneGiaCongStages(
+    STANDARD_MAU_CONG_DOAN.find((m) => m.id === "MCD-AO-TRU")!.giaCong
+  );
+  // Customize configured template (e.g. 21.250đ total)
+  const mayAo = configuredAoTru.find((s) => s.id === "may_ao")!;
+  mayAo.nguoiMa = "GC-TRU-006";
+  mayAo.nguoiTen = "Xưởng may trụ cô Cúc";
+  mayAo.donGia = 15000;
+
+  const customList: StandardMauCongDoanItem[] = [
+    ...STANDARD_MAU_CONG_DOAN.filter((m) => m.id !== "MCD-AO-TRU"),
+    { id: "MCD-AO-TRU", ten: "Áo trụ", giaCong: configuredAoTru },
+  ];
+
+  const resolvedAoTru = resolveMauCongDoanForLoaiSP(customList, "AoTru");
+  assert.ok(resolvedAoTru);
+  assert.equal(resolvedAoTru!.id, "MCD-AO-TRU");
+  assert.equal(resolvedAoTru!.giaCong.find((s) => s.id === "may_ao")?.nguoiMa, "GC-TRU-006");
+  assert.equal(resolvedAoTru!.giaCong.find((s) => s.id === "may_ao")?.donGia, 15000);
+  assert.equal(summarizeMauCongDoan(resolvedAoTru!.giaCong).totalDonGia, 21250);
+
+  // Returned stages must be cloned immutably
+  resolvedAoTru!.giaCong[0].donGia = 99999;
+  assert.equal(customList.find((m) => m.id === "MCD-AO-TRU")!.giaCong[0].donGia, 1400);
+
+  // AoPolo shares AoTru template; custom ID named "Áo trụ" matches via normalized name fallback
+  const byNameOnly: StandardMauCongDoanItem[] = [
+    { id: "cd_custom_aotru", ten: "Áo trụ", giaCong: configuredAoTru },
+  ];
+  assert.equal(resolveMauCongDoanForLoaiSP(byNameOnly, "AoPolo")?.id, "cd_custom_aotru");
+
+  // PhuKien does not force BoTru or AoTru template
+  assert.equal(resolveMauCongDoanForLoaiSP(customList, "PhuKien"), null);
+});
+
+test("shouldAutoApplyMauCongDoanForLoaiSP applies on loaiSP change and drafts while protecting active orders", () => {
+  // New order initial open with empty stages -> auto-apply
+  assert.equal(
+    shouldAutoApplyMauCongDoanForLoaiSP({
+      isOpen: true,
+      isEditing: false,
+      draftLoaded: true,
+      editLoaded: false,
+      isLoaiSPChanged: false,
+      isAutoAppliedSynced: false,
+      currentMauCongDoan: "",
+      currentPhanCongLength: 0,
+      userEditedPhanCong: false,
+    }),
+    true
+  );
+
+  // New order after user manually edited stages (same loaiSP) -> do NOT overwrite
+  assert.equal(
+    shouldAutoApplyMauCongDoanForLoaiSP({
+      isOpen: true,
+      isEditing: false,
+      draftLoaded: true,
+      editLoaded: false,
+      isLoaiSPChanged: false,
+      isAutoAppliedSynced: false,
+      currentMauCongDoan: "MCD-BO-TRU",
+      currentPhanCongLength: 9,
+      userEditedPhanCong: true,
+    }),
+    false
+  );
+
+  // User switches loaiSP (e.g. BoTru -> AoTru) -> ALWAYS switch template cleanly
+  assert.equal(
+    shouldAutoApplyMauCongDoanForLoaiSP({
+      isOpen: true,
+      isEditing: false,
+      draftLoaded: true,
+      editLoaded: false,
+      isLoaiSPChanged: true,
+      isAutoAppliedSynced: false,
+      currentMauCongDoan: "MCD-BO-TRU",
+      currentPhanCongLength: 9,
+      userEditedPhanCong: true,
+    }),
+    true
+  );
+
+  // Active / non-draft order ("DaTao", "DangLam") -> NEVER auto-overwrite even if loaiSP changes
+  assert.equal(
+    shouldAutoApplyMauCongDoanForLoaiSP({
+      isOpen: true,
+      isEditing: true,
+      draftLoaded: false,
+      editLoaded: true,
+      trangThai: "DaTao",
+      isLoaiSPChanged: true,
+      isAutoAppliedSynced: false,
+      currentMauCongDoan: "MCD-BO-TRU",
+      currentPhanCongLength: 9,
+      userEditedPhanCong: false,
+    }),
+    false
+  );
+
+  // Draft order ("Nhap") preserves existing saved stages on initial open, updates when loaiSP changes
+  assert.equal(
+    shouldAutoApplyMauCongDoanForLoaiSP({
+      isOpen: true,
+      isEditing: true,
+      draftLoaded: false,
+      editLoaded: true,
+      trangThai: "Nhap",
+      isLoaiSPChanged: false,
+      isAutoAppliedSynced: false,
+      currentMauCongDoan: "MCD-AO-TRU",
+      currentPhanCongLength: 8,
+      userEditedPhanCong: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldAutoApplyMauCongDoanForLoaiSP({
+      isOpen: true,
+      isEditing: true,
+      draftLoaded: false,
+      editLoaded: true,
+      trangThai: "Nhap",
+      isLoaiSPChanged: true,
+      isAutoAppliedSynced: false,
+      currentMauCongDoan: "MCD-BO-TRU",
+      currentPhanCongLength: 9,
+      userEditedPhanCong: true,
+    }),
+    true
   );
 });

@@ -10,7 +10,8 @@ import {
 } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
-import { useLenhCat, LOAI_SP_LABELS, THUONG_HIEU_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, detectLoaiSP } from "@/lib/data/lenh-cat-store";
+import { BrandLogoBadge } from "./BrandLogoBadge";
 import { formatVND } from "@/lib/data/real-data";
 import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isMayStage } from "@/lib/production-stage-order";
@@ -363,7 +364,7 @@ export function LenhCatListView({
       56,  // Ảnh
       88,  // Mã SP
       94,  // Loại SP
-      94,  // Thương Hiệu
+      114, // Thương Hiệu
       198, // Lệnh Cắt & Sản Phẩm
       100, // Hạn Giao
       72,  // Kế Hoạch
@@ -439,15 +440,7 @@ export function LenhCatListView({
                       <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${loaiInfo.style}`}>
                         {loaiInfo.label}
                       </span>
-                      {lc.thuongHieu && (
-                        <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${
-                          lc.thuongHieu === "ManPJ"
-                            ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        }`}>
-                          {THUONG_HIEU_LABELS[lc.thuongHieu] || lc.thuongHieu}
-                        </span>
-                      )}
+                      <BrandLogoBadge thuongHieu={lc.thuongHieu} size="xs" />
                     </div>
                     <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-black rounded-md shrink-0 border ${style.bg} ${style.text}`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
@@ -648,15 +641,7 @@ export function LenhCatListView({
                     <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${loaiInfo.style}`}>
                       {loaiInfo.label}
                     </span>
-                    {lc.thuongHieu && (
-                      <span className={`font-bold text-[11px] px-2 py-0.5 rounded border shadow-2xs whitespace-nowrap ${
-                        lc.thuongHieu === "ManPJ"
-                          ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      }`}>
-                        {THUONG_HIEU_LABELS[lc.thuongHieu] || lc.thuongHieu}
-                      </span>
-                    )}
+                    <BrandLogoBadge thuongHieu={lc.thuongHieu} size="xs" />
                   </div>
                   <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-black rounded-md shrink-0 border ${style.bg} ${style.text}`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
@@ -1091,13 +1076,7 @@ export function LenhCatListView({
                       {/* CỘT RIÊNG: THƯƠNG HIỆU (Man PJ / Polomimin) */}
                       <td className="py-2.5 px-1.5 text-center align-middle">
                         {lc.thuongHieu ? (
-                          <span className={`font-bold text-xs px-2 py-1 rounded-md border shadow-2xs inline-block max-w-full whitespace-normal break-words leading-tight text-center tracking-wide ${
-                            lc.thuongHieu === "ManPJ"
-                              ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          }`}>
-                            {THUONG_HIEU_LABELS[lc.thuongHieu] || lc.thuongHieu}
-                          </span>
+                          <BrandLogoBadge thuongHieu={lc.thuongHieu} size="sm" />
                         ) : (
                           <span className="text-slate-300 font-mono text-xs">---</span>
                         )}

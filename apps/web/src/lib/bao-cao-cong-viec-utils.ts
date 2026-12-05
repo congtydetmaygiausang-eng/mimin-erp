@@ -103,6 +103,22 @@ export interface BaoCaoChiTietLoaiSP {
   boTru: number;
 }
 
+export interface BaoCaoCatMaItem {
+  maHang: string;
+  daTraiXong: boolean;
+}
+
+export interface BaoCaoCatDetail {
+  soBanTrai: number;
+  soMa: number;
+  maList: BaoCaoCatMaItem[];
+}
+
+export interface BaoCaoKhuyNutDetail {
+  soMau: number;
+  tongSoAo: number;
+}
+
 export const EMPTY_CHI_TIET_LOAI_SP: BaoCaoChiTietLoaiSP = {
   aoTron: 0,
   aoTru: 0,
@@ -124,6 +140,10 @@ export interface BaoCaoCongViecRecord {
   khau: KhauBaoCao;
   lenhCatId?: string;
   maSP?: string;
+  maHangList?: string[];
+  tenCongViec?: string;
+  catDetail?: BaoCaoCatDetail;
+  khuyNutDetail?: BaoCaoKhuyNutDetail;
   mauSac?: string;
   chiTiet?: BaoCaoChiTietLoaiSP;
   sanLuong: number;
@@ -143,6 +163,13 @@ export interface BaoCaoDraftItem {
   khau: KhauBaoCao;
   lenhCatId?: string;
   maSP?: string;
+  maHangList?: string[];
+  tenCongViec?: string;
+  soBanTrai?: number | string;
+  soMaCat?: number | string;
+  catMaList?: BaoCaoCatMaItem[];
+  soMauKhuyNut?: number | string;
+  tongSoAo?: number | string;
   mauSac?: string;
   chiTiet?: {
     aoTron?: number | string;
@@ -260,13 +287,108 @@ export function sumBreakdownChiTiet(ct?: BaoCaoChiTietLoaiSP | null): number {
   return (ct.aoTron || 0) + (ct.aoTru || 0) + (ct.boTron || 0) + (ct.boTru || 0);
 }
 
+function normalizeMaHangList(rawList: unknown, fallbackMaSP?: unknown): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const pushItem = (val: unknown) => {
+    const clean = String(val ?? "").trim();
+    if (!clean) return;
+    const key = clean.toUpperCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  };
+  if (Array.isArray(rawList)) {
+    rawList.forEach(pushItem);
+  }
+  if (out.length === 0 && typeof fallbackMaSP === "string" && fallbackMaSP.trim()) {
+    fallbackMaSP
+      .split(",")
+      .map((s) => s.trim())
+      .forEach(pushItem);
+  }
+  return out;
+}
+
+function normalizeCatDetail(raw: unknown): BaoCaoCatDetail | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawMaList = obj.maList ?? obj.ma_list;
+  const maList: BaoCaoCatMaItem[] = Array.isArray(rawMaList)
+    ? rawMaList
+        .map((item) => {
+          if (!item || typeof item !== "object") return null;
+          const m = item as Record<string, unknown>;
+          const maHang = String(m.maHang ?? m.ma_hang ?? "").trim();
+          if (!maHang) return null;
+          return {
+            maHang,
+            daTraiXong: Boolean(m.daTraiXong ?? m.da_trai_xong),
+          };
+        })
+        .filter((x): x is BaoCaoCatMaItem => x !== null)
+    : [];
+  const soBanTrai = parseNonNegativeInt(obj.soBanTrai ?? obj.so_ban_trai) ?? 0;
+  const rawSoMa = parseNonNegativeInt(obj.soMa ?? obj.so_ma) ?? 0;
+  const soMa = Math.max(rawSoMa, maList.length);
+  if (soBanTrai <= 0 && soMa <= 0 && maList.length === 0) return undefined;
+  return { soBanTrai, soMa, maList };
+}
+
+function normalizeKhuyNutDetail(raw: unknown): BaoCaoKhuyNutDetail | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const soMau = parseNonNegativeInt(obj.soMau ?? obj.so_mau) ?? 0;
+  const tongSoAo = parseNonNegativeInt(obj.tongSoAo ?? obj.tong_so_ao) ?? 0;
+  if (soMau <= 0 && tongSoAo <= 0) return undefined;
+  return { soMau, tongSoAo };
+}
+
+export function serializeBaoCaoChiTietToDB(
+  rec: Pick<BaoCaoCongViecRecord, "chiTiet" | "tenCongViec" | "maHangList" | "catDetail" | "khuyNutDetail">
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = rec.chiTiet ? { ...rec.chiTiet } : {};
+  if (rec.tenCongViec) payload.ten_cong_viec = rec.tenCongViec;
+  if (rec.maHangList && rec.maHangList.length > 0) payload.ma_hang_list = rec.maHangList;
+  if (rec.catDetail) payload.cat_detail = rec.catDetail;
+  if (rec.khuyNutDetail) payload.khuy_nut_detail = rec.khuyNutDetail;
+  return payload;
+}
+
 export function normalizeBaoCaoFromDB(row: Record<string, unknown>): BaoCaoCongViecRecord {
   const khauRaw = String(row.khau || "").trim();
   const khau: KhauBaoCao = isValidKhauBaoCao(khauRaw) ? khauRaw : "khac";
-  const normalizedChiTiet = normalizeBreakdownChiTiet(row.chi_tiet ?? row.chiTiet);
+  const rawChiTietObj =
+    row.chi_tiet && typeof row.chi_tiet === "object" && !Array.isArray(row.chi_tiet)
+      ? (row.chi_tiet as Record<string, unknown>)
+      : row.chiTiet && typeof row.chiTiet === "object" && !Array.isArray(row.chiTiet)
+        ? (row.chiTiet as Record<string, unknown>)
+        : {};
+  const normalizedChiTiet = normalizeBreakdownChiTiet(rawChiTietObj);
   const hasChiTiet = sumBreakdownChiTiet(normalizedChiTiet) > 0;
+  const rawMaSP = (row.ma_sp ?? row.maSP) ? String(row.ma_sp ?? row.maSP).trim() : undefined;
+  const maHangList = normalizeMaHangList(
+    row.maHangList ?? row.ma_hang_list ?? rawChiTietObj.ma_hang_list ?? rawChiTietObj.maHangList,
+    rawMaSP
+  );
+  const tenCongViecRaw =
+    row.tenCongViec ?? row.ten_cong_viec ?? rawChiTietObj.ten_cong_viec ?? rawChiTietObj.tenCongViec;
+  const tenCongViec = tenCongViecRaw ? String(tenCongViecRaw).trim() : undefined;
+  const catDetail = normalizeCatDetail(
+    row.catDetail ?? row.cat_detail ?? rawChiTietObj.cat_detail ?? rawChiTietObj.catDetail
+  );
+  const khuyNutDetail = normalizeKhuyNutDetail(
+    row.khuyNutDetail ?? row.khuy_nut_detail ?? rawChiTietObj.khuy_nut_detail ?? rawChiTietObj.khuyNutDetail
+  );
+
   const rawQty = parseNonNegativeInt(row.san_luong ?? row.sanLuong) ?? 0;
-  const sanLuong = rawQty > 0 ? rawQty : sumBreakdownChiTiet(normalizedChiTiet);
+  const sanLuong =
+    rawQty > 0
+      ? rawQty
+      : khuyNutDetail?.tongSoAo && khuyNutDetail.tongSoAo > 0
+        ? khuyNutDetail.tongSoAo
+        : sumBreakdownChiTiet(normalizedChiTiet);
   const sanLuongLoi = parseNonNegativeInt(row.san_luong_loi ?? row.sanLuongLoi) ?? 0;
   const dinhMucNgay = parseNonNegativeInt(row.dinh_muc_ngay ?? row.dinhMucNgay) ?? 0;
   const trangThaiRaw = String(row.trang_thai_duyet ?? row.trangThaiDuyet ?? "da_gui");
@@ -280,7 +402,11 @@ export function normalizeBaoCaoFromDB(row: Record<string, unknown>): BaoCaoCongV
     chamCongId: (row.cham_cong_id ?? row.chamCongId) ? String(row.cham_cong_id ?? row.chamCongId) : undefined,
     khau,
     lenhCatId: (row.lenh_cat_id ?? row.lenhCatId) ? String(row.lenh_cat_id ?? row.lenhCatId) : undefined,
-    maSP: (row.ma_sp ?? row.maSP) ? String(row.ma_sp ?? row.maSP) : undefined,
+    maSP: rawMaSP || (maHangList.length > 0 ? maHangList.join(", ") : undefined),
+    maHangList: maHangList.length > 0 ? maHangList : undefined,
+    tenCongViec: tenCongViec || undefined,
+    catDetail,
+    khuyNutDetail,
     mauSac: (row.mau_sac ?? row.mauSac) ? String(row.mau_sac ?? row.mauSac).trim() : undefined,
     chiTiet: hasChiTiet ? normalizedChiTiet : undefined,
     sanLuong,
@@ -302,6 +428,10 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     khau: KhauBaoCao;
     lenhCatId?: string;
     maSP?: string;
+    maHangList?: string[];
+    tenCongViec?: string;
+    catDetail?: BaoCaoCatDetail;
+    khuyNutDetail?: BaoCaoKhuyNutDetail;
     mauSac?: string;
     chiTiet?: BaoCaoChiTietLoaiSP;
     sanLuong: number;
@@ -316,6 +446,10 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     khau: KhauBaoCao;
     lenhCatId?: string;
     maSP?: string;
+    maHangList?: string[];
+    tenCongViec?: string;
+    catDetail?: BaoCaoCatDetail;
+    khuyNutDetail?: BaoCaoKhuyNutDetail;
     mauSac?: string;
     chiTiet?: BaoCaoChiTietLoaiSP;
     sanLuong: number;
@@ -340,8 +474,116 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
 
     let chiTiet: BaoCaoChiTietLoaiSP | undefined;
     let qty = parseNonNegativeInt(draft.sanLuong);
+    let cleanTenCongViec: string | undefined;
+    let cleanMaHangList: string[] = [];
+    let catDetail: BaoCaoCatDetail | undefined;
+    let khuyNutDetail: BaoCaoKhuyNutDetail | undefined;
 
-    if (isBreakdownStage(draft.khau)) {
+    if (draft.khau === "khac") {
+      cleanTenCongViec = draft.tenCongViec?.trim() || undefined;
+      if (draft.tenCongViec !== undefined && !cleanTenCongViec) {
+        errors.push(`Khâu ${label}: Vui lòng nhập tên công việc hỗ trợ bạn đã làm hôm nay.`);
+        return;
+      }
+      if (qty === null) {
+        qty = String(draft.sanLuong ?? "").trim() === "" ? 0 : null;
+      }
+      if (qty === null || qty < 0) {
+        errors.push(`Khâu ${label}: Số lượng hoàn thành không hợp lệ.`);
+        return;
+      }
+      if (qty === 0 && !cleanTenCongViec) {
+        errors.push(`Khâu ${label}: Vui lòng nhập tên công việc hoặc số lượng hoàn thành > 0.`);
+        return;
+      }
+      cleanMaHangList = normalizeMaHangList(draft.maHangList, draft.maSP);
+    } else if (draft.khau === "cat") {
+      if (qty === null || qty <= 0) {
+        errors.push(`Khâu ${label}: Vui lòng nhập sản lượng đã cắt > 0.`);
+        return;
+      }
+      const cleanedCatList: BaoCaoCatMaItem[] = Array.isArray(draft.catMaList)
+        ? draft.catMaList
+            .map((m) => ({
+              maHang: String(m.maHang || "").trim(),
+              daTraiXong: Boolean(m.daTraiXong),
+            }))
+            .filter((m) => m.maHang.length > 0)
+        : normalizeMaHangList(draft.maHangList, draft.maSP).map((maHang) => ({
+            maHang,
+            daTraiXong: true,
+          }));
+      cleanMaHangList = cleanedCatList.map((m) => m.maHang);
+
+      const hasCatUiInputs =
+        draft.soBanTrai !== undefined ||
+        draft.soMaCat !== undefined ||
+        draft.catMaList !== undefined;
+
+      if (hasCatUiInputs) {
+        const banParsed =
+          String(draft.soBanTrai ?? "").trim() === ""
+            ? null
+            : parseNonNegativeInt(draft.soBanTrai);
+        if (banParsed === null || banParsed < 0) {
+          errors.push(`Khâu ${label}: Vui lòng nhập số bàn đã trải (>= 0).`);
+          return;
+        }
+        const maParsedRaw =
+          String(draft.soMaCat ?? "").trim() === ""
+            ? cleanedCatList.length
+            : (parseNonNegativeInt(draft.soMaCat) ?? -1);
+        if (maParsedRaw < 0) {
+          errors.push(`Khâu ${label}: Số mã cắt không hợp lệ.`);
+          return;
+        }
+        const effectiveSoMa = Math.max(maParsedRaw, cleanedCatList.length);
+        if (effectiveSoMa <= 0) {
+          errors.push(`Khâu ${label}: Vui lòng nhập ít nhất 1 mã hàng hoặc số mã > 0.`);
+          return;
+        }
+        catDetail = {
+          soBanTrai: banParsed,
+          soMa: effectiveSoMa,
+          maList: cleanedCatList,
+        };
+      }
+    } else if (draft.khau === "khuy_nut") {
+      cleanMaHangList = normalizeMaHangList(draft.maHangList, draft.maSP);
+      const cleanMauSacCheck = draft.mauSac?.trim() || "";
+      if (cleanMaHangList.length === 0 && !draft.lenhCatId?.trim()) {
+        errors.push(`Khâu ${label}: Vui lòng nhập ít nhất 1 Mã hàng đã làm.`);
+        return;
+      }
+      if (!cleanMauSacCheck) {
+        errors.push(`Khâu ${label}: Vui lòng nhập Màu sắc đã làm.`);
+        return;
+      }
+
+      if (draft.tongSoAo !== undefined) {
+        const aoParsed = parseNonNegativeInt(draft.tongSoAo);
+        if (aoParsed === null || aoParsed <= 0) {
+          errors.push(`Khâu ${label}: Vui lòng nhập Tổng số áo > 0.`);
+          return;
+        }
+        qty = aoParsed;
+      } else if (qty === null || qty <= 0) {
+        errors.push(`Khâu ${label}: Vui lòng nhập tổng số áo > 0.`);
+        return;
+      }
+
+      if (draft.soMauKhuyNut !== undefined) {
+        const mauParsed = parseNonNegativeInt(draft.soMauKhuyNut);
+        if (mauParsed === null || mauParsed <= 0) {
+          errors.push(`Khâu ${label}: Vui lòng nhập số lượng mẫu (Khuy + Nút) > 0.`);
+          return;
+        }
+        khuyNutDetail = {
+          soMau: mauParsed,
+          tongSoAo: qty!,
+        };
+      }
+    } else if (isBreakdownStage(draft.khau)) {
       const normalized = normalizeBreakdownChiTiet(draft.chiTiet);
       const breakdownSum = sumBreakdownChiTiet(normalized);
       if (breakdownSum > 0) {
@@ -353,27 +595,21 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
         );
         return;
       }
-    } else if (qty === null || qty <= 0) {
-      errors.push(
-        `Khâu ${label}: Vui lòng nhập ${draft.khau === "media" ? "số lượng mã ảnh" : "sản lượng"} > 0.`
-      );
-      return;
+      cleanMaHangList = normalizeMaHangList(draft.maHangList, draft.maSP);
+    } else {
+      if (qty === null || qty <= 0) {
+        errors.push(
+          `Khâu ${label}: Vui lòng nhập ${draft.khau === "media" ? "số lượng mã ảnh" : "sản lượng"} > 0.`
+        );
+        return;
+      }
+      cleanMaHangList = normalizeMaHangList(draft.maHangList, draft.maSP);
     }
 
     const cleanLenhCatId = draft.lenhCatId?.trim() || undefined;
-    const cleanMaSP = draft.maSP?.trim() || undefined;
+    const cleanMaSP =
+      cleanMaHangList.length > 0 ? cleanMaHangList.join(", ") : draft.maSP?.trim() || undefined;
     const cleanMauSac = draft.mauSac?.trim() || undefined;
-
-    if (draft.khau === "khuy_nut") {
-      if (!cleanMaSP && !cleanLenhCatId) {
-        errors.push(`Khâu ${label}: Vui lòng chọn hoặc nhập Mã hàng đã làm.`);
-        return;
-      }
-      if (!cleanMauSac) {
-        errors.push(`Khâu ${label}: Vui lòng nhập Màu sắc đã làm.`);
-        return;
-      }
-    }
 
     const errQty =
       draft.sanLuongLoi === undefined || draft.sanLuongLoi === ""
@@ -394,6 +630,10 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
       khau: draft.khau,
       lenhCatId: cleanLenhCatId,
       maSP: cleanMaSP,
+      maHangList: cleanMaHangList.length > 0 ? cleanMaHangList : undefined,
+      tenCongViec: cleanTenCongViec,
+      catDetail,
+      khuyNutDetail,
       mauSac: cleanMauSac,
       chiTiet,
       sanLuong: qty!,
@@ -477,16 +717,41 @@ function formatChiTietTags(chiTiet?: BaoCaoChiTietLoaiSP): string[] {
 }
 
 export function formatWorkDetailsSummary(
-  row: Pick<BaoCaoCongViecRecord, "khau" | "lenhCatId" | "maSP" | "mauSac" | "chiTiet">
+  row: Pick<
+    BaoCaoCongViecRecord,
+    "khau" | "lenhCatId" | "maSP" | "maHangList" | "tenCongViec" | "catDetail" | "khuyNutDetail" | "mauSac" | "chiTiet"
+  >
 ): string {
   const def = KHAU_DEF_MAP.get(row.khau);
   const label = def?.label || row.khau;
-  const orderParts = [row.lenhCatId, row.maSP].filter(Boolean).join(" · ");
+  const stageHead = row.khau === "khac" && row.tenCongViec ? `${label}: ${row.tenCongViec}` : label;
+  const maText =
+    row.catDetail && row.catDetail.maList.length > 0
+      ? row.catDetail.maList
+          .map((m) => `${m.maHang} (${m.daTraiXong ? "Đã trải xong" : "Chưa xong"})`)
+          .join(", ")
+      : row.maHangList && row.maHangList.length > 0
+        ? row.maHangList.join(", ")
+        : row.maSP || "";
+  const orderParts = [row.lenhCatId, maText].filter(Boolean).join(" · ");
+  const catSummary = row.catDetail
+    ? `${row.catDetail.soBanTrai} bàn · ${row.catDetail.soMa} mã`
+    : "";
+  const khuyNutSummary = row.khuyNutDetail
+    ? [
+        row.khuyNutDetail.soMau > 0 ? `${row.khuyNutDetail.soMau} mẫu` : "",
+        row.khuyNutDetail.tongSoAo > 0 ? `${row.khuyNutDetail.tongSoAo} áo` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
   const breakdown = formatChiTietTags(row.chiTiet).join(" · ");
   return [
-    label,
+    stageHead,
+    catSummary,
     orderParts || "",
     row.mauSac ? `Màu: ${row.mauSac}` : "",
+    khuyNutSummary,
     breakdown,
   ]
     .filter(Boolean)
