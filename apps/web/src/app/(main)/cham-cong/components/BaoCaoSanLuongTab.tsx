@@ -334,25 +334,29 @@ export function BaoCaoSanLuongTab({
                   ? "Theo dõi báo cáo tổng thể từng nhân sự, chi tiết Thời gian · Công việc · Sản lượng · Ghi chú gửi công ty"
                   : "Chọn đúng khâu bạn đã làm hôm nay, nhập sản lượng thực tế và chia sẻ khó khăn gửi công ty"}
               </p>
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                  pendingReportCount > 0
-                    ? "bg-amber-50 text-amber-800 border-amber-200"
-                    : reportSource === "supabase"
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-slate-100 text-slate-600 border-slate-200"
-                }`}
-                title="Bảng lưu trữ trên Supabase: public.bao_cao_cong_viec & public.cau_hinh_dinh_muc_khau"
-              >
-                <Database className="w-3 h-3 shrink-0" />
-                <span>
-                  {pendingReportCount > 0
-                    ? `Supabase (bao_cao_cong_viec) · ${pendingReportCount} chờ đồng bộ`
-                    : reportSource === "supabase"
-                      ? "Lưu trữ Supabase: bao_cao_cong_viec"
-                      : "Lưu cục bộ (tự đồng bộ khi có mạng)"}
+              {(isAdmin || pendingReportCount > 0) && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                    pendingReportCount > 0
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : reportSource === "supabase"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-slate-100 text-slate-600 border-slate-200"
+                  }`}
+                  title="Bảng lưu trữ trên Supabase: public.bao_cao_cong_viec & public.cau_hinh_dinh_muc_khau"
+                >
+                  <Database className="w-3 h-3 shrink-0" />
+                  <span>
+                    {pendingReportCount > 0
+                      ? isAdmin
+                        ? `Supabase (bao_cao_cong_viec) · ${pendingReportCount} chờ đồng bộ`
+                        : `${pendingReportCount} báo cáo chờ đồng bộ`
+                      : reportSource === "supabase"
+                        ? "Lưu trữ Supabase: bao_cao_cong_viec"
+                        : "Lưu cục bộ (tự đồng bộ khi có mạng)"}
+                  </span>
                 </span>
-              </span>
+              )}
             </div>
           </div>
 

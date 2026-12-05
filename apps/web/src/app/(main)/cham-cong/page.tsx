@@ -648,29 +648,31 @@ export default function ChamCongPage() {
 
   const loading = loadingNhanSu || loadingChamCong;
   const monthLabel = new Intl.DateTimeFormat("vi-VN", { month: "long", year: "numeric" }).format(new Date(`${monthKey}-01T00:00:00`));
-  // Nhân sự cá nhân (!isAdmin) đã có Lịch cá nhân 31 ngày ở Dashboard nên mặc định vào Báo cáo sản lượng (không hiện bảng ngang 1 dòng thừa)
-  const effectiveTab: Tab = !isAdmin && tab === "hang-ngay" ? "bao-cao" : tab;
+  // Nhân sự cá nhân (!isAdmin) mặc định mở tab Công tháng & Lịch ("tong-hop")
+  const effectiveTab: Tab = !isAdmin && tab === "hang-ngay" ? "tong-hop" : tab;
 
   return (
     <div className="space-y-4 sm:space-y-5 animate-fade-in w-full max-w-full overflow-x-hidden">
       <NhanSuTabs />
-      <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-teal-600 via-teal-500 to-cyan-500 p-4 text-white shadow-xl md:p-6">
-        <div className="flex flex-col justify-between gap-2.5 md:flex-row md:items-end md:gap-4">
-          <div>
-            <p className="mb-1 flex items-center gap-1.5 text-xs font-medium opacity-90"><CalendarDays className="h-3.5 w-3.5" /> MIMIN ERP · Nhân sự</p>
-            <h1 className="flex items-center gap-2 text-2xl font-extrabold md:text-4xl"><CalendarDays className="h-6 w-6 md:h-7 md:w-7" /> Chấm công</h1>
-            <p className="mt-1 text-xs opacity-90 sm:hidden">
-              Ca chuẩn {GIO_VAO_CA_CHUAN.slice(0, 5)}–{GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · OT từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)} · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng
-            </p>
-            <p className="mt-1.5 hidden text-sm opacity-90 sm:block">
-              Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Tăng ca: từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)} (nghỉ 30p sau {GIO_KET_THUC_CA_CHUAN.slice(0, 5)}) · Chủ Nhật: 2 tuần làm nửa buổi ({GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)}, tính trọn 1 công) & 2 tuần nghỉ vẫn hưởng lương đầy đủ · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
-            </p>
+      {isAdmin && (
+        <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-teal-600 via-teal-500 to-cyan-500 p-4 text-white shadow-xl md:p-6">
+          <div className="flex flex-col justify-between gap-2.5 md:flex-row md:items-end md:gap-4">
+            <div>
+              <p className="mb-1 flex items-center gap-1.5 text-xs font-medium opacity-90"><CalendarDays className="h-3.5 w-3.5" /> MIMIN ERP · Nhân sự</p>
+              <h1 className="flex items-center gap-2 text-2xl font-extrabold md:text-4xl"><CalendarDays className="h-6 w-6 md:h-7 md:w-7" /> Chấm công</h1>
+              <p className="mt-1 text-xs opacity-90 sm:hidden">
+                Ca chuẩn {GIO_VAO_CA_CHUAN.slice(0, 5)}–{GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · OT từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)} · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng
+              </p>
+              <p className="mt-1.5 hidden text-sm opacity-90 sm:block">
+                Ca chuẩn T2–T7: {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)} · Tăng ca: từ {GIO_BAT_DAU_TANG_CA.slice(0, 5)} (nghỉ 30p sau {GIO_KET_THUC_CA_CHUAN.slice(0, 5)}) · Chủ Nhật: 2 tuần làm nửa buổi ({GIO_VAO_CA_CHU_NHAT.slice(0, 5)} – {GIO_KET_THUC_CA_CHU_NHAT.slice(0, 5)}, tính trọn 1 công) & 2 tuần nghỉ vẫn hưởng lương đầy đủ · Chuẩn {CHUAN_NGAY_CONG_THANG} công/tháng.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-fit rounded-full bg-white/15 px-3 py-1 text-xs backdrop-blur">Nguồn dữ liệu: {source === "supabase" ? "Supabase" : "Thiết bị này"}</span>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-fit rounded-full bg-white/15 px-3 py-1 text-xs backdrop-blur">Nguồn dữ liệu: {source === "supabase" ? "Supabase" : "Thiết bị này"}</span>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {pendingCount > 0 && (
         <section className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
@@ -765,21 +767,21 @@ export default function ChamCongPage() {
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-1 w-full sm:inline-flex sm:w-fit rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70">
-              <TabButton active={effectiveTab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>
-                <span className="sm:hidden">Sản lượng</span>
-                <span className="hidden sm:inline">Báo cáo công việc</span>
+              <TabButton active={effectiveTab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={CalendarDays}>
+                <span className="sm:hidden">Công &amp; Lịch</span>
+                <span className="hidden sm:inline">Công tháng &amp; Lịch</span>
               </TabButton>
-              <TabButton active={effectiveTab === "tong-hop"} onClick={() => setTab("tong-hop")} icon={TableProperties}>
-                <span className="sm:hidden">Tổng hợp tháng</span>
-                <span className="hidden sm:inline">Tổng hợp tháng</span>
+              <TabButton active={effectiveTab === "bao-cao"} onClick={() => setTab("bao-cao")} icon={ClipboardCheck}>
+                <span className="sm:hidden">Báo cáo CV</span>
+                <span className="hidden sm:inline">Báo cáo công việc</span>
               </TabButton>
             </div>
           )}
         </div>
       </section>
 
-      {/* Dashboard Thống kê Chuẩn Chấm Công (ẩn khi Admin đang xem tab Báo cáo công việc để giao diện quản lý tập trung ngay trên đầu) */}
-      {(effectiveTab !== "bao-cao" || !isAdmin) && (
+      {/* Dashboard Thống kê Chuẩn Chấm Công (chỉ hiển thị ở tab chấm công/tổng hợp, ẩn ở tab Báo cáo công việc) */}
+      {effectiveTab !== "bao-cao" && (
         <AttendanceDashboard
           monthKey={monthKey}
           setMonthKey={setMonthKey}
@@ -789,7 +791,7 @@ export default function ChamCongPage() {
           monthRecords={monthRecords}
           allRecords={records}
           availableMonths={availableMonths}
-          activeTab={effectiveTab === "bao-cao" ? "hang-ngay" : effectiveTab}
+          activeTab={effectiveTab}
           isAdmin={isAdmin}
           currentEmployee={currentEmployee}
           selectedEmployeeMaNV={selectedEmployeeFilter}
@@ -1126,7 +1128,7 @@ export default function ChamCongPage() {
           onFlushPendingReports={flushPendingWorkReports}
           onRefreshReports={refreshWorkReports}
         />
-      ) : (
+      ) : isAdmin ? (
         <section className="card overflow-hidden">
           <div className="hidden sm:block border-b px-4 py-2.5 text-xs opacity-75" style={{ borderColor: "var(--border)" }}>
             Chuẩn ngày công tháng: <strong>{CHUAN_NGAY_CONG_THANG} ngày</strong> (không giới hạn trần — tháng có 29–31 ngày sẽ tính đúng theo số ngày công thực tế) · Nghỉ phép tính <strong>0 công</strong> · Ca chuẩn {GIO_VAO_CA_CHUAN.slice(0, 5)} – {GIO_KET_THUC_CA_CHUAN.slice(0, 5)}.
@@ -1181,7 +1183,7 @@ export default function ChamCongPage() {
             </table>
           </div>
         </section>
-      )}
+      ) : null}
 
       {/* Tooltip hiển thị chi tiết khi di chuột vào ô chấm công */}
       {hoveredCell && <AttendanceCellTooltip data={hoveredCell} />}

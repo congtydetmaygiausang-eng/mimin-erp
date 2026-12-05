@@ -31,10 +31,14 @@ import {
   GIO_KET_THUC_CA_CHUAN,
   getShiftStartTime,
   isWorkingSunday,
+  tinhBuCongChuNhatNghi,
+  tinhPhanTramNgayCong,
+  tongHopChamCong,
   type ChamCongRecord,
   type TrangThaiChamCong,
   toIsoDate,
 } from "@/lib/cham-cong";
+import { normalizeEmpCode } from "@/lib/bao-cao-cong-viec-utils";
 
 export interface AttendanceDashboardProps {
   monthKey: string;
@@ -97,8 +101,9 @@ export function AttendanceDashboard({
 
   const activeTargetEmployee = useMemo(() => {
     if (!isPersonalView) return null;
+    const normTarget = normalizeEmpCode(activeEmpMaNV);
     return (
-      employees.find((e) => e.maNV.trim().toUpperCase() === (activeEmpMaNV || "").trim().toUpperCase()) ||
+      employees.find((e) => normalizeEmpCode(e.maNV) === normTarget) ||
       currentEmployee ||
       null
     );
@@ -190,22 +195,22 @@ export function AttendanceDashboard({
   // Lọc tập nhân sự
   const activeEmployees = useMemo(() => employees.filter((e) => e.trangThai !== "nghi_viec"), [employees]);
   const resignedEmployees = useMemo(() => employees.filter((e) => e.trangThai === "nghi_viec"), [employees]);
-  const empIdSet = useMemo(() => new Set(employees.map((e) => e.maNV.trim().toUpperCase())), [employees]);
+  const empIdSet = useMemo(() => new Set(employees.map((e) => normalizeEmpCode(e.maNV))), [employees]);
 
   // Bộ lọc records theo phạm vi hiển thị (Toàn cty vs Cá nhân)
   const scopedMonthRecords = useMemo(() => {
     if (!isPersonalView) {
-      return monthRecords.filter((r) => empIdSet.has(r.maNV.trim().toUpperCase()));
+      return monthRecords.filter((r) => empIdSet.has(normalizeEmpCode(r.maNV)));
     }
-    const target = (activeEmpMaNV || "").trim().toUpperCase();
-    return monthRecords.filter((r) => r.maNV.trim().toUpperCase() === target);
+    const target = normalizeEmpCode(activeEmpMaNV);
+    return monthRecords.filter((r) => normalizeEmpCode(r.maNV) === target);
   }, [monthRecords, isPersonalView, empIdSet, activeEmpMaNV]);
 
   // ==========================================
   // 1. TÍNH TOÁN THỐNG KÊ THÁNG (scope === "month")
   // ==========================================
   const monthStats = useMemo(() => {
-    let ngayCong = 0;
+    let ngayCongLamViec = 0;
     let diLamDungGio = 0;
     let diTre = 0;
     let nuaCong = 0;
@@ -215,14 +220,14 @@ export function AttendanceDashboard({
 
     for (const r of scopedMonthRecords) {
       if (r.trangThai === "di-lam") {
-        ngayCong += 1;
+        ngayCongLamViec += 1;
         diLamDungGio += 1;
       } else if (r.trangThai === "di-tre") {
-        ngayCong += 1;
+        ngayCongLamViec += 1;
         diTre += 1;
       } else if (r.trangThai === "nua-cong") {
         const isSunWork = Boolean(r.ngay && isWorkingSunday(r.ngay));
-        ngayCong += isSunWork ? 1 : 0.5;
+        ngayCongLamViec += isSunWork ? 1 : 0.5;
         if (isSunWork) {
           diLamDungGio += 1;
         } else {
@@ -236,19 +241,46 @@ export function AttendanceDashboard({
       gioTangCa += r.soGioTangCa || 0;
     }
 
+    let ngayChuNhatNghi = 0;
+    if (yearNum && monthNum) {
+      if (isPersonalView) {
+        const rawSummary = tongHopChamCong(scopedMonthRecords);
+        ngayChuNhatNghi = tinhBuCongChuNhatNghi(yearNum, monthNum, scopedMonthRecords, rawSummary);
+      } else {
+        const recsByEmp = new Map<string, ChamCongRecord[]>();
+        for (const r of scopedMonthRecords) {
+          const key = normalizeEmpCode(r.maNV);
+          const list = recsByEmp.get(key) || [];
+          list.push(r);
+          recsByEmp.set(key, list);
+        }
+        for (const emp of activeEmployees) {
+          const empRecs = recsByEmp.get(normalizeEmpCode(emp.maNV)) || [];
+          if (empRecs.length > 0) {
+            ngayChuNhatNghi += tinhBuCongChuNhatNghi(yearNum, monthNum, empRecs);
+          }
+        }
+      }
+    }
+
+    const ngayCong = ngayCongLamViec + ngayChuNhatNghi;
     const tongLuot = diLamDungGio + diTre + nuaCong + nghiPhep + nghiKhongPhep;
     const tongDiLam = diLamDungGio + diTre;
     const tyLeDungGio = tongDiLam > 0 ? Math.round((diLamDungGio / tongDiLam) * 100) : 100;
 
     // Chuẩn công tính toán:
-    // Nếu cá nhân: 28 công chuẩn
+    // Nếu cá nhân: 28 công chuẩn (đã gồm cộng bù CN nghỉ hưởng lương)
     // Nếu toàn cty: (activeEmployees.length * 28)
     const chuanCongTong = isPersonalView ? CHUAN_NGAY_CONG_THANG : (activeEmployees.length || 1) * CHUAN_NGAY_CONG_THANG;
-    const tyLeChuyenCan = Math.round((ngayCong / (chuanCongTong || 1)) * 100);
+    const tyLeChuyenCan = isPersonalView
+      ? tinhPhanTramNgayCong(ngayCong, CHUAN_NGAY_CONG_THANG)
+      : Math.round((ngayCong / (chuanCongTong || 1)) * 100);
     const congTrungBinh = !isPersonalView && activeEmployees.length > 0 ? (ngayCong / activeEmployees.length).toFixed(1) : String(ngayCong);
 
     return {
       ngayCong,
+      ngayCongLamViec,
+      ngayChuNhatNghi,
       diLamDungGio,
       diTre,
       nuaCong,
@@ -262,7 +294,7 @@ export function AttendanceDashboard({
       congTrungBinh,
       chuanCongTong,
     };
-  }, [scopedMonthRecords, isPersonalView, activeEmployees.length]);
+  }, [scopedMonthRecords, isPersonalView, activeEmployees, yearNum, monthNum]);
 
   // ==========================================
   // 2. BIỂU ĐỒ CỘT: XU HƯỚNG NGÀY CÔNG THEO 5 TUẦN TRONG THÁNG
@@ -572,11 +604,11 @@ export function AttendanceDashboard({
               <div>
                 <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <BarChart3 className="h-4 w-4 text-teal-600 shrink-0" />
-                  <span>{isPersonalView ? "Tổng kết chấm công tháng của tôi" : "Tổng quan chấm công toàn công ty"}</span>
+                  <span>{isPersonalView ? "Công tháng & Lịch của tôi" : "Tổng quan chấm công toàn công ty"}</span>
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">
                   {isPersonalView
-                    ? "Theo dõi nhanh tổng ngày công, giờ tăng ca, đi làm đúng giờ & lịch từng ngày trong tháng"
+                    ? "Số công chuẩn 28/tháng, giờ tăng ca, đi làm đúng giờ & lịch từng ngày"
                     : "Theo dõi tiến độ ngày công, chuyên cần theo tuần và từng bộ phận"}
                 </p>
               </div>
@@ -835,8 +867,10 @@ export function AttendanceDashboard({
                 <span className="text-xs font-normal text-slate-400 ml-1">/ 28 công</span>
               </div>
               <div className="mt-1.5 text-[11px] leading-snug font-medium text-slate-500 dark:text-slate-400">
-                {isPersonalView 
-                  ? `Đạt ${monthStats.tyLeChuyenCan}% · Còn ${Math.max(0, 28 - monthStats.ngayCong)} công`
+                {isPersonalView
+                  ? monthStats.ngayChuNhatNghi > 0
+                    ? `Gồm ${monthStats.ngayCongLamViec}c + ${monthStats.ngayChuNhatNghi} CN nghỉ · Đạt ${monthStats.tyLeChuyenCan}%`
+                    : `Đạt ${monthStats.tyLeChuyenCan}% · Còn ${Math.max(0, CHUAN_NGAY_CONG_THANG - monthStats.ngayCong)} công`
                   : `TB: ${monthStats.congTrungBinh} công/người · Đạt ${monthStats.tyLeChuyenCan}%`}
               </div>
             </div>
@@ -907,7 +941,9 @@ export function AttendanceDashboard({
 
           {/* ========================================================= */}
           {/* BIỂU ĐỒ 1: BIỂU ĐỒ CỘT XU HƯỚNG NGÀY CÔNG THEO 5 TUẦN     */}
+          {/* Chỉ hiển thị cho Admin để nhân sự xem gọn trên mobile     */}
           {/* ========================================================= */}
+          {isAdmin && (
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-5">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-4 border-b pb-3 border-slate-100 dark:border-slate-800">
               <div>
@@ -966,6 +1002,7 @@ export function AttendanceDashboard({
               ))}
             </div>
           </div>
+          )}
 
           {/* ========================================================= */}
           {/* BIỂU ĐỒ 2: NẾU XEM CÁ NHÂN -> LỊCH CHẤM CÔNG CÁ NHÂN (GRID)*/}
@@ -1169,8 +1206,9 @@ export function AttendanceDashboard({
           )}
 
           {/* ========================================================= */}
-          {/* PHÂN BỔ TỶ LỆ CHUYÊN CẦN THEO 5 MÀU CHUẨN                */}
+          {/* PHÂN BỔ TỶ LỆ CHUYÊN CẦN THEO 5 MÀU CHUẨN (CHỈ ADMIN)     */}
           {/* ========================================================= */}
+          {isAdmin && (
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -1274,6 +1312,7 @@ export function AttendanceDashboard({
               </div>
             )}
           </div>
+          )}
         </div>
       )}
 
