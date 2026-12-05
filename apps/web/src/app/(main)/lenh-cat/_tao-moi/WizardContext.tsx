@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState } from "react";
 import { type LoaiLenh, type LoaiSP, type TrangThaiLenhCat, type MauVai, type LenhCatPhuLieu, type PhanCongGiaCong, type ChiPhiCoDinh } from "@/lib/data/lenh-cat-store";
-import { BANG_CHI_PHI_CO_DINH } from "@/lib/data/lenh-cat-store";
+import { DEFAULT_CHI_PHI_CO_DINH_FALLBACK } from "@/lib/mau-chi-phi-defaults";
 import { type UploadedFile } from "@/components/ui/ImageUploader";
 
 export interface SoDoCat {
@@ -106,7 +106,7 @@ const defaultState: WizardState = {
   dsPhuLieu: [],
   mauCongDoan: "MCD-AO-TRON",
   phanCong: [],
-  chiPhiCoDinh: BANG_CHI_PHI_CO_DINH["BoTru"] || {},
+  chiPhiCoDinh: { ...DEFAULT_CHI_PHI_CO_DINH_FALLBACK },
 };
 
 const WizardContext = createContext<WizardContextType | undefined>(undefined);
