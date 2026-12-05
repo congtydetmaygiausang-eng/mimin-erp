@@ -1,0 +1,323 @@
+export interface StandardCatChiTiet {
+  nhanLieu: "cho_lam" | "hoan_thanh" | "khong_can";
+  traiVai: "cho_lam" | "hoan_thanh" | "khong_can";
+  catHang: "cho_lam" | "hoan_thanh" | "khong_can";
+  epNhan: "cho_lam" | "hoan_thanh" | "khong_can";
+  epKeo: "cho_lam" | "hoan_thanh" | "khong_can";
+}
+
+export interface StandardCongDoanItem {
+  id: string;
+  tenCongDoan: string;
+  loaiNguoi: "noi_bo" | "xuong_ngoai";
+  nguoiMa: string;
+  nguoiTen: string;
+  donGia: number;
+  soLuong: number;
+  thanhTien: number;
+  daThanhToan: number;
+  conLai: number;
+  trangThaiTT: "chua_tra" | "tra_mot_phan" | "da_tra_du";
+  catChiTiet?: StandardCatChiTiet;
+}
+
+export interface StandardMauCongDoanItem {
+  id: string;
+  ten: string;
+  giaCong: StandardCongDoanItem[];
+}
+
+export const STANDARD_MAU_CONG_DOAN: StandardMauCongDoanItem[] = [
+  {
+    id: "MCD-AO-TRON",
+    ten: "Áo tròn",
+    giaCong: [
+      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt áo", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 1400, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "khong_can" } },
+      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-007", nguoiTen: "Xưởng in anh Trung Nha Trang", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai", donGia: 13000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 900, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 700, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+    ],
+  },
+  {
+    id: "MCD-AO-TRU",
+    ten: "Áo trụ",
+    giaCong: [
+      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt áo", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 1400, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "cho_lam" } },
+      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-006", nguoiTen: "Xưởng thêu anh Vui", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRU-006", nguoiTen: "Xưởng may trụ cô Cúc", donGia: 15000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "khuy_nut", loaiNguoi: "noi_bo", tenCongDoan: "Khuy nút", nguoiMa: "TO_KHUY_NUT", nguoiTen: "Tổ Khuy Nút", donGia: 750, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 900, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 700, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+    ],
+  },
+  {
+    id: "MCD-BO-TRON",
+    ten: "Bộ tròn",
+    giaCong: [
+      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt bộ", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 2300, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "khong_can" } },
+      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-007", nguoiTen: "Xưởng in anh Trung Nha Trang", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai", donGia: 13000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "may_quan", loaiNguoi: "xuong_ngoai", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 9500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 1200, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+    ],
+  },
+  {
+    id: "MCD-BO-TRU",
+    ten: "Bộ trụ",
+    giaCong: [
+      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt bộ", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 2300, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "cho_lam" } },
+      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-006", nguoiTen: "Xưởng thêu anh Vui", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRU-006", nguoiTen: "Xưởng may trụ cô Cúc", donGia: 15000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "may_quan", loaiNguoi: "xuong_ngoai", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 9500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "khuy_nut", loaiNguoi: "noi_bo", tenCongDoan: "Khuy nút", nguoiMa: "TO_KHUY_NUT", nguoiTen: "Tổ Khuy Nút", donGia: 750, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 1200, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+    ],
+  },
+];
+
+export const STANDARD_MAU_CONG_DOAN_IDS = new Set(
+  STANDARD_MAU_CONG_DOAN.map((item) => item.id)
+);
+
+const STAGE_RANK: Record<string, number> = {
+  cat: 10,
+  in_theu: 20,
+  may_ao: 30,
+  may_quan: 40,
+  qc: 50,
+  khuy_nut: 60,
+  ui: 70,
+  dong_goi: 80,
+  nhap_kho: 90,
+};
+
+function normalizeStageKey(stage: { id?: string; tenCongDoan?: string }): string {
+  const id = String(stage.id || "").trim().toLowerCase();
+  const ten = String(stage.tenCongDoan || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .toLowerCase();
+
+  if (id === "cat" || ten.includes("cat")) return "cat";
+  if (id === "in_theu" || id === "in" || id === "theu" || /\bin\b|theu|dap/.test(ten)) return "in_theu";
+  if (id === "may_quan" || id === "mayquan" || (ten.includes("may") && ten.includes("quan"))) return "may_quan";
+  if (id === "may_ao" || id === "mayao" || id === "may" || ten.includes("may")) return "may_ao";
+  if (id === "qc" || /\bqc\b|kiem hang|kiem tra/.test(ten)) return "qc";
+  if (id === "khuy_nut" || id === "khuynut" || /khuy|nut/.test(ten)) return "khuy_nut";
+  if (id === "ui" || /\bui\b/.test(ten)) return "ui";
+  if (id === "dong_goi" || id === "donggoi" || /dong goi|gap/.test(ten)) return "dong_goi";
+  if (id === "nhap_kho" || id === "nhapkho" || ten.includes("nhap kho")) return "nhap_kho";
+  return id;
+}
+
+export function cloneGiaCongStages<T extends StandardCongDoanItem>(stages: readonly T[]): T[] {
+  return (stages || []).map((stage) => ({
+    ...stage,
+    ...(stage.catChiTiet ? { catChiTiet: { ...stage.catChiTiet } } : {}),
+  }));
+}
+
+export function cloneMauCongDoanItem<T extends StandardMauCongDoanItem>(template: T): T {
+  return {
+    ...template,
+    giaCong: cloneGiaCongStages(template.giaCong),
+  };
+}
+
+export function resolveMauCongDoanIdForLoaiSP(loaiSP?: string): string {
+  const normalized = String(loaiSP || "").trim();
+  if (normalized === "AoCoTron") return "MCD-AO-TRON";
+  if (normalized === "AoTru" || normalized === "AoPolo") return "MCD-AO-TRU";
+  if (normalized === "BoCoTron") return "MCD-BO-TRON";
+  return "MCD-BO-TRU";
+}
+
+export function buildDefaultGiaCongForModal(loaiSP?: string): StandardCongDoanItem[] {
+  const targetId = resolveMauCongDoanIdForLoaiSP(loaiSP);
+  const found = STANDARD_MAU_CONG_DOAN.find((item) => item.id === targetId) || STANDARD_MAU_CONG_DOAN[3];
+  return cloneGiaCongStages(found.giaCong);
+}
+
+export function inferStageLoaiNguoi(tenCongDoan: string): "noi_bo" | "xuong_ngoai" {
+  const key = normalizeStageKey({ tenCongDoan });
+  return key === "in_theu" || key === "may_ao" || key === "may_quan" ? "xuong_ngoai" : "noi_bo";
+}
+
+/**
+ * Repairs or upgrades an existing standard `MCD-*` template while preserving valid
+ * user-customized workshop assignments and unit prices on existing stages.
+ */
+export function reconcileStandardMauCongDoan(
+  existing: Partial<StandardMauCongDoanItem> | null | undefined,
+  standard: StandardMauCongDoanItem
+): { item: StandardMauCongDoanItem; updated: boolean } {
+  const existingStages = Array.isArray(existing?.giaCong) ? existing.giaCong : [];
+  const hasAnyAssignee = existingStages.some((stage) => Boolean(stage?.nguoiMa));
+  if (existingStages.length === 0 || !hasAnyAssignee) {
+    return { item: cloneMauCongDoanItem(standard), updated: true };
+  }
+
+  let updated = false;
+  const standardByKey = new Map(standard.giaCong.map((stage) => [stage.id, stage]));
+  const existingByKey = new Map<string, StandardCongDoanItem>();
+  const extras: StandardCongDoanItem[] = [];
+
+  for (const rawStage of existingStages) {
+    if (!rawStage || typeof rawStage !== "object") continue;
+    const key = normalizeStageKey(rawStage);
+    const stdMatch = standardByKey.get(key);
+    if (stdMatch && !existingByKey.has(key)) {
+      const nextLoaiNguoi = rawStage.loaiNguoi || stdMatch.loaiNguoi;
+      const nextNguoiMa = rawStage.nguoiMa || stdMatch.nguoiMa;
+      const nextNguoiTen = rawStage.nguoiTen || stdMatch.nguoiTen;
+      const nextDonGia =
+        Number.isFinite(Number(rawStage.donGia)) && Number(rawStage.donGia) >= 0
+          ? Number(rawStage.donGia)
+          : stdMatch.donGia;
+      if (
+        rawStage.id !== stdMatch.id ||
+        !rawStage.loaiNguoi ||
+        !rawStage.nguoiMa ||
+        (stdMatch.id === "nhap_kho" && nextDonGia === 0 && stdMatch.donGia > 0)
+      ) {
+        updated = true;
+      }
+      existingByKey.set(key, {
+        ...stdMatch,
+        ...rawStage,
+        id: stdMatch.id,
+        loaiNguoi: nextLoaiNguoi,
+        nguoiMa: nextNguoiMa,
+        nguoiTen: nextNguoiTen,
+        donGia: stdMatch.id === "nhap_kho" && nextDonGia === 0 ? stdMatch.donGia : nextDonGia,
+        catChiTiet: rawStage.catChiTiet
+          ? { ...stdMatch.catChiTiet, ...rawStage.catChiTiet }
+          : stdMatch.catChiTiet
+            ? { ...stdMatch.catChiTiet }
+            : undefined,
+      });
+    } else {
+      extras.push({
+        ...rawStage,
+        id: rawStage.id || `cd_${extras.length + 1}`,
+        tenCongDoan: rawStage.tenCongDoan || "Công đoạn khác",
+        loaiNguoi: rawStage.loaiNguoi || inferStageLoaiNguoi(rawStage.tenCongDoan || ""),
+        nguoiMa: rawStage.nguoiMa || "",
+        nguoiTen: rawStage.nguoiTen || "",
+        donGia: Number(rawStage.donGia) || 0,
+        soLuong: Number(rawStage.soLuong) || 0,
+        thanhTien: Number(rawStage.thanhTien) || 0,
+        daThanhToan: Number(rawStage.daThanhToan) || 0,
+        conLai: Number(rawStage.conLai) || 0,
+        trangThaiTT: rawStage.trangThaiTT || "chua_tra",
+      });
+    }
+  }
+
+  const orderedStandard: StandardCongDoanItem[] = [];
+  for (const stdStage of standard.giaCong) {
+    const existingStage = existingByKey.get(stdStage.id);
+    if (existingStage) {
+      orderedStandard.push(existingStage);
+    } else {
+      orderedStandard.push({
+        ...stdStage,
+        ...(stdStage.catChiTiet ? { catChiTiet: { ...stdStage.catChiTiet } } : {}),
+      });
+      updated = true;
+    }
+  }
+
+  const combined = [...orderedStandard, ...extras].sort(
+    (a, b) => (STAGE_RANK[a.id] ?? 999) - (STAGE_RANK[b.id] ?? 999)
+  );
+  if (combined.length !== existingStages.length) {
+    updated = true;
+  }
+
+  const nextTen = String(existing?.ten || "").trim() || standard.ten;
+  if (nextTen !== existing?.ten) updated = true;
+
+  return {
+    item: {
+      id: standard.id,
+      ten: nextTen,
+      giaCong: combined,
+    },
+    updated,
+  };
+}
+
+/**
+ * Ensures all 4 canonical product templates (`Áo tròn`, `Áo trụ`, `Bộ tròn`, `Bộ trụ`)
+ * exist cleanly in `dsMauCongDoan` unless explicitly deleted after this version,
+ * while preserving user-created custom templates.
+ */
+export function ensureCompleteMauCongDoan<T extends StandardMauCongDoanItem>(
+  existingList: readonly T[] | null | undefined,
+  deletedStandardIds: Iterable<string> = []
+): {
+  items: T[];
+  changed: boolean;
+  upsertedStandardItems: T[];
+} {
+  const deletedSet = new Set(Array.from(deletedStandardIds).map((id) => String(id).trim()));
+  const list = Array.isArray(existingList) ? existingList : [];
+  const byId = new Map<string, T>();
+  for (const entry of list) {
+    if (entry && typeof entry.id === "string" && entry.id.trim()) {
+      byId.set(entry.id, entry);
+    }
+  }
+
+  let changed = false;
+  const standardOutput: T[] = [];
+  const upsertedStandardItems: T[] = [];
+
+  for (const std of STANDARD_MAU_CONG_DOAN) {
+    if (deletedSet.has(std.id)) {
+      if (byId.has(std.id)) changed = true;
+      continue;
+    }
+    const existing = byId.get(std.id);
+    const reconciled = reconcileStandardMauCongDoan(existing, std);
+    const nextItem = reconciled.item as T;
+    standardOutput.push(nextItem);
+    if (!existing || reconciled.updated) {
+      changed = true;
+      upsertedStandardItems.push(nextItem);
+    }
+  }
+
+  const customItems = list.filter(
+    (entry) =>
+      entry &&
+      typeof entry.id === "string" &&
+      entry.id.trim() &&
+      !STANDARD_MAU_CONG_DOAN_IDS.has(entry.id) &&
+      !deletedSet.has(entry.id)
+  );
+
+  const nextItems = [...standardOutput, ...customItems];
+  if (nextItems.length !== list.length) {
+    changed = true;
+  }
+
+  return {
+    items: nextItems,
+    changed,
+    upsertedStandardItems,
+  };
+}

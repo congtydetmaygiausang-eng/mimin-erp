@@ -28,6 +28,11 @@ import { can } from "../permissions";
 import { assertLocalProductionPatch, canManageLocalOrder } from "../local-record-access";
 import { usePhanCong } from "./cong-no-store";
 import {
+  STANDARD_MAU_CONG_DOAN,
+  STANDARD_MAU_CONG_DOAN_IDS,
+  ensureCompleteMauCongDoan,
+} from "../mau-cong-doan-defaults";
+import {
   applyHiddenOverrideToOrder,
   computeRemainingDeletedIds,
   computeRemainingHiddenMap,
@@ -389,69 +394,44 @@ export type MauChiPhiItem = {
   chiPhi: ChiPhiCoDinh;
 };
 
-const DEFAULT_MAU_CONG_DOAN: MauCongDoanItem[] = [
-  {
-    id: "MCD-AO-TRON",
-    ten: "Áo tròn",
-    giaCong: [
-      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt áo", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 1400, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "khong_can" } },
-      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-007", nguoiTen: "Xưởng in anh Trung Nha Trang", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai", donGia: 13000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 900, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 700, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }
-    ]
-  },
-  {
-    id: "MCD-AO-TRU",
-    ten: "Áo trụ",
-    giaCong: [
-      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt áo", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 1400, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "cho_lam" } },
-      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-006", nguoiTen: "Xưởng thêu anh Vui", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRU-006", nguoiTen: "Xưởng may trụ cô Cúc", donGia: 15000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "khuy_nut", loaiNguoi: "noi_bo", tenCongDoan: "Khuy nút", nguoiMa: "TO_KHUY_NUT", nguoiTen: "Tổ Khuy Nút", donGia: 750, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 900, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 700, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }
-    ]
-  },
-  {
-    id: "MCD-BO-TRON",
-    ten: "Bộ tròn",
-    giaCong: [
-      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt bộ", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 2300, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "khong_can" } },
-      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-007", nguoiTen: "Xưởng in anh Trung Nha Trang", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai", donGia: 13000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "may_quan", loaiNguoi: "xuong_ngoai", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 9500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 1200, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }
-    ]
-  },
-  {
-    id: "MCD-BO-TRU",
-    ten: "Bộ trụ",
-    giaCong: [
-      { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt bộ", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 2300, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "cho_lam" } },
-      { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-006", nguoiTen: "Xưởng thêu anh Vui", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRU-006", nguoiTen: "Xưởng may trụ cô Cúc", donGia: 15000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "may_quan", loaiNguoi: "xuong_ngoai", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 9500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "khuy_nut", loaiNguoi: "noi_bo", tenCongDoan: "Khuy nút", nguoiMa: "TO_KHUY_NUT", nguoiTen: "Tổ Khuy Nút", donGia: 750, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 1200, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
-      { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }
-    ]
-  }
-];
+const DEFAULT_MAU_CONG_DOAN: MauCongDoanItem[] = STANDARD_MAU_CONG_DOAN;
 
 const DEFAULT_MAU_CHI_PHI: MauChiPhiItem[] = [];
 
 const STORAGE_KEY_MCD = "mimin_mau_cong_doan";
+const STORAGE_KEY_MCD_DELETED = "mimin_mau_cong_doan_deleted_v2";
 const STORAGE_KEY_MCP = "mimin_mau_chi_phi";
+
+function readDeletedMcdIds(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_MCD_DELETED);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map((id) => String(id || "").trim()).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function addDeletedMcdId(id: string): void {
+  if (typeof window === "undefined") return;
+  const clean = String(id || "").trim();
+  if (!clean) return;
+  try {
+    const next = Array.from(new Set([...readDeletedMcdIds(), clean]));
+    localStorage.setItem(STORAGE_KEY_MCD_DELETED, JSON.stringify(next));
+  } catch {}
+}
+
+function removeDeletedMcdId(id: string): void {
+  if (typeof window === "undefined") return;
+  const clean = String(id || "").trim();
+  if (!clean) return;
+  try {
+    const next = readDeletedMcdIds().filter((x) => x !== clean);
+    localStorage.setItem(STORAGE_KEY_MCD_DELETED, JSON.stringify(next));
+  } catch {}
+}
 const STORAGE_KEY = "mimin_lenh_cat_v4";
 const DELETED_STORAGE_KEY = "mimin_lenh_cat_deleted_v4";
 const HIDDEN_STORAGE_KEY = "mimin_lenh_cat_hidden_v4";
@@ -1228,19 +1208,41 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       });
 
       if (!isActiveCheck()) return;
-      if (Array.isArray(remoteMcd) && remoteMcd.length > 0) {
+      if (Array.isArray(remoteMcd)) {
         const mappedMcd: MauCongDoanItem[] = remoteMcd.map((row: any) => ({
           id: row.id,
           ten: row.ten,
           giaCong: Array.isArray(row.gia_cong) ? row.gia_cong : [],
         }));
+        const deletedMcdIds = readDeletedMcdIds();
+        const remoteIds = new Set(mappedMcd.map((m) => m.id));
+        const ensuredRemote = ensureCompleteMauCongDoan(mappedMcd, deletedMcdIds);
+
         setDsMauCongDoan((prev) => {
-          const remoteIds = new Set(mappedMcd.map((m) => m.id));
-          const localExtra = prev.filter((m) => !remoteIds.has(m.id));
-          const merged = [...mappedMcd, ...localExtra];
+          const customExtra = prev.filter(
+            (m) => m?.id && !remoteIds.has(m.id) && !STANDARD_MAU_CONG_DOAN_IDS.has(m.id) && !deletedMcdIds.includes(m.id)
+          );
+          const merged = [...ensuredRemote.items, ...customExtra];
           try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(merged)); } catch {}
           return merged;
         });
+
+        // Nếu trên Supabase chưa có đủ 4 mẫu chuẩn (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ), tự động đồng bộ lên
+        if (!LOCAL_ACCOUNT_MODE && ensuredRemote.upsertedStandardItems.length > 0) {
+          try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            if (sessionData?.session) {
+              await supabase.from("mau_cong_doan").upsert(
+                ensuredRemote.upsertedStandardItems.map((m) => ({
+                  id: m.id,
+                  ten: m.ten,
+                  gia_cong: m.giaCong,
+                })),
+                { onConflict: "id" }
+              );
+            }
+          } catch {}
+        }
       }
       if (Array.isArray(remoteMcp)) {
         const filteredMcp = remoteMcp.filter((row: any) => !isInternalConfigDocId(row?.id));
@@ -1450,24 +1452,21 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     try {
+      const deletedMcdIds = readDeletedMcdIds();
+      let initialMcd = DEFAULT_MAU_CONG_DOAN;
       const storedMCD = localStorage.getItem(STORAGE_KEY_MCD);
       if (storedMCD) {
         try {
           const parsed = JSON.parse(storedMCD);
-          // If old format or missing assigned workshops, refresh to DEFAULT_MAU_CONG_DOAN
-          if (parsed.length > 0 && (!Array.isArray(parsed[0].giaCong) || !parsed[0].giaCong.some((g: any) => g.nguoiMa))) {
-            setDsMauCongDoan(DEFAULT_MAU_CONG_DOAN);
-            localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(DEFAULT_MAU_CONG_DOAN));
-          } else {
-            setDsMauCongDoan(parsed);
-          }
+          initialMcd = ensureCompleteMauCongDoan(Array.isArray(parsed) ? parsed : [], deletedMcdIds).items;
         } catch {
-          setDsMauCongDoan(DEFAULT_MAU_CONG_DOAN);
+          initialMcd = ensureCompleteMauCongDoan([], deletedMcdIds).items;
         }
       } else {
-        setDsMauCongDoan(DEFAULT_MAU_CONG_DOAN);
-        localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(DEFAULT_MAU_CONG_DOAN));
+        initialMcd = ensureCompleteMauCongDoan([], deletedMcdIds).items;
       }
+      setDsMauCongDoan(initialMcd);
+      localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(initialMcd));
 
       const storedMCP = localStorage.getItem(STORAGE_KEY_MCP);
       if (storedMCP) {
@@ -2064,6 +2063,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
   
   const themMauCongDoan = useCallback((mau: MauCongDoanItem) => {
+    removeDeletedMcdId(mau.id);
     setDsMauCongDoan(prev => {
       const exists = prev.some(x => x.id === mau.id);
       const next = exists ? prev.map(x => x.id === mau.id ? mau : x) : [...prev, mau];
@@ -2088,6 +2088,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     }
   }, []);
   const xoaMauCongDoan = useCallback((id: string) => {
+    addDeletedMcdId(id);
     setDsMauCongDoan(prev => {
       const next = prev.filter(x => x.id !== id);
       try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(next)); } catch {}

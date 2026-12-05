@@ -4,16 +4,7 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
-
-const DEFAULT_GIA_CONG = [
-  { id: "cat", tenCongDoan: "Cắt", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "mayAo", tenCongDoan: "May Áo", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "mayQuan", tenCongDoan: "May Quần", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "in", tenCongDoan: "In", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "theu", tenCongDoan: "Thêu", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "ui", tenCongDoan: "Ủi", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "dongGoi", tenCongDoan: "Đóng Gói", nguoiMa: "", nguoiTen: "", donGia: 0 }
-];
+import { inferStageLoaiNguoi } from "@/lib/mau-cong-doan-defaults";
 
 // ============ MODAL MAU CONG DOAN ============
 export function MauCDModal({ dsMauCongDoan, newMauCD, setNewMauCD, customStepName, setCustomStepName, onClose, onSave }: {
@@ -65,14 +56,16 @@ export function MauCDModal({ dsMauCongDoan, newMauCD, setNewMauCD, customStepNam
             <input className="flex-1 px-3 py-1.5 border rounded text-sm" placeholder="Nhập tên công đoạn mới..." value={customStepName} onChange={e => setCustomStepName(e.target.value)} onKeyDown={e => {
               if (e.key === "Enter" && customStepName.trim()) {
                 const newId = "cd_" + Date.now();
-                setNewMauCD({ ...newMauCD, giaCong: [...newMauCD.giaCong, { id: newId, tenCongDoan: customStepName.trim(), nguoiMa: "", nguoiTen: "", donGia: 0 }] });
+                const name = customStepName.trim();
+                setNewMauCD({ ...newMauCD, giaCong: [...newMauCD.giaCong, { id: newId, tenCongDoan: name, loaiNguoi: inferStageLoaiNguoi(name), nguoiMa: "", nguoiTen: "", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }] });
                 setCustomStepName("");
               }
             }}/>
             <button onClick={() => {
               if (customStepName.trim()) {
                 const newId = "cd_" + Date.now();
-                setNewMauCD({ ...newMauCD, giaCong: [...newMauCD.giaCong, { id: newId, tenCongDoan: customStepName.trim(), nguoiMa: "", nguoiTen: "", donGia: 0 }] });
+                const name = customStepName.trim();
+                setNewMauCD({ ...newMauCD, giaCong: [...newMauCD.giaCong, { id: newId, tenCongDoan: name, loaiNguoi: inferStageLoaiNguoi(name), nguoiMa: "", nguoiTen: "", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }] });
                 setCustomStepName("");
               }
             }} className="px-3 py-1.5 bg-slate-100 text-slate-700 font-medium text-sm rounded hover:bg-slate-200 whitespace-nowrap">+ Thêm</button>
