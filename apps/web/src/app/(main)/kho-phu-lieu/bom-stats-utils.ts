@@ -1028,9 +1028,65 @@ export function isPackagingBomOrRow(item: {
   if (norm.includes("giay co") || norm.includes("the bai") || norm.includes("day xo")) {
     return false;
   }
-  const explicitCodes = new Set(["BAOBI_GIAY", "PL-115", "PL-116", "PL-112", "BOCMIN", "BOCTRANG", "BOCKIENGDEN", "BOCZIP"]);
+  const explicitCodes = new Set(["BAOBI_GIAY", "PL-115", "PL-112", "BOCMIN", "BOCTRANG", "BOCKIENGDEN", "BOCZIP"]);
   if (explicitCodes.has(code)) return true;
   return norm.includes("bao bi");
+}
+
+export function isBrandSizeLabelBomOrRow(item: {
+  maVT?: string;
+  maPL?: string;
+  tenVTThamChieu?: string;
+  tenPL?: string;
+  apDungCho?: string;
+  boPhan?: string;
+}): boolean {
+  const scope = item.apDungCho || item.boPhan;
+  if (scope && scope !== "ao") return false;
+  const code = String(item.maVT || item.maPL || "").trim().toUpperCase();
+  const norm = stripAccents(String(item.tenVTThamChieu || item.tenPL || ""));
+  if (
+    norm.includes("the bai") ||
+    norm.includes("day xo") ||
+    norm.includes("ep keo") ||
+    norm.includes("bao bi") ||
+    norm.includes("giay")
+  ) {
+    return false;
+  }
+  if (code === "PL-111" || code === "EPNHAN") return true;
+  return norm.includes("nhan size") || norm.includes("ep nhan") || norm.includes("nhan ep");
+}
+
+export function findBrandSizeLabelInKho(
+  thuongHieu: BrandKey,
+  inventory: KhoAccessoryItem[]
+): KhoAccessoryItem | null {
+  if (!Array.isArray(inventory) || inventory.length === 0) return null;
+  const brandNeedles =
+    thuongHieu === "ManPJ" ? ["manpj", "man pj"] : ["polomimin"];
+
+  const matches = inventory.filter((item) => {
+    const normTen = stripAccents(`${item.tenVT || ""} ${item.tenChuan || ""}`);
+    const isLabel =
+      normTen.includes("nhan size") ||
+      normTen.includes("nhan ep") ||
+      normTen.includes("ep nhan") ||
+      stripAccents(item.loai || "").includes("nhan");
+    const excluded =
+      normTen.includes("bao bi") || normTen.includes("the bai") || normTen.includes("day xo");
+    return !excluded && isLabel && brandNeedles.some((needle) => normTen.includes(needle));
+  });
+
+  if (matches.length > 0) {
+    return matches.find((m) => (Number(m.tonKho) || 0) > 0) || matches[0];
+  }
+
+  const fallbackSku = thuongHieu === "ManPJ" ? "PL-116" : "PL-111";
+  return (
+    inventory.find((item) => (item.maVT || "").trim().toUpperCase() === fallbackSku) ||
+    null
+  );
 }
 
 export function findBrandPackagingInKho(
@@ -1077,30 +1133,57 @@ export function applyBrandPackagingToPhuLieu<
 ): T[] {
   if (!thuongHieu || !Array.isArray(rows) || rows.length === 0) return rows;
   const targetPkg = findBrandPackagingInKho(thuongHieu, khoPhuLieuList);
-  if (!targetPkg) return rows;
+  const targetSizeLabel = findBrandSizeLabelInKho(thuongHieu, khoPhuLieuList);
+  if (!targetPkg && !targetSizeLabel) return rows;
 
   let changed = false;
   const next = rows.map((row) => {
-    if (!isPackagingBomOrRow(row)) return row;
-    const nextPrice = Number(targetPkg.donGia) > 0 ? Number(targetPkg.donGia) : row.donGia;
-    const nextDvt = targetPkg.dvt || row.dvt || "sp";
-    if (
-      row.maPL === targetPkg.maVT &&
-      row.tenPL === targetPkg.tenVT &&
-      row.donGia === nextPrice &&
-      row.dvt === nextDvt
-    ) {
-      return row;
+    if (targetPkg && isPackagingBomOrRow(row)) {
+      const nextPrice = Number(targetPkg.donGia) > 0 ? Number(targetPkg.donGia) : row.donGia;
+      const nextDvt = targetPkg.dvt || row.dvt || "sp";
+      if (
+        row.maPL === targetPkg.maVT &&
+        row.tenPL === targetPkg.tenVT &&
+        row.donGia === nextPrice &&
+        row.dvt === nextDvt
+      ) {
+        return row;
+      }
+      changed = true;
+      return {
+        ...row,
+        maPL: targetPkg.maVT,
+        tenPL: targetPkg.tenVT,
+        donGia: nextPrice,
+        dvt: nextDvt,
+        apDungCho: "chung" as const,
+      };
     }
-    changed = true;
-    return {
-      ...row,
-      maPL: targetPkg.maVT,
-      tenPL: targetPkg.tenVT,
-      donGia: nextPrice,
-      dvt: nextDvt,
-      apDungCho: "chung" as const,
-    };
+
+    if (targetSizeLabel && isBrandSizeLabelBomOrRow(row)) {
+      const nextPrice =
+        Number(targetSizeLabel.donGia) > 0 ? Number(targetSizeLabel.donGia) : row.donGia;
+      const nextDvt = targetSizeLabel.dvt || row.dvt || "cái";
+      if (
+        row.maPL === targetSizeLabel.maVT &&
+        row.tenPL === targetSizeLabel.tenVT &&
+        row.donGia === nextPrice &&
+        row.dvt === nextDvt
+      ) {
+        return row;
+      }
+      changed = true;
+      return {
+        ...row,
+        maPL: targetSizeLabel.maVT,
+        tenPL: targetSizeLabel.tenVT,
+        donGia: nextPrice,
+        dvt: nextDvt,
+        apDungCho: (row.apDungCho || "ao") as "ao" | "quan" | "chung",
+      };
+    }
+
+    return row;
   });
 
   return changed ? next : rows;
@@ -1232,6 +1315,11 @@ export function syncStrictBomQuantitiesAndColors<
       if (pkgBom) return Math.max(0, Number(pkgBom.soLuong1SP) || 0);
     }
 
+    if (isBrandSizeLabelBomOrRow(row)) {
+      const labelBom = scopedBom.find((b) => b.targetType === "sku" && isBrandSizeLabelBomOrRow(b));
+      if (labelBom) return Math.max(0, Number(labelBom.soLuong1SP) || 0);
+    }
+
     const matchedBom = scopedBom.find((b) => {
       if (b.targetType !== "sku") return false;
       if (row.apDungCho && b.boPhan !== row.apDungCho) return false;
@@ -1333,6 +1421,9 @@ export function isEpKeoTruRow(row: { maPL?: string; tenPL?: string }): boolean {
 export function isEpNhanRow(row: { maPL?: string; tenPL?: string }): boolean {
   const code = (row.maPL || "").trim().toUpperCase();
   const name = stripAccents(row.tenPL || "");
+  if (name.includes("giay") || name.includes("the bai") || name.includes("bao bi")) {
+    return false;
+  }
   return (
     code === "EPNHAN" ||
     code === "PL-111" ||
