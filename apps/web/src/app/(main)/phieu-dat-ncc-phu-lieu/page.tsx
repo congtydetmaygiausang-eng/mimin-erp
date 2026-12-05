@@ -45,7 +45,6 @@ import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { TheoDoiTienDo } from "./theo-doi-tien-do";
 import { DanhSachDonHang } from "./danh-sach-don-hang";
 import { MaterialThumbnail } from "./material-thumbnail";
-import { useWorkspace } from "@/lib/workspace-context";
 
 const today = new Date().toISOString().slice(0, 10);
 const deliveryDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -261,7 +260,6 @@ export default function PhieuDatNccPhuLieuPage() {
   const { list: khachHangList } = useKhachHang();
   const { list: catalogMaterials, themMau } = useVatTuDatSanXuat();
   const { orders, saveOrder } = usePhieuDatNcc();
-  const { activeWorkspace } = useWorkspace();
 
   const [activeTab, setActiveTab] = useState<"create" | "list" | "progress">("create");
   const [orderPurpose, setOrderPurpose] = useState<MucDichDatHang>("customer");
@@ -272,6 +270,12 @@ export default function PhieuDatNccPhuLieuPage() {
   const [orderItems, setOrderItems] = useState<PhieuDatNccLineItem[]>([]);
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [warehouseMaterials, setWarehouseMaterials] = useState<KhoVai[]>(KHO_VAT_TU);
+  const [editingOrderMeta, setEditingOrderMeta] = useState<{
+    id: string;
+    trangThai: TrangThaiPhieuDatNcc;
+    createdAt: string;
+    createdBy?: string;
+  } | null>(null);
 
   const [form, setForm] = useState({
     maPhieu: `PO-${today.replaceAll("-", "")}-${String(Date.now()).slice(-4)}`,
@@ -626,14 +630,14 @@ export default function PhieuDatNccPhuLieuPage() {
     }
     const first = orderItems[0];
     return {
-      id: crypto.randomUUID(),
+      id: editingOrderMeta?.id || crypto.randomUUID(),
       maPhieu: form.maPhieu,
       ngayDat: form.ngayDat,
       ngayGiao: form.ngayGiao,
       nguoiTao: user?.name || user?.email || "Hồ Minh Sang",
       maKhachHang: form.maKhachHang,
       maNcc: form.maNcc,
-      ownerOrganizationId: activeWorkspace?.id || "mimin",
+      ownerOrganizationId: "mimin",
       supplierOrganizationId: `ncc:${form.maNcc}`,
       customerOrganizationId: form.maKhachHang ? `kh:${form.maKhachHang}` : undefined,
       maVatTu: first.maVatTu,
@@ -653,15 +657,22 @@ export default function PhieuDatNccPhuLieuPage() {
       hinhAnh: files,
       items: orderItems.map((item) => (orderPurpose === "internal" ? { ...item, donGiaBan: 0 } : item)),
       trangThai,
-      createdAt: new Date().toISOString(),
-    };
+      createdAt: editingOrderMeta?.createdAt || new Date().toISOString(),
+      ...(editingOrderMeta?.createdBy ? { createdBy: editingOrderMeta.createdBy } : {}),
+    } as PhieuDatNccPhuLieu;
   };
 
   const saveDraft = async () => {
-    const order = buildOrder("Nháp");
+    const nextStatus = editingOrderMeta?.trangThai || "Nháp";
+    const order = buildOrder(nextStatus);
     if (!order) return;
     await saveOrder(order);
-    toast.success(`Đã lưu thành công phiếu ${order.maPhieu}`);
+    toast.success(
+      editingOrderMeta
+        ? `Đã cập nhật thành công phiếu ${order.maPhieu}`
+        : `Đã lưu thành công phiếu ${order.maPhieu}`
+    );
+    setEditingOrderMeta(null);
     setActiveTab("list");
   };
 
@@ -711,6 +722,12 @@ export default function PhieuDatNccPhuLieuPage() {
   };
 
   const handleEdit = (order: PhieuDatNccPhuLieu) => {
+    setEditingOrderMeta({
+      id: order.id,
+      trangThai: order.trangThai,
+      createdAt: order.createdAt,
+      createdBy: (order as { createdBy?: string }).createdBy,
+    });
     setActiveTab("create");
     setOrderPurpose(order.maKhachHang ? "customer" : "internal");
     setForm({
@@ -799,7 +816,25 @@ export default function PhieuDatNccPhuLieuPage() {
         </div>
 
         {activeTab === "create" && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {editingOrderMeta && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingOrderMeta(null);
+                  setForm((prev) => ({
+                    ...prev,
+                    maPhieu: `PO-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${String(Date.now()).slice(-4)}`,
+                  }));
+                  toast.info("Đã chuyển sang chế độ tạo phiếu mới");
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 text-xs font-semibold transition"
+                title="Hủy sửa phiếu hiện tại để tạo mã phiếu mới"
+              >
+                <X className="h-3.5 w-3.5" />
+                Đang sửa {form.maPhieu} · Tạo mới
+              </button>
+            )}
             <button
               onClick={() => setShowCustom(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-xs transition"
@@ -810,7 +845,7 @@ export default function PhieuDatNccPhuLieuPage() {
               onClick={saveDraft}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition"
             >
-              <Save className="h-4 w-4" /> Lưu Phiếu Đặt
+              <Save className="h-4 w-4" /> {editingOrderMeta ? "Cập Nhật Phiếu Đặt" : "Lưu Phiếu Đặt"}
             </button>
           </div>
         )}

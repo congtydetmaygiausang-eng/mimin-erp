@@ -24,6 +24,9 @@ import {
   Layers,
   ChevronRight,
   ExternalLink,
+  ArrowUpDown,
+  Filter,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -35,9 +38,41 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { scopeOrders } from "./theo-doi-tien-do";
 import { formatVND } from "@/lib/data/real-data";
 import { MaterialThumbnail } from "./material-thumbnail";
+import { ConfirmDialog } from "@/components/ui";
 
 const safe = (value: string) =>
   value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char] || char);
+
+const normalizeSearchText = (value: string | null | undefined): string =>
+  String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .trim();
+
+const ORDER_FILTER_STATUSES: Array<"all" | TrangThaiPhieuDatNcc> = [
+  "all",
+  "Nháp",
+  "Đã gửi NCC",
+  "NCC xác nhận",
+  "Đang dệt",
+  "Hoàn thành",
+  "Đã giao",
+];
+
+type OrderSortOption =
+  | "newest"
+  | "oldest"
+  | "deadline_asc"
+  | "deadline_desc"
+  | "amount_desc"
+  | "amount_asc";
+
+const getOrderTotalAmount = (order: PhieuDatNccPhuLieu): number =>
+  order.items?.length
+    ? order.items.reduce((sum, item) => sum + item.soLuong * item.donGiaMua, 0)
+    : (Number(order.soLuong) || 0) * (Number(order.donGiaMua) || 0);
 
 const STATUS_COLORS: Record<TrangThaiPhieuDatNcc, string> = {
   "Nháp": "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
@@ -64,19 +99,53 @@ export function DanhSachDonHang({
   const [query, setQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterPurpose, setFilterPurpose] = useState<string>("all");
+  const [filterNcc, setFilterNcc] = useState<string>("all");
+  const [sortBy, setSortBy] = useState<OrderSortOption>("newest");
   const [selectedOrder, setSelectedOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [pendingDeleteOrder, setPendingDeleteOrder] = useState<{
+    id: string;
+    maPhieu: string;
+    tenNcc: string;
+  } | null>(null);
+
+  const scopedOrderList = useMemo(
+    () => scopeOrders(orders, user, workspaces),
+    [orders, user, workspaces]
+  );
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: scopedOrderList.length };
+    for (const order of scopedOrderList) {
+      counts[order.trangThai] = (counts[order.trangThai] || 0) + 1;
+    }
+    return counts;
+  }, [scopedOrderList]);
+
+  const supplierFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const order of scopedOrderList) {
+      if (!order.maNcc || map.has(order.maNcc)) continue;
+      const ncc = nccList.find((n) => n.ma_ncc === order.maNcc);
+      map.set(order.maNcc, ncc?.ten_ncc ? `${ncc.ten_ncc} (${order.maNcc})` : order.maNcc);
+    }
+    return Array.from(map.entries()).map(([maNcc, label]) => ({ maNcc, label }));
+  }, [scopedOrderList, nccList]);
 
   const visibleOrders = useMemo(() => {
-    const keyword = query.trim().toLocaleLowerCase("vi");
-    return scopeOrders(orders, user, workspaces)
+    const normKeyword = normalizeSearchText(query);
+    return scopedOrderList
       .filter((order) => {
         if (filterStatus !== "all" && order.trangThai !== filterStatus) return false;
         if (filterPurpose === "internal" && Boolean(order.maKhachHang)) return false;
         if (filterPurpose === "customer" && !order.maKhachHang) return false;
+        if (filterNcc !== "all" && order.maNcc !== filterNcc) return false;
 
-        if (keyword) {
+        if (normKeyword) {
           const ncc = nccList.find((n) => n.ma_ncc === order.maNcc);
           const kh = khachHangList.find((k) => k.maKH === order.maKhachHang);
+          const itemNames = (order.items || [])
+            .map((it) => `${it.maVatTu} ${it.tenVatTu} ${it.mauSac}`)
+            .join(" ");
           const match = [
             order.maPhieu,
             order.maNcc,
@@ -87,22 +156,75 @@ export function DanhSachDonHang({
             kh?.sdt,
             order.tenVatTu,
             order.maVatTu,
-          ].some((value) => value?.toLocaleLowerCase("vi").includes(keyword));
+            order.mauSac,
+            itemNames,
+            order.diaChiGiao,
+          ].some((value) => normalizeSearchText(value).includes(normKeyword));
           if (!match) return false;
         }
         return true;
       })
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [orders, query, filterStatus, filterPurpose, user, workspaces, nccList, khachHangList]);
+      .sort((a, b) => {
+        if (sortBy === "oldest") {
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        }
+        if (sortBy === "deadline_asc") {
+          return String(a.ngayGiao || "9999-99-99").localeCompare(String(b.ngayGiao || "9999-99-99"));
+        }
+        if (sortBy === "deadline_desc") {
+          return String(b.ngayGiao || "").localeCompare(String(a.ngayGiao || ""));
+        }
+        if (sortBy === "amount_desc") {
+          return getOrderTotalAmount(b) - getOrderTotalAmount(a);
+        }
+        if (sortBy === "amount_asc") {
+          return getOrderTotalAmount(a) - getOrderTotalAmount(b);
+        }
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+  }, [scopedOrderList, query, filterStatus, filterPurpose, filterNcc, sortBy, nccList, khachHangList]);
 
-  const handleDelete = async (id: string, maPhieu: string) => {
-    if (confirm(`Bạn có chắc chắn muốn xóa phiếu đặt ${maPhieu}?`)) {
-      try {
-        await deleteOrder(id);
-        toast.success(`Đã xóa thành công phiếu ${maPhieu}`);
-      } catch (e: any) {
-        toast.error(e.message || "Lỗi khi xóa phiếu");
-      }
+  const totalVisibleAmount = useMemo(
+    () => visibleOrders.reduce((sum, order) => sum + getOrderTotalAmount(order), 0),
+    [visibleOrders]
+  );
+
+  const hasActiveFilters = Boolean(
+    query.trim() ||
+      filterStatus !== "all" ||
+      filterPurpose !== "all" ||
+      filterNcc !== "all" ||
+      sortBy !== "newest"
+  );
+
+  const resetFilters = () => {
+    setQuery("");
+    setFilterStatus("all");
+    setFilterPurpose("all");
+    setFilterNcc("all");
+    setSortBy("newest");
+  };
+
+  const requestDelete = (id: string, maPhieu: string) => {
+    const target = scopedOrderList.find((o) => o.id === id);
+    const ncc = target ? nccList.find((n) => n.ma_ncc === target.maNcc) : undefined;
+    setPendingDeleteOrder({
+      id,
+      maPhieu,
+      tenNcc: ncc?.ten_ncc || target?.maNcc || "",
+    });
+  };
+
+  const confirmDeleteOrder = async () => {
+    if (!pendingDeleteOrder) return;
+    const { id, maPhieu } = pendingDeleteOrder;
+    try {
+      await deleteOrder(id);
+      if (selectedOrder?.id === id) setSelectedOrder(null);
+      setPendingDeleteOrder(null);
+      toast.success(`Đã xóa thành công phiếu ${maPhieu}`);
+    } catch (e: any) {
+      toast.error(e?.message || "Lỗi khi xóa phiếu");
     }
   };
 
@@ -116,45 +238,155 @@ export function DanhSachDonHang({
 
   return (
     <div className="space-y-4 animate-fade-in">
-      {/* Thanh bộ lọc & Tìm kiếm hiện đại */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-          <input
-            className="w-full bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-4 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Tìm theo mã phiếu, tên/SĐT NCC, khách hàng hoặc vật tư..."
-          />
+      {/* Thanh bộ lọc & Tìm kiếm chuẩn như các khâu / Lệnh cắt */}
+      <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
+        {/* Hàng 1: Segmented Tabs Trạng thái + Tóm tắt kết quả */}
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
+          <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl w-full lg:w-auto overflow-x-auto no-scrollbar">
+            {ORDER_FILTER_STATUSES.map((st) => {
+              const count = statusCounts[st] || 0;
+              const active = filterStatus === st;
+              const label = st === "all" ? "Tất cả" : st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setFilterStatus(st)}
+                  className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all shrink-0 inline-flex items-center ${
+                    active
+                      ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
+                      : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
+                  }`}
+                >
+                  {label}
+                  <span
+                    className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+                      active
+                        ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                        : "bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2 text-xs text-slate-500 shrink-0 px-1">
+            <span>
+              Hiển thị <strong className="text-slate-800 dark:text-white">{visibleOrders.length}</strong> /{" "}
+              {scopedOrderList.length} đơn
+            </span>
+            <span className="text-slate-300">·</span>
+            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+              {formatVND(totalVisibleAmount)}
+            </span>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Lọc loại đơn */}
-          <select
-            className="input h-10 text-xs font-semibold py-1.5"
-            value={filterPurpose}
-            onChange={(e) => setFilterPurpose(e.target.value)}
-          >
-            <option value="all">Tất cả mục đích ({orders.length})</option>
-            <option value="customer">Đơn đặt cho khách</option>
-            <option value="internal">Đơn đặt cho MIMIN (Nội bộ)</option>
-          </select>
+        {/* Hàng 2: Ô tìm kiếm + Mục đích + NCC + Sắp xếp (12 cột chuẩn ERP) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+          {/* Ô tìm kiếm */}
+          <div className="lg:col-span-5 relative">
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Tìm mã phiếu (PO-...), tên/SĐT NCC, khách hàng, vật tư..."
+                className="w-full pl-9 pr-8 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium placeholder:text-slate-400 transition"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="absolute right-2.5 p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
 
-          {/* Lọc trạng thái */}
-          <select
-            className="input h-10 text-xs font-semibold py-1.5"
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-          >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="Nháp">Nháp</option>
-            <option value="Đã gửi NCC">Đã gửi NCC</option>
-            <option value="NCC xác nhận">NCC xác nhận</option>
-            <option value="Đang dệt">Đang dệt</option>
-            <option value="Hoàn thành">Hoàn thành</option>
-            <option value="Đã giao">Đã giao</option>
-          </select>
+          {/* Mục đích */}
+          <div className="lg:col-span-3 relative">
+            <div className="relative flex items-center">
+              <UserRound className="w-3.5 h-3.5 text-emerald-600 absolute left-3 pointer-events-none" />
+              <select
+                aria-label="Lọc theo mục đích"
+                value={filterPurpose}
+                onChange={(e) => setFilterPurpose(e.target.value)}
+                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium text-slate-700 dark:text-slate-200 transition appearance-none cursor-pointer"
+              >
+                <option value="all">Tất cả mục đích ({scopedOrderList.length})</option>
+                <option value="customer">Đơn đặt cho khách</option>
+                <option value="internal">Đơn đặt cho MIMIN (Nội bộ)</option>
+              </select>
+              <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+            </div>
+          </div>
+
+          {/* Nhà cung cấp */}
+          <div className="lg:col-span-2 relative">
+            <div className="relative flex items-center">
+              <Building2 className="w-3.5 h-3.5 text-teal-600 absolute left-3 pointer-events-none" />
+              <select
+                aria-label="Lọc theo nhà cung cấp"
+                value={filterNcc}
+                onChange={(e) => setFilterNcc(e.target.value)}
+                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium text-slate-700 dark:text-slate-200 transition appearance-none cursor-pointer"
+              >
+                <option value="all">Tất cả NCC ({supplierFilterOptions.length})</option>
+                {supplierFilterOptions.map((opt) => (
+                  <option key={opt.maNcc} value={opt.maNcc}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+            </div>
+          </div>
+
+          {/* Sắp xếp */}
+          <div className="lg:col-span-2 relative">
+            <div className="relative flex items-center">
+              <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-3 pointer-events-none" />
+              <select
+                aria-label="Sắp xếp đơn hàng"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as OrderSortOption)}
+                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium text-slate-700 dark:text-slate-200 transition appearance-none cursor-pointer"
+              >
+                <option value="newest">Mới nhất ↓</option>
+                <option value="oldest">Cũ nhất ↑</option>
+                <option value="deadline_asc">Hạn giao gần nhất</option>
+                <option value="deadline_desc">Hạn giao xa nhất</option>
+                <option value="amount_desc">Giá trị cao nhất</option>
+                <option value="amount_asc">Giá trị thấp nhất</option>
+              </select>
+              <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+            </div>
+          </div>
         </div>
+
+        {/* Hàng 3: Thông báo đang lọc + Đặt lại bộ lọc */}
+        {hasActiveFilters && (
+          <div className="flex items-center justify-between pt-1 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-semibold bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
+              <Filter className="w-3 h-3" /> Đang lọc danh sách ({visibleOrders.length} đơn)
+            </span>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 font-bold transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" /> Đặt lại bộ lọc
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Bảng danh sách đơn hàng chi tiết rõ ràng */}
@@ -304,7 +536,7 @@ export function DanhSachDonHang({
 
                           <button
                             type="button"
-                            onClick={() => handleDelete(order.id, order.maPhieu)}
+                            onClick={() => requestDelete(order.id, order.maPhieu)}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
                             title="Xóa phiếu đặt"
                           >
@@ -327,9 +559,27 @@ export function DanhSachDonHang({
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
           onEdit={onEdit}
-          onDelete={handleDelete}
+          onDelete={requestDelete}
         />
       )}
+
+      {/* Hộp thoại xác nhận xóa đơn hàng */}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteOrder)}
+        onClose={() => setPendingDeleteOrder(null)}
+        onConfirm={confirmDeleteOrder}
+        variant="danger"
+        title="Xác nhận xóa đơn đặt hàng"
+        description={
+          pendingDeleteOrder
+            ? `Bạn có chắc chắn muốn xóa phiếu đặt "${pendingDeleteOrder.maPhieu}"${
+                pendingDeleteOrder.tenNcc ? ` (${pendingDeleteOrder.tenNcc})` : ""
+              } không?\n\nDữ liệu sẽ được xóa đồng bộ trên cả hệ thống và Supabase.`
+            : ""
+        }
+        confirmLabel="Đồng ý xóa"
+        cancelLabel="Huỷ"
+      />
     </div>
   );
 }
