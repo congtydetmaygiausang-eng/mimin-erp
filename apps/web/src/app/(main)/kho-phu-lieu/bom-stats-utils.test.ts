@@ -8,6 +8,7 @@ import {
   buildDefaultBomFromInventory,
   buildLenhCatPhuLieuFromBom,
   calculateLenhCatCogsSummary,
+  findBrandHangtagInKho,
   findBrandPackagingInKho,
   findBrandSizeLabelInKho,
   findUnassignedKhoItems,
@@ -576,14 +577,15 @@ test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLe
     { maVT: "PL-116", tenVT: "Nhãn size ép Man PJ", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 350, tonKho: 10000, tonToiThieu: 0 },
     { maVT: "PL-112", tenVT: "Bọc Zip đóng hàng", loai: "Bao bì", mauSac: "", dvt: "sp", donGia: 1500, tonKho: 200, tonToiThieu: 0 },
     { maVT: "GIAYCOTRON", tenVT: "Giấy cổ tròn", loai: "Giấy cổ", mauSac: "", dvt: "cái", donGia: 300, tonKho: 29172, tonToiThieu: 0 },
-    { maVT: "PL-114", tenVT: "Thẻ bài", loai: "Nhãn & Tag", mauSac: "", dvt: "cái", donGia: 700, tonKho: 9172, tonToiThieu: 0 },
+    { maVT: "PL-114", tenVT: "Thẻ bài Polomimin", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 700, tonKho: 30000, tonToiThieu: 0 },
+    { maVT: "PL-117", tenVT: "Thẻ bài Man PJ", loai: "Nhãn", mauSac: "", dvt: "cái", donGia: 750, tonKho: 12000, tonToiThieu: 0 },
     { maVT: "DAYXOMAC", tenVT: "Dây xỏ mác", loai: "Phụ liệu khác", mauSac: "", dvt: "cái", donGia: 200, tonKho: 9172, tonToiThieu: 0 },
   ];
 
   const bomItems: ProductBomItem[] = [
     { id: "c0", loaiSP: "AoCoTron", targetType: "sku", maVT: "PL-111", tenVTThamChieu: "Nhãn size ép Polomimin", boPhan: "ao", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 0 },
     { id: "c1", loaiSP: "AoCoTron", targetType: "sku", maVT: "GIAYCOTRON", tenVTThamChieu: "Giấy cổ tròn", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 1 },
-    { id: "c2", loaiSP: "AoCoTron", targetType: "sku", maVT: "PL-114", tenVTThamChieu: "Thẻ bài", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 2 },
+    { id: "c2", loaiSP: "AoCoTron", targetType: "sku", maVT: "PL-114", tenVTThamChieu: "Thẻ bài Polomimin", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "cái", batBuoc: true, ghiChu: "", thuTu: 2 },
     { id: "c3", loaiSP: "AoCoTron", targetType: "sku", maVT: "DAYXOMAC", tenVTThamChieu: "Dây xỏ mác", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 3 },
     { id: "c4", loaiSP: "AoCoTron", targetType: "sku", maVT: "BAOBI_GIAY", tenVTThamChieu: "Bao bì Polomimin", boPhan: "chung", soLuong1SP: 1, dvtMacDinh: "sp", batBuoc: true, ghiChu: "", thuTu: 4 },
   ];
@@ -592,6 +594,8 @@ test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLe
   assert.equal(findBrandPackagingInKho("Polomimin", liveKho)?.maVT, "BAOBI_GIAY");
   assert.equal(findBrandSizeLabelInKho("ManPJ", liveKho)?.maVT, "PL-116");
   assert.equal(findBrandSizeLabelInKho("Polomimin", liveKho)?.maVT, "PL-111");
+  assert.equal(findBrandHangtagInKho("ManPJ", liveKho)?.maVT, "PL-117");
+  assert.equal(findBrandHangtagInKho("Polomimin", liveKho)?.maVT, "PL-114");
 
   const manPjRows = resolveStrictBomLenhCatPhuLieu({
     loaiSP: "AoCoTron",
@@ -607,7 +611,7 @@ test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLe
     [
       "PL-116:Nhãn size ép Man PJ:350:200:ao",
       "GIAYCOTRON:Giấy cổ tròn:300:200:chung",
-      "PL-114:Thẻ bài:700:200:chung",
+      "PL-117:Thẻ bài Man PJ:750:200:chung",
       "DAYXOMAC:Dây xỏ mác:200:200:chung",
       "PL-115:Bao bì ManPJ:750:200:chung",
     ]
@@ -620,7 +624,7 @@ test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLe
     [
       "PL-111:Nhãn size ép Polomimin:400:200:ao",
       "GIAYCOTRON:Giấy cổ tròn:300:200:chung",
-      "PL-114:Thẻ bài:700:200:chung",
+      "PL-114:Thẻ bài Polomimin:700:200:chung",
       "DAYXOMAC:Dây xỏ mác:200:200:chung",
       "BAOBI_GIAY:Bao bì Polomimin:700:200:chung",
     ]
@@ -647,4 +651,9 @@ test("findBrandPackagingInKho, applyBrandPackagingToPhuLieu & resolveStrictBomLe
   assert.equal(labelRow?.soLuong, 379);
   assert.equal(labelRow?.donGia, 350);
   assert.equal(labelRow?.apDungCho, "ao");
+  const hangtagRow = scaledManPj.find((r) => r.maPL === "PL-117");
+  assert.equal(hangtagRow?.tenPL, "Thẻ bài Man PJ");
+  assert.equal(hangtagRow?.soLuong, 379);
+  assert.equal(hangtagRow?.donGia, 750);
+  assert.equal(hangtagRow?.apDungCho, "chung");
 });
