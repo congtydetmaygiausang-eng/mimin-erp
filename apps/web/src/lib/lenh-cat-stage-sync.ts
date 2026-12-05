@@ -1,4 +1,4 @@
-import type { PhanCongGiaCong } from "./data/lenh-cat-store";
+import type { MauVai, PhanCongGiaCong } from "./data/lenh-cat-store";
 import type { KhoVai } from "./data/real-data";
 import { normalizeSearchText } from "./assignee-search";
 import { isInTheuStageEntry } from "./in-theu-display";
@@ -257,6 +257,36 @@ export function resolveFabricColorForSku(
 ): string {
   if (!vai) return "";
   return (vai.mauSac || vai.mauChuan || vai.tenChuan || vai.tenVT || "").trim();
+}
+
+/**
+ * Cập nhật thông tin màu vải vừa chọn vào thẻ màu:
+ * - Khi chọn ÁO - Kho Vải: đồng bộ cả Tên màu (ten) và Mã SKU Biến Thể (maSKU) theo đúng màu vải vừa chọn.
+ * - Khi chọn QUẦN - Kho Vải: giữ nguyên Tên màu & Mã SKU của Áo nếu đã có, chỉ điền Tên màu khi đang trống.
+ */
+export function applySelectedFabricToMau(
+  mauHienTai: MauVai,
+  vai: Pick<KhoVai, "maVT" | "donGia" | "mauSac" | "mauChuan" | "tenChuan" | "tenVT">,
+  phan: "ao" | "quan"
+): MauVai {
+  const donGiaKho = vai.donGia || 0;
+  const tenMauTuVai = resolveFabricColorForSku(vai);
+
+  if (phan === "quan") {
+    return {
+      ...mauHienTai,
+      ...(!mauHienTai.ten?.trim() && tenMauTuVai ? { ten: tenMauTuVai } : {}),
+      maVaiQuan: vai.maVT,
+      donGiaVaiQuan: donGiaKho,
+    };
+  }
+
+  return {
+    ...mauHienTai,
+    ...(tenMauTuVai ? { ten: tenMauTuVai, maSKU: tenMauTuVai } : {}),
+    maVai: vai.maVT,
+    donGiaVai: donGiaKho,
+  };
 }
 
 /**
