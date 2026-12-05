@@ -352,6 +352,36 @@ export function LenhCatListView({
 
   const todayStr = new Date().toISOString().slice(0, 10);
 
+  const tableColWidths = useMemo(() => {
+    const hasWideActions = Boolean(
+      onTransferStageClick || onReceiveStageClick || onExtraActionClick || onDuplicateClick
+    );
+    const actionColWidth = hasWideActions ? 248 : onToggleHideClick ? 220 : 200;
+    return [
+      ...(selectable ? [32] : []), // Checkbox
+      34,  // # STT
+      56,  // Ảnh
+      88,  // Mã SP
+      94,  // Loại SP
+      94,  // Thương Hiệu
+      198, // Lệnh Cắt & Sản Phẩm
+      100, // Hạn Giao
+      72,  // Kế Hoạch
+      72,  // SL Đạt / Cắt TT
+      68,  // Lỗi / Hụt
+      122, // Người phụ trách
+      104, // Trạng Thái
+      96,  // Màu Sắc
+      108, // In / Thêu
+      actionColWidth, // Thao Tác
+    ];
+  }, [selectable, onTransferStageClick, onReceiveStageClick, onExtraActionClick, onDuplicateClick, onToggleHideClick]);
+
+  const tableMinWidth = useMemo(
+    () => tableColWidths.reduce((sum, w) => sum + w, 0),
+    [tableColWidths]
+  );
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full max-w-full">
       {/* ===== MOBILE COMPACT LIST VIEW (< md) ===== */}
@@ -911,25 +941,16 @@ export function LenhCatListView({
       </div>
 
       {/* ===== DESKTOP LIST VIEW (>= md) ===== */}
-      {/* Tách cột Mã SP và In/Thêu riêng, ảnh rõ nét bấm vào xem to, chữ rõ ràng dễ đọc */}
+      {/* Đảm bảo đủ 1-1 <col> cho mọi cột (kể cả Thương Hiệu), chữ tự xuống dòng thay vì bị cắt/che */}
       <div className="hidden md:block overflow-x-auto">
-        <table className={`w-full text-left border-collapse text-xs table-fixed ${selectable || onToggleHideClick ? "min-w-[1520px]" : "min-w-[1450px]"}`}>
+        <table
+          className="w-full text-left border-collapse text-xs table-fixed"
+          style={{ minWidth: `${tableMinWidth}px` }}
+        >
           <colgroup>
-            {selectable && <col style={{ width: "36px" }} />} {/* Checkbox */}
-            <col style={{ width: "36px" }} />  {/* STT */}
-            <col style={{ width: "56px" }} />  {/* Cột Ảnh (Bấm để xem to) */}
-            <col style={{ width: "75px" }} />  {/* CỘT RIÊNG: Mã Sản Phẩm */}
-            <col style={{ width: "95px" }} />  {/* CỘT RIÊNG: Loại Sản Phẩm */}
-            <col style={{ width: "195px" }} /> {/* Lệnh & Tên SP */}
-            <col style={{ width: "95px" }} />  {/* Hạn Giao */}
-            <col style={{ width: "75px" }} />  {/* Kế Hoạch */}
-            <col style={{ width: "75px" }} />  {/* SL Đạt */}
-            <col style={{ width: "68px" }} />  {/* Lỗi/Hụt */}
-            <col style={{ width: "135px" }} /> {/* Người phụ trách */}
-            <col style={{ width: "105px" }} /> {/* Trạng Thái */}
-            <col style={{ width: "110px" }} /> {/* Màu sắc */}
-            <col style={{ width: "75px" }} />  {/* CỘT RIÊNG: Logo In/Thêu */}
-            <col style={{ width: (onTransferStageClick || onReceiveStageClick || onExtraActionClick || onDuplicateClick) ? "430px" : (onToggleHideClick ? "320px" : "280px") }} /> {/* Thao tác */}
+            {tableColWidths.map((width, idx) => (
+              <col key={idx} style={{ width: `${width}px` }} />
+            ))}
           </colgroup>
           <thead>
             <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600 tracking-wider">
@@ -1049,10 +1070,10 @@ export function LenhCatListView({
                         </div>
                       </td>
 
-                      {/* CỘT RIÊNG: MÃ SẢN PHẨM (Badge tím pastel tinh tế, chuyên nghiệp) */}
-                      <td className="py-2.5 px-2 text-center">
+                      {/* CỘT RIÊNG: MÃ SẢN PHẨM */}
+                      <td className="py-2.5 px-1.5 text-center align-middle">
                         {lc.maSP ? (
-                          <span className="font-mono font-bold text-xs text-indigo-700 bg-indigo-50/90 px-2 py-0.5 rounded-md border border-indigo-200/80 shadow-2xs inline-block tracking-wide">
+                          <span className="font-mono font-bold text-xs text-indigo-700 bg-indigo-50/90 px-2 py-0.5 rounded-md border border-indigo-200/80 shadow-2xs inline-block max-w-full whitespace-normal break-words leading-tight text-center tracking-wide">
                             {lc.maSP}
                           </span>
                         ) : (
@@ -1061,16 +1082,16 @@ export function LenhCatListView({
                       </td>
 
                       {/* CỘT RIÊNG: LOẠI SẢN PHẨM (Áo trụ, Áo cổ tròn, Bộ trụ, Bộ tròn...) */}
-                      <td className="py-2.5 px-2 text-center">
-                        <span className={`font-bold text-xs px-2.5 py-1 rounded-md border shadow-2xs inline-block tracking-wide whitespace-nowrap ${loaiInfo.style}`}>
+                      <td className="py-2.5 px-1.5 text-center align-middle">
+                        <span className={`font-bold text-xs px-2 py-1 rounded-md border shadow-2xs inline-block max-w-full whitespace-normal break-words leading-tight text-center tracking-wide ${loaiInfo.style}`}>
                           {loaiInfo.label}
                         </span>
                       </td>
 
                       {/* CỘT RIÊNG: THƯƠNG HIỆU (Man PJ / Polomimin) */}
-                      <td className="py-2.5 px-2 text-center">
+                      <td className="py-2.5 px-1.5 text-center align-middle">
                         {lc.thuongHieu ? (
-                          <span className={`font-bold text-xs px-2.5 py-1 rounded-md border shadow-2xs inline-block tracking-wide whitespace-nowrap ${
+                          <span className={`font-bold text-xs px-2 py-1 rounded-md border shadow-2xs inline-block max-w-full whitespace-normal break-words leading-tight text-center tracking-wide ${
                             lc.thuongHieu === "ManPJ"
                               ? "bg-indigo-50 text-indigo-700 border-indigo-200"
                               : "bg-emerald-50 text-emerald-700 border-emerald-200"
@@ -1083,16 +1104,16 @@ export function LenhCatListView({
                       </td>
 
                       {/* Lệnh cắt & Tên sản phẩm */}
-                      <td className="py-2.5 px-2">
+                      <td className="py-2.5 px-2 align-middle">
                         <div className="min-w-0 pr-1">
-                          <div className="flex items-center gap-1.5 mb-1">
-                            <span className="font-mono font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded text-[11px] border border-teal-200/80">
+                          <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                            <span className="font-mono font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded text-[11px] border border-teal-200/80 whitespace-nowrap inline-block">
                               {lc.id}
                             </span>
                           </div>
-                          <div 
+                          <div
                             onClick={() => onActionClick?.(lc)}
-                            className="font-bold text-slate-900 text-sm truncate cursor-pointer hover:text-teal-700 transition-colors leading-snug" 
+                            className="font-bold text-slate-900 text-sm whitespace-normal break-words cursor-pointer hover:text-teal-700 transition-colors leading-snug"
                             title={`${lc.tenSP} - Nhấp để xem/sửa`}
                           >
                             {lc.tenSP}
@@ -1143,20 +1164,20 @@ export function LenhCatListView({
                       </td>
 
                       {/* Người phụ trách */}
-                      <td className="py-2.5 px-2">
-                        <div className="flex items-center gap-1.5 text-xs text-slate-700 font-medium truncate" title={metrics.nguoiTen}>
-                          <User className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                          <span className="truncate">{metrics.nguoiTen}</span>
+                      <td className="py-2.5 px-2 align-middle">
+                        <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
+                          <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                          <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
                         </div>
                       </td>
 
                       {/* Trạng thái */}
-                      <td className="py-2.5 px-2 text-center">
+                      <td className="py-2.5 px-1.5 text-center align-middle">
                         {stage === "lenh-cat" && onChangeStatusClick ? (
                           <select
                             value={lc.trangThai}
                             onChange={(e) => onChangeStatusClick(lc, e.target.value as TrangThaiLenhCat)}
-                            className="w-full max-w-[100px] px-1.5 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 text-[11px] focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
+                            className="w-full max-w-[96px] px-1.5 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 text-[11px] focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
                             title="Đổi trạng thái lệnh cắt"
                           >
                             {(["Nhap", "DaTao", "DangCat", "HoanThanh", "ChuyenTiep"] as TrangThaiLenhCat[]).map((k) => (
@@ -1164,9 +1185,9 @@ export function LenhCatListView({
                             ))}
                           </select>
                         ) : (
-                          <span className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full font-bold border shadow-2xs ${style.bg} ${style.text}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
-                            {TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}
+                          <span className={`inline-flex items-center justify-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-bold border shadow-2xs max-w-full whitespace-normal leading-tight text-center ${style.bg} ${style.text}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
+                            <span>{TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}</span>
                           </span>
                         )}
                       </td>
@@ -1240,21 +1261,21 @@ export function LenhCatListView({
                           </div>
                         ) : inTheuState.status === "missing_logo" ? (
                           <span
-                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 text-[11px] font-semibold whitespace-nowrap"
+                            className="inline-flex items-center justify-center max-w-full px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 text-[11px] font-semibold whitespace-normal break-words leading-tight text-center"
                             title={`${inTheuState.stageLabel} — Chưa tải hình mẫu In/Thêu`}
                           >
                             {inTheuState.stageLabel} · Chưa có mẫu
                           </span>
                         ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-semibold whitespace-nowrap">
+                          <span className="inline-flex items-center justify-center max-w-full px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-semibold whitespace-normal break-words leading-tight text-center">
                             Không có in / thêu
                           </span>
                         )}
                       </td>
 
                       {/* Thao tác */}
-                      <td className="py-2.5 px-2 text-right">
-                        <div className="flex items-center justify-end gap-1.5 flex-nowrap">
+                      <td className="py-2.5 px-2 text-right align-middle">
+                        <div className="flex items-center justify-end gap-1 flex-wrap">
                           {/* Sửa */}
                           <button
                             onClick={() => onActionClick?.(lc)}

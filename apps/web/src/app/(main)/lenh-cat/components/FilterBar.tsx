@@ -111,7 +111,7 @@ export function FilterBar({
 
         {/* Action Buttons */}
         <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto shrink-0">
-          <button onClick={onCreateCD} className="px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all border border-violet-200 text-violet-600 bg-violet-50 hover:bg-violet-100 hover:border-violet-300 text-center whitespace-nowrap">
+          <button onClick={onCreateCD} className="px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all border border-[#0F3D4C]/25 text-[#0F3D4C] bg-[#0F3D4C]/5 hover:bg-[#0F3D4C]/10 hover:border-[#0F3D4C]/40 text-center whitespace-nowrap">
             + Mẫu công đoạn
           </button>
           <button onClick={onCreateCP} className="px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all border border-emerald-200 text-emerald-600 bg-emerald-50 hover:bg-emerald-100 hover:border-emerald-300 text-center whitespace-nowrap">
@@ -272,7 +272,7 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
               <Layers className="w-4 h-4" />
             </span>
             <span>Danh sách mẫu đã lưu</span>
-            <span className="px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300 text-xs font-bold">
+            <span className="px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200/80 dark:bg-teal-950/60 dark:text-teal-300 text-xs font-bold">
               {dsMauCongDoan.length} công đoạn
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-xs font-bold">
@@ -322,7 +322,7 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                           ? "border-[#0F3D4C]/50 ring-2 ring-[#0F3D4C]/10"
                           : isStandard
                             ? "border-slate-200/90 dark:border-slate-700 hover:border-teal-300"
-                            : "border-violet-200/90 dark:border-violet-800 hover:border-violet-400"
+                            : "border-sky-200/90 dark:border-sky-800 hover:border-sky-400"
                       }`}
                     >
                       {/* Top Header Band */}
@@ -330,14 +330,14 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                         className={`px-4 py-3 border-b flex items-start justify-between gap-2 ${
                           isStandard
                             ? "bg-gradient-to-r from-slate-50/90 via-white to-teal-50/40 dark:from-slate-800/80 dark:to-slate-900 border-slate-100 dark:border-slate-800"
-                            : "bg-gradient-to-r from-violet-50/70 via-white to-fuchsia-50/30 dark:from-violet-950/30 dark:to-slate-900 border-violet-100 dark:border-violet-900/50"
+                            : "bg-gradient-to-r from-sky-50/60 via-white to-slate-50/50 dark:from-sky-950/30 dark:to-slate-900 border-sky-100 dark:border-sky-900/50"
                         }`}
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span
                               className={`w-2 h-2 rounded-full shrink-0 ${
-                                isStandard ? "bg-[#0F3D4C] dark:bg-teal-400" : "bg-violet-500"
+                                isStandard ? "bg-[#0F3D4C] dark:bg-teal-400" : "bg-sky-600"
                               }`}
                             />
                             <h5 className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
@@ -348,8 +348,8 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
                                 isStandard
-                                  ? "bg-teal-50 text-teal-700 border border-teal-200/80 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800"
-                                  : "bg-violet-50 text-violet-700 border border-violet-200/80 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800"
+                                  ? "bg-teal-50 text-teal-800 border border-teal-200/80 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800"
+                                  : "bg-sky-50 text-sky-700 border border-sky-200/80 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800"
                               }`}
                             >
                               {isStandard ? "Chuẩn 10 bước" : "Tùy chỉnh"}
@@ -407,34 +407,34 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                         <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
                           {summary.noiBoDonGia > 0 && (
                             <div
-                              className="h-full bg-teal-500"
+                              className="h-full bg-teal-600"
                               style={{ width: `${noiBoPct}%` }}
                             />
                           )}
                           {summary.ngoaiDonGia > 0 && (
                             <div
-                              className="h-full bg-fuchsia-500"
+                              className="h-full bg-amber-500"
                               style={{ width: `${ngoaiPct}%` }}
                             />
                           )}
                         </div>
 
                         <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                          <div className="rounded-lg bg-teal-50/60 dark:bg-teal-950/30 border border-teal-100 dark:border-teal-900/50 px-2 py-1.5">
-                            <div className="flex items-center gap-1 text-teal-700 dark:text-teal-300 font-semibold">
-                              <Building2 className="w-3 h-3 shrink-0" />
+                          <div className="rounded-lg bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-900/50 px-2.5 py-1.5">
+                            <div className="flex items-center gap-1 text-teal-800 dark:text-teal-300 font-semibold">
+                              <Building2 className="w-3 h-3 shrink-0 text-teal-600" />
                               <span>Nội bộ ({summary.noiBoCount})</span>
                             </div>
-                            <div className="font-bold text-teal-900 dark:text-teal-100 tabular-nums mt-0.5">
+                            <div className="font-bold text-slate-900 dark:text-teal-100 tabular-nums mt-0.5">
                               {summary.noiBoDonGia.toLocaleString("vi-VN")}đ
                             </div>
                           </div>
-                          <div className="rounded-lg bg-fuchsia-50/60 dark:bg-fuchsia-950/30 border border-fuchsia-100 dark:border-fuchsia-900/50 px-2 py-1.5">
-                            <div className="flex items-center gap-1 text-fuchsia-700 dark:text-fuchsia-300 font-semibold">
-                              <Factory className="w-3 h-3 shrink-0" />
+                          <div className="rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50 px-2.5 py-1.5">
+                            <div className="flex items-center gap-1 text-amber-800 dark:text-amber-300 font-semibold">
+                              <Factory className="w-3 h-3 shrink-0 text-amber-600" />
                               <span>GC ngoài ({summary.ngoaiCount})</span>
                             </div>
-                            <div className="font-bold text-fuchsia-900 dark:text-fuchsia-100 tabular-nums mt-0.5">
+                            <div className="font-bold text-slate-900 dark:text-amber-100 tabular-nums mt-0.5">
                               {summary.ngoaiDonGia.toLocaleString("vi-VN")}đ
                             </div>
                           </div>
@@ -447,13 +447,14 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                             return (
                               <span
                                 key={idx}
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
-                                  out
-                                    ? "bg-fuchsia-50/70 text-fuchsia-700 border-fuchsia-200/60 dark:bg-fuchsia-950/40 dark:text-fuchsia-300"
-                                    : "bg-slate-50 text-slate-700 border-slate-200/80 dark:bg-slate-800 dark:text-slate-300"
-                                }`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-50 text-slate-700 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-300"
                               >
-                                <span className="opacity-55">{idx + 1}.</span>
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    out ? "bg-amber-500" : "bg-teal-600"
+                                  }`}
+                                />
+                                <span className="text-slate-400">{idx + 1}.</span>
                                 {k.tenCongDoan}
                               </span>
                             );
@@ -494,7 +495,7 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                                   <span
                                     className={`w-5 h-5 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0 ${
                                       out
-                                        ? "bg-fuchsia-100 text-fuchsia-700"
+                                        ? "bg-amber-100 text-amber-800"
                                         : "bg-teal-100 text-teal-800"
                                     }`}
                                   >
@@ -508,8 +509,8 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                                       <span
                                         className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
                                           out
-                                            ? "bg-fuchsia-50 text-fuchsia-700"
-                                            : "bg-teal-50 text-teal-700"
+                                            ? "bg-amber-50 text-amber-800 border border-amber-200/70"
+                                            : "bg-teal-50 text-teal-800 border border-teal-200/70"
                                         }`}
                                       >
                                         {out ? "GC ngoài" : "Nội bộ"}
