@@ -27,10 +27,10 @@ import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
 import { SearchableFabricSelect } from "@/components/ui/SearchableFabricSelect";
 import {
+  applySelectedFabricToMau,
   isMayAoStageEntry,
   isMayQuanStageEntry,
   mergeManualOutsourceIntoTemplateStages,
-  resolveFabricColorForSku,
   upsertOutsourceStageInPhanCong,
 } from "@/lib/lenh-cat-stage-sync";
 import {
@@ -1708,18 +1708,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
     const mauHienTai = dsMau[idx];
     const donGiaKho = vai.donGia || 0;
-    // Tự cập nhật tên màu theo mã vải/SKU vừa chọn — chỉ điền khi ô tên màu còn trống,
-    // để không ghi đè tên màu đã gõ tay trước đó. Đồng thời khi chọn ÁO - Kho Vải,
-    // tự hiển thị tên màu vải vào Mã SKU Biến Thể để không phải nhập tay.
-    const tenMauTuVai = resolveFabricColorForSku(vai);
-    const mauMoi: MauVai = {
-      ...mauHienTai,
-      ...(!mauHienTai.ten?.trim() && tenMauTuVai ? { ten: tenMauTuVai } : {}),
-      ...(phan === "ao" && tenMauTuVai ? { maSKU: tenMauTuVai } : {}),
-      ...(phan === "quan"
-        ? { maVaiQuan: maVai, donGiaVaiQuan: donGiaKho }
-        : { maVai, donGiaVai: donGiaKho }),
-    };
+    const mauMoi: MauVai = applySelectedFabricToMau(mauHienTai, vai, phan);
 
     const dinhMuc = phan === "quan" ? mauHienTai.dinhMucQuan || 0 : mauHienTai.dinhMuc || 0;
     if (mauHienTai.slDuKien > 0 && dinhMuc > 0) {
