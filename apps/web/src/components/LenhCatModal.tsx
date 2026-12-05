@@ -84,6 +84,14 @@ import {
   type ProductBomItem,
 } from "@/app/(main)/kho-phu-lieu/bom-stats-utils";
 import { loadBomFromSupabase } from "@/app/(main)/kho-phu-lieu/bom-stats-storage";
+import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
+import {
+  KHO_PHU_LIEU_UPDATED_EVENT,
+  loadKhoPhuLieuLightweight,
+  readCachedAccessoryInventory,
+  shouldDeductAccessoryStockOnSave,
+  truTonKhoPhuLieuTheoLenhCat,
+} from "@/lib/kho-phu-lieu-sync";
 import { AddSizeRatioModal } from "@/app/(main)/kho-thanh-pham/components/AddSizeRatioModal";
 
 type NhanVienOption = { ma: string; ten: string; boPhan?: string; ghiChu?: string; sdt?: string };
@@ -925,38 +933,47 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
   const khoVaiColorOptions = useMemo(() => buildKhoVaiColorOptions(khoVaiReals), [khoVaiReals]);
 
-  const { data: rawKho } = useSupabaseSync<any>("mimin_kho_all_real", "kho");
-  const khoPhuLieuReals = useMemo(() => {
-    const phuLieu = rawKho ? rawKho.filter((x: any) => x.loai === "Phu lieu") : [];
-    if (phuLieu.length > 0) {
-      return phuLieu.map((r: any) => ({
-        maVT: r.sku || "",
-        tenVT: r.tenVt || "",
-        mauSac: r.mauSac || "",
-        dvt: r.dvt || "cái",
-        donGia: Number(r.donGia) || 0,
-        loai: r.loaiChiTiet || "Phụ liệu",
-        tonKho: Number(r.tonKho) || 0,
-        tonToiThieu: Number(r.tonToiThieu) || 0,
-        kho: "Kho phụ liệu",
-        ghiChu: r.ghiChu || "",
-        soCayNhap: Number(r.soCayNhap) || 0,
-        tonCay: Number(r.tonCay) || 0,
-        tenChuan: r.tenVt || "",
-        maMoi: r.maMoi || "",
-      }));
-    }
+  const [khoPhuLieuReals, setKhoPhuLieuReals] = useState<KhoAccessoryItem[]>(() =>
+    readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[])
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const refreshKhoPhuLieu = () => {
+      loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[])
+        .then((res) => {
+          if (active && res.items.length > 0) {
+            setKhoPhuLieuReals(res.items);
+          }
+        })
+        .catch(() => {});
+    };
+
+    setKhoPhuLieuReals(readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[]));
+    refreshKhoPhuLieu();
+
     if (typeof window !== "undefined") {
-      try {
-        const cachedRaw = localStorage.getItem("mimin_kho_phuLieu_custom");
-        if (cachedRaw) {
-          const parsed = JSON.parse(cachedRaw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
+      window.addEventListener("mimin_auth_changed", refreshKhoPhuLieu);
+      window.addEventListener(KHO_PHU_LIEU_UPDATED_EVENT, refreshKhoPhuLieu);
     }
-    return KHO_VAT_TU;
-  }, [rawKho]);
+
+    const channel = supabase
+      ?.channel(`lenh-cat-kpl-${Math.random().toString(36).slice(2)}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "kho" }, () => {
+        refreshKhoPhuLieu();
+      })
+      .subscribe();
+
+    return () => {
+      active = false;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mimin_auth_changed", refreshKhoPhuLieu);
+        window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, refreshKhoPhuLieu);
+      }
+      if (channel && supabase) void supabase.removeChannel(channel);
+    };
+  }, [isOpen]);
 
   const [bomState, setBomState] = useState<{
     items: ProductBomItem[];
@@ -965,6 +982,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   }>({ items: [], initialized: false, loaded: false });
 
   useEffect(() => {
+    if (!isOpen) return;
     let active = true;
     loadBomFromSupabase()
       .then((res) => {
@@ -977,7 +995,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     return () => {
       active = false;
     };
-  }, [editId]);
+  }, [editId, isOpen]);
 
   const { user } = useSession();
   const editing = editId ? dsLenhCat.find((l) => l.id === editId) : null;
@@ -2154,7 +2172,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
       setDsPhuLieu((prev) => {
         const withPressing = applyShirtPressingDefaults(prev, loaiSP, effectiveOrderQty, khoPhuLieuReals);
-        const next = reconcileDsPhuLieuWithKho(withPressing, khoPhuLieuReals, dsMau);
+        const next = reconcileDsPhuLieuWithKho(withPressing, khoPhuLieuReals, dsMau, {
+          loaiSP,
+          bomItems: bomState.items,
+        });
         const same =
           next.length === prev.length &&
           next.every(
@@ -2184,7 +2205,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         addMissing: false,
         removeUnneededEpKeoTru: false,
       });
-      next = reconcileDsPhuLieuWithKho(next, khoPhuLieuReals, dsMau);
+      next = reconcileDsPhuLieuWithKho(next, khoPhuLieuReals, dsMau, {
+        loaiSP,
+        bomItems: bomState.items,
+      });
 
       if (qtyChanged) {
         next = next.map((row) => {
@@ -2215,7 +2239,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         );
       return same ? prev : next;
     });
-  }, [isOpen, editId, editing, draftLoaded, loaiSP, effectiveOrderQty, khoPhuLieuReals]);
+  }, [isOpen, editId, editing, draftLoaded, loaiSP, effectiveOrderQty, khoPhuLieuReals, bomState.items]);
 
   // GIA CÔNG SẢN XUẤT (công đoạn gia công) KHÔNG còn tự động điền mẫu mặc định khi
   // tạo lệnh cắt mới — bảng để trắng, anh tự bấm chọn mẫu công đoạn (dropdown) hoặc
@@ -2258,8 +2282,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     dsPhuLieu.forEach((p) => {
       if (p.maPL && p.soLuong) {
         const v = khoPhuLieuReals.find(x => x.maVT === p.maPL);
-        if (!v && (isEpKeoTruRow(p) || isEpNhanRow(p))) return;
-        const tonKhoThuc = v ? (v.tonKho || 1000) : 1000;
+        if (!v) return;
+        if (isEpKeoTruRow(p) && (Number(v.tonKho) || 0) <= 0) return;
+        const tonKhoThuc = Number(v.tonKho) || 0;
         if (p.soLuong > tonKhoThuc) {
           alerts.push(`Thiếu phụ liệu ${p.tenPL}: Cần ${p.soLuong}, chỉ còn ${tonKhoThuc}`);
         }
@@ -2376,12 +2401,19 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       hasBomConfig: currentInitialized,
     });
     const withPressing = applyShirtPressingDefaults(bomRows, loaiSP, effectiveOrderQty, khoPhuLieuReals);
+    const bomForType = bomProductType
+      ? currentBomItems.filter((item) => item.loaiSP === bomProductType)
+      : [];
     const rows = applyLenhCatAccessoryDefaults(
       withPressing,
       loaiSP,
       effectiveOrderQty,
       khoPhuLieuReals,
-      KHO_VAT_TU
+      KHO_VAT_TU,
+      {
+        bomItems: currentBomItems,
+        preferRealKhoOnly: currentInitialized && bomForType.length > 0,
+      }
     );
     prevLoaiSPForPressingRef.current = loaiSP;
     prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
@@ -2557,9 +2589,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     savingRef.current = true;
     setIsSaving(true);
     try {
-    // Giữ lại dấu vết kg vải đã trừ kho của lệnh (nếu có) — nếu không truyền lại thì
-    // suaLenhCat sẽ ghi đè bangCOGS và làm mất, dẫn tới lần chuyển khâu sau bị trừ đúp.
-    const khoDaTruCu = (editing?.bangCOGS as BangCOGS | undefined)?.khoDaTru || {};
+    // Giữ lại dấu vết kg vải & phụ liệu đã trừ kho của lệnh (nếu có) — nếu không
+    // truyền lại thì suaLenhCat sẽ ghi đè bangCOGS và làm mất, dẫn tới trừ đúp.
+    const editingCogs = editing?.bangCOGS as BangCOGS | undefined;
+    const khoDaTruCu = editingCogs?.khoDaTru || {};
+    const phuLieuDaTruCu = editingCogs?.phuLieuDaTru;
     const cogsData: BangCOGS = {
       tongTienVai,
       tongTienPhuLieu,
@@ -2567,6 +2601,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       tongChiPhiCoDinh,
       giaVonBinhQuan,
       ...(Object.keys(khoDaTruCu).length > 0 ? { khoDaTru: khoDaTruCu } : {}),
+      ...(phuLieuDaTruCu !== undefined ? { phuLieuDaTru: phuLieuDaTruCu } : {}),
     };
 
     const finalDsMau = dsMau.map(m => {
@@ -2726,9 +2761,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       localStorage.removeItem("lenhCatDraft");
     }
 
+    let nextKhoDaTru: Record<string, number> | undefined;
+    let nextPhuLieuDaTru: Record<string, number> | undefined;
+
     // TRỪ TỒN KHO VẢI — chỉ khi "Lưu & chuyển khâu" (lệnh đã đẩy xuống xưởng).
-    // Lưu nháp / Hoàn tất lệnh KHÔNG trừ kho. Chạy sau khi lệnh đã lưu thành công để
-    // nếu bước trừ kho có lỗi thì dữ liệu lệnh vẫn còn, lần lưu sau tự trừ bù phần thiếu.
+    // Lưu nháp / Hoàn tất lệnh KHÔNG trừ kho vải.
     if (status === "ChuyenTiep" && lenhIdDaLuu) {
       try {
         const kq = await truTonKhoVaiTheoLenhCat({
@@ -2738,11 +2775,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           khoDaTruCu,
           nguoiThucHien: user?.email || user?.name || "system",
         });
-
-        // Ghi lại số kg đã trừ để lần chuyển khâu sau chỉ xử lý phần chênh lệch.
-        await suaLenhCat(lenhIdDaLuu, {
-          bangCOGS: { ...cogsData, khoDaTru: kq.khoDaTruMoi },
-        }, user || getFallbackUser());
+        nextKhoDaTru = kq.khoDaTruMoi;
 
         if (kq.daXuat.length > 0) {
           toast.success(`📦 Đã trừ kho vải theo định mức:\n• ${kq.daXuat.join("\n• ")}`, { duration: 7000 });
@@ -2759,6 +2792,69 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         } catch { /* đồng bộ lại tồn kho hiển thị, lỗi ở đây không ảnh hưởng số liệu đã ghi */ }
       } catch (e: any) {
         toast.error(`Lệnh đã lưu nhưng chưa trừ được kho vải: ${e?.message || e}. Mở lại lệnh và bấm "Lưu & chuyển khâu" để trừ bù.`, { duration: 10000 });
+      }
+    }
+
+    // TRỪ TỒN KHO PHỤ LIỆU — tự động trừ chính xác theo số lượng vật tư khi tạo / hoàn tất /
+    // chuyển khâu lệnh cắt (Lưu nháp KHÔNG trừ). Dùng bangCOGS.phuLieuDaTru chống trừ đúp.
+    if (
+      lenhIdDaLuu &&
+      shouldDeductAccessoryStockOnSave({
+        status,
+        editingTrangThai: editing?.trangThai,
+        editingPhuLieuDaTru: phuLieuDaTruCu,
+      })
+    ) {
+      try {
+        const kqPL = await truTonKhoPhuLieuTheoLenhCat({
+          lenhId: lenhIdDaLuu,
+          dsPhuLieu: finalDsPhuLieu,
+          isBo,
+          phuLieuDaTruCu: phuLieuDaTruCu || {},
+          khoPhuLieuList: khoPhuLieuReals,
+          standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
+          nguoiThucHien: user?.email || user?.name || "system",
+        });
+        nextPhuLieuDaTru = kqPL.phuLieuDaTruMoi;
+
+        if (kqPL.daXuat.length > 0) {
+          toast.success(`🧵 Đã trừ tồn kho phụ liệu:\n• ${kqPL.daXuat.join("\n• ")}`, { duration: 7000 });
+        }
+        if (kqPL.daHoan.length > 0) {
+          toast.info(`↩️ Đã hoàn phụ liệu về kho (lệnh điều chỉnh):\n• ${kqPL.daHoan.join("\n• ")}`, { duration: 7000 });
+        }
+        if (kqPL.loi.length > 0) {
+          toast.warning(`⚠️ Trừ kho phụ liệu chưa trọn vẹn:\n• ${kqPL.loi.join("\n• ")}`, { duration: 10000 });
+        }
+        if (Object.keys(kqPL.tonKhoSauTru).length > 0) {
+          setKhoPhuLieuReals((prev) =>
+            prev.map((item) =>
+              kqPL.tonKhoSauTru[item.maVT] !== undefined
+                ? { ...item, tonKho: kqPL.tonKhoSauTru[item.maVT] }
+                : item
+            )
+          );
+        }
+      } catch (e: any) {
+        toast.error(`Lệnh đã lưu nhưng chưa trừ được kho phụ liệu: ${e?.message || e}. Mở lại lệnh và lưu lại để trừ bù.`, { duration: 10000 });
+      }
+    }
+
+    if (lenhIdDaLuu && (nextKhoDaTru !== undefined || nextPhuLieuDaTru !== undefined)) {
+      try {
+        await suaLenhCat(
+          lenhIdDaLuu,
+          {
+            bangCOGS: {
+              ...cogsData,
+              ...(nextKhoDaTru !== undefined ? { khoDaTru: nextKhoDaTru } : {}),
+              ...(nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: nextPhuLieuDaTru } : {}),
+            },
+          },
+          user || getFallbackUser()
+        );
+      } catch (e) {
+        console.warn("[lenh-cat] Không lưu được dấu vết trừ kho vào bangCOGS:", e);
       }
     }
 
