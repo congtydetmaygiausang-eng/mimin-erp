@@ -153,7 +153,7 @@ export function MauCDModal({
   return (
     <>
       <div className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-3 sm:p-4`}>
-        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700 animate-in zoom-in-95">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700 animate-in zoom-in-95">
           {/* Header */}
           <div className="bg-gradient-to-r from-[#0F3D4C] to-[#1a5668] text-white px-5 py-4 flex items-start justify-between gap-3 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
@@ -268,9 +268,9 @@ export function MauCDModal({
           <div className="flex-1 overflow-y-auto px-5 py-3 space-y-2 bg-white dark:bg-slate-900">
             <div className="hidden sm:grid grid-cols-12 gap-2 px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
               <div className="col-span-2">Thứ tự</div>
-              <div className="col-span-4">Công đoạn</div>
+              <div className="col-span-5">Công đoạn &amp; Phụ trách</div>
               <div className="col-span-2 text-center">Phân loại</div>
-              <div className="col-span-3 text-right">Đơn giá / SP</div>
+              <div className="col-span-2 text-right">Đơn giá / SP</div>
               <div className="col-span-1 text-center">Xóa</div>
             </div>
 
@@ -332,28 +332,28 @@ export function MauCDModal({
                       </div>
                     </div>
 
-                    {/* Stage Name + Default Assignee hint */}
-                    <div className="sm:col-span-4 min-w-0">
-                      <input
-                        aria-label={`Tên công đoạn B${index + 1}`}
-                        className="w-full text-sm font-semibold text-slate-800 dark:text-white bg-transparent border-b border-dashed border-slate-300 dark:border-slate-600 focus:border-teal-600 focus:outline-none py-0.5"
-                        value={stageName}
-                        onChange={(e) => {
-                          const nextTen = e.target.value;
-                          setNewMauCD((prev) => ({
-                            ...prev,
-                            giaCong: (prev.giaCong || []).map((row: any, idx: number) =>
-                              idx === index ? { ...row, tenCongDoan: nextTen } : row
-                            ),
-                          }));
-                        }}
-                      />
-                      {item?.nguoiTen && (
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          Mặc định: {item.nguoiTen}
-                        </div>
-                      )}
-                    </div>
+            {/* Stage Name + Default Assignee */}
+            <div className="sm:col-span-5 min-w-0">
+              <input
+                aria-label={`Tên công đoạn B${index + 1}`}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-800 dark:text-white focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 focus:outline-none transition"
+                value={stageName}
+                onChange={(e) => {
+                  const nextTen = e.target.value;
+                  setNewMauCD((prev) => ({
+                    ...prev,
+                    giaCong: (prev.giaCong || []).map((row: any, idx: number) =>
+                      idx === index ? { ...row, tenCongDoan: nextTen } : row
+                    ),
+                  }));
+                }}
+              />
+              {item?.nguoiTen && (
+                <div className="text-[11px] text-slate-500 truncate mt-1 px-0.5">
+                  Phụ trách mặc định: <span className="font-medium text-slate-600 dark:text-slate-300">{item.nguoiTen}</span>
+                </div>
+              )}
+            </div>
 
                     {/* Noi bo / GC ngoai Toggle */}
                     <div className="sm:col-span-2 flex sm:justify-center">
@@ -390,7 +390,7 @@ export function MauCDModal({
                     </div>
 
                     {/* Unit Price */}
-                    <div className="sm:col-span-3 flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1 focus-within:border-teal-500">
+                    <div className="sm:col-span-2 flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-500/20">
                       <input
                         type="number"
                         min={0}
