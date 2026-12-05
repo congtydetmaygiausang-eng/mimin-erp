@@ -13,6 +13,7 @@ export { ScopeBadge, type ScopeBadgeProps } from "./ScopeBadge";
 export { CrudModal, type FieldDef } from "./CrudModal";
 export { ImageUploader, type UploadedFile } from "./ImageUploader";
 export { LenhCatColorCards } from "./LenhCatColorCards";
+export { BrandLogoBadge, BrandLogoIcon, resolveBrandLogoMeta, type BrandLogoMeta } from "./BrandLogoBadge";
 export { LenhCatCardV2 } from "./LenhCatCardV2";
 export { LenhCatListView, LenhCatTableView, type StageKey } from "./LenhCatTableView";
 export { ChiTietMauHistoryModal } from "./ChiTietMauHistoryModal";
@@ -29,4 +30,4 @@ export {
   cleanDigits,
   parseCustomerName,
   scoreCustomer,
-} from "./SearchableCustomerSelect";
+} from "./SearchableCustomerSelect";

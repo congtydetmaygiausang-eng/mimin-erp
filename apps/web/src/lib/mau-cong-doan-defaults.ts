@@ -419,3 +419,106 @@ export function sortStagesByStandardOrder<T extends { id?: string; tenCongDoan?:
     .sort((a, b) => a.rank - b.rank || a.originalIndex - b.originalIndex)
     .map((entry) => entry.stage);
 }
+
+function normalizeTemplateLabel(value?: string): string {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .trim()
+    .toLowerCase();
+}
+
+const LOAI_SP_TEMPLATE_SPEC: Record<string, { id: string; aliases: readonly string[] }> = {
+  AoCoTron: { id: "MCD-AO-TRON", aliases: ["ao tron", "ao co tron"] },
+  AoTru: { id: "MCD-AO-TRU", aliases: ["ao tru", "ao polo"] },
+  AoPolo: { id: "MCD-AO-TRU", aliases: ["ao tru", "ao polo"] },
+  BoCoTron: { id: "MCD-BO-TRON", aliases: ["bo tron", "bo co tron"] },
+  BoTru: { id: "MCD-BO-TRU", aliases: ["bo tru", "bo co tru"] },
+};
+
+/**
+ * Resolves the configured stage template from `dsMauCongDoan` matching `loaiSP`
+ * (preferring canonical ID such as `MCD-AO-TRU`, with accent-insensitive name fallback),
+ * returning an immutable clone of its stages or `null` when `loaiSP` has no template mapping.
+ */
+export function resolveMauCongDoanForLoaiSP<T extends StandardMauCongDoanItem>(
+  templates: readonly T[] | null | undefined,
+  loaiSP?: string
+): { id: string; template: T; giaCong: StandardCongDoanItem[] } | null {
+  const key = String(loaiSP || "").trim();
+  const spec = LOAI_SP_TEMPLATE_SPEC[key];
+  if (!spec || !Array.isArray(templates) || templates.length === 0) {
+    return null;
+  }
+
+  const byId = templates.find((item) => item && item.id === spec.id);
+  const byExactName =
+    byId ||
+    templates.find((item) => {
+      if (!item?.ten) return false;
+      const normalizedName = normalizeTemplateLabel(item.ten);
+      return spec.aliases.some((alias) => normalizedName === alias);
+    });
+  const matched =
+    byExactName ||
+    templates.find((item) => {
+      if (!item?.ten) return false;
+      const normalizedName = normalizeTemplateLabel(item.ten);
+      return spec.aliases.some((alias) => normalizedName.includes(alias));
+    });
+
+  if (!matched) return null;
+
+  return {
+    id: matched.id,
+    template: matched,
+    giaCong: cloneGiaCongStages(matched.giaCong),
+  };
+}
+
+export interface ShouldAutoApplyMauCongDoanParams {
+  isOpen: boolean;
+  isEditing: boolean;
+  draftLoaded: boolean;
+  editLoaded: boolean;
+  trangThai?: string;
+  isLoaiSPChanged: boolean;
+  isAutoAppliedSynced: boolean;
+  currentMauCongDoan?: string;
+  currentPhanCongLength: number;
+  userEditedPhanCong: boolean;
+}
+
+/**
+ * Determines whether selecting or initializing `loaiSP` should populate `mauCongDoan`
+ * and `phanCong` from `dsMauCongDoan`, while protecting non-draft orders and manual edits.
+ */
+export function shouldAutoApplyMauCongDoanForLoaiSP(
+  params: ShouldAutoApplyMauCongDoanParams
+): boolean {
+  if (!params.isOpen) return false;
+
+  if (params.isEditing) {
+    if (!params.editLoaded) return false;
+    const isDraftEdit = !params.trangThai || params.trangThai === "Nhap";
+    if (!isDraftEdit) return false;
+    if (params.isLoaiSPChanged) return true;
+    if (params.isAutoAppliedSynced && !params.userEditedPhanCong) return true;
+    return (
+      !params.userEditedPhanCong &&
+      !String(params.currentMauCongDoan || "").trim() &&
+      params.currentPhanCongLength === 0
+    );
+  }
+
+  if (!params.draftLoaded) return false;
+  if (params.isLoaiSPChanged) return true;
+  if (params.isAutoAppliedSynced && !params.userEditedPhanCong) return true;
+
+  return (
+    !params.userEditedPhanCong &&
+    !String(params.currentMauCongDoan || "").trim() &&
+    params.currentPhanCongLength === 0
+  );
+}

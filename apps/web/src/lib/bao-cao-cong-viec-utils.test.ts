@@ -10,6 +10,7 @@ import {
   mergeDinhMucKhau,
   normalizeBaoCaoFromDB,
   sanitizeReportDrafts,
+  serializeBaoCaoChiTietToDB,
   summarizeCompanyProduction,
   summarizeEmployeePerformance,
   type BaoCaoCongViecRecord,
@@ -392,4 +393,104 @@ test("summarizeEmployeePerformance & formatters aggregate notes, work details, a
   const csv = buildWorkReportsCsv(reports);
   assert(csv.includes("Ghi chú gửi công ty"));
   assert(csv.includes("Máy ủi hơi cần thay phớt"));
+});
+
+test("cat spread tables/codes/status, khuy_nut models + total shirts, khac custom task & JSONB round-trip", () => {
+  const { valid, errors } = sanitizeReportDrafts([
+    {
+      khau: "cat",
+      sanLuong: 450,
+      soBanTrai: 3,
+      soMaCat: 2,
+      catMaList: [
+        { maHang: "BPJ-347", daTraiXong: true },
+        { maHang: "TINA-17", daTraiXong: false },
+      ],
+      soGioLam: 8.5,
+      ghiChu: "TINA-17 còn 1 bàn trải tiếp sáng mai",
+    },
+    {
+      khau: "khuy_nut",
+      sanLuong: "",
+      soMauKhuyNut: 4,
+      tongSoAo: 320,
+      maHangList: ["A-LONG-01", "BPJ-341"],
+      mauSac: "ĐEN CM, TRẮNG",
+      soGioLam: 8.5,
+    },
+    {
+      khau: "khac",
+      tenCongViec: "Hỗ trợ tổ may kiểm hàng phụ",
+      maHangList: ["BPJ-347"],
+      sanLuong: "",
+      soGioLam: 4,
+    },
+    {
+      // Khác missing tenCongViec should fail validation
+      khau: "khac",
+      tenCongViec: "",
+      sanLuong: "",
+      soGioLam: 2,
+    },
+  ]);
+
+  assert.equal(errors.length, 1);
+  assert.equal(valid.length, 3);
+
+  assert.equal(valid[0].sanLuong, 450);
+  assert.equal(valid[0].maSP, "BPJ-347, TINA-17");
+  assert.deepEqual(valid[0].catDetail, {
+    soBanTrai: 3,
+    soMa: 2,
+    maList: [
+      { maHang: "BPJ-347", daTraiXong: true },
+      { maHang: "TINA-17", daTraiXong: false },
+    ],
+  });
+
+  assert.equal(valid[1].sanLuong, 320);
+  assert.equal(valid[1].maSP, "A-LONG-01, BPJ-341");
+  assert.deepEqual(valid[1].khuyNutDetail, { soMau: 4, tongSoAo: 320 });
+
+  assert.equal(valid[2].tenCongViec, "Hỗ trợ tổ may kiểm hàng phụ");
+  assert.equal(valid[2].sanLuong, 0);
+
+  // Round-trip through Supabase chi_tiet JSONB
+  const dbRow = {
+    id: "BC-NEW-1",
+    ma_nv: "NV03",
+    ho_ten: "Nguyễn Triết Khang",
+    bo_phan: "Tổ Cắt",
+    ngay: "2026-12-05",
+    khau: valid[0].khau,
+    ma_sp: valid[0].maSP,
+    san_luong: valid[0].sanLuong,
+    san_luong_loi: 0,
+    so_gio_lam: valid[0].soGioLam,
+    chi_tiet: serializeBaoCaoChiTietToDB(valid[0]),
+  };
+  const restoredCat = normalizeBaoCaoFromDB(dbRow);
+  assert.deepEqual(restoredCat.catDetail, valid[0].catDetail);
+  assert.equal(
+    formatWorkDetailsSummary(restoredCat),
+    "Cắt — 3 bàn · 2 mã — BPJ-347 (Đã trải xong), TINA-17 (Chưa xong)"
+  );
+
+  const restoredKhac = normalizeBaoCaoFromDB({
+    id: "BC-NEW-3",
+    ma_nv: "NV02",
+    ho_ten: "Lê Định",
+    bo_phan: "Kho",
+    ngay: "2026-12-05",
+    khau: valid[2].khau,
+    ma_sp: valid[2].maSP,
+    san_luong: valid[2].sanLuong,
+    so_gio_lam: valid[2].soGioLam,
+    chi_tiet: serializeBaoCaoChiTietToDB(valid[2]),
+  });
+  assert.equal(restoredKhac.tenCongViec, "Hỗ trợ tổ may kiểm hàng phụ");
+  assert.equal(
+    formatWorkDetailsSummary(restoredKhac),
+    "Khác: Hỗ trợ tổ may kiểm hàng phụ — BPJ-347"
+  );
 });
