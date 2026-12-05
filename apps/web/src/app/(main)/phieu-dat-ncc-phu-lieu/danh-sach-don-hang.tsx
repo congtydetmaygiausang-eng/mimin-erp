@@ -27,6 +27,10 @@ import {
   ArrowUpDown,
   Filter,
   RotateCcw,
+  LayoutGrid,
+  List,
+  AlertTriangle,
+  Plus,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -39,20 +43,21 @@ import { scopeOrders } from "./theo-doi-tien-do";
 import { formatVND } from "@/lib/data/real-data";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { ConfirmDialog } from "@/components/ui";
+import {
+  PHIEU_DAT_STATUS_COLORS,
+  formatSupplierOptionLabel,
+  getDeliveryDeadlineInfo,
+  getNormalizedOrderItems,
+  getOrderBoSummary,
+  getOrderBuyAmount,
+  getOrderProfitAmount,
+  getTodayIsoDate,
+  normalizeTextVi,
+} from "./phieu-dat-ncc-utils";
 
-const safe = (value: string) =>
-  value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char] || char);
-
-const normalizeSearchText = (value: string | null | undefined): string =>
-  String(value || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/gi, "d")
-    .toLowerCase()
-    .trim();
-
-const ORDER_FILTER_STATUSES: Array<"all" | TrangThaiPhieuDatNcc> = [
+const ORDER_FILTER_STATUSES: Array<"all" | "overdue" | TrangThaiPhieuDatNcc> = [
   "all",
+  "overdue",
   "Nháp",
   "Đã gửi NCC",
   "NCC xác nhận",
@@ -69,33 +74,26 @@ type OrderSortOption =
   | "amount_desc"
   | "amount_asc";
 
-const getOrderTotalAmount = (order: PhieuDatNccPhuLieu): number =>
-  order.items?.length
-    ? order.items.reduce((sum, item) => sum + item.soLuong * item.donGiaMua, 0)
-    : (Number(order.soLuong) || 0) * (Number(order.donGiaMua) || 0);
+type ListViewMode = "list" | "card";
 
-const STATUS_COLORS: Record<TrangThaiPhieuDatNcc, string> = {
-  "Nháp": "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
-  "Đã gửi NCC": "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800",
-  "NCC xác nhận": "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800",
-  "Đang dệt": "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800",
-  "Hoàn thành": "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800",
-  "Đã giao": "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800",
-  "Đã hủy": "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800",
-};
+const safe = (value: string) =>
+  value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char] || char);
 
 export function DanhSachDonHang({
   user,
   onEdit,
+  onCreateNew,
 }: {
   user: AppUser | null;
   onEdit?: (order: PhieuDatNccPhuLieu) => void;
+  onCreateNew?: () => void;
 }) {
   const { orders, loading, deleteOrder } = usePhieuDatNcc();
   const { workspaces } = useWorkspace();
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
 
+  const [viewMode, setViewMode] = useState<ListViewMode>("list");
   const [query, setQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterPurpose, setFilterPurpose] = useState<string>("all");
@@ -108,41 +106,73 @@ export function DanhSachDonHang({
     tenNcc: string;
   } | null>(null);
 
+  const todayStr = getTodayIsoDate();
+
   const scopedOrderList = useMemo(
     () => scopeOrders(orders, user, workspaces),
     [orders, user, workspaces]
   );
 
   const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: scopedOrderList.length };
+    const counts: Record<string, number> = { all: scopedOrderList.length, overdue: 0 };
     for (const order of scopedOrderList) {
       counts[order.trangThai] = (counts[order.trangThai] || 0) + 1;
+      if (getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr).isOverdue) {
+        counts.overdue += 1;
+      }
     }
     return counts;
-  }, [scopedOrderList]);
+  }, [scopedOrderList, todayStr]);
+
+  const kpiStats = useMemo(() => {
+    let totalBuy = 0;
+    let pendingCount = 0;
+    let boPendingCount = 0;
+    let overdueCount = 0;
+    for (const order of scopedOrderList) {
+      totalBuy += getOrderBuyAmount(order);
+      const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
+      if (deadline.isUndelivered) {
+        pendingCount += 1;
+        if (getOrderBoSummary(order).isBoOrder) boPendingCount += 1;
+      }
+      if (deadline.isOverdue) overdueCount += 1;
+    }
+    return {
+      totalCount: scopedOrderList.length,
+      pendingCount,
+      boPendingCount,
+      overdueCount,
+      totalBuy,
+    };
+  }, [scopedOrderList, todayStr]);
 
   const supplierFilterOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const order of scopedOrderList) {
       if (!order.maNcc || map.has(order.maNcc)) continue;
-      const ncc = nccList.find((n) => n.ma_ncc === order.maNcc);
-      map.set(order.maNcc, ncc?.ten_ncc ? `${ncc.ten_ncc} (${order.maNcc})` : order.maNcc);
+      const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
+      map.set(order.maNcc, ncc ? formatSupplierOptionLabel(ncc) : order.maNcc);
     }
     return Array.from(map.entries()).map(([maNcc, label]) => ({ maNcc, label }));
   }, [scopedOrderList, nccList]);
 
   const visibleOrders = useMemo(() => {
-    const normKeyword = normalizeSearchText(query);
+    const normKeyword = normalizeTextVi(query);
     return scopedOrderList
       .filter((order) => {
-        if (filterStatus !== "all" && order.trangThai !== filterStatus) return false;
+        if (filterStatus === "overdue") {
+          if (!getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr).isOverdue) return false;
+        } else if (filterStatus !== "all" && order.trangThai !== filterStatus) {
+          return false;
+        }
         if (filterPurpose === "internal" && Boolean(order.maKhachHang)) return false;
         if (filterPurpose === "customer" && !order.maKhachHang) return false;
         if (filterNcc !== "all" && order.maNcc !== filterNcc) return false;
 
         if (normKeyword) {
-          const ncc = nccList.find((n) => n.ma_ncc === order.maNcc);
-          const kh = khachHangList.find((k) => k.maKH === order.maKhachHang);
+          const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
+          const kh = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
           const itemNames = (order.items || [])
             .map((it) => `${it.maVatTu} ${it.tenVatTu} ${it.mauSac}`)
             .join(" ");
@@ -159,7 +189,7 @@ export function DanhSachDonHang({
             order.mauSac,
             itemNames,
             order.diaChiGiao,
-          ].some((value) => normalizeSearchText(value).includes(normKeyword));
+          ].some((value) => normalizeTextVi(value).includes(normKeyword));
           if (!match) return false;
         }
         return true;
@@ -175,17 +205,17 @@ export function DanhSachDonHang({
           return String(b.ngayGiao || "").localeCompare(String(a.ngayGiao || ""));
         }
         if (sortBy === "amount_desc") {
-          return getOrderTotalAmount(b) - getOrderTotalAmount(a);
+          return getOrderBuyAmount(b) - getOrderBuyAmount(a);
         }
         if (sortBy === "amount_asc") {
-          return getOrderTotalAmount(a) - getOrderTotalAmount(b);
+          return getOrderBuyAmount(a) - getOrderBuyAmount(b);
         }
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       });
-  }, [scopedOrderList, query, filterStatus, filterPurpose, filterNcc, sortBy, nccList, khachHangList]);
+  }, [scopedOrderList, query, filterStatus, filterPurpose, filterNcc, sortBy, nccList, khachHangList, todayStr]);
 
   const totalVisibleAmount = useMemo(
-    () => visibleOrders.reduce((sum, order) => sum + getOrderTotalAmount(order), 0),
+    () => visibleOrders.reduce((sum, order) => sum + getOrderBuyAmount(order), 0),
     [visibleOrders]
   );
 
@@ -238,23 +268,64 @@ export function DanhSachDonHang({
 
   return (
     <div className="space-y-4 animate-fade-in">
-      {/* Thanh bộ lọc & Tìm kiếm chuẩn như các khâu / Lệnh cắt */}
+      {/* KPI Tổng hợp danh sách đơn */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 border-l-4 border-l-emerald-600 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Tổng đơn hàng</div>
+          <div className="text-xl font-black font-mono text-slate-900 dark:text-white mt-1">
+            {kpiStats.totalCount} <span className="text-xs font-normal text-slate-400">phiếu</span>
+          </div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 border-l-4 border-l-amber-500 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Chưa giao</div>
+          <div className="text-xl font-black font-mono text-amber-700 dark:text-amber-400 mt-1">
+            {kpiStats.pendingCount} <span className="text-xs font-normal text-slate-400">({kpiStats.boPendingCount} đơn Bo)</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setFilterStatus(filterStatus === "overdue" ? "all" : "overdue")}
+          className={`text-left rounded-xl p-3.5 border border-l-4 border-l-rose-500 shadow-xs transition cursor-pointer ${
+            kpiStats.overdueCount > 0
+              ? "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900"
+              : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800"
+          } ${filterStatus === "overdue" ? "ring-2 ring-rose-500/40" : ""}`}
+        >
+          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+            <span>Quá hạn giao</span>
+            {kpiStats.overdueCount > 0 && <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />}
+          </div>
+          <div className={`text-xl font-black font-mono mt-1 ${kpiStats.overdueCount > 0 ? "text-rose-600 dark:text-rose-400" : "text-slate-600"}`}>
+            {kpiStats.overdueCount} <span className="text-xs font-normal text-slate-400">đơn</span>
+          </div>
+        </button>
+        <div className="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 border-l-4 border-l-teal-600 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Tổng giá trị đặt NCC</div>
+          <div className="text-lg md:text-xl font-black font-mono text-teal-700 dark:text-teal-400 mt-1 truncate">
+            {formatVND(kpiStats.totalBuy)}
+          </div>
+        </div>
+      </div>
+
+      {/* Thanh bộ lọc, tìm kiếm & Chuyển chế độ Danh sách / Dạng thẻ */}
       <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
-        {/* Hàng 1: Segmented Tabs Trạng thái + Tóm tắt kết quả */}
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
-          <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl w-full lg:w-auto overflow-x-auto no-scrollbar">
+        {/* Hàng 1: Segmented Tabs Trạng thái + Chuyển chế độ xem */}
+        <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-2.5">
+          <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl w-full xl:w-auto overflow-x-auto no-scrollbar">
             {ORDER_FILTER_STATUSES.map((st) => {
               const count = statusCounts[st] || 0;
               const active = filterStatus === st;
-              const label = st === "all" ? "Tất cả" : st;
+              const label = st === "all" ? "Tất cả" : st === "overdue" ? "Quá hạn giao" : st;
               return (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setFilterStatus(st)}
-                  className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all shrink-0 inline-flex items-center ${
+                  className={`relative px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all shrink-0 inline-flex items-center ${
                     active
-                      ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
+                      ? st === "overdue"
+                        ? "bg-rose-600 text-white shadow-xs"
+                        : "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
                       : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
                   }`}
                 >
@@ -262,7 +333,11 @@ export function DanhSachDonHang({
                   <span
                     className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
                       active
-                        ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                        ? st === "overdue"
+                          ? "bg-white/25 text-white"
+                          : "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                        : st === "overdue" && count > 0
+                        ? "bg-rose-100 text-rose-700"
                         : "bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
                     }`}
                   >
@@ -273,15 +348,43 @@ export function DanhSachDonHang({
             })}
           </div>
 
-          <div className="flex items-center justify-between sm:justify-end gap-2 text-xs text-slate-500 shrink-0 px-1">
-            <span>
-              Hiển thị <strong className="text-slate-800 dark:text-white">{visibleOrders.length}</strong> /{" "}
-              {scopedOrderList.length} đơn
-            </span>
-            <span className="text-slate-300">·</span>
-            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-              {formatVND(totalVisibleAmount)}
-            </span>
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 text-xs text-slate-500 px-1">
+              <span>
+                Hiển thị <strong className="text-slate-800 dark:text-white">{visibleOrders.length}</strong> /{" "}
+                {scopedOrderList.length} đơn
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                {formatVND(totalVisibleAmount)}
+              </span>
+            </div>
+
+            {/* Nút chuyển Dạng Danh Sách / Dạng Thẻ */}
+            <div className="p-1 inline-flex bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-teal-700 text-white shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                }`}
+              >
+                <List className="w-3.5 h-3.5" /> Danh Sách
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("card")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  viewMode === "card"
+                    ? "bg-teal-700 text-white shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" /> Dạng Thẻ
+              </button>
+            </div>
           </div>
         </div>
 
@@ -389,49 +492,229 @@ export function DanhSachDonHang({
         )}
       </div>
 
-      {/* Bảng danh sách đơn hàng chi tiết rõ ràng */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] text-xs md:text-sm">
-            <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="p-3.5">Mã Phiếu / Ngày Đặt</th>
-                <th className="p-3.5">Nhà Cung Cấp</th>
-                <th className="p-3.5">Mục Đích / Khách Hàng</th>
-                <th className="p-3.5">Vật Tư & Số Lượng</th>
-                <th className="p-3.5 text-right">Tổng Tiền Đặt NCC</th>
-                <th className="p-3.5 text-center">Hạn Giao</th>
-                <th className="p-3.5 text-center">Trạng Thái</th>
-                <th className="p-3.5 text-center">Thao Tác</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {visibleOrders.length === 0 ? (
+      {/* Hiển thị DẠNG THẺ hoặc DẠNG DANH SÁCH */}
+      {visibleOrders.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs p-12 text-center">
+          <Package className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600 mb-3" />
+          <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
+            Không tìm thấy đơn đặt hàng nào phù hợp với bộ lọc.
+          </div>
+          {onCreateNew && (
+            <button
+              type="button"
+              onClick={onCreateNew}
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+            >
+              <Plus className="h-4 w-4" /> Tạo Đơn Hàng Mới
+            </button>
+          )}
+        </div>
+      ) : viewMode === "card" ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {visibleOrders.map((order) => {
+            const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
+            const kh = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
+            const isInternal = !order.maKhachHang;
+            const items = getNormalizedOrderItems(order);
+            const totalQty = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0), 0);
+            const totalBuyAmount = getOrderBuyAmount(order);
+            const profitAmount = getOrderProfitAmount(order);
+            const boSummary = getOrderBoSummary(order);
+            const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
+            const statusClass =
+              PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
+            const firstItem = items[0];
+
+            return (
+              <article
+                key={order.id}
+                onClick={() => setSelectedOrder(order)}
+                className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs hover:shadow-md transition cursor-pointer flex flex-col overflow-hidden ${
+                  deadline.isOverdue
+                    ? "border-rose-300 dark:border-rose-900 border-t-4 border-t-rose-600"
+                    : "border-slate-200/90 dark:border-slate-800 border-t-4 border-t-teal-600"
+                }`}
+              >
+                {/* Header thẻ */}
+                <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono font-bold text-xs text-emerald-700 dark:text-emerald-400">
+                        {order.maPhieu}
+                      </span>
+                      {boSummary.isBoOrder && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                          Đơn Bo
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
+                      <Calendar className="h-3 w-3" /> Đặt: {order.ngayDat}
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${statusClass}`}>
+                      {order.trangThai}
+                    </span>
+                    {deadline.isOverdue && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.2 rounded-full border border-rose-200">
+                        <AlertTriangle className="h-2.5 w-2.5" /> {deadline.label}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Nội dung vật tư & đối tác */}
+                <div className="p-4 space-y-3 flex-1">
+                  <div className="flex items-start gap-3">
+                    <MaterialThumbnail
+                      maMau={firstItem?.maVatTu || order.maVatTu}
+                      tenMau={firstItem?.tenVatTu || order.tenVatTu}
+                      mauSac={firstItem?.mauSac || order.mauSac}
+                      hinhAnh={firstItem?.hinhAnh}
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {(firstItem?.maVatTu || order.maVatTu) && (
+                          <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                            {firstItem?.maVatTu || order.maVatTu}
+                          </span>
+                        )}
+                        {items.length > 1 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                            +{items.length - 1} mặt hàng
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-bold text-sm text-slate-900 dark:text-white mt-1 leading-snug">
+                        {firstItem?.tenVatTu || order.tenVatTu}
+                      </div>
+                      <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                        {(totalQty || 0).toLocaleString("vi-VN")} {firstItem?.donVi || order.donVi}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800 p-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Nhà cung cấp:</span>
+                      <div className="text-right">
+                        <div className="font-bold text-slate-900 dark:text-white leading-tight">
+                          {ncc?.ten_ncc || order.maNcc}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono">
+                          {order.maNcc} {ncc?.sdt ? `· ${ncc.sdt}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
+                      <span className="text-slate-500 shrink-0">Mục đích:</span>
+                      <div className="text-right">
+                        {isInternal ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                            MIMIN (Nội bộ)
+                          </span>
+                        ) : (
+                          <div>
+                            <div className="font-bold text-slate-900 dark:text-white">{kh?.ten || order.maKhachHang}</div>
+                            {order.diaChiGiao && (
+                              <div className="text-[11px] text-slate-500 line-clamp-1">{order.diaChiGiao}</div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Chân thẻ: Tiền + Hạn giao + Hành động */}
+                <div
+                  className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/20 flex items-center justify-between gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold whitespace-nowrap">
+                      Hạn giao: <span className={deadline.isOverdue ? "text-rose-600 font-bold" : "text-slate-600 dark:text-slate-300"}>{order.ngayGiao || "---"}</span>
+                    </div>
+                    <div className="font-mono font-black text-sm text-slate-900 dark:text-white whitespace-nowrap">
+                      {formatVND(totalBuyAmount)}
+                      {profitAmount !== null && (
+                        <span className="ml-1.5 text-[11px] font-bold text-emerald-600">
+                          (+{formatVND(profitAmount)})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOrder(order)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                    >
+                      <Eye className="h-3.5 w-3.5 shrink-0" /> Chi tiết
+                    </button>
+                    {onEdit && (
+                      <button
+                        type="button"
+                        onClick={() => onEdit(order)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 transition cursor-pointer"
+                        title="Chỉnh sửa"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => requestDelete(order.id, order.maPhieu)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                      title="Xóa phiếu"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1040px] text-xs md:text-sm">
+              <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <td colSpan={8} className="p-12 text-center text-xs text-slate-400">
-                    <Package className="mx-auto h-8 w-8 text-slate-300 dark:text-slate-600 mb-2" />
-                    Không tìm thấy đơn đặt hàng nào phù hợp với bộ lọc.
-                  </td>
+                  <th className="p-3.5">Mã Phiếu / Ngày Đặt</th>
+                  <th className="p-3.5">Nhà Cung Cấp</th>
+                  <th className="p-3.5">Mục Đích / Khách Hàng</th>
+                  <th className="p-3.5">Vật Tư & Số Lượng</th>
+                  <th className="p-3.5 text-right">Tổng Tiền Đặt NCC</th>
+                  <th className="p-3.5 text-center">Hạn Giao</th>
+                  <th className="p-3.5 text-center">Trạng Thái</th>
+                  <th className="p-3.5 text-center">Thao Tác</th>
                 </tr>
-              ) : (
-                visibleOrders.map((order) => {
-                  const ncc = nccList.find((n) => n.ma_ncc === order.maNcc);
-                  const kh = khachHangList.find((k) => k.maKH === order.maKhachHang);
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {visibleOrders.map((order) => {
+                  const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
+                  const kh = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
                   const isInternal = !order.maKhachHang;
-
-                  const totalQty =
-                    order.items?.reduce((sum, item) => sum + item.soLuong, 0) || order.soLuong;
-                  const totalBuyAmount =
-                    order.items?.reduce((sum, item) => sum + item.soLuong * item.donGiaMua, 0) ||
-                    order.soLuong * order.donGiaMua;
-
+                  const items = getNormalizedOrderItems(order);
+                  const totalQty = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0), 0);
+                  const totalBuyAmount = getOrderBuyAmount(order);
+                  const boSummary = getOrderBoSummary(order);
+                  const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
                   const statusClass =
-                    STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
+                    PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
 
                   return (
                     <tr
                       key={order.id}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition cursor-pointer"
+                      className={`transition cursor-pointer ${
+                        deadline.isOverdue
+                          ? "bg-rose-50/30 hover:bg-rose-50/60 dark:bg-rose-950/10"
+                          : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                      }`}
                       onClick={() => setSelectedOrder(order)}
                     >
                       {/* Mã phiếu & Ngày tạo */}
@@ -447,10 +730,10 @@ export function DanhSachDonHang({
 
                       {/* Nhà cung cấp đầy đủ */}
                       <td className="p-3.5">
-                        <div className="font-bold text-slate-900 dark:text-white leading-tight">
+                        <div className="font-bold text-slate-900 dark:text-white leading-snug">
                           {ncc?.ten_ncc || order.maNcc}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono mt-0.5 flex items-center gap-2">
+                        <div className="text-[11px] text-slate-500 font-mono mt-0.5 flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-emerald-600 dark:text-emerald-400">
                             {order.maNcc}
                           </span>
@@ -465,12 +748,12 @@ export function DanhSachDonHang({
                       {/* Mục đích / Khách hàng */}
                       <td className="p-3.5">
                         {isInternal ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                             MIMIN (Nội bộ)
                           </span>
                         ) : (
                           <div>
-                            <div className="font-bold text-slate-900 dark:text-white leading-tight">
+                            <div className="font-bold text-slate-900 dark:text-white leading-snug">
                               {kh?.ten || order.maKhachHang}
                             </div>
                             <div className="text-[11px] text-slate-500 mt-0.5">
@@ -482,8 +765,20 @@ export function DanhSachDonHang({
 
                       {/* Mặt hàng & Số lượng */}
                       <td className="p-3.5">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200 leading-tight">
-                          {order.tenVatTu || `${order.items?.length || 1} mặt hàng`}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {order.maVatTu && (
+                            <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                              {order.maVatTu}
+                            </span>
+                          )}
+                          {boSummary.isBoOrder && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                              Bo
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-semibold text-slate-800 dark:text-slate-200 leading-snug mt-0.5">
+                          {order.tenVatTu || `${items.length} mặt hàng`}
                         </div>
                         <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
                           {(totalQty || 0).toLocaleString("vi-VN")}{" "}
@@ -492,13 +787,20 @@ export function DanhSachDonHang({
                       </td>
 
                       {/* Giá trị đặt NCC */}
-                      <td className="p-3.5 text-right font-mono font-bold text-slate-900 dark:text-white">
+                      <td className="p-3.5 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
                         {formatVND(totalBuyAmount)}
                       </td>
 
                       {/* Hạn giao */}
-                      <td className="p-3.5 text-center text-xs font-medium text-slate-600 dark:text-slate-400">
-                        {order.ngayGiao}
+                      <td className="p-3.5 text-center text-xs font-medium whitespace-nowrap">
+                        <div className={deadline.isOverdue ? "text-rose-600 font-bold" : "text-slate-600 dark:text-slate-400"}>
+                          {order.ngayGiao || "---"}
+                        </div>
+                        {deadline.isOverdue && (
+                          <span className="inline-flex items-center gap-0.5 mt-0.5 px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[10px] font-bold border border-rose-200">
+                            {deadline.label}
+                          </span>
+                        )}
                       </td>
 
                       {/* Trạng thái */}
@@ -516,7 +818,7 @@ export function DanhSachDonHang({
                           <button
                             type="button"
                             onClick={() => setSelectedOrder(order)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
                             title="Xem chi tiết đầy đủ đơn hàng và nhà cung cấp"
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -527,7 +829,7 @@ export function DanhSachDonHang({
                             <button
                               type="button"
                               onClick={() => onEdit(order)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                               title="Chỉnh sửa đơn này"
                             >
                               <Pencil className="h-3.5 w-3.5" />
@@ -537,7 +839,7 @@ export function DanhSachDonHang({
                           <button
                             type="button"
                             onClick={() => requestDelete(order.id, order.maPhieu)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
                             title="Xóa phiếu đặt"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -546,12 +848,12 @@ export function DanhSachDonHang({
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Modal Xem Chi Tiết Đơn Hàng & Thông Tin Nhà Cung Cấp */}
       {selectedOrder && (
@@ -637,7 +939,7 @@ function OrderDetailsModal({
   const totalQty = items.reduce((sum, item) => sum + item.soLuong, 0);
 
   const statusClass =
-    STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
+    PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
 
   // Hàm in phiếu
   const handlePrint = (target: "ncc" | "customer") => {

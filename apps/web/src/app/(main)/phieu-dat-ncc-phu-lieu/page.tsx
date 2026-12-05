@@ -45,8 +45,12 @@ import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { TheoDoiTienDo } from "./theo-doi-tien-do";
 import { DanhSachDonHang } from "./danh-sach-don-hang";
 import { MaterialThumbnail } from "./material-thumbnail";
+import {
+  formatSupplierOptionLabel,
+  getTodayIsoDate,
+} from "./phieu-dat-ncc-utils";
 
-const today = new Date().toISOString().slice(0, 10);
+const today = getTodayIsoDate();
 const deliveryDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
 
 const customFields: FieldDef[] = [
@@ -262,6 +266,12 @@ export default function PhieuDatNccPhuLieuPage() {
   const { orders, saveOrder } = usePhieuDatNcc();
 
   const [activeTab, setActiveTab] = useState<"create" | "list" | "progress">("create");
+  const [isComposerOpen, setIsComposerOpen] = useState(false);
+  const [lastSavedSummary, setLastSavedSummary] = useState<{
+    maPhieu: string;
+    tenNcc: string;
+    purposeLabel: string;
+  } | null>(null);
   const [orderPurpose, setOrderPurpose] = useState<MucDichDatHang>("customer");
   const [categoryFilter, setCategoryFilter] = useState<MaterialCategory>("all");
   const [search, setSearch] = useState("");
@@ -277,23 +287,28 @@ export default function PhieuDatNccPhuLieuPage() {
     createdBy?: string;
   } | null>(null);
 
-  const [form, setForm] = useState({
-    maPhieu: `PO-${today.replaceAll("-", "")}-${String(Date.now()).slice(-4)}`,
-    ngayDat: today,
-    ngayGiao: deliveryDate,
-    maKhachHang: "",
-    maNcc: "",
-    soLuong: "1000",
-    donGiaMua: "0",
-    donGiaBan: "0",
-    phiVanChuyen: "0",
-    chiPhiKhac: "0",
-    thueVat: "10",
-    quyCach: "",
-    diaChiGiao: "",
-    ghiChu: "",
-    giaoThangKhach: true,
-  });
+  const buildFreshFormState = (purpose: MucDichDatHang = "customer") => {
+    const todayStr = getTodayIsoDate();
+    return {
+      maPhieu: `PO-${todayStr.replaceAll("-", "")}-${String(Date.now()).slice(-4)}`,
+      ngayDat: todayStr,
+      ngayGiao: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+      maKhachHang: "",
+      maNcc: "",
+      soLuong: "1000",
+      donGiaMua: "0",
+      donGiaBan: "0",
+      phiVanChuyen: "0",
+      chiPhiKhac: "0",
+      thueVat: "10",
+      quyCach: "",
+      diaChiGiao: purpose === "internal" ? "Kho phụ liệu MIMIN" : "",
+      ghiChu: "",
+      giaoThangKhach: purpose === "customer",
+    };
+  };
+
+  const [form, setForm] = useState(() => buildFreshFormState("customer"));
 
   useEffect(() => {
     let mounted = true;
@@ -662,18 +677,54 @@ export default function PhieuDatNccPhuLieuPage() {
     } as PhieuDatNccPhuLieu;
   };
 
+  const startNewOrder = () => {
+    setEditingOrderMeta(null);
+    setOrderPurpose("customer");
+    setCategoryFilter("all");
+    setSearch("");
+    setSelectedId("");
+    setOrderItems([]);
+    setFiles([]);
+    setForm(buildFreshFormState("customer"));
+    setLastSavedSummary(null);
+    setIsComposerOpen(true);
+    setActiveTab("create");
+  };
+
+  const resetAfterOrderSaved = (savedMaPhieu: string, tenNcc: string, purposeLabel: string, wasEditing: boolean) => {
+    setEditingOrderMeta(null);
+    setOrderPurpose("customer");
+    setCategoryFilter("all");
+    setSearch("");
+    setSelectedId("");
+    setOrderItems([]);
+    setFiles([]);
+    setForm(buildFreshFormState("customer"));
+    setIsComposerOpen(false);
+    setLastSavedSummary({ maPhieu: savedMaPhieu, tenNcc, purposeLabel });
+    if (wasEditing) {
+      setActiveTab("list");
+    }
+  };
+
   const saveDraft = async () => {
     const nextStatus = editingOrderMeta?.trangThai || "Nháp";
     const order = buildOrder(nextStatus);
     if (!order) return;
+    const wasEditing = Boolean(editingOrderMeta);
+    const ncc = nccList.find((item) => item.ma_ncc === order.maNcc || item.id === order.maNcc);
     await saveOrder(order);
     toast.success(
-      editingOrderMeta
+      wasEditing
         ? `Đã cập nhật thành công phiếu ${order.maPhieu}`
-        : `Đã lưu thành công phiếu ${order.maPhieu}`
+        : `Đã lưu hoàn tất đơn hàng ${order.maPhieu}`
     );
-    setEditingOrderMeta(null);
-    setActiveTab("list");
+    resetAfterOrderSaved(
+      order.maPhieu,
+      ncc ? formatSupplierOptionLabel(ncc) : order.maNcc,
+      order.maKhachHang ? "Đặt theo đơn khách / xưởng may" : "Đặt cho công ty MIMIN (Nội bộ)",
+      wasEditing
+    );
   };
 
   const printOrder = async (target: "ncc" | "customer") => {
@@ -728,6 +779,8 @@ export default function PhieuDatNccPhuLieuPage() {
       createdAt: order.createdAt,
       createdBy: (order as { createdBy?: string }).createdBy,
     });
+    setLastSavedSummary(null);
+    setIsComposerOpen(true);
     setActiveTab("create");
     setOrderPurpose(order.maKhachHang ? "customer" : "internal");
     setForm({
@@ -815,86 +868,218 @@ export default function PhieuDatNccPhuLieuPage() {
           </button>
         </div>
 
-        {activeTab === "create" && (
-          <div className="flex flex-wrap items-center gap-2">
-            {editingOrderMeta && (
+        <div className="flex flex-wrap items-center gap-2">
+          {(!isComposerOpen || activeTab !== "create") && (
+            <button
+              type="button"
+              onClick={startNewOrder}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+            >
+              <Plus className="h-4 w-4" /> Tạo Đơn Hàng Mới
+            </button>
+          )}
+          {activeTab === "create" && isComposerOpen && (
+            <>
               <button
                 type="button"
                 onClick={() => {
                   setEditingOrderMeta(null);
-                  setForm((prev) => ({
-                    ...prev,
-                    maPhieu: `PO-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${String(Date.now()).slice(-4)}`,
-                  }));
-                  toast.info("Đã chuyển sang chế độ tạo phiếu mới");
+                  setIsComposerOpen(false);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 text-xs font-semibold transition"
-                title="Hủy sửa phiếu hiện tại để tạo mã phiếu mới"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold transition cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
-                Đang sửa {form.maPhieu} · Tạo mới
+                <X className="h-3.5 w-3.5" /> Đóng đơn đang soạn
               </button>
-            )}
-            <button
-              onClick={() => setShowCustom(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-xs transition"
-            >
-              <Plus className="h-4 w-4 text-emerald-600" /> Thêm Mẫu Mới
-            </button>
-            <button
-              onClick={saveDraft}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition"
-            >
-              <Save className="h-4 w-4" /> {editingOrderMeta ? "Cập Nhật Phiếu Đặt" : "Lưu Phiếu Đặt"}
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => setShowCustom(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-xs transition cursor-pointer"
+              >
+                <Plus className="h-4 w-4 text-emerald-600" /> Thêm Mẫu Mới
+              </button>
+              <button
+                type="button"
+                onClick={saveDraft}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                <Save className="h-4 w-4" /> {editingOrderMeta ? "Cập Nhật Đơn Hàng" : "Lưu Đơn Hàng"}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {activeTab === "list" ? (
-        <DanhSachDonHang user={user} onEdit={handleEdit} />
+        <DanhSachDonHang user={user} onEdit={handleEdit} onCreateNew={startNewOrder} />
       ) : activeTab === "progress" ? (
         <TheoDoiTienDo user={user} />
+      ) : !isComposerOpen ? (
+        <section className="overflow-hidden rounded-3xl border border-emerald-500/30 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <header className="relative overflow-hidden bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 border-b border-emerald-500/40 px-5 py-6 text-white md:px-7 md:py-7 shadow-md">
+            <div className="absolute -right-16 -top-16 w-64 h-64 bg-white/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-3.5">
+                <div className="h-fit rounded-2xl bg-white/20 border border-white/30 p-3 text-white shadow-inner">
+                  <ShoppingBag className="h-6 w-6" />
+                </div>
+                <div>
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold px-3 py-0.5 rounded-full bg-white/20 text-white border border-white/30 uppercase tracking-wider mb-1.5">
+                    PHIẾU ĐẶT NHÀ CUNG CẤP · SẢN XUẤT VẬT TƯ & DỆT
+                  </div>
+                  <h1 className="text-2xl font-black md:text-3xl tracking-tight text-white drop-shadow-xs">
+                    Đặt Dệt Phụ Liệu & Cung Ứng Vật Tư
+                  </h1>
+                  <p className="mt-1 text-xs md:text-sm text-emerald-50/90 max-w-2xl">
+                    Bấm <b>Tạo Đơn Hàng Mới</b> để chọn đặt theo đơn khách / xưởng may hoặc đặt cho công ty MIMIN (Nội bộ), quản lý NCC kèm SĐT và theo dõi tiến độ giao Bo.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={startNewOrder}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-white text-emerald-800 hover:bg-emerald-50 text-xs md:text-sm font-black shadow-lg transition active:scale-95 cursor-pointer shrink-0"
+              >
+                <Plus className="h-4 w-4 text-emerald-700" /> Tạo Đơn Hàng Mới
+              </button>
+            </div>
+          </header>
+
+          <div className="p-6 md:p-8 space-y-5">
+            {lastSavedSummary && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 dark:bg-emerald-950/30 dark:border-emerald-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="p-2 rounded-xl bg-emerald-600 text-white shrink-0">
+                    <Check className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs md:text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                      Đã lưu hoàn tất đơn hàng <span className="font-mono">{lastSavedSummary.maPhieu}</span>
+                    </div>
+                    <div className="text-xs text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      {lastSavedSummary.purposeLabel} · NCC: <b>{lastSavedSummary.tenNcc}</b>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("list")}
+                    className="px-3.5 py-2 rounded-xl bg-white text-emerald-800 border border-emerald-200 hover:bg-emerald-50 text-xs font-bold transition cursor-pointer"
+                  >
+                    Xem Danh Sách Đơn Hàng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startNewOrder}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Tạo Đơn Mới
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid md:grid-cols-3 gap-4">
+              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col justify-between gap-4">
+                <div>
+                  <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center mb-3">
+                    <Plus className="h-5 w-5" />
+                  </div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">Lập phiếu đặt NCC mới</h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Bấm nút dưới để mở khung chọn mục đích (Khách hàng / Nội bộ MIMIN), chọn vật tư và nhà cung cấp.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={startNewOrder}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" /> Tạo Đơn Hàng Mới
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col justify-between gap-4">
+                <div>
+                  <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center mb-3">
+                    <List className="h-5 w-5" />
+                  </div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Danh Sách Đơn Hàng ({orders.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Xem danh sách dạng bảng hoặc dạng thẻ, lọc theo trạng thái, mục đích, NCC và xuất in phiếu.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("list")}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 text-slate-800 dark:text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Mở Danh Sách Đơn Hàng <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col justify-between gap-4">
+                <div>
+                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mb-3">
+                    <ListChecks className="h-5 w-5" />
+                  </div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">Theo Dõi Tiến Độ & Mã Bo</h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Kiểm tra các đơn Bo chưa giao, cảnh báo quá hạn và sao chép tin nhắn nhắc đối tác dệt Bo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("progress")}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 text-slate-800 dark:text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Mở Theo Dõi Tiến Độ <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
       ) : (
         <>
           {/* ============================================================== */}
-          {/* 2. CARD HEADER MÀU XANH LÁ SÁNG HƠN (THEO YÊU CẦU ANH SANG)     */}
+          {/* 2. KHUNG TẠO / SỬA ĐƠN HÀNG ĐẶT NCC                           */}
           {/* ============================================================== */}
           <section className="overflow-hidden rounded-3xl border border-emerald-500/40 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <header className="relative overflow-hidden bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 border-b border-emerald-500/40 px-5 py-5 text-white md:px-7 md:py-6 shadow-md">
+            <header className="relative overflow-hidden bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 border-b border-emerald-500/40 px-5 py-4 text-white md:px-7 md:py-5 shadow-md">
               <div className="absolute -right-16 -top-16 w-64 h-64 bg-white/10 rounded-full blur-3xl pointer-events-none" />
-              <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="relative z-10 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex items-start gap-3.5">
-                  <div className="h-fit rounded-2xl bg-white/20 border border-white/30 p-3 text-white shadow-inner">
-                    <ShoppingBag className="h-6 w-6" />
+                  <div className="h-fit rounded-2xl bg-white/20 border border-white/30 p-2.5 text-white shadow-inner">
+                    <ShoppingBag className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="inline-flex items-center gap-2 text-xs font-semibold px-3 py-0.5 rounded-full bg-white/20 text-white border border-white/30 uppercase tracking-wider mb-1.5">
+                    <div className="inline-flex items-center gap-2 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/20 text-white border border-white/30 uppercase tracking-wider mb-1">
                       <span className="w-2 h-2 rounded-full bg-emerald-200 animate-pulse" />
-                      PHIẾU ĐẶT NHÀ CUNG CẤP · SẢN XUẤT VẬT TƯ & DỆT
+                      {editingOrderMeta ? `ĐANG CHỈNH SỬA ${form.maPhieu}` : `PHIẾU MỚI ${form.maPhieu}`}
                     </div>
-                    <h1 className="text-2xl font-black md:text-3xl tracking-tight text-white drop-shadow-xs">
+                    <h1 className="text-xl font-black md:text-2xl tracking-tight text-white">
                       Đặt Dệt Phụ Liệu & Cung Ứng Vật Tư
                     </h1>
-                    <p className="mt-1 text-xs md:text-sm text-emerald-50/90 max-w-2xl">
-                      Cập nhật toàn bộ danh mục từ Kho phụ liệu, Bo cổ, Nút, Phụ liệu và Kho vải thành phẩm. Đối soát
-                      chính xác giá mua NCC, giá bán khách và lợi nhuận trên từng phiếu.
-                    </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => printOrder(orderPurpose === "internal" ? "ncc" : "customer")}
-                    className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-semibold shadow-xs transition backdrop-blur-md"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-semibold shadow-xs transition backdrop-blur-md cursor-pointer"
                   >
                     <Printer className="h-4 w-4" /> In Phiếu
                   </button>
                   <button
+                    type="button"
                     onClick={saveDraft}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 text-xs font-bold shadow-md transition active:scale-95"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 text-xs font-bold shadow-md transition active:scale-95 cursor-pointer"
                   >
-                    <Save className="h-4 w-4 text-emerald-700" /> Lưu Phiếu Nháp
+                    <Save className="h-4 w-4 text-emerald-700" />{" "}
+                    {editingOrderMeta ? "Lưu Thay Đổi" : "Lưu Đơn Hàng"}
                   </button>
                 </div>
               </div>
@@ -902,11 +1087,14 @@ export default function PhieuDatNccPhuLieuPage() {
 
             {/* Chọn mục đích đặt hàng: Khách hàng / Nội bộ */}
             <div className="border-b border-slate-200/80 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60 md:px-7">
-              <div className="grid max-w-2xl gap-2 rounded-2xl bg-slate-200/70 p-1.5 dark:bg-slate-800 sm:grid-cols-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                Bước 1 · Chọn loại đơn đặt hàng
+              </div>
+              <div className="grid max-w-3xl gap-2.5 rounded-2xl bg-slate-200/70 p-1.5 dark:bg-slate-800 sm:grid-cols-2">
                 <button
                   type="button"
                   onClick={() => switchPurpose("customer")}
-                  className={`rounded-xl border px-4 py-3 text-left transition ${
+                  className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
                     orderPurpose === "customer"
                       ? "border-emerald-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold ring-2 ring-emerald-500/20"
                       : "border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
@@ -922,7 +1110,7 @@ export default function PhieuDatNccPhuLieuPage() {
                 <button
                   type="button"
                   onClick={() => switchPurpose("internal")}
-                  className={`rounded-xl border px-4 py-3 text-left transition ${
+                  className={`rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
                     orderPurpose === "internal"
                       ? "border-emerald-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold ring-2 ring-emerald-500/20"
                       : "border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
@@ -939,11 +1127,7 @@ export default function PhieuDatNccPhuLieuPage() {
             </div>
 
             {/* Khối chính 2 cột: Cột 1 chọn vật tư (Full Bo cổ, Nút, Phụ liệu, Kho vải) | Cột 2 thông tin đơn & chi phí */}
-            <div
-              className={`grid border-b border-slate-200/80 dark:border-slate-800 ${
-                orderPurpose === "internal" ? "xl:grid-cols-[1.1fr_1.9fr]" : "xl:grid-cols-[1.1fr_1.9fr]"
-              }`}
-            >
+            <div className="grid border-b border-slate-200/80 dark:border-slate-800 xl:grid-cols-[410px_1fr]">
               {/* ============================================================== */}
               {/* CỘT 1: CHỌN VẬT TƯ ĐA DẠNG: KHO PHỤ LIỆU, NÚT, BO CỔ, KHO VẢI    */}
               {/* ============================================================== */}
@@ -1162,13 +1346,28 @@ export default function PhieuDatNccPhuLieuPage() {
                       value={form.maNcc}
                       onChange={(e) => update("maNcc", e.target.value)}
                     >
-                      <option value="">-- Chọn nhà cung cấp --</option>
+                      <option value="">-- Chọn nhà cung cấp (Tên & SĐT) --</option>
                       {nccList.map((ncc) => (
                         <option key={ncc.ma_ncc} value={ncc.ma_ncc}>
-                          {ncc.ma_ncc} · {ncc.ten_ncc} {ncc.sdt ? `(${ncc.sdt})` : ""}
+                          {formatSupplierOptionLabel(ncc)}
                         </option>
                       ))}
                     </select>
+                    {(() => {
+                      const chosenNcc = nccList.find((n) => n.ma_ncc === form.maNcc || n.id === form.maNcc);
+                      if (!chosenNcc) return null;
+                      return (
+                        <div className="mt-1.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <span className="font-bold text-emerald-800 dark:text-emerald-300">{chosenNcc.ten_ncc}</span>
+                          {chosenNcc.sdt && (
+                            <span className="inline-flex items-center gap-1 font-mono font-bold text-teal-700 dark:text-teal-400">
+                              <Phone className="h-3 w-3" /> {chosenNcc.sdt}
+                            </span>
+                          )}
+                          {chosenNcc.dia_chi && <span className="text-slate-500">· {chosenNcc.dia_chi}</span>}
+                        </div>
+                      );
+                    })()}
                   </Field>
 
                   <Field label={`Số lượng đặt (${selected?.donVi || "đơn vị"})`} required>
@@ -1460,7 +1659,7 @@ export default function PhieuDatNccPhuLieuPage() {
       <CrudModal
         open={showCustom}
         onClose={() => setShowCustom(false)}
-        onSave={addCustom}
+        onSubmit={addCustom}
         title="Thêm Mẫu Vật Tư / Dệt Mới"
         fields={customFields}
       />
