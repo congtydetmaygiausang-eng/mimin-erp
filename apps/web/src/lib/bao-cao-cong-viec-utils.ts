@@ -459,11 +459,103 @@ export function filterReportsByDateOrPrefix(
   reports: BaoCaoCongViecRecord[],
   dateOrPrefix: string
 ): BaoCaoCongViecRecord[] {
-  if (!dateOrPrefix) return reports;
+  if (!dateOrPrefix || dateOrPrefix === "ALL") return reports;
   if (dateOrPrefix.length === 10) {
     return reports.filter((r) => r.ngay === dateOrPrefix);
   }
   return reports.filter((r) => r.ngay.startsWith(dateOrPrefix));
+}
+
+function formatChiTietTags(chiTiet?: BaoCaoChiTietLoaiSP): string[] {
+  if (!chiTiet) return [];
+  return [
+    chiTiet.aoTron > 0 ? `Áo tròn: ${chiTiet.aoTron}` : "",
+    chiTiet.aoTru > 0 ? `Áo trụ: ${chiTiet.aoTru}` : "",
+    chiTiet.boTron > 0 ? `Bộ tròn: ${chiTiet.boTron}` : "",
+    chiTiet.boTru > 0 ? `Bộ trụ: ${chiTiet.boTru}` : "",
+  ].filter(Boolean);
+}
+
+export function formatWorkDetailsSummary(
+  row: Pick<BaoCaoCongViecRecord, "khau" | "lenhCatId" | "maSP" | "mauSac" | "chiTiet">
+): string {
+  const def = KHAU_DEF_MAP.get(row.khau);
+  const label = def?.label || row.khau;
+  const orderParts = [row.lenhCatId, row.maSP].filter(Boolean).join(" · ");
+  const breakdown = formatChiTietTags(row.chiTiet).join(" · ");
+  return [
+    label,
+    orderParts || "",
+    row.mauSac ? `Màu: ${row.mauSac}` : "",
+    breakdown,
+  ]
+    .filter(Boolean)
+    .join(" — ");
+}
+
+export function formatAttendanceWindow(att?: {
+  gioVao?: string;
+  gioRa?: string;
+  soGioTangCa?: number;
+}): string {
+  if (!att) return "";
+  const gioVao = att.gioVao ? att.gioVao.slice(0, 5) : "";
+  const gioRa = att.gioRa ? att.gioRa.slice(0, 5) : "";
+  const ot = Number(att.soGioTangCa) || 0;
+  const shift = gioVao && gioRa ? `${gioVao}–${gioRa}` : gioVao ? `Vào ${gioVao}` : "";
+  if (shift && ot > 0) return `${shift} (+${ot}h OT)`;
+  if (ot > 0) return `+${ot}h OT`;
+  return shift;
+}
+
+function escapeCsvCell(val: unknown): string {
+  const str = String(val ?? "").replace(/\r?\n/g, " ");
+  if (str.includes(",") || str.includes('"')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function buildWorkReportsCsv(rows: BaoCaoCongViecRecord[]): string {
+  const header = [
+    "Ngày",
+    "Giờ làm (h)",
+    "Cập nhật lúc",
+    "Mã NV",
+    "Họ tên",
+    "Bộ phận",
+    "Khâu",
+    "Công việc trong ngày",
+    "Sản lượng",
+    "ĐVT",
+    "Lỗi",
+    "Ghi chú gửi công ty",
+    "Trạng thái",
+  ];
+  const lines = [header.map(escapeCsvCell).join(",")];
+  for (const r of rows) {
+    const def = KHAU_DEF_MAP.get(r.khau);
+    lines.push(
+      [
+        r.ngay,
+        r.soGioLam,
+        r.updatedAt || r.createdAt || "",
+        r.maNV,
+        r.hoTen,
+        r.boPhan,
+        def?.label || r.khau,
+        formatWorkDetailsSummary(r),
+        r.sanLuong,
+        def?.unit || "SP",
+        r.sanLuongLoi,
+        r.ghiChu || "",
+        r.trangThaiDuyet === "da_duyet" ? "Đã xem" : "Mới gửi",
+      ]
+        .map(escapeCsvCell)
+        .join(",")
+    );
+  }
+  return "\uFEFF" + lines.join("\n");
 }
 
 export function summarizeCompanyProduction(params: {
@@ -538,11 +630,13 @@ export function summarizeCompanyProduction(params: {
   const tongThanhPhamGapXep = stages.find((s) => s.khau === "gap_xep")?.tongSanLuong || 0;
   const tongMaAnhMedia = stages.find((s) => s.khau === "media")?.tongSanLuong || 0;
 
-  // Thống kê tuân thủ báo cáo cho ngày đang chọn (hoặc tháng)
+  // Thống kê tuân thủ báo cáo cho ngày đang chọn (hoặc tháng / tất cả)
   const scopedAttendance =
-    dateOrPrefix.length === 10
-      ? chamCongRecords.filter((c) => c.ngay === dateOrPrefix)
-      : chamCongRecords.filter((c) => c.ngay.startsWith(dateOrPrefix));
+    !dateOrPrefix || dateOrPrefix === "ALL"
+      ? chamCongRecords
+      : dateOrPrefix.length === 10
+        ? chamCongRecords.filter((c) => c.ngay === dateOrPrefix)
+        : chamCongRecords.filter((c) => c.ngay.startsWith(dateOrPrefix));
 
   const presentEmpMap = new Map<string, string>();
   for (const att of scopedAttendance) {
@@ -664,6 +758,12 @@ export function detectStageBottlenecks(stages: StageProductionStat[]): StageBott
   return alerts;
 }
 
+export interface EmployeeNoteItem {
+  ngay: string;
+  khauLabel: string;
+  noiDung: string;
+}
+
 export interface EmployeePerformanceRow {
   maNV: string;
   hoTen: string;
@@ -673,15 +773,25 @@ export interface EmployeePerformanceRow {
   tongLoi: number;
   tongGioBaoCao: number;
   tongGioChamCong: number;
+  tongGioTangCa: number;
   nangSuatSPGio: number;
   nangSuatMediaGio: number;
   tyLeDatDinhMuc: number | null;
   soBaoCao: number;
+  soNgayBaoCao: number;
+  ngayGanNhat: string;
+  thoiGianGuiGanNhat: string;
+  congViecChiTiet: string[];
+  ghiChuList: EmployeeNoteItem[];
+  soChoDuyet: number;
+  soDaDuyet: number;
+  reportIds: string[];
   byKhau: Array<{
     khau: KhauBaoCao;
     label: string;
     unit: string;
     sanLuong: number;
+    sanLuongLoi: number;
     gioLam: number;
   }>;
 }
@@ -703,9 +813,11 @@ export function summarizeEmployeePerformance(params: {
   const { reports, nhanSu, chamCongRecords, dateOrPrefix, quotas } = params;
   const scopedReports = filterReportsByDateOrPrefix(reports, dateOrPrefix);
   const scopedAtt =
-    dateOrPrefix.length === 10
-      ? chamCongRecords.filter((c) => c.ngay === dateOrPrefix)
-      : chamCongRecords.filter((c) => c.ngay.startsWith(dateOrPrefix));
+    !dateOrPrefix || dateOrPrefix === "ALL"
+      ? chamCongRecords
+      : dateOrPrefix.length === 10
+        ? chamCongRecords.filter((c) => c.ngay === dateOrPrefix)
+        : chamCongRecords.filter((c) => c.ngay.startsWith(dateOrPrefix));
 
   const empInfoMap = new Map<string, { maNV: string; hoTen: string; boPhan: string }>();
   for (const emp of nhanSu) {
@@ -714,6 +826,7 @@ export function summarizeEmployeePerformance(params: {
   }
 
   const attHoursMap = new Map<string, number>();
+  const otHoursMap = new Map<string, number>();
   for (const att of scopedAtt) {
     const key = normalizeEmpCode(att.maNV);
     if (!key) continue;
@@ -725,6 +838,10 @@ export function summarizeEmployeePerformance(params: {
     if (!isPresent) continue;
     const hrs = estimateAttendanceHours(att);
     attHoursMap.set(key, Math.round(((attHoursMap.get(key) || 0) + hrs) * 100) / 100);
+    const ot = Math.max(0, Number(att.soGioTangCa) || 0);
+    if (ot > 0) {
+      otHoursMap.set(key, Math.round(((otHoursMap.get(key) || 0) + ot) * 100) / 100);
+    }
   }
 
   const grouped = new Map<string, BaoCaoCongViecRecord[]>();
@@ -755,19 +872,57 @@ export function summarizeEmployeePerformance(params: {
     let gioMedia = 0;
     let actualForQuota = 0;
     const seenQuotaPersonDayStage = new Set<string>();
+    const seenDays = new Set<string>();
+    const seenWorkDetails = new Set<string>();
+    const ghiChuList: EmployeeNoteItem[] = [];
+    const reportIds: string[] = [];
+    let ngayGanNhat = "";
+    let thoiGianGuiGanNhat = "";
+    let soChoDuyet = 0;
+    let soDaDuyet = 0;
     let targetForQuota = 0;
 
     const stageMap = new Map<
       KhauBaoCao,
-      { khau: KhauBaoCao; label: string; unit: string; sanLuong: number; gioLam: number }
+      { khau: KhauBaoCao; label: string; unit: string; sanLuong: number; sanLuongLoi: number; gioLam: number }
     >();
 
-    for (const r of list) {
+    const sortedList = [...list].sort((a, b) => {
+      const dayCmp = b.ngay.localeCompare(a.ngay);
+      if (dayCmp !== 0) return dayCmp;
+      return String(b.updatedAt || b.createdAt || "").localeCompare(
+        String(a.updatedAt || a.createdAt || "")
+      );
+    });
+
+    for (const r of sortedList) {
       const def = KHAU_DEF_MAP.get(r.khau);
       const sl = Number(r.sanLuong) || 0;
+      const err = Number(r.sanLuongLoi) || 0;
       const hrs = Number(r.soGioLam) || 0;
-      tongLoi += Number(r.sanLuongLoi) || 0;
+      tongLoi += err;
       tongGioBaoCao += hrs;
+      reportIds.push(r.id);
+      if (r.ngay) {
+        seenDays.add(r.ngay);
+        if (!ngayGanNhat || r.ngay > ngayGanNhat) ngayGanNhat = r.ngay;
+      }
+      const ts = String(r.updatedAt || r.createdAt || "");
+      if (ts && (!thoiGianGuiGanNhat || ts > thoiGianGuiGanNhat)) {
+        thoiGianGuiGanNhat = ts;
+      }
+      if (r.trangThaiDuyet === "da_duyet") soDaDuyet += 1;
+      else soChoDuyet += 1;
+
+      const workItem = formatWorkDetailsSummary(r);
+      if (workItem) seenWorkDetails.add(workItem);
+      if (r.ghiChu && r.ghiChu.trim()) {
+        ghiChuList.push({
+          ngay: r.ngay,
+          khauLabel: def?.label || r.khau,
+          noiDung: r.ghiChu.trim(),
+        });
+      }
 
       if (r.khau === "media") {
         tongMaAnh += sl;
@@ -792,9 +947,11 @@ export function summarizeEmployeePerformance(params: {
         label: def?.label || r.khau,
         unit: def?.unit || "SP",
         sanLuong: 0,
+        sanLuongLoi: 0,
         gioLam: 0,
       };
       existingStage.sanLuong += sl;
+      existingStage.sanLuongLoi += err;
       existingStage.gioLam = Math.round((existingStage.gioLam + hrs) * 100) / 100;
       stageMap.set(r.khau, existingStage);
     }
@@ -812,10 +969,19 @@ export function summarizeEmployeePerformance(params: {
       tongLoi,
       tongGioBaoCao: roundedReportHours,
       tongGioChamCong: attHoursMap.get(key) || 0,
+      tongGioTangCa: otHoursMap.get(key) || 0,
       nangSuatSPGio: gioSP > 0 ? Math.round((tongSP / gioSP) * 10) / 10 : 0,
       nangSuatMediaGio: gioMedia > 0 ? Math.round((tongMaAnh / gioMedia) * 10) / 10 : 0,
       tyLeDatDinhMuc,
       soBaoCao: list.length,
+      soNgayBaoCao: seenDays.size,
+      ngayGanNhat,
+      thoiGianGuiGanNhat,
+      congViecChiTiet: Array.from(seenWorkDetails),
+      ghiChuList,
+      soChoDuyet,
+      soDaDuyet,
+      reportIds,
       byKhau: Array.from(stageMap.values()),
     });
   }

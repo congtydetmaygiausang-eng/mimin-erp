@@ -2,6 +2,7 @@
 
 import { useWizard } from "../WizardContext";
 import { Calculator } from "lucide-react";
+import { sumChiPhiCoDinh } from "@/lib/mau-chi-phi-defaults";
 
 export function Step5COGS() {
   const { state } = useWizard();
@@ -31,7 +32,7 @@ export function Step5COGS() {
 
   // 4. Fixed cost
   const chiPhiCoDinh = state.chiPhiCoDinh;
-  const chiPhiCoDinh1SP = (chiPhiCoDinh.baoBi || 0) + (chiPhiCoDinh.temNhan || 0) + (chiPhiCoDinh.khauHao || 0);
+  const chiPhiCoDinh1SP = sumChiPhiCoDinh(chiPhiCoDinh);
   const tongTienCoDinh = chiPhiCoDinh1SP * tongSL;
 
   // Total
