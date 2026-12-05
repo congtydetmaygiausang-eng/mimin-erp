@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildAccessoryProductImageDataUrl,
   buildKhoPhuLieuInsertPayload,
   buildKhoPhuLieuPatchPayload,
   buildKhoPhuLieuUpdatePayload,
@@ -9,6 +10,7 @@ import {
   computeNextAccessoryCode,
   hasLegacyReplacedAccessory,
   hydrateAccessoryNotesIntoList,
+  isGenericFabricSwatchUrl,
   mergeAccessoryInventory,
   parseAccessoryNote,
   resolveRemoteAccessoryMetadata,
@@ -334,4 +336,45 @@ test("compactAccessoryForCache strips inline base64 blobs while preserving URLs 
   });
   assert.equal(urlItem.hinhAnh, "https://cdn.example.com/pl-114.jpg");
   assert.equal(urlItem.ghiChu, "Ghi chú thẻ bài");
+});
+
+test("isGenericFabricSwatchUrl & buildAccessoryProductImageDataUrl render exact accessory product names on image instead of MẪU VẢI POLOMIN", () => {
+  assert.equal(
+    isGenericFabricSwatchUrl(
+      "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-01.jpg"
+    ),
+    true
+  );
+  assert.equal(isGenericFabricSwatchUrl("/swatches/vai-16.jpg"), true);
+  assert.equal(
+    isGenericFabricSwatchUrl(
+      "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-phu-lieu-PL-115-123.jpg"
+    ),
+    false
+  );
+
+  const examples = [
+    { maVT: "PL-110", tenVT: "Thun quần", loai: "Phụ liệu khác", mauSac: "" },
+    { maVT: "PL-113", tenVT: "Túi lót", loai: "Phụ liệu khác", mauSac: "" },
+    { maVT: "NUT-01", tenVT: "Nút - TRẮNG", loai: "Nút", mauSac: "TRẮNG" },
+    { maVT: "NUT-05", tenVT: "Nút - ĐẬU (BEIGE SW7036)", loai: "Nút", mauSac: "ĐẬU (BEIGE SW7036)" },
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì Polomimin", loai: "Bao bì", mauSac: "" },
+    { maVT: "PL-115", tenVT: "Bao bì ManPJ", loai: "Bao bì", mauSac: "" },
+    { maVT: "DAYKEO", tenVT: "Dây kéo", loai: "Dây kéo", mauSac: "" },
+    { maVT: "PL-114", tenVT: "Thẻ bài", loai: "Nhãn", mauSac: "" },
+    { maVT: "PL-111", tenVT: "Nhãn size ép Polomimin", loai: "Nhãn", mauSac: "" },
+  ];
+
+  for (const item of examples) {
+    const uri = buildAccessoryProductImageDataUrl(item);
+    assert(uri.startsWith("data:image/svg+xml;charset=utf-8,"), `Expected SVG URI for ${item.maVT}`);
+    const decoded = decodeURIComponent(uri.replace("data:image/svg+xml;charset=utf-8,", ""));
+    assert(!decoded.includes("MẪU VẢI POLOMIN"), `Must NOT say MẪU VẢI POLOMIN on ${item.maVT}`);
+    assert(decoded.includes(item.maVT), `Must include SKU ${item.maVT}`);
+    // Every word of tenVT must appear across wrapped <text> elements
+    for (const token of item.tenVT.split(/\s+/)) {
+      const escaped = token.replace(/&/g, "&amp;");
+      assert(decoded.includes(escaped), `Expected token "${token}" in SVG for ${item.maVT}`);
+    }
+  }
 });

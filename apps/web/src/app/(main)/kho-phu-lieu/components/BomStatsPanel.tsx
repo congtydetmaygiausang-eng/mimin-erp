@@ -238,7 +238,8 @@ export function BomStatsPanel({
                         row.matchedItem.maVT,
                         inventoryImages,
                         row.matchedItem.mauSac,
-                        row.matchedItem.tenVT
+                        row.matchedItem.tenVT,
+                        row.matchedItem.loai
                       )
                     : { note: "", imageUrl: "" };
 
