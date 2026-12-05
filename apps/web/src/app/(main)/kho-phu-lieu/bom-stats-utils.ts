@@ -319,19 +319,9 @@ export function resolveAccessoryItemInKho(
           (item.maMoi || "").trim().toUpperCase() === upperCode
       )
     : undefined;
+  // Luôn giữ đúng mã vật tư có thật trong Kho nếu mã BOM khớp trực tiếp — kể cả khi tồn kho = 0,
+  // tuyệt đối không tự ý đổi sang mã/tên khác (vd: không tự đổi BAOBI_GIAY sang Bọc Zip PL-112).
   if (exact) {
-    if ((Number(exact.tonKho) || 0) > 0) return exact;
-    const normName = stripAccents(nameHint || exact.tenVT || "");
-    for (const rule of STANDARD_ACCESSORY_RULES) {
-      const codeMatched =
-        rule.canonicalCodes.includes(upperCode) ||
-        rule.canonicalCodes.some((c) => upperCode.endsWith(`-${c}`));
-      const nameMatched = rule.keywords.some((kw) => normName.includes(stripAccents(kw)));
-      if (codeMatched || nameMatched) {
-        const stockedAlt = findInKhoBySkuOrKeywords(inventory, rule.preferredSkus, rule.keywords);
-        if (stockedAlt && (Number(stockedAlt.tonKho) || 0) > 0) return stockedAlt;
-      }
-    }
     return exact;
   }
 
@@ -1014,6 +1004,215 @@ export function buildLenhCatPhuLieuFromBom(params: {
   }
 
   return rows;
+}
+
+/**
+ * Resolves Lệnh Cắt accessories strictly from Bảng vật tư 4 mẫu SP whenever BOM
+ * is configured for `AoCoTron` / `AoTru` / `BoCoTron` / `BoTru` — without injecting
+ * or removing extra items outside the configured BOM.
+ */
+export function resolveStrictBomLenhCatPhuLieu(params: {
+  loaiSP?: string;
+  tongSL: number;
+  dsMau: BomColorInput[];
+  khoVaiList?: Array<{ maVT: string; tenVT?: string; mauSac?: string; tenChuan?: string }>;
+  khoPhuLieuList: KhoAccessoryItem[];
+  bomItems?: ProductBomItem[];
+  hasBomConfig?: boolean;
+  fallbackCatalog?: KhoAccessoryItem[];
+}): BomLenhCatPhuLieuRow[] {
+  const {
+    loaiSP,
+    tongSL,
+    dsMau,
+    khoVaiList = [],
+    khoPhuLieuList,
+    bomItems = [],
+    hasBomConfig = false,
+    fallbackCatalog = [],
+  } = params;
+
+  const productType = mapLoaiSPToProductTypeKey(loaiSP);
+  const bomForType = productType
+    ? bomItems.filter((item) => item.loaiSP === productType)
+    : [];
+
+  if (productType && hasBomConfig && bomForType.length > 0) {
+    return buildLenhCatPhuLieuFromBom({
+      loaiSP,
+      tongSL,
+      dsMau,
+      khoVaiList,
+      khoPhuLieuList,
+      bomItems,
+      hasBomConfig: true,
+    });
+  }
+
+  const baseRows = buildLenhCatPhuLieuFromBom({
+    loaiSP,
+    tongSL,
+    dsMau,
+    khoVaiList,
+    khoPhuLieuList,
+    bomItems,
+    hasBomConfig: false,
+  });
+  const withPressing = applyShirtPressingDefaults(baseRows, loaiSP, tongSL, khoPhuLieuList);
+  return applyLenhCatAccessoryDefaults(
+    withPressing,
+    loaiSP,
+    tongSL,
+    khoPhuLieuList,
+    fallbackCatalog
+  );
+}
+
+/**
+ * Syncs order-quantity changes and color/Bo/Nut quantity updates against the exact
+ * `soLuong1SP` multipliers defined in Bảng vật tư 4 mẫu SP (e.g. DAYKEO = 2/sp, NUT = 2/sp).
+ */
+export function syncStrictBomQuantitiesAndColors<
+  T extends {
+    maPL: string;
+    tenPL: string;
+    soLuong: number;
+    donGia: number;
+    dvt: string;
+    apDungCho?: "ao" | "quan" | "chung";
+    mauIdx?: number;
+  }
+>(params: {
+  currentRows: T[];
+  loaiSP?: string;
+  prevTongSL: number;
+  nextTongSL: number;
+  dsMau: BomColorInput[];
+  khoVaiList?: Array<{ maVT: string; tenVT?: string; mauSac?: string; tenChuan?: string }>;
+  khoPhuLieuList: KhoAccessoryItem[];
+  bomItems?: ProductBomItem[];
+  hasBomConfig?: boolean;
+  syncColorGroups?: boolean;
+}): T[] {
+  const {
+    currentRows,
+    loaiSP,
+    prevTongSL,
+    nextTongSL,
+    dsMau,
+    khoVaiList = [],
+    khoPhuLieuList,
+    bomItems = [],
+    hasBomConfig = false,
+    syncColorGroups = false,
+  } = params;
+
+  const productType = mapLoaiSPToProductTypeKey(loaiSP);
+  const scopedBom = productType && hasBomConfig
+    ? bomItems.filter((item) => item.loaiSP === productType)
+    : [];
+  const safePrev = Math.max(0, Number(prevTongSL) || 0);
+  const safeNext = Math.max(0, Number(nextTongSL) || 0);
+
+  const findRateForRow = (row: T): number | null => {
+    if (scopedBom.length === 0) return null;
+    const upperMa = (row.maPL || "").trim().toUpperCase();
+    const normTen = stripAccents(row.tenPL || "");
+
+    if (isBoInventoryItem({ maVT: row.maPL, tenVT: row.tenPL, loai: "" })) {
+      const boBom = scopedBom.find((b) => b.targetType === "group_bo");
+      return boBom ? Math.max(0, Number(boBom.soLuong1SP) || 0) : null;
+    }
+    if (isNutInventoryItem({ maVT: row.maPL, tenVT: row.tenPL, loai: "" })) {
+      const nutBom = scopedBom.find((b) => b.targetType === "group_nut");
+      return nutBom ? Math.max(0, Number(nutBom.soLuong1SP) || 0) : null;
+    }
+
+    const matchedBom = scopedBom.find((b) => {
+      if (b.targetType !== "sku") return false;
+      if (row.apDungCho && b.boPhan !== row.apDungCho) return false;
+      if ((b.maVT || "").trim().toUpperCase() === upperMa) return true;
+      const resolved = resolveAccessoryItemInKho(b.maVT, b.tenVTThamChieu, khoPhuLieuList);
+      if (resolved && resolved.maVT.trim().toUpperCase() === upperMa) return true;
+      const normRef = stripAccents(b.tenVTThamChieu || "");
+      return Boolean(normTen && normRef && (normTen === normRef || normTen.includes(normRef)));
+    });
+    return matchedBom ? Math.max(0, Number(matchedBom.soLuong1SP) || 0) : null;
+  };
+
+  // Rebuild dynamic color-matched BO/NUT rows from BOM if group_bo / group_nut exist in BOM
+  const hasGroupBoOrNutInBom =
+    syncColorGroups &&
+    scopedBom.some((b) => b.targetType === "group_bo" || b.targetType === "group_nut");
+  const bomColorRows = hasGroupBoOrNutInBom
+    ? buildLenhCatPhuLieuFromBom({
+        loaiSP,
+        tongSL: safeNext,
+        dsMau,
+        khoVaiList,
+        khoPhuLieuList,
+        bomItems,
+        hasBomConfig: true,
+      }).filter((r) =>
+        isBoInventoryItem({ maVT: r.maPL, tenVT: r.tenPL, loai: "" }) ||
+        isNutInventoryItem({ maVT: r.maPL, tenVT: r.tenPL, loai: "" })
+      )
+    : [];
+
+  let nextRows: T[] = currentRows;
+
+  if (hasGroupBoOrNutInBom) {
+    const nonGroupRows = currentRows.filter(
+      (r) =>
+        !isBoInventoryItem({ maVT: r.maPL, tenVT: r.tenPL, loai: "" }) &&
+        !isNutInventoryItem({ maVT: r.maPL, tenVT: r.tenPL, loai: "" }) &&
+        !(typeof r.maPL === "string" && r.maPL.startsWith("BOCO-AUTO-"))
+    );
+    const bomBoRows = bomColorRows.filter((r) =>
+      isBoInventoryItem({ maVT: r.maPL, tenVT: r.tenPL, loai: "" })
+    ) as unknown as T[];
+    const bomNutRows = bomColorRows.filter((r) =>
+      isNutInventoryItem({ maVT: r.maPL, tenVT: r.tenPL, loai: "" })
+    ) as unknown as T[];
+    nextRows = [...bomBoRows, ...bomNutRows, ...nonGroupRows];
+  }
+
+  return nextRows.map((row) => {
+    // Per-color rows were already computed accurately from dsMau above
+    if (
+      hasGroupBoOrNutInBom &&
+      (isBoInventoryItem({ maVT: row.maPL, tenVT: row.tenPL, loai: "" }) ||
+        isNutInventoryItem({ maVT: row.maPL, tenVT: row.tenPL, loai: "" }))
+    ) {
+      return row;
+    }
+
+    const explicitRate = findRateForRow(row);
+    const isOrderWideStandardRow =
+      explicitRate !== null ||
+      isEpKeoTruRow(row) ||
+      isEpNhanRow(row) ||
+      row.apDungCho === "chung" ||
+      row.apDungCho === "quan";
+
+    if (!isOrderWideStandardRow || safePrev === safeNext) {
+      if (explicitRate !== null && Number(row.soLuong) === 0 && safeNext > 0) {
+        return { ...row, soLuong: Number((safeNext * explicitRate).toFixed(2)) };
+      }
+      return row;
+    }
+
+    const rate = explicitRate ?? 1;
+    const prevExpected = Number((safePrev * rate).toFixed(2));
+    const currentQty = Number(row.soLuong) || 0;
+    if (currentQty === 0 || Math.abs(currentQty - prevExpected) < 0.01) {
+      const nextQty = Number((safeNext * rate).toFixed(2));
+      if (currentQty !== nextQty) {
+        return { ...row, soLuong: nextQty };
+      }
+    }
+    return row;
+  });
 }
 
 export const DEFAULT_PRESSING_PRICES = {

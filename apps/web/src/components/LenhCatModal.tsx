@@ -69,18 +69,15 @@ import { loadSharedSizeRatioPresets, type SizeRatioPreset } from "@/lib/size-rat
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ui/ChonPhieuInModal";
 import {
-  applyLenhCatAccessoryDefaults,
-  applyShirtPressingDefaults,
-  buildLenhCatPhuLieuFromBom,
   calculateLenhCatCogsSummary,
-  findInKhoBySkuOrKeywords,
   isBoInventoryItem,
   isEpKeoTruRow,
-  isEpNhanRow,
   mapLoaiSPToProductTypeKey,
   matchColorVariantInKho,
   PRODUCT_TYPE_DEFS,
   reconcileDsPhuLieuWithKho,
+  resolveStrictBomLenhCatPhuLieu,
+  syncStrictBomQuantitiesAndColors,
   type ProductBomItem,
 } from "@/app/(main)/kho-phu-lieu/bom-stats-utils";
 import { loadBomFromSupabase } from "@/app/(main)/kho-phu-lieu/bom-stats-storage";
@@ -1156,6 +1153,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           };
         });
         setDsMau(populatedDsMau);
+        userEditedPhuLieuRef.current = false;
         setDsPhuLieu(editing.dsPhuLieu || []);
         prevLoaiSPForPressingRef.current = null;
         prevEffectiveQtyForPressingRef.current =
@@ -1925,6 +1923,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   // Số lượng luôn khớp slDuKien của đúng màu đó — không cần nhập tay.
   useEffect(() => {
     if (!isAoTruType) return;
+    const ptKey = mapLoaiSPToProductTypeKey(loaiSP);
+    if (bomState.initialized && ptKey) {
+      const scoped = bomState.items.filter((b) => b.loaiSP === ptKey);
+      if (scoped.length > 0 && !scoped.some((b) => b.targetType === "group_bo")) {
+        return;
+      }
+    }
     const boKhoVariants = khoPhuLieuReals.filter(isBoInventoryItem);
     setDsPhuLieu(prev => {
       let changed = false;
@@ -2019,6 +2024,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   }, [tongSL, dsMau]);
   const prevLoaiSPForPressingRef = useRef<string | null>(null);
   const prevEffectiveQtyForPressingRef = useRef<number>(effectiveOrderQty);
+  const userEditedPhuLieuRef = useRef<boolean>(false);
   // Section 4 - Phân công
   const [mauCongDoan, setMauCongDoan] = useState<string>("");
   const [phanCong, setPhanCong] = useState<PhanCongGiaCong>([]);
@@ -2069,7 +2075,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             if (parsed.selectedPresetId) setSelectedPresetId(parsed.selectedPresetId);
             if (parsed.soMau) setSoMau(parsed.soMau);
             if (parsed.dsMau && parsed.dsMau.length > 0) setDsMau(parsed.dsMau);
-            if (parsed.dsPhuLieu && parsed.dsPhuLieu.length > 0) setDsPhuLieu(parsed.dsPhuLieu);
+            if (parsed.dsPhuLieu && parsed.dsPhuLieu.length > 0) {
+              userEditedPhuLieuRef.current = true;
+              setDsPhuLieu(parsed.dsPhuLieu);
+            }
             if (parsed.mauCongDoan) setMauCongDoan(parsed.mauCongDoan);
             if (parsed.phanCong && parsed.phanCong.length > 0) setPhanCong(parsed.phanCong);
             if (parsed.chiPhiCoDinh) setChiPhiCoDinh(parsed.chiPhiCoDinh);
@@ -2147,6 +2156,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     if (!isOpen) {
       prevLoaiSPForPressingRef.current = null;
       prevEffectiveQtyForPressingRef.current = 0;
+      userEditedPhuLieuRef.current = false;
       return;
     }
     if (!editId) {
@@ -2155,18 +2165,30 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     }
   }, [editId, editing?.id, isOpen]);
 
-  // Tự động mặc định vật tư Ép keo trụ (EPKEOTRU) & Ép nhãn (EPNHAN/PL-111) trong nhóm Vật tư ÁO:
-  // - Áo trụ / Bộ trụ / Áo Polo: luôn bao gồm EPKEOTRU và EPNHAN theo đúng Tổng SL cắt dự kiến.
-  // - Áo tròn / Bộ tròn: chỉ cần EPNHAN, không dùng EPKEOTRU.
-  // - Khi khoPhuLieuReals vừa tải xong, tự nâng cấp mã ngoài kho sang đúng mã thật trong Kho.
+  // Đồng bộ chính xác Vật tư nguyên phụ liệu theo Bảng vật tư 4 mẫu SP (Kho phụ liệu):
+  // - Khi tạo mới (Áo tròn / Áo trụ / Bộ tròn / Bộ trụ) hoặc đổi Phân loại SP: lấy đúng danh sách
+  //   của Bảng vật tư 4 mẫu SP — tuyệt đối không tự ý thêm/bớt tên hay đổi sang nguyên liệu khác.
+  // - Khi thay đổi số lượng hoặc phối màu: cập nhật số lượng đúng theo định mức `soLuong1SP` (vd Dây kéo x2, Nút x2).
   useEffect(() => {
     if (!isOpen) return;
-    if (!editId && !draftLoaded) return;
+    if (!editId && (!draftLoaded || !bomState.loaded)) return;
     if (editId) {
       if (!editing || loadedEditId.current !== editing.id) return;
-      // Chờ state loaiSP của bản ghi đang sửa đồng bộ xong mới xử lý tránh race lúc mới mở modal
       if (prevLoaiSPForPressingRef.current === null && loaiSP !== editing.loaiSP) return;
     }
+
+    const isSameRowList = (a: LenhCatPhuLieu[], b: LenhCatPhuLieu[]) =>
+      a.length === b.length &&
+      a.every(
+        (item, idx) =>
+          item.maPL === b[idx]?.maPL &&
+          item.tenPL === b[idx]?.tenPL &&
+          item.dvt === b[idx]?.dvt &&
+          item.soLuong === b[idx]?.soLuong &&
+          item.apDungCho === b[idx]?.apDungCho &&
+          item.donGia === b[idx]?.donGia &&
+          item.mauIdx === b[idx]?.mauIdx
+      );
 
     const isInitialSync = prevLoaiSPForPressingRef.current === null;
     const isLoaiSPChanged =
@@ -2175,76 +2197,84 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     if (isInitialSync || isLoaiSPChanged) {
       prevLoaiSPForPressingRef.current = loaiSP;
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+
+      if (isLoaiSPChanged) {
+        userEditedPhuLieuRef.current = false;
+      }
+
+      const shouldAutoLoadBom =
+        isLoaiSPChanged || (!editId && !userEditedPhuLieuRef.current);
+
       setDsPhuLieu((prev) => {
-        const withPressing = applyShirtPressingDefaults(prev, loaiSP, effectiveOrderQty, khoPhuLieuReals);
-        const next = reconcileDsPhuLieuWithKho(withPressing, khoPhuLieuReals, dsMau, {
-          loaiSP,
-          bomItems: bomState.items,
-        });
-        const same =
-          next.length === prev.length &&
-          next.every(
-            (item, idx) =>
-              item.maPL === prev[idx]?.maPL &&
-              item.tenPL === prev[idx]?.tenPL &&
-              item.dvt === prev[idx]?.dvt &&
-              item.soLuong === prev[idx]?.soLuong &&
-              item.apDungCho === prev[idx]?.apDungCho &&
-              item.donGia === prev[idx]?.donGia
-          );
-        return same ? prev : next;
+        const next = shouldAutoLoadBom
+          ? resolveStrictBomLenhCatPhuLieu({
+              loaiSP,
+              tongSL: effectiveOrderQty,
+              dsMau,
+              khoVaiList: khoVaiReals,
+              khoPhuLieuList: khoPhuLieuReals,
+              bomItems: bomState.items,
+              hasBomConfig: bomState.initialized,
+              fallbackCatalog: KHO_VAT_TU as KhoAccessoryItem[],
+            })
+          : syncStrictBomQuantitiesAndColors({
+              currentRows: reconcileDsPhuLieuWithKho(prev, khoPhuLieuReals, dsMau, {
+                loaiSP,
+                bomItems: bomState.items,
+              }),
+              loaiSP,
+              prevTongSL: effectiveOrderQty,
+              nextTongSL: effectiveOrderQty,
+              dsMau,
+              khoVaiList: khoVaiReals,
+              khoPhuLieuList: khoPhuLieuReals,
+              bomItems: bomState.items,
+              hasBomConfig: bomState.initialized,
+              syncColorGroups: false,
+            });
+        return isSameRowList(next as LenhCatPhuLieu[], prev) ? prev : (next as LenhCatPhuLieu[]);
       });
       return;
     }
 
-    // Reconcile Kho SKU + số lượng = 0 -> effectiveOrderQty (cả khi kho mới tải xong hoặc tổng SL thay đổi)
     const prevQty = prevEffectiveQtyForPressingRef.current;
-    const qtyChanged = prevQty !== effectiveOrderQty;
-    if (qtyChanged) {
+    if (prevQty !== effectiveOrderQty) {
       prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
     }
 
     setDsPhuLieu((prev) => {
-      // Nâng cấp mã Kho (upgradeOnly: addMissing = false để không tự thêm lại dòng user vừa chủ động xoá)
-      let next = applyShirtPressingDefaults(prev, loaiSP, effectiveOrderQty, khoPhuLieuReals, {
-        addMissing: false,
-        removeUnneededEpKeoTru: false,
-      });
-      next = reconcileDsPhuLieuWithKho(next, khoPhuLieuReals, dsMau, {
+      const reconciled = reconcileDsPhuLieuWithKho(prev, khoPhuLieuReals, dsMau, {
         loaiSP,
         bomItems: bomState.items,
       });
-
-      if (qtyChanged) {
-        next = next.map((row) => {
-          const isOrderWideStandardRow =
-            isEpKeoTruRow(row) ||
-            isEpNhanRow(row) ||
-            row.apDungCho === "chung" ||
-            row.apDungCho === "quan";
-          if (isOrderWideStandardRow && (row.soLuong === 0 || row.soLuong === prevQty)) {
-            if (row.soLuong !== effectiveOrderQty) {
-              return { ...row, soLuong: effectiveOrderQty };
-            }
-          }
-          return row;
-        });
-      }
-
-      const same =
-        next.length === prev.length &&
-        next.every(
-          (item, idx) =>
-            item.maPL === prev[idx]?.maPL &&
-            item.tenPL === prev[idx]?.tenPL &&
-            item.dvt === prev[idx]?.dvt &&
-            item.soLuong === prev[idx]?.soLuong &&
-            item.apDungCho === prev[idx]?.apDungCho &&
-            item.donGia === prev[idx]?.donGia
-        );
-      return same ? prev : next;
+      const next = syncStrictBomQuantitiesAndColors({
+        currentRows: reconciled,
+        loaiSP,
+        prevTongSL: prevQty,
+        nextTongSL: effectiveOrderQty,
+        dsMau,
+        khoVaiList: khoVaiReals,
+        khoPhuLieuList: khoPhuLieuReals,
+        bomItems: bomState.items,
+        hasBomConfig: bomState.initialized,
+        syncColorGroups: !editId && !userEditedPhuLieuRef.current,
+      });
+      return isSameRowList(next as LenhCatPhuLieu[], prev) ? prev : (next as LenhCatPhuLieu[]);
     });
-  }, [isOpen, editId, editing, draftLoaded, loaiSP, effectiveOrderQty, khoPhuLieuReals, bomState.items]);
+  }, [
+    isOpen,
+    editId,
+    editing,
+    draftLoaded,
+    bomState.loaded,
+    bomState.initialized,
+    bomState.items,
+    loaiSP,
+    effectiveOrderQty,
+    dsMau,
+    khoVaiReals,
+    khoPhuLieuReals,
+  ]);
 
   // GIA CÔNG SẢN XUẤT (công đoạn gia công) KHÔNG còn tự động điền mẫu mặc định khi
   // tạo lệnh cắt mới — bảng để trắng, anh tự bấm chọn mẫu công đoạn (dropdown) hoặc
@@ -2387,16 +2417,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
     let currentBomItems = bomState.items;
     let currentInitialized = bomState.initialized;
-    if (!bomState.loaded) {
-      try {
-        const res = await loadBomFromSupabase();
-        currentBomItems = res.items;
-        currentInitialized = res.initialized;
-        setBomState({ items: res.items, initialized: res.initialized, loaded: true });
-      } catch {}
-    }
+    try {
+      const res = await loadBomFromSupabase();
+      currentBomItems = res.items;
+      currentInitialized = res.initialized;
+      setBomState({ items: res.items, initialized: res.initialized, loaded: true });
+    } catch {}
 
-    const bomRows = buildLenhCatPhuLieuFromBom({
+    const rows = resolveStrictBomLenhCatPhuLieu({
       loaiSP,
       tongSL: effectiveOrderQty,
       dsMau,
@@ -2404,27 +2432,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       khoPhuLieuList: khoPhuLieuReals,
       bomItems: currentBomItems,
       hasBomConfig: currentInitialized,
+      fallbackCatalog: KHO_VAT_TU as KhoAccessoryItem[],
     });
-    const withPressing = applyShirtPressingDefaults(bomRows, loaiSP, effectiveOrderQty, khoPhuLieuReals);
-    const bomForType = bomProductType
-      ? currentBomItems.filter((item) => item.loaiSP === bomProductType)
-      : [];
-    const rows = applyLenhCatAccessoryDefaults(
-      withPressing,
-      loaiSP,
-      effectiveOrderQty,
-      khoPhuLieuReals,
-      KHO_VAT_TU,
-      {
-        bomItems: currentBomItems,
-        preferRealKhoOnly: currentInitialized && bomForType.length > 0,
-      }
-    );
     prevLoaiSPForPressingRef.current = loaiSP;
     prevEffectiveQtyForPressingRef.current = effectiveOrderQty;
+    userEditedPhuLieuRef.current = false;
 
     setDsPhuLieu(rows);
-    toast.success(`Đã điền ${rows.length} dòng vật tư ${label} chuẩn theo Kho phụ liệu!`);
+    toast.success(`Đã điền ${rows.length} dòng vật tư ${label} chuẩn theo Bảng vật tư 4 mẫu SP!`);
   };
 
   // ============ Calculate Auto Values ============
@@ -4905,24 +4920,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       <button
                         type="button"
                         onClick={() => {
-                          if (nhom === "quan" && dsNhom.length === 0) {
-                            const soLuongMacDinh = effectiveOrderQty || (Number(tongSL) || 0);
-                            const thunQuan = findInKhoBySkuOrKeywords(khoPhuLieuReals, ["PL-110", "THUNQUAN"], ["thun quan"]);
-                            const dayKeo = findInKhoBySkuOrKeywords(khoPhuLieuReals, ["DAYKEO"], ["day keo"]);
-                            setDsPhuLieu(prev => [
-                              ...prev,
-                              thunQuan
-                                ? { maPL: thunQuan.maVT, tenPL: thunQuan.tenVT, soLuong: soLuongMacDinh, donGia: thunQuan.donGia || 0, dvt: thunQuan.dvt || "cái", apDungCho: "quan" as const }
-                                : { maPL: `PL-MOI-${Date.now()}`, tenPL: "Thun quần", soLuong: soLuongMacDinh, donGia: 0, dvt: "cái", apDungCho: "quan" as const },
-                              dayKeo
-                                ? { maPL: dayKeo.maVT, tenPL: dayKeo.tenVT, soLuong: soLuongMacDinh, donGia: dayKeo.donGia || 0, dvt: dayKeo.dvt || "cái", apDungCho: "quan" as const }
-                                : { maPL: `PL-MOI-${Date.now() + 1}`, tenPL: "Dây kéo", soLuong: soLuongMacDinh, donGia: 0, dvt: "cái", apDungCho: "quan" as const },
-                            ]);
-                            return;
-                          }
-                          // maPL rỗng -> dòng mới hiện dropdown để CHỌN TỪ KHO phụ liệu
-                          // (trước đây tạo mã PL-MOI-... nên rơi thẳng vào ô gõ tay).
-                          setDsPhuLieu(prev => [...prev, { maPL: "", tenPL: "", soLuong: (tongSL as number) || 0, donGia: 0, dvt: "cái", apDungCho: nhom }]);
+                          userEditedPhuLieuRef.current = true;
+                          setDsPhuLieu(prev => [...prev, { maPL: "", tenPL: "", soLuong: effectiveOrderQty || (tongSL as number) || 0, donGia: 0, dvt: "cái", apDungCho: nhom }]);
                         }}
                         className="px-3 py-1 bg-white border-2 border-[#2B4C3E] text-[#2B4C3E] text-xs rounded hover:bg-[#2B4C3E]/10 transition flex items-center gap-1 cursor-pointer"
                       >
@@ -4961,6 +4960,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                   placeholder="Tên nguyên liệu mới..."
                                   value={p.tenPL}
                                   onChange={e => {
+                                    userEditedPhuLieuRef.current = true;
                                     const next = [...dsPhuLieu]; next[idx].tenPL = e.target.value; setDsPhuLieu(next);
                                   }}
                                 />
@@ -4982,6 +4982,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 className={`xl:col-span-5 text-sm p-1.5 rounded ${!p.maPL ? "border-2 border-amber-300 text-slate-500" : "border"}`}
                                 value={matchedKhoItem?.maVT || p.maPL}
                                 onChange={e => {
+                                  userEditedPhuLieuRef.current = true;
                                   const val = e.target.value;
                                   const next = [...dsPhuLieu];
                                   if (val === "__TU_DO__") {
@@ -5003,7 +5004,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 )}
                                 {khoPhuLieuReals.map(v => (
                                   <option key={v.maVT} value={v.maVT} className="text-black bg-white">
-                                    {v.tenChuan || v.tenVT}{v.maMoi ? ` (${v.maMoi})` : ""}
+                                    {v.tenVT} ({v.maVT})
                                   </option>
                                 ))}
                                 <option value="__TU_DO__">➕ Nhập tên tự do (không có trong kho)</option>
@@ -5011,10 +5012,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             )}
                             <div className="flex gap-2 xl:contents">
                               <input type="number" className="flex-1 xl:col-span-2 text-sm p-1.5 border rounded min-w-0 text-center" value={p.soLuong} onChange={e => {
+                                userEditedPhuLieuRef.current = true;
                                 const next = [...dsPhuLieu]; next[idx].soLuong = parseInt(e.target.value) || 0; setDsPhuLieu(next);
                               }} placeholder="Số lượng..." />
                               {laNhapTay ? (
                                 <input className="w-16 xl:w-auto xl:col-span-1 text-xs p-1 border rounded text-center" value={p.dvt} placeholder="ĐVT" onChange={e => {
+                                  userEditedPhuLieuRef.current = true;
                                   const next = [...dsPhuLieu]; next[idx].dvt = e.target.value; setDsPhuLieu(next);
                                 }} />
                               ) : (
@@ -5023,10 +5026,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             </div>
                             <div className="flex gap-2 items-center xl:contents">
                               <input type="number" className="flex-1 xl:col-span-2 text-sm p-1.5 border rounded min-w-0 text-center" value={p.donGia} onChange={e => {
+                                userEditedPhuLieuRef.current = true;
                                 const next = [...dsPhuLieu]; next[idx].donGia = parseInt(e.target.value) || 0; setDsPhuLieu(next);
                               }} placeholder="Đơn giá..." />
                               <div className="xl:col-span-1 text-right text-sm font-bold text-emerald-600 whitespace-nowrap">{formatVNDShort(p.soLuong * p.donGia)}</div>
-                              <button onClick={() => setDsPhuLieu(prev => prev.filter((_, i) => i !== idx))} className="text-rose-500 p-1 flex justify-center shrink-0"><Trash2 className="w-4 h-4"/></button>
+                              <button onClick={() => { userEditedPhuLieuRef.current = true; setDsPhuLieu(prev => prev.filter((_, i) => i !== idx)); }} className="text-rose-500 p-1 flex justify-center shrink-0"><Trash2 className="w-4 h-4"/></button>
                             </div>
                           </div>
                         );
