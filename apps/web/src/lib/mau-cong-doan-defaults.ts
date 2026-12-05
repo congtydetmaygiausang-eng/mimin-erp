@@ -321,3 +321,101 @@ export function ensureCompleteMauCongDoan<T extends StandardMauCongDoanItem>(
     upsertedStandardItems,
   };
 }
+
+export interface MauCongDoanSummary {
+  totalStages: number;
+  totalDonGia: number;
+  noiBoCount: number;
+  ngoaiCount: number;
+  noiBoDonGia: number;
+  ngoaiDonGia: number;
+}
+
+export function isStageOutsourceType(stage: {
+  loaiNguoi?: string;
+  tenCongDoan?: string;
+  nguoiMa?: string;
+}): boolean {
+  if (stage.loaiNguoi === "xuong_ngoai") return true;
+  if (stage.loaiNguoi === "noi_bo") return false;
+  if (String(stage.nguoiMa || "").startsWith("GC-")) return true;
+  return inferStageLoaiNguoi(String(stage.tenCongDoan || "")) === "xuong_ngoai";
+}
+
+export function summarizeMauCongDoan(
+  stages: readonly {
+    loaiNguoi?: string;
+    tenCongDoan?: string;
+    nguoiMa?: string;
+    donGia?: number;
+  }[] | null | undefined
+): MauCongDoanSummary {
+  const list = Array.isArray(stages) ? stages : [];
+  let totalDonGia = 0;
+  let noiBoCount = 0;
+  let ngoaiCount = 0;
+  let noiBoDonGia = 0;
+  let ngoaiDonGia = 0;
+
+  for (const stage of list) {
+    if (!stage) continue;
+    const price = Number.isFinite(Number(stage.donGia)) ? Math.max(0, Number(stage.donGia)) : 0;
+    totalDonGia += price;
+    if (isStageOutsourceType(stage)) {
+      ngoaiCount += 1;
+      ngoaiDonGia += price;
+    } else {
+      noiBoCount += 1;
+      noiBoDonGia += price;
+    }
+  }
+
+  return {
+    totalStages: list.length,
+    totalDonGia,
+    noiBoCount,
+    ngoaiCount,
+    noiBoDonGia,
+    ngoaiDonGia,
+  };
+}
+
+export function removeStageAtIndexImmutable<T>(
+  stages: readonly T[],
+  index: number
+): T[] {
+  if (!Array.isArray(stages)) return [];
+  if (index < 0 || index >= stages.length) return [...stages];
+  return stages.filter((_, idx) => idx !== index);
+}
+
+export function moveStageImmutable<T>(
+  stages: readonly T[],
+  index: number,
+  direction: "up" | "down"
+): T[] {
+  if (!Array.isArray(stages)) return [];
+  const targetIndex = direction === "up" ? index - 1 : index + 1;
+  if (index < 0 || index >= stages.length || targetIndex < 0 || targetIndex >= stages.length) {
+    return [...stages];
+  }
+  const next = [...stages];
+  const moved = next[index];
+  next[index] = next[targetIndex];
+  next[targetIndex] = moved;
+  return next;
+}
+
+export function sortStagesByStandardOrder<T extends { id?: string; tenCongDoan?: string }>(
+  stages: readonly T[]
+): T[] {
+  if (!Array.isArray(stages)) return [];
+  return stages
+    .map((stage, originalIndex) => {
+      const key = normalizeStageKey(stage);
+      const rank = STAGE_RANK[key] ?? 999;
+      return { stage, originalIndex, rank };
+    })
+    .sort((a, b) => a.rank - b.rank || a.originalIndex - b.originalIndex)
+    .map((entry) => entry.stage);
+}

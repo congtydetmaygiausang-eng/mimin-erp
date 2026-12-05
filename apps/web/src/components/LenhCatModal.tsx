@@ -88,8 +88,8 @@ import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils
 import {
   buildDefaultGiaCongForModal,
   cloneGiaCongStages,
-  inferStageLoaiNguoi,
 } from "@/lib/mau-cong-doan-defaults";
+import { MauCDModal } from "@/components/modals/MauCongDoanModal";
 import {
   KHO_PHU_LIEU_UPDATED_EVENT,
   loadKhoPhuLieuLightweight,
@@ -5383,81 +5383,23 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
   {/* Modal Tạo Mẫu Công Đoạn */}
   {showTaoMauCD && (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto border border-slate-200 dark:border-slate-800">
-        <h3 className="text-lg font-bold mb-4 text-slate-900 dark:text-white">Tạo Mẫu Công Đoạn Mới</h3>
-        <div className="space-y-3 mb-6">
-          <div>
-            <label className="block text-sm font-bold mb-1 text-slate-900 dark:text-slate-200">Tên Mẫu</label>
-            <input className="w-full px-3 py-2 border dark:border-slate-700 rounded bg-transparent text-slate-900 dark:text-white" placeholder="VD: Áo Thun Cổ Tròn" value={newMauCD.ten} onChange={e => setNewMauCD(prev => ({ ...prev, ten: e.target.value }))} />
-          </div>
-          {newMauCD.giaCong.map((item, index) => (
-            <div key={index} className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 flex-1">
-                <button onClick={() => {
-                  const newGiaCong = [...newMauCD.giaCong];
-                  newGiaCong.splice(index, 1);
-                  setNewMauCD(prev => ({ ...prev, giaCong: newGiaCong }));
-                }} className="text-rose-500 hover:bg-rose-500/20 p-1 rounded">
-                  <Trash2 className="w-4 h-4" />
-                </button>
-                <input className="text-sm font-medium border-b border-dashed border-slate-300 dark:border-slate-700 focus:outline-none flex-1 bg-transparent text-slate-900 dark:text-white" value={item.tenCongDoan} onChange={e => {
-                  const newGiaCong = [...newMauCD.giaCong];
-                  newGiaCong[index] = { ...newGiaCong[index], tenCongDoan: e.target.value };
-                  setNewMauCD(prev => ({ ...prev, giaCong: newGiaCong }));
-                }} />
-              </div>
-              <div className="flex items-center gap-1 w-32 border dark:border-slate-700 rounded px-2">
-                <input type="number" className="w-full py-1 focus:outline-none bg-transparent text-slate-900 dark:text-white" placeholder="Đơn giá" value={item.donGia || ""} onChange={e => {
-                  const newGiaCong = [...newMauCD.giaCong];
-                  newGiaCong[index] = { ...newGiaCong[index], donGia: parseInt(e.target.value) || 0 };
-                  setNewMauCD(prev => ({ ...prev, giaCong: newGiaCong }));
-                }} />
-                <span className="text-xs text-slate-400">đ</span>
-              </div>
-            </div>
-          ))}
-          {/* Thêm công đoạn mới */}
-          <div className="flex items-center gap-2 mt-4 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <input 
-              className="flex-1 px-3 py-1.5 border dark:border-slate-700 rounded text-sm bg-transparent text-slate-900 dark:text-white" 
-              placeholder="Nhập tên công đoạn mới..." 
-              value={customStepName} 
-              onChange={e => setCustomStepName(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter" && customStepName.trim()) {
-                  const newId = "cd_" + Date.now();
-                  const name = customStepName.trim();
-                  setNewMauCD(prev => ({ ...prev, giaCong: [...prev.giaCong, { id: newId, tenCongDoan: name, loaiNguoi: inferStageLoaiNguoi(name), nguoiMa: "", nguoiTen: "", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }] }));
-                  setCustomStepName("");
-                }
-              }}
-            />
-            <button onClick={() => {
-              if (customStepName.trim()) {
-                const newId = "cd_" + Date.now();
-                const name = customStepName.trim();
-                setNewMauCD(prev => ({ ...prev, giaCong: [...prev.giaCong, { id: newId, tenCongDoan: name, loaiNguoi: inferStageLoaiNguoi(name), nguoiMa: "", nguoiTen: "", donGia: 0, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" }] }));
-                setCustomStepName("");
-              }
-            }} className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium text-sm rounded hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap">+ Thêm</button>
-          </div>
-        </div>
-        <div className="flex justify-end gap-2">
-          <button onClick={() => setShowTaoMauCD(false)} className="px-4 py-2 border dark:border-slate-700 rounded text-slate-600 dark:text-slate-400">Huỷ</button>
-          <button onClick={() => {
-            if (!newMauCD.ten.trim()) { toast.error("Vui lòng nhập tên mẫu"); return; }
-            const resolvedId = newMauCD.id || "cd_" + Date.now();
-            const clonedStages = cloneGiaCongStages(newMauCD.giaCong as any[]);
-            themMauCongDoan({ id: resolvedId, ten: newMauCD.ten.trim(), giaCong: clonedStages as any });
-            setShowTaoMauCD(false);
-            setMauCongDoan(resolvedId);
-            setPhanCong(clonedStages as any);
-            toast.success("Đã lưu mẫu công đoạn");
-          }} className="px-4 py-2 bg-violet-600 text-white rounded font-bold">Lưu Mẫu</button>
-        </div>
-      </div>
-    </div>
+    <MauCDModal
+      zIndexClass="z-[110]"
+      dsMauCongDoan={dsMauCongDoan}
+      newMauCD={newMauCD}
+      setNewMauCD={setNewMauCD}
+      customStepName={customStepName}
+      setCustomStepName={setCustomStepName}
+      onClose={() => setShowTaoMauCD(false)}
+      onSave={() => {
+        const resolvedId = newMauCD.id || "cd_" + Date.now();
+        const clonedStages = cloneGiaCongStages(newMauCD.giaCong as any[]);
+        themMauCongDoan({ id: resolvedId, ten: newMauCD.ten.trim(), giaCong: clonedStages as any });
+        setShowTaoMauCD(false);
+        setMauCongDoan(resolvedId);
+        setPhanCong(clonedStages as any);
+      }}
+    />
   )}
 
   {/* Modal Tạo Mẫu Chi Phí Cố Định */}

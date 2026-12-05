@@ -4,8 +4,12 @@ import {
   buildDefaultGiaCongForModal,
   cloneGiaCongStages,
   ensureCompleteMauCongDoan,
+  moveStageImmutable,
+  removeStageAtIndexImmutable,
   resolveMauCongDoanIdForLoaiSP,
+  sortStagesByStandardOrder,
   STANDARD_MAU_CONG_DOAN,
+  summarizeMauCongDoan,
   type StandardMauCongDoanItem,
 } from "./mau-cong-doan-defaults";
 
@@ -96,5 +100,42 @@ test("resolveMauCongDoanIdForLoaiSP & buildDefaultGiaCongForModal map and clone 
   assert.equal(
     STANDARD_MAU_CONG_DOAN.find((m) => m.id === "MCD-BO-TRON")!.giaCong[0].donGia,
     2300
+  );
+});
+
+test("summarizeMauCongDoan splits internal vs outsource costs accurately", () => {
+  const boTru = STANDARD_MAU_CONG_DOAN.find((m) => m.id === "MCD-BO-TRU")!;
+  const summary = summarizeMauCongDoan(boTru.giaCong);
+  assert.equal(summary.totalStages, 9);
+  assert.equal(summary.noiBoCount, 6);
+  assert.equal(summary.ngoaiCount, 3);
+  assert.equal(summary.noiBoDonGia, 6750);
+  assert.equal(summary.ngoaiDonGia, 26000);
+  assert.equal(summary.totalDonGia, 32750);
+});
+
+test("removeStageAtIndexImmutable, moveStageImmutable, and sortStagesByStandardOrder operate immutably", () => {
+  const original = buildDefaultGiaCongForModal("AoCoTron");
+  const removed = removeStageAtIndexImmutable(original, 1);
+  assert.equal(original.length, 7);
+  assert.equal(removed.length, 6);
+  assert.equal(removed.some((s) => s.id === "in_theu"), false);
+
+  // Out-of-bounds index safely returns shallow copy
+  assert.equal(removeStageAtIndexImmutable(original, -1).length, 7);
+  assert.equal(removeStageAtIndexImmutable(original, 99).length, 7);
+
+  // Move up/down
+  const swapped = moveStageImmutable(original, 1, "up");
+  assert.equal(swapped[0].id, "in_theu");
+  assert.equal(swapped[1].id, "cat");
+  assert.equal(original[0].id, "cat");
+
+  // Re-sort shuffled stages by 10-step order
+  const reversed = [...original].reverse();
+  const sorted = sortStagesByStandardOrder(reversed);
+  assert.deepEqual(
+    sorted.map((s) => s.id),
+    ["cat", "in_theu", "may_ao", "qc", "ui", "dong_goi", "nhap_kho"]
   );
 });

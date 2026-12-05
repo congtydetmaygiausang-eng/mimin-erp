@@ -17,7 +17,7 @@ import { LenhCatCard } from "./components/LCard";
 import { MauCDModal, MauCPModal } from "./components/MauModals";
 import { type FilterLenhCatTab } from "./data";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
-import { buildDefaultGiaCongForModal } from "@/lib/mau-cong-doan-defaults";
+import { buildDefaultGiaCongForModal, cloneGiaCongStages, cloneMauCongDoanItem } from "@/lib/mau-cong-doan-defaults";
 
 export default function LenhCatPage() {
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
@@ -381,6 +381,7 @@ export default function LenhCatPage() {
     }
   };
   const handleCreateCD = () => {
+    setCustomStepName("");
     setNewMauCD({ id: "cd_" + Date.now(), ten: "", giaCong: buildDefaultGiaCongForModal("BoTru") });
     setShowTaoMauCD(true);
   };
@@ -522,7 +523,7 @@ export default function LenhCatPage() {
         setExpandedMauCD={setExpandedMauCD}
         expandedMauCP={expandedMauCP}
         setExpandedMauCP={setExpandedMauCP}
-        onEditCD={(m) => { setNewMauCD(m); setShowTaoMauCD(true); }}
+        onEditCD={(m) => { setCustomStepName(""); setNewMauCD(cloneMauCongDoanItem(m)); setShowTaoMauCD(true); }}
         onEditCP={(m) => { setNewMauCP(m); setShowTaoMauCP(true); }}
         onDeleteCD={(id) => { xoaMauCongDoan(id); toast.success("Đã xoá mẫu"); }}
         onDeleteCP={(id) => { xoaMauChiPhi(id); toast.success("Đã xoá bảng giá"); }}
@@ -736,7 +737,12 @@ export default function LenhCatPage() {
           setCustomStepName={setCustomStepName}
           onClose={() => setShowTaoMauCD(false)}
           onSave={() => {
-            themMauCongDoan({ ...newMauCD, id: newMauCD.id || "cd_" + Date.now() });
+            themMauCongDoan({
+              ...newMauCD,
+              id: newMauCD.id || "cd_" + Date.now(),
+              ten: newMauCD.ten.trim(),
+              giaCong: cloneGiaCongStages(newMauCD.giaCong as any[]),
+            });
             setShowTaoMauCD(false);
           }}
         />
