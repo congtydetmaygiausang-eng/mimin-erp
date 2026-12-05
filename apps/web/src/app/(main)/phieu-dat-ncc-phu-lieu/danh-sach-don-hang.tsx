@@ -124,29 +124,6 @@ export function DanhSachDonHang({
     return counts;
   }, [scopedOrderList, todayStr]);
 
-  const kpiStats = useMemo(() => {
-    let totalBuy = 0;
-    let pendingCount = 0;
-    let boPendingCount = 0;
-    let overdueCount = 0;
-    for (const order of scopedOrderList) {
-      totalBuy += getOrderBuyAmount(order);
-      const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
-      if (deadline.isUndelivered) {
-        pendingCount += 1;
-        if (getOrderBoSummary(order).isBoOrder) boPendingCount += 1;
-      }
-      if (deadline.isOverdue) overdueCount += 1;
-    }
-    return {
-      totalCount: scopedOrderList.length,
-      pendingCount,
-      boPendingCount,
-      overdueCount,
-      totalBuy,
-    };
-  }, [scopedOrderList, todayStr]);
-
   const supplierFilterOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const order of scopedOrderList) {
@@ -268,45 +245,6 @@ export function DanhSachDonHang({
 
   return (
     <div className="space-y-4 animate-fade-in">
-      {/* KPI Tổng hợp danh sách đơn */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 border-l-4 border-l-emerald-600 shadow-xs">
-          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Tổng đơn hàng</div>
-          <div className="text-xl font-black font-mono text-slate-900 dark:text-white mt-1">
-            {kpiStats.totalCount} <span className="text-xs font-normal text-slate-400">phiếu</span>
-          </div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 border-l-4 border-l-amber-500 shadow-xs">
-          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Chưa giao</div>
-          <div className="text-xl font-black font-mono text-amber-700 dark:text-amber-400 mt-1">
-            {kpiStats.pendingCount} <span className="text-xs font-normal text-slate-400">({kpiStats.boPendingCount} đơn Bo)</span>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setFilterStatus(filterStatus === "overdue" ? "all" : "overdue")}
-          className={`text-left rounded-xl p-3.5 border border-l-4 border-l-rose-500 shadow-xs transition cursor-pointer ${
-            kpiStats.overdueCount > 0
-              ? "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900"
-              : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800"
-          } ${filterStatus === "overdue" ? "ring-2 ring-rose-500/40" : ""}`}
-        >
-          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider flex items-center justify-between">
-            <span>Quá hạn giao</span>
-            {kpiStats.overdueCount > 0 && <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />}
-          </div>
-          <div className={`text-xl font-black font-mono mt-1 ${kpiStats.overdueCount > 0 ? "text-rose-600 dark:text-rose-400" : "text-slate-600"}`}>
-            {kpiStats.overdueCount} <span className="text-xs font-normal text-slate-400">đơn</span>
-          </div>
-        </button>
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 border-l-4 border-l-teal-600 shadow-xs">
-          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Tổng giá trị đặt NCC</div>
-          <div className="text-lg md:text-xl font-black font-mono text-teal-700 dark:text-teal-400 mt-1 truncate">
-            {formatVND(kpiStats.totalBuy)}
-          </div>
-        </div>
-      </div>
-
       {/* Thanh bộ lọc, tìm kiếm & Chuyển chế độ Danh sách / Dạng thẻ */}
       <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
         {/* Hàng 1: Segmented Tabs Trạng thái + Chuyển chế độ xem */}
