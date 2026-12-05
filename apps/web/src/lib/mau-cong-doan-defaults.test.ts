@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildDefaultGiaCongForModal,
+  cloneGiaCongStages,
+  ensureCompleteMauCongDoan,
+  resolveMauCongDoanIdForLoaiSP,
+  STANDARD_MAU_CONG_DOAN,
+  type StandardMauCongDoanItem,
+} from "./mau-cong-doan-defaults";
+
+test("STANDARD_MAU_CONG_DOAN defines complete ordered stages & workshops for all 4 product types", () => {
+  const byId = new Map(STANDARD_MAU_CONG_DOAN.map((item) => [item.id, item]));
+  assert.deepEqual([...byId.keys()], ["MCD-AO-TRON", "MCD-AO-TRU", "MCD-BO-TRON", "MCD-BO-TRU"]);
+
+  assert.deepEqual(
+    byId.get("MCD-AO-TRON")!.giaCong.map((s) => s.id),
+    ["cat", "in_theu", "may_ao", "qc", "ui", "dong_goi", "nhap_kho"]
+  );
+  assert.deepEqual(
+    byId.get("MCD-AO-TRU")!.giaCong.map((s) => s.id),
+    ["cat", "in_theu", "may_ao", "qc", "khuy_nut", "ui", "dong_goi", "nhap_kho"]
+  );
+  assert.deepEqual(
+    byId.get("MCD-BO-TRON")!.giaCong.map((s) => s.id),
+    ["cat", "in_theu", "may_ao", "may_quan", "qc", "ui", "dong_goi", "nhap_kho"]
+  );
+  assert.deepEqual(
+    byId.get("MCD-BO-TRU")!.giaCong.map((s) => s.id),
+    ["cat", "in_theu", "may_ao", "may_quan", "qc", "khuy_nut", "ui", "dong_goi", "nhap_kho"]
+  );
+
+  for (const tpl of STANDARD_MAU_CONG_DOAN) {
+    assert.ok(tpl.giaCong.every((s) => s.nguoiMa.trim().length > 0 && s.nguoiTen.trim().length > 0));
+    assert.equal(tpl.giaCong.find((s) => s.id === "nhap_kho")?.donGia, 500);
+  }
+  assert.equal(byId.get("MCD-AO-TRON")!.giaCong[0].catChiTiet?.epKeo, "khong_can");
+  assert.equal(byId.get("MCD-AO-TRU")!.giaCong[0].catChiTiet?.epKeo, "cho_lam");
+});
+
+test("ensureCompleteMauCongDoan restores empty/missing templates, upgrades incomplete stages, and preserves custom user edits", () => {
+  // 1. Empty array -> restores all 4 standard templates cleanly
+  const fromEmpty = ensureCompleteMauCongDoan([]);
+  assert.equal(fromEmpty.items.length, 4);
+  assert.equal(fromEmpty.upsertedStandardItems.length, 4);
+
+  // 2. Partial + edited custom price + extra custom template
+  const partialList: StandardMauCongDoanItem[] = [
+    {
+      id: "MCD-BO-TRU",
+      ten: "Bộ trụ VIP",
+      giaCong: [
+        { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt bộ", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 2300, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+        { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-006", nguoiTen: "Xưởng thêu anh Vui", donGia: 2000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+        { id: "may_ao", loaiNguoi: "xuong_ngoai", tenCongDoan: "May áo", nguoiMa: "GC-TRU-005", nguoiTen: "Xưởng may trụ anh Thông", donGia: 16500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+        { id: "may_quan", loaiNguoi: "xuong_ngoai", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 10000, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+        // Missing qc, khuy_nut, nhap_kho
+        { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+        { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 1200, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+      ],
+    },
+    {
+      id: "MCD-CUSTOM-1",
+      ten: "Mẫu riêng trẻ em",
+      giaCong: cloneGiaCongStages(STANDARD_MAU_CONG_DOAN[0].giaCong),
+    },
+  ];
+
+  const reconciled = ensureCompleteMauCongDoan(partialList);
+  assert.equal(reconciled.items.length, 5);
+  const boTru = reconciled.items.find((m) => m.id === "MCD-BO-TRU")!;
+  assert.equal(boTru.ten, "Bộ trụ VIP");
+  assert.equal(boTru.giaCong.find((s) => s.id === "may_ao")?.donGia, 16500);
+  assert.equal(boTru.giaCong.find((s) => s.id === "may_ao")?.nguoiMa, "GC-TRU-005");
+  assert.deepEqual(
+    boTru.giaCong.map((s) => s.id),
+    ["cat", "in_theu", "may_ao", "may_quan", "qc", "khuy_nut", "ui", "dong_goi", "nhap_kho"]
+  );
+  assert.ok(reconciled.items.some((m) => m.id === "MCD-CUSTOM-1"));
+
+  // 3. Respects explicit user deletion
+  const withDeleted = ensureCompleteMauCongDoan(reconciled.items, ["MCD-AO-TRON"]);
+  assert.equal(withDeleted.items.some((m) => m.id === "MCD-AO-TRON"), false);
+  assert.equal(withDeleted.items.length, 4);
+});
+
+test("resolveMauCongDoanIdForLoaiSP & buildDefaultGiaCongForModal map and clone immutably", () => {
+  assert.equal(resolveMauCongDoanIdForLoaiSP("AoCoTron"), "MCD-AO-TRON");
+  assert.equal(resolveMauCongDoanIdForLoaiSP("AoTru"), "MCD-AO-TRU");
+  assert.equal(resolveMauCongDoanIdForLoaiSP("AoPolo"), "MCD-AO-TRU");
+  assert.equal(resolveMauCongDoanIdForLoaiSP("BoCoTron"), "MCD-BO-TRON");
+  assert.equal(resolveMauCongDoanIdForLoaiSP("BoTru"), "MCD-BO-TRU");
+
+  const cloned = buildDefaultGiaCongForModal("BoCoTron");
+  cloned[0].donGia = 99999;
+  assert.equal(
+    STANDARD_MAU_CONG_DOAN.find((m) => m.id === "MCD-BO-TRON")!.giaCong[0].donGia,
+    2300
+  );
+});

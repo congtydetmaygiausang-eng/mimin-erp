@@ -17,16 +17,7 @@ import { LenhCatCard } from "./components/LCard";
 import { MauCDModal, MauCPModal } from "./components/MauModals";
 import { type FilterLenhCatTab } from "./data";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
-
-const DEFAULT_GIA_CONG = [
-  { id: "cat", tenCongDoan: "Cắt", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "mayAo", tenCongDoan: "May Áo", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "mayQuan", tenCongDoan: "May Quần", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "in", tenCongDoan: "In", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "theu", tenCongDoan: "Thêu", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "ui", tenCongDoan: "Ủi", nguoiMa: "", nguoiTen: "", donGia: 0 },
-  { id: "dongGoi", tenCongDoan: "Đóng Gói", nguoiMa: "", nguoiTen: "", donGia: 0 }
-];
+import { buildDefaultGiaCongForModal } from "@/lib/mau-cong-doan-defaults";
 
 export default function LenhCatPage() {
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
@@ -40,7 +31,11 @@ export default function LenhCatPage() {
   const [showTaoMauCP, setShowTaoMauCP] = useState(false);
   const [customStepName, setCustomStepName] = useState("");
   const [customCostName, setCustomCostName] = useState("");
-  const [newMauCD, setNewMauCD] = useState<{ id: string; ten: string; giaCong: any[] }>({ id: "", ten: "", giaCong: DEFAULT_GIA_CONG });
+  const [newMauCD, setNewMauCD] = useState<{ id: string; ten: string; giaCong: any[] }>(() => ({
+    id: "",
+    ten: "",
+    giaCong: buildDefaultGiaCongForModal("BoTru"),
+  }));
   const [newMauCP, setNewMauCP] = useState({ id: "", ten: "", chiPhi: { baoBi: 0, temNhan: 0, khauHao: 0 } });
 
   const [showModal, setShowModal] = useState(false);
@@ -386,7 +381,7 @@ export default function LenhCatPage() {
     }
   };
   const handleCreateCD = () => {
-    setNewMauCD({ id: "cd_" + Date.now(), ten: "", giaCong: DEFAULT_GIA_CONG.map(c => ({ ...c })) });
+    setNewMauCD({ id: "cd_" + Date.now(), ten: "", giaCong: buildDefaultGiaCongForModal("BoTru") });
     setShowTaoMauCD(true);
   };
   const handleCreateCP = () => {
