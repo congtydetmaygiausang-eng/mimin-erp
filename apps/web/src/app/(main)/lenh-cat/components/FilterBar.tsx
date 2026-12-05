@@ -283,50 +283,70 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
         </button>
 
         {showDanhSachMau && (
-          <div className="border-t border-slate-200 dark:border-slate-700 p-4 sm:p-5 bg-slate-50/70 dark:bg-slate-900/40 grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Mẫu Công Đoạn (2/3 width on large screens -> 2x2 grid) */}
-            <div className="lg:col-span-8 space-y-3">
+          <div className="border-t border-slate-200 dark:border-slate-700 p-4 sm:p-5 bg-slate-50/70 dark:bg-slate-900/40 space-y-5">
+            {/* Mẫu Công Đoạn: Lưới 4 cột đều nhau (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ) */}
+            <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-xs font-extrabold text-[#0F3D4C] dark:text-teal-300 uppercase tracking-wider flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-lg bg-[#0F3D4C]/10 text-[#0F3D4C] dark:text-teal-300 flex items-center justify-center">
                     <Layers className="w-3.5 h-3.5" />
-                    Mẫu Công Đoạn ({dsMauCongDoan.length})
-                  </h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Quy trình chuẩn & đơn giá gia công trên từng sản phẩm — bấm vào thẻ để xem chi tiết từng khâu
-                  </p>
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-extrabold text-[#0F3D4C] dark:text-teal-300 uppercase tracking-wider">
+                      Mẫu Công Đoạn ({dsMauCongDoan.length})
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Quy trình chuẩn &amp; đơn giá gia công theo sản phẩm — bấm <strong>Xem chi tiết</strong> để mở từng khâu
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-start">
                 {dsMauCongDoan.map((m) => {
                   const stages = Array.isArray(m.giaCong) ? m.giaCong : [];
                   const summary = summarizeMauCongDoan(stages);
                   const isStandard = STANDARD_MAU_CONG_DOAN_IDS.has(String(m.id || ""));
                   const isExpanded = expandedMauCD === m.id;
+                  const noiBoPct =
+                    summary.totalDonGia > 0
+                      ? Math.round((summary.noiBoDonGia / summary.totalDonGia) * 100)
+                      : 100;
+                  const ngoaiPct = Math.max(0, 100 - noiBoPct);
 
                   return (
                     <div
                       key={m.id}
-                      className={`rounded-2xl border bg-white dark:bg-slate-900 shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col border-t-[3px] ${
-                        isStandard
-                          ? "border-slate-200/90 dark:border-slate-700 border-t-[#0F3D4C]"
-                          : "border-violet-200/90 dark:border-violet-800 border-t-violet-500"
+                      className={`group rounded-2xl border bg-white dark:bg-slate-900 shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col ${
+                        isExpanded
+                          ? "border-[#0F3D4C]/50 ring-2 ring-[#0F3D4C]/10"
+                          : isStandard
+                            ? "border-slate-200/90 dark:border-slate-700 hover:border-teal-300"
+                            : "border-violet-200/90 dark:border-violet-800 hover:border-violet-400"
                       }`}
                     >
-                      {/* Card Header */}
-                      <div className="p-3.5 flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedMauCD(isExpanded ? null : m.id)}
-                          className="flex-1 min-w-0 text-left group"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-[#0F3D4C] dark:group-hover:text-teal-300 transition">
-                              {m.ten}
-                            </span>
+                      {/* Top Header Band */}
+                      <div
+                        className={`px-4 py-3 border-b flex items-start justify-between gap-2 ${
+                          isStandard
+                            ? "bg-gradient-to-r from-slate-50/90 via-white to-teal-50/40 dark:from-slate-800/80 dark:to-slate-900 border-slate-100 dark:border-slate-800"
+                            : "bg-gradient-to-r from-violet-50/70 via-white to-fuchsia-50/30 dark:from-violet-950/30 dark:to-slate-900 border-violet-100 dark:border-violet-900/50"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                isStandard ? "bg-[#0F3D4C] dark:bg-teal-400" : "bg-violet-500"
+                              }`}
+                            />
+                            <h5 className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
+                              {m.ten}
+                            </h5>
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-1.5">
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
                                 isStandard
                                   ? "bg-teal-50 text-teal-700 border border-teal-200/80 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800"
                                   : "bg-violet-50 text-violet-700 border border-violet-200/80 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800"
@@ -334,39 +354,19 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                             >
                               {isStandard ? "Chuẩn 10 bước" : "Tùy chỉnh"}
                             </span>
-                            <span className="text-xs font-medium text-slate-400">
-                              ({stages.length} khâu)
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              {stages.length} khâu
                             </span>
                           </div>
+                        </div>
 
-                          {/* Cost Summary Strip */}
-                          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
-                            <span className="text-base font-extrabold text-emerald-600 dark:text-emerald-400">
-                              {summary.totalDonGia.toLocaleString("vi-VN")}đ
-                              <span className="text-[11px] font-semibold text-slate-400 ml-0.5">/sp</span>
-                            </span>
-                            <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                              <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-semibold">
-                                <Building2 className="w-3 h-3" />
-                                {summary.noiBoCount} nội bộ ({summary.noiBoDonGia.toLocaleString("vi-VN")}đ)
-                              </span>
-                              <span className="text-slate-300">·</span>
-                              <span className="inline-flex items-center gap-1 text-fuchsia-700 dark:text-fuchsia-300 font-semibold">
-                                <Factory className="w-3 h-3" />
-                                {summary.ngoaiCount} GC ({summary.ngoaiDonGia.toLocaleString("vi-VN")}đ)
-                              </span>
-                            </div>
-                          </div>
-                        </button>
-
-                        {/* Actions */}
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => onEditCD(m)}
                             aria-label={`Sửa mẫu ${m.ten}`}
                             title="Sửa mẫu công đoạn"
-                            className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 border border-transparent hover:border-sky-200 transition"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 border border-transparent hover:border-sky-200 transition"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -382,57 +382,113 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                             }
                             aria-label={`Xóa mẫu ${m.ten}`}
                             title="Xóa mẫu công đoạn"
-                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 transition"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 transition"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
 
-                      {/* Mini Stage Pipeline Preview Bar */}
-                      <button
-                        type="button"
-                        onClick={() => setExpandedMauCD(isExpanded ? null : m.id)}
-                        className="px-3.5 pb-3 pt-0.5 text-left flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20 hover:bg-slate-50 transition"
-                      >
-                        <div className="flex flex-wrap items-center gap-1 py-1.5 flex-1 min-w-0">
-                          {stages.slice(0, 5).map((k: any, idx: number) => {
+                      {/* Hero Unit Price + Split Breakdown */}
+                      <div className="px-4 py-3 space-y-2.5 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                            Tổng gia công
+                          </span>
+                          <div className="text-right">
+                            <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                              {summary.totalDonGia.toLocaleString("vi-VN")}đ
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-400 ml-0.5">/sp</span>
+                          </div>
+                        </div>
+
+                        {/* Proportion Bar */}
+                        <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+                          {summary.noiBoDonGia > 0 && (
+                            <div
+                              className="h-full bg-teal-500"
+                              style={{ width: `${noiBoPct}%` }}
+                            />
+                          )}
+                          {summary.ngoaiDonGia > 0 && (
+                            <div
+                              className="h-full bg-fuchsia-500"
+                              style={{ width: `${ngoaiPct}%` }}
+                            />
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                          <div className="rounded-lg bg-teal-50/60 dark:bg-teal-950/30 border border-teal-100 dark:border-teal-900/50 px-2 py-1.5">
+                            <div className="flex items-center gap-1 text-teal-700 dark:text-teal-300 font-semibold">
+                              <Building2 className="w-3 h-3 shrink-0" />
+                              <span>Nội bộ ({summary.noiBoCount})</span>
+                            </div>
+                            <div className="font-bold text-teal-900 dark:text-teal-100 tabular-nums mt-0.5">
+                              {summary.noiBoDonGia.toLocaleString("vi-VN")}đ
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-fuchsia-50/60 dark:bg-fuchsia-950/30 border border-fuchsia-100 dark:border-fuchsia-900/50 px-2 py-1.5">
+                            <div className="flex items-center gap-1 text-fuchsia-700 dark:text-fuchsia-300 font-semibold">
+                              <Factory className="w-3 h-3 shrink-0" />
+                              <span>GC ngoài ({summary.ngoaiCount})</span>
+                            </div>
+                            <div className="font-bold text-fuchsia-900 dark:text-fuchsia-100 tabular-nums mt-0.5">
+                              {summary.ngoaiDonGia.toLocaleString("vi-VN")}đ
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Preview of Top Stages */}
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {stages.slice(0, 4).map((k: any, idx: number) => {
                             const out = isStageOutsourceType(k);
                             return (
                               <span
                                 key={idx}
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                                   out
-                                    ? "bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-950/40 dark:text-fuchsia-300"
-                                    : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                    ? "bg-fuchsia-50/70 text-fuchsia-700 border-fuchsia-200/60 dark:bg-fuchsia-950/40 dark:text-fuchsia-300"
+                                    : "bg-slate-50 text-slate-700 border-slate-200/80 dark:bg-slate-800 dark:text-slate-300"
                                 }`}
                               >
-                                <span className="opacity-60">{idx + 1}.</span>
+                                <span className="opacity-55">{idx + 1}.</span>
                                 {k.tenCongDoan}
                               </span>
                             );
                           })}
-                          {stages.length > 5 && (
+                          {stages.length > 4 && (
                             <span className="text-[10px] font-bold text-slate-400 px-1">
-                              +{stages.length - 5} khâu
+                              +{stages.length - 4} khâu
                             </span>
                           )}
                         </div>
-                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#0F3D4C] dark:text-teal-300 shrink-0">
-                          {isExpanded ? "Thu gọn" : "Chi tiết"}
-                          <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isExpanded ? "rotate-90" : ""}`} />
-                        </span>
+                      </div>
+
+                      {/* Card Footer Expand Toggle */}
+                      <button
+                        type="button"
+                        onClick={() => setExpandedMauCD(isExpanded ? null : m.id)}
+                        className={`w-full px-4 py-2 border-t text-xs font-bold flex items-center justify-between transition ${
+                          isExpanded
+                            ? "bg-[#0F3D4C] text-white border-[#0F3D4C]"
+                            : "bg-slate-50/80 dark:bg-slate-800/40 text-[#0F3D4C] dark:text-teal-300 border-slate-100 dark:border-slate-800 hover:bg-slate-100/80"
+                        }`}
+                      >
+                        <span>{isExpanded ? "Thu gọn danh sách" : `Xem chi tiết (${stages.length} khâu)`}</span>
+                        <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isExpanded ? "rotate-90" : ""}`} />
                       </button>
 
                       {/* Expanded Stage Table */}
                       {isExpanded && (
-                        <div className="border-t border-slate-200/80 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/40 px-3.5 py-2.5 space-y-1.5">
+                        <div className="border-t border-slate-200/80 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/40 px-3 py-2.5 space-y-1.5">
                           {stages.map((k: any, i: number) => {
                             const out = isStageOutsourceType(k);
                             return (
                               <div
                                 key={i}
-                                className="flex items-center justify-between gap-2 text-xs bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-lg px-2.5 py-1.5"
+                                className="flex items-center justify-between gap-2 text-xs bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 rounded-lg px-2.5 py-1.5"
                               >
                                 <div className="flex items-center gap-2 min-w-0">
                                   <span
@@ -466,18 +522,12 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                                     )}
                                   </div>
                                 </div>
-                                <span className="font-bold text-violet-700 dark:text-violet-300 shrink-0 tabular-nums">
+                                <span className="font-bold text-slate-800 dark:text-slate-200 shrink-0 tabular-nums">
                                   {(k.donGia || 0).toLocaleString("vi-VN")}đ
                                 </span>
                               </div>
                             );
                           })}
-                          <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200/80 dark:border-slate-700 mt-1">
-                            <span className="font-bold text-slate-700 dark:text-slate-200">Tổng gia công/SP</span>
-                            <span className="font-extrabold text-emerald-600 dark:text-emerald-400 text-sm tabular-nums">
-                              {summary.totalDonGia.toLocaleString("vi-VN")}đ
-                            </span>
-                          </div>
                         </div>
                       )}
                     </div>
@@ -486,100 +536,110 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
               </div>
             </div>
 
-            {/* Bảng Chi Phí Cố Định (1/3 width on large screens) */}
-            <div className="lg:col-span-4 space-y-3">
-              <div>
-                <h4 className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Wallet className="w-3.5 h-3.5" />
-                  Bảng Chi Phí Cố Định ({dsMauChiPhi.length})
-                </h4>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Định mức vận hành, khấu hao & bao bì tính vào giá vốn
-                </p>
-              </div>
-              <div className="space-y-3">
-                {dsMauChiPhi.map((m) => {
-                  const totalCP = Object.values(m.chiPhi || {}).reduce((s: number, v: any) => s + (Number(v) || 0), 0);
-                  const entries = Object.entries(m.chiPhi || {});
-                  const isExpanded = expandedMauCP === m.id;
-                  return (
-                    <div
-                      key={m.id}
-                      className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800 border-t-[3px] border-t-emerald-500 bg-white dark:bg-slate-900 shadow-xs hover:shadow-md transition-all overflow-hidden"
-                    >
-                      <div className="p-3.5 flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedMauCP(isExpanded ? null : m.id)}
-                          className="flex-1 min-w-0 text-left"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                            <span className="font-bold text-sm text-slate-800 dark:text-white truncate">
-                              {m.ten}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                            <span className="text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                              {totalCP.toLocaleString("vi-VN")}đ
+            {/* Bảng Chi Phí Cố Định: Gọn đẹp phía dưới, không để khoảng trống lớn */}
+            {dsMauChiPhi.length > 0 && (
+              <div className="pt-3 border-t border-slate-200/80 dark:border-slate-700 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 flex items-center justify-center">
+                      <Wallet className="w-3.5 h-3.5" />
+                    </span>
+                    <div>
+                      <h4 className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
+                        Bảng Chi Phí Cố Định ({dsMauChiPhi.length})
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Định mức vận hành, khấu hao &amp; bao bì tính vào giá vốn
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+                  {dsMauChiPhi.map((m) => {
+                    const totalCP = Object.values(m.chiPhi || {}).reduce((s: number, v: any) => s + (Number(v) || 0), 0);
+                    const entries = Object.entries(m.chiPhi || {});
+                    const isExpanded = expandedMauCP === m.id;
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800 bg-white dark:bg-slate-900 shadow-xs hover:shadow-md transition-all overflow-hidden"
+                      >
+                        <div className="px-4 py-3 flex items-center justify-between gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMauCP(isExpanded ? null : m.id)}
+                            className="flex-1 min-w-0 text-left flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                                <span className="font-bold text-sm text-slate-800 dark:text-white truncate">
+                                  {m.ten}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                {entries.length} khoản mục
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span className="text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                {totalCP.toLocaleString("vi-VN")}đ
+                              </span>
                               <span className="text-[11px] font-semibold text-slate-400 ml-0.5">/sp</span>
-                            </span>
-                            <span className="text-[11px] text-slate-400">
-                              {entries.length} khoản mục
-                            </span>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0 border-l border-slate-100 dark:border-slate-800 pl-2">
+                            <button
+                              type="button"
+                              onClick={() => onEditCP(m)}
+                              aria-label={`Sửa bảng giá ${m.ten}`}
+                              title="Sửa bảng giá"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 border border-transparent hover:border-sky-200 transition"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDeleteTemplate({
+                                  kind: "cp",
+                                  id: m.id,
+                                  ten: m.ten,
+                                  stageCount: entries.length,
+                                })
+                              }
+                              aria-label={`Xóa bảng giá ${m.ten}`}
+                              title="Xóa bảng giá"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                        </button>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onEditCP(m)}
-                            aria-label={`Sửa bảng giá ${m.ten}`}
-                            title="Sửa bảng giá"
-                            className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 border border-transparent hover:border-sky-200 transition"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingDeleteTemplate({
-                                kind: "cp",
-                                id: m.id,
-                                ten: m.ten,
-                                stageCount: entries.length,
-                              })
-                            }
-                            aria-label={`Xóa bảng giá ${m.ten}`}
-                            title="Xóa bảng giá"
-                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
                         </div>
-                      </div>
-                      {isExpanded && (
-                        <div className="border-t border-emerald-100 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20 px-3.5 py-2.5 space-y-1.5">
-                          {entries.map(([key, val]: [string, any]) => (
-                            <div key={key} className="flex justify-between text-xs bg-white dark:bg-slate-900 rounded-lg px-2.5 py-1.5 border border-emerald-100/80">
-                              <span className="text-slate-600 dark:text-slate-300 font-medium">{key}</span>
-                              <span className="font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                                {(Number(val) || 0).toLocaleString("vi-VN")}đ
+                        {isExpanded && (
+                          <div className="border-t border-emerald-100 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20 px-4 py-2.5 space-y-1.5">
+                            {entries.map(([key, val]: [string, any]) => (
+                              <div key={key} className="flex justify-between text-xs bg-white dark:bg-slate-900 rounded-lg px-2.5 py-1.5 border border-emerald-100/80">
+                                <span className="text-slate-600 dark:text-slate-300 font-medium">{key}</span>
+                                <span className="font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                  {(Number(val) || 0).toLocaleString("vi-VN")}đ
+                                </span>
+                              </div>
+                            ))}
+                            <div className="flex justify-between text-xs pt-1.5 border-t border-emerald-200/70 mt-1">
+                              <span className="font-bold text-slate-700 dark:text-slate-200">Tổng chi phí cố định/SP</span>
+                              <span className="font-extrabold text-emerald-600 tabular-nums">
+                                {totalCP.toLocaleString("vi-VN")}đ
                               </span>
                             </div>
-                          ))}
-                          <div className="flex justify-between text-xs pt-1.5 border-t border-emerald-200/70 mt-1">
-                            <span className="font-bold text-slate-700 dark:text-slate-200">Tổng chi phí cố định/SP</span>
-                            <span className="font-extrabold text-emerald-600 tabular-nums">
-                              {totalCP.toLocaleString("vi-VN")}đ
-                            </span>
                           </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </div>

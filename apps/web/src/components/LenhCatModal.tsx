@@ -2282,7 +2282,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         hasBomConfig: bomState.initialized,
         syncColorGroups: !editId && !userEditedPhuLieuRef.current,
       });
-      const next = isThuongHieuChanged && thuongHieu
+      const shouldApplyBrand =
+        Boolean(thuongHieu) && (isThuongHieuChanged || (!editId && !userEditedPhuLieuRef.current));
+      const next = shouldApplyBrand
         ? applyBrandPackagingToPhuLieu(synced, thuongHieu as BrandKey, khoPhuLieuReals)
         : synced;
       return isSameRowList(next as LenhCatPhuLieu[], prev) ? prev : (next as LenhCatPhuLieu[]);

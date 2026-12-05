@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, type ReactNode } from "react";
-import { useSupabaseSync, checkSupabase, supabase } from "@/lib/supabase/client";
+import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
+import { useSupabaseSync, supabase } from "@/lib/supabase/client";
 import type { PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "./phieu-dat-ncc";
 import { useSession } from "@/components/session-provider";
 import { LOCAL_ACCOUNT_MODE } from "../local-account-mode";
@@ -21,29 +21,34 @@ interface PhieuDatNccContextValue {
 
 const Context = createContext<PhieuDatNccContextValue | null>(null);
 
-const mapOut = (order: PhieuDatNccPhuLieu) => ({
-  id: order.id,
-  ma_phieu: order.maPhieu,
-  ngay_dat: order.ngayDat,
-  // Cột ngay_giao la date NOT NULL - "" se bi Postgres tu choi (invalid input
-  // syntax for type date). Chua co ngay giao cu the thi tam dung ngay dat.
-  ngay_giao: order.ngayGiao || order.ngayDat,
-  nguoi_tao: order.nguoiTao || "",
-  ma_khach_hang: order.maKhachHang || null,
-  ma_ncc: order.maNcc,
-  owner_organization_id: order.ownerOrganizationId || "mimin",
-  supplier_organization_id: order.supplierOrganizationId || null,
-  customer_organization_id: order.customerOrganizationId || null,
-  noi_dung: order,
-  trang_thai: order.trangThai,
-  created_at: order.createdAt,
-  updated_at: order.updatedAt || order.createdAt,
-  created_by: "50e26e29-6a55-488b-8892-b0e1e5b5bde7",
-});
+const mapOut = (order: PhieuDatNccPhuLieu, authUid?: string | null) => {
+  const existingCreator = (order as PhieuDatNccPhuLieu & { createdBy?: string }).createdBy;
+  const resolvedCreator = existingCreator || authUid || undefined;
+  return {
+    id: order.id,
+    ma_phieu: order.maPhieu,
+    ngay_dat: order.ngayDat,
+    // Cột ngay_giao la date NOT NULL - "" se bi Postgres tu choi (invalid input
+    // syntax for type date). Chua co ngay giao cu the thi tam dung ngay dat.
+    ngay_giao: order.ngayGiao || order.ngayDat,
+    nguoi_tao: order.nguoiTao || "",
+    ma_khach_hang: order.maKhachHang || null,
+    ma_ncc: order.maNcc,
+    owner_organization_id: "mimin",
+    supplier_organization_id: order.supplierOrganizationId || null,
+    customer_organization_id: order.customerOrganizationId || null,
+    noi_dung: order,
+    trang_thai: order.trangThai,
+    created_at: order.createdAt,
+    updated_at: order.updatedAt || order.createdAt,
+    ...(resolvedCreator ? { created_by: resolvedCreator } : {}),
+  };
+};
 
 const mapIn = (row: Record<string, unknown>): PhieuDatNccPhuLieu => {
   const noiDungRaw = row.noiDung || row.noi_dung;
   const content = (noiDungRaw && typeof noiDungRaw === "object" ? noiDungRaw : {}) as Partial<PhieuDatNccPhuLieu>;
+  const rawCreatedBy = row.createdBy || row.created_by || (content as { createdBy?: unknown }).createdBy;
   return {
     ...content,
     id: String(row.id || content.id || ""),
@@ -59,33 +64,61 @@ const mapIn = (row: Record<string, unknown>): PhieuDatNccPhuLieu => {
     trangThai: String(row.trangThai || row.trang_thai || content.trangThai || "Nháp") as TrangThaiPhieuDatNcc,
     createdAt: String(row.createdAt || row.created_at || content.createdAt || new Date().toISOString()),
     updatedAt: String(row.updatedAt || row.updated_at || content.updatedAt || new Date().toISOString()),
+    ...(rawCreatedBy ? { createdBy: String(rawCreatedBy) } : {}),
   } as PhieuDatNccPhuLieu;
 };
 
 const EMPTY_INITIAL_ORDERS: PhieuDatNccPhuLieu[] = [];
 
 export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
+  const authUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (active) authUidRef.current = data.session?.user?.id || null;
+    }).catch(() => {});
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      authUidRef.current = session?.user?.id || null;
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const mapOutWithAuth = useCallback(
+    (order: PhieuDatNccPhuLieu) => mapOut(order, authUidRef.current),
+    []
+  );
+
   const { data, setData, loading } = useSupabaseSync<PhieuDatNccPhuLieu>(
     STORAGE_KEY,
     "phieu_dat_ncc_san_xuat",
     EMPTY_INITIAL_ORDERS,
-    { mapOut, mapIn, onConflict: "id" },
+    { mapOut: mapOutWithAuth, mapIn, onConflict: "id" },
   );
 
   const saveOrder = useCallback(async (order: PhieuDatNccPhuLieu) => {
     await setData((current) => {
-      const old = current.find((item) => item.maPhieu === order.maPhieu);
+      const old = current.find((item) => item.id === order.id || item.maPhieu === order.maPhieu);
       const now = new Date().toISOString();
+      const existingCreatedBy = (old as { createdBy?: string } | undefined)?.createdBy
+        || (order as { createdBy?: string }).createdBy
+        || authUidRef.current
+        || undefined;
       const saved: PhieuDatNccPhuLieu = {
         ...order,
         id: old?.id || order.id,
         createdAt: old?.createdAt || order.createdAt,
         updatedAt: now,
+        ...(existingCreatedBy ? { createdBy: existingCreatedBy } : {}),
         lichSuTrangThai: old?.lichSuTrangThai?.length
           ? old.lichSuTrangThai
           : [{ trangThai: order.trangThai, thoiGian: now, nguoiCapNhat: order.nguoiTao || "MIMIN" }],
       };
-      return [saved, ...current.filter((item) => item.maPhieu !== order.maPhieu)];
+      return [saved, ...current.filter((item) => item.id !== saved.id && item.maPhieu !== order.maPhieu)];
     });
   }, [setData]);
 
@@ -103,7 +136,7 @@ export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
   }, [setData]);
 
   const deleteOrder = useCallback(async (id: string) => {
-    await setData((current) => current.map((item) => item.id === id ? { ...item, isDeleted: true } : item));
+    await setData((current) => current.filter((item) => item.id !== id));
   }, [setData]);
 
   const activeOrders = data.filter((o) => o.trangThai !== "Đã hủy" && !(o as any).isDeleted && o.maPhieu && o.maPhieu.trim() !== "");
