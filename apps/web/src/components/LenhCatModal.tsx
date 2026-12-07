@@ -98,8 +98,8 @@ import { normalizeAccessoryImagesMap } from "@/components/lenh-cat/phu-lieu-visu
 import {
   buildDefaultGiaCongForModal,
   cloneGiaCongStages,
+  evaluateStageTemplateSync,
   resolveMauCongDoanForLoaiSP,
-  shouldAutoApplyMauCongDoanForLoaiSP,
 } from "@/lib/mau-cong-doan-defaults";
 import { MauCDModal } from "@/components/modals/MauCongDoanModal";
 import {
@@ -1231,7 +1231,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           : applyAutoGiaCong(initialPhanCong, editing.maSP, editing.tenSP, editing.loaiSP);
         setPhanCong(autoPhanCong);
         syncInTheuFromStages(autoPhanCong);
-        prevLoaiSPForStageTemplateRef.current = editing.loaiSP;
+        prevLoaiSPForStageTemplateRef.current = null;
         autoAppliedStageTemplateRef.current = false;
         userEditedOutsourceManuallyRef.current = false;
         userEditedPhanCongRef.current = Boolean(nextMauCongDoan) || initialPhanCong.length > 0;
@@ -2475,34 +2475,33 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   // (vd: Áo Trụ / Áo Polo -> mẫu "Áo trụ" đã thiết lập sẵn trong dsMauCongDoan).
   // Không ghi đè lệnh đã tạo/đang làm (trangThai !== "Nhap") hoặc chỉnh tay của user.
   useEffect(() => {
-    if (!isOpen) return;
-    if (!editId && !draftLoaded) return;
-    if (editId && (!editing || loadedEditId.current !== editing.id)) return;
+    const decision = evaluateStageTemplateSync({
+      isOpen,
+      isEditing: Boolean(editId),
+      draftLoaded,
+      editLoaded: Boolean(editing && loadedEditId.current === editing.id),
+      editingLoaiSP: editing?.loaiSP,
+      currentLoaiSP: loaiSP,
+      prevTrackedLoaiSP: prevLoaiSPForStageTemplateRef.current,
+      trangThai: editing?.trangThai,
+      isAutoAppliedSynced: autoAppliedStageTemplateRef.current,
+      currentMauCongDoan: mauCongDoan,
+      currentPhanCongLength: Array.isArray(phanCong) ? phanCong.length : 0,
+      userEditedPhanCong: userEditedPhanCongRef.current,
+    });
 
-    const prevLoai = prevLoaiSPForStageTemplateRef.current;
-    const isLoaiSPChanged = prevLoai !== null && prevLoai !== loaiSP;
-    prevLoaiSPForStageTemplateRef.current = loaiSP;
+    if (decision.waitingForHydration) {
+      return;
+    }
 
-    if (
-      !shouldAutoApplyMauCongDoanForLoaiSP({
-        isOpen,
-        isEditing: Boolean(editId),
-        draftLoaded,
-        editLoaded: Boolean(editing && loadedEditId.current === editing.id),
-        trangThai: editing?.trangThai,
-        isLoaiSPChanged,
-        isAutoAppliedSynced: autoAppliedStageTemplateRef.current,
-        currentMauCongDoan: mauCongDoan,
-        currentPhanCongLength: Array.isArray(phanCong) ? phanCong.length : 0,
-        userEditedPhanCong: userEditedPhanCongRef.current,
-      })
-    ) {
+    prevLoaiSPForStageTemplateRef.current = decision.nextTrackedLoaiSP as LoaiSP | null;
+    if (!decision.shouldApply) {
       return;
     }
 
     const resolved = resolveMauCongDoanForLoaiSP(dsMauCongDoan, loaiSP);
     if (!resolved) {
-      if (isLoaiSPChanged) {
+      if (decision.isLoaiSPChanged) {
         autoAppliedStageTemplateRef.current = false;
       }
       return;
