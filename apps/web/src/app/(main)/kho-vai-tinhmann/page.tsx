@@ -7,7 +7,7 @@ import {
   History, Search, ArrowDownToLine, ArrowUpFromLine, Filter,
   Sparkles, Layers, CheckCircle2, ChevronRight,
   ShieldCheck, Zap, Info, RefreshCw, SlidersHorizontal,
-  LayoutGrid, List, Eye, Edit3, RotateCcw, Droplets
+  LayoutGrid, List, Eye, Edit3, RotateCcw, Droplets, Printer, Download
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
@@ -35,6 +35,7 @@ import {
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
+import { downloadBangMauVaiA4Html, openBangMauVaiA4PrintWindow } from "@/lib/bang-mau-vai-print";
 
 const LOAI_VAI_OPTIONS = ["Cotton 100%", "Cá sấu", "Polyester 4 chiều"] as const;
 type KhoVaiWithImage = KhoVai & { imageUrl?: string };
@@ -462,6 +463,33 @@ export default function KhoVaiPage() {
                 title="Làm mới và đồng bộ lại dữ liệu tồn kho"
               >
                 <RefreshCw className="w-4 h-4" /> Đồng bộ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const source = filteredInventory.length > 0 ? filteredInventory : inventory;
+                  const ok = openBangMauVaiA4PrintWindow(source);
+                  if (!ok) {
+                    downloadBangMauVaiA4Html(source);
+                    toast.info("Trình duyệt đang chặn popup — đã tải file HTML In Bảng Màu A4 (10 màu/tờ)!");
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-yellow-300 hover:bg-yellow-200 text-yellow-950 border border-yellow-400 font-bold text-xs sm:text-sm transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                title="In Bảng Màu Vàng khổ A4 (đúng 10 màu vải / 1 tờ A4 để bấm mẫu vải gửi khách)"
+              >
+                <Printer className="w-4 h-4" /> In Bảng Màu A4
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const source = filteredInventory.length > 0 ? filteredInventory : inventory;
+                  downloadBangMauVaiA4Html(source);
+                  toast.success("Đã tải file In Bảng Màu Vàng A4 (10 màu/tờ)!");
+                }}
+                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-bold text-xs sm:text-sm transition flex items-center gap-1.5 backdrop-blur-sm cursor-pointer shadow-xs"
+                title="Tải file HTML Bảng Màu Vàng A4 về máy"
+              >
+                <Download className="w-4 h-4" /> Tải Bảng Màu
               </button>
               <button
                 type="button"

@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>BẢNG MÀU VẢI THÀNH PHẨM - POLOMIMIN · MAN PJ</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+      background: #e5e7eb;
+      color: #111827;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 18px;
+      background: #713f12;
+      color: #fef9c3;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+    }
+
+    .toolbar-info {
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-print {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 800;
+      background: #facc15;
+      color: #422006;
+      cursor: pointer;
+    }
+
+    .btn-print:hover {
+      background: #fde047;
+    }
+
+    .preview-wrap {
+      padding: 12px 0 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    /* Đúng kích thước chuẩn A4 dọc 210mm x 297mm, không dư khoảng trắng */
+    .a4-sheet {
+      width: 210mm;
+      height: 297mm;
+      padding: 5.5mm 7mm 4.5mm;
+      background: linear-gradient(180deg, #fef08a 0%, #fef9c3 50%, #fef08a 100%);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 2.5mm;
+      overflow: hidden;
+      page-break-after: always;
+      break-after: page;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+    }
+
+    .a4-sheet:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+
+    .sheet-header {
+      height: 11.5mm;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4mm;
+      padding: 0 4mm;
+      border-radius: 2.5mm;
+      background: #854d0e;
+      color: #fef9c3;
+      border: 1.5px solid #422006;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 3mm;
+      min-width: 0;
+    }
+
+    .brand-pill {
+      padding: 1mm 2.5mm;
+      border-radius: 1.5mm;
+      background: #facc15;
+      color: #422006;
+      font-size: 9pt;
+      font-weight: 900;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+
+    .sheet-title {
+      margin: 0;
+      font-size: 13.5pt;
+      font-weight: 900;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 3mm;
+      flex-shrink: 0;
+    }
+
+    .page-badge {
+      padding: 1mm 2.5mm;
+      border-radius: 1.5mm;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(254, 240, 138, 0.55);
+      font-size: 9pt;
+      font-weight: 800;
+      color: #fef08a;
+      white-space: nowrap;
+    }
+
+    .date-meta {
+      font-size: 8pt;
+      font-weight: 600;
+      color: #fde68a;
+      white-space: nowrap;
+    }
+
+    /* Đúng 10 hàng đều khít hết phần chiều cao còn lại của tờ A4 */
+    .rows-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: repeat(10, minmax(0, 1fr));
+      gap: 2mm;
+    }
+
+    .color-row {
+      display: flex;
+      align-items: stretch;
+      min-height: 0;
+      border-radius: 2.5mm;
+      border: 1.6px solid #a16207;
+      background: #fffbeb;
+      overflow: hidden;
+    }
+
+    .color-row-empty {
+      border-style: dashed;
+      border-color: #ca8a04;
+      background: rgba(255, 251, 235, 0.55);
+    }
+
+    .row-index {
+      width: 24mm;
+      flex-shrink: 0;
+      background: #facc15;
+      border-right: 1.6px solid #a16207;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 1mm;
+      text-align: center;
+    }
+
+    .color-row-empty .row-index {
+      background: #fde68a;
+    }
+
+    .stt {
+      font-size: 16pt;
+      font-weight: 900;
+      line-height: 1;
+      color: #422006;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sku {
+      margin-top: 0.8mm;
+      font-size: 8.5pt;
+      font-weight: 800;
+      color: #713f12;
+      font-family: Consolas, "Courier New", monospace;
+      letter-spacing: 0.2px;
+    }
+
+    .row-name {
+      flex: 1;
+      min-width: 0;
+      padding: 0 5mm;
+      display: flex;
+      align-items: center;
+      background: linear-gradient(90deg, #fef3c7 0%, #fffbeb 65%);
+    }
+
+    .color-title {
+      font-weight: 900;
+      line-height: 1.08;
+      color: #111827;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .color-title-empty {
+      font-size: 13pt;
+      color: #a16207;
+      opacity: 0.6;
+      font-weight: 700;
+    }
+
+    .row-swatch {
+      width: 72mm;
+      flex-shrink: 0;
+      border-left: 1.5px dashed #b45309;
+      background: #fffdf4;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 1.2mm 2.2mm;
+    }
+
+    .swatch-hint {
+      font-size: 7.5pt;
+      font-weight: 700;
+      color: #b45309;
+      opacity: 0.48;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .sheet-footer {
+      height: 4.5mm;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 1.5mm;
+      font-size: 7.8pt;
+      font-weight: 700;
+      color: #713f12;
+    }
+
+    @media print {
+      html, body {
+        background: none !important;
+      }
+      .toolbar {
+        display: none !important;
+      }
+      .preview-wrap {
+        padding: 0 !important;
+        gap: 0 !important;
+      }
+      .a4-sheet {
+        box-shadow: none !important;
+        margin: 0 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-info">
+      Bảng Màu Vàng In A4 · 4 tờ A4 (38 màu vải · đúng 10 màu/tờ)
+    </div>
+    <div class="toolbar-actions">
+      <button type="button" class="btn-print" onclick="window.print()">In Ngay / Lưu PDF A4</button>
+    </div>
+  </div>
+  <div class="preview-wrap">
+    
+        <section class="a4-sheet">
+          <header class="sheet-header">
+            <div class="header-left">
+              <span class="brand-pill">POLOMIMIN · MAN PJ</span>
+              <h1 class="sheet-title">BẢNG MÀU VẢI THÀNH PHẨM</h1>
+            </div>
+            <div class="header-right">
+              <span class="page-badge">TỜ 1 / 4 · 10/10 MÀU</span>
+              <span class="date-meta">Cập nhật: 7/12/2026</span>
+            </div>
+          </header>
+
+          <main class="rows-grid">
+            
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">01</span>
+              <span class="sku">VAI-01</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">TRẮNG</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">02</span>
+              <span class="sku">VAI-02</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XÁM TRẮNG</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">03</span>
+              <span class="sku">VAI-03</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">KEM</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">04</span>
+              <span class="sku">VAI-04</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">GỪNG 040</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">05</span>
+              <span class="sku">VAI-05</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:18.5pt;">ĐẬU (BEIGE SW7036)</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">06</span>
+              <span class="sku">VAI-06</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XÁM 005</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">07</span>
+              <span class="sku">VAI-07</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">BÒ 027</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">08</span>
+              <span class="sku">VAI-08</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">RÊU</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">09</span>
+              <span class="sku">VAI-09</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">RÊU 036</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">10</span>
+              <span class="sku">VAI-10</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XÁM CHÌ 035</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          </main>
+
+          <footer class="sheet-footer">
+            <span>CÔNG TY TNHH DỆT MAY GIÀU SANG · BẢNG MÀU GỬI KHÁCH HÀNG</span>
+            <span>Tổng bảng: 38 màu · Hotline: 0774480916</span>
+          </footer>
+        </section>
+      
+        <section class="a4-sheet">
+          <header class="sheet-header">
+            <div class="header-left">
+              <span class="brand-pill">POLOMIMIN · MAN PJ</span>
+              <h1 class="sheet-title">BẢNG MÀU VẢI THÀNH PHẨM</h1>
+            </div>
+            <div class="header-right">
+              <span class="page-badge">TỜ 2 / 4 · 10/10 MÀU</span>
+              <span class="date-meta">Cập nhật: 7/12/2026</span>
+            </div>
+          </header>
+
+          <main class="rows-grid">
+            
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">11</span>
+              <span class="sku">VAI-11</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">CỔ VỊT 012</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">12</span>
+              <span class="sku">VAI-12</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XANH ĐEN CM</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">13</span>
+              <span class="sku">VAI-13</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">ĐEN CM 030</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">14</span>
+              <span class="sku">VAI-14</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">ĐEN THƯỜNG</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">15</span>
+              <span class="sku">VAI-15</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:20.5pt;">XANH ĐEN THƯỜNG</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">16</span>
+              <span class="sku">VAI-16</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XANH ĐÁ 08</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">17</span>
+              <span class="sku">VAI-17</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">CÀ PHÊ</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">18</span>
+              <span class="sku">VAI-18</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">CỎ ÚA 044</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">19</span>
+              <span class="sku">VAI-19</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XÁM LỢT 06</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">20</span>
+              <span class="sku">VAI-20</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XÁM CHÌ 066</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          </main>
+
+          <footer class="sheet-footer">
+            <span>CÔNG TY TNHH DỆT MAY GIÀU SANG · BẢNG MÀU GỬI KHÁCH HÀNG</span>
+            <span>Tổng bảng: 38 màu · Hotline: 0774480916</span>
+          </footer>
+        </section>
+      
+        <section class="a4-sheet">
+          <header class="sheet-header">
+            <div class="header-left">
+              <span class="brand-pill">POLOMIMIN · MAN PJ</span>
+              <h1 class="sheet-title">BẢNG MÀU VẢI THÀNH PHẨM</h1>
+            </div>
+            <div class="header-right">
+              <span class="page-badge">TỜ 3 / 4 · 10/10 MÀU</span>
+              <span class="date-meta">Cập nhật: 7/12/2026</span>
+            </div>
+          </header>
+
+          <main class="rows-grid">
+            
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">21</span>
+              <span class="sku">VAI-21</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">CA CAO 063</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">22</span>
+              <span class="sku">VAI-22</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">BÒ 068</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">23</span>
+              <span class="sku">VAI-23</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:20.5pt;">XANH NHỚT 069</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">24</span>
+              <span class="sku">VAI-24</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">KEM VÀNG</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">25</span>
+              <span class="sku">VAI-25</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XÁM NHẠT 81</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">26</span>
+              <span class="sku">VAI-26</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">NÂU 11</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">27</span>
+              <span class="sku">VAI-27</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:20.5pt;">TRẮNG BỘT 100</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">28</span>
+              <span class="sku">VAI-28</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">TRẮNG IN</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">29</span>
+              <span class="sku">VAI-31</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XANH LÁ</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">30</span>
+              <span class="sku">VAI-32</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XÁM MÔN 109</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          </main>
+
+          <footer class="sheet-footer">
+            <span>CÔNG TY TNHH DỆT MAY GIÀU SANG · BẢNG MÀU GỬI KHÁCH HÀNG</span>
+            <span>Tổng bảng: 38 màu · Hotline: 0774480916</span>
+          </footer>
+        </section>
+      
+        <section class="a4-sheet">
+          <header class="sheet-header">
+            <div class="header-left">
+              <span class="brand-pill">POLOMIMIN · MAN PJ</span>
+              <h1 class="sheet-title">BẢNG MÀU VẢI THÀNH PHẨM</h1>
+            </div>
+            <div class="header-right">
+              <span class="page-badge">TỜ 4 / 4 · 8/10 MÀU</span>
+              <span class="date-meta">Cập nhật: 7/12/2026</span>
+            </div>
+          </header>
+
+          <main class="rows-grid">
+            
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">31</span>
+              <span class="sku">VAI-33</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">BEGI</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">32</span>
+              <span class="sku">VAI-34</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">ĐỎ 112</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">33</span>
+              <span class="sku">VAI-38</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">2DA ĐEN</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">34</span>
+              <span class="sku">VAI-39</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XANH BÍCH</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">35</span>
+              <span class="sku">VAI-40</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">XANH NGỌC</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">36</span>
+              <span class="sku">VAI-41</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">2DA RÊU</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">37</span>
+              <span class="sku">VAI-42</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">2DA NÂU ĐẤT</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+          <div class="color-row">
+            <div class="row-index">
+              <span class="stt">38</span>
+              <span class="sku">VAI-43</span>
+            </div>
+            <div class="row-name">
+              <span class="color-title" style="font-size:23pt;">2DA XÁM CHÌ</span>
+            </div>
+            <div class="row-swatch">
+              <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+            </div>
+          </div>
+        
+            <div class="color-row color-row-empty">
+              <div class="row-index">
+                <span class="stt">39</span>
+                <span class="sku">---</span>
+              </div>
+              <div class="row-name">
+                <span class="color-title color-title-empty">MÀU BỔ SUNG / GHI CHÚ</span>
+              </div>
+              <div class="row-swatch">
+                <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+              </div>
+            </div>
+          
+            <div class="color-row color-row-empty">
+              <div class="row-index">
+                <span class="stt">40</span>
+                <span class="sku">---</span>
+              </div>
+              <div class="row-name">
+                <span class="color-title color-title-empty">MÀU BỔ SUNG / GHI CHÚ</span>
+              </div>
+              <div class="row-swatch">
+                <span class="swatch-hint">Bấm mẫu vải tại đây</span>
+              </div>
+            </div>
+          
+          </main>
+
+          <footer class="sheet-footer">
+            <span>CÔNG TY TNHH DỆT MAY GIÀU SANG · BẢNG MÀU GỬI KHÁCH HÀNG</span>
+            <span>Tổng bảng: 38 màu · Hotline: 0774480916</span>
+          </footer>
+        </section>
+      
+  </div>
+</body>
+</html>
