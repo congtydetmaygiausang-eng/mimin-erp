@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>DANH SÁCH ĐỐI TÁC GIA CÔNG MIMIN ERP (26 ĐƠN VỊ) - KHỔ A4</title>
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 0;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: "Inter", "Segoe UI", Arial, Helvetica, sans-serif;
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 18px;
+      background: #0f766e;
+      color: #ffffff;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+    }
+
+    .toolbar-info {
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-print {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 800;
+      background: #ffffff;
+      color: #0f766e;
+      cursor: pointer;
+    }
+
+    .btn-print:hover {
+      background: #f0fdfa;
+    }
+
+    .preview-wrap {
+      padding: 14px 0 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    /* Đúng kích thước chuẩn A4 Ngang 297mm x 210mm — tràn đủ 100% không dư khoảng trắng */
+    .a4-sheet {
+      width: 297mm;
+      height: 210mm;
+      padding: 3.5mm 5mm 3mm;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      gap: 1.8mm;
+      overflow: hidden;
+      page-break-after: always;
+      break-after: page;
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.16);
+    }
+
+    .a4-sheet:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+
+    .sheet-header {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 1.8mm 3mm;
+      border-radius: 5px;
+      background: linear-gradient(90deg, #0f766e 0%, #115e59 100%);
+      color: #ffffff;
+    }
+
+    .brand-kicker {
+      font-size: 7px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #99f6e4;
+      line-height: 1.1;
+    }
+
+    .sheet-title {
+      margin: 1px 0 0;
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      line-height: 1.12;
+      color: #ffffff;
+    }
+
+    .kpi-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1.5px 5.5px;
+      border-radius: 4px;
+      font-size: 8px;
+      font-weight: 600;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      white-space: nowrap;
+    }
+
+    .table-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      overflow: hidden;
+    }
+
+    .partner-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .partner-table thead th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 7.8px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      padding: 2.5px 4px;
+      text-align: left;
+      border-bottom: 1.5px solid #94a3b8;
+      border-right: 1px solid #cbd5e1;
+      height: 5.5mm;
+    }
+
+    .partner-table thead th:last-child,
+    .partner-table tbody td:last-child {
+      border-right: none;
+    }
+
+    .partner-table tbody tr {
+      border-bottom: 1px solid #cbd5e1;
+    }
+
+    .partner-table tbody tr:last-child {
+      border-bottom: none;
+    }
+
+    .partner-table tbody tr.row-alt {
+      background: #f8fafc;
+    }
+
+    .partner-table tbody td {
+      padding: 1.2px 4px;
+      vertical-align: middle;
+      border-right: 1px solid #e2e8f0;
+      font-size: 7.7px;
+      line-height: 1.12;
+      color: #1e293b;
+      overflow-wrap: anywhere;
+    }
+
+    .col-stt {
+      text-align: center !important;
+      font-weight: 800;
+      color: #475569;
+    }
+
+    .code-pill {
+      display: inline-block;
+      padding: 0.5px 3.5px;
+      border-radius: 3px;
+      border: 1px solid transparent;
+      font-size: 7.2px;
+      font-weight: 800;
+      line-height: 1.12;
+    }
+
+    .spec-text {
+      font-size: 6.9px;
+      font-weight: 700;
+      margin-top: 1px;
+      line-height: 1.05;
+    }
+
+    .unit-name {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      font-weight: 800;
+      font-size: 8px;
+      color: #0f172a;
+      line-height: 1.1;
+    }
+
+    .status-text {
+      font-size: 6.8px;
+      font-weight: 600;
+      color: #475569;
+      margin-top: 0.5px;
+      padding-left: 8px;
+    }
+
+    .status-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot-ok { background: #10b981; }
+    .dot-off { background: #ef4444; }
+
+    .cell-strong {
+      font-weight: 700;
+      color: #0f172a;
+      line-height: 1.12;
+    }
+
+    .contact-sub {
+      margin-top: 0.5px;
+      line-height: 1.1;
+    }
+
+    .phone-val {
+      font-weight: 800;
+      color: #0f766e;
+      font-size: 7.8px;
+    }
+
+    .email-val {
+      font-size: 6.8px;
+      color: #475569;
+      word-break: break-all;
+    }
+
+    .cell-sub {
+      font-size: 7px;
+      color: #475569;
+      font-weight: 600;
+    }
+
+    .muted {
+      color: #94a3b8;
+      font-style: italic;
+    }
+
+    .col-addr {
+      font-size: 7.5px !important;
+      color: #334155;
+    }
+
+    .col-legal {
+      font-size: 7.1px !important;
+      color: #334155;
+    }
+
+    .sheet-footer {
+      flex-shrink: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 7.3px;
+      font-weight: 600;
+      color: #475569;
+      padding: 0 2px;
+      height: 4mm;
+    }
+
+    @media print {
+      html, body {
+        background: #ffffff;
+      }
+      .toolbar {
+        display: none !important;
+      }
+      .preview-wrap {
+        padding: 0;
+        gap: 0;
+      }
+      .a4-sheet {
+        box-shadow: none;
+        margin: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-info">
+      Danh sách 26 đối tác gia công MIMIN ERP · Khổ A4 Ngang (1 trang vừa khít, không dư khoảng trắng)
+    </div>
+    <div class="toolbar-actions">
+      <button type="button" class="btn-print" onclick="window.print()">🖨️ In / Lưu PDF (Khổ A4 Ngang)</button>
+    </div>
+  </div>
+  <div class="preview-wrap">
+    
+    <section class="a4-sheet">
+      <header class="sheet-header">
+        <div class="brand-left">
+          <div class="brand-kicker">MIMIN ERP · POLOMIMIN &amp; MAN PJ · DANH BẠ XƯỞNG GIA CÔNG</div>
+          <h1 class="sheet-title">DANH SÁCH TOÀN BỘ ĐỐI TÁC GIA CÔNG (26 ĐƠN VỊ)</h1>
+        </div>
+        <div class="kpi-chips">
+          <span class="chip chip-violet">In/Thêu/Dập: <b>6</b></span>
+          <span class="chip chip-blue">May quần: <b>4</b></span>
+          <span class="chip chip-emerald">May áo tròn: <b>7</b></span>
+          <span class="chip chip-amber">May áo trụ: <b>8</b></span>
+          <span class="chip chip-teal">Tổng hợp: <b>1</b></span>
+          <span class="chip chip-dark">Ngày xuất: <b>07/12/2026</b></span>
+        </div>
+      </header>
+
+      <div class="table-wrap">
+        <table class="partner-table">
+          <colgroup>
+            <col style="width:3%" />
+            <col style="width:10.5%" />
+            <col style="width:18%" />
+            <col style="width:18%" />
+            <col style="width:23.5%" />
+            <col style="width:14%" />
+            <col style="width:13%" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="col-stt">STT</th>
+              <th>Mã &amp; Chuyên môn</th>
+              <th>Tên đơn vị / Trạng thái</th>
+              <th>Người liên hệ / SĐT / Email</th>
+              <th>Địa chỉ xưởng</th>
+              <th>Tài khoản ngân hàng</th>
+              <th>MST / CCCD / Ghi chú</th>
+            </tr>
+          </thead>
+          <tbody>
+            
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">1</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#f3e8ff;color:#6b21a8;border-color:#d8b4fe">GC-IN-001</div>
+                <div class="spec-text" style="color:#6b21a8">In – Dập</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng in/thêu/dập Bảo Ngân</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Bảo Ngân</div>
+                <div class="contact-sub"><span class="phone-val">0978417243</span></div>
+              </td>
+              <td class="col-addr">B13/1A/15C Ấp 2, Xã Tân Vĩnh Lộc, TP.HCM</td>
+              <td class="col-bank"><div class="cell-strong">114624915555</div><div class="cell-sub">TMCP Công Thương Việt Nam</div></td>
+              <td class="col-legal">MST: 319004432</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">2</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#f3e8ff;color:#6b21a8;border-color:#d8b4fe">GC-IN-002</div>
+                <div class="spec-text" style="color:#6b21a8">In – Dập</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng thêu chị Hạnh</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Hạnh</div>
+                <div class="contact-sub"><span class="phone-val">0374592478</span><span class="email-val"> · honghanh38911@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Ấp Mỹ Hòa 2, Xuân Thới Sơn, HCM</td>
+              <td class="col-bank"><div class="cell-strong">0374592478</div><div class="cell-sub">VietinBank</div></td>
+              <td class="col-legal">CCCD: 079188007153 (12/01/2022)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">3</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#f3e8ff;color:#6b21a8;border-color:#d8b4fe">GC-IN-003</div>
+                <div class="spec-text" style="color:#6b21a8">In – Dập</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng in/dập Thanh Sơn</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Thanh Sơn</div>
+                <div class="contact-sub"><span class="phone-val">0937557261</span><span class="email-val"> · thanhson040696@gmail.com</span></div>
+              </td>
+              <td class="col-addr">219/1/1 Đường 12, Bình Tân</td>
+              <td class="col-bank"><div class="cell-strong">04061996</div><div class="cell-sub">Sacombank</div></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">4</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#f3e8ff;color:#6b21a8;border-color:#d8b4fe">GC-IN-004</div>
+                <div class="spec-text" style="color:#6b21a8">In – Dập</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng in chuyển nhiệt Tiến Đạt</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Tiến Đạt</div>
+                <div class="contact-sub"><span class="phone-val">0987700589</span><span class="email-val"> · Invaitiendat@gmail.com</span></div>
+              </td>
+              <td class="col-addr">48 Nguyễn Văn Vinh, Phú Thạnh, HCM</td>
+              <td class="col-bank"><div class="cell-strong">160320168</div><div class="cell-sub">ACB</div></td>
+              <td class="col-legal">MST: 0316108031</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">5</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#f3e8ff;color:#6b21a8;border-color:#d8b4fe">GC-IN-006</div>
+                <div class="spec-text" style="color:#6b21a8">In – Dập</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng thêu anh Vui</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Vui</div>
+                <div class="contact-sub"><span class="phone-val">0373779959</span><span class="email-val"> · tranvuivn@gmai.com</span></div>
+              </td>
+              <td class="col-addr">Đông Hưng Thuận 03, Quận 12</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">6</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd">GC-QUAN-001</div>
+                <div class="spec-text" style="color:#1e40af">May quần</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may quần chị Dung</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Nguyễn Thị Ngọc Dung</div>
+                <div class="contact-sub"><span class="phone-val">0383373415</span><span class="email-val"> · nguyenthingocdung3415@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Số 45C Đường 26, Ấp Trung, Xã Tân Thông Hội, Huyện Củ Chi, TP.HCM</td>
+              <td class="col-bank"><div class="cell-strong">00241983</div><div class="cell-sub">OCB</div></td>
+              <td class="col-legal">MST: 8898968687-001 · CCCD: 091183000355 (27/03/2022)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">7</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd">GC-QUAN-002</div>
+                <div class="spec-text" style="color:#1e40af">May quần</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may quần chị Minh Vy</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Tổng Thị Minh</div>
+                <div class="contact-sub"><span class="phone-val">0362044839</span><span class="email-val"> · Tongminh10081987@gmail.com</span></div>
+              </td>
+              <td class="col-addr">27/6C Hưng Lân, Xã Bà Điểm, TP.HCM</td>
+              <td class="col-bank"><div class="cell-strong">4362044839</div><div class="cell-sub">Vietcombank</div></td>
+              <td class="col-legal">CCCD: 38187008969 (25/08/2022)</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">8</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd">GC-QUAN-003</div>
+                <div class="spec-text" style="color:#1e40af">May quần</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may quần anh Thơ</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Tăng Văn Thơ</div>
+                <div class="contact-sub"><span class="phone-val">0766769562</span><span class="email-val"> · Tangtho101@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Ấp 12, Xã Vĩnh Lộc, TP.Hồ Chí Minh</td>
+              <td class="col-bank"><div class="cell-strong">1490190764</div><div class="cell-sub">BIDV</div></td>
+              <td class="col-legal">CCCD: 83084003261 (22/02/2023)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">9</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd">GC-QUAN-004</div>
+                <div class="spec-text" style="color:#1e40af">May quần</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may quần chị Hương</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Lê Thị Hoài Hương</div>
+                <div class="contact-sub"><span class="phone-val">0941104007</span><span class="email-val"> · 0941104007h@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Thôn Xuân Thuận, Xã Phú Xuân, Tỉnh Đắk Lắk</td>
+              <td class="col-bank"><div class="cell-strong">0231000604464</div><div class="cell-sub">Vietcombank</div></td>
+              <td class="col-legal">MST: 66190017850 · CCCD: 066190017850 (12/08/2021)</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">10</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#d1fae5;color:#065f46;border-color:#6ee7b7">GC-TRON-001</div>
+                <div class="spec-text" style="color:#065f46">May áo tròn</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may tròn anh Trai</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Nguyễn Ngọc Trai</div>
+                <div class="contact-sub"><span class="phone-val">0908908167</span><span class="email-val"> · nguyenngoctrai139@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Ấp 19, Xã Vĩnh Lộc, Huyện Bình Chánh, TP.HCM</td>
+              <td class="col-bank"><div class="cell-strong">3180088065</div><div class="cell-sub">BIDV</div></td>
+              <td class="col-legal">CCCD: 0520082013001 (27/01/2023)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">11</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#d1fae5;color:#065f46;border-color:#6ee7b7">GC-TRON-002</div>
+                <div class="spec-text" style="color:#065f46">May áo tròn</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may tròn chị Hằng</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Phan Thị Thúy Hằng</div>
+                <div class="contact-sub"><span class="phone-val">0909802852</span></div>
+              </td>
+              <td class="col-addr">41/1C Hưng Lân, Bà Điểm, Hóc Môn</td>
+              <td class="col-bank"><div class="cell-strong">060259005607</div><div class="cell-sub">Sacombank</div></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">12</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#d1fae5;color:#065f46;border-color:#6ee7b7">GC-TRON-003</div>
+                <div class="spec-text" style="color:#065f46">May áo tròn</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may tròn anh Chiến</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Chiến</div>
+                <div class="contact-sub"><span class="phone-val">0986747344</span></div>
+              </td>
+              <td class="col-addr">1/8/13 Tân Thới Nhất 22, Hẻm 123, Q.12</td>
+              <td class="col-bank"><div class="cell-strong">19035056718019</div><div class="cell-sub">Techcombank</div></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">13</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#d1fae5;color:#065f46;border-color:#6ee7b7">GC-TRON-004</div>
+                <div class="spec-text" style="color:#065f46">May áo tròn</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may tròn anh Thuận</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Thuận</div>
+                <div class="contact-sub"><span class="phone-val">0903071501</span><span class="email-val"> · ducthuan0715@gmail.com</span></div>
+              </td>
+              <td class="col-addr">28/10/15 KP40, Tân Thới Nhất 11, Q.12</td>
+              <td class="col-bank"><div class="cell-strong">43075977</div><div class="cell-sub">ACB</div></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">14</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#d1fae5;color:#065f46;border-color:#6ee7b7">GC-TRON-005</div>
+                <div class="spec-text" style="color:#065f46">May áo tròn</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may tròn anh Quang</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Quang</div>
+                <div class="contact-sub"><span class="phone-val">0966670624</span></div>
+              </td>
+              <td class="col-addr">133/42 Liên Khu 4, Khu phố 5, Phường Bình Hưng Hòa B, Quận Bình Tân</td>
+              <td class="col-bank"><div class="cell-strong">6440205573303</div><div class="cell-sub">Agribank</div></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">15</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#d1fae5;color:#065f46;border-color:#6ee7b7">GC-TRON-006</div>
+                <div class="spec-text" style="color:#065f46">May áo tròn</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may tròn cô Liên</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Cô Liên</div>
+                <div class="contact-sub"><span class="phone-val">0937522934</span></div>
+              </td>
+              <td class="col-addr">19/5 đường trần văn mười ấp 12 xã xuân thới thượng hóc môn</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">Chuyên may áo cổ tròn (GC cô Liên cổ tròn)</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">16</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-001</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may trụ chị Liễu</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Nguyễn Thị Ngọc Liễu</div>
+                <div class="contact-sub"><span class="phone-val">0933305465</span></div>
+              </td>
+              <td class="col-addr">594/59 Âu Cơ, KP 4, P. Bảy Hiền, TP.HCM</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">MST: 83182011101 · CCCD: 083182011101 (22/12/2021)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">17</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-002</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may trụ chị Tý Sơn</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Nguyễn Hữu Kim Ly Sơn</div>
+                <div class="contact-sub"><span class="phone-val">0794953483</span><span class="email-val"> · nguyenhuukimlyson@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Nhà không số Ấp 29, Xã Tân Vĩnh Lộc, TP.HCM</td>
+              <td class="col-bank"><div class="cell-strong">060287316545</div><div class="cell-sub">Sacombank</div></td>
+              <td class="col-legal">CCCD: 066188019712 (20/01/2022)</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">18</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-003</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may trụ anh Duẩn</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Dương Xuân Duẩn</div>
+                <div class="contact-sub"><span class="phone-val">0966266775</span><span class="email-val"> · Xuanduanduong87@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Đường N11, Tổ 1 KP 2, P. Thới Hòa, TP.HCM</td>
+              <td class="col-bank"><div class="cell-strong">07119869</div><div class="cell-sub">Vietcombank</div></td>
+              <td class="col-legal">CCCD: 034086003445 (26/08/2022)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">19</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-004</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may cổ trụ anh Toàn</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Anh Toàn</div>
+                <div class="contact-sub"><span class="phone-val">0799962940</span></div>
+              </td>
+              <td class="col-addr">59/10H ấp7 xã Bà Điểm</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">20</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-005</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may trụ anh Thông</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Nguyễn Văn Thông</div>
+                <div class="contact-sub"><span class="phone-val">0933305465</span><span class="email-val"> · bt5815989@gmail.com</span></div>
+              </td>
+              <td class="col-addr">28/8 Ấp 46, Xã Hóc Môn, TP.HCM</td>
+              <td class="col-bank"><div class="cell-strong">0355589066</div><div class="cell-sub">MB</div></td>
+              <td class="col-legal">MST: 86090005870 · CCCD: 086090005870 (22/12/2021)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">21</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-006</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may trụ cô Cúc</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Huỳnh Thị Cúc Em</div>
+                <div class="contact-sub"><span class="phone-val">0907869422</span><span class="email-val"> · huynhthicucem1210@gmail.com</span></div>
+              </td>
+              <td class="col-addr">1/5B KP49 Nguyễn Văn Quá, P. Đông Hưng Thuận</td>
+              <td class="col-bank"><div class="cell-strong">9907869422</div><div class="cell-sub">Techcombank</div></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">22</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-007</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may trụ anh Sản</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Nguyễn Gia Sản</div>
+                <div class="contact-sub"><span class="phone-val">0906042853</span><span class="email-val"> · Giasan20015@gmail.com</span></div>
+              </td>
+              <td class="col-addr">Tổ 16 Đường Lê Văn Chi, Linh Xuân</td>
+              <td class="col-bank"><div class="cell-strong">8888906042853</div><div class="cell-sub">Agribank</div></td>
+              <td class="col-legal">CCCD: 030080000661 (19/09/2024)</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">23</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#f3e8ff;color:#6b21a8;border-color:#d8b4fe">GC-IN-007</div>
+                <div class="spec-text" style="color:#6b21a8">In – Dập</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng in anh Trung Nha Trang</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Trung</div>
+                <div class="contact-sub"><span class="muted">Chưa có SĐT</span></div>
+              </td>
+              <td class="col-addr">Nha Trang</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">24</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#ccfbf1;color:#115e59;border-color:#5eead4">GC-ALL-01</div>
+                <div class="spec-text" style="color:#115e59">May</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may anh Long</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Long</div>
+                <div class="contact-sub"><span class="phone-val">0906970535</span></div>
+              </td>
+              <td class="col-addr">Chợ đầu mối hóc môn</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">—</td>
+            </tr>
+
+            <tr class="" style="height:6.83mm">
+              <td class="col-stt">25</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#fef3c7;color:#92400e;border-color:#fcd34d">GC-TRU-008</div>
+                <div class="spec-text" style="color:#92400e">May áo trụ</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>GC chị Vân cổ tròn trụ</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Vân Anh</div>
+                <div class="contact-sub"><span class="phone-val">0903627835</span></div>
+              </td>
+              <td class="col-addr">442/20/44 quốc lộ 1A phường An Phú Đông quận 12</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">Chuyên may cổ tròn, cổ trụ</td>
+            </tr>
+
+            <tr class="row-alt" style="height:6.83mm">
+              <td class="col-stt">26</td>
+              <td class="col-code">
+                <div class="code-pill" style="background:#d1fae5;color:#065f46;border-color:#6ee7b7">GC-TRON-015</div>
+                <div class="spec-text" style="color:#065f46">May áo tròn</div>
+              </td>
+              <td class="col-name">
+                <div class="unit-name">
+                  <span class="status-dot dot-ok" title="Đang hợp tác"></span>
+                  <span>Xưởng may áo tròn anh Lanh</span>
+                </div>
+                <div class="status-text">Đang hợp tác</div>
+              </td>
+              <td class="col-contact">
+                <div class="cell-strong">Anh Lanh</div>
+                <div class="contact-sub"><span class="phone-val">0868344679</span></div>
+              </td>
+              <td class="col-addr">A5/82g Ấp 1, Liên Ấp 1-2, Xã Vĩnh Lộc, Bình Chánh</td>
+              <td class="col-bank"><span class="muted">Chưa cập nhật</span></td>
+              <td class="col-legal">Chuyên may áo cổ tròn</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="sheet-footer">
+        <span>MIMIN ERP — Hệ thống quản lý sản xuất may mặc POLOMIMIN · Khổ in chuẩn A4 Ngang (297 × 210 mm)</span>
+        <span>Trang 1/1 · Tổng 26 đối tác gia công</span>
+      </footer>
+    </section>
+  </div>
+</body>
+</html>

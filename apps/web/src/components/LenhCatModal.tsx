@@ -92,6 +92,7 @@ import {
   cacheResolvedAccessoryImage,
   type PhuLieuRowVisualTarget,
 } from "@/components/lenh-cat/PhuLieuMaterialVisual";
+import { normalizeAccessoryImagesMap } from "@/components/lenh-cat/phu-lieu-visual-utils";
 import {
   buildDefaultGiaCongForModal,
   cloneGiaCongStages,
@@ -959,7 +960,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[])
   );
   const [hydratedPhuLieuImages, setHydratedPhuLieuImages] = useState<Record<string, string>>(() =>
-    readImagesAccessoryCache()
+    normalizeAccessoryImagesMap(readImagesAccessoryCache())
   );
   const [previewPhuLieu, setPreviewPhuLieu] = useState<PhuLieuRowVisualTarget | null>(null);
   const fetchedPhuLieuImageSkusRef = useRef<Set<string>>(new Set());
@@ -976,17 +977,34 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     let active = true;
     const refreshKhoPhuLieu = () => {
       fetchedPhuLieuImageSkusRef.current.clear();
-      setHydratedPhuLieuImages(readImagesAccessoryCache());
+      setHydratedPhuLieuImages((prev) => ({
+        ...prev,
+        ...normalizeAccessoryImagesMap(readImagesAccessoryCache()),
+      }));
       loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[])
         .then((res) => {
           if (active && res.items.length > 0) {
             setKhoPhuLieuReals(res.items);
+            const fromItems: Record<string, string> = {};
+            for (const item of res.items) {
+              const img = item.hinhAnh || parseAccessoryNote(item.ghiChu).imageUrl;
+              const upper = (item.maVT || "").trim().toUpperCase();
+              if (upper && img && !img.includes("swatch_")) {
+                fromItems[upper] = img;
+              }
+            }
+            if (Object.keys(fromItems).length > 0) {
+              setHydratedPhuLieuImages((prev) => ({ ...prev, ...fromItems }));
+            }
           }
         })
         .catch(() => {});
     };
 
-    setHydratedPhuLieuImages(readImagesAccessoryCache());
+    setHydratedPhuLieuImages((prev) => ({
+      ...prev,
+      ...normalizeAccessoryImagesMap(readImagesAccessoryCache()),
+    }));
     setKhoPhuLieuReals(readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[]));
     refreshKhoPhuLieu();
 
@@ -1945,27 +1963,35 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
     if (missingSkus.length === 0) return;
     let active = true;
+    const client = supabase;
 
-    supabase
-      .from("kho")
-      .select("sku, ghi_chu")
-      .in("sku", missingSkus)
-      .then(({ data }) => {
-        if (!active || !Array.isArray(data) || data.length === 0) return;
-        const updates: Record<string, string> = {};
-        for (const row of data as Array<{ sku?: string | null; ghi_chu?: string | null }>) {
-          const skuKey = (row.sku || "").trim().toUpperCase();
-          if (!skuKey || !row.ghi_chu) continue;
-          const img = parseAccessoryNote(row.ghi_chu).imageUrl;
-          if (img) {
-            updates[skuKey] = img;
-            cacheResolvedAccessoryImage(skuKey, img);
-          }
+    // Fetch độc lập từng mã SKU (không phân biệt hoa/thường) để 1 dòng base64 lớn không làm lỗi cả lô
+    void Promise.allSettled(
+      missingSkus.map(async (rawSku) => {
+        const { data, error } = await client
+          .from("kho")
+          .select("sku, ghi_chu")
+          .ilike("sku", rawSku)
+          .limit(1);
+        if (error || !Array.isArray(data) || data.length === 0) return null;
+        const row = data[0] as { sku?: string | null; ghi_chu?: string | null };
+        const skuKey = (row.sku || rawSku).trim().toUpperCase();
+        const img = parseAccessoryNote(row.ghi_chu).imageUrl;
+        return skuKey && img ? { skuKey, img } : null;
+      })
+    ).then((results) => {
+      if (!active) return;
+      const updates: Record<string, string> = {};
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value) {
+          updates[res.value.skuKey] = res.value.img;
+          cacheResolvedAccessoryImage(res.value.skuKey, res.value.img);
         }
-        if (Object.keys(updates).length > 0) {
-          setHydratedPhuLieuImages((prev) => ({ ...prev, ...updates }));
-        }
-      });
+      }
+      if (Object.keys(updates).length > 0) {
+        setHydratedPhuLieuImages((prev) => ({ ...prev, ...updates }));
+      }
+    });
 
     return () => {
       active = false;
@@ -5336,15 +5362,21 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         const matchedKhoItem = khoPhuLieuReals.find(
                           (v) => v.maVT.trim().toLowerCase() === normalizedMaPL
                         );
+                        const fallbackKhoByName =
+                          !matchedKhoItem && p.tenPL
+                            ? khoPhuLieuReals.find(
+                                (v) => v.tenVT.trim().toLowerCase() === p.tenPL.trim().toLowerCase()
+                              )
+                            : undefined;
                         const coTrongKho = Boolean(matchedKhoItem);
                         const visualTarget: PhuLieuRowVisualTarget = {
-                          maPL: p.maPL,
+                          maPL: p.maPL || fallbackKhoByName?.maVT || "",
                           tenPL: p.tenPL,
                           soLuong: p.soLuong,
                           donGia: p.donGia,
                           dvt: p.dvt,
                           apDungCho: p.apDungCho,
-                          matchedKho: matchedKhoItem,
+                          matchedKho: matchedKhoItem || fallbackKhoByName,
                         };
                         return (
                           <div key={idx} className="flex flex-col xl:grid xl:grid-cols-11 gap-2 xl:items-center bg-white p-2.5 sm:p-2 rounded-lg border border-slate-100 shadow-sm min-w-0">
