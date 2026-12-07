@@ -245,13 +245,13 @@ export function DonHangReconciliationPanel({
                 <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                   <div className="text-[11px] text-slate-500">NVL xuất cho lô Man PJ</div>
                   <div className="text-sm font-bold text-slate-800 dark:text-slate-100 mt-0.5">{formatVND(manpj.materialCostAll)}</div>
-                  <div className="text-[10px] text-slate-400">Chi hộ thu hồi: {formatVNDShort(manpj.materialCostChiHo)}</div>
+                  <div className="text-[10px] text-slate-400">Polo ứng trả thu lại: {formatVNDShort(manpj.materialCostChiHo)}</div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                   <div className="text-[11px] text-slate-500">Công nợ gia công lô Man PJ</div>
                   <div className="text-sm font-bold text-indigo-700 mt-0.5">{formatVND(manpj.stageDebtTotalAll)}</div>
                   <div className="text-[10px] text-slate-400">
-                    Chi hộ: {formatVNDShort(manpj.stageDebtChiHoTotal)} · Tính hộ: {formatVNDShort(manpj.stageDebtTinhHoTotal)}
+                    Polo ứng trước: {formatVNDShort(manpj.stageDebtChiHoTotal)} · Man PJ tự trả: {formatVNDShort(manpj.stageDebtTinhHoTotal)}
                   </div>
                 </div>
               </div>

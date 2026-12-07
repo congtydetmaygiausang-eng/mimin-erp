@@ -55,8 +55,8 @@ export type ThuongHieuLenhCat = "ManPJ" | "Polomimin";
 export type CoCheManPJ = "tinh-ho-khong-chi" | "chi-ho-thu-lai";
 
 export const CO_CHE_MAN_PJ_LABELS: Record<CoCheManPJ, string> = {
-  "tinh-ho-khong-chi": "ERP tính hộ (Man PJ tự trả xưởng/NVL)",
-  "chi-ho-thu-lai": "Polomimin trả hộ xưởng/NVL (thu lại Man PJ)",
+  "tinh-ho-khong-chi": "Man PJ tự chi trả toàn bộ Chi phí sản xuất (Polo chỉ thu phí ERP)",
+  "chi-ho-thu-lai": "Polomimin ứng trước toàn bộ Chi phí sản xuất (Thu lại từ Man PJ)",
 };
 
 export const THUONG_HIEU_LABELS: Record<ThuongHieuLenhCat, string> = {

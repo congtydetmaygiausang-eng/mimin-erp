@@ -173,7 +173,7 @@ export default function CongNoPage() {
             Còn nợ: {formatVNDShort(brandBreakdown.manpjTotal.tongConNo)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            Chi hộ: <b className="text-indigo-700">{formatVNDShort(brandBreakdown.manpjChiHo.tongConNo)}</b> · Tính hộ (Man PJ tự trả): <b>{formatVNDShort(brandBreakdown.manpjTinhHo.tongConNo)}</b>
+            Polo ứng chi phí SX: <b className="text-indigo-700">{formatVNDShort(brandBreakdown.manpjChiHo.tongConNo)}</b> · Man PJ tự trả: <b>{formatVNDShort(brandBreakdown.manpjTinhHo.tongConNo)}</b>
           </div>
         </button>
 
