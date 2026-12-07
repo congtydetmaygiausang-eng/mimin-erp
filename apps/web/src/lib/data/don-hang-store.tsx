@@ -164,15 +164,18 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       let diaChi = row.diaChi;
       let thueVAT = row.thueVAT ?? row.thue_vat;
       let tepKhachHang = row.tepKhachHang || row.tep_khach_hang;
+      let thuongHieu = row.thuongHieu || row.thuong_hieu;
       
       if (shipping && typeof shipping === 'object') {
         if (shipping.xdiachi !== undefined) diaChi = shipping.xdiachi;
         if (shipping.xthuevat !== undefined && thueVAT === undefined) thueVAT = shipping.xthuevat;
         if (shipping.xtepkhachhang !== undefined && !tepKhachHang) tepKhachHang = shipping.xtepkhachhang;
+        if (shipping.xthuonghieu !== undefined && !thuongHieu) thuongHieu = shipping.xthuonghieu;
         
         delete shipping.xdiachi;
         delete shipping.xthuevat;
         delete shipping.xtepkhachhang;
+        delete shipping.xthuonghieu;
         if (Object.keys(shipping).length === 0) shipping = undefined;
       }
       
@@ -189,6 +192,7 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         diaChi,
         thueVAT: thueVAT !== undefined ? Number(thueVAT) : undefined,
         tepKhachHang,
+        thuongHieu,
         items: safeParseArr(row.items),
         payments: safeParseArr(row.payments),
       };
@@ -202,13 +206,13 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       return mapped;
     },
     mapOut: (row) => {
-      // Lọc bỏ các trường chưa có cột trên Supabase (vd: dia_chi, thue_vat, tep_khach_hang)
+      // Lọc bỏ các trường chưa có cột trên Supabase (vd: dia_chi, thue_vat, tep_khach_hang, thuong_hieu)
       // Nhét tạm vào cột shipping (cột JSON) để lưu trữ trên db an toàn.
-      // Dùng tên biến toàn chữ thường (xdiachi, xthuevat, xtepkhachhang) để tránh bị hàm camelToSnake làm hỏng format
-      const { diaChi, thueVAT, tepKhachHang, shipping, ...rest } = row;
+      // Dùng tên biến toàn chữ thường (xdiachi, xthuevat, xtepkhachhang, xthuonghieu) để tránh bị hàm camelToSnake làm hỏng format
+      const { diaChi, thueVAT, tepKhachHang, thuongHieu, shipping, ...rest } = row;
       const modifiedShipping = shipping 
-        ? { ...shipping, xdiachi: diaChi, xthuevat: thueVAT, xtepkhachhang: tepKhachHang } 
-        : { xdiachi: diaChi, xthuevat: thueVAT, xtepkhachhang: tepKhachHang };
+        ? { ...shipping, xdiachi: diaChi, xthuevat: thueVAT, xtepkhachhang: tepKhachHang, xthuonghieu: thuongHieu } 
+        : { xdiachi: diaChi, xthuevat: thueVAT, xtepkhachhang: tepKhachHang, xthuonghieu: thuongHieu };
       return camelToSnake({ ...rest, shipping: modifiedShipping });
     }
   });

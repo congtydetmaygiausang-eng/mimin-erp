@@ -11,6 +11,7 @@ import type {
   OrderShipping,
   LoaiDonHang,
   TepKhachHang,
+  ThuongHieuOrder,
   PhuongThucThanhToan,
   PhuongThucVanChuyen,
   TrangThaiThanhToan,
@@ -119,6 +120,7 @@ export function createEmptyOrder(dsMaDaCo: string[] = []): Order {
     sdt: "",
     loaiDonHang: "ban-le",
     tepKhachHang: "don-ban-khach",
+    thuongHieu: "Polomimin",
     thanhTien: 0,
     trangThai: "Mới",
     items: [],
@@ -184,6 +186,122 @@ export function calcPaidTotal(payments: OrderPayment[]): number {
 /** Tính tổng số lượng sản phẩm */
 export function calcOrderQty(items: OrderItem[]): number {
   return items.reduce((sum, item) => sum + (item.soLuong || 0), 0);
+}
+
+/**
+ * Chuẩn hóa chuỗi thương hiệu thành `"Polomimin" | "ManPJ"`.
+ */
+export function normalizeThuongHieuOrder(raw?: string | null): ThuongHieuOrder | undefined {
+  const s = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  if (!s) return undefined;
+  if (s === "manpj" || s === "mpj" || s.includes("manpj")) return "ManPJ";
+  if (s === "polomimin" || s === "mimin" || s.includes("polomimin")) return "Polomimin";
+  return undefined;
+}
+
+/**
+ * Xác định thương hiệu cho đơn hàng (`Polomimin` = tự sản xuất từ gốc đến bán,
+ * `ManPJ` = vận hành ERP / gia công cho Man PJ).
+ * Thứ tự ưu tiên:
+ * 1. Giá trị `order.thuongHieu` đã chọn/lưu tường minh (kể cả packed `shipping.xthuonghieu`).
+ * 2. Thương hiệu sản phẩm trong Danh mục SP nếu đơn có items khớp.
+ * 3. Từ khóa nhận diện Man PJ (`man pj`, `manpj`, `mpj`, `tina`) trong khách hàng / sản phẩm / ghi chú.
+ * 4. Mặc định `"Polomimin"`.
+ */
+export function detectThuongHieuOrder(
+  order: Partial<Order>,
+  khList?: KhachHangUI[],
+  spList?: Array<{ id?: string; maSP?: string; tenSP?: string; thuongHieu?: string }>
+): ThuongHieuOrder {
+  const explicit =
+    normalizeThuongHieuOrder(order.thuongHieu) ||
+    normalizeThuongHieuOrder((order.shipping as unknown as { xthuonghieu?: string } | undefined)?.xthuonghieu);
+  if (explicit) return explicit;
+
+  const items: OrderItem[] = Array.isArray(order.items) ? order.items : [];
+  if (items.length > 0 && spList && spList.length > 0) {
+    let manpjCount = 0;
+    let poloCount = 0;
+    for (const it of items) {
+      const sp = spList.find(
+        (s) =>
+          (it.spId && (s.maSP === it.spId || s.id === it.spId)) ||
+          (it.spTen && s.tenSP && s.tenSP.trim().toLowerCase() === it.spTen.trim().toLowerCase())
+      );
+      const brand = normalizeThuongHieuOrder(sp?.thuongHieu);
+      if (brand === "ManPJ") manpjCount += 1;
+      else if (brand === "Polomimin") poloCount += 1;
+    }
+    if (manpjCount > 0 && poloCount === 0) return "ManPJ";
+    if (poloCount > 0 && manpjCount === 0) return "Polomimin";
+  }
+
+  const itemNames = items.map((i) => `${i.spTen || ""} ${i.sku || ""}`).join(" ");
+  const norm = (s: string) => (s || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const matchedKh =
+    khList && khList.length > 0 && order.khachHang
+      ? khList.find((k) => norm(k.ten) === norm(order.khachHang || ""))
+      : undefined;
+
+  const combined = `${order.khachHang || ""} ${matchedKh?.loai || ""} ${matchedKh?.ghiChu || ""} ${order.ghiChu || ""} ${order.loHang || ""} ${order.sanPham || ""} ${itemNames}`
+    .toLowerCase();
+
+  if (
+    combined.includes("man pj") ||
+    combined.includes("manpj") ||
+    combined.includes("mpj") ||
+    combined.includes("tina")
+  ) {
+    return "ManPJ";
+  }
+
+  return "Polomimin";
+}
+
+/**
+ * Tính tổng giá trị thanh toán của đơn hàng (khớp hoàn toàn với `calcTongTien`).
+ */
+export function calcOrderRevenueTotal(order: Partial<Order>): number {
+  if (!order) return 0;
+  const items: OrderItem[] = Array.isArray(order.items) ? order.items : [];
+  const subtotal =
+    items.length > 0
+      ? items.reduce((s: number, i: OrderItem) => s + (Number(i.thanhTien) || 0), 0)
+      : Number(order.thanhTien) || 0;
+
+  const vatPercent =
+    Number(order.thueVAT) ||
+    Number((order.shipping as unknown as { xthuevat?: number } | undefined)?.xthuevat) ||
+    0;
+  const tienVAT = vatPercent > 0 ? Math.round((subtotal * vatPercent) / 100) : 0;
+  const ship = Number(order.shipping?.phiVanChuyen) || 0;
+  const giam = Number(order.giamGia) || 0;
+  const computed = Math.max(0, subtotal + tienVAT + ship - giam);
+
+  if (order.tongTien && typeof order.tongTien === "number" && order.tongTien > 0) {
+    if (Math.abs(order.tongTien - computed) <= 1000) return order.tongTien;
+    if (computed === subtotal && order.tongTien > subtotal) return order.tongTien;
+  }
+
+  return computed;
+}
+
+/** Tổng số tiền khách đã thanh toán (khớp hoàn toàn với `calcDaThanhToan`). */
+export function calcOrderPaidAmount(order: Partial<Order>): number {
+  if (!order) return 0;
+  if (Array.isArray(order.payments) && order.payments.length > 0) {
+    return order.payments.reduce((s: number, p: OrderPayment) => s + (Number(p.soTien) || 0), 0);
+  }
+  return Number(order.tienCoc) || 0;
+}
+
+/** Công nợ còn lại của đơn hàng (khớp hoàn toàn với `calcConLai`). */
+export function calcOrderRemainingDebt(order: Partial<Order>): number {
+  if (!order) return 0;
+  return Math.max(0, calcOrderRevenueTotal(order) - calcOrderPaidAmount(order));
 }
 
 /** Còn lại phải thanh toán */

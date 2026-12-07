@@ -6,6 +6,9 @@ export type LoaiDonHang = "ban-le" | "ban-si" | "ban-lo" | "tiktok" | "shopee" |
 /** Phân loại tệp khách hàng */
 export type TepKhachHang = "don-hang-dat" | "don-ban-khach" | "don-san-xuat";
 
+/** Thương hiệu đơn hàng: Polomimin (tự SX từ gốc đến bán) vs Man PJ (vận hành ERP cho Man PJ) */
+export type ThuongHieuOrder = "Polomimin" | "ManPJ";
+
 /** Phương thức thanh toán */
 export type PhuongThucThanhToan = "ngan-hang" | "tien-mat" | "cong-no";
 
@@ -92,6 +95,8 @@ export type Order = import("@/lib/data/account-access").RecordAssignment & {
   loaiDon?: LoaiDonHang; // alias for compatibility
   /** Phân loại tệp khách hàng: Đơn hàng đặt / Đơn bán khách / Đơn sản xuất cho khách */
   tepKhachHang?: TepKhachHang;
+  /** Thương hiệu: Polomimin (tự SX) hoặc ManPJ (vận hành ERP cho Man PJ) */
+  thuongHieu?: ThuongHieuOrder;
   /** Kênh bán (nếu là bán sàn) - VD: "Shopee", "TikTok Shop", "Lazada" */
   kenhBan?: string;
   /** DEPRECATED: dùng items[] thay thế. Giữ để backward compat. */
@@ -149,6 +154,11 @@ export const TEP_KHACH_HANG_LABELS: Record<TepKhachHang, string> = {
   "don-hang-dat": "Đơn hàng đặt",
   "don-ban-khach": "Đơn bán khách",
   "don-san-xuat": "Đơn sản xuất cho khách",
+};
+
+export const THUONG_HIEU_ORDER_LABELS: Record<ThuongHieuOrder, string> = {
+  Polomimin: "Polomimin",
+  ManPJ: "Man PJ",
 };
 
 export const PHUONG_THUC_THANH_TOAN_LABELS: Record<PhuongThucThanhToan, string> = {

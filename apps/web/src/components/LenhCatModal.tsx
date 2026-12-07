@@ -12,7 +12,7 @@
 // Giai doan 1: Focus Section 1 + 5 (form + COGS auto + luu DB)
 // Giai doan 2 (sau): Auto tru kho + Phan cong/Cong no
 
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
   X, Plus, Trash2, AlertTriangle, Sparkles, Shirt, Package, Scissors,
   Calculator, TrendingUp, Save, Send, ChevronDown, ChevronUp, Info,
@@ -85,7 +85,13 @@ import {
   type ProductBomItem,
 } from "@/app/(main)/kho-phu-lieu/bom-stats-utils";
 import { loadBomFromSupabase } from "@/app/(main)/kho-phu-lieu/bom-stats-storage";
-import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
+import { parseAccessoryNote, type KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
+import {
+  PhuLieuPreviewModal,
+  PhuLieuRowIcon,
+  cacheResolvedAccessoryImage,
+  type PhuLieuRowVisualTarget,
+} from "@/components/lenh-cat/PhuLieuMaterialVisual";
 import {
   buildDefaultGiaCongForModal,
   cloneGiaCongStages,
@@ -97,6 +103,7 @@ import {
   KHO_PHU_LIEU_UPDATED_EVENT,
   loadKhoPhuLieuLightweight,
   readCachedAccessoryInventory,
+  readImagesAccessoryCache,
   shouldDeductAccessoryStockOnSave,
   truTonKhoPhuLieuTheoLenhCat,
 } from "@/lib/kho-phu-lieu-sync";
@@ -951,11 +958,25 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const [khoPhuLieuReals, setKhoPhuLieuReals] = useState<KhoAccessoryItem[]>(() =>
     readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[])
   );
+  const [hydratedPhuLieuImages, setHydratedPhuLieuImages] = useState<Record<string, string>>(() =>
+    readImagesAccessoryCache()
+  );
+  const [previewPhuLieu, setPreviewPhuLieu] = useState<PhuLieuRowVisualTarget | null>(null);
+  const fetchedPhuLieuImageSkusRef = useRef<Set<string>>(new Set());
+
+  const handlePhuLieuImageResolved = useCallback((sku: string, url: string) => {
+    const upper = sku.trim().toUpperCase();
+    if (!upper || !url) return;
+    cacheResolvedAccessoryImage(upper, url);
+    setHydratedPhuLieuImages((prev) => (prev[upper] === url ? prev : { ...prev, [upper]: url }));
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
     const refreshKhoPhuLieu = () => {
+      fetchedPhuLieuImageSkusRef.current.clear();
+      setHydratedPhuLieuImages(readImagesAccessoryCache());
       loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[])
         .then((res) => {
           if (active && res.items.length > 0) {
@@ -965,6 +986,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         .catch(() => {});
     };
 
+    setHydratedPhuLieuImages(readImagesAccessoryCache());
     setKhoPhuLieuReals(readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[]));
     refreshKhoPhuLieu();
 
@@ -1895,6 +1917,60 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
   // Section 3 - Phụ liệu
   const [dsPhuLieu, setDsPhuLieu] = useState<LenhCatPhuLieu[]>([]);
+
+  // Đồng bộ ngầm ảnh thật từ Kho phụ liệu cho các mã nguyên liệu đang xuất hiện trong Lệnh cắt
+  useEffect(() => {
+    if (!isOpen || !supabase || dsPhuLieu.length === 0) return;
+
+    const missingSkus: string[] = [];
+    const seen = new Set<string>();
+    for (const p of dsPhuLieu) {
+      const rawSku = (p.maPL || "").trim();
+      const upperSku = rawSku.toUpperCase();
+      if (!rawSku || upperSku.startsWith("PL-MOI-") || seen.has(upperSku)) continue;
+      seen.add(upperSku);
+
+      if (hydratedPhuLieuImages[upperSku] || fetchedPhuLieuImageSkusRef.current.has(upperSku)) {
+        continue;
+      }
+      const matched = khoPhuLieuReals.find((k) => k.maVT.trim().toUpperCase() === upperSku);
+      const hasEmbedded =
+        Boolean(matched?.hinhAnh && !matched.hinhAnh.includes("swatch_")) ||
+        Boolean(parseAccessoryNote(matched?.ghiChu).imageUrl);
+      if (!hasEmbedded) {
+        missingSkus.push(rawSku);
+        fetchedPhuLieuImageSkusRef.current.add(upperSku);
+      }
+    }
+
+    if (missingSkus.length === 0) return;
+    let active = true;
+
+    supabase
+      .from("kho")
+      .select("sku, ghi_chu")
+      .in("sku", missingSkus)
+      .then(({ data }) => {
+        if (!active || !Array.isArray(data) || data.length === 0) return;
+        const updates: Record<string, string> = {};
+        for (const row of data as Array<{ sku?: string | null; ghi_chu?: string | null }>) {
+          const skuKey = (row.sku || "").trim().toUpperCase();
+          if (!skuKey || !row.ghi_chu) continue;
+          const img = parseAccessoryNote(row.ghi_chu).imageUrl;
+          if (img) {
+            updates[skuKey] = img;
+            cacheResolvedAccessoryImage(skuKey, img);
+          }
+        }
+        if (Object.keys(updates).length > 0) {
+          setHydratedPhuLieuImages((prev) => ({ ...prev, ...updates }));
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, dsPhuLieu, khoPhuLieuReals, hydratedPhuLieuImages]);
 
   const themVatTuTheoMau = (mauIdx: number, apDungCho: "ao" | "quan") => {
     const vatTuMacDinh = khoPhuLieuReals[0];
@@ -5261,10 +5337,24 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                           (v) => v.maVT.trim().toLowerCase() === normalizedMaPL
                         );
                         const coTrongKho = Boolean(matchedKhoItem);
+                        const visualTarget: PhuLieuRowVisualTarget = {
+                          maPL: p.maPL,
+                          tenPL: p.tenPL,
+                          soLuong: p.soLuong,
+                          donGia: p.donGia,
+                          dvt: p.dvt,
+                          apDungCho: p.apDungCho,
+                          matchedKho: matchedKhoItem,
+                        };
                         return (
                           <div key={idx} className="flex flex-col xl:grid xl:grid-cols-11 gap-2 xl:items-center bg-white p-2.5 sm:p-2 rounded-lg border border-slate-100 shadow-sm min-w-0">
                             {laNhapTay ? (
-                              <div className="xl:col-span-5 flex items-center gap-1.5 min-w-0 w-full">
+                              <div className="xl:col-span-5 flex items-center gap-2 min-w-0 w-full">
+                                <PhuLieuRowIcon
+                                  item={visualTarget}
+                                  hydratedImages={hydratedPhuLieuImages}
+                                  onClick={() => setPreviewPhuLieu(visualTarget)}
+                                />
                                 <input
                                   className="flex-1 min-w-0 text-sm p-2 sm:p-1.5 border-2 border-amber-300 rounded-lg"
                                   placeholder="Tên nguyên liệu mới..."
@@ -5288,37 +5378,44 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 </button>
                               </div>
                             ) : (
-                              <select
-                                className={`w-full min-w-0 xl:col-span-5 text-sm p-2 sm:p-1.5 rounded-lg truncate ${!p.maPL ? "border-2 border-amber-300 text-slate-500" : "border border-slate-300"}`}
-                                value={matchedKhoItem?.maVT || p.maPL}
-                                onChange={e => {
-                                  userEditedPhuLieuRef.current = true;
-                                  const val = e.target.value;
-                                  const next = [...dsPhuLieu];
-                                  if (val === "__TU_DO__") {
-                                    next[idx] = { ...next[idx], maPL: `PL-MOI-${Date.now()}`, tenPL: "", donGia: 0, dvt: "cái" };
-                                    setDsPhuLieu(next);
-                                    return;
-                                  }
-                                  const v = khoPhuLieuReals.find(x => x.maVT === val);
-                                  if (v) {
-                                    next[idx] = { ...next[idx], maPL: v.maVT, tenPL: v.tenVT, donGia: v.donGia || 0, dvt: v.dvt || "cái" };
-                                    setDsPhuLieu(next);
-                                  }
-                                }}
-                              >
-                                {!coTrongKho && (
-                                  <option value={p.maPL}>
-                                    {p.maPL ? `${p.tenPL || p.maPL} (ngoài kho)` : "-- Chọn nguyên liệu từ kho --"}
-                                  </option>
-                                )}
-                                {khoPhuLieuReals.map(v => (
-                                  <option key={v.maVT} value={v.maVT} className="text-black bg-white">
-                                    {v.tenVT} ({v.maVT})
-                                  </option>
-                                ))}
-                                <option value="__TU_DO__">➕ Nhập tên tự do (không có trong kho)</option>
-                              </select>
+                              <div className="xl:col-span-5 flex items-center gap-2 min-w-0 w-full">
+                                <PhuLieuRowIcon
+                                  item={visualTarget}
+                                  hydratedImages={hydratedPhuLieuImages}
+                                  onClick={() => setPreviewPhuLieu(visualTarget)}
+                                />
+                                <select
+                                  className={`flex-1 min-w-0 text-sm p-2 sm:p-1.5 rounded-lg truncate ${!p.maPL ? "border-2 border-amber-300 text-slate-500" : "border border-slate-300"}`}
+                                  value={matchedKhoItem?.maVT || p.maPL}
+                                  onChange={e => {
+                                    userEditedPhuLieuRef.current = true;
+                                    const val = e.target.value;
+                                    const next = [...dsPhuLieu];
+                                    if (val === "__TU_DO__") {
+                                      next[idx] = { ...next[idx], maPL: `PL-MOI-${Date.now()}`, tenPL: "", donGia: 0, dvt: "cái" };
+                                      setDsPhuLieu(next);
+                                      return;
+                                    }
+                                    const v = khoPhuLieuReals.find(x => x.maVT === val);
+                                    if (v) {
+                                      next[idx] = { ...next[idx], maPL: v.maVT, tenPL: v.tenVT, donGia: v.donGia || 0, dvt: v.dvt || "cái" };
+                                      setDsPhuLieu(next);
+                                    }
+                                  }}
+                                >
+                                  {!coTrongKho && (
+                                    <option value={p.maPL}>
+                                      {p.maPL ? `${p.tenPL || p.maPL} (ngoài kho)` : "-- Chọn nguyên liệu từ kho --"}
+                                    </option>
+                                  )}
+                                  {khoPhuLieuReals.map(v => (
+                                    <option key={v.maVT} value={v.maVT} className="text-black bg-white">
+                                      {v.tenVT} ({v.maVT})
+                                    </option>
+                                  ))}
+                                  <option value="__TU_DO__">➕ Nhập tên tự do (không có trong kho)</option>
+                                </select>
+                              </div>
                             )}
                             <div className="grid grid-cols-[1fr_auto] gap-2 xl:contents">
                               <div className="min-w-0 xl:col-span-2">
@@ -5832,6 +5929,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           </div>
         </div>
       </div>
+    )}
+
+    {previewPhuLieu && (
+      <PhuLieuPreviewModal
+        target={previewPhuLieu}
+        hydratedImages={hydratedPhuLieuImages}
+        onImageResolved={handlePhuLieuImageResolved}
+        onClose={() => setPreviewPhuLieu(null)}
+      />
     )}
 
     {/* ============ AI MOCKUP MODAL (MiniMax image-01) - component riêng ============ */}

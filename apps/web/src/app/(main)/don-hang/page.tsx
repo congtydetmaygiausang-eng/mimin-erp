@@ -1,23 +1,33 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import {
   ShoppingCart, Plus, Edit2, Trash2, Search, X, Calendar, Package, CheckCircle2, Clock,
-  AlertCircle, TrendingUp, DollarSign, User as UserIcon, ChevronRight, Printer, Wallet, Truck,
+  AlertCircle, User as UserIcon, ChevronRight, Printer, Wallet, Truck,
   FileText, Users, ShoppingBag, ClipboardList, Factory,
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatVND, formatVNDShort } from "@/lib/data/real-data";
 import { useDonHang, calcTongTien, calcDaThanhToan, calcConLai } from "@/lib/data/don-hang-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
+import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 import OrderFormModal from "@/components/order-detail/OrderFormModal";
 import InvoicePrint from "@/components/order-detail/InvoicePrint";
 import QuickPaymentModal from "@/components/order-detail/QuickPaymentModal";
 import ShippingModal from "@/components/order-detail/ShippingModal";
 import MeInvoicePublishModal from "@/components/order-detail/MeInvoicePublishModal";
-import type { Order, OrderPayment, OrderShipping, TepKhachHang } from "@/components/order-detail/types";
+import { BrandLogoBadge } from "@/components/ui/BrandLogoBadge";
+import type { Order, OrderPayment, OrderShipping, TepKhachHang, ThuongHieuOrder } from "@/components/order-detail/types";
 import { TEP_KHACH_HANG_LABELS } from "@/components/order-detail/types";
-import { detectTepKhachHang } from "@/components/order-detail/helpers";
+import { detectTepKhachHang, detectThuongHieuOrder } from "@/components/order-detail/helpers";
+import {
+  computeOrderDashboardAnalytics,
+  parseOrderDateParts,
+  type BrandFilterMode,
+  type DonutBreakdownMode,
+  type TimeGranularity,
+} from "./don-hang-analytics";
+import { DonHangAnalyticsDashboard } from "./components/DonHangAnalyticsDashboard";
 
 type TrangThaiDH = Order["trangThai"];
 
@@ -57,10 +67,41 @@ const TEP_STYLE: Record<TepKhachHang, { label: string; icon: any; color: string;
 export default function DonHangPage() {
   const { dsOrder, loading, themOrder, suaOrder, xoaOrder, themThanhToan, capNhatVanChuyen, doiTrangThai } = useDonHang();
   const { list: khList } = useKhachHang();
+  const { dsSanPham } = useDanhMucSP();
   
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | TrangThaiDH>("all");
   const [tepFilter, setTepFilter] = useState<"all" | TepKhachHang>("all");
+  // Tách riêng mặc định vào Polomimin để không cộng nhầm doanh thu với Man PJ
+  const [brandFilter, setBrandFilter] = useState<BrandFilterMode>("Polomimin");
+  const [granularity, setGranularity] = useState<TimeGranularity>("day");
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
+  const [specificDate, setSpecificDate] = useState<string | null>(null);
+  const [donutMode, setDonutMode] = useState<DonutBreakdownMode>("auto");
+  const hasInitializedPeriodRef = useRef(false);
+
+  // Tự động neo tháng/năm thống kê về đơn hàng gần nhất khi dữ liệu tải xong
+  useEffect(() => {
+    if (hasInitializedPeriodRef.current || dsOrder.length === 0) return;
+    let latestIso = "";
+    let latestYear = selectedYear;
+    let latestMonth = selectedMonth;
+    for (const o of dsOrder) {
+      if (o.trangThai === "Hủy") continue;
+      const parsed = parseOrderDateParts(o.ngayDat);
+      if (parsed && parsed.isoDate > latestIso) {
+        latestIso = parsed.isoDate;
+        latestYear = parsed.year;
+        latestMonth = parsed.month;
+      }
+    }
+    if (latestIso) {
+      setSelectedYear(latestYear);
+      setSelectedMonth(latestMonth);
+      hasInitializedPeriodRef.current = true;
+    }
+  }, [dsOrder, selectedYear, selectedMonth]);
   
   const [showForm, setShowForm] = useState<{ mode: "add" | "edit"; dh?: Order } | null>(null);
   const [showPayment, setShowPayment] = useState<Order | null>(null);
@@ -68,53 +109,76 @@ export default function DonHangPage() {
   const [showInvoice, setShowInvoice] = useState<Order | null>(null);
   const [showMeInvoice, setShowMeInvoice] = useState<{order: Order, provider: "misa" | "wininvoice"} | null>(null);
 
-  // KPIs
-  const tongDH = dsOrder.length;
-  const dsHopLe = useMemo(() => dsOrder.filter((d) => d.trangThai !== "Hủy"), [dsOrder]);
+  const analytics = useMemo(
+    () =>
+      computeOrderDashboardAnalytics({
+        orders: dsOrder,
+        khList,
+        spList: dsSanPham,
+        brandFilter,
+        granularity,
+        year: selectedYear,
+        month: selectedMonth,
+        specificDate,
+        donutMode,
+      }),
+    [dsOrder, khList, dsSanPham, brandFilter, granularity, selectedYear, selectedMonth, specificDate, donutMode]
+  );
+
+  // Danh sách đơn theo thương hiệu đang chọn (tách bạch Polomimin vs Man PJ)
+  const dsTheoThuongHieu = useMemo(() => {
+    if (brandFilter === "all") return dsOrder;
+    return dsOrder.filter((d) => detectThuongHieuOrder(d, khList, dsSanPham) === brandFilter);
+  }, [dsOrder, brandFilter, khList, dsSanPham]);
+
+  // KPIs tóm tắt cho thương hiệu đang chọn
+  const tongDH = dsTheoThuongHieu.length;
+  const dsHopLe = useMemo(() => dsTheoThuongHieu.filter((d) => d.trangThai !== "Hủy"), [dsTheoThuongHieu]);
   const tongDoanhThu = useMemo(() => dsHopLe.reduce((s, d) => s + calcTongTien(d), 0), [dsHopLe]);
   const tongCoc = useMemo(() => dsHopLe.reduce((s, d) => s + calcDaThanhToan(d), 0), [dsHopLe]);
-  // Còn thiếu (Công nợ cần thu): BẮT BUỘC bằng tổng công nợ còn lại của từng đơn hợp lệ cộng lại
   const conLai = useMemo(() => dsHopLe.reduce((s, d) => s + calcConLai(d), 0), [dsHopLe]);
   const tyLeThu = tongDoanhThu > 0 ? Math.min(100, Math.round((tongCoc / tongDoanhThu) * 100)) : 0;
-  const soDonDaGiao = dsOrder.filter((d) => d.trangThai === "Đã giao").length;
-  const dsMoi = dsOrder.filter((d) => d.trangThai === "Mới");
-  const dsDangSX = dsOrder.filter((d) => d.trangThai === "Đang SX" || d.trangThai === "Đã duyệt");
+  const dsDangSX = dsTheoThuongHieu.filter((d) => d.trangThai === "Đang SX" || d.trangThai === "Đã duyệt");
   
-  const dsSapGiao = dsOrder.filter((d) => {
+  const dsSapGiao = dsTheoThuongHieu.filter((d) => {
     const today = new Date();
     const ngayGiao = new Date(d.ngayGiao);
     const diff = (ngayGiao.getTime() - today.getTime()) / (1000 * 60 * 60 * 24);
     return d.trangThai !== "Đã giao" && d.trangThai !== "Hủy" && diff <= 7 && diff >= 0;
   });
 
-  // Số lượng đơn theo từng tệp khách hàng
+  // Số lượng đơn theo từng tệp khách hàng (trong phạm vi thương hiệu đang chọn)
   const tepCounts = useMemo(() => {
     let countDat = 0;
     let countBan = 0;
     let countSX = 0;
-    for (const d of dsOrder) {
+    for (const d of dsTheoThuongHieu) {
       const tep = detectTepKhachHang(d, khList);
       if (tep === "don-hang-dat") countDat++;
       else if (tep === "don-ban-khach") countBan++;
       else if (tep === "don-san-xuat") countSX++;
     }
     return {
-      all: dsOrder.length,
+      all: dsTheoThuongHieu.length,
       "don-hang-dat": countDat,
       "don-ban-khach": countBan,
       "don-san-xuat": countSX,
     };
-  }, [dsOrder, khList]);
+  }, [dsTheoThuongHieu, khList]);
 
   // Danh sách đơn theo tệp đang chọn (dùng cho đếm số lượng trạng thái)
   const dsTheoTep = useMemo(() => {
-    if (tepFilter === "all") return dsOrder;
-    return dsOrder.filter((d) => detectTepKhachHang(d, khList) === tepFilter);
-  }, [dsOrder, tepFilter, khList]);
+    if (tepFilter === "all") return dsTheoThuongHieu;
+    return dsTheoThuongHieu.filter((d) => detectTepKhachHang(d, khList) === tepFilter);
+  }, [dsTheoThuongHieu, tepFilter, khList]);
 
-  // Filter kết hợp cả: Tìm kiếm + Trạng thái + Tệp khách hàng
+  // Filter kết hợp: Thương hiệu + (Ngày cụ thể nếu đang click cột ngày) + Tìm kiếm + Trạng thái + Tệp khách hàng
   const filtered = useMemo(() => {
-    return dsOrder.filter((d) => {
+    return dsTheoThuongHieu.filter((d) => {
+      if (specificDate) {
+        const parsed = parseOrderDateParts(d.ngayDat);
+        if (!parsed || parsed.isoDate !== specificDate) return false;
+      }
       const matchSearch = [d.maDH, d.khachHang, d.sanPham, d.sdt].some((x) =>
         (x || "").toLowerCase().includes(search.toLowerCase())
       );
@@ -122,7 +186,7 @@ export default function DonHangPage() {
       const matchTep = tepFilter === "all" || detectTepKhachHang(d, khList) === tepFilter;
       return matchSearch && matchStatus && matchTep;
     });
-  }, [dsOrder, search, filter, tepFilter, khList]);
+  }, [dsTheoThuongHieu, specificDate, search, filter, tepFilter, khList]);
 
   const handleCycleTep = (dh: Order, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -132,6 +196,14 @@ export default function DonHangPage() {
     const nextTep = orderFlow[(currIdx + 1) % orderFlow.length];
     suaOrder(dh.id, { tepKhachHang: nextTep });
     toast.success(`Đơn ${dh.maDH}: đã chuyển sang "${TEP_KHACH_HANG_LABELS[nextTep]}"`);
+  };
+
+  const handleToggleThuongHieu = (dh: Order, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const currentBrand = detectThuongHieuOrder(dh, khList, dsSanPham);
+    const nextBrand: ThuongHieuOrder = currentBrand === "Polomimin" ? "ManPJ" : "Polomimin";
+    suaOrder(dh.id, { thuongHieu: nextBrand });
+    toast.success(`Đơn ${dh.maDH}: đã chuyển sang thương hiệu "${nextBrand === "ManPJ" ? "Man PJ" : "Polomimin"}"`);
   };
 
   const handleSaveForm = (order: Order) => {
@@ -211,29 +283,45 @@ export default function DonHangPage() {
             </div>
 
             {/* Quick summary badges */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-1 font-sans tabular-nums">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                📦 {tongDH} đơn hàng
+                {brandFilter === "Polomimin" ? "Polomimin" : brandFilter === "ManPJ" ? "Man PJ" : "2 Thương hiệu"}: {tongDH} đơn
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                💰 Doanh thu: {formatVNDShort(tongDoanhThu)}
+                Doanh thu: {formatVNDShort(tongDoanhThu)}
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
-                💳 Đã thu: {formatVNDShort(tongCoc)} ({tyLeThu}%)
+                Đã thu: {formatVNDShort(tongCoc)} ({tyLeThu}%)
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                ⏳ Còn thiếu: {formatVNDShort(conLai)}
+                Còn thiếu: {formatVNDShort(conLai)}
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                Đang SX: {dsDangSX.length} · Sắp giao: {dsSapGiao.length}
               </span>
               {tepFilter !== "all" && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                  🎯 Đang lọc: {TEP_KHACH_HANG_LABELS[tepFilter]}
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                  Lọc tệp: {TEP_KHACH_HANG_LABELS[tepFilter]}
                 </span>
+              )}
+              {specificDate && (
+                <button
+                  type="button"
+                  onClick={() => setSpecificDate(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 transition"
+                >
+                  Ngày {specificDate} <X className="w-3 h-3" />
+                </button>
               )}
             </div>
           </div>
 
           <button
-            onClick={() => setShowForm({ mode: "add" })}
+            onClick={() =>
+              setShowForm({
+                mode: "add",
+              })
+            }
             className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-teal-600 via-teal-500 to-cyan-600 hover:from-teal-700 hover:via-teal-600 hover:to-cyan-700 text-white font-bold text-sm sm:text-base shadow-lg shadow-teal-500/25 hover:shadow-teal-500/40 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer"
           >
             <Plus className="w-5 h-5 stroke-[2.5]" />
@@ -242,126 +330,22 @@ export default function DonHangPage() {
         </div>
       </div>
 
-      {/* DASHBOARD KPIS (6 Ô RÕ RÀNG TỪNG SỐ LIỆU) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
-        {/* KPI 1: Tổng đơn hàng */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md hover:border-blue-400 dark:hover:border-blue-600 transition group">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Tổng đơn</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center border border-blue-100 dark:border-blue-900/50 group-hover:scale-110 transition">
-              <ShoppingCart className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-            {tongDH} <span className="text-xs font-bold text-slate-400 font-normal">đơn</span>
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-            <span>{dsMoi.length} mới · {soDonDaGiao} đã giao</span>
-          </div>
-        </div>
-
-        {/* KPI 2: Tổng Doanh thu */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md hover:border-emerald-400 dark:hover:border-emerald-600 transition group" title={`Tổng doanh thu chính xác: ${formatVND(tongDoanhThu)}`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Doanh thu</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-100 dark:border-emerald-900/50 group-hover:scale-110 transition">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
-            {formatVNDShort(tongDoanhThu)}
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-            <span>Chưa tính đơn hủy</span>
-          </div>
-        </div>
-
-        {/* KPI 3: Đã thu tiền (Thực thu) */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md hover:border-cyan-400 dark:hover:border-cyan-600 transition group" title={`Đã thu thực tế: ${formatVND(tongCoc)}`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">Đã thu</span>
-            <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-cyan-950/60 text-cyan-600 dark:text-cyan-400 flex items-center justify-center border border-cyan-100 dark:border-cyan-900/50 group-hover:scale-110 transition">
-              <Wallet className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-cyan-600 dark:text-cyan-400 tracking-tight">
-            {formatVNDShort(tongCoc)}
-          </div>
-          {/* Mini progress bar */}
-          <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full mt-2 overflow-hidden">
-            <div className="bg-gradient-to-r from-teal-500 to-cyan-500 h-full rounded-full transition-all duration-500" style={{ width: `${tyLeThu}%` }} />
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-between">
-            <span>Tiến độ thu:</span>
-            <span className="font-bold text-cyan-700 dark:text-cyan-300">{tyLeThu}%</span>
-          </div>
-        </div>
-
-        {/* KPI 4: Công nợ còn thiếu (Cần thu) */}
-        <div className={`card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border shadow-sm hover:shadow-md transition group ${
-          conLai > 0 ? "border-amber-200/90 dark:border-amber-900/60 hover:border-amber-400" : "border-slate-200/80 dark:border-slate-800"
-        }`} title={`Công nợ còn thiếu: ${formatVND(conLai)}`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Còn thiếu</span>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-100 dark:border-amber-900/50 group-hover:scale-110 transition">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className={`text-2xl sm:text-3xl font-black tracking-tight ${conLai > 0 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
-            {formatVNDShort(conLai)}
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className={`w-1.5 h-1.5 rounded-full ${conLai > 0 ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
-            <span>{conLai > 0 ? `${dsHopLe.filter(d => calcConLai(d) > 0).length} đơn chưa thu đủ` : "Đã thu đủ 100%"}</span>
-          </div>
-        </div>
-
-        {/* KPI 5: Đang sản xuất */}
-        <div className="card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md hover:border-purple-400 dark:hover:border-purple-600 transition group">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-purple-700 dark:text-purple-400">Đang SX</span>
-            <div className="w-8 h-8 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center border border-purple-100 dark:border-purple-900/50 group-hover:scale-110 transition">
-              <Factory className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-purple-700 dark:text-purple-300 tracking-tight">
-            {dsDangSX.length} <span className="text-xs font-bold text-slate-400 font-normal">đơn</span>
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
-            <span>{dsOrder.filter(d => d.trangThai === "Đang SX").length} đang may · {dsOrder.filter(d => d.trangThai === "Đã duyệt").length} đã duyệt</span>
-          </div>
-        </div>
-
-        {/* KPI 6: Sắp đến hạn giao */}
-        <div className={`card p-4 bg-white/95 dark:bg-slate-900/95 rounded-2xl border shadow-sm hover:shadow-md transition group ${
-          dsSapGiao.length > 0
-            ? "border-rose-300 dark:border-rose-800/80 bg-rose-50/30 dark:bg-rose-950/20 hover:border-rose-500"
-            : "border-slate-200/80 dark:border-slate-800 hover:border-slate-300"
-        }`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className={`text-xs font-bold uppercase tracking-wider ${dsSapGiao.length > 0 ? "text-rose-700 dark:text-rose-400" : "text-slate-500 dark:text-slate-400"}`}>
-              Sắp đến hạn
-            </span>
-            <div className={`w-8 h-8 rounded-xl flex items-center justify-center border transition group-hover:scale-110 ${
-              dsSapGiao.length > 0
-                ? "bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700"
-            }`}>
-              <Truck className="w-4 h-4" />
-            </div>
-          </div>
-          <div className={`text-2xl sm:text-3xl font-black tracking-tight ${dsSapGiao.length > 0 ? "text-rose-600 dark:text-rose-400" : "text-slate-700 dark:text-slate-300"}`}>
-            {dsSapGiao.length} <span className="text-xs font-bold text-slate-400 font-normal">đơn</span>
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 truncate">
-            <span className={`w-1.5 h-1.5 rounded-full ${dsSapGiao.length > 0 ? "bg-rose-500" : "bg-emerald-500"} shrink-0`} />
-            <span>Giao trong 7 ngày tới</span>
-          </div>
-        </div>
-      </div>
+      {/* PHÂN TÁCH POLOMIMIN vs MAN PJ & DASHBOARD THỐNG KÊ TIKTOK SHOP SELLER (NGÀY / THÁNG / NĂM) */}
+      <DonHangAnalyticsDashboard
+        analytics={analytics}
+        brandFilter={brandFilter}
+        onChangeBrandFilter={setBrandFilter}
+        granularity={granularity}
+        onChangeGranularity={setGranularity}
+        year={selectedYear}
+        onChangeYear={setSelectedYear}
+        month={selectedMonth}
+        onChangeMonth={setSelectedMonth}
+        specificDate={specificDate}
+        onChangeSpecificDate={setSpecificDate}
+        donutMode={donutMode}
+        onChangeDonutMode={setDonutMode}
+      />
 
       {/* Filters: 3 NÚT PHÂN LOẠI TỆP KHÁCH HÀNG + BỘ LỌC TRẠNG THÁI */}
       <div className="card p-4 space-y-3.5">
@@ -514,9 +498,10 @@ export default function DonHangPage() {
           const tep = detectTepKhachHang(d, khList);
           const tStyle = TEP_STYLE[tep] || TEP_STYLE["don-ban-khach"];
           const TepIcon = tStyle.icon;
+          const brand = detectThuongHieuOrder(d, khList, dsSanPham);
 
           return (
-            <div key={d.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col lg:flex-row lg:items-center gap-4 lg:gap-6 relative group">
+            <div key={d.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col lg:flex-row lg:items-center gap-4 lg:gap-6 relative group font-sans tabular-nums">
               {/* Customer & Order Info */}
               <div className="flex items-start gap-4 flex-1 min-w-0">
                 <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center shrink-0">
@@ -524,7 +509,16 @@ export default function DonHangPage() {
                 </div>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="font-mono text-lg text-brand-600 dark:text-brand-400 font-bold truncate">{d.maDH}</div>
+                    <div className="text-lg text-brand-600 dark:text-brand-400 font-bold tracking-tight truncate">{d.maDH}</div>
+                    {/* Badge Thương hiệu (click để chuyển nhanh Polomimin <-> Man PJ) */}
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleThuongHieu(d, e)}
+                      className="hover:opacity-80 transition shrink-0"
+                      title="Click để chuyển thương hiệu (Polomimin ↔ Man PJ)"
+                    >
+                      <BrandLogoBadge thuongHieu={brand} size="xs" />
+                    </button>
                     <button onClick={() => handleAdvanceStatus(d)} className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${s.bg} ${s.color} hover:brightness-95 transition-all shadow-sm shrink-0`} title="Click để chuyển trạng thái">
                       <Icon className="w-3 h-3" /> {d.trangThai}
                     </button>
