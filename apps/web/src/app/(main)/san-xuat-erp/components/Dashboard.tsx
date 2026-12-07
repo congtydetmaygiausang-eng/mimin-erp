@@ -13,7 +13,10 @@ const SL: Record<string, string> = {
   Dang_det: "Đang dệt", Da_det: "Vải mộc", Dang_nhuom: "Đang nhuộm", Hoan_thanh: "Hoàn thành",
 };
 const SC: Record<string, string> = {
-  Dang_det: "bg-violet-500", Da_det: "bg-amber-500", Dang_nhuom: "bg-rose-500", Hoan_thanh: "bg-emerald-500",
+  Dang_det: "bg-cyan-50 text-cyan-800 border-cyan-200",
+  Da_det: "bg-amber-50 text-amber-800 border-amber-200",
+  Dang_nhuom: "bg-rose-50 text-rose-700 border-rose-200",
+  Hoan_thanh: "bg-emerald-50 text-emerald-700 border-emerald-200",
 };
 
 export function Dashboard() {
@@ -56,92 +59,185 @@ export function Dashboard() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const StatCard = ({ icon: Icon, label, value, sub, color }: {
-    icon: any; label: string; value: string | number; sub: string; color: string;
+  const StatCard = ({
+    icon: Icon,
+    label,
+    badge,
+    value,
+    sub,
+    valueColor,
+    badgeColor,
+    accentBg,
+  }: {
+    icon: any;
+    label: string;
+    badge: string;
+    value: string | number;
+    sub: string;
+    valueColor: string;
+    badgeColor: string;
+    accentBg: string;
   }) => (
-    <div className={`rounded-2xl border p-4 ${color}`}>
-      <div className="mb-2 flex items-center gap-2 opacity-70">
-        <Icon className="h-4 w-4" />
-        <span className="text-xs font-semibold">{label}</span>
+    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-5 shadow-sm hover:shadow-md hover:border-teal-400 transition-all min-h-[128px] flex flex-col justify-between">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400 truncate">
+          <Icon className={`h-4 w-4 shrink-0 ${valueColor}`} />
+          <span className="truncate">{label}</span>
+        </span>
+        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border shrink-0 ${badgeColor}`}>
+          {badge}
+        </span>
       </div>
-      <div className="text-2xl font-black">{value}</div>
-      <div className="mt-0.5 text-xs opacity-60">{sub}</div>
+      <div className={`text-2xl lg:text-3xl font-mono font-black mt-2 ${valueColor}`}>{value}</div>
+      <div className={`mt-2 px-2.5 py-1.5 rounded-xl border text-xs font-medium ${accentBg}`}>
+        {sub}
+      </div>
     </div>
   );
 
-  const FlowBubble = ({ label, count, color, sub }: { label: string; count: number; color: string; sub?: string }) => (
-    <div className="flex flex-col items-center gap-1">
-      <div className={`flex h-12 w-12 items-center justify-center rounded-full text-lg font-black text-white shadow-sm ${color}`}>
-        {count}
-      </div>
-      <div className="text-center text-[11px] font-semibold leading-tight">{label}</div>
-      {sub && <div className="text-[10px] opacity-50">{sub}</div>}
-    </div>
-  );
+  const flowStages = [
+    { label: "Kho sợi", count: stats.soiLoai, sub: `${stats.soiKg.toLocaleString("vi-VN")} kg`, dot: "bg-sky-500", text: "text-sky-700" },
+    { label: "Đang dệt", count: stats.dangDet, sub: "lệnh dệt mộc", dot: "bg-cyan-500", text: "text-cyan-700" },
+    { label: "Vải mộc", count: stats.daDet, sub: "chờ xuất nhuộm", dot: "bg-amber-500", text: "text-amber-700" },
+    { label: "Đang nhuộm", count: stats.dangNhuom, sub: "mẻ đang xử lý", dot: "bg-rose-500", text: "text-rose-700" },
+    { label: "Kho vải TP", count: stats.vaiLoai, sub: `${stats.vaiKg.toLocaleString("vi-VN")} kg`, dot: "bg-emerald-500", text: "text-emerald-700" },
+  ];
 
   return (
-    <div className="space-y-4 p-3">
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        <StatCard icon={Package} label="Kho sợi" value={loading ? "..." : `${stats.soiLoai} loại`}
-          sub={`${stats.soiKg.toLocaleString("vi-VN")} kg tồn`}
-          color="border-blue-100 bg-blue-50 text-blue-900" />
-        <StatCard icon={Factory} label="Đang dệt mộc" value={loading ? "..." : stats.dangDet + stats.daDet}
-          sub={`${stats.dangDet} đang dệt · ${stats.daDet} chờ nhuộm`}
-          color="border-violet-100 bg-violet-50 text-violet-900" />
-        <StatCard icon={Droplets} label="Đang nhuộm" value={loading ? "..." : stats.dangNhuom}
-          sub={`${stats.hoanThanh} lệnh hoàn thành`}
-          color="border-rose-100 bg-rose-50 text-rose-900" />
-        <StatCard icon={Boxes} label="Kho vải TP" value={loading ? "..." : `${stats.vaiLoai} loại`}
-          sub={`${stats.vaiKg.toLocaleString("vi-VN")} kg còn hàng`}
-          color="border-emerald-100 bg-emerald-50 text-emerald-900" />
+    <div className="space-y-5">
+      {/* 4 Thẻ KPI chuẩn Vải Thành Phẩm */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <StatCard
+          icon={Package}
+          label="Kho sợi"
+          badge="Đầu vào"
+          value={loading ? "..." : `${stats.soiLoai} loại`}
+          sub={`${stats.soiKg.toLocaleString("vi-VN")} kg sợi đang tồn`}
+          valueColor="text-sky-700"
+          badgeColor="bg-sky-50 text-sky-700 border-sky-200"
+          accentBg="bg-slate-50 border-slate-100 text-slate-600"
+        />
+        <StatCard
+          icon={Factory}
+          label="Đang dệt mộc"
+          badge="Gia công dệt"
+          value={loading ? "..." : `${stats.dangDet + stats.daDet} lệnh`}
+          sub={`${stats.dangDet} đang dệt · ${stats.daDet} mộc chờ nhuộm`}
+          valueColor="text-teal-700"
+          badgeColor="bg-teal-50 text-teal-700 border-teal-200"
+          accentBg="bg-teal-50/60 border-teal-100 text-teal-800"
+        />
+        <StatCard
+          icon={Droplets}
+          label="Đang nhuộm"
+          badge="Nhuộm màu"
+          value={loading ? "..." : `${stats.dangNhuom} lệnh`}
+          sub={`${stats.hoanThanh} lệnh đã hoàn thành`}
+          valueColor="text-amber-700"
+          badgeColor="bg-amber-50 text-amber-700 border-amber-200"
+          accentBg="bg-slate-50 border-slate-100 text-slate-600"
+        />
+        <StatCard
+          icon={Boxes}
+          label="Kho vải TP"
+          badge="Thành phẩm"
+          value={loading ? "..." : `${stats.vaiLoai} loại`}
+          sub={`${stats.vaiKg.toLocaleString("vi-VN")} kg vải còn hàng`}
+          valueColor="text-emerald-700"
+          badgeColor="bg-emerald-50 text-emerald-700 border-emerald-200"
+          accentBg="bg-emerald-50/60 border-emerald-100 text-emerald-800"
+        />
       </div>
 
-      {/* Flow pipeline */}
-      <div className="card rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-700">Luồng sản xuất vải</h3>
-          <button onClick={load} className="rounded-lg p-1.5 text-slate-400 hover:text-slate-600">
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+      {/* Luồng sản xuất vải (card grid sạch, đồng bộ desktop & mobile) */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-slate-800 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-teal-600" />
+              Luồng sản xuất chuỗi vải
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">Theo dõi số lượng lệnh và vật tư tại từng công đoạn</p>
+          </div>
+          <button
+            type="button"
+            onClick={load}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 transition cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-teal-600" : ""}`} />
+            <span>Làm mới</span>
           </button>
         </div>
-        <div className="flex items-center justify-center gap-2 overflow-x-auto pb-1">
-          <FlowBubble label="Kho sợi" count={stats.soiLoai} color="bg-blue-500" sub="loại còn hàng" />
-          <ArrowRight className="h-5 w-5 shrink-0 text-slate-300" />
-          <FlowBubble label="Đang dệt" count={stats.dangDet} color="bg-violet-500" sub="lệnh" />
-          <ArrowRight className="h-5 w-5 shrink-0 text-slate-300" />
-          <FlowBubble label="Vải mộc" count={stats.daDet} color="bg-amber-500" sub="chờ nhuộm" />
-          <ArrowRight className="h-5 w-5 shrink-0 text-slate-300" />
-          <FlowBubble label="Đang nhuộm" count={stats.dangNhuom} color="bg-rose-500" sub="lệnh" />
-          <ArrowRight className="h-5 w-5 shrink-0 text-slate-300" />
-          <FlowBubble label="Kho vải TP" count={stats.vaiLoai} color="bg-emerald-500" sub="loại còn hàng" />
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-3">
+          {flowStages.map((stage, idx) => (
+            <div
+              key={stage.label}
+              className="relative rounded-2xl border border-slate-200/80 bg-slate-50/70 hover:bg-white hover:border-teal-400 hover:shadow-sm p-3.5 transition-all flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5 truncate">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${stage.dot}`} />
+                  <span className="truncate">{stage.label}</span>
+                </span>
+                <span className="font-mono text-[10px] font-bold text-slate-400">0{idx + 1}</span>
+              </div>
+              <div className={`mt-2 text-2xl font-mono font-black ${stage.text}`}>
+                {loading ? "..." : stage.count}
+              </div>
+              <div className="mt-1 text-[11px] font-medium text-slate-500 truncate">{stage.sub}</div>
+              {idx < flowStages.length - 1 && (
+                <ArrowRight className="hidden sm:block h-3.5 w-3.5 text-teal-400/80 absolute -right-2.5 top-1/2 -translate-y-1/2 z-10 bg-white rounded-full" />
+              )}
+            </div>
+          ))}
         </div>
       </div>
 
-      {/* Recent lenh det nhuom */}
-      <div className="card rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm">
-        <h3 className="mb-3 text-sm font-bold text-slate-700">Lệnh dệt nhuộm gần đây</h3>
+      {/* Lệnh dệt nhuộm gần đây */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+        <div className="flex items-center justify-between mb-3.5">
+          <h3 className="text-sm sm:text-base font-bold text-slate-800 flex items-center gap-2">
+            <span>Lệnh dệt nhuộm gần đây</span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-teal-50 text-teal-700 border border-teal-200">
+              {recentLenhs.length}
+            </span>
+          </h3>
+          <span className="text-xs text-slate-400 hidden sm:inline">Tự động cập nhật 10 lệnh mới nhất</span>
+        </div>
+
         {loading ? (
-          <p className="py-3 text-center text-xs opacity-50">Đang tải...</p>
+          <p className="py-6 text-center text-xs text-slate-400">Đang tải dữ liệu...</p>
         ) : recentLenhs.length === 0 ? (
-          <p className="py-3 text-center text-xs opacity-50">
-            Chưa có lệnh nào. Vào tab <b>Quy trình → Dệt mộc</b> để tạo lệnh đầu tiên.
+          <p className="py-6 text-center text-xs text-slate-400">
+            Chưa có lệnh nào. Vào tab <b className="text-teal-700">Quy trình Sợi - Dệt - Nhuộm</b> để tạo lệnh đầu tiên.
           </p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
             {recentLenhs.map((l) => (
-              <div key={l.id} className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2 text-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono font-bold text-slate-600 shrink-0">{l.id}</span>
-                  <span className="truncate text-slate-500">{l.ten_soi || l.ma_lo_soi}</span>
-                  {l.mau_nhuom && <span className="shrink-0 rounded bg-slate-200 px-1.5 py-0.5 text-slate-600">{l.mau_nhuom}</span>}
-                </div>
-                <div className="flex items-center gap-2 shrink-0 ml-2">
-                  <span className="text-slate-400">{l.so_kg_soi.toLocaleString()}kg</span>
-                  {l.so_kg_vai_tp != null && (
-                    <span className="text-emerald-600 font-semibold">→ {l.so_kg_vai_tp.toLocaleString()}kg</span>
+              <div
+                key={l.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/50 hover:bg-white hover:border-teal-400 hover:shadow-sm px-3.5 py-3 text-xs transition-all"
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  <span className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200 shrink-0">
+                    {l.id}
+                  </span>
+                  <span className="font-semibold text-slate-700 truncate">{l.ten_soi || l.ma_lo_soi}</span>
+                  {l.mau_nhuom && (
+                    <span className="shrink-0 rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-700">
+                      {l.mau_nhuom}
+                    </span>
                   )}
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${SC[l.trang_thai] || "bg-slate-400"}`}>
+                </div>
+                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                  <div className="font-mono text-xs text-slate-500">
+                    <span>{l.so_kg_soi.toLocaleString()} kg</span>
+                    {l.so_kg_vai_tp != null && (
+                      <span className="text-emerald-700 font-bold ml-1.5">→ {l.so_kg_vai_tp.toLocaleString()} kg TP</span>
+                    )}
+                  </div>
+                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${SC[l.trang_thai] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
                     {SL[l.trang_thai] || l.trang_thai}
                   </span>
                 </div>

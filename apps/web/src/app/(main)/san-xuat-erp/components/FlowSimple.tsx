@@ -260,14 +260,17 @@ const SL: Record<string, string> = {
   Dang_det: "Đang dệt", Da_det: "Đã dệt (mộc)", Dang_nhuom: "Đang nhuộm", Hoan_thanh: "Hoàn thành",
 };
 const SC: Record<string, string> = {
-  Dang_det: "bg-violet-500", Da_det: "bg-amber-500", Dang_nhuom: "bg-rose-500", Hoan_thanh: "bg-emerald-500",
+  Dang_det: "bg-cyan-50 text-cyan-800 border-cyan-200",
+  Da_det: "bg-amber-50 text-amber-800 border-amber-200",
+  Dang_nhuom: "bg-rose-50 text-rose-700 border-rose-200",
+  Hoan_thanh: "bg-emerald-50 text-emerald-700 border-emerald-200",
 };
 
-const MAIN_STEPS: { k: MainStep; l: string; border: string; active: string }[] = [
-  { k: "soi",    l: "Sợi",         border: "border-blue-500",    active: "text-blue-700"    },
-  { k: "detmoc", l: "Dệt mộc",     border: "border-violet-500",  active: "text-violet-700"  },
-  { k: "nhuom",  l: "Nhuộm vải",   border: "border-rose-500",    active: "text-rose-700"    },
-  { k: "khotp",  l: "Kho vải TP",  border: "border-emerald-500", active: "text-emerald-700" },
+const MAIN_STEPS: { k: MainStep; num: string; l: string; sub: string }[] = [
+  { k: "soi",    num: "01", l: "Sợi",        sub: "Nhập & tồn sợi"   },
+  { k: "detmoc", num: "02", l: "Dệt mộc",    sub: "Lệnh dệt & mộc"   },
+  { k: "nhuom",  num: "03", l: "Nhuộm vải",  sub: "Mẻ nhuộm & màu"   },
+  { k: "khotp",  num: "04", l: "Kho vải TP", sub: "Thành phẩm & lỗi" },
 ];
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
@@ -275,10 +278,14 @@ function SubTabs<T extends string>({ tabs, active, onSelect, activeClass }: {
   tabs: { k: T; l: string }[]; active: T; onSelect: (k: T) => void; activeClass: string;
 }) {
   return (
-    <div className="mb-3 flex gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
+    <div className="mb-4 flex flex-wrap sm:flex-nowrap gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
       {tabs.map(({ k, l }) => (
         <button key={k as string} onClick={() => onSelect(k)}
-          className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition-colors ${active === k ? `bg-white shadow-sm ${activeClass}` : "text-slate-500 hover:text-slate-700"}`}>
+          className={`flex-1 rounded-xl py-2 px-3 text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            active === k
+              ? `bg-teal-700 text-white shadow-sm ${activeClass ? "" : ""}`
+              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          }`}>
           {l}
         </button>
       ))}
@@ -291,14 +298,14 @@ function Inp({ l, v, on, type = "text" }: { l: string; v: string | number; on: (
     <label className="block text-sm font-medium text-slate-700">
       {l}
       <input type={type} value={v} onChange={(e) => on(e.target.value)}
-        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
     </label>
   );
 }
 
 function Badge({ status }: { status: string }) {
   return (
-    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${SC[status] || "bg-slate-500"}`}>
+    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${SC[status] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
       {SL[status] || status}
     </span>
   );
@@ -630,32 +637,32 @@ function LenhDetailContent({ lenh, maus, congNo }: { lenh: LenhDN; maus: NhuomMa
 
 function LenhRow({ lenh, maus, onView, children }: { lenh: LenhDN; maus?: NhuomMau[]; onView?: () => void; children?: React.ReactNode }) {
   return (
-    <div className="rounded-lg border border-slate-100 bg-white p-3 text-xs shadow-sm">
-      <div className="mb-1 flex items-start justify-between gap-2">
-        <div>
-          <span className="font-mono font-bold text-slate-700">{lenh.id}</span>
-          <span className="ml-2 text-slate-500">{lenh.ten_soi || lenh.ma_lo_soi}</span>
-          {lenh.mau_nhuom && <span className="ml-1 text-slate-400">· {lenh.mau_nhuom}</span>}
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs shadow-sm hover:border-teal-400 hover:shadow-md transition-all">
+      <div className="mb-2 flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
+          <span className="font-semibold text-slate-700">{lenh.ten_soi || lenh.ma_lo_soi}</span>
+          {lenh.mau_nhuom && <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-700">{lenh.mau_nhuom}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Badge status={lenh.trang_thai} />
           {onView && (
             <button onClick={onView}
-              className="rounded border border-emerald-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50">
+              className="rounded-lg border border-teal-200 bg-teal-50/70 px-2 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100">
               Xem
             </button>
           )}
           <button onClick={() => inPhieuLenh(lenh, maus || [])}
-            className="rounded border border-violet-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-50">
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-teal-400 hover:bg-white">
             🖨 In phiếu
           </button>
         </div>
       </div>
-      <div className="text-slate-400">
-        Sợi: {lenh.so_kg_soi.toLocaleString()}kg
+      <div className="text-slate-500 font-medium">
+        Sợi: <b className="text-slate-700">{lenh.so_kg_soi.toLocaleString()} kg</b>
         {lenh.xuong_det && ` · Dệt: ${lenh.xuong_det}`}
         {lenh.xuong_nhuom && ` · Nhuộm: ${lenh.xuong_nhuom}`}
-        {lenh.so_kg_vai_tp != null && ` · Vải TP: ${lenh.so_kg_vai_tp.toLocaleString()}kg`}
+        {lenh.so_kg_vai_tp != null && ` · Vải TP: ${lenh.so_kg_vai_tp.toLocaleString()} kg`}
       </div>
       {children}
     </div>
@@ -666,16 +673,38 @@ function LenhRow({ lenh, maus, onView, children }: { lenh: LenhDN; maus?: NhuomM
 export function FlowSimple({ user }: { user: any }) {
   const [step, setStep] = useState<MainStep>("soi");
   return (
-    <div className="space-y-3 p-3">
-      <div className="card p-3">
-        <h3 className="mb-3 text-base font-bold">Quy trình sản xuất vải</h3>
-        <div className="grid grid-cols-4 gap-2">
-          {MAIN_STEPS.map(({ k, l, border, active }) => (
-            <button key={k} onClick={() => setStep(k)}
-              className={`rounded-xl border-2 p-3 text-sm font-semibold transition-all ${step === k ? `${border} bg-white/90 ${active} shadow-sm` : "border-slate-200 dark:border-slate-700 text-slate-500"}`}>
-              {l}
-            </button>
-          ))}
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm sm:text-base font-bold text-slate-800">4 Khâu Quy Trình Sản Xuất Vải</h3>
+          <span className="text-[11px] font-semibold text-teal-700 hidden sm:inline">Chọn từng khâu để thao tác</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {MAIN_STEPS.map(({ k, num, l, sub }) => {
+            const active = step === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setStep(k)}
+                className={`rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                  active
+                    ? "bg-gradient-to-r from-teal-700 to-cyan-700 text-white border-teal-700 shadow-md"
+                    : "bg-slate-50/70 border-slate-200/90 text-slate-700 hover:bg-white hover:border-teal-400"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                    active ? "bg-white/20 text-white" : "bg-teal-50 text-teal-700 border border-teal-200"
+                  }`}>
+                    Bước {num}
+                  </span>
+                </div>
+                <div className="mt-2 text-sm sm:text-base font-black">{l}</div>
+                <div className={`text-[11px] mt-0.5 ${active ? "text-teal-100" : "text-slate-500"}`}>{sub}</div>
+              </button>
+            );
+          })}
         </div>
       </div>
       {step === "soi"    && <SoiPanel    user={user} />}
@@ -790,14 +819,14 @@ function SoiNhapKho({ user }: { user: any }) {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm">
-        <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm">
+        <div className="mb-3.5 flex items-center justify-between border-b border-slate-100 pb-3">
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-800">
-            <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-blue-600 text-xs font-bold text-white">1</span>
+            <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-teal-700 text-xs font-bold text-white">1</span>
             SỢI + NHÀ CUNG CẤP
           </h3>
           <button onClick={() => setDanhSachSoi((p) => [...p, newSoiRow()])}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#EA990C] px-3 py-2 text-xs font-black text-white shadow-md hover:bg-[#D98200]">
+            className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-800 transition">
             <Plus className="h-4 w-4" /> THÊM SỢI MỚI
           </button>
         </div>
@@ -881,25 +910,25 @@ function SoiNhapKho({ user }: { user: any }) {
               title="Ảnh chứng từ giao sợi" subTitle="Phiếu giao sợi, biên bản bàn giao"
               themeColor="blue" compact
             />
-            <div className="shrink-0 rounded-xl bg-blue-600 px-3.5 py-2 text-right text-white shadow-sm">
-              <div className="text-[10px] text-white/80">Tổng {tongKgSoi.toLocaleString("vi-VN")} kg sợi</div>
+            <div className="shrink-0 rounded-xl bg-teal-700 px-3.5 py-2 text-right text-white shadow-sm">
+              <div className="text-[10px] text-teal-100">Tổng {tongKgSoi.toLocaleString("vi-VN")} kg sợi</div>
               <div className="text-sm font-black">Tiền: {chiSoi.toLocaleString("vi-VN")}đ</div>
-              {vatSoi > 0 && <div className="text-xs text-blue-100">Tổng + VAT: {Math.round(chiSoi + vatSoi).toLocaleString("vi-VN")}đ</div>}
+              {vatSoi > 0 && <div className="text-xs text-teal-100">Tổng + VAT: {Math.round(chiSoi + vatSoi).toLocaleString("vi-VN")}đ</div>}
             </div>
           </div>
           <button disabled={loading} onClick={nhapKho}
-            className="w-full rounded-xl bg-blue-600 py-2.5 font-black text-white shadow-md disabled:opacity-50">
+            className="w-full rounded-xl bg-teal-700 hover:bg-teal-800 py-2.5 font-bold text-white shadow-sm disabled:opacity-50 transition">
             {loading ? "Đang nhập kho..." : "✓ Xác nhận nhập kho sợi"}
           </button>
         </div>
       </div>
 
-      <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h3 className="font-bold text-blue-700">🧵 Tồn kho sợi ({kho.length} loại)</h3>
+          <h3 className="font-bold text-teal-800">🧵 Tồn kho sợi ({kho.length} loại)</h3>
           <div className="flex items-center gap-2">
             <button onClick={() => setKhoModal({ open: true, mode: "add", item: { dvt: "kg" } })}
-              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700">
+              className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800">
               <Plus className="h-3.5 w-3.5" /> Thêm
             </button>
             <DataViewToggle onChange={setViewMode} />
@@ -908,9 +937,9 @@ function SoiNhapKho({ user }: { user: any }) {
         {kho.length === 0 ? <p className="py-3 text-center text-xs opacity-60">Chưa có sợi trong kho.</p> : viewMode === "card" ? (
           <EntityCardGrid cols={4}>
             {kho.map((item) => (
-              <div key={item.sku} className="card p-3">
+              <div key={item.sku} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:shadow-md hover:border-teal-400 transition-all">
                 <div className="flex items-start justify-between gap-1">
-                  <div className="font-mono font-bold text-blue-700">{item.sku}</div>
+                  <div className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{item.sku}</div>
                   <div className="flex shrink-0 gap-1">
                     <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
                       className="rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100">✏️</button>
@@ -918,14 +947,14 @@ function SoiNhapKho({ user }: { user: any }) {
                       className="rounded px-1.5 py-0.5 text-[11px] text-rose-500 hover:bg-rose-50">🗑️</button>
                   </div>
                 </div>
-                <div className="mt-0.5 text-sm text-slate-600">{item.ten_vt}</div>
+                <div className="mt-2 text-sm font-bold text-slate-800">{item.ten_vt}</div>
                 <div className="mt-2 flex items-center justify-between text-xs">
                   <span className="text-slate-400">Giá bình quân</span>
-                  <span className="font-semibold text-slate-700">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString()}đ/kg` : "—"}</span>
+                  <span className="font-mono font-semibold text-slate-700">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString()}đ/kg` : "—"}</span>
                 </div>
-                <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2 text-right">
-                  <span className="text-lg font-black text-blue-800">{item.ton_kho.toLocaleString()}</span>
-                  <span className="ml-1 text-xs font-semibold text-blue-600">{item.dvt}</span>
+                <div className="mt-3 rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 text-right">
+                  <span className="text-lg font-mono font-black text-teal-800">{item.ton_kho.toLocaleString()}</span>
+                  <span className="ml-1 text-xs font-semibold text-teal-600">{item.dvt}</span>
                 </div>
               </div>
             ))}
@@ -1329,11 +1358,11 @@ function DetKeHoach({ user }: { user: any }) {
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="font-bold text-violet-700">🏭 Lệnh đang dệt ({activeLenhs.length})</h3>
+        <h3 className="font-bold text-teal-800">🏭 Lệnh đang dệt ({activeLenhs.length})</h3>
         <button onClick={() => { setShowForm(!showForm); resetForm(); }}
-          className="rounded-xl bg-violet-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-700">
+          className="rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 shadow-xs transition">
           {showForm ? "Huỷ" : "+ Tạo lệnh dệt"}
         </button>
       </div>
@@ -1596,30 +1625,30 @@ function DetKeHoach({ user }: { user: any }) {
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {activeLenhs.map((lenh) => (
-            <div key={lenh.id} className="rounded-xl border border-violet-100 bg-violet-50/30 p-3 text-xs">
-              <div className="flex items-center justify-between mb-2">
+            <div key={lenh.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs shadow-sm hover:border-teal-400 hover:shadow-md transition-all">
+              <div className="flex items-center justify-between mb-2.5 gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-violet-700">{lenh.id}</span>
+                  <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                   <Badge status={lenh.trang_thai} />
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button onClick={() => setViewing(lenh.id)}
-                    className="rounded-lg border border-emerald-200 bg-white px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
+                    className="rounded-lg border border-teal-200 bg-teal-50/70 px-2 py-1 text-xs font-bold text-teal-800 hover:bg-teal-100">
                     Xem
                   </button>
                   <button onClick={() => inPhieuLenh(lenh)}
-                    className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-xs font-semibold text-violet-700 hover:bg-violet-50">
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:border-teal-400">
                     🖨 In phiếu
                   </button>
                   <button onClick={() => setConfirmLenh(confirmLenh?.id === lenh.id ? null : lenh)}
-                    className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-600">
+                    className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-teal-800">
                     ✓ Hoàn thành dệt
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-x-4 text-slate-600 mb-1">
-                <span>Sợi: <b>{lenh.ten_soi || lenh.ma_lo_soi}</b> · {lenh.so_kg_soi.toLocaleString()}kg</span>
-                {lenh.so_kg_det_thuc_te && <span>Mộc thực tế: <b>{lenh.so_kg_det_thuc_te.toLocaleString()}kg</b></span>}
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-slate-600 mb-1">
+                <span>Sợi: <b className="text-slate-800">{lenh.ten_soi || lenh.ma_lo_soi}</b> · {lenh.so_kg_soi.toLocaleString()}kg</span>
+                {lenh.so_kg_det_thuc_te && <span>Mộc thực tế: <b className="text-teal-800">{lenh.so_kg_det_thuc_te.toLocaleString()}kg</b></span>}
                 {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <span>Số cây: <b>{lenh.so_cay_moc}</b></span>}
                 {lenh.mau_nhuom && <span>Màu: <b>{lenh.mau_nhuom}</b></span>}
                 {lenh.ten_ncc_nhuom && <span>NCC nhuộm: <b>{lenh.ten_ncc_nhuom}</b></span>}
@@ -1794,52 +1823,52 @@ function NhuomKeHoach({ user }: { user: any }) {
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm space-y-3">
       <div>
-        <h3 className="font-bold text-rose-700">📋 Vải mộc chờ xuất nhuộm ({activeLenhs.length} lô)</h3>
+        <h3 className="font-bold text-teal-800">📋 Vải mộc chờ xuất nhuộm ({activeLenhs.length} lô)</h3>
         <p className="text-xs text-slate-400 mt-0.5">Xem chi tiết và xác nhận xuất mộc → chuyển sang nhuộm</p>
       </div>
       {activeLenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có vải mộc. Hoàn thành dệt ở tab Dệt mộc trước.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
           {activeLenhs.map((lenh) => {
             const maus = mauMap[lenh.id] || [];
             return (
-              <div key={lenh.id} className="rounded-xl border border-rose-100 bg-rose-50/30 p-3 text-xs space-y-2">
+              <div key={lenh.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs space-y-3 shadow-sm hover:border-teal-400 hover:shadow-md transition-all">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="font-mono font-bold text-rose-700">{lenh.id}</span>
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                       <Badge status={lenh.trang_thai} />
                     </div>
                     <div className="text-slate-600 space-x-3">
-                      <span>Sợi: <b>{lenh.ten_soi || lenh.ma_lo_soi}</b></span>
-                      {lenh.so_kg_det_thuc_te && <span>Mộc: <b>{lenh.so_kg_det_thuc_te.toLocaleString()}kg</b></span>}
+                      <span>Sợi: <b className="text-slate-800">{lenh.ten_soi || lenh.ma_lo_soi}</b></span>
+                      {lenh.so_kg_det_thuc_te && <span>Mộc: <b className="text-teal-800">{lenh.so_kg_det_thuc_te.toLocaleString()}kg</b></span>}
                       {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <span>Cây: <b>{lenh.so_cay_moc}</b></span>}
                       {lenh.ten_ncc_nhuom && <span>NCC: <b>{lenh.ten_ncc_nhuom}</b></span>}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <button onClick={() => setViewing(lenh.id)}
-                      className="rounded-lg border border-emerald-200 bg-white px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-50">
+                      className="rounded-lg border border-teal-200 bg-teal-50/70 px-2 py-1 font-bold text-teal-800 hover:bg-teal-100">
                       Xem
                     </button>
                     <button onClick={() => inPhieuLenh(lenh, maus)}
-                      className="rounded-lg border border-violet-200 bg-white px-2 py-1 font-semibold text-violet-700 hover:bg-violet-50">
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-semibold text-slate-700 hover:border-teal-400">
                       🖨 In phiếu
                     </button>
                   </div>
                 </div>
                 {/* Màu sắc */}
                 {maus.length > 0 && (
-                  <div className="rounded-lg border border-rose-100 bg-white overflow-hidden">
-                    <div className="px-2 py-1 text-[10px] font-bold text-slate-500 bg-slate-50 border-b border-slate-100">
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 overflow-hidden">
+                    <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-100/70 border-b border-slate-200/60">
                       {maus.length} màu dự kiến nhuộm
                     </div>
-                    <div className="divide-y divide-slate-50">
+                    <div className="divide-y divide-slate-100 bg-white">
                       {maus.map((m) => (
-                        <div key={m.id} className="flex items-center justify-between px-2.5 py-1.5 text-xs">
+                        <div key={m.id} className="flex items-center justify-between px-3 py-2 text-xs">
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="inline-block h-5 w-5 shrink-0 rounded-full border border-slate-200 shadow-sm"
                               style={{ backgroundColor: (m as any).ghi_chu || guessHex(m.ten_mau) }} />
@@ -1848,7 +1877,7 @@ function NhuomKeHoach({ user }: { user: any }) {
                               {m.vai_sku && <span className="ml-1.5 text-[10px] text-slate-400 font-mono">{m.vai_sku}</span>}
                             </div>
                           </div>
-                          <div className="flex gap-3 text-slate-500 shrink-0">
+                          <div className="flex gap-3 text-slate-500 shrink-0 font-mono">
                             <span>{m.so_kg_du_kien.toLocaleString()}kg DK</span>
                             {m.gia_nhuom > 0 && <span>{m.gia_nhuom.toLocaleString()}đ/kg</span>}
                           </div>
@@ -1858,7 +1887,7 @@ function NhuomKeHoach({ user }: { user: any }) {
                   </div>
                 )}
                 <button disabled={loading[lenh.id]} onClick={() => xuatMocNhuom(lenh)}
-                  className="w-full rounded-xl bg-rose-600 py-2 text-xs font-bold text-white disabled:opacity-50 hover:bg-rose-700">
+                  className="w-full rounded-xl bg-teal-700 py-2.5 text-xs font-bold text-white disabled:opacity-50 hover:bg-teal-800 shadow-xs transition">
                   {loading[lenh.id] ? "Đang lưu..." : `🎨 Xuất mộc → Bắt đầu nhuộm (${maus.length} màu)`}
                 </button>
               </div>
@@ -2009,36 +2038,36 @@ function NhuomDangNhuom({ user }: { user: any }) {
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm space-y-3">
       <div>
-        <h3 className="font-bold text-rose-700">🎨 Lệnh đang nhuộm ({activeLenhs.length})</h3>
+        <h3 className="font-bold text-teal-800">🎨 Lệnh đang nhuộm ({activeLenhs.length})</h3>
         <p className="text-xs text-slate-400 mt-0.5">Nhuộm xong từng màu → nhập kho. Khi hết tất cả màu → lệnh hoàn thành.</p>
       </div>
       {activeLenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có lệnh nhuộm. Xuất mộc ở tab Kế hoạch nhuộm trước.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
           {activeLenhs.map((lenh) => {
             const maus = mauMap[lenh.id] || [];
             const done = maus.filter((m) => m.trang_thai === "HoanThanh").length;
             return (
-              <div key={lenh.id} className="rounded-xl border border-rose-100 bg-rose-50/20 p-3 text-xs space-y-2">
+              <div key={lenh.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs space-y-3 shadow-sm hover:border-teal-400 hover:shadow-md transition-all">
                 {/* Header lệnh */}
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-rose-700">{lenh.id}</span>
+                    <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                     <Badge status={lenh.trang_thai} />
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
+                    <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-bold text-teal-700">
                       {done}/{maus.length} màu xong
                     </span>
                     <button onClick={() => setViewing(lenh.id)}
-                      className="rounded-lg border border-emerald-200 bg-white px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
+                      className="rounded-lg border border-teal-200 bg-teal-50/70 px-2 py-1 text-xs font-bold text-teal-800 hover:bg-teal-100">
                       Xem
                     </button>
                     <button onClick={() => inPhieuLenh(lenh, maus)}
-                      className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-xs font-semibold text-violet-700 hover:bg-violet-50">
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:border-teal-400">
                       🖨 In phiếu
                     </button>
                   </div>
@@ -2212,43 +2241,43 @@ function LenhHoanThanh({ user }: { user: any }) {
   const expandedCongNo = expanded ? (congNoMap[expanded] || []) : [];
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-3">
-      <h3 className="font-bold text-emerald-700">✅ Lệnh đã hoàn thành ({lenhs.length})</h3>
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm space-y-3">
+      <h3 className="font-bold text-teal-800">✅ Lệnh đã hoàn thành ({lenhs.length})</h3>
       {lenhs.length === 0 ? (
         <p className="py-4 text-center text-xs opacity-60">Chưa có lệnh nào hoàn thành. Hoàn thành tất cả màu nhuộm để xuất hiện ở đây.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
           {lenhs.map((lenh) => {
             const maus = mauMap[lenh.id] || [];
             const congNo = congNoMap[lenh.id] || [];
             return (
-              <div key={lenh.id} className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-3 text-xs space-y-2">
+              <div key={lenh.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs space-y-2 shadow-sm hover:border-teal-400 hover:shadow-md transition-all">
                 {/* Header */}
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <span className="font-mono font-bold text-emerald-700">{lenh.id}</span>
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                       <Badge status={lenh.trang_thai} />
                     </div>
                     <div className="text-slate-500 space-x-2">
-                      <span>Sợi: <b className="text-slate-700">{lenh.ten_soi || lenh.ma_lo_soi}</b></span>
+                      <span>Sợi: <b className="text-slate-800">{lenh.ten_soi || lenh.ma_lo_soi}</b></span>
                       {lenh.so_kg_vai_tp != null && <span>Vải TP: <b className="text-emerald-700">{lenh.so_kg_vai_tp.toLocaleString()}kg</b></span>}
                       {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <span>Cây: <b>{lenh.so_cay_moc}</b></span>}
                       {(lenh.ten_ncc_det || lenh.xuong_det) && <span>Dệt: <b>{lenh.ten_ncc_det || lenh.xuong_det}</b></span>}
                       {lenh.ten_ncc_nhuom && <span>Nhuộm: <b>{lenh.ten_ncc_nhuom}</b></span>}
                       {lenh.gia_von_vai != null && lenh.gia_von_vai > 0 && (
-                        <span>Giá vốn: <b className="text-amber-700">{Math.round(lenh.gia_von_vai).toLocaleString()}đ/kg</b></span>
+                        <span>Giá vốn: <b className="text-teal-700">{Math.round(lenh.gia_von_vai).toLocaleString()}đ/kg</b></span>
                       )}
                     </div>
                   </div>
                   {/* Actions */}
                   <div className="flex shrink-0 gap-1">
                     <button onClick={() => setExpanded(lenh.id)}
-                      className="rounded-lg border border-emerald-200 bg-white px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-50">
+                      className="rounded-lg border border-teal-200 bg-teal-50/70 px-2 py-1 font-bold text-teal-800 hover:bg-teal-100">
                       Xem
                     </button>
                     <button onClick={() => inPhieuLenh(lenh, maus, congNo)}
-                      className="rounded-lg border border-violet-200 bg-white px-2 py-1 font-semibold text-violet-700 hover:bg-violet-50">
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-semibold text-slate-700 hover:border-teal-400">
                       🖨 In phiếu
                     </button>
                   </div>
@@ -2403,7 +2432,7 @@ function KhoTPTonKho() {
               ? getChiTietGia3Khau(item.sku, undefined, item.ten_vt).giaNhuom
               : 0;
             return (
-              <div key={item.sku} className={`card overflow-hidden p-0 ${het ? "opacity-50" : ""}`}>
+              <div key={item.sku} className={`rounded-2xl border border-slate-200/90 bg-white overflow-hidden p-0 shadow-sm hover:shadow-md hover:border-teal-400 transition-all ${het ? "opacity-50" : ""}`}>
                 {/* Ảnh mẫu màu vải thật (lấy từ thư viện swatch Kho Vải Thành Phẩm) */}
                 <div className="relative h-20 w-full border-b border-slate-100 bg-slate-100">
                   <img src={getFabricSwatchImage(item.ten_vt, item.sku)} alt={item.ten_vt}

@@ -30,20 +30,41 @@ export function Stat({ n, label, sub, color, icon: Icon }: { n: any; label: stri
   );
 }
 
-// ============ CARD - colored value box ============
+// ============ CARD - clean Vai thanh pham value box ============
 export function Card({ label, v, c, sub }: { label: string; v: number; c: string; sub?: string }) {
-  const colors: Record<string, string> = {
-    blue: "bg-blue-100 dark:bg-blue-900/30 text-blue-700",
-    violet: "bg-violet-100 dark:bg-violet-900/30 text-violet-700",
-    rose: "bg-rose-100 dark:bg-rose-900/30 text-rose-700",
-    emerald: "bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700",
-    amber: "bg-amber-100 dark:bg-amber-900/30 text-amber-700",
+  const colors: Record<string, { wrap: string; label: string; value: string }> = {
+    blue: {
+      wrap: "bg-slate-50 border-slate-200/80",
+      label: "text-slate-500",
+      value: "text-teal-800",
+    },
+    violet: {
+      wrap: "bg-slate-50 border-slate-200/80",
+      label: "text-slate-500",
+      value: "text-cyan-800",
+    },
+    rose: {
+      wrap: "bg-rose-50/70 border-rose-200/80",
+      label: "text-rose-700",
+      value: "text-rose-700",
+    },
+    emerald: {
+      wrap: "bg-emerald-50/70 border-emerald-200/80",
+      label: "text-emerald-700",
+      value: "text-emerald-700",
+    },
+    amber: {
+      wrap: "bg-amber-50/70 border-amber-200/80",
+      label: "text-amber-700",
+      value: "text-amber-700",
+    },
   };
+  const palette = colors[c] || colors.blue;
   return (
-    <div className={`p-2 rounded ${colors[c]}`}>
-      <div className="text-[10px] opacity-70">{label}</div>
-      <div className="text-base font-bold">{(v / 1_000_000).toFixed(1)}tr</div>
-      {sub && <div className="text-[9px] opacity-60 truncate">{sub}</div>}
+    <div className={`p-3 rounded-xl border ${palette.wrap}`}>
+      <div className={`text-[11px] font-bold uppercase tracking-wider ${palette.label}`}>{label}</div>
+      <div className={`text-lg font-mono font-black mt-0.5 ${palette.value}`}>{(v / 1_000_000).toFixed(1)}tr</div>
+      {sub && <div className="text-[10px] text-slate-400 truncate mt-0.5">{sub}</div>}
     </div>
   );
 }
