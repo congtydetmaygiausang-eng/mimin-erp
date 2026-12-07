@@ -155,10 +155,10 @@ export function CongNoView() {
           <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-3">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Đối tác gia công</div>
-                <div className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{selectedGroup.ten_ncc}</div>
+                <div className="text-xs font-semibold text-slate-500">Đối tác gia công</div>
+                <div className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 mt-0.5">{selectedGroup.ten_ncc}</div>
               </div>
-              <span className="rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-xs font-mono font-bold text-teal-700">
+              <span className="rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-xs tabular-nums font-bold text-teal-700">
                 {selectedGroup.rows.length} khoản
               </span>
             </div>
@@ -171,7 +171,7 @@ export function CongNoView() {
 
           <h3 className="font-bold text-sm text-slate-800 flex items-center gap-2">
             <span>Chi tiết các khoản công nợ</span>
-            <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-mono text-slate-600">
+            <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] tabular-nums font-bold text-slate-600">
               {selectedGroup.rows.length}
             </span>
           </h3>
@@ -190,7 +190,7 @@ export function CongNoView() {
                   <div>
                     <div className="flex justify-between items-start gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">
+                        <span className="tabular-nums font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">
                           {c.lenh_id}
                         </span>
                         <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[10px] font-bold text-teal-700">
@@ -208,16 +208,16 @@ export function CongNoView() {
                     {c.ghi_chu && <div className="text-xs text-slate-500 mt-2">{c.ghi_chu}</div>}
                     <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-xs">
                       <div>
-                        <div className="text-[10px] font-semibold text-slate-400">Phát sinh</div>
-                        <div className="font-mono font-bold text-slate-800">{c.so_tien.toLocaleString()}đ</div>
+                        <div className="text-[11px] font-semibold text-slate-400">Phát sinh</div>
+                        <div className="tabular-nums font-bold text-slate-800">{c.so_tien.toLocaleString()}đ</div>
                       </div>
                       <div>
-                        <div className="text-[10px] font-semibold text-slate-400">Đã trả</div>
-                        <div className="font-mono font-bold text-emerald-700">{(c.so_tien_da_tra || 0).toLocaleString()}đ</div>
+                        <div className="text-[11px] font-semibold text-slate-400">Đã trả</div>
+                        <div className="tabular-nums font-bold text-emerald-700">{(c.so_tien_da_tra || 0).toLocaleString()}đ</div>
                       </div>
                       <div className="text-right">
-                        <div className="text-[10px] font-semibold text-slate-400">Còn nợ</div>
-                        <div className="font-mono font-black text-rose-600">{conNo.toLocaleString()}đ</div>
+                        <div className="text-[11px] font-semibold text-slate-400">Còn nợ</div>
+                        <div className="tabular-nums font-extrabold text-rose-600">{conNo.toLocaleString()}đ</div>
                       </div>
                     </div>
                   </div>
@@ -250,25 +250,25 @@ export function CongNoView() {
               {/* 3 Thẻ KPI Công Nợ chuẩn Vải Thành Phẩm */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400">Tổng phát sinh</div>
-                  <div className="text-2xl font-mono font-black text-slate-800 mt-1.5">{tongPhatSinh.toLocaleString()}đ</div>
+                  <div className="text-xs font-semibold text-slate-500">Tổng phát sinh</div>
+                  <div className="text-2xl font-extrabold tracking-tight tabular-nums text-slate-800 mt-1.5">{tongPhatSinh.toLocaleString()}đ</div>
                   <div className="text-[11px] text-slate-500 mt-1">{groups.length} đối tác gia công</div>
                 </div>
                 <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400">Đã thanh toán</div>
-                  <div className="text-2xl font-mono font-black text-emerald-700 mt-1.5">{tongDaTra.toLocaleString()}đ</div>
+                  <div className="text-xs font-semibold text-slate-500">Đã thanh toán</div>
+                  <div className="text-2xl font-extrabold tracking-tight tabular-nums text-emerald-700 mt-1.5">{tongDaTra.toLocaleString()}đ</div>
                   <div className="text-[11px] text-emerald-600 mt-1">
                     {tongPhatSinh > 0 ? `${Math.round((tongDaTra / tongPhatSinh) * 100)}% tổng phát sinh` : "0%"}
                   </div>
                 </div>
                 <div className="rounded-2xl border border-rose-200/80 bg-white p-4 shadow-sm">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-rose-500">Tổng còn nợ gia công</span>
+                    <span className="text-xs font-semibold text-rose-600">Tổng còn nợ gia công</span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
                       Cần đối soát
                     </span>
                   </div>
-                  <div className="text-2xl font-mono font-black text-rose-600 mt-1.5">{tongConNo.toLocaleString()}đ</div>
+                  <div className="text-2xl font-extrabold tracking-tight tabular-nums text-rose-600 mt-1.5">{tongConNo.toLocaleString()}đ</div>
                   <div className="text-[11px] text-slate-500 mt-1">Bấm vào từng NCC để thanh toán</div>
                 </div>
               </div>
@@ -287,7 +287,7 @@ export function CongNoView() {
                         <div className="flex items-start justify-between gap-2 mb-3">
                           <div className="min-w-0">
                             <div className="font-bold text-sm text-slate-900 truncate">{g.ten_ncc}</div>
-                            <div className="mt-1 inline-block font-mono text-[11px] font-semibold bg-slate-100 px-2 py-0.5 rounded-md text-slate-600 border border-slate-200">
+                            <div className="mt-1 inline-block tabular-nums text-[11px] font-semibold bg-slate-100 px-2 py-0.5 rounded-md text-slate-600 border border-slate-200">
                               {g.rows.length} khoản phát sinh
                             </div>
                           </div>
@@ -302,16 +302,16 @@ export function CongNoView() {
 
                         <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-xs">
                           <div>
-                            <div className="text-[10px] font-semibold text-slate-400">Phát sinh</div>
-                            <div className="font-mono font-bold text-slate-700">{(g.phatSinh / 1_000_000).toFixed(1)}tr</div>
+                            <div className="text-[11px] font-semibold text-slate-400">Phát sinh</div>
+                            <div className="tabular-nums font-bold text-slate-700">{(g.phatSinh / 1_000_000).toFixed(1)}tr</div>
                           </div>
                           <div>
-                            <div className="text-[10px] font-semibold text-slate-400">Đã trả</div>
-                            <div className="font-mono font-bold text-emerald-700">{(g.daTra / 1_000_000).toFixed(1)}tr</div>
+                            <div className="text-[11px] font-semibold text-slate-400">Đã trả</div>
+                            <div className="tabular-nums font-bold text-emerald-700">{(g.daTra / 1_000_000).toFixed(1)}tr</div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px] font-semibold text-slate-400">Còn nợ</div>
-                            <div className={`font-mono font-black ${g.conNo > 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                            <div className="text-[11px] font-semibold text-slate-400">Còn nợ</div>
+                            <div className={`tabular-nums font-extrabold ${g.conNo > 0 ? "text-rose-600" : "text-emerald-700"}`}>
                               {(g.conNo / 1_000_000).toFixed(1)}tr
                             </div>
                           </div>
@@ -322,7 +322,7 @@ export function CongNoView() {
                         <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
                           <div className="h-full bg-teal-600 rounded-full" style={{ width: `${tyLeTra}%` }} />
                         </div>
-                        <span className="font-mono font-bold text-teal-700 shrink-0">Đã trả {tyLeTra}% · Xem chi tiết →</span>
+                        <span className="tabular-nums font-bold text-teal-700 shrink-0">Đã trả {tyLeTra}% · Xem chi tiết →</span>
                       </div>
                     </div>
                   );
@@ -541,26 +541,26 @@ export function BaoCaoView() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:border-teal-400 transition-all">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Trễ kế hoạch</span>
+                <span className="text-xs font-semibold text-slate-500">Trễ kế hoạch</span>
                 <span className="rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">Cần xử lý</span>
               </div>
-              <div className="text-2xl font-mono font-black text-rose-600 mt-1.5">{tienDoTre.length}</div>
+              <div className="text-2xl font-extrabold tracking-tight tabular-nums text-rose-600 mt-1.5">{tienDoTre.length}</div>
               <div className="text-xs text-slate-500 mt-1">lệnh đang quá ngưỡng</div>
             </div>
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:border-teal-400 transition-all">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Đúng tiến độ</span>
+                <span className="text-xs font-semibold text-slate-500">Đúng tiến độ</span>
                 <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Tốt</span>
               </div>
-              <div className="text-2xl font-mono font-black text-emerald-700 mt-1.5">{dungTiendo.length}</div>
+              <div className="text-2xl font-extrabold tracking-tight tabular-nums text-emerald-700 mt-1.5">{dungTiendo.length}</div>
               <div className="text-xs text-slate-500 mt-1">lệnh đang chạy bình thường</div>
             </div>
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:border-teal-400 transition-all">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Hoàn thành</span>
+                <span className="text-xs font-semibold text-slate-500">Hoàn thành</span>
                 <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[10px] font-bold text-teal-700">Tổng kết</span>
               </div>
-              <div className="text-2xl font-mono font-black text-teal-700 mt-1.5">{lenhs.filter((l) => l.trang_thai === "Hoan_thanh").length}</div>
+              <div className="text-2xl font-extrabold tracking-tight tabular-nums text-teal-700 mt-1.5">{lenhs.filter((l) => l.trang_thai === "Hoan_thanh").length}</div>
               <div className="text-xs text-slate-500 mt-1">tổng lệnh đã xong</div>
             </div>
           </div>
@@ -592,15 +592,15 @@ export function BaoCaoView() {
                           <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_COLOR[l.trang_thai] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
                             {STATUS_LABEL[l.trang_thai] || l.trang_thai}
                           </span>
-                          <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
+                          <span className="tabular-nums font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
                         </div>
                         <div className="truncate font-semibold text-slate-800">{l.ten_soi || l.ma_lo_soi}</div>
-                        <div className="text-slate-400 mt-1 font-mono">
+                        <div className="text-slate-400 mt-1 tabular-nums">
                           {l.so_kg_soi.toLocaleString()} kg · tạo {l.soNgay} ngày trước
                         </div>
                       </div>
                       <div className="ml-3 shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-right">
-                        <div className="text-lg font-mono font-black text-rose-600">+{treSoNgay}n</div>
+                        <div className="text-lg font-extrabold tabular-nums text-rose-600">+{treSoNgay}n</div>
                         <div className="text-[10px] font-bold text-rose-500">so kế hoạch</div>
                       </div>
                     </div>
@@ -624,11 +624,11 @@ export function BaoCaoView() {
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_COLOR[l.trang_thai] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
                           {STATUS_LABEL[l.trang_thai] || l.trang_thai}
                         </span>
-                        <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
+                        <span className="tabular-nums font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
                       </div>
                       <div className="truncate font-semibold text-slate-700">{l.ten_soi || l.ma_lo_soi}</div>
                     </div>
-                    <div className="ml-3 shrink-0 rounded-xl border border-teal-100 bg-teal-50/70 px-2.5 py-1.5 text-right font-mono font-bold text-teal-800">
+                    <div className="ml-3 shrink-0 rounded-xl border border-teal-100 bg-teal-50/70 px-2.5 py-1.5 text-right tabular-nums font-bold text-teal-800">
                       {daysSince(l.ngay_tao)}n / {NGUONG_NGAY[l.trang_thai]}n
                     </div>
                   </div>
@@ -644,26 +644,26 @@ export function BaoCaoView() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Lỗi (&gt;10%)</span>
+                <span className="text-xs font-semibold text-slate-500">Lỗi (&gt;10%)</span>
                 <span className="rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">Hao hụt cao</span>
               </div>
-              <div className="text-2xl font-mono font-black text-rose-600 mt-1.5">{loi.length}</div>
+              <div className="text-2xl font-extrabold tracking-tight tabular-nums text-rose-600 mt-1.5">{loi.length}</div>
               <div className="text-xs text-slate-500 mt-1">lệnh vượt ngưỡng lỗi</div>
             </div>
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Cảnh báo (5-10%)</span>
+                <span className="text-xs font-semibold text-slate-500">Cảnh báo (5-10%)</span>
                 <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-700">Theo dõi</span>
               </div>
-              <div className="text-2xl font-mono font-black text-amber-600 mt-1.5">{canhBao.length}</div>
+              <div className="text-2xl font-extrabold tracking-tight tabular-nums text-amber-600 mt-1.5">{canhBao.length}</div>
               <div className="text-xs text-slate-500 mt-1">lệnh cần kiểm tra</div>
             </div>
             <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Đạt chuẩn (≤5%)</span>
+                <span className="text-xs font-semibold text-slate-500">Đạt chuẩn (≤5%)</span>
                 <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Đạt</span>
               </div>
-              <div className="text-2xl font-mono font-black text-emerald-700 mt-1.5">{dat.length}</div>
+              <div className="text-2xl font-extrabold tracking-tight tabular-nums text-emerald-700 mt-1.5">{dat.length}</div>
               <div className="text-xs text-slate-500 mt-1">lệnh đạt chất lượng</div>
             </div>
           </div>
@@ -675,7 +675,7 @@ export function BaoCaoView() {
                 <TrendingUp className="h-4 w-4 text-teal-700" />
                 <span>Hao hụt bình quân toàn xưởng</span>
               </div>
-              <div className={`text-2xl font-mono font-black px-3 py-1 rounded-xl border ${
+              <div className={`text-2xl font-extrabold tracking-tight tabular-nums px-3 py-1 rounded-xl border ${
                 avgHaoHut > 10 ? "border-rose-200 bg-rose-50 text-rose-700"
                 : avgHaoHut > 5 ? "border-amber-200 bg-amber-50 text-amber-700"
                 : "border-emerald-200 bg-emerald-50 text-emerald-700"
@@ -719,16 +719,16 @@ export function BaoCaoView() {
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeCls[level]}`}>
                           {badgeMap[level]}
                         </span>
-                        <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
+                        <span className="tabular-nums font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
                         {l.mau_nhuom && <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-700">{l.mau_nhuom}</span>}
                       </div>
                       <div className="truncate font-semibold text-slate-800">{l.ten_soi || l.ma_lo_soi}</div>
-                      <div className="text-slate-500 mt-1 font-mono">
+                      <div className="text-slate-500 mt-1 tabular-nums">
                         Đầu vào {l.so_kg_soi.toLocaleString()} kg → TP {(l.so_kg_vai_tp || 0).toLocaleString()} kg
                         · Hao hụt {l.haoHutKg.toFixed(1)} kg
                       </div>
                     </div>
-                    <div className={`ml-3 shrink-0 rounded-xl border px-3 py-2 text-right font-mono font-black text-base ${boxMap[level]} ${textMap[level]}`}>
+                    <div className={`ml-3 shrink-0 rounded-xl border px-3 py-2 text-right tabular-nums font-extrabold text-base ${boxMap[level]} ${textMap[level]}`}>
                       {l.haoHutPt.toFixed(1)}%
                     </div>
                   </div>

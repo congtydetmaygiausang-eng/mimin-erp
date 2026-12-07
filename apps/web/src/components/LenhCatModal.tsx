@@ -3163,51 +3163,51 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           )}
 
           {/* KHỐI 1: THÔNG TIN CHUNG & KẾ HOẠCH (HIỆN ĐẠI HÓA CHUYÊN NGHIỆP) */}
-          <div className="order-1 bg-white p-5 md:p-6 rounded-2xl border border-slate-200/90 shadow-sm relative space-y-5">
+          <div className="order-1 bg-white p-3.5 sm:p-5 md:p-6 rounded-2xl border border-slate-200/90 shadow-sm relative space-y-4 sm:space-y-5">
             {/* Header: Title + Mã Lệnh Cắt Badge + Segmented Pill Toggle (Hàng Nhà / Hàng Đặt) */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#2B4C3E]/10 flex items-center justify-center text-[#2B4C3E] shrink-0">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 pb-3.5 sm:pb-4 border-b border-slate-100">
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#2B4C3E]/10 flex items-center justify-center text-[#2B4C3E] shrink-0">
                   <Scissors className="w-5 h-5" />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-base md:text-lg font-black text-[#2B4C3E] uppercase tracking-wide">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm sm:text-base md:text-lg font-black text-[#2B4C3E] uppercase tracking-wide leading-tight">
                       THÔNG TIN CHUNG & KẾ HOẠCH
                     </h2>
-                    <span className="px-2.5 py-0.5 bg-[#2B4C3E] text-white rounded-md text-xs font-mono font-bold tracking-wider shadow-xs">
+                    <span className="px-2.5 py-0.5 bg-[#2B4C3E] text-white rounded-md text-[11px] sm:text-xs font-bold tracking-wider shadow-xs shrink-0 tabular-nums">
                       {editId || "LC-" + new Date().getFullYear() + "-XXXX"}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 font-medium">Thiết lập sản phẩm, thời gian triển khai và sản lượng cắt dự kiến</p>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">Thiết lập sản phẩm, thời gian triển khai và sản lượng cắt dự kiến</p>
                 </div>
               </div>
 
               {/* Segmented Control: Hàng Nhà vs Hàng Đặt */}
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 self-start lg:self-auto">
+              <div className="grid grid-cols-2 lg:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 w-full lg:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() => setLoaiLenh("HangNha")}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all ${
+                  className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all ${
                     loaiLenh === "HangNha"
                       ? "bg-[#2B4C3E] text-white shadow-sm"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <span>🏠</span>
-                  <span>Hàng Nhà (Nội bộ)</span>
+                  <span className="truncate">Hàng Nhà (Nội bộ)</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLoaiLenh("HangDat")}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all ${
+                  className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all ${
                     loaiLenh === "HangDat"
                       ? "bg-[#2B4C3E] text-white shadow-sm"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <span>🛒</span>
-                  <span>Hàng Đặt (Khách/Gia công)</span>
+                  <span className="truncate">Hàng Đặt (Khách)</span>
                 </button>
               </div>
             </div>
@@ -3439,13 +3439,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     </select>
                   </div>
                 </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                     <label className="text-xs font-bold text-slate-700">Tỉ lệ size * (Mỗi màu)</label>
                     <button
                       type="button"
                       onClick={() => setOpenAddSizeRatioModal(true)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 transition-colors"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 transition-colors shrink-0"
                       title="Tạo bảng tỉ lệ size mới theo yêu cầu"
                     >
                       <Plus className="w-3 h-3" />
@@ -3453,7 +3453,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     </button>
                   </div>
                   <select 
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#2B4C3E] text-sm font-medium text-slate-800" 
+                    className="w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#2B4C3E] text-sm font-medium text-slate-800" 
                     value={currentPreset?.id || ""} 
                     onChange={(e) => handleSelectPreset(e.target.value)}
                   >
@@ -3564,13 +3564,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     </div>
                   )}
                 </div>
-                <div>
+                <div className="sm:col-span-2 lg:col-span-1 min-w-0">
                   <label className="text-xs font-bold text-slate-700 block mb-1">Phụ trách SX & SĐT *</label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-start sm:items-center gap-2">
                     <div className="w-9 h-9 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-800 font-bold text-xs border border-emerald-300 shrink-0">
                       {nhanVienOptions.find(n => n.ma === phuTrachSX)?.ten?.substring(0,2) || "NV"}
                     </div>
-                    <div className="flex-1 grid grid-cols-2 gap-1.5 min-w-0">
+                    <div className="flex-1 grid grid-cols-1 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-2 min-w-0">
                       <SearchableSelectNhanSu 
                         value={phuTrachSX} 
                         onChange={val => {
@@ -3591,10 +3591,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         placeholder="-- Chọn NV --"
                       />
                       <input 
-                        className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-[#2B4C3E] font-medium" 
+                        className="w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-[#2B4C3E] font-medium" 
                         value={sdtLienHe} 
                         onChange={e => setSdtLienHe(e.target.value)} 
-                        placeholder="SĐT..." 
+                        placeholder="SĐT liên hệ..." 
                       />
                     </div>
                   </div>
@@ -3832,22 +3832,22 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           </div>
 
           {/* SƠ ĐỒ CẮT (MARKER) */}
-          <div className={`${loaiSoDoPhoi ? "" : "hidden"} order-3 bg-[#DCEAF2] p-5 rounded-lg border border-blue-300/80 shadow-sm mt-6`}>
-             <div className="flex justify-between items-center mb-4">
-               <h2 className="text-xl font-bold text-[#1E3A8A] uppercase tracking-wide">SƠ ĐỒ CẮT (MARKER)</h2>
-               <div className="flex items-center gap-2 bg-blue-100/50 px-3 py-1.5 rounded-full">
+          <div className={`${loaiSoDoPhoi ? "" : "hidden"} order-3 bg-[#DCEAF2] p-3.5 sm:p-5 rounded-xl border border-blue-300/80 shadow-sm mt-4 sm:mt-6`}>
+             <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
+               <h2 className="text-base sm:text-xl font-bold text-[#1E3A8A] uppercase tracking-wide">SƠ ĐỒ CẮT (MARKER)</h2>
+               <div className="flex items-center gap-2 bg-blue-100/70 px-3 py-1.5 rounded-full">
                  <input type="checkbox" id="daCoSoDo" className="w-4 h-4 rounded border-blue-300 text-blue-600 focus:ring-blue-500 cursor-pointer" checked={daCoSoDo} onChange={e => setDaCoSoDo(e.target.checked)} />
-                 <label htmlFor="daCoSoDo" className="text-sm font-bold text-[#1E3A8A] cursor-pointer">Đã có sơ đồ</label>
+                 <label htmlFor="daCoSoDo" className="text-xs sm:text-sm font-bold text-[#1E3A8A] cursor-pointer">Đã có sơ đồ</label>
                </div>
              </div>
              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                {/* Sơ đồ chính */}
-               <div>
+               <div className="min-w-0">
                  <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-2 gap-2">
                      <label className="text-sm font-bold text-slate-700">Sơ đồ phối áo</label>
-                   <div className="flex gap-2">
-                     <input type="text" placeholder="Khổ..." className="w-28 px-3 py-1.5 bg-white border border-slate-300 rounded text-sm focus:ring-1 focus:ring-blue-500" value={khoSoDoChinh} onChange={e => setKhoSoDoChinh(e.target.value)} />
-                     <input type="text" placeholder="Dài..." className="w-28 px-3 py-1.5 bg-white border border-slate-300 rounded text-sm focus:ring-1 focus:ring-blue-500" value={daiSoDoChinh} onChange={e => setDaiSoDoChinh(e.target.value)} />
+                   <div className="flex gap-2 w-full sm:w-auto">
+                     <input type="text" placeholder="Khổ..." className="flex-1 min-w-0 sm:w-28 px-3 py-1.5 bg-white border border-slate-300 rounded text-sm focus:ring-1 focus:ring-blue-500" value={khoSoDoChinh} onChange={e => setKhoSoDoChinh(e.target.value)} />
+                     <input type="text" placeholder="Dài..." className="flex-1 min-w-0 sm:w-28 px-3 py-1.5 bg-white border border-slate-300 rounded text-sm focus:ring-1 focus:ring-blue-500" value={daiSoDoChinh} onChange={e => setDaiSoDoChinh(e.target.value)} />
                    </div>
                  </div>
                  <div className="grid grid-cols-2 gap-2 mt-2">
@@ -4945,7 +4945,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         {isBo && (
                         <div className="flex flex-col gap-2 min-w-0 min-h-[300px] rounded-lg border-2 border-teal-300 bg-white/95 p-2.5 text-xs shadow-sm [&_input]:py-1 [&_select]:py-1 [&_textarea]:py-1">
                           {/* Header Khối Quần đồng bộ chuẩn mực với Khối Áo */}
-                          <div className="flex items-center justify-between border-b border-teal-300 pb-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-teal-300 pb-2">
                             <div className="flex items-center gap-1.5">
                               <span className="w-2 h-2 rounded-full bg-teal-600 inline-block" />
                               <span className="text-[10px] font-black uppercase tracking-wider text-teal-800">Thông tin quần</span>
@@ -5203,7 +5203,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             isGroupCollapsed ? "" : "rotate-180"
                           }`}
                         />
-                        <h3 className="font-bold text-slate-800 text-sm truncate">{tieuDe}</h3>
+                        <h3 className="font-bold text-slate-800 text-xs sm:text-sm leading-snug">{tieuDe}</h3>
                         {isGroupCollapsed && (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/90 text-slate-700 border border-slate-200 whitespace-nowrap">
                             {dsNhom.length} mục • {formatVNDShort(nhomTotal)}
@@ -5262,11 +5262,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         );
                         const coTrongKho = Boolean(matchedKhoItem);
                         return (
-                          <div key={idx} className="flex flex-col xl:grid xl:grid-cols-11 gap-2 xl:items-center bg-white p-2 rounded shadow-sm">
+                          <div key={idx} className="flex flex-col xl:grid xl:grid-cols-11 gap-2 xl:items-center bg-white p-2.5 sm:p-2 rounded-lg border border-slate-100 shadow-sm min-w-0">
                             {laNhapTay ? (
-                              <div className="xl:col-span-5 flex items-center gap-1.5">
+                              <div className="xl:col-span-5 flex items-center gap-1.5 min-w-0 w-full">
                                 <input
-                                  className="flex-1 min-w-0 text-sm p-1.5 border-2 border-amber-300 rounded"
+                                  className="flex-1 min-w-0 text-sm p-2 sm:p-1.5 border-2 border-amber-300 rounded-lg"
                                   placeholder="Tên nguyên liệu mới..."
                                   value={p.tenPL}
                                   onChange={e => {
@@ -5282,14 +5282,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                     next[idx] = { ...next[idx], maPL: "", tenPL: "", donGia: 0, dvt: "cái" };
                                     setDsPhuLieu(next);
                                   }}
-                                  className="shrink-0 px-2 py-1.5 text-[10px] font-bold text-[#2B4C3E] bg-[#2B4C3E]/10 border border-[#2B4C3E]/30 rounded hover:bg-[#2B4C3E]/20 whitespace-nowrap"
+                                  className="shrink-0 px-2 py-2 sm:py-1.5 text-[10px] font-bold text-[#2B4C3E] bg-[#2B4C3E]/10 border border-[#2B4C3E]/30 rounded-lg hover:bg-[#2B4C3E]/20 whitespace-nowrap"
                                 >
                                   Chọn từ kho
                                 </button>
                               </div>
                             ) : (
                               <select
-                                className={`xl:col-span-5 text-sm p-1.5 rounded ${!p.maPL ? "border-2 border-amber-300 text-slate-500" : "border"}`}
+                                className={`w-full min-w-0 xl:col-span-5 text-sm p-2 sm:p-1.5 rounded-lg truncate ${!p.maPL ? "border-2 border-amber-300 text-slate-500" : "border border-slate-300"}`}
                                 value={matchedKhoItem?.maVT || p.maPL}
                                 onChange={e => {
                                   userEditedPhuLieuRef.current = true;
@@ -5320,27 +5320,36 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 <option value="__TU_DO__">➕ Nhập tên tự do (không có trong kho)</option>
                               </select>
                             )}
-                            <div className="flex gap-2 xl:contents">
-                              <input type="number" className="flex-1 xl:col-span-2 text-sm p-1.5 border rounded min-w-0 text-center" value={p.soLuong} onChange={e => {
-                                userEditedPhuLieuRef.current = true;
-                                const next = [...dsPhuLieu]; next[idx].soLuong = parseInt(e.target.value) || 0; setDsPhuLieu(next);
-                              }} placeholder="Số lượng..." />
-                              {laNhapTay ? (
-                                <input className="w-16 xl:w-auto xl:col-span-1 text-xs p-1 border rounded text-center" value={p.dvt} placeholder="ĐVT" onChange={e => {
+                            <div className="grid grid-cols-[1fr_auto] gap-2 xl:contents">
+                              <div className="min-w-0 xl:col-span-2">
+                                <span className="xl:hidden block text-[10px] font-bold text-slate-400 mb-0.5">Số lượng</span>
+                                <input type="number" className="w-full text-sm p-1.5 border border-slate-300 rounded-lg min-w-0 text-center" value={p.soLuong} onChange={e => {
                                   userEditedPhuLieuRef.current = true;
-                                  const next = [...dsPhuLieu]; next[idx].dvt = e.target.value; setDsPhuLieu(next);
-                                }} />
-                              ) : (
-                                <div className="w-16 xl:w-auto xl:col-span-1 text-xs text-center text-slate-500 flex items-center justify-center">{p.dvt}</div>
-                              )}
+                                  const next = [...dsPhuLieu]; next[idx].soLuong = parseInt(e.target.value) || 0; setDsPhuLieu(next);
+                                }} placeholder="Số lượng..." />
+                              </div>
+                              <div className="min-w-[64px] xl:min-w-0 xl:col-span-1 flex flex-col justify-end xl:justify-center">
+                                <span className="xl:hidden block text-[10px] font-bold text-slate-400 mb-0.5 text-center">ĐVT</span>
+                                {laNhapTay ? (
+                                  <input className="w-16 xl:w-full text-xs p-1.5 border border-slate-300 rounded-lg text-center" value={p.dvt} placeholder="ĐVT" onChange={e => {
+                                    userEditedPhuLieuRef.current = true;
+                                    const next = [...dsPhuLieu]; next[idx].dvt = e.target.value; setDsPhuLieu(next);
+                                  }} />
+                                ) : (
+                                  <div className="w-16 xl:w-full py-1.5 text-xs font-semibold text-center text-slate-600 bg-slate-50 xl:bg-transparent rounded-lg border xl:border-0 border-slate-200">{p.dvt}</div>
+                                )}
+                              </div>
                             </div>
-                            <div className="flex gap-2 items-center xl:contents">
-                              <input type="number" className="flex-1 xl:col-span-2 text-sm p-1.5 border rounded min-w-0 text-center" value={p.donGia} onChange={e => {
-                                userEditedPhuLieuRef.current = true;
-                                const next = [...dsPhuLieu]; next[idx].donGia = parseInt(e.target.value) || 0; setDsPhuLieu(next);
-                              }} placeholder="Đơn giá..." />
-                              <div className="xl:col-span-1 text-right text-sm font-bold text-emerald-600 whitespace-nowrap">{formatVNDShort(p.soLuong * p.donGia)}</div>
-                              <button onClick={() => { userEditedPhuLieuRef.current = true; setDsPhuLieu(prev => prev.filter((_, i) => i !== idx)); }} className="text-rose-500 p-1 flex justify-center shrink-0"><Trash2 className="w-4 h-4"/></button>
+                            <div className="flex gap-2 items-end xl:contents">
+                              <div className="flex-1 min-w-0 xl:col-span-2">
+                                <span className="xl:hidden block text-[10px] font-bold text-slate-400 mb-0.5">Đơn giá (đ)</span>
+                                <input type="number" className="w-full text-sm p-1.5 border border-slate-300 rounded-lg min-w-0 text-center" value={p.donGia} onChange={e => {
+                                  userEditedPhuLieuRef.current = true;
+                                  const next = [...dsPhuLieu]; next[idx].donGia = parseInt(e.target.value) || 0; setDsPhuLieu(next);
+                                }} placeholder="Đơn giá..." />
+                              </div>
+                              <div className="xl:col-span-1 text-right text-sm font-bold text-emerald-600 whitespace-nowrap pb-1.5 xl:pb-0">{formatVNDShort(p.soLuong * p.donGia)}</div>
+                              <button onClick={() => { userEditedPhuLieuRef.current = true; setDsPhuLieu(prev => prev.filter((_, i) => i !== idx)); }} className="text-rose-500 p-1.5 flex justify-center shrink-0 pb-1.5 xl:pb-1"><Trash2 className="w-4 h-4"/></button>
                             </div>
                           </div>
                         );
@@ -5369,7 +5378,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
                     {formatVND(tongTienVai / validTongSL_Colors)}
                   </div>
-                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex justify-between items-center relative z-10">
+                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex flex-wrap justify-between items-center gap-2 relative z-10">
                      <div><span className="opacity-70">Tổng tiền vải:</span> <span className="text-slate-100 ml-1">{formatVND(tongTienVai)}</span></div>
                      <div><span className="opacity-70">Số màu:</span> <span className="text-slate-100 ml-1 font-bold">{dsMau.length}</span></div>
                   </div>
@@ -5381,7 +5390,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
                     {formatVND(binhQuanPhuLieu)}
                   </div>
-                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex justify-between items-center relative z-10">
+                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex flex-wrap justify-between items-center gap-2 relative z-10">
                      <div><span className="opacity-70">Tổng phụ liệu:</span> <span className="text-slate-100 ml-1">{formatVND(tongTienPhuLieu)}</span></div>
                      <div><span className="opacity-70">Số khoản mục:</span> <span className="text-slate-100 ml-1 font-bold">{activePhuLieuCount}</span></div>
                   </div>
@@ -5391,19 +5400,19 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             </div>
 
           {/* KHỐI 3: GIA CÔNG VÀ ĐƠN GIÁ */}
-          <div className="order-last bg-[#F1E2BE] p-5 rounded-lg border border-amber-300/80 shadow-sm mb-2">
-            <h2 className="text-xl font-bold text-slate-900 mb-6 uppercase tracking-wide drop-shadow-sm">
+          <div className="order-last bg-[#F1E2BE] p-3.5 sm:p-5 rounded-xl border border-amber-300/80 shadow-sm mb-2">
+            <h2 className="text-base sm:text-xl font-bold text-slate-900 mb-4 sm:mb-6 uppercase tracking-wide drop-shadow-sm">
               MẪU CÔNG ĐOẠN & CHI PHÍ
             </h2>
             
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
               {/* Công đoạn */}
-              <div className="bg-white/20 p-4 rounded-xl flex flex-col gap-4">
-                <div className="flex justify-between items-center border-b border-black/10 pb-2">
-                  <h3 className="font-bold text-slate-800">1. GIA CÔNG SẢN XUẤT</h3>
-<div className="flex items-center gap-2">
+              <div className="bg-white/25 p-3 sm:p-4 rounded-xl flex flex-col gap-3 sm:gap-4 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-black/10 pb-2.5">
+                  <h3 className="font-bold text-slate-800 text-sm sm:text-base">1. GIA CÔNG SẢN XUẤT</h3>
+<div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
 <select 
-                    className="px-2 py-1 text-xs border rounded shadow-sm bg-white font-bold text-[#2B4C3E]"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border rounded-lg shadow-sm bg-white font-bold text-[#2B4C3E]"
                     value={mauCongDoan}
                     onChange={(e) => {
                       const nextId = e.target.value;
@@ -5446,9 +5455,34 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   {visiblePhanCong.map((kh, idx) => {
                     if (!kh) return null;
                     return (
-                      <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded shadow-sm">
-                        <div className="col-span-3 font-semibold text-slate-700 text-sm truncate" title={kh.tenCongDoan}>{kh.tenCongDoan}</div>
-                        <div className="col-span-6 flex items-center gap-2 min-w-0">
+                      <div key={idx} className="flex flex-col sm:grid sm:grid-cols-12 gap-2 sm:items-center bg-white p-2.5 sm:p-2 rounded-lg shadow-sm min-w-0">
+                        <div className="flex items-center justify-between gap-2 sm:contents">
+                          <div className="sm:col-span-3 font-bold sm:font-semibold text-slate-800 sm:text-slate-700 text-xs sm:text-sm sm:truncate" title={kh.tenCongDoan}>{kh.tenCongDoan}</div>
+                          <div className="w-28 sm:w-auto sm:col-span-3 sm:order-3 relative shrink-0">
+                            <input 
+                              type="number" min={0}
+                              className={`w-full px-2 py-1.5 border rounded-lg text-sm text-right pr-6 ${Number(kh.donGia) > 0 ? "border-slate-200" : "border-rose-300 bg-rose-50/50"}`}
+                              value={kh.donGia}
+                              onChange={(e) => {
+                                autoAppliedStageTemplateRef.current = false;
+                                userEditedPhanCongRef.current = true;
+                                setPhanCong(p => {
+                                  const next = [...(p as any[])];
+                                  let actualIdx = kh.id ? next.findIndex(x => x.id === kh.id) : -1;
+                                  if (actualIdx === -1) {
+                                    actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
+                                  }
+                                  if (actualIdx !== -1) {
+                                    next[actualIdx] = { ...next[actualIdx], donGia: parseInt(e.target.value) || 0 };
+                                  }
+                                  return next as any;
+                                });
+                              }}
+                            />
+                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">đ</span>
+                          </div>
+                        </div>
+                        <div className="sm:col-span-6 sm:order-2 flex items-center gap-2 min-w-0 w-full">
                           <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold overflow-hidden border flex-shrink-0 text-[10px] ${kh.loaiNguoi === "xuong_ngoai" || isOutsourceStage(kh.tenCongDoan) ? "bg-fuchsia-100 text-fuchsia-700 border-fuchsia-200" : "bg-blue-100 text-blue-700 border-blue-200"}`}>
                             {kh.nguoiMa ? (
                               INTERNAL_NAMES[kh.nguoiMa] ? INTERNAL_NAMES[kh.nguoiMa].substring(0, 2) :
@@ -5494,29 +5528,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             );
                           })()}
                         </div>
-                        <div className="col-span-3 relative">
-                          <input 
-                            type="number" min={0}
-                            className={`w-full px-2 py-1.5 border rounded text-sm text-right pr-6 ${Number(kh.donGia) > 0 ? "border-slate-200" : "border-rose-300 bg-rose-50/50"}`}
-                            value={kh.donGia}
-                            onChange={(e) => {
-                              autoAppliedStageTemplateRef.current = false;
-                              userEditedPhanCongRef.current = true;
-                              setPhanCong(p => {
-                                const next = [...(p as any[])];
-                                let actualIdx = kh.id ? next.findIndex(x => x.id === kh.id) : -1;
-                                if (actualIdx === -1) {
-                                  actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
-                                }
-                                if (actualIdx !== -1) {
-                                  next[actualIdx] = { ...next[actualIdx], donGia: parseInt(e.target.value) || 0 };
-                                }
-                                return next as any;
-                              });
-                            }}
-                          />
-                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-mono">đ</span>
-                        </div>
                       </div>
                     );
                   })}
@@ -5529,7 +5540,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
                     {formatVND(giaCong1SP)}
                   </div>
-                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex justify-between items-center relative z-10">
+                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex flex-wrap justify-between items-center gap-2 relative z-10">
                      <div><span className="opacity-70">Nội bộ:</span> <span className="text-slate-100 ml-1">{formatVND(visiblePhanCong.filter(kh => !isOutsourceStage(kh.tenCongDoan)).reduce((sum, kh) => sum + (kh.donGia || 0), 0))}</span></div>
                      <div><span className="opacity-70">Gia công ngoài:</span> <span className="text-slate-100 ml-1">{formatVND(visiblePhanCong.filter(kh => isOutsourceStage(kh.tenCongDoan)).reduce((sum, kh) => sum + (kh.donGia || 0), 0))}</span></div>
                   </div>
@@ -5537,14 +5548,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
               </div>
 
               {/* Chi Phí Cố Định */}
-              <div className="flex flex-col gap-4">
-                <div className="bg-white/20 p-4 rounded-xl">
-                  <div className="flex justify-between items-center border-b border-black/10 pb-2 mb-3">
-                    <h3 className="font-bold text-slate-800">2. CHI PHÍ CỐ ĐỊNH / SẢN PHẨM</h3>
-                    <div className="flex items-center gap-2">
+              <div className="flex flex-col gap-4 min-w-0">
+                <div className="bg-white/25 p-3 sm:p-4 rounded-xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-black/10 pb-2.5 mb-3">
+                    <h3 className="font-bold text-slate-800 text-sm sm:text-base">2. CHI PHÍ CỐ ĐỊNH / SẢN PHẨM</h3>
+                    <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
                       <select
                         aria-label="Mẫu chi phí cố định"
-                        className="px-2 py-1 text-xs border rounded shadow-sm bg-white font-bold text-[#2B4C3E]"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border rounded-lg shadow-sm bg-white font-bold text-[#2B4C3E]"
                         value={matchMauChiPhiId(dsMauChiPhi, chiPhiCoDinh, mauChiPhi)}
                         onChange={(e) => {
                           const selectedId = e.target.value;
@@ -5613,13 +5624,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         </div>
 
         {/* Footer Buttons */}
-        <div className="shrink-0 bg-white p-3 md:px-6 md:py-4 flex flex-col md:flex-row items-stretch md:items-center justify-between border-t border-slate-200 rounded-b-xl gap-3 w-full">
+        <div className="shrink-0 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 md:py-4 flex flex-col md:flex-row items-stretch md:items-center justify-between border-t border-slate-200 rounded-b-xl gap-2.5 md:gap-3 w-full">
           
           {/* Right Actions (Primary) - Đưa lên trên ở mobile */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 md:gap-3 order-1 md:order-2 w-full md:w-auto">
+          <div className="grid grid-cols-2 sm:flex sm:flex-row items-stretch sm:items-center gap-2 md:gap-3 order-1 md:order-2 w-full md:w-auto">
             {/* Tam cap 2: xac nhan lenh da du dieu kien */}
             <button
-              className={`flex-1 md:flex-none px-5 py-2 md:py-2.5 rounded-lg font-bold text-sm text-blue-700 bg-blue-50 border border-blue-200 transition-all text-center justify-center ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-blue-100 hover:border-blue-300"}`}
+              className={`flex-1 md:flex-none px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-blue-700 bg-blue-50 border border-blue-200 transition-all text-center justify-center ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-blue-100 hover:border-blue-300"}`}
               onClick={() => handleSave("DaTao")}
               disabled={isLocked || isSaving}
             >
@@ -5628,12 +5639,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
             {/* Tam cap 1 (CTA chinh): chuyen sang khau san xuat tiep theo */}
             <button
-              className={`flex-1 md:flex-none px-5 py-2 md:py-2.5 rounded-lg font-bold text-sm text-white bg-[#F0A619] transition-all flex items-center justify-center gap-2 ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-[#d9930f] shadow-md shadow-[#F0A619]/30 hover:shadow-lg hover:shadow-[#F0A619]/40 hover:-translate-y-0.5"}`}
+              className={`flex-1 md:flex-none px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#F0A619] transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-[#d9930f] shadow-md shadow-[#F0A619]/30 hover:shadow-lg hover:shadow-[#F0A619]/40 hover:-translate-y-0.5"}`}
               onClick={() => handleSave("ChuyenTiep")}
               disabled={isLocked || isSaving}
             >
-              <Send className="w-4 h-4" />
-              {isSaving ? "Đang lưu..." : "Lưu & chuyển khâu"}
+              <Send className="w-4 h-4 shrink-0" />
+              <span>{isSaving ? "Đang lưu..." : "Lưu & chuyển khâu"}</span>
             </button>
           </div>
 

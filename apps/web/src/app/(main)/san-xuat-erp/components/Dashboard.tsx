@@ -80,7 +80,7 @@ export function Dashboard() {
   }) => (
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-5 shadow-sm hover:shadow-md hover:border-teal-400 transition-all min-h-[128px] flex flex-col justify-between">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400 truncate">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 truncate">
           <Icon className={`h-4 w-4 shrink-0 ${valueColor}`} />
           <span className="truncate">{label}</span>
         </span>
@@ -88,7 +88,7 @@ export function Dashboard() {
           {badge}
         </span>
       </div>
-      <div className={`text-2xl lg:text-3xl font-mono font-black mt-2 ${valueColor}`}>{value}</div>
+      <div className={`text-2xl lg:text-3xl font-extrabold tracking-tight tabular-nums mt-2 ${valueColor}`}>{value}</div>
       <div className={`mt-2 px-2.5 py-1.5 rounded-xl border text-xs font-medium ${accentBg}`}>
         {sub}
       </div>
@@ -176,16 +176,16 @@ export function Dashboard() {
               className="relative rounded-2xl border border-slate-200/80 bg-slate-50/70 hover:bg-white hover:border-teal-400 hover:shadow-sm p-3.5 transition-all flex flex-col justify-between"
             >
               <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5 truncate">
+                <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5 truncate">
                   <span className={`w-2 h-2 rounded-full shrink-0 ${stage.dot}`} />
                   <span className="truncate">{stage.label}</span>
                 </span>
-                <span className="font-mono text-[10px] font-bold text-slate-400">0{idx + 1}</span>
+                <span className="tabular-nums text-[11px] font-bold text-slate-400">0{idx + 1}</span>
               </div>
-              <div className={`mt-2 text-2xl font-mono font-black ${stage.text}`}>
+              <div className={`mt-2 text-2xl font-extrabold tracking-tight tabular-nums ${stage.text}`}>
                 {loading ? "..." : stage.count}
               </div>
-              <div className="mt-1 text-[11px] font-medium text-slate-500 truncate">{stage.sub}</div>
+              <div className="mt-1 text-xs font-medium text-slate-500 truncate">{stage.sub}</div>
               {idx < flowStages.length - 1 && (
                 <ArrowRight className="hidden sm:block h-3.5 w-3.5 text-teal-400/80 absolute -right-2.5 top-1/2 -translate-y-1/2 z-10 bg-white rounded-full" />
               )}
@@ -199,7 +199,7 @@ export function Dashboard() {
         <div className="flex items-center justify-between mb-3.5">
           <h3 className="text-sm sm:text-base font-bold text-slate-800 flex items-center gap-2">
             <span>Lệnh dệt nhuộm gần đây</span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-teal-50 text-teal-700 border border-teal-200">
+            <span className="px-2 py-0.5 rounded-full text-[11px] tabular-nums font-bold bg-teal-50 text-teal-700 border border-teal-200">
               {recentLenhs.length}
             </span>
           </h3>
@@ -220,7 +220,7 @@ export function Dashboard() {
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/50 hover:bg-white hover:border-teal-400 hover:shadow-sm px-3.5 py-3 text-xs transition-all"
               >
                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                  <span className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200 shrink-0">
+                  <span className="tabular-nums font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200 shrink-0">
                     {l.id}
                   </span>
                   <span className="font-semibold text-slate-700 truncate">{l.ten_soi || l.ma_lo_soi}</span>
@@ -231,7 +231,7 @@ export function Dashboard() {
                   )}
                 </div>
                 <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                  <div className="font-mono text-xs text-slate-500">
+                  <div className="tabular-nums font-semibold text-xs text-slate-500">
                     <span>{l.so_kg_soi.toLocaleString()} kg</span>
                     {l.so_kg_vai_tp != null && (
                       <span className="text-emerald-700 font-bold ml-1.5">→ {l.so_kg_vai_tp.toLocaleString()} kg TP</span>

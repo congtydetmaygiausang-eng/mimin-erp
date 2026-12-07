@@ -62,8 +62,8 @@ export function Card({ label, v, c, sub }: { label: string; v: number; c: string
   const palette = colors[c] || colors.blue;
   return (
     <div className={`p-3 rounded-xl border ${palette.wrap}`}>
-      <div className={`text-[11px] font-bold uppercase tracking-wider ${palette.label}`}>{label}</div>
-      <div className={`text-lg font-mono font-black mt-0.5 ${palette.value}`}>{(v / 1_000_000).toFixed(1)}tr</div>
+      <div className={`text-xs font-semibold ${palette.label}`}>{label}</div>
+      <div className={`text-lg font-extrabold tracking-tight tabular-nums mt-0.5 ${palette.value}`}>{(v / 1_000_000).toFixed(1)}tr</div>
       {sub && <div className="text-[10px] text-slate-400 truncate mt-0.5">{sub}</div>}
     </div>
   );
