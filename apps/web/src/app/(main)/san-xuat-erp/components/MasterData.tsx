@@ -72,7 +72,7 @@ function NccCard({ ncc, badgeClass }: { ncc: NhaCungCapModel; badgeClass: string
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="truncate text-sm font-bold text-slate-900">{ncc.ten_ncc}</div>
-          <div className="mt-1 inline-block font-mono font-bold text-[11px] bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">
+          <div className="mt-1 inline-block tabular-nums font-bold text-[11px] bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">
             {ncc.ma_ncc}
           </div>
         </div>
@@ -157,8 +157,8 @@ export function MasterData() {
               className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm hover:shadow-md hover:border-teal-400 transition-all flex items-center justify-between gap-3"
             >
               <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">{nhom.title}</div>
-                <div className={`text-2xl font-mono font-black mt-1 ${colors.stat}`}>
+                <div className="text-xs font-semibold text-slate-500">{nhom.title}</div>
+                <div className={`text-2xl font-extrabold tracking-tight tabular-nums mt-1 ${colors.stat}`}>
                   {nhom.items.length} <span className="text-xs font-semibold text-slate-400">đơn vị</span>
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">{nhom.desc}</div>
@@ -196,7 +196,7 @@ export function MasterData() {
                       <p className="text-[11px] text-slate-500 truncate">{nhom.desc}</p>
                     </div>
                   </div>
-                  <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-mono font-bold ${colors.badge}`}>
+                  <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs tabular-nums font-bold ${colors.badge}`}>
                     {nhom.items.length}
                   </span>
                 </div>

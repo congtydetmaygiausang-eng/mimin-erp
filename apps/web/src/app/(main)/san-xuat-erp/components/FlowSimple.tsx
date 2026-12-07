@@ -640,7 +640,7 @@ function LenhRow({ lenh, maus, onView, children }: { lenh: LenhDN; maus?: NhuomM
     <div className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs shadow-sm hover:border-teal-400 hover:shadow-md transition-all">
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
+          <span className="tabular-nums font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
           <span className="font-semibold text-slate-700">{lenh.ten_soi || lenh.ma_lo_soi}</span>
           {lenh.mau_nhuom && <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-700">{lenh.mau_nhuom}</span>}
         </div>
@@ -694,7 +694,7 @@ export function FlowSimple({ user }: { user: any }) {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                  <span className={`tabular-nums text-[11px] font-bold px-2 py-0.5 rounded-full ${
                     active ? "bg-white/20 text-white" : "bg-teal-50 text-teal-700 border border-teal-200"
                   }`}>
                     Bước {num}
@@ -939,7 +939,7 @@ function SoiNhapKho({ user }: { user: any }) {
             {kho.map((item) => (
               <div key={item.sku} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:shadow-md hover:border-teal-400 transition-all">
                 <div className="flex items-start justify-between gap-1">
-                  <div className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{item.sku}</div>
+                  <div className="tabular-nums font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{item.sku}</div>
                   <div className="flex shrink-0 gap-1">
                     <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
                       className="rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100">✏️</button>
@@ -950,10 +950,10 @@ function SoiNhapKho({ user }: { user: any }) {
                 <div className="mt-2 text-sm font-bold text-slate-800">{item.ten_vt}</div>
                 <div className="mt-2 flex items-center justify-between text-xs">
                   <span className="text-slate-400">Giá bình quân</span>
-                  <span className="font-mono font-semibold text-slate-700">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString()}đ/kg` : "—"}</span>
+                  <span className="tabular-nums font-semibold text-slate-700">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString()}đ/kg` : "—"}</span>
                 </div>
                 <div className="mt-3 rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 text-right">
-                  <span className="text-lg font-mono font-black text-teal-800">{item.ton_kho.toLocaleString()}</span>
+                  <span className="text-lg font-extrabold tabular-nums text-teal-800">{item.ton_kho.toLocaleString()}</span>
                   <span className="ml-1 text-xs font-semibold text-teal-600">{item.dvt}</span>
                 </div>
               </div>
@@ -1628,7 +1628,7 @@ function DetKeHoach({ user }: { user: any }) {
             <div key={lenh.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs shadow-sm hover:border-teal-400 hover:shadow-md transition-all">
               <div className="flex items-center justify-between mb-2.5 gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
+                  <span className="tabular-nums font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                   <Badge status={lenh.trang_thai} />
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1839,7 +1839,7 @@ function NhuomKeHoach({ user }: { user: any }) {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2 mb-1.5">
-                      <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
+                      <span className="tabular-nums font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                       <Badge status={lenh.trang_thai} />
                     </div>
                     <div className="text-slate-600 space-x-3">
@@ -1863,7 +1863,7 @@ function NhuomKeHoach({ user }: { user: any }) {
                 {/* Màu sắc */}
                 {maus.length > 0 && (
                   <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 overflow-hidden">
-                    <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-100/70 border-b border-slate-200/60">
+                    <div className="px-3 py-1.5 text-[11px] font-bold text-slate-600 bg-slate-100/70 border-b border-slate-200/60">
                       {maus.length} màu dự kiến nhuộm
                     </div>
                     <div className="divide-y divide-slate-100 bg-white">
@@ -1874,10 +1874,10 @@ function NhuomKeHoach({ user }: { user: any }) {
                               style={{ backgroundColor: (m as any).ghi_chu || guessHex(m.ten_mau) }} />
                             <div className="min-w-0">
                               <span className="font-semibold text-slate-700">{m.ten_mau}</span>
-                              {m.vai_sku && <span className="ml-1.5 text-[10px] text-slate-400 font-mono">{m.vai_sku}</span>}
+                              {m.vai_sku && <span className="ml-1.5 text-[10px] text-slate-400 tabular-nums">{m.vai_sku}</span>}
                             </div>
                           </div>
-                          <div className="flex gap-3 text-slate-500 shrink-0 font-mono">
+                          <div className="flex gap-3 text-slate-500 shrink-0 tabular-nums font-medium">
                             <span>{m.so_kg_du_kien.toLocaleString()}kg DK</span>
                             {m.gia_nhuom > 0 && <span>{m.gia_nhuom.toLocaleString()}đ/kg</span>}
                           </div>
@@ -2055,7 +2055,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
                 {/* Header lệnh */}
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
+                    <span className="tabular-nums font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                     <Badge status={lenh.trang_thai} />
                   </div>
                   <div className="flex items-center gap-2">
@@ -2256,7 +2256,7 @@ function LenhHoanThanh({ user }: { user: any }) {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2 mb-1.5">
-                      <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
+                      <span className="tabular-nums font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{lenh.id}</span>
                       <Badge status={lenh.trang_thai} />
                     </div>
                     <div className="text-slate-500 space-x-2">
