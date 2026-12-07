@@ -17,14 +17,15 @@ import { useKhachHang } from "@/lib/data/khach-hang-store";
 import { SearchableCustomerSelect } from "@/components/ui/SearchableCustomerSelect";
 import {
   type Order, type OrderItem, type OrderPayment, type OrderShipping,
-  type LoaiDonHang, type TepKhachHang, type PhuongThucThanhToan, type PhuongThucVanChuyen, type TrangThaiVanChuyen,
+  type LoaiDonHang, type TepKhachHang, type ThuongHieuOrder, type PhuongThucThanhToan, type PhuongThucVanChuyen, type TrangThaiVanChuyen,
   LOAI_DON_HANG_LABELS, TEP_KHACH_HANG_LABELS, PHUONG_THUC_THANH_TOAN_LABELS, PHUONG_THUC_VAN_CHUYEN_LABELS,
   KENH_BAN_SAN_OPTIONS, NGAN_HANG_OPTIONS,
 } from "./types";
+import { BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
 import { useDonHang } from "@/lib/data/don-hang-store";
 import {
   createEmptyOrder, createOrderItemFromVariant, createEmptyPayment, generateMaDH,
-  calcOrderTotal, calcPaidTotal, calcOrderRemain, calcOrderQty, recalcItem, detectTepKhachHang,
+  calcOrderTotal, calcPaidTotal, calcOrderRemain, calcOrderQty, recalcItem, detectTepKhachHang, detectThuongHieuOrder,
   extractOrderSeq, commitOrderSeq,
 } from "./helpers";
 import { generateVariants, mauToCode, type ProductVariant } from "@/lib/data/product-variants";
@@ -260,6 +261,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       ...order,
       maDH,
       tepKhachHang: order.tepKhachHang || detectTepKhachHang(order, dsKhachHang),
+      thuongHieu: order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham),
       thanhTien: tongTien,
       tongTien: tongThanhToan,
       thueVAT,
@@ -370,7 +372,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         {/* BODY */}
         <div className="flex-1 overflow-y-auto p-6">
           {activeTab === "info" && (
-            <InfoTab order={order} onChange={updateOrder} dsKhachHang={dsKhachHang} />
+            <InfoTab order={order} onChange={updateOrder} dsKhachHang={dsKhachHang} dsSanPham={dsSanPham} />
           )}
 
           {activeTab === "items" && (
@@ -452,10 +454,59 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
 // TAB 1: THONG TIN KHACH HANG + LOAI DON
 // ============================================
 
-function InfoTab({ order, onChange, dsKhachHang }: { order: Order; onChange: (p: Partial<Order>) => void; dsKhachHang: any[] }) {
+function InfoTab({ order, onChange, dsKhachHang, dsSanPham }: { order: Order; onChange: (p: Partial<Order>) => void; dsKhachHang: any[]; dsSanPham: SanPham[] }) {
   const orderTypes: LoaiDonHang[] = ["ban-le", "ban-si", "ban-lo", "tiktok", "shopee", "dat-may"];
+  const currentBrand = order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham);
   return (
     <div className="space-y-4 max-w-2xl">
+      {/* Thương hiệu đơn hàng: Tách biệt Polomimin vs Man PJ */}
+      <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <label className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+            Thương hiệu tính doanh thu <span className="text-rose-500">*</span>
+          </label>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Tách riêng doanh số Tự SX và ERP Man PJ
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {([
+            {
+              id: "Polomimin" as ThuongHieuOrder,
+              title: "Polomimin (Tự SX & Bán)",
+              desc: "Đơn tự sản xuất từ gốc đến bán ra",
+              activeClass: "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 shadow-sm",
+            },
+            {
+              id: "ManPJ" as ThuongHieuOrder,
+              title: "Man PJ (Vận hành ERP)",
+              desc: "Đơn làm dịch vụ ERP / tách riêng khỏi doanh thu nhà",
+              activeClass: "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 shadow-sm",
+            },
+          ]).map((b) => {
+            const active = currentBrand === b.id;
+            return (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => onChange({ thuongHieu: b.id })}
+                className={`p-3 rounded-xl border-2 text-left transition flex items-start gap-2.5 ${
+                  active
+                    ? b.activeClass
+                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300"
+                }`}
+              >
+                <BrandLogoIcon thuongHieu={b.id} size="md" className="mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-bold text-xs">{b.title}</div>
+                  <div className="text-[11px] opacity-75 mt-0.5">{b.desc}</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Ma don hang & Ngay dat */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
         <div>
