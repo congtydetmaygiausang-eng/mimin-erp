@@ -3620,7 +3620,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   </div>
                   <div>
                     <label className="text-xs font-bold text-indigo-900 block mb-1">
-                      Cơ chế công nợ gia công &amp; NVL Man PJ
+                      Bên chi trả toàn bộ Chi phí sản xuất (Man PJ)
                     </label>
                     <select
                       value={coCheManPJ}
@@ -3631,6 +3631,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         <option key={k} value={k}>{v}</option>
                       ))}
                     </select>
+                    <p className="text-[11px] text-indigo-700/90 mt-1 leading-snug">
+                      {coCheManPJ === "chi-ho-thu-lai"
+                        ? "→ Bao gồm toàn bộ Chi phí sản xuất (Vải + Phụ liệu/Vật tư + Gia công các công đoạn): Polomimin ứng trả trước và đòi lại đủ từ Man PJ cùng Phí ERP."
+                        : "→ Bao gồm toàn bộ Chi phí sản xuất (Vải + Phụ liệu/Vật tư + Gia công các công đoạn): Man PJ tự trả trực tiếp; Polomimin chỉ thu đúng Phí ERP/SP."}
+                    </p>
                   </div>
                 </div>
               )}
