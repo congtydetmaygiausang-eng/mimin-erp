@@ -201,10 +201,10 @@ export function KeHoachSXCardView({
         return (
           <article
             key={item.id}
-            className={`bg-white dark:bg-slate-900 rounded-2xl border p-4 sm:p-5 shadow-2xs hover:shadow-lg transition-all flex flex-col justify-between group/card relative ${
+            className={`bg-[#FFFDFB] dark:bg-slate-900 rounded-2xl border p-4 sm:p-5 shadow-2xs hover:shadow-lg transition-all flex flex-col justify-between group/card relative ${
               isSelected
-                ? "border-teal-500 ring-2 ring-teal-500/20 dark:border-emerald-500"
-                : "border-slate-200/80 dark:border-slate-800 hover:border-teal-500/30 dark:hover:border-teal-600/40"
+                ? "border-[#881337] ring-2 ring-rose-500/20 dark:border-rose-500"
+                : "border-stone-200/90 dark:border-slate-800 hover:border-amber-400/50 dark:hover:border-amber-600/40"
             }`}
           >
             {/* 1. HEADER CARD: Checkbox + Mã KHSX + Mã SP + Badge Trạng Thái */}
@@ -221,13 +221,13 @@ export function KeHoachSXCardView({
                     />
                   )}
                   {/* Mã KHSX */}
-                  <span className="font-mono font-bold text-xs sm:text-sm text-teal-800 dark:text-emerald-400 bg-teal-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md border border-teal-200/70 dark:border-emerald-800/60 shadow-2xs">
+                  <span className="font-mono font-bold text-xs sm:text-sm text-[#881337] dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded-md border border-rose-200/70 dark:border-rose-800/60 shadow-2xs">
                     {item.maKHSX}
                   </span>
 
                   {/* Mã SP */}
                   {spCode && (
-                    <span className="font-mono font-bold text-xs text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200/70 dark:border-indigo-800/60">
+                    <span className="font-mono font-bold text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200/80 dark:border-amber-800/60">
                       Mã: {spCode}
                     </span>
                   )}
@@ -356,7 +356,7 @@ export function KeHoachSXCardView({
                     <span className="text-slate-400 dark:text-slate-400 text-[10px] uppercase font-bold tracking-wider">
                       Số Lượng Cắt
                     </span>
-                    <p className="font-mono font-bold text-slate-900 dark:text-white text-sm mt-0.5">
+                    <p className="font-bold tabular-nums text-slate-900 dark:text-white text-sm mt-0.5">
                       {tongSL.toLocaleString("vi-VN")} <span className="text-[10px] text-slate-400 font-normal">SP</span>
                     </p>
                   </div>
@@ -380,13 +380,13 @@ export function KeHoachSXCardView({
                 <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
                   <div className="flex items-center justify-between text-[11px] mb-1">
                     <span className="text-slate-500 dark:text-slate-400 font-medium">Tiến độ gia công:</span>
-                    <span className="font-mono font-bold text-teal-800 dark:text-emerald-400">
+                    <span className="font-bold tabular-nums text-[#881337] dark:text-amber-300">
                       {daXong.toLocaleString("vi-VN")}/{tongSL.toLocaleString("vi-VN")} SP ({pct}%)
                     </span>
                   </div>
                   <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-all duration-300 ${pct >= 100 ? "bg-emerald-500" : pct > 0 ? "bg-teal-500" : "bg-slate-300 dark:bg-slate-600"
+                      className={`h-full rounded-full transition-all duration-300 ${pct >= 100 ? "bg-emerald-500" : pct > 0 ? "bg-gradient-to-r from-amber-500 to-rose-600" : "bg-slate-300 dark:bg-slate-600"
                         }`}
                       style={{ width: `${pct}%` }}
                     />
@@ -429,7 +429,7 @@ export function KeHoachSXCardView({
                 <button
                   type="button"
                   onClick={() => onTaoLenhCat(item)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white px-4 py-2.5 font-bold text-xs shadow-md shadow-violet-900/20 transition-all active:scale-95 cursor-pointer"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#881337] via-rose-700 to-amber-600 hover:from-[#7A1727] hover:to-amber-500 text-white px-4 py-2.5 font-bold text-xs shadow-md shadow-rose-950/20 transition-all active:scale-95 cursor-pointer"
                 >
                   <Scissors className="w-3.5 h-3.5" />
                   <span>Tạo Lệnh Cắt Sản Xuất</span>
@@ -478,19 +478,19 @@ export function KeHoachSXCardView({
     </div>
 
       {/* DÒNG TỔNG KẾT ĐỒNG BỘ VỚI DẠNG DANH SÁCH */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-700 dark:text-slate-200">
+      <div className="bg-[#FFFDFB] dark:bg-slate-900 rounded-2xl border border-stone-200/90 dark:border-slate-800 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-700 dark:text-slate-200">
         <span className="uppercase tracking-wider text-slate-500">
           Tổng cộng ({list.length} kế hoạch)
         </span>
         <div className="flex flex-wrap items-center gap-4">
           <span>
-            Kế hoạch: <b className="font-mono text-sm text-teal-800 dark:text-emerald-400">{summary.tongSL.toLocaleString("vi-VN")} SP</b>
+            Kế hoạch: <b className="tabular-nums text-sm text-[#881337] dark:text-rose-300">{summary.tongSL.toLocaleString("vi-VN")} SP</b>
           </span>
           <span>
-            Đã xong: <b className="font-mono text-sm text-emerald-700 dark:text-emerald-400">{summary.tongXong.toLocaleString("vi-VN")} SP</b>
+            Đã xong: <b className="tabular-nums text-sm text-emerald-700 dark:text-emerald-400">{summary.tongXong.toLocaleString("vi-VN")} SP</b>
           </span>
           <span>
-            Tiến độ chung: <b className="font-mono text-sm text-teal-700 dark:text-emerald-400">{summary.tienDo}%</b>
+            Tiến độ chung: <b className="tabular-nums text-sm text-amber-700 dark:text-amber-300">{summary.tienDo}%</b>
           </span>
         </div>
       </div>

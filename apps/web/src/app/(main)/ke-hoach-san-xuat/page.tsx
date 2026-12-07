@@ -501,6 +501,7 @@ export default function KeHoachSXPage() {
         khsx={activeKHSX}
         activeTab={mainTab}
         onChangeTab={setMainTab}
+        onSelectStatusFilter={setFilterTrangThai}
         soLenhCanDieuPhoi={activeLenhCat.filter((lc) => lc.trangThai !== "HoanThanh").length}
         onOpenCreate={() => {
           setEditing(null);
@@ -551,10 +552,10 @@ export default function KeHoachSXPage() {
                 <button
                   type="button"
                   onClick={() => handleToggleSelectAll(!allVisibleSelected)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-stone-200 dark:border-slate-700 bg-[#FFFDFB] dark:bg-slate-900 hover:bg-amber-50/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                 >
                   {allVisibleSelected ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-teal-600" />
+                    <CheckSquare className="w-3.5 h-3.5 text-[#881337] dark:text-amber-400" />
                   ) : (
                     <Square className="w-3.5 h-3.5 text-slate-400" />
                   )}
@@ -562,8 +563,8 @@ export default function KeHoachSXPage() {
                 </button>
 
                 {visibleSelectedIds.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-xl bg-teal-50/90 dark:bg-emerald-950/60 border border-teal-200 dark:border-emerald-800 shadow-xs">
-                    <span className="text-xs font-bold text-teal-800 dark:text-emerald-300 mr-1">
+                  <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50/90 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 shadow-xs">
+                    <span className="text-xs font-bold text-[#881337] dark:text-rose-200 mr-1">
                       Đã chọn {visibleSelectedIds.length} kế hoạch
                     </span>
 
@@ -572,7 +573,7 @@ export default function KeHoachSXPage() {
                         type="button"
                         disabled={isBulkProcessing}
                         onClick={() => handleBulkHide(false)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#14532D] hover:bg-emerald-800 text-white disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         Hiện lại ({visibleSelectedIds.length})
