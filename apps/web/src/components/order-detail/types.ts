@@ -44,6 +44,8 @@ export type OrderItem = {
   donGia: number;
   /** Thành tiền = soLuong * donGia */
   thanhTien: number;
+  /** Thương hiệu riêng từng dòng sản phẩm (hỗ trợ đơn bán chéo / đơn gộp 2 thương hiệu) */
+  thuongHieuSP?: ThuongHieuOrder;
 };
 
 /** Một lần thanh toán - 1 đơn có thể có nhiều lần (multi-method) */
@@ -62,6 +64,8 @@ export type OrderPayment = {
   ghiChu?: string;
   /** Hình ảnh bằng chứng chuyển khoản/thanh toán */
   hinhAnh?: string;
+  /** Ví / tài khoản nhận tiền thực tế (`Polomimin` hay `ManPJ`) để theo dõi thu hộ khi bán chéo */
+  viNhanTien?: ThuongHieuOrder;
 };
 
 /** Thông tin vận chuyển của đơn */
@@ -97,6 +101,14 @@ export type Order = import("@/lib/data/account-access").RecordAssignment & {
   tepKhachHang?: TepKhachHang;
   /** Thương hiệu: Polomimin (tự SX) hoặc ManPJ (vận hành ERP cho Man PJ) */
   thuongHieu?: ThuongHieuOrder;
+  /** Nhân sự bán hàng chốt đơn (Sale) */
+  nguoiBan?: string;
+  /** Mã nhân sự bán hàng */
+  nguoiBanMa?: string;
+  /** Nhân sự bán thuộc team Polomimin hay Man PJ (để theo dõi bán chéo) */
+  thuongHieuNhanSu?: ThuongHieuOrder;
+  /** Tỷ lệ % hoa hồng bán chéo khi team này bán hàng của thương hiệu kia */
+  tyLeHoaHongBanCheo?: number;
   /** Kênh bán (nếu là bán sàn) - VD: "Shopee", "TikTok Shop", "Lazada" */
   kenhBan?: string;
   /** DEPRECATED: dùng items[] thay thế. Giữ để backward compat. */

@@ -13,8 +13,10 @@ import {
   calcOrderPaidAmount,
   calcOrderRemainingDebt,
   calcOrderRevenueTotal,
+  detectOrderItemBrand,
   detectTepKhachHang,
   detectThuongHieuOrder,
+  splitOrderRevenueByBrand,
 } from "../../../components/order-detail/helpers";
 import type { KhachHangUI } from "../../../lib/data/khach-hang-store";
 
@@ -85,6 +87,15 @@ export interface EnrichedOrderMeta {
   paid: number;
   debt: number;
   qty: number;
+  poloRevenue: number;
+  manpjRevenue: number;
+  poloPaid: number;
+  manpjPaid: number;
+  poloDebt: number;
+  manpjDebt: number;
+  poloQty: number;
+  manpjQty: number;
+  isMixedBrand: boolean;
 }
 
 export interface DashboardAnalyticsInput {
@@ -242,6 +253,17 @@ function enrichOrders(
         ? items.reduce((s: number, i: OrderItem) => s + (Number(i.soLuong) || 0), 0)
         : Number(order.soLuong) || 0;
 
+    const split = splitOrderRevenueByBrand(order, khList, spList);
+    const poloRatio = revenue > 0 ? split.polomiminRevenue / revenue : brand === "Polomimin" ? 1 : 0;
+    const poloPaid = split.isMixedBrand
+      ? Math.round(paid * poloRatio)
+      : split.polomiminRevenue > 0 || brand === "Polomimin"
+        ? paid
+        : 0;
+    const manpjPaid = Math.max(0, paid - poloPaid);
+    const poloDebt = Math.max(0, split.polomiminRevenue - poloPaid);
+    const manpjDebt = Math.max(0, split.manpjRevenue - manpjPaid);
+
     const item: EnrichedOrderMeta = {
       order,
       brand,
@@ -251,6 +273,15 @@ function enrichOrders(
       paid,
       debt,
       qty,
+      poloRevenue: split.polomiminRevenue,
+      manpjRevenue: split.manpjRevenue,
+      poloPaid,
+      manpjPaid,
+      poloDebt,
+      manpjDebt,
+      poloQty: split.polomiminQty,
+      manpjQty: split.manpjQty,
+      isMixedBrand: split.isMixedBrand,
     };
 
     if (order.trangThai === "Hủy") {
@@ -261,6 +292,41 @@ function enrichOrders(
   }
 
   return { valid, cancelled };
+}
+
+function projectMetaListForBrand(
+  list: EnrichedOrderMeta[],
+  target: BrandFilterMode
+): EnrichedOrderMeta[] {
+  if (target === "all") return list;
+
+  const out: EnrichedOrderMeta[] = [];
+  for (const o of list) {
+    if (target === "Polomimin") {
+      if (o.poloRevenue <= 0 && o.brand !== "Polomimin") continue;
+      if (o.brand === "ManPJ" && !o.isMixedBrand && o.poloRevenue <= 0) continue;
+      out.push({
+        ...o,
+        brand: "Polomimin",
+        revenue: o.poloRevenue,
+        paid: o.poloPaid,
+        debt: o.poloDebt,
+        qty: o.poloQty,
+      });
+    } else {
+      if (o.manpjRevenue <= 0 && o.brand !== "ManPJ") continue;
+      if (o.brand === "Polomimin" && !o.isMixedBrand && o.manpjRevenue <= 0) continue;
+      out.push({
+        ...o,
+        brand: "ManPJ",
+        revenue: o.manpjRevenue,
+        paid: o.manpjPaid,
+        debt: o.manpjDebt,
+        qty: o.manpjQty,
+      });
+    }
+  }
+  return out;
 }
 
 function matchesTimeScope(
@@ -326,8 +392,8 @@ function buildTimeSeries(
       bucket.paid += o.paid;
       bucket.debt += o.debt;
       bucket.orderCount += 1;
-      if (o.brand === "Polomimin") bucket.polomiminRevenue += o.revenue;
-      else bucket.manpjRevenue += o.revenue;
+      bucket.polomiminRevenue += o.poloRevenue;
+      bucket.manpjRevenue += o.manpjRevenue;
     }
 
     return Array.from(map.values());
@@ -358,8 +424,8 @@ function buildTimeSeries(
       bucket.paid += o.paid;
       bucket.debt += o.debt;
       bucket.orderCount += 1;
-      if (o.brand === "Polomimin") bucket.polomiminRevenue += o.revenue;
-      else bucket.manpjRevenue += o.revenue;
+      bucket.polomiminRevenue += o.poloRevenue;
+      bucket.manpjRevenue += o.manpjRevenue;
     }
 
     return Array.from(map.values());
@@ -426,23 +492,25 @@ function buildDonutBreakdown(
   };
 
   if (effectiveMode === "brand") {
-    const polo = periodOrders.filter((o) => o.brand === "Polomimin");
-    const manpj = periodOrders.filter((o) => o.brand === "ManPJ");
+    const poloVal = periodOrders.reduce((s, o) => s + o.poloRevenue, 0);
+    const manpjVal = periodOrders.reduce((s, o) => s + o.manpjRevenue, 0);
+    const poloOrders = periodOrders.filter((o) => o.poloRevenue > 0 || o.brand === "Polomimin").length;
+    const manpjOrders = periodOrders.filter((o) => o.manpjRevenue > 0 || o.brand === "ManPJ").length;
     return {
       title: "Tỷ trọng doanh thu: Polomimin vs Man PJ",
       slices: finalize([
         {
           id: "Polomimin",
           label: "Polomimin (Tự SX & Bán)",
-          value: polo.reduce((s, o) => s + o.revenue, 0),
-          orderCount: polo.length,
+          value: poloVal,
+          orderCount: poloOrders,
           color: BRAND_CHART_COLORS.Polomimin,
         },
         {
           id: "ManPJ",
           label: "Man PJ (Vận hành ERP)",
-          value: manpj.reduce((s, o) => s + o.revenue, 0),
-          orderCount: manpj.length,
+          value: manpjVal,
+          orderCount: manpjOrders,
           color: BRAND_CHART_COLORS.ManPJ,
         },
       ]),
@@ -571,7 +639,12 @@ function buildTopCustomers(periodOrders: EnrichedOrderMeta[], limit = 10): TopRa
   }));
 }
 
-function buildTopProducts(periodOrders: EnrichedOrderMeta[], limit = 10): TopRankingItem[] {
+function buildTopProducts(
+  periodOrders: EnrichedOrderMeta[],
+  limit = 10,
+  brandFilter: BrandFilterMode = "all",
+  spList?: Array<{ id?: string; maSP?: string; tenSP?: string; thuongHieu?: string }>
+): TopRankingItem[] {
   const map = new Map<
     string,
     { name: string; spId: string; revenue: number; orderIds: Set<string>; qty: number }
@@ -583,6 +656,10 @@ function buildTopProducts(periodOrders: EnrichedOrderMeta[], limit = 10): TopRan
     const items = Array.isArray(o.order.items) ? o.order.items : [];
     if (items.length > 0) {
       for (const it of items) {
+        if (brandFilter !== "all") {
+          const itemBrand = detectOrderItemBrand(it, spList, o.brand);
+          if (itemBrand !== brandFilter) continue;
+        }
         const name = (it.spTen || it.spId || "Sản phẩm khác").trim();
         const key = `${(it.spId || "").trim().toLowerCase()}::${name.toLowerCase()}`;
         const rev = Number(it.thanhTien) || (Number(it.soLuong) || 0) * (Number(it.donGia) || 0);
@@ -691,10 +768,10 @@ export function computeOrderDashboardAnalytics(
 
   const { valid, cancelled } = enrichOrders(orders, khList, spList);
 
-  const poloValid = valid.filter((o) => o.brand === "Polomimin");
-  const poloCancelled = cancelled.filter((o) => o.brand === "Polomimin").length;
-  const manpjValid = valid.filter((o) => o.brand === "ManPJ");
-  const manpjCancelled = cancelled.filter((o) => o.brand === "ManPJ").length;
+  const poloValid = projectMetaListForBrand(valid, "Polomimin");
+  const poloCancelled = projectMetaListForBrand(cancelled, "Polomimin").length;
+  const manpjValid = projectMetaListForBrand(valid, "ManPJ");
+  const manpjCancelled = projectMetaListForBrand(cancelled, "ManPJ").length;
 
   const polomiminSummary = summarizeOrders("Polomimin", poloValid, poloCancelled);
   const manpjSummary = summarizeOrders("ManPJ", manpjValid, manpjCancelled);
@@ -710,9 +787,7 @@ export function computeOrderDashboardAnalytics(
   const brandScopedCancelled =
     brandFilter === "all"
       ? cancelled
-      : brandFilter === "Polomimin"
-        ? cancelled.filter((o) => o.brand === "Polomimin")
-        : cancelled.filter((o) => o.brand === "ManPJ");
+      : projectMetaListForBrand(cancelled, brandFilter);
 
   const yearSet = new Set<number>([year]);
   for (const o of valid) {
@@ -749,7 +824,7 @@ export function computeOrderDashboardAnalytics(
     donutMode
   );
   const topCustomers = buildTopCustomers(periodOrders, 10);
-  const topProducts = buildTopProducts(periodOrders, 10);
+  const topProducts = buildTopProducts(periodOrders, 10, brandFilter, spList);
 
   return {
     polomiminSummary,

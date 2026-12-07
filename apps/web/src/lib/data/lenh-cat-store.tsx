@@ -52,6 +52,12 @@ import {
 export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
 export type LoaiLenh = "HangNha" | "HangDat";
 export type ThuongHieuLenhCat = "ManPJ" | "Polomimin";
+export type CoCheManPJ = "tinh-ho-khong-chi" | "chi-ho-thu-lai";
+
+export const CO_CHE_MAN_PJ_LABELS: Record<CoCheManPJ, string> = {
+  "tinh-ho-khong-chi": "ERP tính hộ (Man PJ tự trả xưởng/NVL)",
+  "chi-ho-thu-lai": "Polomimin trả hộ xưởng/NVL (thu lại Man PJ)",
+};
 
 export const THUONG_HIEU_LABELS: Record<ThuongHieuLenhCat, string> = {
   ManPJ: "Man PJ",
@@ -326,6 +332,10 @@ export type LenhCat = RecordAssignment & {
   id: string; // Tự sinh VD: LC-2026-0001
   loaiLenh: LoaiLenh;
   thuongHieu?: ThuongHieuLenhCat;
+  /** Phí vận hành ERP thu từ Man PJ trên mỗi SP (VND/SP) khi `thuongHieu === "ManPJ"` */
+  donGiaPhiERP?: number;
+  /** Cơ chế hạch toán NVL & công nợ gia công cho lô Man PJ */
+  coCheManPJ?: CoCheManPJ;
   khachHang?: string; // Nếu là Hàng Đặt
   loaiSP: LoaiSP;
   maSP: string;
@@ -713,6 +723,13 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     id: item.id,
     loaiLenh: item.loai_lenh || item.loaiLenh,
     thuongHieu: (item.thuong_hieu || item.thuongHieu || tl.thuongHieu || undefined) as ThuongHieuLenhCat | undefined,
+    donGiaPhiERP:
+      item.don_gia_phi_erp !== undefined
+        ? Number(item.don_gia_phi_erp)
+        : tl.donGiaPhiERP !== undefined
+          ? Number(tl.donGiaPhiERP)
+          : undefined,
+    coCheManPJ: (item.co_che_man_pj || tl.coCheManPJ || undefined) as CoCheManPJ | undefined,
     khachHang: item.khach_hang || item.khachHang,
     loaiSP: item.loai_sp || item.loaiSP,
     maSP: item.ma_sp || item.maSp || item.maSP,
@@ -1537,6 +1554,8 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         ghiChuKyThuat: lenh.ghiChuKyThuat,
         phuTrachSoDo: lenh.phuTrachSoDo,
         thuongHieu: lenh.thuongHieu,
+        donGiaPhiERP: lenh.donGiaPhiERP,
+        coCheManPJ: lenh.coCheManPJ,
         daAn: Boolean(lenh.daAn),
       }
     };
@@ -1721,6 +1740,8 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
       phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
       thuongHieu: lenh.thuongHieu !== undefined ? lenh.thuongHieu : (currentItem?.thuongHieu ?? existingTaiLieu.thuongHieu),
+      donGiaPhiERP: lenh.donGiaPhiERP !== undefined ? lenh.donGiaPhiERP : (currentItem?.donGiaPhiERP ?? existingTaiLieu.donGiaPhiERP),
+      coCheManPJ: lenh.coCheManPJ !== undefined ? lenh.coCheManPJ : (currentItem?.coCheManPJ ?? existingTaiLieu.coCheManPJ),
       daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
     };
     const nextList = baseList.map((item) => item.id === id ? {

@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 import { useDanhMucSP, type SanPham } from "@/lib/data/danh-muc-sp-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
+import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { SearchableCustomerSelect } from "@/components/ui/SearchableCustomerSelect";
 import {
   type Order, type OrderItem, type OrderPayment, type OrderShipping,
@@ -21,11 +22,12 @@ import {
   LOAI_DON_HANG_LABELS, TEP_KHACH_HANG_LABELS, PHUONG_THUC_THANH_TOAN_LABELS, PHUONG_THUC_VAN_CHUYEN_LABELS,
   KENH_BAN_SAN_OPTIONS, NGAN_HANG_OPTIONS,
 } from "./types";
-import { BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
+import { BrandLogoBadge, BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
 import { useDonHang } from "@/lib/data/don-hang-store";
 import {
   createEmptyOrder, createOrderItemFromVariant, createEmptyPayment, generateMaDH,
   calcOrderTotal, calcPaidTotal, calcOrderRemain, calcOrderQty, recalcItem, detectTepKhachHang, detectThuongHieuOrder,
+  detectOrderItemBrand, normalizeThuongHieuOrder, splitOrderRevenueByBrand,
   extractOrderSeq, commitOrderSeq,
 } from "./helpers";
 import { generateVariants, mauToCode, type ProductVariant } from "@/lib/data/product-variants";
@@ -48,6 +50,7 @@ interface Props {
 export default function OrderFormModal({ open, onClose, initial, isNewOrder, onSave }: Props) {
   const { dsSanPham } = useDanhMucSP();
   const { list: dsKhachHang } = useKhachHang();
+  const { list: dsNhanSu } = useNhanSu();
   const { dsOrder } = useDonHang();
   // Mã đơn đang có - để sinh mã mới chạy tuần tự, không đụng mã cũ
   const dsMaDaCo = useMemo(() => dsOrder.map((o) => o.maDH).filter(Boolean), [dsOrder]);
@@ -131,6 +134,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         soLuong: 1,
         donGia: sp.giaBanDuKien,
         thanhTien: sp.giaBanDuKien,
+        thuongHieuSP: normalizeThuongHieuOrder(sp.thuongHieu),
       };
       setOrder((o) => ({ ...o, items: [...o.items, newItem] }));
       return;
@@ -143,6 +147,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       size: firstVariant.size,
       sku: firstVariant.maSKU,
       donGia: sp.giaBanDuKien,
+      thuongHieuSP: normalizeThuongHieuOrder(sp.thuongHieu),
     })] }));
   };
 
@@ -198,6 +203,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         size: targetSize,
         sku: variantId,
         donGia,
+        thuongHieuSP: normalizeThuongHieuOrder(sp.thuongHieu),
       });
       newItem.soLuong = soLuong;
       newItem.thanhTien = soLuong * donGia;
@@ -210,7 +216,11 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
   // ============================================
 
   const addPayment = (phuongThuc: PhuongThucThanhToan = "tien-mat") => {
-    setOrder((o) => ({ ...o, payments: [...o.payments, createEmptyPayment(phuongThuc)] }));
+    const defaultWallet = order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham);
+    setOrder((o) => ({
+      ...o,
+      payments: [...o.payments, { ...createEmptyPayment(phuongThuc), viNhanTien: defaultWallet }],
+    }));
   };
 
   const updatePayment = (id: string, patch: Partial<OrderPayment>) => {
@@ -372,7 +382,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         {/* BODY */}
         <div className="flex-1 overflow-y-auto p-6">
           {activeTab === "info" && (
-            <InfoTab order={order} onChange={updateOrder} dsKhachHang={dsKhachHang} dsSanPham={dsSanPham} />
+            <InfoTab order={order} onChange={updateOrder} dsKhachHang={dsKhachHang} dsSanPham={dsSanPham} dsNhanSu={dsNhanSu} />
           )}
 
           {activeTab === "items" && (
@@ -393,6 +403,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
                   soLuong: 1,
                   donGia: 0,
                   thanhTien: 0,
+                  thuongHieuSP: order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham),
                 };
                 setOrder((o) => ({ ...o, items: [...o.items, newItem] }));
               }}
@@ -454,7 +465,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
 // TAB 1: THONG TIN KHACH HANG + LOAI DON
 // ============================================
 
-function InfoTab({ order, onChange, dsKhachHang, dsSanPham }: { order: Order; onChange: (p: Partial<Order>) => void; dsKhachHang: any[]; dsSanPham: SanPham[] }) {
+function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order: Order; onChange: (p: Partial<Order>) => void; dsKhachHang: any[]; dsSanPham: SanPham[]; dsNhanSu: any[] }) {
   const orderTypes: LoaiDonHang[] = ["ban-le", "ban-si", "ban-lo", "tiktok", "shopee", "dat-may"];
   const currentBrand = order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham);
   return (
@@ -679,6 +690,93 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham }: { order: Order; on
         />
       </div>
 
+      {/* Nhân sự bán hàng & Đối soát bán chéo */}
+      <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+            Nhân sự bán hàng &amp; Bán chéo thương hiệu
+          </label>
+          <span className="text-[11px] text-slate-500">Tách hoa hồng / thu hộ khi sale bán chéo</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Sale phụ trách đơn
+            </label>
+            <select
+              value={order.nguoiBan || ""}
+              onChange={(e) => {
+                const name = e.target.value;
+                const matched = dsNhanSu.find((nv) => (nv.hoTen || nv.ten) === name);
+                onChange({
+                  nguoiBan: name || undefined,
+                  nguoiBanMa: matched?.maNV || matched?.ma || undefined,
+                });
+              }}
+              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-medium"
+            >
+              <option value="">-- Chọn nhân sự / Mặc định --</option>
+              {dsNhanSu.map((nv) => {
+                const label = nv.hoTen || nv.ten || nv.maNV;
+                return (
+                  <option key={nv.maNV || nv.id || label} value={label}>
+                    {label} {nv.boPhan ? `(${nv.boPhan})` : ""}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Nhân sự thuộc team
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([
+                { id: "Polomimin" as const, label: "Polomimin" },
+                { id: "ManPJ" as const, label: "Man PJ" },
+              ]).map((t) => {
+                const teamActive = (order.thuongHieuNhanSu || currentBrand) === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onChange({ thuongHieuNhanSu: t.id })}
+                    className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${
+                      teamActive
+                        ? t.id === "Polomimin"
+                          ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                          : "border-indigo-500 bg-indigo-50 text-indigo-700"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              % Hoa hồng bán chéo (nếu có)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={0.5}
+              value={order.tyLeHoaHongBanCheo ?? ""}
+              onChange={(e) =>
+                onChange({
+                  tyLeHoaHongBanCheo: e.target.value === "" ? undefined : Math.max(0, Number(e.target.value) || 0),
+                })
+              }
+              placeholder="VD: 5 (%)"
+              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold tabular-nums"
+            />
+          </div>
+        </div>
+      </div>
+
       {/* Ngay dat + Ngay giao */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -893,6 +991,26 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                 </div>
               </div>
 
+              {(() => {
+                const split = splitOrderRevenueByBrand(order, undefined, dsSanPham);
+                if (!split.isMixedBrand) return null;
+                return (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-amber-900">
+                      Đơn hỗn hợp 2 thương hiệu — Hệ thống tự tách doanh thu chuẩn:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                      <span className="font-bold text-emerald-700">
+                        Polomimin: {formatVND(split.polomiminRevenue)} ({split.polomiminQty} SP)
+                      </span>
+                      <span className="font-bold text-indigo-700">
+                        Man PJ: {formatVND(split.manpjRevenue)} ({split.manpjQty} SP)
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="space-y-2.5">
                 {groupedItems.map((grp) => {
                   if (grp.isCustom && grp.customItem) {
@@ -947,7 +1065,7 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                 placeholder="Nhập tên sản phẩm ngoài"
                                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm font-bold focus:ring-2 focus:ring-cyan-500 outline-none shadow-sm transition"
                               />
-                              <div className="flex gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <input 
                                   type="text" 
                                   value={item.sku || ""} 
@@ -955,6 +1073,20 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                   placeholder="Mã SP (không bắt buộc)"
                                   className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs focus:ring-2 focus:ring-cyan-500 outline-none shadow-sm transition"
                                 />
+                                {(() => {
+                                  const itemBrand = detectOrderItemBrand(item, dsSanPham, order.thuongHieu || "Polomimin");
+                                  const nextBrand: ThuongHieuOrder = itemBrand === "Polomimin" ? "ManPJ" : "Polomimin";
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => onUpdateItem(item.id, { thuongHieuSP: nextBrand })}
+                                      title="Click để chuyển thương hiệu dòng SP (Polomimin ↔ Man PJ)"
+                                      className="shrink-0 hover:opacity-80 transition"
+                                    >
+                                      <BrandLogoBadge thuongHieu={itemBrand} size="xs" />
+                                    </button>
+                                  );
+                                })()}
                               </div>
                             </div>
                           </div>
@@ -1017,8 +1149,27 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                           <div className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate" title={grp.spTen}>
                             {grp.spTen}
                           </div>
-                          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                            {grp.mauTen || "Màu mặc định"}
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                              {grp.mauTen || "Màu mặc định"}
+                            </span>
+                            {(() => {
+                              const firstItem = grp.items[0];
+                              const grpBrand = firstItem
+                                ? detectOrderItemBrand(firstItem, dsSanPham, order.thuongHieu || "Polomimin")
+                                : normalizeThuongHieuOrder(grp.sp?.thuongHieu) || order.thuongHieu || "Polomimin";
+                              const nextBrand: ThuongHieuOrder = grpBrand === "Polomimin" ? "ManPJ" : "Polomimin";
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => grp.items.forEach((it) => onUpdateItem(it.id, { thuongHieuSP: nextBrand }))}
+                                  title="Click để chuyển thương hiệu nhóm SP (Polomimin ↔ Man PJ)"
+                                  className="shrink-0 hover:opacity-80 transition"
+                                >
+                                  <BrandLogoBadge thuongHieu={grpBrand} size="xs" />
+                                </button>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -1825,6 +1976,15 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
                       onChange={(e) => onUpdatePayment(p.id, { ngayThanhToan: e.target.value })}
                       className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
                     />
+                    <select
+                      value={p.viNhanTien || order.thuongHieu || "Polomimin"}
+                      onChange={(e) => onUpdatePayment(p.id, { viNhanTien: e.target.value as ThuongHieuOrder })}
+                      title="Ví / tài khoản thực nhận tiền từ khách"
+                      className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-bold"
+                    >
+                      <option value="Polomimin">Ví Polomimin</option>
+                      <option value="ManPJ">Ví Man PJ</option>
+                    </select>
                     <button
                       onClick={() => onRemovePayment(p.id)}
                       className="p-1.5 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30"

@@ -15,7 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
-import type { LenhCat } from "@/lib/data/lenh-cat-store";
+import { CO_CHE_MAN_PJ_LABELS, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
@@ -73,6 +73,43 @@ function CostSummary({ lc }: { lc: LenhCat }) {
           )}
         </div>
       </div>
+
+      {lc.thuongHieu === "ManPJ" && (() => {
+        const qtyForErp = cost.soLuongThucTe > 0 ? cost.soLuongThucTe : cost.soLuongKeHoach;
+        const unitFee = Number(lc.donGiaPhiERP) || 0;
+        const erpTotal = unitFee * qtyForErp;
+        const coChe = lc.coCheManPJ || "tinh-ho-khong-chi";
+        const mustRecover = coChe === "chi-ho-thu-lai" ? cost.tongGiaVon + erpTotal : erpTotal;
+
+        return (
+          <div className="rounded-2xl border border-indigo-200 bg-indigo-50/80 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-indigo-900">
+                Đối soát vận hành ERP · Man PJ
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white text-indigo-700 border border-indigo-200">
+                {CO_CHE_MAN_PJ_LABELS[coChe]}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+              <div className="rounded-xl bg-white border border-indigo-100 p-2.5">
+                <div className="text-[11px] text-slate-500">Phí ERP ({qtyForErp.toLocaleString("vi-VN")} SP × {formatVND(unitFee)})</div>
+                <div className="text-sm font-extrabold text-indigo-700 mt-0.5">{formatVND(erpTotal)}</div>
+              </div>
+              <div className="rounded-xl bg-white border border-indigo-100 p-2.5">
+                <div className="text-[11px] text-slate-500">Giá vốn SX lô Man PJ (NVL + Gia công)</div>
+                <div className="text-sm font-bold text-slate-800 mt-0.5">{formatVND(cost.tongGiaVon)}</div>
+              </div>
+              <div className="rounded-xl bg-white border border-emerald-200 p-2.5">
+                <div className="text-[11px] text-slate-500">
+                  {coChe === "chi-ho-thu-lai" ? "Tổng phải thu từ Man PJ" : "Phí ERP thực thu Man PJ"}
+                </div>
+                <div className="text-sm font-extrabold text-emerald-700 mt-0.5">{formatVND(mustRecover)}</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Thanh cơ cấu tỷ trọng chi phí */}
       {cost.tongGiaVon > 0 && (

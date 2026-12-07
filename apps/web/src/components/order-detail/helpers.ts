@@ -145,6 +145,7 @@ export function createOrderItemFromVariant(variant: {
   size?: string;
   sku?: string;
   donGia: number;
+  thuongHieuSP?: ThuongHieuOrder;
 }): OrderItem {
   return {
     id: uuid(),
@@ -158,6 +159,7 @@ export function createOrderItemFromVariant(variant: {
     soLuong: 1,
     donGia: variant.donGia,
     thanhTien: variant.donGia,
+    ...(variant.thuongHieuSP ? { thuongHieuSP: variant.thuongHieuSP } : {}),
   };
 }
 
@@ -302,6 +304,185 @@ export function calcOrderPaidAmount(order: Partial<Order>): number {
 export function calcOrderRemainingDebt(order: Partial<Order>): number {
   if (!order) return 0;
   return Math.max(0, calcOrderRevenueTotal(order) - calcOrderPaidAmount(order));
+}
+
+export interface ProductBrandLookup {
+  id?: string;
+  maSP?: string;
+  tenSP?: string;
+  thuongHieu?: string;
+}
+
+/**
+ * Xác định thương hiệu cho từng dòng sản phẩm trong đơn (`OrderItem`):
+ * 1. `item.thuongHieuSP` chọn trực tiếp trên dòng hàng.
+ * 2. `spList` (Danh mục SP theo `spId` hoặc `spTen`).
+ * 3. Từ khóa `"man pj"`, `"manpj"`, `"mpj"`, `"tina"` trong tên SP/SKU.
+ * 4. Fallback về `fallbackBrand` (hoặc `"Polomimin"`).
+ */
+export function detectOrderItemBrand(
+  item: Partial<OrderItem>,
+  spList?: ProductBrandLookup[],
+  fallbackBrand: ThuongHieuOrder = "Polomimin"
+): ThuongHieuOrder {
+  const explicit = normalizeThuongHieuOrder(item.thuongHieuSP);
+  if (explicit) return explicit;
+
+  if (spList && spList.length > 0) {
+    const sp = spList.find(
+      (s) =>
+        (item.spId && (s.maSP === item.spId || s.id === item.spId)) ||
+        (item.spTen && s.tenSP && s.tenSP.trim().toLowerCase() === item.spTen.trim().toLowerCase())
+    );
+    const catalogBrand = normalizeThuongHieuOrder(sp?.thuongHieu);
+    if (catalogBrand) return catalogBrand;
+  }
+
+  const text = `${item.spTen || ""} ${item.sku || ""}`.toLowerCase();
+  if (text.includes("man pj") || text.includes("manpj") || text.includes("mpj") || text.includes("tina")) {
+    return "ManPJ";
+  }
+
+  return fallbackBrand;
+}
+
+export interface OrderBrandRevenueSplit {
+  polomiminRevenue: number;
+  manpjRevenue: number;
+  totalRevenue: number;
+  isMixedBrand: boolean;
+  brands: ThuongHieuOrder[];
+  polomiminQty: number;
+  manpjQty: number;
+}
+
+/**
+ * Tách chính xác doanh thu đơn hàng sang 2 thương hiệu `Polomimin` vs `ManPJ`
+ * ở cấp TỪNG DÒNG SẢN PHẨM (`OrderItem`), bảo toàn tổng cộng 100% đến từng đồng
+ * kể cả khi đơn hàng có chứa VAT/phí ship/giảm giá hoặc chứa hàng của cả 2 thương hiệu.
+ */
+export function splitOrderRevenueByBrand(
+  order: Partial<Order>,
+  khList?: KhachHangUI[],
+  spList?: ProductBrandLookup[]
+): OrderBrandRevenueSplit {
+  const totalRevenue = calcOrderRevenueTotal(order);
+  const orderBrand = detectThuongHieuOrder(order, khList, spList);
+  const items: OrderItem[] = Array.isArray(order.items) ? order.items : [];
+
+  if (items.length === 0) {
+    const qty = Number(order.soLuong) || 0;
+    return orderBrand === "ManPJ"
+      ? {
+          polomiminRevenue: 0,
+          manpjRevenue: totalRevenue,
+          totalRevenue,
+          isMixedBrand: false,
+          brands: ["ManPJ"],
+          polomiminQty: 0,
+          manpjQty: qty,
+        }
+      : {
+          polomiminRevenue: totalRevenue,
+          manpjRevenue: 0,
+          totalRevenue,
+          isMixedBrand: false,
+          brands: ["Polomimin"],
+          polomiminQty: qty,
+          manpjQty: 0,
+        };
+  }
+
+  let poloSub = 0;
+  let manpjSub = 0;
+  let poloQty = 0;
+  let manpjQty = 0;
+  let hasPoloItem = false;
+  let hasManpjItem = false;
+
+  for (const it of items) {
+    const itemBrand = detectOrderItemBrand(it, spList, orderBrand);
+    const qty = Number(it.soLuong) || 0;
+    const lineVal = Math.max(0, Number(it.thanhTien) || qty * (Number(it.donGia) || 0));
+    if (itemBrand === "ManPJ") {
+      manpjSub += lineVal;
+      manpjQty += qty;
+      hasManpjItem = true;
+    } else {
+      poloSub += lineVal;
+      poloQty += qty;
+      hasPoloItem = true;
+    }
+  }
+
+  const combinedSub = poloSub + manpjSub;
+  if (!hasManpjItem) {
+    return {
+      polomiminRevenue: totalRevenue,
+      manpjRevenue: 0,
+      totalRevenue,
+      isMixedBrand: false,
+      brands: ["Polomimin"],
+      polomiminQty: poloQty,
+      manpjQty: 0,
+    };
+  }
+  if (!hasPoloItem) {
+    return {
+      polomiminRevenue: 0,
+      manpjRevenue: totalRevenue,
+      totalRevenue,
+      isMixedBrand: false,
+      brands: ["ManPJ"],
+      polomiminQty: 0,
+      manpjQty: manpjQty,
+    };
+  }
+
+  const polomiminRevenue =
+    combinedSub > 0 ? Math.round((totalRevenue * poloSub) / combinedSub) : Math.round(totalRevenue / 2);
+  const manpjRevenue = Math.max(0, totalRevenue - polomiminRevenue);
+
+  return {
+    polomiminRevenue,
+    manpjRevenue,
+    totalRevenue,
+    isMixedBrand: true,
+    brands: ["Polomimin", "ManPJ"],
+    polomiminQty: poloQty,
+    manpjQty: manpjQty,
+  };
+}
+
+/**
+ * Thống kê tiền thực nhận trên đơn phân tách theo `viNhanTien` (`Polomimin` vs `ManPJ`).
+ */
+export function resolveOrderCashCustody(
+  order: Partial<Order>,
+  khList?: KhachHangUI[],
+  spList?: ProductBrandLookup[]
+): { paidInPolomiminWallet: number; paidInManpjWallet: number } {
+  const defaultWallet = detectThuongHieuOrder(order, khList, spList);
+  const payments: OrderPayment[] = Array.isArray(order.payments) ? order.payments : [];
+
+  if (payments.length === 0) {
+    const fallbackPaid = Number(order.tienCoc) || 0;
+    return defaultWallet === "ManPJ"
+      ? { paidInPolomiminWallet: 0, paidInManpjWallet: fallbackPaid }
+      : { paidInPolomiminWallet: fallbackPaid, paidInManpjWallet: 0 };
+  }
+
+  let paidInPolomiminWallet = 0;
+  let paidInManpjWallet = 0;
+  for (const p of payments) {
+    const amt = Number(p.soTien) || 0;
+    if (amt <= 0) continue;
+    const wallet = normalizeThuongHieuOrder(p.viNhanTien) || defaultWallet;
+    if (wallet === "ManPJ") paidInManpjWallet += amt;
+    else paidInPolomiminWallet += amt;
+  }
+
+  return { paidInPolomiminWallet, paidInManpjWallet };
 }
 
 /** Còn lại phải thanh toán */

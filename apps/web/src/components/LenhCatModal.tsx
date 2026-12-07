@@ -56,9 +56,10 @@ import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import {
   type LenhCat, type LoaiSP, type MauVai, type LenhCatPhuLieu,
   type PhanCongGiaCong, type TrangThaiLenhCat, type LoaiLenh,
-  type ChiPhiCoDinh, type BangCOGS, type ThuongHieuLenhCat,
+  type ChiPhiCoDinh, type BangCOGS, type ThuongHieuLenhCat, type CoCheManPJ,
   LOAI_SP_LABELS,
   THUONG_HIEU_LABELS,
+  CO_CHE_MAN_PJ_LABELS,
   useLenhCat,
   generateLenhCatId,
 } from "@/lib/data/lenh-cat-store";
@@ -1134,6 +1135,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         setKhachHang(editing.khachHang || "");
         setLoaiSP(editing.loaiSP);
         setThuongHieu(editing.thuongHieu || "");
+        setDonGiaPhiERP(editing.donGiaPhiERP !== undefined ? editing.donGiaPhiERP : "");
+        setCoCheManPJ(editing.coCheManPJ || "tinh-ho-khong-chi");
         setMaSP(editing.maSP);
         setTenSP(editing.tenSP);
         setTongSL(editing.tongSL);
@@ -1289,6 +1292,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       loadedEditId.current = null;
       loadedEditHash.current = "";
       hasAdjustedOldDataRef.current = false;
+      setDonGiaPhiERP("");
+      setCoCheManPJ("tinh-ho-khong-chi");
     }
   }, [isOpen]);
 
@@ -1357,6 +1362,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const [khachHang, setKhachHang] = useState("");
   const [loaiSP, setLoaiSP] = useState<LoaiSP>("BoTru");
   const [thuongHieu, setThuongHieu] = useState<ThuongHieuLenhCat | "">("");
+  const [donGiaPhiERP, setDonGiaPhiERP] = useState<number | "">("");
+  const [coCheManPJ, setCoCheManPJ] = useState<CoCheManPJ>("tinh-ho-khong-chi");
   const isBo = (loaiSP || "").toLowerCase().includes("bo");
   const [maSP, setMaSP] = useState("");
   const [tenSP, setTenSP] = useState("");
@@ -2937,6 +2944,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         khachHang: loaiLenh === "HangDat" ? khachHang : undefined,
         loaiSP,
         thuongHieu: thuongHieu || undefined,
+        donGiaPhiERP: thuongHieu === "ManPJ" ? (Number(donGiaPhiERP) || 0) : undefined,
+        coCheManPJ: thuongHieu === "ManPJ" ? coCheManPJ : undefined,
         maSP,
         tenSP,
         tongSL: Number(tongSL) || 0,
@@ -3006,6 +3015,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         khachHang: loaiLenh === "HangDat" ? khachHang : undefined,
         loaiSP,
         thuongHieu: thuongHieu || undefined,
+        donGiaPhiERP: thuongHieu === "ManPJ" ? (Number(donGiaPhiERP) || 0) : undefined,
+        coCheManPJ: thuongHieu === "ManPJ" ? coCheManPJ : undefined,
         maSP,
         tenSP,
         tongSL: Number(tongSL) || 0,
@@ -3585,6 +3596,44 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   </select>
                 </div>
               </div>
+
+              {thuongHieu === "ManPJ" && (
+                <div className="mt-3 p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-indigo-900 block mb-1">
+                      Phí vận hành ERP ăn trên 1 SP (VND/SP)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step={500}
+                        value={donGiaPhiERP}
+                        onChange={(e) => setDonGiaPhiERP(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))}
+                        placeholder="VD: 10000"
+                        className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-sm font-bold text-indigo-800 focus:ring-2 focus:ring-indigo-500 outline-none tabular-nums"
+                      />
+                      <span className="shrink-0 text-xs font-bold text-indigo-700 bg-white px-2.5 py-2 rounded-lg border border-indigo-200 tabular-nums whitespace-nowrap">
+                        Thu ERP: {formatVNDShort((Number(donGiaPhiERP) || 0) * ((Number(tongSLThucTe) || Number(tongSL) || 0)))}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-indigo-900 block mb-1">
+                      Cơ chế công nợ gia công &amp; NVL Man PJ
+                    </label>
+                    <select
+                      value={coCheManPJ}
+                      onChange={(e) => setCoCheManPJ(e.target.value as CoCheManPJ)}
+                      className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-lg text-xs sm:text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    >
+                      {(Object.entries(CO_CHE_MAN_PJ_LABELS) as [CoCheManPJ, string][]).map(([k, v]) => (
+                        <option key={k} value={k}>{v}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* PHẦN C: KẾ HOẠCH THỜI GIAN, SẢN LƯỢNG & NHÂN SỰ (4 Cột chuẩn hóa) */}
