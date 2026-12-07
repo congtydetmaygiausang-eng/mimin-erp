@@ -8,9 +8,10 @@ import {
   Users, Search, Phone, MapPin, Building2, CreditCard, FileText,
   CheckCircle2, XCircle, Briefcase, Scissors, Shirt,
   Hash, Banknote, Shield, AlertTriangle, X, Plus, Edit2, Trash2, Star,
-  Layers, Wallet, Eye
+  Layers, Wallet, Eye, Printer, Download
 } from "lucide-react";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong, type LoaiDoiTac } from "@/lib/doi-tac-gia-cong";
+import { buildDoiTacA4PrintHtml } from "@/lib/doi-tac-a4-print";
 import { formatVNDShort } from "@/lib/data/real-data";
 import { usePermission } from "@/components/PermissionGuard";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
@@ -142,6 +143,34 @@ export default function DoiTacGiaCongPage() {
 
             {/* Action buttons */}
             <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  const html = buildDoiTacA4PrintHtml(list);
+                  const w = window.open("", "_blank");
+                  if (!w) {
+                    toast.error("Trình duyệt đang chặn popup, vui lòng cho phép mở cửa sổ in.");
+                    return;
+                  }
+                  w.document.open();
+                  w.document.write(html);
+                  w.document.close();
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold text-xs md:text-sm backdrop-blur-sm transition cursor-pointer"
+                title="Mở bản in khổ A4 vừa khít toàn bộ đối tác gia công"
+              >
+                <Printer className="w-4 h-4" />
+                In danh sách A4
+              </button>
+              <a
+                href="/downloads/Danh_Sach_Doi_Tac_Gia_Cong_A4.pdf"
+                download="Danh_Sach_Doi_Tac_Gia_Cong_A4.pdf"
+                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-300/20 hover:bg-amber-300/30 text-amber-100 border border-amber-200/35 font-bold text-xs md:text-sm backdrop-blur-sm transition"
+                title="Tải file PDF khổ A4 chuẩn để in trực tiếp"
+              >
+                <Download className="w-4 h-4" />
+                Tải PDF A4
+              </a>
               <button
                 onClick={() => setShowForm({ mode: "add" })}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer"

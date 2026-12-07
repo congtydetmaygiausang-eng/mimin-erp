@@ -117,7 +117,12 @@ export function PhuLieuRowIcon({
 
   const catStyle = CATEGORY_ICON_STYLE[visual.categoryKind];
   const CatIcon = catStyle.Icon;
-  const showRealThumb = visual.isRealPhoto && !imgError;
+  const rawSku = (item.maPL || "").trim();
+  const isManualFreeText = !rawSku || rawSku.toUpperCase().startsWith("PL-MOI-");
+  // Luôn ưu tiên hiển thị trực tiếp ảnh thật từ Kho phụ liệu; nếu vật tư liên kết kho chưa có ảnh chụp riêng
+  // thì hiển thị luôn ảnh thẻ nhận diện Kho phụ liệu (giống hệt bên trang Kho phụ liệu) thay vì chỉ hiện icon vector.
+  const canRenderWarehouseImage =
+    !imgError && (visual.isRealPhoto || Boolean(item.matchedKho) || !isManualFreeText);
 
   const titleText = item.tenPL || item.matchedKho?.tenVT || item.maPL || "Chưa chọn nguyên liệu";
 
@@ -127,15 +132,17 @@ export function PhuLieuRowIcon({
       onClick={onClick}
       title={`${titleText} — Bấm để xem hình & thông tin từ Kho phụ liệu`}
       aria-label={`Xem hình phụ liệu ${titleText}`}
-      className={`relative w-9 h-9 rounded-lg border shrink-0 overflow-hidden flex items-center justify-center transition group cursor-pointer shadow-2xs ${
-        showRealThumb
+      className={`relative w-10 h-9 rounded-lg border shrink-0 overflow-hidden flex items-center justify-center transition group cursor-pointer shadow-2xs ${
+        visual.isRealPhoto && !imgError
           ? "border-emerald-300 bg-white hover:ring-2 hover:ring-emerald-400"
-          : `${catStyle.bg} ${catStyle.border} ${catStyle.fg} hover:ring-2 hover:ring-teal-400`
+          : canRenderWarehouseImage
+            ? "border-teal-300 bg-white hover:ring-2 hover:ring-teal-400"
+            : `${catStyle.bg} ${catStyle.border} ${catStyle.fg} hover:ring-2 hover:ring-teal-400`
       }`}
     >
-      {showRealThumb ? (
+      {canRenderWarehouseImage ? (
         <img
-          src={visual.realPhotoUrl}
+          src={visual.previewImageUrl}
           alt={titleText}
           onError={() => setImgError(true)}
           className="w-full h-full object-cover"
@@ -150,10 +157,10 @@ export function PhuLieuRowIcon({
       </span>
 
       {/* Synced photo indicator dot */}
-      {item.matchedKho && (
+      {(item.matchedKho || visual.isRealPhoto) && (
         <span
           className={`absolute bottom-0.5 right-0.5 w-2 h-2 rounded-full ring-1 ring-white ${
-            showRealThumb ? "bg-emerald-500" : "bg-sky-500"
+            visual.isRealPhoto && !imgError ? "bg-emerald-500" : "bg-sky-500"
           }`}
         />
       )}
@@ -204,10 +211,12 @@ export function PhuLieuPreviewModal({
         const { data } = await supabase
           .from("kho")
           .select("sku, ghi_chu")
-          .eq("sku", target.maPL.trim())
-          .maybeSingle();
+          .ilike("sku", target.maPL.trim())
+          .limit(1);
         if (cancelled) return;
-        const row = data as { sku?: string | null; ghi_chu?: string | null } | null;
+        const row = (Array.isArray(data) ? data[0] : data) as
+          | { sku?: string | null; ghi_chu?: string | null }
+          | null;
         if (row?.ghi_chu) {
           const parsed = parseAccessoryNote(row.ghi_chu);
           if (parsed.imageUrl) {

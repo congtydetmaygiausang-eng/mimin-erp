@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { KhoAccessoryItem } from "../../app/(main)/kho-phu-lieu/accessory-utils";
 import {
+  normalizeAccessoryImagesMap,
   resolvePhuLieuCategoryKind,
   resolvePhuLieuVisual,
 } from "./phu-lieu-visual-utils";
@@ -62,7 +63,15 @@ test("resolvePhuLieuVisual prefers hydrated Supabase photo, then kho hinhAnh, ig
   assert.equal(noteRes.isRealPhoto, true);
   assert.equal(noteRes.realPhotoUrl, "https://cdn.example.com/the-bai.jpg");
 
-  // 3. No real photo -> falls back to generated SVG card for preview, keeping isRealPhoto = false
+  // 3b. normalizeAccessoryImagesMap handles mixed-case keys cleanly
+  const normalized = normalizeAccessoryImagesMap({
+    DayKeo: "https://cdn.example.com/day-keo.jpg",
+    legacy: "/kho-vai-moi/swatch_1.jpg",
+  });
+  assert.equal(normalized.DAYKEO, "https://cdn.example.com/day-keo.jpg");
+  assert.equal(normalized.LEGACY, undefined);
+
+  // 4. No real photo -> falls back to generated SVG card for preview, keeping isRealPhoto = false
   const noPhotoKho = makeKhoItem({
     maVT: "GIAYCOTRON",
     tenVT: "Giấy cổ tròn",

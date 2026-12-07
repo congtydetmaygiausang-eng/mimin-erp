@@ -78,6 +78,25 @@ export interface ResolvedPhuLieuVisual {
 }
 
 /**
+ * Normalizes cached Kho Phụ Liệu image map keys to uppercase trimmed SKUs,
+ * dropping empty strings and generic legacy fabric swatch URLs.
+ */
+export function normalizeAccessoryImagesMap(
+  raw?: Record<string, string> | null
+): Record<string, string> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const cleanKey = (key || "").trim().toUpperCase();
+    const cleanVal = typeof val === "string" ? val.trim() : "";
+    if (cleanKey && cleanVal && !isGenericFabricSwatchUrl(cleanVal)) {
+      out[cleanKey] = cleanVal;
+    }
+  }
+  return out;
+}
+
+/**
  * Resolves the live accessory photo from Kho Phụ Liệu (hydrated Supabase notes,
  * cached `hinhAnh`, or `ghiChu`), falling back to a generated product card URL
  * for the preview modal while flagging `isRealPhoto: false`.
@@ -89,12 +108,17 @@ export function resolvePhuLieuVisual(params: {
   matchedKho?: KhoAccessoryItem;
   hydratedImages?: Record<string, string>;
 }): ResolvedPhuLieuVisual {
-  const skuKey = (params.maPL || "").trim().toUpperCase();
+  const rawSku = (params.maPL || "").trim();
+  const skuKey = rawSku.toUpperCase();
   const matched = params.matchedKho;
+  const matchedRawSku = (matched?.maVT || "").trim();
+  const matchedUpperSku = matchedRawSku.toUpperCase();
 
   const candidates = [
     skuKey ? params.hydratedImages?.[skuKey] : "",
-    matched?.maVT ? params.hydratedImages?.[matched.maVT.trim().toUpperCase()] : "",
+    rawSku ? params.hydratedImages?.[rawSku] : "",
+    matchedUpperSku ? params.hydratedImages?.[matchedUpperSku] : "",
+    matchedRawSku ? params.hydratedImages?.[matchedRawSku] : "",
     matched?.hinhAnh || "",
     parseAccessoryNote(matched?.ghiChu).imageUrl,
   ];
