@@ -2,7 +2,7 @@
 // Tach tu page.tsx (2026-08-05 - toi uu B.4)
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { CreditCard, FileText, AlertTriangle, CheckCircle2, Clock, RefreshCw, TrendingUp } from "lucide-react";
+import { CreditCard, FileText, AlertTriangle, CheckCircle2, Clock, RefreshCw, TrendingUp, ArrowLeft, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { supabase as sb } from "@/lib/supabase/client";
 import { Card, KPICard, Row } from "./ui-blocks";
@@ -105,100 +105,229 @@ export function CongNoView() {
   };
 
   const tongConNo = groups.reduce((s, g) => s + g.conNo, 0);
+  const tongPhatSinh = groups.reduce((s, g) => s + g.phatSinh, 0);
+  const tongDaTra = groups.reduce((s, g) => s + g.daTra, 0);
 
   return (
-    <div className="space-y-3 p-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold flex items-center gap-2">
-          <CreditCard className="w-5 h-5 text-rose-500" /> Công nợ gia công dệt · nhuộm
-        </h2>
-        <button onClick={() => openAdd()} className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700">
-          ➕ Thêm khoản
+    <div className="space-y-5">
+      {/* Header action bar chuẩn Vải Thành Phẩm */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+        <div>
+          <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 text-slate-900">
+            <CreditCard className="w-5 h-5 text-teal-700" />
+            <span>Công nợ gia công dệt · nhuộm</span>
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Tự động ghi khi lệnh dệt-nhuộm hoàn thành tất cả màu. Có thể thêm, sửa hoặc thanh toán từng khoản.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => openAdd()}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-teal-800 transition cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Thêm khoản nợ</span>
         </button>
       </div>
-      <p className="text-xs opacity-60 -mt-2">Tự động ghi khi lệnh dệt-nhuộm hoàn thành tất cả màu. Có thể thêm/sửa/xóa thủ công.</p>
 
       {selectedGroup ? (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <button onClick={() => setSelected(null)} className="text-sm text-blue-600">← Quay lại</button>
-            <button onClick={() => openAdd(selectedGroup.ncc_id, selectedGroup.ten_ncc)}
-              className="inline-flex items-center gap-1 rounded-lg bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-200">
-              ➕ Thêm khoản cho NCC này
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-teal-400 hover:text-teal-800 shadow-xs transition cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Quay lại danh sách NCC</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openAdd(selectedGroup.ncc_id, selectedGroup.ten_ncc)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-50 border border-teal-200 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm khoản cho NCC này</span>
             </button>
           </div>
-          <div className="card p-3 bg-rose-50 dark:bg-rose-900/20">
-            <div className="font-bold">{selectedGroup.ten_ncc}</div>
-            <div className="grid grid-cols-3 gap-2 mt-2 text-xs">
+
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Đối tác gia công</div>
+                <div className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{selectedGroup.ten_ncc}</div>
+              </div>
+              <span className="rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-xs font-mono font-bold text-teal-700">
+                {selectedGroup.rows.length} khoản
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
               <Card label="Phát sinh" v={selectedGroup.phatSinh} c="blue" />
               <Card label="Đã trả" v={selectedGroup.daTra} c="emerald" />
               <Card label="Còn nợ" v={selectedGroup.conNo} c="rose" />
             </div>
           </div>
-          <h3 className="font-semibold text-sm mt-3">📋 Chi tiết khoản ({selectedGroup.rows.length})</h3>
-          {selectedGroup.rows.map((c) => {
-            const conNo = c.so_tien - (c.so_tien_da_tra || 0);
-            return (
-              <div key={c.id} className="card p-2 text-xs">
-                <div className="flex justify-between items-start">
-                  <span className="font-mono font-bold">{c.lenh_id} · {c.loai === "Det" ? "Dệt" : "Nhuộm"}</span>
-                  <div className="flex items-center gap-1">
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded text-white ${
-                      c.trang_thai === "DaThanhToan" ? "bg-emerald-500" :
-                      c.trang_thai === "DaThanhToanMotPhan" ? "bg-amber-500" : "bg-rose-500"
-                    }`}>
-                      {c.trang_thai === "DaThanhToan" ? "Đã trả" : c.trang_thai === "DaThanhToanMotPhan" ? "Trả 1 phần" : "Chưa trả"}
-                    </span>
-                    <button onClick={() => openEdit(c)} className="rounded px-1 py-0.5 text-slate-500 hover:bg-slate-100">✏️</button>
-                    <button onClick={() => deleteCongNo(c.id, `${c.lenh_id} ${c.loai}`)} className="rounded px-1 py-0.5 text-rose-500 hover:bg-rose-50">🗑️</button>
+
+          <h3 className="font-bold text-sm text-slate-800 flex items-center gap-2">
+            <span>Chi tiết các khoản công nợ</span>
+            <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-mono text-slate-600">
+              {selectedGroup.rows.length}
+            </span>
+          </h3>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {selectedGroup.rows.map((c) => {
+              const conNo = c.so_tien - (c.so_tien_da_tra || 0);
+              const badgeCls =
+                c.trang_thai === "DaThanhToan"
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : c.trang_thai === "DaThanhToanMotPhan"
+                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                  : "bg-rose-50 text-rose-700 border-rose-200";
+              return (
+                <div key={c.id} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:border-teal-400 hover:shadow-md transition-all flex flex-col justify-between">
+                  <div>
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">
+                          {c.lenh_id}
+                        </span>
+                        <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[10px] font-bold text-teal-700">
+                          {c.loai === "Det" ? "Dệt" : "Nhuộm"}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${badgeCls}`}>
+                          {c.trang_thai === "DaThanhToan" ? "Đã trả" : c.trang_thai === "DaThanhToanMotPhan" ? "Trả 1 phần" : "Chưa trả"}
+                        </span>
+                        <button type="button" onClick={() => openEdit(c)} className="rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs text-slate-600 hover:bg-slate-100">✏️</button>
+                        <button type="button" onClick={() => deleteCongNo(c.id, `${c.lenh_id} ${c.loai}`)} className="rounded-lg border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-xs text-rose-600 hover:bg-rose-100">🗑️</button>
+                      </div>
+                    </div>
+                    {c.ghi_chu && <div className="text-xs text-slate-500 mt-2">{c.ghi_chu}</div>}
+                    <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-xs">
+                      <div>
+                        <div className="text-[10px] font-semibold text-slate-400">Phát sinh</div>
+                        <div className="font-mono font-bold text-slate-800">{c.so_tien.toLocaleString()}đ</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-semibold text-slate-400">Đã trả</div>
+                        <div className="font-mono font-bold text-emerald-700">{(c.so_tien_da_tra || 0).toLocaleString()}đ</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] font-semibold text-slate-400">Còn nợ</div>
+                        <div className="font-mono font-black text-rose-600">{conNo.toLocaleString()}đ</div>
+                      </div>
+                    </div>
                   </div>
+                  {conNo > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => thanhToan(c)}
+                      className="w-full mt-3 rounded-xl bg-teal-700 hover:bg-teal-800 py-2 text-xs font-bold text-white shadow-xs transition cursor-pointer"
+                    >
+                      💰 Thanh toán khoản này
+                    </button>
+                  )}
                 </div>
-                <div className="opacity-70 text-[10px]">{c.ghi_chu}</div>
-                <div className="mt-1 grid grid-cols-3 gap-1 text-[10px]">
-                  <div>PS: <strong>{c.so_tien.toLocaleString()}</strong></div>
-                  <div>TT: <strong>{(c.so_tien_da_tra || 0).toLocaleString()}</strong></div>
-                  <div>Nợ: <strong className="text-rose-600">{conNo.toLocaleString()}</strong></div>
-                </div>
-                {conNo > 0 && (
-                  <button onClick={() => thanhToan(c)} className="btn-primary text-xs w-full mt-2 bg-emerald-500">
-                    💰 Thanh toán
-                  </button>
-                )}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-4">
           {loading ? (
-            <p className="text-center text-sm opacity-60 py-8">Đang tải...</p>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-8 text-center text-sm text-slate-400 shadow-sm">
+              Đang tải dữ liệu công nợ...
+            </div>
           ) : groups.length === 0 ? (
-            <p className="text-center text-sm opacity-60 py-8">Chưa có công nợ. Hoàn thành lệnh dệt-nhuộm để tự động ghi tại đây.</p>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
+              Chưa có công nợ gia công vải. Hoàn thành lệnh dệt-nhuộm để tự động ghi nhận tại đây.
+            </div>
           ) : (
             <>
-              <div className="card p-3 bg-rose-50 dark:bg-rose-900/20 flex items-center justify-between">
-                <span className="text-sm font-semibold">Tổng còn nợ gia công</span>
-                <span className="text-xl font-bold text-rose-600">{tongConNo.toLocaleString()}đ</span>
-              </div>
-              {groups.map((g) => (
-                <div key={g.ncc_id} onClick={() => setSelected(g.ncc_id)} className="card p-3 cursor-pointer hover:scale-[1.02] transition">
-                  <div className="flex items-center justify-between mb-1">
-                    <div>
-                      <div className="font-bold text-sm">{g.ten_ncc}</div>
-                      <div className="text-[10px] opacity-60">{g.rows.length} khoản</div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-2xl font-bold text-rose-600">{(g.conNo / 1_000_000).toFixed(1)}tr</div>
-                      <div className="text-[10px] opacity-60">còn nợ</div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 text-[10px] mt-2">
-                    <div>PS: {(g.phatSinh / 1_000_000).toFixed(1)}tr</div>
-                    <div>TT: {(g.daTra / 1_000_000).toFixed(1)}tr</div>
-                    <div className="text-rose-600">Nợ: {(g.conNo / 1_000_000).toFixed(1)}tr</div>
+              {/* 3 Thẻ KPI Công Nợ chuẩn Vải Thành Phẩm */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400">Tổng phát sinh</div>
+                  <div className="text-2xl font-mono font-black text-slate-800 mt-1.5">{tongPhatSinh.toLocaleString()}đ</div>
+                  <div className="text-[11px] text-slate-500 mt-1">{groups.length} đối tác gia công</div>
+                </div>
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400">Đã thanh toán</div>
+                  <div className="text-2xl font-mono font-black text-emerald-700 mt-1.5">{tongDaTra.toLocaleString()}đ</div>
+                  <div className="text-[11px] text-emerald-600 mt-1">
+                    {tongPhatSinh > 0 ? `${Math.round((tongDaTra / tongPhatSinh) * 100)}% tổng phát sinh` : "0%"}
                   </div>
                 </div>
-              ))}
+                <div className="rounded-2xl border border-rose-200/80 bg-white p-4 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-rose-500">Tổng còn nợ gia công</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                      Cần đối soát
+                    </span>
+                  </div>
+                  <div className="text-2xl font-mono font-black text-rose-600 mt-1.5">{tongConNo.toLocaleString()}đ</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Bấm vào từng NCC để thanh toán</div>
+                </div>
+              </div>
+
+              {/* Grid Card NCC theo bố cục Vải Thành Phẩm */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                {groups.map((g) => {
+                  const tyLeTra = g.phatSinh > 0 ? Math.min(100, Math.round((g.daTra / g.phatSinh) * 100)) : 100;
+                  return (
+                    <div
+                      key={g.ncc_id}
+                      onClick={() => setSelected(g.ncc_id)}
+                      className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm hover:shadow-md hover:border-teal-400 transition-all cursor-pointer flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2 mb-3">
+                          <div className="min-w-0">
+                            <div className="font-bold text-sm text-slate-900 truncate">{g.ten_ncc}</div>
+                            <div className="mt-1 inline-block font-mono text-[11px] font-semibold bg-slate-100 px-2 py-0.5 rounded-md text-slate-600 border border-slate-200">
+                              {g.rows.length} khoản phát sinh
+                            </div>
+                          </div>
+                          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
+                            g.conNo > 0
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          }`}>
+                            {g.conNo > 0 ? "Còn nợ" : "Đã tất toán"}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-xs">
+                          <div>
+                            <div className="text-[10px] font-semibold text-slate-400">Phát sinh</div>
+                            <div className="font-mono font-bold text-slate-700">{(g.phatSinh / 1_000_000).toFixed(1)}tr</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-semibold text-slate-400">Đã trả</div>
+                            <div className="font-mono font-bold text-emerald-700">{(g.daTra / 1_000_000).toFixed(1)}tr</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[10px] font-semibold text-slate-400">Còn nợ</div>
+                            <div className={`font-mono font-black ${g.conNo > 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                              {(g.conNo / 1_000_000).toFixed(1)}tr
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div className="h-full bg-teal-600 rounded-full" style={{ width: `${tyLeTra}%` }} />
+                        </div>
+                        <span className="font-mono font-bold text-teal-700 shrink-0">Đã trả {tyLeTra}% · Xem chi tiết →</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </>
           )}
         </div>
@@ -207,8 +336,8 @@ export function CongNoView() {
       {/* Modal thêm/sửa công nợ */}
       {modal.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
-            <h3 className="mb-4 font-bold text-rose-700">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+            <h3 className="mb-4 font-bold text-teal-800">
               {modal.mode === "add" ? "➕ Thêm khoản công nợ" : "✏️ Sửa khoản công nợ"}
             </h3>
             <div className="space-y-3">
@@ -218,7 +347,7 @@ export function CongNoView() {
                   value={modal.item.ten_ncc || ""}
                   onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, ten_ncc: e.target.value } }))}
                   placeholder="Tên nhà cung cấp gia công"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
@@ -227,13 +356,13 @@ export function CongNoView() {
                     value={modal.item.lenh_id || ""}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, lenh_id: e.target.value } }))}
                     placeholder="VD: LDN-2026-001"
-                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                 </label>
                 <label className="block">
                   <span className="text-sm font-bold text-slate-600">Loại</span>
                   <select value={modal.item.loai || "Det"}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, loai: e.target.value } }))}
-                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base bg-white focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100">
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base bg-white focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20">
                     <option value="Det">Dệt</option>
                     <option value="Nhuom">Nhuộm</option>
                   </select>
@@ -245,18 +374,18 @@ export function CongNoView() {
                   <input type="number" min={0} step={0.1}
                     value={modal.item.so_kg_str || ""}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, so_kg_str: e.target.value } }))}
-                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                 </label>
                 <label className="block">
                   <span className="text-sm font-bold text-slate-600">Đơn giá (đ/kg) *</span>
                   <input type="number" min={0}
                     value={modal.item.don_gia_str || ""}
                     onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, don_gia_str: e.target.value } }))}
-                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-right focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                 </label>
               </div>
               {Number(modal.item.so_kg_str) > 0 && Number(modal.item.don_gia_str) > 0 && (
-                <div className="rounded-xl bg-rose-50 px-3 py-2.5 text-sm font-bold text-rose-700">
+                <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2.5 text-sm font-bold text-teal-800">
                   Tổng: {(Number(modal.item.so_kg_str) * Number(modal.item.don_gia_str)).toLocaleString()}đ
                 </div>
               )}
@@ -265,14 +394,14 @@ export function CongNoView() {
                 <input type="text"
                   value={modal.item.ghi_chu || ""}
                   onChange={(e) => setModal((m) => ({ ...m, item: { ...m.item, ghi_chu: e.target.value } }))}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-100" />
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
               </label>
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={() => setModal({ open: false, mode: "add", item: {} })}
                 className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">Hủy</button>
               <button onClick={saveCongNo}
-                className="rounded-xl bg-rose-600 px-4 py-3 text-sm font-bold text-white hover:bg-rose-700">
+                className="rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white hover:bg-teal-800">
                 {modal.mode === "add" ? "Thêm khoản" : "Lưu thay đổi"}
               </button>
             </div>
@@ -296,7 +425,10 @@ const STATUS_LABEL: Record<string, string> = {
   Dang_det: "Đang dệt", Da_det: "Vải mộc (chờ nhuộm)", Dang_nhuom: "Đang nhuộm", Hoan_thanh: "Hoàn thành",
 };
 const STATUS_COLOR: Record<string, string> = {
-  Dang_det: "bg-violet-500", Da_det: "bg-amber-500", Dang_nhuom: "bg-rose-500", Hoan_thanh: "bg-emerald-500",
+  Dang_det: "bg-cyan-50 text-cyan-800 border-cyan-200",
+  Da_det: "bg-amber-50 text-amber-800 border-amber-200",
+  Dang_nhuom: "bg-rose-50 text-rose-700 border-rose-200",
+  Hoan_thanh: "bg-emerald-50 text-emerald-700 border-emerald-200",
 };
 
 function daysSince(iso: string) {
@@ -306,8 +438,13 @@ function daysSince(iso: string) {
 function SubTabBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${active ? "bg-white text-amber-600 shadow-sm ring-1 ring-black/5" : "text-slate-500 hover:bg-white/60"}`}
+      className={`rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+        active
+          ? "bg-teal-700 text-white shadow-sm"
+          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+      }`}
     >
       {children}
     </button>
@@ -360,190 +497,238 @@ export function BaoCaoView() {
     ? chatLuong.reduce((s, l) => s + l.haoHutPt, 0) / chatLuong.length : 0;
 
   return (
-    <div className="space-y-4 p-3">
-      {/* Header + sub-tabs */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold flex items-center gap-2">
-          <FileText className="w-5 h-5 text-amber-500" /> Báo cáo sản xuất
-        </h2>
-        <button onClick={load} className="rounded-lg p-1.5 text-slate-400 hover:text-slate-600">
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </button>
-      </div>
+    <div className="space-y-5">
+      {/* Header + sub-tabs chuẩn Vải Thành Phẩm */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 text-slate-900">
+              <FileText className="w-5 h-5 text-teal-700" />
+              <span>Báo cáo sản lượng, tiến độ & lỗi hao hụt</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Giám sát các lệnh chậm kế hoạch dệt/nhuộm và đánh giá tỷ lệ hao hụt thành phẩm
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={load}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 transition cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-teal-600" : ""}`} />
+            <span>Làm mới</span>
+          </button>
+        </div>
 
-      <div className="flex gap-1 rounded-2xl border border-slate-200/90 bg-slate-100/90 p-1.5">
-        <SubTabBtn active={subTab === "tiendo"} onClick={() => setSubTab("tiendo")}>
-          🕐 Tiến độ trễ kế hoạch
-        </SubTabBtn>
-        <SubTabBtn active={subTab === "chatluong"} onClick={() => setSubTab("chatluong")}>
-          🔍 Lỗi & Chất lượng
-        </SubTabBtn>
+        <div className="inline-flex flex-wrap gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-50 p-1.5">
+          <SubTabBtn active={subTab === "tiendo"} onClick={() => setSubTab("tiendo")}>
+            🕐 Tiến độ trễ kế hoạch
+          </SubTabBtn>
+          <SubTabBtn active={subTab === "chatluong"} onClick={() => setSubTab("chatluong")}>
+            🔍 Lỗi & Chất lượng hao hụt
+          </SubTabBtn>
+        </div>
       </div>
 
       {loading ? (
-        <p className="py-8 text-center text-sm opacity-50">Đang tải dữ liệu...</p>
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-8 text-center text-sm text-slate-400 shadow-sm">
+          Đang tải dữ liệu báo cáo...
+        </div>
       ) : subTab === "tiendo" ? (
         /* ========== TIẾN ĐỘ TRỄ ========== */
-        <div className="space-y-3">
+        <div className="space-y-4">
           {/* KPI row */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-2xl border border-rose-100 bg-rose-50 p-3 text-rose-900">
-              <div className="text-xs font-semibold opacity-70 mb-1">Trễ kế hoạch</div>
-              <div className="text-2xl font-black">{tienDoTre.length}</div>
-              <div className="text-xs opacity-60">lệnh đang trễ</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:border-teal-400 transition-all">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Trễ kế hoạch</span>
+                <span className="rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">Cần xử lý</span>
+              </div>
+              <div className="text-2xl font-mono font-black text-rose-600 mt-1.5">{tienDoTre.length}</div>
+              <div className="text-xs text-slate-500 mt-1">lệnh đang quá ngưỡng</div>
             </div>
-            <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-3 text-emerald-900">
-              <div className="text-xs font-semibold opacity-70 mb-1">Đúng tiến độ</div>
-              <div className="text-2xl font-black">{dungTiendo.length}</div>
-              <div className="text-xs opacity-60">lệnh đang chạy</div>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:border-teal-400 transition-all">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Đúng tiến độ</span>
+                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Tốt</span>
+              </div>
+              <div className="text-2xl font-mono font-black text-emerald-700 mt-1.5">{dungTiendo.length}</div>
+              <div className="text-xs text-slate-500 mt-1">lệnh đang chạy bình thường</div>
             </div>
-            <div className="rounded-2xl border border-slate-100 bg-slate-50 p-3 text-slate-900">
-              <div className="text-xs font-semibold opacity-70 mb-1">Hoàn thành</div>
-              <div className="text-2xl font-black">{lenhs.filter((l) => l.trang_thai === "Hoan_thanh").length}</div>
-              <div className="text-xs opacity-60">tổng lệnh</div>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:border-teal-400 transition-all">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Hoàn thành</span>
+                <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[10px] font-bold text-teal-700">Tổng kết</span>
+              </div>
+              <div className="text-2xl font-mono font-black text-teal-700 mt-1.5">{lenhs.filter((l) => l.trang_thai === "Hoan_thanh").length}</div>
+              <div className="text-xs text-slate-500 mt-1">tổng lệnh đã xong</div>
             </div>
           </div>
 
           {/* Ngưỡng thời gian */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-3 text-xs text-slate-500">
-            <span className="font-semibold text-slate-700">Ngưỡng kế hoạch: </span>
+          <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-xs text-slate-600 shadow-xs">
+            <span className="font-bold text-teal-800">Ngưỡng kế hoạch chuẩn: </span>
             Đang dệt &gt; <b>7 ngày</b> · Chờ nhuộm &gt; <b>3 ngày</b> · Đang nhuộm &gt; <b>5 ngày</b>
           </div>
 
           {/* Danh sách trễ */}
           {tienDoTre.length === 0 ? (
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center">
+            <div className="rounded-2xl border border-emerald-200 bg-white p-8 text-center shadow-sm">
               <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-emerald-500" />
-              <p className="text-sm font-semibold text-emerald-700">Tất cả lệnh đang đúng tiến độ!</p>
+              <p className="text-sm font-bold text-emerald-700">Tất cả lệnh đang đúng tiến độ!</p>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <h3 className="text-sm font-bold text-rose-700 flex items-center gap-1.5">
                 <AlertTriangle className="h-4 w-4" /> {tienDoTre.length} lệnh trễ kế hoạch
               </h3>
-              {tienDoTre.map((l) => {
-                const treSoNgay = l.soNgay - l.nguong;
-                return (
-                  <div key={l.id} className="flex items-center justify-between rounded-2xl border border-rose-100 bg-rose-50/60 px-4 py-3 text-xs">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${STATUS_COLOR[l.trang_thai] || "bg-slate-400"}`}>
-                          {STATUS_LABEL[l.trang_thai] || l.trang_thai}
-                        </span>
-                        <span className="font-mono font-bold text-slate-700">{l.id}</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {tienDoTre.map((l) => {
+                  const treSoNgay = l.soNgay - l.nguong;
+                  return (
+                    <div key={l.id} className="flex items-center justify-between rounded-2xl border border-slate-200/90 border-l-4 border-l-rose-500 bg-white p-4 text-xs shadow-sm hover:shadow-md transition-all">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_COLOR[l.trang_thai] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
+                            {STATUS_LABEL[l.trang_thai] || l.trang_thai}
+                          </span>
+                          <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
+                        </div>
+                        <div className="truncate font-semibold text-slate-800">{l.ten_soi || l.ma_lo_soi}</div>
+                        <div className="text-slate-400 mt-1 font-mono">
+                          {l.so_kg_soi.toLocaleString()} kg · tạo {l.soNgay} ngày trước
+                        </div>
                       </div>
-                      <div className="truncate text-slate-600">{l.ten_soi || l.ma_lo_soi}</div>
-                      <div className="text-slate-400 mt-0.5">
-                        {l.so_kg_soi.toLocaleString()}kg · tạo {l.soNgay} ngày trước
+                      <div className="ml-3 shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-right">
+                        <div className="text-lg font-mono font-black text-rose-600">+{treSoNgay}n</div>
+                        <div className="text-[10px] font-bold text-rose-500">so kế hoạch</div>
                       </div>
                     </div>
-                    <div className="ml-3 shrink-0 text-right">
-                      <div className="text-lg font-black text-rose-600">+{treSoNgay}n</div>
-                      <div className="text-[10px] text-rose-400">so kế hoạch</div>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {/* Lệnh đúng tiến độ */}
           {dungTiendo.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-bold text-emerald-700 flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4" /> {dungTiendo.length} lệnh đúng tiến độ
+            <div className="space-y-2.5">
+              <h3 className="text-sm font-bold text-teal-800 flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" /> {dungTiendo.length} lệnh đúng tiến độ
               </h3>
-              {dungTiendo.map((l) => (
-                <div key={l.id} className="flex items-center justify-between rounded-2xl border border-emerald-100 bg-emerald-50/40 px-4 py-2.5 text-xs">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${STATUS_COLOR[l.trang_thai] || "bg-slate-400"}`}>
-                        {STATUS_LABEL[l.trang_thai] || l.trang_thai}
-                      </span>
-                      <span className="font-mono font-bold text-slate-700">{l.id}</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {dungTiendo.map((l) => (
+                  <div key={l.id} className="flex items-center justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-xs shadow-sm hover:border-teal-400 transition-all">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_COLOR[l.trang_thai] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
+                          {STATUS_LABEL[l.trang_thai] || l.trang_thai}
+                        </span>
+                        <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
+                      </div>
+                      <div className="truncate font-semibold text-slate-700">{l.ten_soi || l.ma_lo_soi}</div>
                     </div>
-                    <div className="truncate text-slate-500">{l.ten_soi || l.ma_lo_soi}</div>
+                    <div className="ml-3 shrink-0 rounded-xl border border-teal-100 bg-teal-50/70 px-2.5 py-1.5 text-right font-mono font-bold text-teal-800">
+                      {daysSince(l.ngay_tao)}n / {NGUONG_NGAY[l.trang_thai]}n
+                    </div>
                   </div>
-                  <div className="ml-3 shrink-0 text-right text-slate-500">
-                    {daysSince(l.ngay_tao)}n / {NGUONG_NGAY[l.trang_thai]}n
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
         </div>
       ) : (
         /* ========== CHẤT LƯỢNG ========== */
-        <div className="space-y-3">
+        <div className="space-y-4">
           {/* KPI row */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-2xl border border-rose-100 bg-rose-50 p-3 text-rose-900">
-              <div className="text-xs font-semibold opacity-70 mb-1">Lỗi (&gt;10%)</div>
-              <div className="text-2xl font-black">{loi.length}</div>
-              <div className="text-xs opacity-60">lệnh hao hụt cao</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Lỗi (&gt;10%)</span>
+                <span className="rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">Hao hụt cao</span>
+              </div>
+              <div className="text-2xl font-mono font-black text-rose-600 mt-1.5">{loi.length}</div>
+              <div className="text-xs text-slate-500 mt-1">lệnh vượt ngưỡng lỗi</div>
             </div>
-            <div className="rounded-2xl border border-amber-100 bg-amber-50 p-3 text-amber-900">
-              <div className="text-xs font-semibold opacity-70 mb-1">Cảnh báo (5-10%)</div>
-              <div className="text-2xl font-black">{canhBao.length}</div>
-              <div className="text-xs opacity-60">lệnh cần theo dõi</div>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Cảnh báo (5-10%)</span>
+                <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-700">Theo dõi</span>
+              </div>
+              <div className="text-2xl font-mono font-black text-amber-600 mt-1.5">{canhBao.length}</div>
+              <div className="text-xs text-slate-500 mt-1">lệnh cần kiểm tra</div>
             </div>
-            <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-3 text-emerald-900">
-              <div className="text-xs font-semibold opacity-70 mb-1">Đạt (≤5%)</div>
-              <div className="text-2xl font-black">{dat.length}</div>
-              <div className="text-xs opacity-60">lệnh đạt chất lượng</div>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Đạt chuẩn (≤5%)</span>
+                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Đạt</span>
+              </div>
+              <div className="text-2xl font-mono font-black text-emerald-700 mt-1.5">{dat.length}</div>
+              <div className="text-xs text-slate-500 mt-1">lệnh đạt chất lượng</div>
             </div>
           </div>
 
           {/* TB hao hụt */}
           {chatLuong.length > 0 && (
-            <div className={`rounded-2xl border p-3 flex items-center justify-between ${
-              avgHaoHut > 10 ? "border-rose-200 bg-rose-50 text-rose-800"
-              : avgHaoHut > 5 ? "border-amber-200 bg-amber-50 text-amber-800"
-              : "border-emerald-200 bg-emerald-50 text-emerald-800"
-            }`}>
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <TrendingUp className="h-4 w-4" />
-                Hao hụt bình quân
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                <TrendingUp className="h-4 w-4 text-teal-700" />
+                <span>Hao hụt bình quân toàn xưởng</span>
               </div>
-              <div className="text-2xl font-black">{avgHaoHut.toFixed(1)}%</div>
+              <div className={`text-2xl font-mono font-black px-3 py-1 rounded-xl border ${
+                avgHaoHut > 10 ? "border-rose-200 bg-rose-50 text-rose-700"
+                : avgHaoHut > 5 ? "border-amber-200 bg-amber-50 text-amber-700"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700"
+              }`}>
+                {avgHaoHut.toFixed(1)}%
+              </div>
             </div>
           )}
 
           {chatLuong.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-8 text-center shadow-sm">
               <Clock className="mx-auto mb-2 h-8 w-8 text-slate-400" />
-              <p className="text-sm text-slate-500">Chưa có lệnh hoàn thành để đánh giá chất lượng.</p>
+              <p className="text-sm font-semibold text-slate-600">Chưa có lệnh hoàn thành để đánh giá chất lượng.</p>
               <p className="text-xs text-slate-400 mt-1">Hoàn thành lệnh nhuộm để xem báo cáo hao hụt.</p>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {chatLuong.map((l) => {
                 const level = l.haoHutPt > 10 ? "rose" : l.haoHutPt > 5 ? "amber" : "emerald";
-                const colorMap = {
-                  rose: "border-rose-100 bg-rose-50/60",
-                  amber: "border-amber-100 bg-amber-50/60",
-                  emerald: "border-emerald-100 bg-emerald-50/40",
+                const borderLeft = {
+                  rose: "border-l-rose-500",
+                  amber: "border-l-amber-500",
+                  emerald: "border-l-emerald-500",
                 };
-                const textMap = { rose: "text-rose-600", amber: "text-amber-600", emerald: "text-emerald-600" };
+                const textMap = { rose: "text-rose-600", amber: "text-amber-600", emerald: "text-emerald-700" };
+                const boxMap = {
+                  rose: "border-rose-200 bg-rose-50",
+                  amber: "border-amber-200 bg-amber-50",
+                  emerald: "border-emerald-200 bg-emerald-50",
+                };
                 const badgeMap = { rose: "Lỗi", amber: "Cảnh báo", emerald: "Đạt" };
-                const badgeBg = { rose: "bg-rose-500", amber: "bg-amber-500", emerald: "bg-emerald-500" };
+                const badgeCls = {
+                  rose: "bg-rose-50 text-rose-700 border-rose-200",
+                  amber: "bg-amber-50 text-amber-700 border-amber-200",
+                  emerald: "bg-emerald-50 text-emerald-700 border-emerald-200",
+                };
                 return (
-                  <div key={l.id} className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-xs ${colorMap[level]}`}>
+                  <div key={l.id} className={`flex items-center justify-between rounded-2xl border border-slate-200/90 border-l-4 ${borderLeft[level]} bg-white p-4 text-xs shadow-sm hover:shadow-md transition-all`}>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${badgeBg[level]}`}>
+                      <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeCls[level]}`}>
                           {badgeMap[level]}
                         </span>
-                        <span className="font-mono font-bold text-slate-700">{l.id}</span>
-                        {l.mau_nhuom && <span className="rounded bg-slate-200 px-1.5 py-0.5 text-slate-600">{l.mau_nhuom}</span>}
+                        <span className="font-mono font-bold bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{l.id}</span>
+                        {l.mau_nhuom && <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-700">{l.mau_nhuom}</span>}
                       </div>
-                      <div className="truncate text-slate-600">{l.ten_soi || l.ma_lo_soi}</div>
-                      <div className="text-slate-400 mt-0.5">
-                        Đầu vào {l.so_kg_soi.toLocaleString()}kg → Thành phẩm {(l.so_kg_vai_tp || 0).toLocaleString()}kg
-                        · Hao hụt {l.haoHutKg.toFixed(1)}kg
+                      <div className="truncate font-semibold text-slate-800">{l.ten_soi || l.ma_lo_soi}</div>
+                      <div className="text-slate-500 mt-1 font-mono">
+                        Đầu vào {l.so_kg_soi.toLocaleString()} kg → TP {(l.so_kg_vai_tp || 0).toLocaleString()} kg
+                        · Hao hụt {l.haoHutKg.toFixed(1)} kg
                       </div>
                     </div>
-                    <div className={`ml-3 shrink-0 text-right font-black text-lg ${textMap[level]}`}>
+                    <div className={`ml-3 shrink-0 rounded-xl border px-3 py-2 text-right font-mono font-black text-base ${boxMap[level]} ${textMap[level]}`}>
                       {l.haoHutPt.toFixed(1)}%
                     </div>
                   </div>

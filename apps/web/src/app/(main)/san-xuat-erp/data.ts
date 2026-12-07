@@ -6,11 +6,11 @@ import { BarChart3, Users, GitBranch, CreditCard, FileText } from "lucide-react"
 export type Tab = "dashboard" | "master" | "flow" | "congno" | "baocao";
 
 export const TABS: { key: Tab; label: string; icon: any; color: string }[] = [
-  { key: "dashboard", label: "Tổng quan",   icon: BarChart3,  color: "blue"   },
-  { key: "master",    label: "Danh bạ NCC", icon: Users,      color: "slate"  },
-  { key: "flow",      label: "Quy trình",   icon: GitBranch,  color: "violet" },
-  { key: "congno",    label: "Công nợ",     icon: CreditCard, color: "rose"   },
-  { key: "baocao",    label: "Báo cáo",     icon: FileText,   color: "amber"  },
+  { key: "dashboard", label: "Tổng quan điều hành",    icon: BarChart3,  color: "teal" },
+  { key: "flow",      label: "Quy trình Sợi - Dệt - Nhuộm", icon: GitBranch, color: "teal" },
+  { key: "congno",    label: "Công nợ gia công vải",   icon: CreditCard, color: "teal" },
+  { key: "baocao",    label: "Báo cáo sản lượng & lỗi", icon: FileText,   color: "teal" },
+  { key: "master",    label: "Danh bạ NCC & xưởng",    icon: Users,      color: "teal" },
 ];
 
 export type FlowStep = "khosoi" | "lenhdet" | "nghiemthumoc" | "menhuom" | "nghiemthumau" | "khotp";
