@@ -1,0 +1,500 @@
+import type {
+  LoaiDonHang,
+  Order,
+  OrderItem,
+  OrderStatus,
+  TepKhachHang,
+  TrangThaiThanhToan,
+} from "../../../components/order-detail/types";
+import {
+  calcOrderPaidAmount,
+  calcOrderRemainingDebt,
+  calcOrderRevenueTotal,
+  detectTepKhachHang,
+  detectThuongHieuOrder,
+  extractOrderSeq,
+  splitOrderRevenueByBrand,
+  type OrderBrandRevenueSplit,
+  type ProductBrandLookup,
+} from "../../../components/order-detail/helpers";
+import type { KhachHangUI } from "../../../lib/data/khach-hang-store";
+import {
+  parseOrderDateParts,
+  type BrandFilterMode,
+  type TimeGranularity,
+} from "./don-hang-analytics";
+
+export type OrderGroupMode = "auto" | "day" | "month" | "flat";
+export type PaymentFilterMode = "all" | TrangThaiThanhToan | "con-no";
+export type OrderSortBy = "date_desc" | "date_asc" | "deadline_asc" | "amount_desc" | "debt_desc";
+
+export interface OrderScopedAmounts {
+  revenue: number;
+  paid: number;
+  debt: number;
+  qty: number;
+  fullOrderRevenue: number;
+  fullOrderPaid: number;
+  fullOrderDebt: number;
+  fullOrderQty: number;
+  split: OrderBrandRevenueSplit;
+}
+
+export interface OrderDateGroup {
+  key: string; // "YYYY-MM-DD" | "YYYY-MM" | "unknown" | "all"
+  mode: "day" | "month" | "flat";
+  label: string;
+  subLabel?: string;
+  isToday?: boolean;
+  orders: Order[];
+  orderCount: number;
+  validOrderCount: number;
+  cancelledCount: number;
+  totalQty: number;
+  totalRevenue: number;
+  totalPaid: number;
+  totalDebt: number;
+}
+
+export interface OrderListFilterParams {
+  orders: Order[];
+  khList?: KhachHangUI[];
+  spList?: ProductBrandLookup[];
+  brandFilter: BrandFilterMode;
+  listAllPeriods: boolean;
+  granularity: TimeGranularity;
+  year: number;
+  month: number;
+  specificDate?: string | null;
+  tepFilter: "all" | TepKhachHang;
+  statusFilter: "all" | OrderStatus;
+  paymentFilter: PaymentFilterMode;
+  loaiFilter: "all" | LoaiDonHang;
+  salesFilter: "all" | string;
+  search: string;
+  sortBy: OrderSortBy;
+}
+
+const WEEKDAY_VN = [
+  "Chủ Nhật",
+  "Thứ 2",
+  "Thứ 3",
+  "Thứ 4",
+  "Thứ 5",
+  "Thứ 6",
+  "Thứ 7",
+] as const;
+
+export function formatIsoDateVN(raw?: string | null): string {
+  const parsed = parseOrderDateParts(raw);
+  if (!parsed) return raw || "—";
+  return `${String(parsed.day).padStart(2, "0")}/${String(parsed.month).padStart(2, "0")}/${parsed.year}`;
+}
+
+/**
+ * Checks whether an order belongs to the currently selected period (Day / Month / Year),
+ * matching `don-hang-analytics.ts` deterministically.
+ */
+export function matchesOrderListPeriod(
+  order: Partial<Order>,
+  params: {
+    listAllPeriods: boolean;
+    granularity: TimeGranularity;
+    year: number;
+    month: number;
+    specificDate?: string | null;
+  }
+): boolean {
+  if (params.listAllPeriods) return true;
+  const parsed = parseOrderDateParts(order.ngayDat);
+  if (!parsed) return false;
+
+  if (params.specificDate) {
+    return parsed.isoDate === params.specificDate;
+  }
+  if (params.granularity === "day") {
+    return parsed.year === params.year && parsed.month === params.month;
+  }
+  return parsed.year === params.year;
+}
+
+/**
+ * Filters orders matching the active Brand (`Polomimin` | `ManPJ` | `all`) and Period.
+ * Includes mixed-brand orders whenever at least one item matches the selected brand.
+ */
+export function filterOrdersByBrandAndPeriod(params: {
+  orders: Order[];
+  khList?: KhachHangUI[];
+  spList?: ProductBrandLookup[];
+  brandFilter: BrandFilterMode;
+  listAllPeriods: boolean;
+  granularity: TimeGranularity;
+  year: number;
+  month: number;
+  specificDate?: string | null;
+}): Order[] {
+  const { orders, khList, spList, brandFilter } = params;
+  return orders.filter((order) => {
+    if (!matchesOrderListPeriod(order, params)) return false;
+    if (brandFilter === "all") return true;
+    const split = splitOrderRevenueByBrand(order, khList, spList);
+    if (split.isMixedBrand) return true;
+    return detectThuongHieuOrder(order, khList, spList) === brandFilter;
+  });
+}
+
+/** Computes live payment status from revenue & paid total so stale flags never mislead filters. */
+export function resolveOrderPaymentState(order: Partial<Order>): TrangThaiThanhToan {
+  const rev = calcOrderRevenueTotal(order);
+  const paid = calcOrderPaidAmount(order);
+  if (paid <= 0) return "chua-thanh-toan";
+  if (rev > 0 && paid >= rev) return "thanh-toan-du";
+  if (rev === 0 && paid > 0) return "thanh-toan-du";
+  return "thanh-toan-mot-phan";
+}
+
+/**
+ * Computes exact revenue/paid/debt/qty for an order under the selected `brandFilter`.
+ * For mixed-brand orders when filtering a single brand, returns that brand's exact portion
+ * so list totals match the Dashboard analytics 100%.
+ */
+export function getOrderBrandScopedAmounts(
+  order: Partial<Order>,
+  brandFilter: BrandFilterMode,
+  khList?: KhachHangUI[],
+  spList?: ProductBrandLookup[]
+): OrderScopedAmounts {
+  const fullOrderRevenue = calcOrderRevenueTotal(order);
+  const fullOrderPaid = calcOrderPaidAmount(order);
+  const fullOrderDebt = calcOrderRemainingDebt(order);
+  const items: OrderItem[] = Array.isArray(order.items) ? order.items : [];
+  const fullOrderQty =
+    items.length > 0
+      ? items.reduce((s, i) => s + (Number(i.soLuong) || 0), 0)
+      : Number(order.soLuong) || 0;
+
+  const split = splitOrderRevenueByBrand(order, khList, spList);
+
+  if (brandFilter === "all" || !split.isMixedBrand) {
+    return {
+      revenue: fullOrderRevenue,
+      paid: fullOrderPaid,
+      debt: fullOrderDebt,
+      qty: fullOrderQty,
+      fullOrderRevenue,
+      fullOrderPaid,
+      fullOrderDebt,
+      fullOrderQty,
+      split,
+    };
+  }
+
+  const poloRatio = fullOrderRevenue > 0 ? split.polomiminRevenue / fullOrderRevenue : 0.5;
+  const poloPaid = Math.round(fullOrderPaid * poloRatio);
+  const manpjPaid = Math.max(0, fullOrderPaid - poloPaid);
+
+  if (brandFilter === "Polomimin") {
+    return {
+      revenue: split.polomiminRevenue,
+      paid: poloPaid,
+      debt: Math.max(0, split.polomiminRevenue - poloPaid),
+      qty: split.polomiminQty,
+      fullOrderRevenue,
+      fullOrderPaid,
+      fullOrderDebt,
+      fullOrderQty,
+      split,
+    };
+  }
+
+  return {
+    revenue: split.manpjRevenue,
+    paid: manpjPaid,
+    debt: Math.max(0, split.manpjRevenue - manpjPaid),
+    qty: split.manpjQty,
+    fullOrderRevenue,
+    fullOrderPaid,
+    fullOrderDebt,
+    fullOrderQty,
+    split,
+  };
+}
+
+function getOrderSearchText(order: Order): string {
+  const itemText = (order.items || [])
+    .map((it) => `${it.spTen || ""} ${it.spId || ""} ${it.sku || ""} ${it.mauTen || ""}`)
+    .join(" ");
+  return [
+    order.maDH,
+    order.khachHang,
+    order.sdt,
+    order.diaChi,
+    order.sanPham,
+    order.nguoiBan,
+    order.ghiChu,
+    order.shipping?.maVanDon,
+    itemText,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+export function filterAndSortOrders(params: OrderListFilterParams): Order[] {
+  const {
+    khList,
+    spList,
+    brandFilter,
+    tepFilter,
+    statusFilter,
+    paymentFilter,
+    loaiFilter,
+    salesFilter,
+    search,
+    sortBy,
+  } = params;
+
+  const base = filterOrdersByBrandAndPeriod(params);
+  const q = search.trim().toLowerCase();
+
+  const filtered = base.filter((order) => {
+    if (tepFilter !== "all" && detectTepKhachHang(order, khList) !== tepFilter) return false;
+    if (statusFilter !== "all" && order.trangThai !== statusFilter) return false;
+    if (loaiFilter !== "all") {
+      const orderLoai = order.loaiDonHang || order.loaiDon || "ban-le";
+      if (orderLoai !== loaiFilter) return false;
+    }
+    if (salesFilter !== "all") {
+      const rep = (order.nguoiBan || "").trim();
+      if (rep !== salesFilter) return false;
+    }
+    if (paymentFilter !== "all") {
+      const payState = resolveOrderPaymentState(order);
+      if (paymentFilter === "con-no") {
+        if (calcOrderRemainingDebt(order) <= 0 || order.trangThai === "Hủy") return false;
+      } else if (payState !== paymentFilter) {
+        return false;
+      }
+    }
+    if (q && !getOrderSearchText(order).includes(q)) return false;
+    return true;
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    const da = parseOrderDateParts(a.ngayDat)?.isoDate || "";
+    const db = parseOrderDateParts(b.ngayDat)?.isoDate || "";
+
+    if (sortBy === "date_asc") {
+      if (da !== db) {
+        if (!da) return 1;
+        if (!db) return -1;
+        return da.localeCompare(db);
+      }
+      return extractOrderSeq(a.maDH) - extractOrderSeq(b.maDH);
+    }
+
+    if (sortBy === "deadline_asc") {
+      const ga = parseOrderDateParts(a.ngayGiao)?.isoDate || "9999-12-31";
+      const gb = parseOrderDateParts(b.ngayGiao)?.isoDate || "9999-12-31";
+      if (ga !== gb) return ga.localeCompare(gb);
+      return db.localeCompare(da);
+    }
+
+    if (sortBy === "amount_desc") {
+      const ra = getOrderBrandScopedAmounts(a, brandFilter, khList, spList).revenue;
+      const rb = getOrderBrandScopedAmounts(b, brandFilter, khList, spList).revenue;
+      if (rb !== ra) return rb - ra;
+      return db.localeCompare(da);
+    }
+
+    if (sortBy === "debt_desc") {
+      const debta = a.trangThai === "Hủy" ? 0 : getOrderBrandScopedAmounts(a, brandFilter, khList, spList).debt;
+      const debtb = b.trangThai === "Hủy" ? 0 : getOrderBrandScopedAmounts(b, brandFilter, khList, spList).debt;
+      if (debtb !== debta) return debtb - debta;
+      return db.localeCompare(da);
+    }
+
+    // Default: "date_desc"
+    if (da !== db) {
+      if (!da) return 1;
+      if (!db) return -1;
+      return db.localeCompare(da);
+    }
+    const seqDiff = extractOrderSeq(b.maDH) - extractOrderSeq(a.maDH);
+    if (seqDiff !== 0) return seqDiff;
+    return (b.maDH || "").localeCompare(a.maDH || "");
+  });
+
+  return sorted;
+}
+
+export function resolveEffectiveGroupMode(
+  groupMode: OrderGroupMode,
+  granularity: TimeGranularity,
+  listAllPeriods: boolean
+): "day" | "month" | "flat" {
+  if (groupMode !== "auto") return groupMode;
+  return !listAllPeriods && granularity === "day" ? "day" : "month";
+}
+
+function buildGroupMeta(
+  order: Order,
+  resolvedMode: "day" | "month" | "flat",
+  todayIso: string
+): { key: string; label: string; subLabel?: string; isToday?: boolean } {
+  if (resolvedMode === "flat") {
+    return { key: "all", label: "Tất cả đơn hàng", subLabel: "Danh sách nối tiếp" };
+  }
+
+  const parsed = parseOrderDateParts(order.ngayDat);
+  if (!parsed) {
+    return { key: "unknown", label: "Chưa rõ ngày đặt", subLabel: "Cần kiểm tra ngày trên đơn" };
+  }
+
+  if (resolvedMode === "day") {
+    const utcDay = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day)).getUTCDay();
+    const weekday = WEEKDAY_VN[utcDay] || "";
+    const dd = String(parsed.day).padStart(2, "0");
+    const mm = String(parsed.month).padStart(2, "0");
+    const isToday = parsed.isoDate === todayIso;
+    return {
+      key: parsed.isoDate,
+      label: `${weekday}, ${dd}/${mm}/${parsed.year}`,
+      subLabel: isToday ? "Hôm nay" : `Tháng ${parsed.month}/${parsed.year}`,
+      isToday,
+    };
+  }
+
+  const mm = String(parsed.month).padStart(2, "0");
+  return {
+    key: `${parsed.year}-${mm}`,
+    label: `Tháng ${mm}/${parsed.year}`,
+    subLabel: `Năm ${parsed.year}`,
+  };
+}
+
+/**
+ * Groups sorted orders cleanly by Day (`DD/MM/YYYY`) or Month/Year (`Tháng MM/YYYY`),
+ * computing accurate per-group order count, qty, revenue, paid, and debt (excluding cancelled orders from money sums).
+ */
+export function groupOrdersByPeriod(params: {
+  orders: Order[];
+  groupMode: OrderGroupMode;
+  granularity: TimeGranularity;
+  listAllPeriods: boolean;
+  brandFilter: BrandFilterMode;
+  khList?: KhachHangUI[];
+  spList?: ProductBrandLookup[];
+  sortBy: OrderSortBy;
+  todayIso?: string;
+}): OrderDateGroup[] {
+  const {
+    orders,
+    groupMode,
+    granularity,
+    listAllPeriods,
+    brandFilter,
+    khList,
+    spList,
+    sortBy,
+    todayIso = new Date().toISOString().slice(0, 10),
+  } = params;
+
+  const resolvedMode = resolveEffectiveGroupMode(groupMode, granularity, listAllPeriods);
+  const groupMap = new Map<string, OrderDateGroup>();
+
+  for (const order of orders) {
+    const meta = buildGroupMeta(order, resolvedMode, todayIso);
+    let grp = groupMap.get(meta.key);
+    if (!grp) {
+      grp = {
+        key: meta.key,
+        mode: resolvedMode,
+        label: meta.label,
+        subLabel: meta.subLabel,
+        isToday: meta.isToday,
+        orders: [],
+        orderCount: 0,
+        validOrderCount: 0,
+        cancelledCount: 0,
+        totalQty: 0,
+        totalRevenue: 0,
+        totalPaid: 0,
+        totalDebt: 0,
+      };
+      groupMap.set(meta.key, grp);
+    }
+
+    grp.orders.push(order);
+    grp.orderCount += 1;
+
+    if (order.trangThai === "Hủy") {
+      grp.cancelledCount += 1;
+    } else {
+      const amounts = getOrderBrandScopedAmounts(order, brandFilter, khList, spList);
+      grp.validOrderCount += 1;
+      grp.totalQty += amounts.qty;
+      grp.totalRevenue += amounts.revenue;
+      grp.totalPaid += amounts.paid;
+      grp.totalDebt += amounts.debt;
+    }
+  }
+
+  const groups = Array.from(groupMap.values());
+  if (resolvedMode === "flat") return groups;
+
+  if (sortBy === "date_asc") {
+    groups.sort((a, b) => {
+      if (a.key === "unknown") return 1;
+      if (b.key === "unknown") return -1;
+      return a.key.localeCompare(b.key);
+    });
+  } else if (sortBy === "date_desc") {
+    groups.sort((a, b) => {
+      if (a.key === "unknown") return 1;
+      if (b.key === "unknown") return -1;
+      return b.key.localeCompare(a.key);
+    });
+  }
+
+  return groups;
+}
+
+export function summarizeOrdersList(params: {
+  orders: Order[];
+  brandFilter: BrandFilterMode;
+  khList?: KhachHangUI[];
+  spList?: ProductBrandLookup[];
+}): {
+  orderCount: number;
+  validOrderCount: number;
+  totalQty: number;
+  totalRevenue: number;
+  totalPaid: number;
+  totalDebt: number;
+} {
+  let validOrderCount = 0;
+  let totalQty = 0;
+  let totalRevenue = 0;
+  let totalPaid = 0;
+  let totalDebt = 0;
+
+  for (const order of params.orders) {
+    if (order.trangThai === "Hủy") continue;
+    validOrderCount += 1;
+    const amounts = getOrderBrandScopedAmounts(order, params.brandFilter, params.khList, params.spList);
+    totalQty += amounts.qty;
+    totalRevenue += amounts.revenue;
+    totalPaid += amounts.paid;
+    totalDebt += amounts.debt;
+  }
+
+  return {
+    orderCount: params.orders.length,
+    validOrderCount,
+    totalQty,
+    totalRevenue,
+    totalPaid,
+    totalDebt,
+  };
+}

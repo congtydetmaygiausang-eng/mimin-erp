@@ -1,14 +1,10 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from "react";
-import {
-  ShoppingCart, Plus, Edit2, Trash2, Search, X, Calendar, Package, CheckCircle2, Clock,
-  AlertCircle, User as UserIcon, ChevronRight, Printer, Wallet, Truck,
-  FileText, Users, ShoppingBag, ClipboardList, Factory,
-} from "lucide-react";
+import { ShoppingCart, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { formatVND, formatVNDShort } from "@/lib/data/real-data";
-import { useDonHang, calcTongTien, calcDaThanhToan, calcConLai } from "@/lib/data/don-hang-store";
+import { formatVNDShort } from "@/lib/data/real-data";
+import { useDonHang, calcConLai } from "@/lib/data/don-hang-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
 import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
@@ -18,13 +14,11 @@ import InvoicePrint from "@/components/order-detail/InvoicePrint";
 import QuickPaymentModal from "@/components/order-detail/QuickPaymentModal";
 import ShippingModal from "@/components/order-detail/ShippingModal";
 import MeInvoicePublishModal from "@/components/order-detail/MeInvoicePublishModal";
-import { BrandLogoBadge } from "@/components/ui/BrandLogoBadge";
-import type { Order, OrderPayment, OrderShipping, TepKhachHang, ThuongHieuOrder } from "@/components/order-detail/types";
+import type { LoaiDonHang, Order, TepKhachHang, ThuongHieuOrder } from "@/components/order-detail/types";
 import { TEP_KHACH_HANG_LABELS } from "@/components/order-detail/types";
 import {
   detectTepKhachHang,
   detectThuongHieuOrder,
-  splitOrderRevenueByBrand,
 } from "@/components/order-detail/helpers";
 import {
   computeOrderDashboardAnalytics,
@@ -33,43 +27,21 @@ import {
   type DonutBreakdownMode,
   type TimeGranularity,
 } from "./don-hang-analytics";
+import {
+  filterAndSortOrders,
+  filterOrdersByBrandAndPeriod,
+  formatIsoDateVN,
+  groupOrdersByPeriod,
+  summarizeOrdersList,
+  type OrderGroupMode,
+  type OrderSortBy,
+  type PaymentFilterMode,
+} from "./don-hang-list-utils";
 import { DonHangAnalyticsDashboard } from "./components/DonHangAnalyticsDashboard";
 import { DonHangReconciliationPanel } from "./components/DonHangReconciliationPanel";
+import { DonHangOrderList } from "./components/DonHangOrderList";
 
 type TrangThaiDH = Order["trangThai"];
-
-const TRANG_THAI_STYLE: Record<TrangThaiDH, { color: string; bg: string; icon: any }> = {
-  "Mới": { color: "text-sky-700", bg: "bg-sky-500/15", icon: Plus },
-  "Đã duyệt": { color: "text-violet-700", bg: "bg-violet-500/15", icon: CheckCircle2 },
-  "Đang SX": { color: "text-amber-700", bg: "bg-amber-500/15", icon: Clock },
-  "Hoàn thành": { color: "text-emerald-700", bg: "bg-emerald-500/15", icon: CheckCircle2 },
-  "Đã giao": { color: "text-green-700", bg: "bg-green-500/15", icon: CheckCircle2 },
-  "Hủy": { color: "text-red-700", bg: "bg-red-500/15", icon: X },
-};
-
-const TEP_STYLE: Record<TepKhachHang, { label: string; icon: any; color: string; bg: string; border: string }> = {
-  "don-hang-dat": {
-    label: "Đơn hàng đặt",
-    icon: ClipboardList,
-    color: "text-purple-700 dark:text-purple-300",
-    bg: "bg-purple-500/10 dark:bg-purple-950/40",
-    border: "border-purple-200 dark:border-purple-800",
-  },
-  "don-ban-khach": {
-    label: "Đơn bán khách",
-    icon: ShoppingBag,
-    color: "text-sky-700 dark:text-sky-300",
-    bg: "bg-sky-500/10 dark:bg-sky-950/40",
-    border: "border-sky-200 dark:border-sky-800",
-  },
-  "don-san-xuat": {
-    label: "Đơn sản xuất cho khách",
-    icon: Factory,
-    color: "text-emerald-700 dark:text-emerald-300",
-    bg: "bg-emerald-500/10 dark:bg-emerald-950/40",
-    border: "border-emerald-200 dark:border-emerald-800",
-  },
-};
 
 export default function DonHangPage() {
   const { dsOrder, loading, themOrder, suaOrder, xoaOrder, themThanhToan, capNhatVanChuyen, doiTrangThai } = useDonHang();
@@ -81,6 +53,12 @@ export default function DonHangPage() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | TrangThaiDH>("all");
   const [tepFilter, setTepFilter] = useState<"all" | TepKhachHang>("all");
+  const [paymentFilter, setPaymentFilter] = useState<PaymentFilterMode>("all");
+  const [loaiFilter, setLoaiFilter] = useState<"all" | LoaiDonHang>("all");
+  const [salesFilter, setSalesFilter] = useState<"all" | string>("all");
+  const [sortBy, setSortBy] = useState<OrderSortBy>("date_desc");
+  const [listAllPeriods, setListAllPeriods] = useState(false);
+  const [groupMode, setGroupMode] = useState<OrderGroupMode>("auto");
   // Tách riêng mặc định vào Polomimin để không cộng nhầm doanh thu với Man PJ
   const [brandFilter, setBrandFilter] = useState<BrandFilterMode>("Polomimin");
   const [granularity, setGranularity] = useState<TimeGranularity>("day");
@@ -134,72 +112,164 @@ export default function DonHangPage() {
     [dsOrder, khList, dsSanPham, brandFilter, granularity, selectedYear, selectedMonth, specificDate, donutMode]
   );
 
-  // Danh sách đơn theo thương hiệu đang chọn (kể cả đơn hỗn hợp có chứa dòng hàng của thương hiệu đó)
-  const dsTheoThuongHieu = useMemo(() => {
-    if (brandFilter === "all") return dsOrder;
-    return dsOrder.filter((d) => {
-      const split = splitOrderRevenueByBrand(d, khList, dsSanPham);
-      if (split.isMixedBrand) return true;
-      return detectThuongHieuOrder(d, khList, dsSanPham) === brandFilter;
-    });
-  }, [dsOrder, brandFilter, khList, dsSanPham]);
+  // Danh sách đơn theo Thương hiệu + Kỳ thời gian (mặc định tách đúng Tháng/Năm hoặc Ngày đang chọn)
+  const dsTheoThuongHieuVaKy = useMemo(
+    () =>
+      filterOrdersByBrandAndPeriod({
+        orders: dsOrder,
+        khList,
+        spList: dsSanPham,
+        brandFilter,
+        listAllPeriods,
+        granularity,
+        year: selectedYear,
+        month: selectedMonth,
+        specificDate,
+      }),
+    [dsOrder, khList, dsSanPham, brandFilter, listAllPeriods, granularity, selectedYear, selectedMonth, specificDate]
+  );
 
-  // KPIs tóm tắt cho thương hiệu đang chọn
-  const tongDH = dsTheoThuongHieu.length;
-  const dsHopLe = useMemo(() => dsTheoThuongHieu.filter((d) => d.trangThai !== "Hủy"), [dsTheoThuongHieu]);
-  const tongDoanhThu = useMemo(() => dsHopLe.reduce((s, d) => s + calcTongTien(d), 0), [dsHopLe]);
-  const tongCoc = useMemo(() => dsHopLe.reduce((s, d) => s + calcDaThanhToan(d), 0), [dsHopLe]);
-  const conLai = useMemo(() => dsHopLe.reduce((s, d) => s + calcConLai(d), 0), [dsHopLe]);
+  // KPI tóm tắt khớp chính xác theo kỳ & thương hiệu đang xem
+  const periodBannerSummary = useMemo(
+    () => summarizeOrdersList({ orders: dsTheoThuongHieuVaKy, brandFilter, khList, spList: dsSanPham }),
+    [dsTheoThuongHieuVaKy, brandFilter, khList, dsSanPham]
+  );
+  const tongDH = periodBannerSummary.validOrderCount;
+  const tongDoanhThu = periodBannerSummary.totalRevenue;
+  const tongCoc = periodBannerSummary.totalPaid;
+  const conLai = periodBannerSummary.totalDebt;
   const tyLeThu = tongDoanhThu > 0 ? Math.min(100, Math.round((tongCoc / tongDoanhThu) * 100)) : 0;
-  const dsDangSX = dsTheoThuongHieu.filter((d) => d.trangThai === "Đang SX" || d.trangThai === "Đã duyệt");
-  
-  const dsSapGiao = dsTheoThuongHieu.filter((d) => {
+  const dsDangSX = dsTheoThuongHieuVaKy.filter((d) => d.trangThai === "Đang SX" || d.trangThai === "Đã duyệt");
+
+  const dsSapGiao = dsTheoThuongHieuVaKy.filter((d) => {
     const today = new Date();
     const ngayGiao = new Date(d.ngayGiao);
     const diff = (ngayGiao.getTime() - today.getTime()) / (1000 * 60 * 60 * 24);
     return d.trangThai !== "Đã giao" && d.trangThai !== "Hủy" && diff <= 7 && diff >= 0;
   });
 
-  // Số lượng đơn theo từng tệp khách hàng (trong phạm vi thương hiệu đang chọn)
+  // Số lượng đơn theo từng tệp khách hàng (trong phạm vi thương hiệu + kỳ đang chọn)
   const tepCounts = useMemo(() => {
     let countDat = 0;
     let countBan = 0;
     let countSX = 0;
-    for (const d of dsTheoThuongHieu) {
+    for (const d of dsTheoThuongHieuVaKy) {
       const tep = detectTepKhachHang(d, khList);
       if (tep === "don-hang-dat") countDat++;
       else if (tep === "don-ban-khach") countBan++;
       else if (tep === "don-san-xuat") countSX++;
     }
     return {
-      all: dsTheoThuongHieu.length,
+      all: dsTheoThuongHieuVaKy.length,
       "don-hang-dat": countDat,
       "don-ban-khach": countBan,
       "don-san-xuat": countSX,
     };
-  }, [dsTheoThuongHieu, khList]);
+  }, [dsTheoThuongHieuVaKy, khList]);
 
-  // Danh sách đơn theo tệp đang chọn (dùng cho đếm số lượng trạng thái)
+  // Danh sách đơn theo tệp đang chọn (dùng cho đếm số lượng từng trạng thái)
   const dsTheoTep = useMemo(() => {
-    if (tepFilter === "all") return dsTheoThuongHieu;
-    return dsTheoThuongHieu.filter((d) => detectTepKhachHang(d, khList) === tepFilter);
-  }, [dsTheoThuongHieu, tepFilter, khList]);
+    if (tepFilter === "all") return dsTheoThuongHieuVaKy;
+    return dsTheoThuongHieuVaKy.filter((d) => detectTepKhachHang(d, khList) === tepFilter);
+  }, [dsTheoThuongHieuVaKy, tepFilter, khList]);
 
-  // Filter kết hợp: Thương hiệu + (Ngày cụ thể nếu đang click cột ngày) + Tìm kiếm + Trạng thái + Tệp khách hàng
-  const filtered = useMemo(() => {
-    return dsTheoThuongHieu.filter((d) => {
-      if (specificDate) {
-        const parsed = parseOrderDateParts(d.ngayDat);
-        if (!parsed || parsed.isoDate !== specificDate) return false;
-      }
-      const matchSearch = [d.maDH, d.khachHang, d.sanPham, d.sdt].some((x) =>
-        (x || "").toLowerCase().includes(search.toLowerCase())
-      );
-      const matchStatus = filter === "all" || d.trangThai === filter;
-      const matchTep = tepFilter === "all" || detectTepKhachHang(d, khList) === tepFilter;
-      return matchSearch && matchStatus && matchTep;
-    });
-  }, [dsTheoThuongHieu, specificDate, search, filter, tepFilter, khList]);
+  const statusCounts = useMemo(() => {
+    const counts: Record<"all" | TrangThaiDH, number> = {
+      all: dsTheoTep.length,
+      "Mới": 0,
+      "Đã duyệt": 0,
+      "Đang SX": 0,
+      "Hoàn thành": 0,
+      "Đã giao": 0,
+      "Hủy": 0,
+    };
+    for (const d of dsTheoTep) {
+      if (d.trangThai in counts) counts[d.trangThai] += 1;
+    }
+    return counts;
+  }, [dsTheoTep]);
+
+  const salesOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of dsOrder) {
+      const name = (d.nguoiBan || "").trim();
+      if (name) set.add(name);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [dsOrder]);
+
+  // Lọc đa chiều & sắp xếp danh sách đơn hàng
+  const filtered = useMemo(
+    () =>
+      filterAndSortOrders({
+        orders: dsOrder,
+        khList,
+        spList: dsSanPham,
+        brandFilter,
+        listAllPeriods,
+        granularity,
+        year: selectedYear,
+        month: selectedMonth,
+        specificDate,
+        tepFilter,
+        statusFilter: filter,
+        paymentFilter,
+        loaiFilter,
+        salesFilter,
+        search,
+        sortBy,
+      }),
+    [
+      dsOrder,
+      khList,
+      dsSanPham,
+      brandFilter,
+      listAllPeriods,
+      granularity,
+      selectedYear,
+      selectedMonth,
+      specificDate,
+      tepFilter,
+      filter,
+      paymentFilter,
+      loaiFilter,
+      salesFilter,
+      search,
+      sortBy,
+    ]
+  );
+
+  const orderGroups = useMemo(
+    () =>
+      groupOrdersByPeriod({
+        orders: filtered,
+        groupMode,
+        granularity,
+        listAllPeriods,
+        brandFilter,
+        khList,
+        spList: dsSanPham,
+        sortBy,
+      }),
+    [filtered, groupMode, granularity, listAllPeriods, brandFilter, khList, dsSanPham, sortBy]
+  );
+
+  const filteredSummary = useMemo(
+    () => summarizeOrdersList({ orders: filtered, brandFilter, khList, spList: dsSanPham }),
+    [filtered, brandFilter, khList, dsSanPham]
+  );
+
+  const handleResetFilters = () => {
+    setSearch("");
+    setFilter("all");
+    setTepFilter("all");
+    setPaymentFilter("all");
+    setLoaiFilter("all");
+    setSalesFilter("all");
+    setSortBy("date_desc");
+    setSpecificDate(null);
+    setListAllPeriods(false);
+  };
 
   const handleCycleTep = (dh: Order, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -298,7 +368,15 @@ export default function DonHangPage() {
             {/* Quick summary badges */}
             <div className="flex flex-wrap items-center gap-2 pt-1 font-sans tabular-nums">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                {brandFilter === "Polomimin" ? "Polomimin" : brandFilter === "ManPJ" ? "Man PJ" : "2 Thương hiệu"}: {tongDH} đơn
+                {brandFilter === "Polomimin" ? "Polomimin" : brandFilter === "ManPJ" ? "Man PJ" : "2 Thương hiệu"} ·{" "}
+                {listAllPeriods
+                  ? "Tất cả tháng"
+                  : specificDate
+                    ? formatIsoDateVN(specificDate)
+                    : granularity === "day"
+                      ? `T${String(selectedMonth).padStart(2, "0")}/${selectedYear}`
+                      : `Năm ${selectedYear}`}
+                : {tongDH} đơn
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                 Doanh thu: {formatVNDShort(tongDoanhThu)}
@@ -373,278 +451,55 @@ export default function DonHangPage() {
         specificDate={specificDate}
       />
 
-      {/* Filters: 3 NÚT PHÂN LOẠI TỆP KHÁCH HÀNG + BỘ LỌC TRẠNG THÁI */}
-      <div className="card p-4 space-y-3.5">
-        {/* ROW 1: 3 NÚT PHÂN LOẠI TỆP KHÁCH HÀNG */}
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-brand-500" />
-              Phân loại tệp khách hàng:
-            </span>
-            {tepFilter !== "all" && (
-              <button
-                onClick={() => setTepFilter("all")}
-                className="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline flex items-center gap-1"
-              >
-                <X className="w-3 h-3" /> Xem tất cả tệp
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {/* Nút Tất cả */}
-            <button
-              onClick={() => setTepFilter("all")}
-              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-between transition border-2 ${
-                tepFilter === "all"
-                  ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-sm"
-                  : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300"
-              }`}
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <Users className="w-4 h-4 shrink-0" />
-                Tất cả tệp
-              </span>
-              <span className={`ml-1.5 px-2 py-0.5 rounded-full text-xs font-bold ${
-                tepFilter === "all" ? "bg-white/20 text-white dark:text-slate-900" : "bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300"
-              }`}>
-                {tepCounts.all}
-              </span>
-            </button>
-
-            {/* Nút 1: Đơn hàng đặt */}
-            <button
-              onClick={() => setTepFilter("don-hang-dat")}
-              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-between transition border-2 ${
-                tepFilter === "don-hang-dat"
-                  ? "bg-purple-600 text-white border-purple-600 shadow-md shadow-purple-500/20"
-                  : "bg-white dark:bg-slate-800 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800/60 hover:bg-purple-50/60 dark:hover:bg-purple-950/30"
-              }`}
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <ClipboardList className="w-4 h-4 shrink-0" />
-                Đơn hàng đặt
-              </span>
-              <span className={`ml-1.5 px-2 py-0.5 rounded-full text-xs font-bold ${
-                tepFilter === "don-hang-dat" ? "bg-white/20 text-white" : "bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300"
-              }`}>
-                {tepCounts["don-hang-dat"]}
-              </span>
-            </button>
-
-            {/* Nút 2: Đơn bán khách */}
-            <button
-              onClick={() => setTepFilter("don-ban-khach")}
-              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-between transition border-2 ${
-                tepFilter === "don-ban-khach"
-                  ? "bg-sky-600 text-white border-sky-600 shadow-md shadow-sky-500/20"
-                  : "bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800/60 hover:bg-sky-50/60 dark:hover:bg-sky-950/30"
-              }`}
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <ShoppingBag className="w-4 h-4 shrink-0" />
-                Đơn bán khách
-              </span>
-              <span className={`ml-1.5 px-2 py-0.5 rounded-full text-xs font-bold ${
-                tepFilter === "don-ban-khach" ? "bg-white/20 text-white" : "bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300"
-              }`}>
-                {tepCounts["don-ban-khach"]}
-              </span>
-            </button>
-
-            {/* Nút 3: Đơn sản xuất cho khách */}
-            <button
-              onClick={() => setTepFilter("don-san-xuat")}
-              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-between transition border-2 ${
-                tepFilter === "don-san-xuat"
-                  ? "bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-500/20"
-                  : "bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/30"
-              }`}
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <Factory className="w-4 h-4 shrink-0" />
-                Đơn sản xuất cho khách
-              </span>
-              <span className={`ml-1.5 px-2 py-0.5 rounded-full text-xs font-bold ${
-                tepFilter === "don-san-xuat" ? "bg-white/20 text-white" : "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300"
-              }`}>
-                {tepCounts["don-san-xuat"]}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* ROW 2: BỘ LỌC TRẠNG THÁI + TÌM KIẾM */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile max-w-full pb-1">
-            {([
-              { id: "all", label: `Tất cả (${dsTheoTep.length})` },
-              { id: "Mới", label: `Mới (${dsTheoTep.filter(d => d.trangThai === "Mới").length})`, danger: dsTheoTep.filter(d => d.trangThai === "Mới").length > 0 },
-              { id: "Đã duyệt", label: `Đã duyệt (${dsTheoTep.filter(d => d.trangThai === "Đã duyệt").length})` },
-              { id: "Đang SX", label: `Đang SX (${dsTheoTep.filter(d => d.trangThai === "Đang SX").length})` },
-              { id: "Hoàn thành", label: `Hoàn thành (${dsTheoTep.filter(d => d.trangThai === "Hoàn thành").length})` },
-              { id: "Đã giao", label: `Đã giao (${dsTheoTep.filter(d => d.trangThai === "Đã giao").length})` },
-              { id: "Hủy", label: `Hủy (${dsTheoTep.filter(d => d.trangThai === "Hủy").length})` },
-            ] as { id: "all" | TrangThaiDH; label: string; danger?: boolean }[]).map((f) => (
-              <button
-                key={f.id}
-                onClick={() => setFilter(f.id as any)}
-                className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium transition ${
-                  filter === f.id
-                    ? f.danger ? "bg-sky-500 text-white shadow-sm" : "bg-brand-500 text-white shadow-sm"
-                    : f.danger ? "bg-sky-500/10 text-sky-700 hover:bg-sky-500/20" : "bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="relative max-w-md w-full md:w-72">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 opacity-50" />
-            <input className="input pl-9 w-full text-xs" placeholder="Tìm mã ĐH, KH, SĐT..." value={search} onChange={(e) => setSearch(e.target.value)} />
-            {search && (
-              <button onClick={() => setSearch("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600">
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Unified Card List */}
-      <div className="flex flex-col gap-4">
-        {filtered.map((d) => {
-          const s = TRANG_THAI_STYLE[d.trangThai] || TRANG_THAI_STYLE["Mới"];
-          const Icon = s.icon;
-          const tongTien = calcTongTien(d);
-          const daTra = calcDaThanhToan(d);
-          const conNo = calcConLai(d);
-
-          const tep = detectTepKhachHang(d, khList);
-          const tStyle = TEP_STYLE[tep] || TEP_STYLE["don-ban-khach"];
-          const TepIcon = tStyle.icon;
-          const brand = detectThuongHieuOrder(d, khList, dsSanPham);
-          const split = splitOrderRevenueByBrand(d, khList, dsSanPham);
-          const hasCrossSell =
-            Boolean(d.thuongHieuNhanSu && d.thuongHieuNhanSu !== brand) || split.isMixedBrand;
-
-          return (
-            <div key={d.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col lg:flex-row lg:items-center gap-4 lg:gap-6 relative group font-sans tabular-nums">
-              {/* Customer & Order Info */}
-              <div className="flex items-start gap-4 flex-1 min-w-0">
-                <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center shrink-0">
-                  <UserIcon className="w-6 h-6 text-slate-500 dark:text-slate-400" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="text-lg text-brand-600 dark:text-brand-400 font-bold tracking-tight truncate">{d.maDH}</div>
-                    {/* Badge Thương hiệu (click để chuyển nhanh Polomimin <-> Man PJ) */}
-                    <button
-                      type="button"
-                      onClick={(e) => handleToggleThuongHieu(d, e)}
-                      className="hover:opacity-80 transition shrink-0"
-                      title="Click để chuyển thương hiệu (Polomimin ↔ Man PJ)"
-                    >
-                      <BrandLogoBadge thuongHieu={brand} size="xs" />
-                    </button>
-                    {split.isMixedBrand && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                        Đơn hỗn hợp: Polo {formatVNDShort(split.polomiminRevenue)} / MPJ {formatVNDShort(split.manpjRevenue)}
-                      </span>
-                    )}
-                    {hasCrossSell && d.nguoiBan && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">
-                        Sale: {d.nguoiBan}
-                      </span>
-                    )}
-                    <button onClick={() => handleAdvanceStatus(d)} className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${s.bg} ${s.color} hover:brightness-95 transition-all shadow-sm shrink-0`} title="Click để chuyển trạng thái">
-                      <Icon className="w-3 h-3" /> {d.trangThai}
-                    </button>
-                    {/* Badge Phân loại tệp khách hàng */}
-                    <button
-                      type="button"
-                      onClick={(e) => handleCycleTep(d, e)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${tStyle.bg} ${tStyle.color} border ${tStyle.border} hover:opacity-85 transition-all shrink-0`}
-                      title="Click để chuyển đổi phân loại tệp khách hàng"
-                    >
-                      <TepIcon className="w-3 h-3" /> {tStyle.label}
-                    </button>
-                  </div>
-                  <div className="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1 truncate">
-                    {d.khachHang} <span className="text-slate-500 font-normal ml-1">({d.sdt})</span>
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-1">
-                    <Calendar className="w-3.5 h-3.5" /> {d.ngayDat}
-                  </div>
-                </div>
-              </div>
-              
-              {/* Financials */}
-              <div className="flex gap-4 shrink-0 lg:w-auto">
-                <div className="flex flex-col gap-1 px-4 py-2 rounded-xl border border-slate-100 dark:border-slate-700 bg-emerald-50/50 dark:bg-emerald-900/10 flex-1 lg:flex-initial min-w-[120px]">
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-medium">
-                    <span>Tổng tiền</span>
-                    {d.thueVAT ? <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold ml-1">(+{d.thueVAT}% VAT)</span> : null}
-                  </div>
-                  <span className="font-bold text-base text-emerald-600 dark:text-emerald-400">{tongTien.toLocaleString()}đ</span>
-                </div>
-                <div className="flex flex-col gap-1 px-4 py-2 rounded-xl border border-slate-100 dark:border-slate-700 bg-amber-50/50 dark:bg-amber-900/10 flex-1 lg:flex-initial min-w-[120px]">
-                  <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Còn nợ</span>
-                  {conNo > 0 ? (
-                    <span className="font-bold text-base text-amber-600 dark:text-amber-400">{conNo.toLocaleString()}đ</span>
-                  ) : (
-                    <span className="font-bold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5 flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Đã thu đủ</span>
-                  )}
-                </div>
-              </div>
-
-              {/* Shipping & Actions */}
-              <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0 lg:w-auto border-t lg:border-t-0 border-slate-100 dark:border-slate-700 pt-3 lg:pt-0">
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-slate-700">
-                  <Truck className="w-3.5 h-3.5 shrink-0" />
-                  {d.shipping ? (
-                    <span className="font-medium text-slate-700 dark:text-slate-300 line-clamp-1">{d.shipping.trangThai}</span>
-                  ) : (
-                    <span>Chưa giao</span>
-                  )}
-                </div>
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <button onClick={() => setShowInvoice(d)} className="p-2 text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/20 rounded-lg transition-colors" title="In hoá đơn">
-                    <Printer className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => setShowPayment(d)} className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg transition-colors" title="Ghi thanh toán">
-                    <Wallet className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => setShowShipping(d)} className="p-2 text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/20 rounded-lg transition-colors" title="Vận chuyển">
-                    <Truck className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => setShowMeInvoice({order: d, provider: "misa"})} className="p-2 text-slate-500 hover:text-cyan-600 hover:bg-cyan-50 dark:hover:bg-cyan-900/20 rounded-lg transition-colors" title="Phát hành HĐĐT MeInvoice">
-                    <FileText className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => setShowMeInvoice({order: d, provider: "wininvoice"})} className="p-2 text-slate-500 hover:text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-900/20 rounded-lg transition-colors" title="Phát hành HĐĐT WinInvoice">
-                    <FileText className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => setShowForm({ mode: "edit", dh: d })} className="p-2 text-slate-500 hover:text-brand-600 hover:bg-brand-50 dark:hover:bg-brand-900/20 rounded-lg transition-colors" title="Sửa đơn">
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => handleDelete(d)} className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 rounded-lg transition-colors" title="Xoá đơn">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      
-        {filtered.length === 0 && (
-          <div className="col-span-full p-12 flex flex-col items-center justify-center text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
-            <ShoppingCart className="w-12 h-12 mb-3 text-slate-300 dark:text-slate-600" />
-            <div className="text-base font-medium">Không tìm thấy đơn hàng nào phù hợp</div>
-            <div className="text-sm opacity-70 mt-1">Hãy thử thay đổi bộ lọc hoặc từ khoá tìm kiếm</div>
-          </div>
-        )}
+      {/* BẢNG QUẢN LÝ ĐƠN HÀNG CHIA THEO NGÀY / THÁNG / NĂM CHUẨN TIKTOK SHOP SELLER */}
+      <DonHangOrderList
+        groups={orderGroups}
+        totalMatchedCount={filtered.length}
+        summary={filteredSummary}
+        tepCounts={tepCounts}
+        statusCounts={statusCounts}
+        salesOptions={salesOptions}
+        availableYears={analytics.availableYears}
+        brandFilter={brandFilter}
+        listAllPeriods={listAllPeriods}
+        onChangeListAllPeriods={setListAllPeriods}
+        granularity={granularity}
+        onChangeGranularity={setGranularity}
+        year={selectedYear}
+        onChangeYear={setSelectedYear}
+        month={selectedMonth}
+        onChangeMonth={setSelectedMonth}
+        specificDate={specificDate}
+        onChangeSpecificDate={setSpecificDate}
+        groupMode={groupMode}
+        onChangeGroupMode={setGroupMode}
+        tepFilter={tepFilter}
+        onChangeTepFilter={setTepFilter}
+        statusFilter={filter}
+        onChangeStatusFilter={setFilter}
+        paymentFilter={paymentFilter}
+        onChangePaymentFilter={setPaymentFilter}
+        loaiFilter={loaiFilter}
+        onChangeLoaiFilter={setLoaiFilter}
+        salesFilter={salesFilter}
+        onChangeSalesFilter={setSalesFilter}
+        search={search}
+        onChangeSearch={setSearch}
+        sortBy={sortBy}
+        onChangeSortBy={setSortBy}
+        onResetFilters={handleResetFilters}
+        khList={khList}
+        spList={dsSanPham}
+        onToggleBrand={handleToggleThuongHieu}
+        onCycleTep={handleCycleTep}
+        onAdvanceStatus={handleAdvanceStatus}
+        onPrintInvoice={(dh) => setShowInvoice(dh)}
+        onRecordPayment={(dh) => setShowPayment(dh)}
+        onUpdateShipping={(dh) => setShowShipping(dh)}
+        onPublishMeInvoice={(dh, provider) => setShowMeInvoice({ order: dh, provider })}
+        onEdit={(dh) => setShowForm({ mode: "edit", dh })}
+        onDelete={handleDelete}
+      />
       {/* Modals */}
       {showForm && (
         <OrderFormModal
