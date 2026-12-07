@@ -522,3 +522,100 @@ export function shouldAutoApplyMauCongDoanForLoaiSP(
     params.currentPhanCongLength === 0
   );
 }
+
+export interface EvaluateStageTemplateSyncParams {
+  isOpen: boolean;
+  isEditing: boolean;
+  draftLoaded: boolean;
+  editLoaded: boolean;
+  editingLoaiSP?: string;
+  currentLoaiSP: string;
+  prevTrackedLoaiSP: string | null;
+  trangThai?: string;
+  isAutoAppliedSynced: boolean;
+  currentMauCongDoan?: string;
+  currentPhanCongLength: number;
+  userEditedPhanCong: boolean;
+}
+
+export interface StageTemplateSyncDecision {
+  waitingForHydration: boolean;
+  isLoaiSPChanged: boolean;
+  nextTrackedLoaiSP: string | null;
+  shouldApply: boolean;
+}
+
+/**
+ * Pure transition guard for modal stage-template synchronization.
+ * Waits until React state (`currentLoaiSP`) catches up with `editingLoaiSP`
+ * after loading an existing order so the default-state -> saved-type transition
+ * is never mistaken for a manual product-type change that wipes saved stages.
+ */
+export function evaluateStageTemplateSync(
+  params: EvaluateStageTemplateSyncParams
+): StageTemplateSyncDecision {
+  if (!params.isOpen) {
+    return {
+      waitingForHydration: true,
+      isLoaiSPChanged: false,
+      nextTrackedLoaiSP: params.prevTrackedLoaiSP,
+      shouldApply: false,
+    };
+  }
+
+  if (!params.isEditing && !params.draftLoaded) {
+    return {
+      waitingForHydration: true,
+      isLoaiSPChanged: false,
+      nextTrackedLoaiSP: params.prevTrackedLoaiSP,
+      shouldApply: false,
+    };
+  }
+
+  if (params.isEditing) {
+    if (!params.editLoaded) {
+      return {
+        waitingForHydration: true,
+        isLoaiSPChanged: false,
+        nextTrackedLoaiSP: params.prevTrackedLoaiSP,
+        shouldApply: false,
+      };
+    }
+    if (
+      params.prevTrackedLoaiSP === null &&
+      params.editingLoaiSP &&
+      params.currentLoaiSP !== params.editingLoaiSP
+    ) {
+      return {
+        waitingForHydration: true,
+        isLoaiSPChanged: false,
+        nextTrackedLoaiSP: null,
+        shouldApply: false,
+      };
+    }
+  }
+
+  const isLoaiSPChanged =
+    params.prevTrackedLoaiSP !== null &&
+    params.prevTrackedLoaiSP !== params.currentLoaiSP;
+
+  const shouldApply = shouldAutoApplyMauCongDoanForLoaiSP({
+    isOpen: params.isOpen,
+    isEditing: params.isEditing,
+    draftLoaded: params.draftLoaded,
+    editLoaded: params.editLoaded,
+    trangThai: params.trangThai,
+    isLoaiSPChanged,
+    isAutoAppliedSynced: params.isAutoAppliedSynced,
+    currentMauCongDoan: params.currentMauCongDoan,
+    currentPhanCongLength: params.currentPhanCongLength,
+    userEditedPhanCong: params.userEditedPhanCong,
+  });
+
+  return {
+    waitingForHydration: false,
+    isLoaiSPChanged,
+    nextTrackedLoaiSP: params.currentLoaiSP,
+    shouldApply,
+  };
+}

@@ -4,6 +4,7 @@ import {
   buildDefaultGiaCongForModal,
   cloneGiaCongStages,
   ensureCompleteMauCongDoan,
+  evaluateStageTemplateSync,
   moveStageImmutable,
   removeStageAtIndexImmutable,
   resolveMauCongDoanForLoaiSP,
@@ -275,4 +276,65 @@ test("shouldAutoApplyMauCongDoanForLoaiSP applies on loaiSP change and drafts wh
     }),
     true
   );
+});
+
+test("evaluateStageTemplateSync preserves saved AoTru stages across default BoTru -> AoTru edit hydration", () => {
+  // Render 1: modal opens with default loaiSP="BoTru" while editing.loaiSP="AoTru" has just loaded
+  const render1 = evaluateStageTemplateSync({
+    isOpen: true,
+    isEditing: true,
+    draftLoaded: false,
+    editLoaded: true,
+    editingLoaiSP: "AoTru",
+    currentLoaiSP: "BoTru",
+    prevTrackedLoaiSP: null,
+    trangThai: "Nhap",
+    isAutoAppliedSynced: false,
+    currentMauCongDoan: "MCD-AO-TRU",
+    currentPhanCongLength: 8,
+    userEditedPhanCong: true,
+  });
+  assert.equal(render1.waitingForHydration, true);
+  assert.equal(render1.shouldApply, false);
+  assert.equal(render1.nextTrackedLoaiSP, null);
+
+  // Render 2: React commits loaiSP="AoTru" -> must NOT treat transition as user loaiSP change
+  const render2 = evaluateStageTemplateSync({
+    isOpen: true,
+    isEditing: true,
+    draftLoaded: false,
+    editLoaded: true,
+    editingLoaiSP: "AoTru",
+    currentLoaiSP: "AoTru",
+    prevTrackedLoaiSP: render1.nextTrackedLoaiSP,
+    trangThai: "Nhap",
+    isAutoAppliedSynced: false,
+    currentMauCongDoan: "MCD-AO-TRU",
+    currentPhanCongLength: 8,
+    userEditedPhanCong: true,
+  });
+  assert.equal(render2.waitingForHydration, false);
+  assert.equal(render2.isLoaiSPChanged, false);
+  assert.equal(render2.shouldApply, false);
+  assert.equal(render2.nextTrackedLoaiSP, "AoTru");
+
+  // Render 3: user actually changes product type dropdown from AoTru to BoTru -> re-applies template
+  const render3 = evaluateStageTemplateSync({
+    isOpen: true,
+    isEditing: true,
+    draftLoaded: false,
+    editLoaded: true,
+    editingLoaiSP: "AoTru",
+    currentLoaiSP: "BoTru",
+    prevTrackedLoaiSP: render2.nextTrackedLoaiSP,
+    trangThai: "Nhap",
+    isAutoAppliedSynced: false,
+    currentMauCongDoan: "MCD-AO-TRU",
+    currentPhanCongLength: 8,
+    userEditedPhanCong: true,
+  });
+  assert.equal(render3.waitingForHydration, false);
+  assert.equal(render3.isLoaiSPChanged, true);
+  assert.equal(render3.shouldApply, true);
+  assert.equal(render3.nextTrackedLoaiSP, "BoTru");
 });
