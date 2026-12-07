@@ -165,17 +165,29 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       let thueVAT = row.thueVAT ?? row.thue_vat;
       let tepKhachHang = row.tepKhachHang || row.tep_khach_hang;
       let thuongHieu = row.thuongHieu || row.thuong_hieu;
+      let nguoiBan = row.nguoiBan || row.nguoi_ban;
+      let nguoiBanMa = row.nguoiBanMa || row.nguoi_ban_ma;
+      let thuongHieuNhanSu = row.thuongHieuNhanSu || row.thuong_hieu_nhan_su;
+      let tyLeHoaHongBanCheo = row.tyLeHoaHongBanCheo ?? row.ty_le_hoa_hong_ban_cheo;
       
       if (shipping && typeof shipping === 'object') {
         if (shipping.xdiachi !== undefined) diaChi = shipping.xdiachi;
         if (shipping.xthuevat !== undefined && thueVAT === undefined) thueVAT = shipping.xthuevat;
         if (shipping.xtepkhachhang !== undefined && !tepKhachHang) tepKhachHang = shipping.xtepkhachhang;
         if (shipping.xthuonghieu !== undefined && !thuongHieu) thuongHieu = shipping.xthuonghieu;
+        if (shipping.xnguoiban !== undefined && !nguoiBan) nguoiBan = shipping.xnguoiban;
+        if (shipping.xnguoibanma !== undefined && !nguoiBanMa) nguoiBanMa = shipping.xnguoibanma;
+        if (shipping.xthuonghieunhansu !== undefined && !thuongHieuNhanSu) thuongHieuNhanSu = shipping.xthuonghieunhansu;
+        if (shipping.xhoahongbancheo !== undefined && tyLeHoaHongBanCheo === undefined) tyLeHoaHongBanCheo = shipping.xhoahongbancheo;
         
         delete shipping.xdiachi;
         delete shipping.xthuevat;
         delete shipping.xtepkhachhang;
         delete shipping.xthuonghieu;
+        delete shipping.xnguoiban;
+        delete shipping.xnguoibanma;
+        delete shipping.xthuonghieunhansu;
+        delete shipping.xhoahongbancheo;
         if (Object.keys(shipping).length === 0) shipping = undefined;
       }
       
@@ -193,6 +205,10 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         thueVAT: thueVAT !== undefined ? Number(thueVAT) : undefined,
         tepKhachHang,
         thuongHieu,
+        nguoiBan,
+        nguoiBanMa,
+        thuongHieuNhanSu,
+        tyLeHoaHongBanCheo: tyLeHoaHongBanCheo !== undefined ? Number(tyLeHoaHongBanCheo) : undefined,
         items: safeParseArr(row.items),
         payments: safeParseArr(row.payments),
       };
@@ -206,13 +222,32 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       return mapped;
     },
     mapOut: (row) => {
-      // Lọc bỏ các trường chưa có cột trên Supabase (vd: dia_chi, thue_vat, tep_khach_hang, thuong_hieu)
+      // Lọc bỏ các trường chưa có cột trên Supabase (vd: dia_chi, thue_vat, tep_khach_hang, thuong_hieu, bán chéo)
       // Nhét tạm vào cột shipping (cột JSON) để lưu trữ trên db an toàn.
-      // Dùng tên biến toàn chữ thường (xdiachi, xthuevat, xtepkhachhang, xthuonghieu) để tránh bị hàm camelToSnake làm hỏng format
-      const { diaChi, thueVAT, tepKhachHang, thuongHieu, shipping, ...rest } = row;
-      const modifiedShipping = shipping 
-        ? { ...shipping, xdiachi: diaChi, xthuevat: thueVAT, xtepkhachhang: tepKhachHang, xthuonghieu: thuongHieu } 
-        : { xdiachi: diaChi, xthuevat: thueVAT, xtepkhachhang: tepKhachHang, xthuonghieu: thuongHieu };
+      // Dùng tên biến toàn chữ thường để tránh bị hàm camelToSnake làm hỏng format
+      const {
+        diaChi,
+        thueVAT,
+        tepKhachHang,
+        thuongHieu,
+        nguoiBan,
+        nguoiBanMa,
+        thuongHieuNhanSu,
+        tyLeHoaHongBanCheo,
+        shipping,
+        ...rest
+      } = row;
+      const packedExtras = {
+        xdiachi: diaChi,
+        xthuevat: thueVAT,
+        xtepkhachhang: tepKhachHang,
+        xthuonghieu: thuongHieu,
+        xnguoiban: nguoiBan,
+        xnguoibanma: nguoiBanMa,
+        xthuonghieunhansu: thuongHieuNhanSu,
+        xhoahongbancheo: tyLeHoaHongBanCheo,
+      };
+      const modifiedShipping = shipping ? { ...shipping, ...packedExtras } : packedExtras;
       return camelToSnake({ ...rest, shipping: modifiedShipping });
     }
   });

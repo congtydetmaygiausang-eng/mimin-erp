@@ -11,6 +11,8 @@ import { formatVND, formatVNDShort } from "@/lib/data/real-data";
 import { useDonHang, calcTongTien, calcDaThanhToan, calcConLai } from "@/lib/data/don-hang-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
 import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import { usePhanCong } from "@/lib/data/cong-no-store";
 import OrderFormModal from "@/components/order-detail/OrderFormModal";
 import InvoicePrint from "@/components/order-detail/InvoicePrint";
 import QuickPaymentModal from "@/components/order-detail/QuickPaymentModal";
@@ -19,7 +21,11 @@ import MeInvoicePublishModal from "@/components/order-detail/MeInvoicePublishMod
 import { BrandLogoBadge } from "@/components/ui/BrandLogoBadge";
 import type { Order, OrderPayment, OrderShipping, TepKhachHang, ThuongHieuOrder } from "@/components/order-detail/types";
 import { TEP_KHACH_HANG_LABELS } from "@/components/order-detail/types";
-import { detectTepKhachHang, detectThuongHieuOrder } from "@/components/order-detail/helpers";
+import {
+  detectTepKhachHang,
+  detectThuongHieuOrder,
+  splitOrderRevenueByBrand,
+} from "@/components/order-detail/helpers";
 import {
   computeOrderDashboardAnalytics,
   parseOrderDateParts,
@@ -28,6 +34,7 @@ import {
   type TimeGranularity,
 } from "./don-hang-analytics";
 import { DonHangAnalyticsDashboard } from "./components/DonHangAnalyticsDashboard";
+import { DonHangReconciliationPanel } from "./components/DonHangReconciliationPanel";
 
 type TrangThaiDH = Order["trangThai"];
 
@@ -68,6 +75,8 @@ export default function DonHangPage() {
   const { dsOrder, loading, themOrder, suaOrder, xoaOrder, themThanhToan, capNhatVanChuyen, doiTrangThai } = useDonHang();
   const { list: khList } = useKhachHang();
   const { dsSanPham } = useDanhMucSP();
+  const { dsLenhCat } = useLenhCat();
+  const { phanCong } = usePhanCong();
   
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | TrangThaiDH>("all");
@@ -125,10 +134,14 @@ export default function DonHangPage() {
     [dsOrder, khList, dsSanPham, brandFilter, granularity, selectedYear, selectedMonth, specificDate, donutMode]
   );
 
-  // Danh sách đơn theo thương hiệu đang chọn (tách bạch Polomimin vs Man PJ)
+  // Danh sách đơn theo thương hiệu đang chọn (kể cả đơn hỗn hợp có chứa dòng hàng của thương hiệu đó)
   const dsTheoThuongHieu = useMemo(() => {
     if (brandFilter === "all") return dsOrder;
-    return dsOrder.filter((d) => detectThuongHieuOrder(d, khList, dsSanPham) === brandFilter);
+    return dsOrder.filter((d) => {
+      const split = splitOrderRevenueByBrand(d, khList, dsSanPham);
+      if (split.isMixedBrand) return true;
+      return detectThuongHieuOrder(d, khList, dsSanPham) === brandFilter;
+    });
   }, [dsOrder, brandFilter, khList, dsSanPham]);
 
   // KPIs tóm tắt cho thương hiệu đang chọn
@@ -347,6 +360,19 @@ export default function DonHangPage() {
         onChangeDonutMode={setDonutMode}
       />
 
+      {/* BẢNG ĐỐI SOÁT 2 THƯƠNG HIỆU: PHÍ ERP MAN PJ (1 SP) + NVL + GIA CÔNG + BÁN CHÉO */}
+      <DonHangReconciliationPanel
+        orders={dsOrder}
+        lenhCats={dsLenhCat}
+        phanCongList={phanCong}
+        khList={khList}
+        spList={dsSanPham}
+        granularity={granularity}
+        year={selectedYear}
+        month={selectedMonth}
+        specificDate={specificDate}
+      />
+
       {/* Filters: 3 NÚT PHÂN LOẠI TỆP KHÁCH HÀNG + BỘ LỌC TRẠNG THÁI */}
       <div className="card p-4 space-y-3.5">
         {/* ROW 1: 3 NÚT PHÂN LOẠI TỆP KHÁCH HÀNG */}
@@ -499,6 +525,9 @@ export default function DonHangPage() {
           const tStyle = TEP_STYLE[tep] || TEP_STYLE["don-ban-khach"];
           const TepIcon = tStyle.icon;
           const brand = detectThuongHieuOrder(d, khList, dsSanPham);
+          const split = splitOrderRevenueByBrand(d, khList, dsSanPham);
+          const hasCrossSell =
+            Boolean(d.thuongHieuNhanSu && d.thuongHieuNhanSu !== brand) || split.isMixedBrand;
 
           return (
             <div key={d.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col lg:flex-row lg:items-center gap-4 lg:gap-6 relative group font-sans tabular-nums">
@@ -519,6 +548,16 @@ export default function DonHangPage() {
                     >
                       <BrandLogoBadge thuongHieu={brand} size="xs" />
                     </button>
+                    {split.isMixedBrand && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                        Đơn hỗn hợp: Polo {formatVNDShort(split.polomiminRevenue)} / MPJ {formatVNDShort(split.manpjRevenue)}
+                      </span>
+                    )}
+                    {hasCrossSell && d.nguoiBan && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">
+                        Sale: {d.nguoiBan}
+                      </span>
+                    )}
                     <button onClick={() => handleAdvanceStatus(d)} className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${s.bg} ${s.color} hover:brightness-95 transition-all shadow-sm shrink-0`} title="Click để chuyển trạng thái">
                       <Icon className="w-3 h-3" /> {d.trangThai}
                     </button>

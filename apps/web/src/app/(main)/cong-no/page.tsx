@@ -5,6 +5,14 @@ import { Wallet, AlertCircle, AlertTriangle, Plus, Download } from "lucide-react
 import { toast } from "sonner";
 import { usePhanCong, exportCongNoExcel } from "@/lib/data/cong-no-store";
 import { tinhCongNo, congNoTheoNguoi, congNoTheoCongDoan } from "@/lib/data/cong-no";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import {
+  buildLenhCatLookupMap,
+  computeCongNoBrandBreakdown,
+  resolvePhanCongBrandMeta,
+  type CongNoBrandFilter,
+} from "@/lib/data/cong-no-brand-utils";
+import { BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
 import { formatVND, formatVNDShort } from "@/lib/data/real-data";
 import type { TabKey } from "./data";
 import { AllTable } from "./components/AllTable";
@@ -13,7 +21,9 @@ import { ModalThanhToan, ModalPhanCongMoi, ModalLenhCat } from "./components/Mod
 
 export default function CongNoPage() {
   const { phanCong, themThanhToan, themPhanCong, reset, isLate } = usePhanCong();
+  const { dsLenhCat } = useLenhCat();
 
+  const [brandFilter, setBrandFilter] = useState<CongNoBrandFilter>("all");
   const [tab, setTab] = useState<TabKey>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "Chờ giao" | "Đang làm" | "Hoàn thành" | "Đã thanh toán">("all");
   const [nguoiFilter, setNguoiFilter] = useState<"all" | "Đối tác gia công" | "Nhân viên nội bộ">("all");
@@ -30,12 +40,23 @@ export default function CongNoPage() {
   const [showModalTT, setShowModalTT] = useState<any | null>(null);
   const [showModalPC, setShowModalPC] = useState(false);
 
-  const tong = tinhCongNo(phanCong);
-  const dsDangLam = phanCong.filter((p) => p.trangThai === "Đang làm");
-  const dsTreHan = phanCong.filter((p) => isLate(p));
+  const lenhCatMap = useMemo(() => buildLenhCatLookupMap(dsLenhCat), [dsLenhCat]);
+  const brandBreakdown = useMemo(
+    () => computeCongNoBrandBreakdown(phanCong, dsLenhCat),
+    [phanCong, dsLenhCat]
+  );
+
+  const phanCongTheoThuongHieu = useMemo(() => {
+    if (brandFilter === "all") return phanCong;
+    return phanCong.filter((p) => resolvePhanCongBrandMeta(p, lenhCatMap).thuongHieu === brandFilter);
+  }, [phanCong, brandFilter, lenhCatMap]);
+
+  const tong = tinhCongNo(phanCongTheoThuongHieu);
+  const dsDangLam = phanCongTheoThuongHieu.filter((p) => p.trangThai === "Đang làm");
+  const dsTreHan = phanCongTheoThuongHieu.filter((p) => isLate(p));
 
   const filtered = useMemo(() => {
-    return phanCong.filter((p) => {
+    return phanCongTheoThuongHieu.filter((p) => {
       const matchSearch = [p.nguoiPhuTrach.ten, p.nguoiPhuTrach.ma, p.lenhCatId, p.congDoan].some((x) =>
         x.toLowerCase().includes(search.toLowerCase())
       );
@@ -43,10 +64,10 @@ export default function CongNoPage() {
       const matchNguoi = nguoiFilter === "all" || p.nguoiPhuTrach.loai === nguoiFilter;
       return matchSearch && matchStatus && matchNguoi;
     });
-  }, [phanCong, search, statusFilter, nguoiFilter]);
+  }, [phanCongTheoThuongHieu, search, statusFilter, nguoiFilter]);
 
   const handleExport = () => {
-    exportCongNoExcel(phanCong, "CongNoCongDoan_MIMIN");
+    exportCongNoExcel(phanCongTheoThuongHieu, `CongNoCongDoan_${brandFilter === "all" ? "MIMIN" : brandFilter}`);
     toast.success("Đã xuất Excel công nợ!");
   };
 
@@ -65,13 +86,13 @@ export default function CongNoPage() {
             Công nợ công đoạn
           </h1>
           <p className="text-slate-300 text-xs md:text-sm mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span>{phanCong.length} phân công</span>
+            <span>{phanCongTheoThuongHieu.length} phân công</span>
             <span className="text-slate-500">·</span>
-            <span>Tổng thành tiền: <b className="text-white font-mono">{formatVNDShort(tong.tongThanhTien)}</b></span>
+            <span>Tổng thành tiền: <b className="text-white tabular-nums">{formatVNDShort(tong.tongThanhTien)}</b></span>
             <span className="text-slate-500">·</span>
-            <span>Đã thanh toán: <b className="text-emerald-400 font-mono">{formatVNDShort(tong.tongDaThanhToan)}</b></span>
+            <span>Đã thanh toán: <b className="text-emerald-400 tabular-nums">{formatVNDShort(tong.tongDaThanhToan)}</b></span>
             <span className="text-slate-500">·</span>
-            <span className="text-rose-400">Còn nợ: <b className="font-mono">{formatVNDShort(tong.tongConNo)}</b></span>
+            <span className="text-rose-400">Còn nợ: <b className="tabular-nums">{formatVNDShort(tong.tongConNo)}</b></span>
           </p>
         </div>
         <div className="relative z-10 flex flex-wrap items-center gap-2">
@@ -100,6 +121,86 @@ export default function CongNoPage() {
             Xoá tất cả
           </button>
         </div>
+      </div>
+
+      {/* Tách công nợ gia công theo thương hiệu: Polomimin vs Man PJ */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 font-sans tabular-nums">
+        <button
+          type="button"
+          onClick={() => setBrandFilter("Polomimin")}
+          className={`text-left p-4 rounded-2xl border-2 transition ${
+            brandFilter === "Polomimin"
+              ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 shadow-xs"
+              : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-300"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+              <BrandLogoIcon thuongHieu="Polomimin" size="sm" />
+              Công nợ Polomimin (Tự SX)
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
+              {brandBreakdown.polomimin.count} công đoạn
+            </span>
+          </div>
+          <div className="text-xl font-extrabold text-emerald-700">
+            Còn nợ: {formatVNDShort(brandBreakdown.polomimin.tongConNo)}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            Tổng phát sinh: {formatVNDShort(brandBreakdown.polomimin.tongThanhTien)} · Đã trả: {formatVNDShort(brandBreakdown.polomimin.tongDaThanhToan)}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setBrandFilter("ManPJ")}
+          className={`text-left p-4 rounded-2xl border-2 transition ${
+            brandFilter === "ManPJ"
+              ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 shadow-xs"
+              : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+              <BrandLogoIcon thuongHieu="ManPJ" size="sm" />
+              Công nợ Man PJ (Vận hành ERP)
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700">
+              {brandBreakdown.manpjTotal.count} công đoạn
+            </span>
+          </div>
+          <div className="text-xl font-extrabold text-indigo-700">
+            Còn nợ: {formatVNDShort(brandBreakdown.manpjTotal.tongConNo)}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            Chi hộ: <b className="text-indigo-700">{formatVNDShort(brandBreakdown.manpjChiHo.tongConNo)}</b> · Tính hộ (Man PJ tự trả): <b>{formatVNDShort(brandBreakdown.manpjTinhHo.tongConNo)}</b>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setBrandFilter("all")}
+          className={`text-left p-4 rounded-2xl border-2 transition ${
+            brandFilter === "all"
+              ? "border-slate-800 dark:border-slate-200 bg-slate-50 dark:bg-slate-800/70 shadow-xs"
+              : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+              Tổng hợp toàn bộ xưởng
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700">
+              {brandBreakdown.all.count} công đoạn
+            </span>
+          </div>
+          <div className="text-xl font-extrabold text-slate-900 dark:text-white">
+            Ví Polomimin cần trả: {formatVNDShort(brandBreakdown.polomiminPayableTotal)}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            Tổng nợ cả 2 thương hiệu trên sổ: {formatVNDShort(brandBreakdown.all.tongConNo)}
+          </div>
+        </button>
       </div>
 
       {/* Unslopped KPI Cards */}
@@ -188,9 +289,9 @@ export default function CongNoPage() {
       {/* Tabs */}
       <div className="bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200/80 dark:border-slate-800 flex w-full sm:w-fit overflow-x-auto no-scrollbar tab-scroll-mobile gap-1 shadow-xs">
         {([
-          { id: "all" as TabKey, label: `Tất cả (${phanCong.length})` },
-          { id: "theo-nguoi" as TabKey, label: `Theo người PT (${congNoTheoNguoi(phanCong).length})` },
-          { id: "theo-cong-doan" as TabKey, label: `Theo công đoạn (${congNoTheoCongDoan(phanCong).length})` },
+          { id: "all" as TabKey, label: `Tất cả (${phanCongTheoThuongHieu.length})` },
+          { id: "theo-nguoi" as TabKey, label: `Theo người PT (${congNoTheoNguoi(phanCongTheoThuongHieu).length})` },
+          { id: "theo-cong-doan" as TabKey, label: `Theo công đoạn (${congNoTheoCongDoan(phanCongTheoThuongHieu).length})` },
           { id: "theo-lenh" as TabKey, label: "Theo lệnh cắt" },
           { id: "tre-han" as TabKey, label: `Trễ hạn (${dsTreHan.length})`, danger: dsTreHan.length > 0 },
         ]).map((t) => (
@@ -214,7 +315,7 @@ export default function CongNoPage() {
       {tab === "all" && (
         <AllTable
           filtered={filtered}
-          phanCong={phanCong}
+          phanCong={phanCongTheoThuongHieu}
           statusFilter={statusFilter}
           setStatusFilter={setStatusFilter}
           nguoiFilter={nguoiFilter}
@@ -226,9 +327,9 @@ export default function CongNoPage() {
         />
       )}
 
-      {tab === "theo-nguoi" && <BangTheoNguoi phanCong={phanCong} />}
-      {tab === "theo-cong-doan" && <BangTheoCongDoan phanCong={phanCong} />}
-      {tab === "theo-lenh" && <BangTheoLenhCat phanCong={phanCong} onSelect={setSelectedLenh} />}
+      {tab === "theo-nguoi" && <BangTheoNguoi phanCong={phanCongTheoThuongHieu} />}
+      {tab === "theo-cong-doan" && <BangTheoCongDoan phanCong={phanCongTheoThuongHieu} />}
+      {tab === "theo-lenh" && <BangTheoLenhCat phanCong={phanCongTheoThuongHieu} onSelect={setSelectedLenh} />}
       {tab === "tre-han" && <BangTreHan phanCong={dsTreHan} onThanhToan={setShowModalTT} isLate={isLate} />}
 
       {selectedLenh && (

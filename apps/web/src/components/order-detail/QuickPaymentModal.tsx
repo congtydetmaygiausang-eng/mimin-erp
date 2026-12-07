@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { X, Wallet, CheckCircle2 } from "lucide-react";
-import type { PhuongThucThanhToan, Order, OrderPayment } from "./types";
+import type { PhuongThucThanhToan, ThuongHieuOrder, Order, OrderPayment } from "./types";
 import { PHUONG_THUC_THANH_TOAN_LABELS } from "./types";
 import { calcTongTien, calcDaThanhToan } from "@/lib/data/don-hang-store";
+import { detectThuongHieuOrder } from "./helpers";
 
 interface Props {
   order: Order;
@@ -18,6 +19,7 @@ export default function QuickPaymentModal({ order, onClose, onSave }: Props) {
   const conLai = tongTien - daThanhToan;
 
   const [phuongThuc, setPhuongThuc] = useState<PhuongThucThanhToan>("tien-mat");
+  const [viNhanTien, setViNhanTien] = useState<ThuongHieuOrder>(() => detectThuongHieuOrder(order));
   const [soTien, setSoTien] = useState(conLai.toString());
   const [ngayThanhToan, setNgayThanhToan] = useState(new Date().toISOString().substring(0, 10));
   const [nganHang, setNganHang] = useState("");
@@ -31,6 +33,7 @@ export default function QuickPaymentModal({ order, onClose, onSave }: Props) {
     const newPayment: OrderPayment = {
       id: `pay_${Date.now()}`,
       phuongThuc,
+      viNhanTien,
       soTien: tienNum,
       ngayThanhToan,
       nganHang: phuongThuc === "ngan-hang" ? nganHang : undefined,
@@ -93,6 +96,31 @@ export default function QuickPaymentModal({ order, onClose, onSave }: Props) {
               </div>
             </div>
           )}
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Ví / Tài khoản nhận tiền</label>
+            <div className="grid grid-cols-2 gap-2">
+              {([
+                { id: "Polomimin" as const, label: "Ví Polomimin" },
+                { id: "ManPJ" as const, label: "Ví Man PJ" },
+              ]).map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => setViNhanTien(w.id)}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition ${
+                    viNhanTien === w.id
+                      ? w.id === "Polomimin"
+                        ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                        : "border-indigo-500 bg-indigo-50 text-indigo-700"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div>
             <label className="block text-sm font-medium mb-1">Ngày thanh toán</label>
