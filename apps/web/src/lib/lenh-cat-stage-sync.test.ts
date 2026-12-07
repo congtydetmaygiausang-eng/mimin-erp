@@ -9,6 +9,7 @@ import {
   isMayQuanStageEntry,
   mergeManualOutsourceIntoTemplateStages,
   resolveFabricColorForSku,
+  updateStageEntryInPhanCong,
   upsertOutsourceStageInPhanCong,
 } from "./lenh-cat-stage-sync";
 
@@ -221,4 +222,37 @@ test("applySelectedFabricToMau syncs both ten and maSKU when choosing Ao fabric 
   assert.equal(afterQuan.maSKU, "KEM 029");
   assert.equal(afterQuan.maVaiQuan, "VAI-12");
   assert.equal(afterQuan.donGiaVaiQuan, 74000);
+});
+
+test("updateStageEntryInPhanCong updates In/Theu & May Ao assignee and rate cleanly without side effects", () => {
+  const stages: PhanCongGiaCong = [
+    makeStage("cat", "Cắt áo", "XUONG_NHA", "Xưởng nhà", 0),
+    makeStage("in_theu", "In/Thêu", "GC-IN-004", "Xưởng in chuyển nhiệt Tiến Đạt", 5000),
+    makeStage("may_ao", "May áo", "GC-TRU-006", "Xưởng may trụ cô Cúc", 13500),
+  ];
+
+  const afterInTheu = updateStageEntryInPhanCong(
+    stages,
+    { id: "in_theu", tenCongDoan: "In/Thêu" },
+    { nguoiMa: "GC-IN-006", nguoiTen: "Xưởng thêu anh Vui", donGia: 1500 }
+  );
+  const afterMayAo = updateStageEntryInPhanCong(
+    afterInTheu,
+    { id: "may_ao", tenCongDoan: "May áo" },
+    { nguoiMa: "NV01", nguoiTen: "Tổ may nội bộ", donGia: 9000 }
+  );
+
+  assert.equal(afterMayAo[1].nguoiMa, "GC-IN-006");
+  assert.equal(afterMayAo[1].nguoiTen, "Xưởng thêu anh Vui");
+  assert.equal(afterMayAo[1].donGia, 1500);
+  assert.equal(afterMayAo[1].loaiNguoi, "xuong_ngoai");
+
+  assert.equal(afterMayAo[2].nguoiMa, "NV01");
+  assert.equal(afterMayAo[2].nguoiTen, "Tổ may nội bộ");
+  assert.equal(afterMayAo[2].donGia, 9000);
+  assert.equal(afterMayAo[2].loaiNguoi, "noi_bo");
+
+  // Original input array remains immutable
+  assert.equal(stages[1].nguoiMa, "GC-IN-004");
+  assert.equal(stages[2].donGia, 13500);
 });

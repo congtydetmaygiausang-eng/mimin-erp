@@ -716,6 +716,77 @@ export function sanitizeLenhCat(item: LenhCat): LenhCat {
   return res;
 }
 
+function buildTaiLieuSanXuatPayload(
+  patch: Partial<LenhCat>,
+  fallback?: Partial<LenhCat>,
+  existingTaiLieu: Record<string, any> = {}
+): Record<string, unknown> {
+  const pick = <K extends keyof LenhCat>(key: K) =>
+    patch[key] !== undefined ? patch[key] : (fallback?.[key] ?? existingTaiLieu[key as string]);
+  return {
+    loaiSoDoPhoi: pick("loaiSoDoPhoi"),
+    daiSoDoAo: pick("daiSoDoAo"),
+    soDoAo: pick("soDoAo"),
+    daiSoDoQuan: pick("daiSoDoQuan"),
+    soDoQuan: pick("soDoQuan"),
+    soDoChinh: pick("soDoChinh"),
+    pdfSoDoChinh: pick("pdfSoDoChinh"),
+    khoSoDoChinh: pick("khoSoDoChinh"),
+    daiSoDoChinh: pick("daiSoDoChinh"),
+    soDoPhoi: pick("soDoPhoi"),
+    pdfSoDoPhoi: pick("pdfSoDoPhoi"),
+    khoSoDoPhoi: pick("khoSoDoPhoi"),
+    daiSoDoPhoi: pick("daiSoDoPhoi"),
+    ghiChuSoDoChinh: pick("ghiChuSoDoChinh"),
+    ghiChuSoDoPhoi: pick("ghiChuSoDoPhoi"),
+    daCoSoDo: Boolean(pick("daCoSoDo") ?? false),
+    hinhMauInTheu: pick("hinhMauInTheu"),
+    fileGocInTheu: pick("fileGocInTheu"),
+    ghiChuInTheu: pick("ghiChuInTheu"),
+    ghiChuKyThuat: pick("ghiChuKyThuat"),
+    phuTrachSoDo: pick("phuTrachSoDo"),
+    thuongHieu: pick("thuongHieu"),
+    donGiaPhiERP: pick("donGiaPhiERP"),
+    coCheManPJ: pick("coCheManPJ"),
+    daAn: Boolean(pick("daAn") ?? false),
+  };
+}
+
+function buildLenhCatInsertRow(
+  id: string,
+  lenh: LenhCat,
+  cogsWithDocs: BangCOGS,
+  dateStr: string,
+  normalizedHanHT: string
+): Record<string, unknown> {
+  return {
+    id,
+    loai_lenh: lenh.loaiLenh,
+    khach_hang: lenh.khachHang,
+    loai_sp: lenh.loaiSP,
+    ma_sp: lenh.maSP,
+    ten_sp: lenh.tenSP,
+    tong_sl: lenh.tongSL,
+    tong_sl_thuc_te: lenh.tongSLThucTe,
+    han_hoan_thanh: normalizedHanHT || null,
+    ti_le_size: lenh.tiLeSize,
+    ds_mau: lenh.dsMau,
+    ds_phu_lieu: lenh.dsPhuLieu,
+    mau_cong_doan: lenh.mauCongDoan,
+    phan_cong: lenh.phanCong,
+    mau_chi_phi: lenh.mauChiPhi,
+    chi_phi_co_dinh: lenh.chiPhiCoDinh,
+    bang_cogs: cogsWithDocs,
+    phu_trach_cat: lenh.phuTrachCat,
+    phu_trach_sx: lenh.phuTrachSX,
+    ghi_chu: lenh.ghiChu,
+    trang_thai: lenh.trangThai,
+    phien_ban_dinh_muc: lenh.phienBanDinhMuc,
+    ngay_tao: dateStr || null,
+    nguoi_tao: lenh.nguoiTao,
+  };
+}
+
 const mapLenhCatFromDB = (item: any): LenhCat => {
   const tl = item.bang_cogs?.taiLieuSanXuat || item.bangCogs?.taiLieuSanXuat || item.bangCOGS?.taiLieuSanXuat || {};
   const dateStr = normalizeDateStr(item.ngay_bat_dau || item.ngayBatDau || item.ngay_tao || item.ngayTao || item.created_at);
@@ -1531,33 +1602,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     const existingCogs = ((typeof lenh.bangCOGS === "object" && lenh.bangCOGS !== null) ? lenh.bangCOGS : {}) as BangCOGS;
     const cogsWithDocs: BangCOGS & { taiLieuSanXuat: Record<string, unknown> } = {
       ...existingCogs,
-      taiLieuSanXuat: {
-        loaiSoDoPhoi: lenh.loaiSoDoPhoi,
-        daiSoDoAo: lenh.daiSoDoAo,
-        soDoAo: lenh.soDoAo,
-        daiSoDoQuan: lenh.daiSoDoQuan,
-        soDoQuan: lenh.soDoQuan,
-        soDoChinh: lenh.soDoChinh,
-        pdfSoDoChinh: lenh.pdfSoDoChinh,
-        khoSoDoChinh: lenh.khoSoDoChinh,
-        daiSoDoChinh: lenh.daiSoDoChinh,
-        soDoPhoi: lenh.soDoPhoi,
-        pdfSoDoPhoi: lenh.pdfSoDoPhoi,
-        khoSoDoPhoi: lenh.khoSoDoPhoi,
-        daiSoDoPhoi: lenh.daiSoDoPhoi,
-        ghiChuSoDoChinh: lenh.ghiChuSoDoChinh,
-        ghiChuSoDoPhoi: lenh.ghiChuSoDoPhoi,
-        daCoSoDo: lenh.daCoSoDo,
-        hinhMauInTheu: lenh.hinhMauInTheu,
-        fileGocInTheu: lenh.fileGocInTheu,
-        ghiChuInTheu: lenh.ghiChuInTheu,
-        ghiChuKyThuat: lenh.ghiChuKyThuat,
-        phuTrachSoDo: lenh.phuTrachSoDo,
-        thuongHieu: lenh.thuongHieu,
-        donGiaPhiERP: lenh.donGiaPhiERP,
-        coCheManPJ: lenh.coCheManPJ,
-        daAn: Boolean(lenh.daAn),
-      }
+      taiLieuSanXuat: buildTaiLieuSanXuatPayload(lenh),
     };
     const dateStr = normalizeDateStr(lenh.ngayTao || (lenh as any).ngayBatDau) || new Date().toISOString().slice(0, 10);
 
@@ -1630,32 +1675,9 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
 
     const normalizedHanHT = normalizeDateStr(lenh.hanHoanThanh);
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const { error } = await supabase.from("lenh_cat").insert({
-        id: savedId,
-        loai_lenh: lenh.loaiLenh,
-        khach_hang: lenh.khachHang,
-        loai_sp: lenh.loaiSP,
-        ma_sp: lenh.maSP,
-        ten_sp: lenh.tenSP,
-        tong_sl: lenh.tongSL,
-        tong_sl_thuc_te: lenh.tongSLThucTe,
-        han_hoan_thanh: normalizedHanHT || null,
-        ti_le_size: lenh.tiLeSize,
-        ds_mau: lenh.dsMau,
-        ds_phu_lieu: lenh.dsPhuLieu,
-        mau_cong_doan: lenh.mauCongDoan,
-        phan_cong: lenh.phanCong,
-        mau_chi_phi: lenh.mauChiPhi,
-        chi_phi_co_dinh: lenh.chiPhiCoDinh,
-        bang_cogs: cogsWithDocs,
-        phu_trach_cat: lenh.phuTrachCat,
-        phu_trach_sx: lenh.phuTrachSX,
-        ghi_chu: lenh.ghiChu,
-        trang_thai: lenh.trangThai,
-        phien_ban_dinh_muc: lenh.phienBanDinhMuc,
-        ngay_tao: dateStr || null,
-        nguoi_tao: lenh.nguoiTao,
-      });
+      const { error } = await supabase
+        .from("lenh_cat")
+        .insert(buildLenhCatInsertRow(savedId, lenh, cogsWithDocs, dateStr, normalizedHanHT));
 
       if (!error) {
         lastError = null;
@@ -1716,134 +1738,123 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     const currentItem = baseList.find((item) => item.id === id);
     const targetCogs = lenh.bangCOGS !== undefined ? lenh.bangCOGS : currentItem?.bangCOGS;
     const existingCogsObj = ((typeof targetCogs === "object" && targetCogs !== null) ? targetCogs : {}) as BangCOGS;
-    const existingTaiLieu = (existingCogsObj as any).taiLieuSanXuat || {};
-    const updatedTaiLieu = {
-      loaiSoDoPhoi: lenh.loaiSoDoPhoi !== undefined ? lenh.loaiSoDoPhoi : (currentItem?.loaiSoDoPhoi ?? existingTaiLieu.loaiSoDoPhoi),
-      daiSoDoAo: lenh.daiSoDoAo !== undefined ? lenh.daiSoDoAo : (currentItem?.daiSoDoAo ?? existingTaiLieu.daiSoDoAo),
-      soDoAo: lenh.soDoAo !== undefined ? lenh.soDoAo : (currentItem?.soDoAo ?? existingTaiLieu.soDoAo),
-      daiSoDoQuan: lenh.daiSoDoQuan !== undefined ? lenh.daiSoDoQuan : (currentItem?.daiSoDoQuan ?? existingTaiLieu.daiSoDoQuan),
-      soDoQuan: lenh.soDoQuan !== undefined ? lenh.soDoQuan : (currentItem?.soDoQuan ?? existingTaiLieu.soDoQuan),
-      soDoChinh: lenh.soDoChinh !== undefined ? lenh.soDoChinh : (currentItem?.soDoChinh ?? existingTaiLieu.soDoChinh),
-      pdfSoDoChinh: lenh.pdfSoDoChinh !== undefined ? lenh.pdfSoDoChinh : (currentItem?.pdfSoDoChinh ?? existingTaiLieu.pdfSoDoChinh),
-      khoSoDoChinh: lenh.khoSoDoChinh !== undefined ? lenh.khoSoDoChinh : (currentItem?.khoSoDoChinh ?? existingTaiLieu.khoSoDoChinh),
-      daiSoDoChinh: lenh.daiSoDoChinh !== undefined ? lenh.daiSoDoChinh : (currentItem?.daiSoDoChinh ?? existingTaiLieu.daiSoDoChinh),
-      soDoPhoi: lenh.soDoPhoi !== undefined ? lenh.soDoPhoi : (currentItem?.soDoPhoi ?? existingTaiLieu.soDoPhoi),
-      pdfSoDoPhoi: lenh.pdfSoDoPhoi !== undefined ? lenh.pdfSoDoPhoi : (currentItem?.pdfSoDoPhoi ?? existingTaiLieu.pdfSoDoPhoi),
-      khoSoDoPhoi: lenh.khoSoDoPhoi !== undefined ? lenh.khoSoDoPhoi : (currentItem?.khoSoDoPhoi ?? existingTaiLieu.khoSoDoPhoi),
-      daiSoDoPhoi: lenh.daiSoDoPhoi !== undefined ? lenh.daiSoDoPhoi : (currentItem?.daiSoDoPhoi ?? existingTaiLieu.daiSoDoPhoi),
-      ghiChuSoDoChinh: lenh.ghiChuSoDoChinh !== undefined ? lenh.ghiChuSoDoChinh : (currentItem?.ghiChuSoDoChinh ?? existingTaiLieu.ghiChuSoDoChinh),
-      ghiChuSoDoPhoi: lenh.ghiChuSoDoPhoi !== undefined ? lenh.ghiChuSoDoPhoi : (currentItem?.ghiChuSoDoPhoi ?? existingTaiLieu.ghiChuSoDoPhoi),
-      daCoSoDo: lenh.daCoSoDo !== undefined ? lenh.daCoSoDo : (currentItem?.daCoSoDo ?? existingTaiLieu.daCoSoDo ?? false),
-      hinhMauInTheu: lenh.hinhMauInTheu !== undefined ? lenh.hinhMauInTheu : (currentItem?.hinhMauInTheu ?? existingTaiLieu.hinhMauInTheu),
-      fileGocInTheu: lenh.fileGocInTheu !== undefined ? lenh.fileGocInTheu : (currentItem?.fileGocInTheu ?? existingTaiLieu.fileGocInTheu),
-      ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
-      ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
-      phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
-      thuongHieu: lenh.thuongHieu !== undefined ? lenh.thuongHieu : (currentItem?.thuongHieu ?? existingTaiLieu.thuongHieu),
-      donGiaPhiERP: lenh.donGiaPhiERP !== undefined ? lenh.donGiaPhiERP : (currentItem?.donGiaPhiERP ?? existingTaiLieu.donGiaPhiERP),
-      coCheManPJ: lenh.coCheManPJ !== undefined ? lenh.coCheManPJ : (currentItem?.coCheManPJ ?? existingTaiLieu.coCheManPJ),
-      daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
-    };
-    const nextList = baseList.map((item) => item.id === id ? {
-      ...item,
-      ...lenh,
-      ...(targetDate !== undefined ? { ngayTao: targetDate, ngayBatDau: targetDate } : {}),
-      ...(targetHanHT !== undefined ? { hanHoanThanh: targetHanHT } : {}),
-      bangCOGS: {
-        ...existingCogsObj,
-        taiLieuSanXuat: updatedTaiLieu,
-      } as BangCOGS
-    } : item);
+    const existingTaiLieu = ((existingCogsObj as any).taiLieuSanXuat || {}) as Record<string, any>;
+    const updatedTaiLieu = buildTaiLieuSanXuatPayload(lenh, currentItem, existingTaiLieu);
+    const mergedOrder: LenhCat | undefined = currentItem
+      ? {
+          ...currentItem,
+          ...lenh,
+          ...(targetDate !== undefined ? { ngayTao: targetDate, ngayBatDau: targetDate } : {}),
+          ...(targetHanHT !== undefined ? { hanHoanThanh: targetHanHT } : {}),
+          bangCOGS: {
+            ...existingCogsObj,
+            taiLieuSanXuat: updatedTaiLieu,
+          } as BangCOGS,
+        }
+      : undefined;
+    const nextList = baseList.map((item) => (item.id === id && mergedOrder ? mergedOrder : item));
     dsLenhCatRef.current = nextList;
     saveLenhCatCache(nextList);
     setDsLenhCat(nextList);
-    logWorkflow(u, "update", `Cập nhật lệnh cắt ${id}`, id, { module: "lenh-cat" });
-    if (LOCAL_ACCOUNT_MODE) return;
-    const { supabase } = await import("@/lib/supabase/client");
-    if (supabase) {
-      const updateData: any = {};
-      if (lenh.loaiLenh !== undefined)         updateData.loai_lenh = lenh.loaiLenh;
-      if (lenh.khachHang !== undefined)         updateData.khach_hang = lenh.khachHang;
-      if (lenh.loaiSP !== undefined)            updateData.loai_sp = lenh.loaiSP;
-      if (lenh.maSP !== undefined)              updateData.ma_sp = lenh.maSP;
-      if (lenh.tenSP !== undefined)             updateData.ten_sp = lenh.tenSP;
-      if (lenh.tongSL !== undefined)            updateData.tong_sl = lenh.tongSL;
-      if (lenh.tongSLThucTe !== undefined)      updateData.tong_sl_thuc_te = lenh.tongSLThucTe;
-      if (targetHanHT !== undefined)            updateData.han_hoan_thanh = targetHanHT || null;
-      if (lenh.tiLeSize !== undefined)          updateData.ti_le_size = lenh.tiLeSize;
-      if (lenh.dsMau !== undefined)             updateData.ds_mau = lenh.dsMau;
-      if (lenh.dsPhuLieu !== undefined)         updateData.ds_phu_lieu = lenh.dsPhuLieu;
-      if (lenh.mauCongDoan !== undefined)       updateData.mau_cong_doan = lenh.mauCongDoan;
-      if (lenh.phanCong !== undefined)          updateData.phan_cong = lenh.phanCong;
-      if (lenh.mauChiPhi !== undefined)         updateData.mau_chi_phi = lenh.mauChiPhi;
-      if (lenh.chiPhiCoDinh !== undefined)      updateData.chi_phi_co_dinh = lenh.chiPhiCoDinh;
-      if (lenh.phuTrachCat !== undefined)       updateData.phu_trach_cat = lenh.phuTrachCat;
-      if (lenh.phuTrachSX !== undefined)        updateData.phu_trach_sx = lenh.phuTrachSX;
-      if (lenh.ghiChu !== undefined)            updateData.ghi_chu = lenh.ghiChu;
-      if (lenh.trangThai !== undefined)         updateData.trang_thai = lenh.trangThai;
-      if (lenh.phienBanDinhMuc !== undefined)   updateData.phien_ban_dinh_muc = lenh.phienBanDinhMuc;
-      if (targetDate !== undefined)             updateData.ngay_tao = targetDate || null;
 
-      // Đóng gói tài liệu sản xuất & sơ đồ vào bang_cogs (JSONB)
-      const targetCogs = lenh.bangCOGS !== undefined ? lenh.bangCOGS : currentItem?.bangCOGS;
-      const existingCogsObj = (typeof targetCogs === "object" && targetCogs !== null) ? targetCogs : {};
-      const existingTaiLieu = (existingCogsObj as any).taiLieuSanXuat || {};
-
-      const updatedTaiLieu = {
-        loaiSoDoPhoi: lenh.loaiSoDoPhoi !== undefined ? lenh.loaiSoDoPhoi : (currentItem?.loaiSoDoPhoi ?? existingTaiLieu.loaiSoDoPhoi),
-        daiSoDoAo: lenh.daiSoDoAo !== undefined ? lenh.daiSoDoAo : (currentItem?.daiSoDoAo ?? existingTaiLieu.daiSoDoAo),
-        soDoAo: lenh.soDoAo !== undefined ? lenh.soDoAo : (currentItem?.soDoAo ?? existingTaiLieu.soDoAo),
-        daiSoDoQuan: lenh.daiSoDoQuan !== undefined ? lenh.daiSoDoQuan : (currentItem?.daiSoDoQuan ?? existingTaiLieu.daiSoDoQuan),
-        soDoQuan: lenh.soDoQuan !== undefined ? lenh.soDoQuan : (currentItem?.soDoQuan ?? existingTaiLieu.soDoQuan),
-        soDoChinh: lenh.soDoChinh !== undefined ? lenh.soDoChinh : (currentItem?.soDoChinh ?? existingTaiLieu.soDoChinh),
-        pdfSoDoChinh: lenh.pdfSoDoChinh !== undefined ? lenh.pdfSoDoChinh : (currentItem?.pdfSoDoChinh ?? existingTaiLieu.pdfSoDoChinh),
-        khoSoDoChinh: lenh.khoSoDoChinh !== undefined ? lenh.khoSoDoChinh : (currentItem?.khoSoDoChinh ?? existingTaiLieu.khoSoDoChinh),
-        daiSoDoChinh: lenh.daiSoDoChinh !== undefined ? lenh.daiSoDoChinh : (currentItem?.daiSoDoChinh ?? existingTaiLieu.daiSoDoChinh),
-        soDoPhoi: lenh.soDoPhoi !== undefined ? lenh.soDoPhoi : (currentItem?.soDoPhoi ?? existingTaiLieu.soDoPhoi),
-        pdfSoDoPhoi: lenh.pdfSoDoPhoi !== undefined ? lenh.pdfSoDoPhoi : (currentItem?.pdfSoDoPhoi ?? existingTaiLieu.pdfSoDoPhoi),
-        khoSoDoPhoi: lenh.khoSoDoPhoi !== undefined ? lenh.khoSoDoPhoi : (currentItem?.khoSoDoPhoi ?? existingTaiLieu.khoSoDoPhoi),
-        daiSoDoPhoi: lenh.daiSoDoPhoi !== undefined ? lenh.daiSoDoPhoi : (currentItem?.daiSoDoPhoi ?? existingTaiLieu.daiSoDoPhoi),
-        ghiChuSoDoChinh: lenh.ghiChuSoDoChinh !== undefined ? lenh.ghiChuSoDoChinh : (currentItem?.ghiChuSoDoChinh ?? existingTaiLieu.ghiChuSoDoChinh),
-        ghiChuSoDoPhoi: lenh.ghiChuSoDoPhoi !== undefined ? lenh.ghiChuSoDoPhoi : (currentItem?.ghiChuSoDoPhoi ?? existingTaiLieu.ghiChuSoDoPhoi),
-        daCoSoDo: lenh.daCoSoDo !== undefined ? lenh.daCoSoDo : (currentItem?.daCoSoDo ?? existingTaiLieu.daCoSoDo ?? false),
-        hinhMauInTheu: lenh.hinhMauInTheu !== undefined ? lenh.hinhMauInTheu : (currentItem?.hinhMauInTheu ?? existingTaiLieu.hinhMauInTheu),
-        fileGocInTheu: lenh.fileGocInTheu !== undefined ? lenh.fileGocInTheu : (currentItem?.fileGocInTheu ?? existingTaiLieu.fileGocInTheu),
-        ghiChuInTheu: lenh.ghiChuInTheu !== undefined ? lenh.ghiChuInTheu : (currentItem?.ghiChuInTheu ?? existingTaiLieu.ghiChuInTheu),
-        ghiChuKyThuat: lenh.ghiChuKyThuat !== undefined ? lenh.ghiChuKyThuat : (currentItem?.ghiChuKyThuat ?? existingTaiLieu.ghiChuKyThuat),
-        phuTrachSoDo: lenh.phuTrachSoDo !== undefined ? lenh.phuTrachSoDo : (currentItem?.phuTrachSoDo ?? existingTaiLieu.phuTrachSoDo),
-        thuongHieu: lenh.thuongHieu !== undefined ? lenh.thuongHieu : (currentItem?.thuongHieu ?? existingTaiLieu.thuongHieu),
-        daAn: lenh.daAn !== undefined ? Boolean(lenh.daAn) : Boolean(currentItem?.daAn ?? existingTaiLieu.daAn ?? false),
-      };
-
-      updateData.bang_cogs = {
-        ...existingCogsObj,
-        taiLieuSanXuat: updatedTaiLieu
-      };
-
-      if (Object.keys(updateData).length > 0) {
-        const { data: updatedRows, error } = await supabase!.from("lenh_cat").update(updateData).eq("id", id).select("id");
-        if (error) {
-          if (currentItem) {
-            if (lenh.daAn !== undefined) {
-              updateHiddenLenhCatMap([id], currentItem.daAn ?? null);
-            }
-            const rolledBack = dsLenhCatRef.current.map((item) => (item.id === id ? currentItem : item));
-            dsLenhCatRef.current = rolledBack;
-            saveLenhCatCache(rolledBack);
-            setDsLenhCat(rolledBack);
-          }
-          throw error;
-        }
-        if (Array.isArray(updatedRows) && updatedRows.length > 0 && lenh.daAn !== undefined) {
-          updateHiddenLenhCatMap([id], null);
-        } else if (DUMMY_ORDER_IDS.has(id) && lenh.daAn !== undefined) {
-          void syncDummyVisibilityToSupabase({ [id]: Boolean(lenh.daAn) });
-        }
-        broadcastLenhCatChanged("update", id);
+    const rollbackLocalUpdate = () => {
+      if (!currentItem) return;
+      if (lenh.daAn !== undefined) {
+        updateHiddenLenhCatMap([id], currentItem.daAn ?? null);
       }
-    } else {
+      const rolledBack = dsLenhCatRef.current.map((item) => (item.id === id ? currentItem : item));
+      dsLenhCatRef.current = rolledBack;
+      saveLenhCatCache(rolledBack);
+      setDsLenhCat(rolledBack);
+    };
+
+    if (LOCAL_ACCOUNT_MODE) {
+      logWorkflow(u, "update", `Cập nhật lệnh cắt ${id}`, id, { module: "lenh-cat" });
+      return;
+    }
+
+    const { supabase } = await import("@/lib/supabase/client");
+    if (!supabase) {
+      rollbackLocalUpdate();
       throw new Error("Supabase chưa kết nối");
     }
+
+    const updateData: any = {};
+    if (lenh.loaiLenh !== undefined)         updateData.loai_lenh = lenh.loaiLenh;
+    if (lenh.khachHang !== undefined)        updateData.khach_hang = lenh.khachHang;
+    if (lenh.loaiSP !== undefined)           updateData.loai_sp = lenh.loaiSP;
+    if (lenh.maSP !== undefined)             updateData.ma_sp = lenh.maSP;
+    if (lenh.tenSP !== undefined)            updateData.ten_sp = lenh.tenSP;
+    if (lenh.tongSL !== undefined)           updateData.tong_sl = lenh.tongSL;
+    if (lenh.tongSLThucTe !== undefined)     updateData.tong_sl_thuc_te = lenh.tongSLThucTe;
+    if (targetHanHT !== undefined)           updateData.han_hoan_thanh = targetHanHT || null;
+    if (lenh.tiLeSize !== undefined)         updateData.ti_le_size = lenh.tiLeSize;
+    if (lenh.dsMau !== undefined)            updateData.ds_mau = lenh.dsMau;
+    if (lenh.dsPhuLieu !== undefined)        updateData.ds_phu_lieu = lenh.dsPhuLieu;
+    if (lenh.mauCongDoan !== undefined)      updateData.mau_cong_doan = lenh.mauCongDoan;
+    if (lenh.phanCong !== undefined)         updateData.phan_cong = lenh.phanCong;
+    if (lenh.mauChiPhi !== undefined)        updateData.mau_chi_phi = lenh.mauChiPhi;
+    if (lenh.chiPhiCoDinh !== undefined)     updateData.chi_phi_co_dinh = lenh.chiPhiCoDinh;
+    if (lenh.phuTrachCat !== undefined)      updateData.phu_trach_cat = lenh.phuTrachCat;
+    if (lenh.phuTrachSX !== undefined)       updateData.phu_trach_sx = lenh.phuTrachSX;
+    if (lenh.ghiChu !== undefined)           updateData.ghi_chu = lenh.ghiChu;
+    if (lenh.trangThai !== undefined)        updateData.trang_thai = lenh.trangThai;
+    if (lenh.phienBanDinhMuc !== undefined)  updateData.phien_ban_dinh_muc = lenh.phienBanDinhMuc;
+    if (targetDate !== undefined)            updateData.ngay_tao = targetDate || null;
+    updateData.updated_at = new Date().toISOString();
+    updateData.bang_cogs = {
+      ...existingCogsObj,
+      taiLieuSanXuat: updatedTaiLieu,
+    };
+
+    const { data: updatedRows, error } = await supabase.from("lenh_cat").update(updateData).eq("id", id).select("id");
+    if (error) {
+      rollbackLocalUpdate();
+      throw error;
+    }
+
+    let persistedOnRemote = Array.isArray(updatedRows) && updatedRows.length > 0;
+    if (!persistedOnRemote) {
+      // Nếu bản nháp chưa từng tồn tại trên Supabase (tạo offline/cũ) thì insert lên;
+      // ngược lại nếu đã tồn tại trên Supabase mà UPDATE trả về 0 dòng => bị chặn RLS UPDATE!
+      const { data: remoteExists, error: existsErr } = await supabase
+        .from("lenh_cat")
+        .select("id")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (existsErr) {
+        rollbackLocalUpdate();
+        throw existsErr;
+      }
+
+      if (!remoteExists && mergedOrder) {
+        const insertDate = normalizeDateStr(mergedOrder.ngayTao || mergedOrder.ngayBatDau) || new Date().toISOString().slice(0, 10);
+        const insertHanHT = normalizeDateStr(mergedOrder.hanHoanThanh);
+        const { error: insErr } = await supabase
+          .from("lenh_cat")
+          .insert(buildLenhCatInsertRow(id, mergedOrder, updateData.bang_cogs, insertDate, insertHanHT));
+        if (insErr) {
+          rollbackLocalUpdate();
+          throw insErr;
+        }
+        persistedOnRemote = true;
+      } else {
+        rollbackLocalUpdate();
+        throw new Error(
+          `Không lưu được thay đổi lệnh ${id} lên Supabase (bảng lenh_cat trả về 0 dòng cập nhật — kiểm tra quyền RLS UPDATE hoặc đăng nhập lại).`
+        );
+      }
+    }
+
+    if (persistedOnRemote && lenh.daAn !== undefined) {
+      updateHiddenLenhCatMap([id], null);
+    } else if (DUMMY_ORDER_IDS.has(id) && lenh.daAn !== undefined) {
+      void syncDummyVisibilityToSupabase({ [id]: Boolean(lenh.daAn) });
+    }
+    lastRemoteSyncAtRef.current = Date.now();
+    logWorkflow(u, "update", `Cập nhật lệnh cắt ${id}`, id, { module: "lenh-cat" });
+    broadcastLenhCatChanged("update", id);
   }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
 
   const xoaLenhCat = useCallback(async (id: string, u: AppUser) => {

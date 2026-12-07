@@ -32,6 +32,7 @@ import {
   isMayAoStageEntry,
   isMayQuanStageEntry,
   mergeManualOutsourceIntoTemplateStages,
+  updateStageEntryInPhanCong,
   upsertOutsourceStageInPhanCong,
 } from "@/lib/lenh-cat-stage-sync";
 import {
@@ -1221,10 +1222,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         const nextMauCongDoan = editing.mauCongDoan || "";
         setMauCongDoan(nextMauCongDoan);
         const templateCandidate = nextMauCongDoan ? dsMauCongDoan.find(x => x.id === nextMauCongDoan) : undefined;
-        const initialPhanCong = (editing.phanCong && editing.phanCong.length > 0)
+        const hasSavedPhanCong = Boolean(editing.phanCong && editing.phanCong.length > 0);
+        const initialPhanCong = hasSavedPhanCong
           ? editing.phanCong
           : (templateCandidate ? cloneGiaCongStages(templateCandidate.giaCong as any[]) : []);
-        const autoPhanCong = applyAutoGiaCong(initialPhanCong, editing.maSP, editing.tenSP, editing.loaiSP);
+        const autoPhanCong = hasSavedPhanCong
+          ? initialPhanCong
+          : applyAutoGiaCong(initialPhanCong, editing.maSP, editing.tenSP, editing.loaiSP);
         setPhanCong(autoPhanCong);
         syncInTheuFromStages(autoPhanCong);
         prevLoaiSPForStageTemplateRef.current = editing.loaiSP;
@@ -2166,7 +2170,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const autoAppliedStageTemplateRef = useRef<boolean>(false);
   const prevLoaiSPForStageTemplateRef = useRef<LoaiSP | null>(null);
   const syncInTheuFromStages = (stages: PhanCongGiaCong) => {
-    const nextInTheu = getInTheuStage(stages);
+    const nextInTheu = (Array.isArray(stages) ? stages : []).find((stage) => isInTheuStageEntry(stage));
     if (nextInTheu) {
       setCongDoanInTheu(
         (IN_THEU_OPTIONS.find((option) =>
@@ -2180,9 +2184,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   };
   const visiblePhanCong = useMemo(() => {
     const filtered = getVisibleStages(phanCong, loaiSP, congDoanInTheu);
+    if (editId || userEditedPhanCongRef.current) return filtered;
     return applyAutoGiaCong(filtered, maSP, tenSP, loaiSP);
-  }, [phanCong, loaiSP, congDoanInTheu, maSP, tenSP]);
-  const hasInTheuStage = Boolean(congDoanInTheu) && visiblePhanCong.some(stage => isInTheuStage(stage.tenCongDoan));
+  }, [phanCong, loaiSP, congDoanInTheu, maSP, tenSP, editId]);
+  const hasInTheuStage = Boolean(congDoanInTheu) && visiblePhanCong.some((stage) => isInTheuStageEntry(stage));
   const activeSoDoPhoi = (loaiSoDoPhoi === "quan" || loaiSoDoPhoi === "ca-hai") ? soDoPhoiQuan : (soDoPhoiAo || soDoPhoiQuan);
   
   const [showTaoMauCD, setShowTaoMauCD] = useState(false);
@@ -2531,16 +2536,17 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     phanCong,
   ]);
 
-  // Tự động phân công xưởng theo mã M01..M15 hoặc mặc định khi người dùng chọn/nhập Mã SP
+  // Tự động phân công xưởng theo mã M01..M15 khi tạo mới (không ghi đè lệnh đang sửa hoặc đã chỉnh tay)
   useEffect(() => {
     if (!maSP && !tenSP) return;
+    if (userEditedPhanCongRef.current || (editId && loadedEditId.current === editing?.id)) return;
     setPhanCong(prev => {
       if (!prev || prev.length === 0) return prev;
       const updated = applyAutoGiaCong(prev, maSP, tenSP, loaiSP);
       const changed = updated.some((u, idx) => u.nguoiMa !== prev[idx]?.nguoiMa || u.donGia !== prev[idx]?.donGia);
       return changed ? updated : prev;
     });
-  }, [maSP, tenSP, loaiSP]);
+  }, [maSP, tenSP, loaiSP, editId, editing?.id]);
 
   // Mặc định chọn Mẫu Chi Phí Cố Định / Chi Phí Vận Hành khi tạo lệnh cắt mới (hoặc bản nháp chưa có khoản chi phí).
   // Không ghi đè lệnh đã lưu dữ liệu chi phí hoặc khi người dùng chủ động chỉnh tay.
@@ -5649,17 +5655,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                               onChange={(e) => {
                                 autoAppliedStageTemplateRef.current = false;
                                 userEditedPhanCongRef.current = true;
-                                setPhanCong(p => {
-                                  const next = [...(p as any[])];
-                                  let actualIdx = kh.id ? next.findIndex(x => x.id === kh.id) : -1;
-                                  if (actualIdx === -1) {
-                                    actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
-                                  }
-                                  if (actualIdx !== -1) {
-                                    next[actualIdx] = { ...next[actualIdx], donGia: parseInt(e.target.value) || 0 };
-                                  }
-                                  return next as any;
-                                });
+                                const nextGia = parseInt(e.target.value, 10) || 0;
+                                setPhanCong((p) =>
+                                  updateStageEntryInPhanCong(
+                                    p,
+                                    { id: kh.id, tenCongDoan: kh.tenCongDoan },
+                                    { donGia: nextGia }
+                                  )
+                                );
                               }}
                             />
                             <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">đ</span>
@@ -5688,24 +5691,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                   userEditedPhanCongRef.current = true;
                                   const nv = nhanVienOptions.find(n => n.ma === val);
                                   const dt = mergedDoiTacList.find(d => d.ma === val);
-                                  const selectedName = INTERNAL_NAMES[val] || nv?.ten || dt?.tenDonVi || val;
-                                  const isOutsource = val.startsWith("GC-");
-                                  setPhanCong(p => {
-                                    const next = [...(p as any[])];
-                                    let actualIdx = kh.id ? next.findIndex(x => x.id === kh.id) : -1;
-                                    if (actualIdx === -1) {
-                                      actualIdx = next.findIndex(x => x.tenCongDoan === kh.tenCongDoan);
-                                    }
-                                    if (actualIdx !== -1) {
-                                      next[actualIdx] = {
-                                        ...next[actualIdx],
-                                        nguoiMa: val,
-                                        nguoiTen: selectedName,
-                                        loaiNguoi: isOutsource ? "xuong_ngoai" : "noi_bo"
-                                      };
-                                    }
-                                    return next as any;
-                                  });
+                                  const selectedName = val ? (INTERNAL_NAMES[val] || nv?.ten || dt?.tenDonVi || val) : "";
+                                  setPhanCong((p) =>
+                                    updateStageEntryInPhanCong(
+                                      p,
+                                      { id: kh.id, tenCongDoan: kh.tenCongDoan },
+                                      { nguoiMa: val, nguoiTen: selectedName }
+                                    )
+                                  );
                                 }}
                               />
                             );
