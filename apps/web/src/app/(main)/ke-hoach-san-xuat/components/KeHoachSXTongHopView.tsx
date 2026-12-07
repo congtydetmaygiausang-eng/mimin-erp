@@ -123,24 +123,24 @@ export function KeHoachSXTongHopView({
             setActiveTab("chua_lam");
             setFilterThieu("all");
           }}
-          className={`bg-[#FFFDFB] dark:bg-slate-900 rounded-2xl p-3.5 sm:p-4 border transition-all cursor-pointer shadow-xs hover:shadow-sm ${
+          className={`bg-white dark:bg-slate-900 rounded-2xl p-4 border transition-all cursor-pointer shadow-xs hover:shadow-sm ${
             filterThieu === "all" && activeTab === "chua_lam"
-              ? "border-[#881337] ring-2 ring-rose-500/20"
-              : "border-stone-200/90 dark:border-slate-800 hover:border-rose-300"
+              ? "border-teal-500 ring-2 ring-teal-500/20"
+              : "border-slate-200/90 dark:border-slate-800 hover:border-teal-300"
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-[#881337] dark:text-rose-300 uppercase tracking-wider">
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Tổng lệnh điều phối
             </span>
-            <div className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/50 flex items-center justify-center text-[#881337] dark:text-rose-300 border border-rose-200/60 dark:border-rose-800/60">
+            <div className="w-8 h-8 rounded-xl bg-teal-50 dark:bg-teal-950/60 flex items-center justify-center text-teal-700 dark:text-teal-400 border border-teal-200/60 dark:border-teal-800/60">
               <Scissors className="w-4 h-4" />
             </div>
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight my-1 text-slate-900 dark:text-white">
-            {thongKe.tongDangChuanBi} <span className="text-xs font-medium text-slate-400">lệnh</span>
+            {thongKe.tongDangChuanBi} <span className="text-xs font-normal text-slate-400">lệnh</span>
           </div>
-          <div className="text-[11px] text-rose-700 dark:text-rose-400 font-semibold flex items-center gap-1">
+          <div className="text-[11px] text-teal-700 dark:text-teal-400 font-semibold flex items-center gap-1">
             <span>Đang chuẩn bị vật tư &amp; xưởng</span>
           </div>
         </div>
@@ -203,24 +203,24 @@ export function KeHoachSXTongHopView({
             setActiveTab("chua_lam");
             setFilterThieu(filterThieu === "chua_xuong" ? "all" : "chua_xuong");
           }}
-          className={`bg-[#FFFDFB] dark:bg-slate-900 rounded-2xl p-3.5 sm:p-4 border transition-all cursor-pointer shadow-xs hover:shadow-sm ${
+          className={`bg-white dark:bg-slate-900 rounded-2xl p-4 border transition-all cursor-pointer shadow-xs hover:shadow-sm ${
             filterThieu === "chua_xuong" && activeTab === "chua_lam"
-              ? "border-orange-500 ring-2 ring-orange-500/20 bg-orange-50/25"
-              : "border-orange-200/80 dark:border-orange-900/40 hover:border-orange-400"
+              ? "border-sky-500 ring-2 ring-sky-500/20 bg-sky-50/20"
+              : "border-sky-200/80 dark:border-sky-900/40 hover:border-sky-400"
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-orange-800 dark:text-orange-400 uppercase tracking-wider">
+            <span className="text-xs font-bold text-sky-700 dark:text-sky-400 uppercase tracking-wider">
               Chưa gán xưởng may
             </span>
-            <div className="w-8 h-8 rounded-xl bg-orange-50 dark:bg-orange-950/60 flex items-center justify-center text-orange-600 dark:text-orange-400 border border-orange-200/60 dark:border-orange-800/60">
+            <div className="w-8 h-8 rounded-xl bg-sky-50 dark:bg-sky-950/60 flex items-center justify-center text-sky-600 dark:text-sky-400 border border-sky-200/60 dark:border-sky-800/60">
               <Factory className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight my-1 text-orange-700 dark:text-orange-400">
-            {thongKe.chuaXuong} <span className="text-xs font-medium text-slate-400">lệnh</span>
+          <div className="text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight my-1 text-sky-600 dark:text-sky-400">
+            {thongKe.chuaXuong} <span className="text-xs font-normal text-slate-400">lệnh</span>
           </div>
-          <div className="text-[11px] text-orange-700/90 font-medium">Cần điều phối xưởng gia công</div>
+          <div className="text-[11px] text-sky-600/90 font-medium">Cần điều phối xưởng gia công</div>
         </div>
       </div>
 
@@ -238,7 +238,7 @@ export function KeHoachSXTongHopView({
               }}
               className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "chua_lam"
-                  ? "bg-[#7A1727] text-white shadow-xs dark:bg-rose-800"
+                  ? "bg-teal-700 text-white shadow-xs dark:bg-teal-600"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
@@ -259,7 +259,7 @@ export function KeHoachSXTongHopView({
               }}
               className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "hoan_thanh"
-                  ? "bg-[#14532D] text-white shadow-xs dark:bg-emerald-700"
+                  ? "bg-teal-700 text-white shadow-xs dark:bg-teal-600"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >

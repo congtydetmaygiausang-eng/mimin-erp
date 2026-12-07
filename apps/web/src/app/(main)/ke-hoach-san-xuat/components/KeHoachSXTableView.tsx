@@ -171,8 +171,8 @@ export function KeHoachSXTableView({
 
   if (list.length === 0) {
     return (
-      <div className="bg-[#FFFDFB] dark:bg-slate-900 rounded-2xl border border-stone-200/90 dark:border-slate-800 shadow-2xs p-10 sm:p-12 text-center text-slate-400">
-        <Package className="w-12 h-12 mx-auto mb-3 opacity-35 text-[#881337] dark:text-amber-400" />
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-10 sm:p-12 text-center text-slate-400">
+        <Package className="w-12 h-12 mx-auto mb-3 opacity-35 text-teal-600 dark:text-teal-400" />
         <p className="font-bold text-slate-700 dark:text-slate-200 text-base">Không tìm thấy kế hoạch sản xuất phù hợp</p>
         <p className="text-xs text-slate-400 mt-1">Vui lòng thử điều chỉnh lại từ khóa hoặc bộ lọc</p>
       </div>
@@ -216,11 +216,11 @@ export function KeHoachSXTableView({
                     />
                   )}
                   <span className="text-xs font-bold text-slate-400">#{index + 1}</span>
-                  <span className="font-mono font-bold text-[#881337] dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded text-xs border border-rose-200/70 dark:border-rose-800/60">
+                  <span className="font-mono font-bold text-teal-800 dark:text-emerald-400 bg-teal-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded text-xs border border-teal-200/70 dark:border-emerald-800/60">
                     {item.maKHSX}
                   </span>
                   {spCode && (
-                    <span className="font-mono font-bold text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded border border-amber-200/80 dark:border-amber-800/60">
+                    <span className="font-mono font-bold text-xs text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded border border-indigo-200/70 dark:border-indigo-800/60">
                       {spCode}
                     </span>
                   )}
@@ -353,7 +353,7 @@ export function KeHoachSXTableView({
                     <button
                       type="button"
                       onClick={() => onTaoLenhCat(item)}
-                      className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#881337] via-rose-700 to-amber-600 text-white font-bold text-xs shadow-2xs flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 text-white font-bold text-xs shadow-2xs flex items-center gap-1 cursor-pointer"
                     >
                       <Scissors className="w-3.5 h-3.5" />
                       <span>Tạo LC</span>
@@ -662,7 +662,7 @@ export function KeHoachSXTableView({
                       <button
                         type="button"
                         onClick={() => onTaoLenhCat(item)}
-                        className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#881337] via-rose-700 to-amber-600 hover:from-[#7A1727] hover:to-amber-500 text-white font-bold text-xs shadow-2xs transition-all flex items-center gap-1 mx-auto active:scale-95 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white font-bold text-xs shadow-2xs transition-all flex items-center gap-1 mx-auto active:scale-95 cursor-pointer"
                         title="Tạo Lệnh Cắt từ kế hoạch này"
                       >
                         <Scissors className="w-3 h-3" />
@@ -721,18 +721,18 @@ export function KeHoachSXTableView({
 
           {/* DÒNG TỔNG KẾT (SUMMARY FOOTER) */}
           <tfoot>
-            <tr className="bg-stone-50/90 dark:bg-slate-800/80 border-t-2 border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200">
+            <tr className="bg-slate-50/90 dark:bg-slate-800/80 border-t-2 border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200">
               <td colSpan={hasSelection ? 6 : 5} className="py-3.5 px-3 text-right text-slate-500 uppercase tracking-wider text-[11px]">
                 Tổng cộng ({list.length} kế hoạch):
               </td>
-              <td className="py-3.5 px-3 text-right tabular-nums text-sm text-[#881337] dark:text-rose-300">
+              <td className="py-3.5 px-3 text-right tabular-nums text-sm text-teal-800 dark:text-emerald-400">
                 {summary.tongSL.toLocaleString("vi-VN")} SP
               </td>
               <td className="py-3.5 px-3 text-right tabular-nums text-sm text-emerald-700 dark:text-emerald-400">
                 {summary.tongXong.toLocaleString("vi-VN")} SP
               </td>
               <td colSpan={5} className="py-3.5 px-3 text-left text-slate-500 font-medium">
-                Tiến độ chung: <b className="text-amber-700 dark:text-amber-300 tabular-nums">{summary.tienDo}%</b>
+                Tiến độ chung: <b className="text-teal-700 dark:text-emerald-400 tabular-nums">{summary.tienDo}%</b>
               </td>
             </tr>
           </tfoot>
