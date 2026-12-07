@@ -315,3 +315,50 @@ export function filterKhoVaiOptions(options: KhoVai[], query: string): KhoVai[] 
     return terms.every((term) => haystack.includes(term));
   });
 }
+
+export interface StageRowPatch {
+  nguoiMa?: string;
+  nguoiTen?: string;
+  donGia?: number;
+}
+
+/**
+ * Cập nhật 1 dòng công đoạn (In/Thêu, May áo, Cắt, QC...) trong mảng `phanCong`
+ * theo `id` hoặc `tenCongDoan`, tự động đồng bộ `loaiNguoi` (`xuong_ngoai` khi mã bắt đầu bằng `GC-`).
+ */
+export function updateStageEntryInPhanCong(
+  stages: PhanCongGiaCong | undefined,
+  target: { id?: string; tenCongDoan?: string },
+  patch: StageRowPatch
+): PhanCongGiaCong {
+  const current = Array.isArray(stages) ? [...stages] : [];
+  let idx = target.id ? current.findIndex((s) => s.id === target.id) : -1;
+  if (idx === -1 && target.tenCongDoan) {
+    idx = current.findIndex((s) => s.tenCongDoan === target.tenCongDoan);
+  }
+  if (idx === -1) return current;
+
+  const existing = current[idx];
+  const hasNguoiUpdate = patch.nguoiMa !== undefined;
+  const nextNguoiMa = hasNguoiUpdate ? patch.nguoiMa! : existing.nguoiMa;
+  const nextLoaiNguoi = hasNguoiUpdate
+    ? (nextNguoiMa
+        ? (nextNguoiMa.startsWith("GC-") ? "xuong_ngoai" : "noi_bo")
+        : existing.loaiNguoi)
+    : existing.loaiNguoi;
+
+  current[idx] = {
+    ...existing,
+    ...(hasNguoiUpdate
+      ? {
+          nguoiMa: nextNguoiMa,
+          nguoiTen: patch.nguoiTen ?? existing.nguoiTen ?? nextNguoiMa,
+          loaiNguoi: nextLoaiNguoi,
+        }
+      : {}),
+    ...(patch.donGia !== undefined ? { donGia: patch.donGia } : {}),
+  };
+
+  return current;
+}
+
