@@ -1,5 +1,11 @@
 import type { LenhCat } from "./data/lenh-cat-store";
 import type { PhieuDatNccLineItem, PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
+import {
+  normalizeMaterialText,
+  phanTichVatTuLenhCat,
+  type KhoVatTuInput,
+  type VatTuKhoLine,
+} from "./dieu-phoi-vat-tu";
 import { supabase, isSupabaseEnabled } from "./supabase/client";
 import { LOCAL_ACCOUNT_MODE } from "./local-account-mode";
 
@@ -259,14 +265,109 @@ function wrapTextLines(
   return lines.length > 0 ? lines : [text];
 }
 
+export interface LenhCatBoColorRow {
+  mauAo: string;
+  slAo: number;
+  mauBo: string;
+  tenBo: string;
+  skuBo: string;
+  slBoCan: number;
+  dvtBo: string;
+  hinhAnhAo?: string;
+  hinhAnhBo?: string;
+  mauPhoi?: string[];
+}
+
+export interface LenhCatBoShareBreakdown {
+  coBoCo: boolean;
+  boSummaryLines: VatTuKhoLine[];
+  perColorRows: LenhCatBoColorRow[];
+}
+
+export function extractLenhCatBoBreakdownForShare(
+  lenhCat?: LenhCat | null,
+  khoPhuLieuList: KhoVatTuInput[] = []
+): LenhCatBoShareBreakdown {
+  if (!lenhCat) {
+    return { coBoCo: false, boSummaryLines: [], perColorRows: [] };
+  }
+
+  const analysis = phanTichVatTuLenhCat(lenhCat, {
+    khoVaiList: [],
+    khoPhuLieuList,
+    nhaCungCapList: [],
+  });
+
+  const perColorRows: LenhCatBoColorRow[] = [];
+  const dsMau = lenhCat.dsMau || [];
+  const dsPhuLieu = lenhCat.dsPhuLieu || [];
+
+  dsMau.forEach((mau, idx) => {
+    const slAo = Number(mau.slThucTe) || Number(mau.slDuKien) || 0;
+    if (slAo <= 0 && !mau.ten) return;
+
+    const targetBoColor =
+      mau.boCoTheoMau === "phoiAo" && mau.mauPhoi?.[0]
+        ? mau.mauPhoi[0]
+        : mau.boCoTheoMau === "phoiQuan" && mau.mauPhoiQuan?.[0]
+        ? mau.mauPhoiQuan[0]
+        : mau.ten || "";
+
+    // Tìm dòng Bo cổ trong dsPhuLieu theo mauIdx hoặc khớp với boItems
+    const explicitBoRow = dsPhuLieu.find(
+      (pl) =>
+        pl.mauIdx === idx &&
+        ((pl.maPL || "").trim().toUpperCase().startsWith("BO-") ||
+          normalizeMaterialText(pl.tenPL).includes("bo "))
+    );
+
+    const matchedBoSummary = analysis.boItems.find((b) => {
+      if (explicitBoRow?.maPL && b.sku.toUpperCase() === explicitBoRow.maPL.trim().toUpperCase()) {
+        return true;
+      }
+      return (b.mauAoChiTiet || []).some(
+        (m) => normalizeMaterialText(m.tenMau) === normalizeMaterialText(mau.ten)
+      );
+    }) ||
+      analysis.boItems.find((b) => {
+        const bc = normalizeMaterialText(b.mauSac);
+        const tc = normalizeMaterialText(targetBoColor);
+        return Boolean(bc && tc && (bc === tc || bc.includes(tc) || tc.includes(bc)));
+      });
+
+    const slBoCan = Number(explicitBoRow?.soLuong) || slAo;
+    perColorRows.push({
+      mauAo: mau.ten || `Màu ${idx + 1}`,
+      slAo,
+      mauBo: matchedBoSummary?.mauSac || targetBoColor || mau.ten || "",
+      tenBo: analysis.coBoCo
+        ? matchedBoSummary?.tenVT || explicitBoRow?.tenPL || `Bo cổ - ${targetBoColor || mau.ten}`
+        : "Không dùng bo cổ",
+      skuBo: analysis.coBoCo ? matchedBoSummary?.sku || explicitBoRow?.maPL || "" : "",
+      slBoCan: analysis.coBoCo ? slBoCan : 0,
+      dvtBo: matchedBoSummary?.dvt || explicitBoRow?.dvt || "bộ",
+      hinhAnhAo: mau.img || mau.imgQuan || "",
+      hinhAnhBo: matchedBoSummary?.hinhAnhVatTu || "",
+      mauPhoi: Array.isArray(mau.mauPhoi) ? mau.mauPhoi.filter(Boolean) : undefined,
+    });
+  });
+
+  return {
+    coBoCo: analysis.coBoCo,
+    boSummaryLines: analysis.boItems,
+    perColorRows,
+  };
+}
+
 export async function renderPhieuDatBoCanvasPng(params: {
   order: PhieuDatNccPhuLieu;
   lenhCat?: LenhCat | null;
+  khoPhuLieuList?: KhoVatTuInput[];
   supplierName?: string;
   supplierPhone?: string;
   staffName?: string;
 }): Promise<{ blob: Blob; dataUrl: string }> {
-  const { order, lenhCat, supplierName, supplierPhone, staffName } = params;
+  const { order, lenhCat, khoPhuLieuList = [], supplierName, supplierPhone, staffName } = params;
   const items = getNormalizedItems(order);
   const lcId = extractLenhCatIdFromOrder(order) || lenhCat?.id || "";
   const spName = lenhCat?.tenSP || order.tenSanPhamLC || "";
@@ -275,33 +376,66 @@ export async function renderPhieuDatBoCanvasPng(params: {
   const tongSL = items.reduce((s, i) => s + (Number(i.soLuong) || 0), 0);
   const dvtChinh = items[0]?.donVi || order.donVi || "bộ";
 
-  // Thu thập tối đa 4 ảnh mẫu áo / bo từ Lệnh cắt hoặc Phiếu đặt
-  const thumbUrls: { url: string; label: string }[] = [];
-  const seenUrls = new Set<string>();
-  const pushThumb = (url: string | undefined, label: string) => {
-    if (!url || seenUrls.has(url) || thumbUrls.length >= 4) return;
-    seenUrls.add(url);
-    thumbUrls.push({ url, label });
-  };
-  for (const item of items) {
-    pushThumb(item.hinhAnh, item.mauSac || item.maVatTu || "Mẫu");
-  }
-  for (const m of lenhCat?.dsMau || []) {
-    pushThumb(m.img, m.ten);
-  }
-  for (const f of order.hinhAnh || []) {
-    pushThumb(f.dataUrl, "Mẫu đính kèm");
-  }
+  const lcBreakdown = extractLenhCatBoBreakdownForShare(lenhCat, khoPhuLieuList);
+  const colorRows = lcBreakdown.perColorRows.slice(0, 8);
+  const boSummaryLines = lcBreakdown.boSummaryLines;
 
-  const loadedThumbs = await Promise.all(
-    thumbUrls.map(async (t) => ({ label: t.label, img: await loadImageWithCors(t.url) }))
+  // Tải ảnh từng màu áo + ảnh bo (song song, hỗ trợ fallback nếu không có)
+  const colorImgEntries = await Promise.all(
+    colorRows.map(async (row) => ({
+      aoImg: await loadImageWithCors(row.hinhAnhAo || ""),
+      boImg: await loadImageWithCors(row.hinhAnhBo || ""),
+    }))
   );
-  const validThumbs = loadedThumbs.filter((t) => t.img !== null);
 
-  const width = 920;
-  const thumbBlockH = validThumbs.length > 0 ? 136 : 0;
-  const rowH = 52;
-  const height = 390 + thumbBlockH + Math.max(1, items.length) * rowH + 110;
+  // Nếu không có lenhCat.dsMau, fallback ảnh từ items / order.hinhAnh
+  const fallbackThumbs: { url: string; label: string; qtyText: string }[] = [];
+  if (colorRows.length === 0) {
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (item.hinhAnh && !seen.has(item.hinhAnh)) {
+        seen.add(item.hinhAnh);
+        fallbackThumbs.push({
+          url: item.hinhAnh,
+          label: item.mauSac || item.tenVatTu || "Mẫu",
+          qtyText: `${(Number(item.soLuong) || 0).toLocaleString("vi-VN")} ${item.donVi || dvtChinh}`,
+        });
+      }
+    }
+    for (const f of order.hinhAnh || []) {
+      if (f.dataUrl && !seen.has(f.dataUrl) && fallbackThumbs.length < 4) {
+        seen.add(f.dataUrl);
+        fallbackThumbs.push({ url: f.dataUrl, label: "Mẫu đính kèm", qtyText: "" });
+      }
+    }
+  }
+  const loadedFallbackThumbs = await Promise.all(
+    fallbackThumbs.map(async (t) => ({ ...t, img: await loadImageWithCors(t.url) }))
+  );
+  const validFallbackThumbs = loadedFallbackThumbs.filter((t) => t.img !== null);
+
+  const width = 960;
+  const cardGap = 14;
+  const colorGridRows = colorRows.length > 0 ? Math.ceil(colorRows.length / 2) : 0;
+  const colorCardH = 92;
+  const colorBlockH = colorGridRows > 0 ? 34 + colorGridRows * (colorCardH + cardGap) : 0;
+  const fallbackBlockH = validFallbackThumbs.length > 0 ? 142 : 0;
+
+  const boSummaryRowH = 44;
+  const boSummaryBlockH =
+    boSummaryLines.length > 0 ? 70 + boSummaryLines.length * boSummaryRowH + 18 : 0;
+
+  const poRowH = 54;
+  const poBlockH = 44 + Math.max(1, items.length) * poRowH;
+
+  const height =
+    126 + // header + top gap
+    136 + // info box + gap
+    colorBlockH +
+    fallbackBlockH +
+    boSummaryBlockH +
+    poBlockH +
+    96; // note + footer
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -333,125 +467,290 @@ export async function renderPhieuDatBoCanvasPng(params: {
     92
   );
 
-  // Badge tổng SL bên phải header
+  // Badge tổng SL đặt bên phải header
   ctx.fillStyle = "#e11d48";
-  ctx.fillRect(width - 215, 22, 183, 64);
+  ctx.fillRect(width - 235, 22, 203, 64);
   ctx.fillStyle = "#ffe4e6";
   ctx.font = "bold 12px Segoe UI, Arial, sans-serif";
-  ctx.fillText("TỔNG SL ĐẶT", width - 200, 44);
+  ctx.fillText("TỔNG SL ĐẶT ĐỢT NÀY", width - 220, 44);
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 24px Segoe UI, Arial, sans-serif";
-  ctx.fillText(`${tongSL.toLocaleString("vi-VN")} ${dvtChinh}`, width - 200, 74);
+  ctx.fillText(`${tongSL.toLocaleString("vi-VN")} ${dvtChinh}`, width - 220, 74);
 
   // Box thông tin Phiếu cắt + NCC + Nhân sự đặt
-  let y = 128;
+  let y = 126;
   ctx.fillStyle = "#f8fafc";
-  ctx.fillRect(32, y, width - 64, 134);
+  ctx.fillRect(32, y, width - 64, 122);
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(32, y, width - 64, 134);
+  ctx.strokeRect(32, y, width - 64, 122);
 
   ctx.fillStyle = "#0f766e";
   ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
-  ctx.fillText("THÔNG TIN PHIẾU CẮT & NHÀ CUNG CẤP", 48, y + 26);
+  ctx.fillText("THÔNG TIN LỆNH CẮT & NHÀ CUNG CẤP", 48, y + 24);
 
   ctx.fillStyle = "#0f172a";
   ctx.font = "bold 16px Segoe UI, Arial, sans-serif";
   const lcLine = lcId
     ? `Phiếu cắt: ${lcId}${spName ? ` — ${spName}${spCode ? ` (${spCode})` : ""}` : ""}`
     : "Đặt vật tư sản xuất MIMIN";
-  ctx.fillText(lcLine.slice(0, 76), 48, y + 54);
+  ctx.fillText(lcLine.slice(0, 82), 48, y + 50);
 
   ctx.fillStyle = "#334155";
   ctx.font = "14px Segoe UI, Arial, sans-serif";
   ctx.fillText(
     `Nhà cung cấp: ${supplierName || order.maNcc}${supplierPhone ? `  ·  SĐT: ${supplierPhone}` : ""}`,
     48,
-    y + 82
+    y + 76
   );
   ctx.fillStyle = "#0f172a";
   ctx.font = "bold 14px Segoe UI, Arial, sans-serif";
-  ctx.fillText(`Nhân sự đặt bo: ${nguoiDat}`, 48, y + 108);
+  ctx.fillText(`Nhân sự đặt bo: ${nguoiDat}`, 48, y + 102);
 
   if (lenhCat?.tongSL) {
-    ctx.fillStyle = "#475569";
-    ctx.font = "14px Segoe UI, Arial, sans-serif";
+    ctx.fillStyle = "#0f766e";
+    ctx.font = "bold 14px Segoe UI, Arial, sans-serif";
     ctx.fillText(
-      `SL lệnh cắt: ${(lenhCat.tongSLThucTe || lenhCat.tongSL).toLocaleString("vi-VN")} SP`,
-      width - 260,
-      y + 108
+      `Tổng SL lệnh cắt: ${(lenhCat.tongSLThucTe || lenhCat.tongSL).toLocaleString("vi-VN")} SP`,
+      width - 270,
+      y + 102
     );
   }
 
-  y += 152;
+  y += 136;
 
-  // Ảnh mẫu áo & bo nếu có
-  if (validThumbs.length > 0) {
+  // KHỐI HÌNH ẢNH MÀU ÁO & BO KÈM SỐ LƯỢNG TỪNG LOẠI TỪ LỆNH CẮT
+  if (colorRows.length > 0) {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
+    ctx.fillText(
+      `HÌNH ẢNH & CHI TIẾT TỪNG MÀU TRÊN LỆNH CẮT (${colorRows.length} màu):`,
+      32,
+      y + 16
+    );
+    y += 28;
+
+    const cardW = Math.floor((width - 64 - cardGap) / 2);
+    colorRows.forEach((row, idx) => {
+      const col = idx % 2;
+      const r = Math.floor(idx / 2);
+      const cx = 32 + col * (cardW + cardGap);
+      const cy = y + r * (colorCardH + cardGap);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx, cy, cardW, colorCardH);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx, cy, cardW, colorCardH);
+
+      // Ảnh sản phẩm bên trái
+      const imgObj = colorImgEntries[idx]?.aoImg || colorImgEntries[idx]?.boImg || null;
+      const imgX = cx + 8;
+      const imgY = cy + 8;
+      const imgSize = 76;
+      ctx.fillStyle = "#f1f5f9";
+      ctx.fillRect(imgX, imgY, imgSize, imgSize);
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.strokeRect(imgX, imgY, imgSize, imgSize);
+      if (imgObj) {
+        try {
+          ctx.drawImage(imgObj, imgX, imgY, imgSize, imgSize);
+        } catch {}
+      } else {
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "bold 11px Segoe UI, Arial, sans-serif";
+        ctx.fillText("NO IMG", imgX + 16, imgY + 42);
+      }
+
+      // Thông tin màu áo + màu bo + số lượng bên phải
+      const tx = imgX + imgSize + 12;
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 14px Segoe UI, Arial, sans-serif";
+      ctx.fillText(`Áo màu: ${row.mauAo}`.slice(0, 32), tx, cy + 25);
+
+      ctx.fillStyle = "#0f766e";
+      ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
+      ctx.fillText(`SL áo cắt: ${row.slAo.toLocaleString("vi-VN")} SP`, tx, cy + 45);
+
+      if (lcBreakdown.coBoCo) {
+        ctx.fillStyle = "#334155";
+        ctx.font = "12.5px Segoe UI, Arial, sans-serif";
+        ctx.fillText(
+          `${row.tenBo}${row.skuBo ? ` [${row.skuBo}]` : ""}`.slice(0, 42),
+          tx,
+          cy + 65
+        );
+
+        ctx.fillStyle = "#e11d48";
+        ctx.font = "bold 13.5px Segoe UI, Arial, sans-serif";
+        ctx.fillText(
+          `Màu Bo: ${row.mauBo}  ·  SL cần: ${row.slBoCan.toLocaleString("vi-VN")} ${row.dvtBo}`,
+          tx,
+          cy + 84
+        );
+      } else {
+        ctx.fillStyle = "#64748b";
+        ctx.font = "12px Segoe UI, Arial, sans-serif";
+        ctx.fillText("Mẫu cổ tròn — không dùng bo cổ", tx, cy + 68);
+      }
+    });
+
+    y += colorGridRows * (colorCardH + cardGap) + 6;
+  } else if (validFallbackThumbs.length > 0) {
     ctx.fillStyle = "#475569";
     ctx.font = "bold 12px Segoe UI, Arial, sans-serif";
     ctx.fillText("HÌNH ẢNH MẪU SẢN PHẨM / BO ĐÍNH KÈM:", 32, y + 14);
-    validThumbs.forEach((t, idx) => {
-      const tx = 32 + idx * 116;
+    validFallbackThumbs.forEach((t, idx) => {
+      const tx = 32 + idx * 140;
       const ty = y + 24;
       ctx.strokeStyle = "#cbd5e1";
-      ctx.strokeRect(tx, ty, 96, 96);
+      ctx.strokeRect(tx, ty, 112, 112);
       if (t.img) {
         try {
-          ctx.drawImage(t.img, tx, ty, 96, 96);
+          ctx.drawImage(t.img, tx, ty, 112, 112);
         } catch {}
       }
-      ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
-      ctx.fillRect(tx, ty + 74, 96, 22);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+      ctx.fillRect(tx, ty + 84, 112, 28);
       ctx.fillStyle = "#ffffff";
       ctx.font = "bold 11px Segoe UI, Arial, sans-serif";
-      ctx.fillText(t.label.slice(0, 14), tx + 6, ty + 89);
+      ctx.fillText(`${t.label.slice(0, 12)} ${t.qtyText}`.trim(), tx + 5, ty + 102);
     });
-    y += thumbBlockH;
+    y += fallbackBlockH;
   }
 
-  // Bảng chi tiết Bo / Vật tư đặt
+  // BẢNG 1: TỔNG HỢP SỐ LƯỢNG TỪNG LOẠI BO TRÊN LỆNH CẮT (GIÚP NCC THẤY ĐỦ TOÀN BỘ LỆNH)
+  if (boSummaryLines.length > 0) {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
+    ctx.fillText(
+      `TỔNG HỢP CÁC LOẠI BO TRÊN LỆNH CẮT ${lcId} (${boSummaryLines.length} loại bo):`,
+      32,
+      y + 18
+    );
+    y += 28;
+
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(32, y, width - 64, 36);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 12px Segoe UI, Arial, sans-serif";
+    ctx.fillText("STT", 46, y + 22);
+    ctx.fillText("LOẠI BO & MÀU SẮC (THEO MÀU ÁO)", 90, y + 22);
+    ctx.fillText("MÃ BO", 550, y + 22);
+    ctx.fillText("SL LỆNH CẮT", 650, y + 22);
+    ctx.fillText("ĐẶT ĐỢT NÀY", width - 165, y + 22);
+    y += 36;
+
+    boSummaryLines.forEach((boLine, idx) => {
+      ctx.fillStyle = idx % 2 === 0 ? "#f8fafc" : "#ffffff";
+      ctx.fillRect(32, y, width - 64, boSummaryRowH);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.strokeRect(32, y, width - 64, boSummaryRowH);
+
+      ctx.fillStyle = "#64748b";
+      ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
+      ctx.fillText(String(idx + 1), 50, y + 27);
+
+      const shirtDetail = (boLine.mauAoChiTiet || [])
+        .map((m) => `${m.tenMau} (${m.sl})`)
+        .join(", ");
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 13.5px Segoe UI, Arial, sans-serif";
+      ctx.fillText((boLine.tenVT || "").slice(0, 46), 90, y + 20);
+      if (shirtDetail) {
+        ctx.fillStyle = "#475569";
+        ctx.font = "11.5px Segoe UI, Arial, sans-serif";
+        ctx.fillText(`Dùng cho áo: ${shirtDetail}`.slice(0, 58), 90, y + 36);
+      }
+
+      ctx.fillStyle = "#334155";
+      ctx.font = "bold 12.5px Consolas, monospace";
+      ctx.fillText((boLine.sku || "—").slice(0, 14), 550, y + 27);
+
+      ctx.fillStyle = "#0f766e";
+      ctx.font = "bold 14px Segoe UI, Arial, sans-serif";
+      ctx.fillText(
+        `${boLine.canDung.toLocaleString("vi-VN")} ${boLine.dvt}`,
+        650,
+        y + 27
+      );
+
+      const matchedOrderQty = items
+        .filter((it) => {
+          const itSku = (it.maVatTu || "").trim().toUpperCase();
+          const boSku = (boLine.sku || "").trim().toUpperCase();
+          if (boSku && itSku && boSku === itSku) return true;
+          return (
+            normalizeMaterialText(it.tenVatTu) === normalizeMaterialText(boLine.tenVT) ||
+            (boLine.mauSac &&
+              normalizeMaterialText(it.mauSac) === normalizeMaterialText(boLine.mauSac))
+          );
+        })
+        .reduce((s, it) => s + (Number(it.soLuong) || 0), 0);
+
+      if (matchedOrderQty > 0) {
+        ctx.fillStyle = "#e11d48";
+        ctx.font = "bold 14px Segoe UI, Arial, sans-serif";
+        ctx.fillText(
+          `${matchedOrderQty.toLocaleString("vi-VN")} ${boLine.dvt}`,
+          width - 165,
+          y + 27
+        );
+      } else {
+        ctx.fillStyle = "#64748b";
+        ctx.font = "12px Segoe UI, Arial, sans-serif";
+        ctx.fillText("Kho đủ / không đặt", width - 165, y + 27);
+      }
+
+      y += boSummaryRowH;
+    });
+
+    y += 16;
+  }
+
+  // BẢNG 2: CHI TIẾT BO ĐẶT NHÀ CUNG CẤP ĐỢT NÀY
   ctx.fillStyle = "#0f766e";
   ctx.fillRect(32, y, width - 64, 38);
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
   ctx.fillText("STT", 46, y + 24);
-  ctx.fillText("LOẠI BO / VẬT TƯ & MÀU SẮC", 96, y + 24);
-  ctx.fillText("MÃ SKU", 560, y + 24);
-  ctx.fillText("SỐ LƯỢNG ĐẶT", width - 170, y + 24);
+  ctx.fillText(`CHI TIẾT ĐẶT NCC ĐỢT NÀY (${order.maPhieu})`, 90, y + 24);
+  ctx.fillText("MÃ SKU", 580, y + 24);
+  ctx.fillText("SỐ LƯỢNG ĐẶT", width - 175, y + 24);
   y += 38;
 
   items.forEach((item, idx) => {
     ctx.fillStyle = idx % 2 === 0 ? "#ffffff" : "#f8fafc";
-    ctx.fillRect(32, y, width - 64, rowH);
-    ctx.strokeStyle = "#e2e8f0";
-    ctx.strokeRect(32, y, width - 64, rowH);
+    ctx.fillRect(32, y, width - 64, poRowH);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.strokeRect(32, y, width - 64, poRowH);
 
     ctx.fillStyle = "#64748b";
     ctx.font = "bold 14px Segoe UI, Arial, sans-serif";
-    ctx.fillText(String(idx + 1), 52, y + 32);
+    ctx.fillText(String(idx + 1), 50, y + 32);
 
     ctx.fillStyle = "#0f172a";
     ctx.font = "bold 15px Segoe UI, Arial, sans-serif";
-    ctx.fillText((item.tenVatTu || "").slice(0, 44), 96, y + 24);
+    ctx.fillText((item.tenVatTu || "").slice(0, 46), 90, y + 24);
     if (item.mauSac) {
-      ctx.fillStyle = "#64748b";
-      ctx.font = "12px Segoe UI, Arial, sans-serif";
-      ctx.fillText(`Màu: ${item.mauSac}`, 96, y + 42);
+      ctx.fillStyle = "#475569";
+      ctx.font = "12.5px Segoe UI, Arial, sans-serif";
+      ctx.fillText(`Màu: ${item.mauSac}`, 90, y + 43);
     }
 
     ctx.fillStyle = "#334155";
     ctx.font = "bold 13px Consolas, monospace";
-    ctx.fillText((item.maVatTu || "—").slice(0, 18), 560, y + 32);
+    ctx.fillText((item.maVatTu || "—").slice(0, 18), 580, y + 32);
 
     ctx.fillStyle = "#e11d48";
-    ctx.font = "bold 17px Segoe UI, Arial, sans-serif";
+    ctx.font = "bold 18px Segoe UI, Arial, sans-serif";
     ctx.fillText(
       `${(Number(item.soLuong) || 0).toLocaleString("vi-VN")} ${item.donVi || dvtChinh}`,
-      width - 170,
+      width - 175,
       y + 32
     );
 
-    y += rowH;
+    y += poRowH;
   });
 
   // Footer ghi chú & chữ ký
