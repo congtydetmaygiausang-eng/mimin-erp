@@ -136,7 +136,16 @@ export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
   }, [setData]);
 
   const deleteOrder = useCallback(async (id: string) => {
+    if (!LOCAL_ACCOUNT_MODE && supabase) {
+      const { error } = await supabase.from("phieu_dat_ncc_san_xuat").delete().eq("id", id);
+      if (error) {
+        throw new Error(error.message || "Không thể xóa phiếu trên Supabase");
+      }
+    }
     await setData((current) => current.filter((item) => item.id !== id));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("mimin_phieu_dat_ncc_updated"));
+    }
   }, [setData]);
 
   const activeOrders = data.filter((o) => o.trangThai !== "Đã hủy" && !(o as any).isDeleted && o.maPhieu && o.maPhieu.trim() !== "");

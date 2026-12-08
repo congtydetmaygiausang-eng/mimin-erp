@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import { X, Phone, Send, Building2, AlertTriangle, PackagePlus } from "lucide-react";
 import { toast } from "sonner";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
@@ -10,7 +9,7 @@ import type { LenhCat } from "@/lib/data/lenh-cat-store";
 import type { UploadedFile } from "@/components/ui/ImageUploader";
 import { useSession } from "@/components/session-provider";
 import { formatVND } from "@/lib/data/real-data";
-import type { MauAoBoChiTiet, VatTuKhoLine } from "@/lib/dieu-phoi-vat-tu";
+import { getRemainingOrderQtyForLine, type MauAoBoChiTiet, type VatTuKhoLine } from "@/lib/dieu-phoi-vat-tu";
 
 export interface DatVatTuDraftLine {
   key: string;
@@ -62,9 +61,8 @@ export function DatVatTuNhanhModal({
   onZoomImg,
   onOrderCreated,
 }: DatVatTuNhanhModalProps) {
-  const router = useRouter();
   const { list: dsNcc } = useNhaCungCap();
-  const { saveOrder } = usePhieuDatNcc();
+  const { orders: dsPhieuDat, saveOrder } = usePhieuDatNcc();
   const { user } = useSession();
 
   const [selectedNcc, setSelectedNcc] = useState("");
@@ -74,7 +72,6 @@ export function DatVatTuNhanhModal({
   const [ghiChu, setGhiChu] = useState("");
   const [draftLines, setDraftLines] = useState<DatVatTuDraftLine[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [autoRedirectToNcc, setAutoRedirectToNcc] = useState(true);
 
   const suggestedNccs = useMemo(() => {
     const map = new Map<string, typeof dsNcc[number]>();
@@ -91,21 +88,25 @@ export function DatVatTuNhanhModal({
 
   useEffect(() => {
     if (!open) return;
-    const missingOrAll = lines.filter((l) => l.thieu > 0);
+    const unorderedLines = lines.filter((l) => getRemainingOrderQtyForLine(l) > 0);
+    const missingOrAll = unorderedLines.length > 0 ? unorderedLines : lines.filter((l) => l.thieu > 0);
     const source = missingOrAll.length > 0 ? missingOrAll : lines;
     setDraftLines(
-      source.map((l) => ({
-        key: l.key,
-        sku: l.sku,
-        tenVT: l.tenVT,
-        mauSac: l.mauSac,
-        dvt: l.dvt || "cái",
-        soLuongDat: l.thieu > 0 ? l.thieu : l.canDung,
-        donGiaMua: l.donGia || 0,
-        nhom: l.nhom,
-        hinhAnhVatTu: l.hinhAnhVatTu,
-        mauAoChiTiet: l.mauAoChiTiet,
-      }))
+      source.map((l) => {
+        const remaining = getRemainingOrderQtyForLine(l);
+        return {
+          key: l.key,
+          sku: l.sku,
+          tenVT: l.tenVT,
+          mauSac: l.mauSac,
+          dvt: l.dvt || "cái",
+          soLuongDat: unorderedLines.length > 0 ? remaining : l.thieu > 0 ? l.thieu : l.canDung,
+          donGiaMua: l.donGia || 0,
+          nhom: l.nhom,
+          hinhAnhVatTu: l.hinhAnhVatTu,
+          mauAoChiTiet: l.mauAoChiTiet,
+        };
+      })
     );
     const firstSuggested =
       lines.flatMap((l) => l.nccGoiY || [])[0]?.ma_ncc ||
@@ -136,12 +137,42 @@ export function DatVatTuNhanhModal({
       return;
     }
 
+    const resolvedLcId = lenhCat?.id || lenhCatId || "";
+    const OPEN_STATUSES = new Set(["Nháp", "Đã gửi NCC", "NCC xác nhận", "Đang dệt"]);
+    const duplicateLine = validLines.find((v) => {
+      const targetSku = v.sku.trim().toUpperCase();
+      const targetName = v.tenVT.trim().toLowerCase();
+      return dsPhieuDat.some((po) => {
+        if (!OPEN_STATUSES.has(po.trangThai)) return false;
+        const poLcId = String(po.lenhCatId || (po.ghiChu || "").match(/\b(LC-\d{4}-\d{3,6})\b/i)?.[1] || "")
+          .trim()
+          .toUpperCase();
+        if (resolvedLcId && poLcId !== resolvedLcId.trim().toUpperCase()) return false;
+        if (!resolvedLcId && poLcId) return false;
+        const poItems =
+          Array.isArray(po.items) && po.items.length > 0
+            ? po.items
+            : [{ maVatTu: po.maVatTu, tenVatTu: po.tenVatTu }];
+        return poItems.some(
+          (it) =>
+            (targetSku && (it.maVatTu || "").trim().toUpperCase() === targetSku) ||
+            (targetName && (it.tenVatTu || "").trim().toLowerCase() === targetName)
+        );
+      });
+    });
+
+    if (duplicateLine) {
+      toast.error(
+        `Mã "${duplicateLine.tenVT}" đã có phiếu đặt đang mở cho lệnh ${resolvedLcId || "này"}, không thể đặt trùng!`
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const now = new Date().toISOString();
       const maPhieu = makeOrderCode(selectedNcc);
       const nhomLabel = nhom === "bo" ? "Bo cổ" : nhom === "vai" ? "Vải thành phẩm" : "Phụ liệu / NVT";
-      const resolvedLcId = lenhCat?.id || lenhCatId || "";
 
       // Thu thập hình mẫu sản phẩm & bo đính kèm phiếu đặt NCC
       const uniqueUrls = new Set<string>();
@@ -169,28 +200,40 @@ export function DatVatTuNhanhModal({
         addThumb(m.img || m.imgQuan, `Mau-${m.ten || "SP"}.jpg`);
       }
 
+      const cleanNote = ghiChu.trim();
+      const internalNote = cleanNote.startsWith("[Đặt cho MIMIN]")
+        ? cleanNote
+        : `[Đặt cho MIMIN] ${cleanNote}`;
+      const multiColorLabel = validLines
+        .map((v) => v.mauSac)
+        .filter(Boolean)
+        .join(", ")
+        .slice(0, 140);
+
       await saveOrder({
         id: makeOrderId(),
         maPhieu,
         ngayDat: now.slice(0, 10),
         ngayGiao: ngayGiao || now.slice(0, 10),
         nguoiTao: user?.name || "POLOMIMIN",
-        maKhachHang: "POLOMIMIN",
+        maKhachHang: "",
         maNcc: selectedNcc,
-        maVatTu: validLines.length === 1 ? validLines[0].sku : "",
+        ownerOrganizationId: "mimin",
+        supplierOrganizationId: `ncc:${selectedNcc}`,
+        maVatTu: validLines[0].sku || "",
         tenVatTu: validLines.map((v) => `${v.tenVT} (${v.soLuongDat} ${v.dvt})`).join(", ").slice(0, 220),
-        mauSac: validLines.length === 1 ? validLines[0].mauSac : "",
+        mauSac: validLines.length === 1 ? validLines[0].mauSac : multiColorLabel,
         quyCach: nhomLabel,
         donVi: validLines[0].dvt || "cái",
         soLuong: validLines.reduce((s, v) => s + v.soLuongDat, 0),
-        donGiaMua: validLines.length === 1 ? validLines[0].donGiaMua : 0,
+        donGiaMua: validLines[0].donGiaMua || 0,
         donGiaBan: 0,
         phiVanChuyen: 0,
         chiPhiKhac: 0,
         thueVat: 0,
         giaoThangKhach: false,
-        diaChiGiao: "",
-        ghiChu,
+        diaChiGiao: "Kho phụ liệu MIMIN",
+        ghiChu: internalNote,
         hinhAnh: attachedFiles,
         items: validLines.map((v) => ({
           id: makeOrderId(),
@@ -212,12 +255,9 @@ export function DatVatTuNhanhModal({
         hanHoanThanhLC: lenhCat?.hanHoanThanh || undefined,
       });
 
-      toast.success(`Đã tạo phiếu đặt NCC ${maPhieu} (${chosenNccObj?.ten_ncc || selectedNcc}) và lưu Supabase!`);
+      toast.success(`Đã đặt thành công phiếu ${maPhieu} (${chosenNccObj?.ten_ncc || selectedNcc}) và lưu sang Đặt NCC phụ liệu!`);
       onOrderCreated?.(maPhieu, validLines.map((v) => v.key));
       onClose();
-      if (autoRedirectToNcc) {
-        router.push(`/phieu-dat-ncc-phu-lieu?highlight=${encodeURIComponent(maPhieu)}`);
-      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Không thể tạo phiếu đặt NCC");
     } finally {
@@ -428,15 +468,9 @@ export function DatVatTuNhanhModal({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={autoRedirectToNcc}
-                onChange={(e) => setAutoRedirectToNcc(e.target.checked)}
-                className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
-              />
-              <span>Tự động nhảy sang <b>Đặt NCC phụ liệu</b> để Gửi Zalo ngay</span>
-            </label>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Phiếu được lưu đồng bộ sang mục <b>Đặt NCC phụ liệu</b> (đơn nội bộ MIMIN).
+            </span>
             <div className="flex items-center justify-end gap-2.5">
               <button
                 type="button"

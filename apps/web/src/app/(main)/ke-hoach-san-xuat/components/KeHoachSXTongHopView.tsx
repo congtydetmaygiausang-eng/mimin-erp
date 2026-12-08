@@ -32,6 +32,7 @@ import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { useSession } from "@/components/session-provider";
 import {
+  getRemainingOrderQtyForLine,
   phanTichVatTuLenhCat,
   tinhTongHopThieuVatTuToanCuc,
   type PhanTichVatTuLenhCat,
@@ -257,7 +258,7 @@ export function KeHoachSXTongHopView({
 }: KeHoachSXTongHopViewProps) {
   const { user } = useSession();
   const { list: dsNcc } = useNhaCungCap();
-  const { orders: dsPhieuDat } = usePhieuDatNcc();
+  const { orders: dsPhieuDat, loading: loadingPhieuDat } = usePhieuDatNcc();
   const {
     liveKhoVai,
     liveKhoPhuLieu,
@@ -269,7 +270,7 @@ export function KeHoachSXTongHopView({
     toggleDuBo,
     toggleDuVai,
     toggleDuNvt,
-  } = useDieuPhoiKHSX(dsLenhCat);
+  } = useDieuPhoiKHSX(dsLenhCat, dsPhieuDat, loadingPhieuDat);
 
   const [activeTab, setActiveTab] = useState<"chua_lam" | "hoan_thanh">("chua_lam");
   const [search, setSearch] = useState("");
@@ -830,7 +831,29 @@ export function KeHoachSXTongHopView({
 
             const isAllReady = thieuItems.length === 0;
             const boMissingLines = hasBoCo ? bd.boItems.filter((b) => b.thieu > 0 || !b.matchedInKho) : [];
+            const boUnorderedLines = hasBoCo
+              ? bd.boItems.filter((b) => getRemainingOrderQtyForLine(b) > 0)
+              : [];
+            const boOrderedCodes = hasBoCo
+              ? Array.from(
+                  new Set(
+                    bd.boItems
+                      .flatMap((b) => b.dsPhieuDatOpen || [])
+                      .map((po) => po.maPhieu)
+                      .filter(Boolean)
+                  )
+                )
+              : [];
             const nvtMissingLines = bd.nvtItems.filter((n) => n.thieu > 0 || !n.matchedInKho);
+            const nvtUnorderedLines = bd.nvtItems.filter((n) => getRemainingOrderQtyForLine(n) > 0);
+            const nvtOrderedCodes = Array.from(
+              new Set(
+                bd.nvtItems
+                  .flatMap((n) => n.dsPhieuDatOpen || [])
+                  .map((po) => po.maPhieu)
+                  .filter(Boolean)
+              )
+            );
             const primaryBoNcc = hasBoCo ? bd.boItems.flatMap((b) => b.nccGoiY)[0] : undefined;
             const primaryNvtNcc = nvtMissingLines.flatMap((n) => n.nccGoiY)[0];
 
@@ -933,7 +956,7 @@ export function KeHoachSXTongHopView({
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      {!isDuBo && bd.boItems.length > 0 && (
+                      {!isDuBo && boUnorderedLines.length > 0 ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -941,7 +964,7 @@ export function KeHoachSXTongHopView({
                               title: `Đặt Bo Cổ Thiếu — ${lc.id}`,
                               lenhCatId: lc.id,
                               nhom: "bo",
-                              lines: boMissingLines.length > 0 ? boMissingLines : bd.boItems,
+                              lines: boUnorderedLines,
                             })
                           }
                           className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1"
@@ -949,8 +972,13 @@ export function KeHoachSXTongHopView({
                           <ShoppingCart className="w-3 h-3" />
                           <span>Đặt Bo Ngay</span>
                         </button>
-                      )}
-                      {!isDuNvt && nvtMissingLines.length > 0 && (
+                      ) : !isDuBo && boOrderedCodes.length > 0 ? (
+                        <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1">
+                          <Check className="w-3 h-3" />
+                          <span>Đã đặt Bo ({boOrderedCodes.join(", ")})</span>
+                        </span>
+                      ) : null}
+                      {!isDuNvt && nvtUnorderedLines.length > 0 ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -958,7 +986,7 @@ export function KeHoachSXTongHopView({
                               title: `Đặt Phụ Liệu Thiếu — ${lc.id}`,
                               lenhCatId: lc.id,
                               nhom: "nvt",
-                              lines: nvtMissingLines,
+                              lines: nvtUnorderedLines,
                             })
                           }
                           className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1"
@@ -966,7 +994,12 @@ export function KeHoachSXTongHopView({
                           <ShoppingCart className="w-3 h-3" />
                           <span>Đặt NVT Thiếu</span>
                         </button>
-                      )}
+                      ) : !isDuNvt && nvtOrderedCodes.length > 0 ? (
+                        <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1">
+                          <Check className="w-3 h-3" />
+                          <span>Đã đặt NVT ({nvtOrderedCodes.join(", ")})</span>
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -1092,7 +1125,7 @@ export function KeHoachSXTongHopView({
 
                     {hasBoCo && (
                       <div className="mt-3 flex items-center gap-1.5">
-                        {!isDuBo && bd.boItems.length > 0 && (
+                        {!isDuBo && boUnorderedLines.length > 0 ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -1100,7 +1133,7 @@ export function KeHoachSXTongHopView({
                                 title: `Đặt Bo Cổ — ${lc.id}`,
                                 lenhCatId: lc.id,
                                 nhom: "bo",
-                                lines: boMissingLines.length > 0 ? boMissingLines : bd.boItems,
+                                lines: boUnorderedLines,
                               })
                             }
                             className="py-1.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1 shrink-0"
@@ -1108,7 +1141,15 @@ export function KeHoachSXTongHopView({
                             <ShoppingCart className="w-3 h-3" />
                             <span>Đặt bo</span>
                           </button>
-                        )}
+                        ) : !isDuBo && boOrderedCodes.length > 0 ? (
+                          <span
+                            title="Các mã bo thiếu đã có phiếu đặt đang mở, không thể đặt trùng"
+                            className="py-1.5 px-2.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 text-[11px] font-bold flex items-center gap-1 shrink-0"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Đã đặt PO</span>
+                          </span>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => toggleDuBo(lc.id, dp.trangThaiBo, user?.name)}
@@ -1181,7 +1222,7 @@ export function KeHoachSXTongHopView({
                     </div>
 
                     <div className="mt-3 flex items-center gap-1.5">
-                      {!isDuNvt && nvtMissingLines.length > 0 && (
+                      {!isDuNvt && nvtUnorderedLines.length > 0 ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -1189,7 +1230,7 @@ export function KeHoachSXTongHopView({
                               title: `Đặt Phụ Liệu Thiếu — ${lc.id}`,
                               lenhCatId: lc.id,
                               nhom: "nvt",
-                              lines: nvtMissingLines,
+                              lines: nvtUnorderedLines,
                             })
                           }
                           className="py-1.5 px-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1 shrink-0"
@@ -1197,7 +1238,15 @@ export function KeHoachSXTongHopView({
                           <ShoppingCart className="w-3 h-3" />
                           <span>Đặt NVT</span>
                         </button>
-                      )}
+                      ) : !isDuNvt && nvtOrderedCodes.length > 0 ? (
+                        <span
+                          title="Phụ liệu thiếu đã có phiếu đặt đang mở, không thể đặt trùng"
+                          className="py-1.5 px-2.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 text-[11px] font-bold flex items-center gap-1 shrink-0"
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>Đã đặt PO</span>
+                        </span>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => toggleDuNvt(lc.id, dp.trangThaiNvt, user?.name)}
