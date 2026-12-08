@@ -6,15 +6,13 @@ import {
   AlertTriangle, Bell, Package, Clock, Wallet, Users, TrendingUp,
   Filter, RefreshCw, ExternalLink, CheckCircle2, XCircle, AlertCircle,
   Calendar, ArrowRight, Activity, BarChart3, ShieldAlert, LayoutDashboard,
-  Factory, Search, CheckCircle, ChevronRight, Boxes
+  Factory, Search, CheckCircle, ChevronRight, Boxes, ShoppingCart
 } from "lucide-react";
 import {
-  tinhTatCaCanhBao, thongKeCanhBao, type CanhBao, type LoaiCanhBao, type MucDoCanhBao
+  thongKeCanhBao, type CanhBao, type LoaiCanhBao, type MucDoCanhBao
 } from "@/lib/canh-bao-engine";
-import { useLenhCat } from "@/lib/data/lenh-cat-store";
-import { useKho } from "@/lib/data/kho-store";
-import { usePhanCong } from "@/lib/data/cong-no-store";
-import { formatVNDShort, KHO_VAI, KHO_VAT_TU } from "@/lib/data/real-data";
+import { formatVNDShort } from "@/lib/data/real-data";
+import { useRealtimeAlerts } from "@/lib/use-realtime-alerts";
 
 const LOAI_INFO: Record<LoaiCanhBao, { ten: string; icon: any; mau: string; bg: string; border: string }> = {
   "kho-sap-het": {
@@ -52,6 +50,13 @@ const LOAI_INFO: Record<LoaiCanhBao, { ten: string; icon: any; mau: string; bg: 
     bg: "bg-pink-100/90 dark:bg-pink-950/60",
     border: "border-pink-500",
   },
+  "don-hang": {
+    ten: "Đơn hàng & Giao",
+    icon: ShoppingCart,
+    mau: "text-teal-700 dark:text-teal-400",
+    bg: "bg-teal-100/90 dark:bg-teal-950/60",
+    border: "border-teal-500",
+  },
 };
 
 const MUCDO_INFO: Record<MucDoCanhBao, { ten: string; badge: string; icon: any }> = {
@@ -73,53 +78,20 @@ const MUCDO_INFO: Record<MucDoCanhBao, { ten: string; badge: string; icon: any }
 };
 
 export default function CanhBaoPage() {
-  const { dsLenhCat } = useLenhCat();
-  const { danhSachTrangThai } = useKho();
-  const { phanCong } = usePhanCong();
+  const {
+    canhBaos,
+    currentMonth,
+    currentYear,
+    lastSyncedAt,
+    isRefreshing,
+    refresh,
+  } = useRealtimeAlerts();
 
   const [filterLoai, setFilterLoai] = useState<LoaiCanhBao | "all">("all");
   const [filterMucDo, setFilterMucDo] = useState<MucDoCanhBao | "all">("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [lastCheck, setLastCheck] = useState(new Date());
   const [countdown, setCountdown] = useState(30);
-
-  // Quét cảnh báo từ 100% dữ liệu thực tế
-  const canhBaos = useMemo(() => {
-    const vaiMap = new Map(KHO_VAI.map(v => [v.maVT, v]));
-    const vtMap = new Map(KHO_VAT_TU.map(v => [v.maVT, v]));
-
-    const dsKhoVai = danhSachTrangThai("vai").map(v => {
-      const info = vaiMap.get(v.maVT);
-      return {
-        sku: v.maVT,
-        ten: info?.tenVT ? `${info.tenVT} (${v.maVT})` : v.maVT,
-        sl: v.tonKho,
-        donVi: info?.dvt || "kg",
-        tonThap: v.tonToiThieu || 500,
-      };
-    });
-    const dsKhoPL = danhSachTrangThai("phu-lieu").map(p => {
-      const info = vtMap.get(p.maVT);
-      return {
-        sku: p.maVT,
-        ten: info?.tenVT ? `${info.tenVT} (${p.maVT})` : p.maVT,
-        sl: p.tonKho,
-        donVi: info?.dvt || "cái",
-        tonThap: p.tonToiThieu || 1000,
-      };
-    });
-    const dsKho = [...dsKhoVai, ...dsKhoPL];
-
-    return tinhTatCaCanhBao(
-      [],
-      dsKho.length > 0 ? dsKho : undefined,
-      undefined,
-      dsLenhCat,
-      undefined,
-      phanCong
-    );
-  }, [dsLenhCat, danhSachTrangThai, phanCong, lastCheck]);
 
   const thongKe = useMemo(() => thongKeCanhBao(canhBaos), [canhBaos]);
 
@@ -135,11 +107,11 @@ export default function CanhBaoPage() {
   useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
-      setLastCheck(new Date());
+      void refresh();
       setCountdown(30);
     }, 30000);
     return () => clearInterval(interval);
-  }, [autoRefresh]);
+  }, [autoRefresh, refresh]);
 
   // Countdown timer mỗi giây
   useEffect(() => {
@@ -188,7 +160,7 @@ export default function CanhBaoPage() {
               </span>
             </div>
             <p className="text-xs md:text-sm text-slate-600 dark:text-slate-300 font-medium mt-0.5">
-              Tự động quét và cảnh báo Lệnh Cắt quá hạn, lỗi công đoạn, tồn kho dưới ngưỡng & công nợ gia công
+              Chỉ số T{currentMonth}/{currentYear} (bỏ lệnh cắt đã ẩn) · Quét real-time Lệnh Cắt, Đơn Hàng, Kho Vải/Phụ Liệu, Công Nợ &amp; Thu Chi
             </p>
           </div>
         </div>
@@ -232,7 +204,7 @@ export default function CanhBaoPage() {
           <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">|</span>
 
           <span className="text-slate-600 dark:text-slate-300 font-medium">
-            Lần quét gần nhất: <strong className="text-slate-900 dark:text-white">{lastCheck.toLocaleTimeString("vi-VN")}</strong>
+            Lần quét gần nhất: <strong className="text-slate-900 dark:text-white">{lastSyncedAt.toLocaleTimeString("vi-VN")}</strong>
           </span>
 
           {autoRefresh && (
@@ -259,12 +231,13 @@ export default function CanhBaoPage() {
           </button>
           <button
             onClick={() => {
-              setLastCheck(new Date());
+              void refresh();
               setCountdown(30);
             }}
-            className="text-xs px-3 py-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 font-bold flex items-center gap-1.5 transition-all shadow-sm"
+            disabled={isRefreshing}
+            className="text-xs px-3 py-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 font-bold flex items-center gap-1.5 transition-all shadow-sm disabled:opacity-60"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Quét rủi ro ngay
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} /> Quét rủi ro ngay
           </button>
         </div>
       </div>
@@ -352,8 +325,8 @@ export default function CanhBaoPage() {
         </div>
       </div>
 
-      {/* Row 2: Bộ lọc nhanh theo danh mục cảnh báo (5 Category Cards) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {/* Row 2: Bộ lọc nhanh theo danh mục cảnh báo (6 Category Cards) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {Object.entries(LOAI_INFO).map(([loai, info]) => {
           const count = thongKe.theoLoai[loai as LoaiCanhBao] || 0;
           const Icon = info.icon;
@@ -503,6 +476,7 @@ function AlertCardModern({ cb }: { cb: CanhBao }) {
                   {cb.loai === "cong-no-qua-han" && `💰 Dư nợ: ${formatVNDShort(cb.giaTri)}`}
                   {cb.loai === "cn-tre-sl" && `⚠️ Lỗi/Trễ: ${cb.giaTri} ${cb.donVi}`}
                   {cb.loai === "ncc-vuot-han-muc" && `💳 Vượt: ${formatVNDShort(cb.giaTri)}`}
+                  {cb.loai === "don-hang" && `🛒 ${cb.giaTri} ${cb.donVi || ""}`}
                 </span>
               </>
             )}

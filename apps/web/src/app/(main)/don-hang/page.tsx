@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo } from "react";
 import { ShoppingCart, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { formatVNDShort } from "@/lib/data/real-data";
@@ -60,7 +60,9 @@ export default function DonHangPage() {
   const [loaiFilter, setLoaiFilter] = useState<"all" | LoaiDonHang>("all");
   const [salesFilter, setSalesFilter] = useState<"all" | string>("all");
   const [sortBy, setSortBy] = useState<OrderSortBy>("date_desc");
-  const [listAllPeriods, setListAllPeriods] = useState(false);
+  // Mặc định luôn hiển thị những đơn mới nhất ở Bảng quản lý đơn hàng;
+  // Kỳ thống kê phía trên luôn neo đúng Tháng hiện tại (có thể chuyển sang "Theo kỳ đang chọn" 1 chạm).
+  const [listAllPeriods, setListAllPeriods] = useState(true);
   const [groupMode, setGroupMode] = useState<OrderGroupMode>("auto");
   // Tách riêng mặc định vào Polomimin để không cộng nhầm doanh thu với Man PJ
   const [brandFilter, setBrandFilter] = useState<BrandFilterMode>("Polomimin");
@@ -69,51 +71,36 @@ export default function DonHangPage() {
   const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
   const [specificDate, setSpecificDate] = useState<string | null>(null);
   const [donutMode, setDonutMode] = useState<DonutBreakdownMode>("auto");
-  const hasInitializedPeriodRef = useRef(false);
 
-  // Tự động neo tháng/năm thống kê về đơn hàng gần nhất CỦA ĐÚNG THƯƠNG HIỆU ĐANG XEM
-  // để tránh đơn ở tháng khác của thương hiệu còn lại kéo sang tháng trống (0 đơn).
-  useEffect(() => {
-    if (hasInitializedPeriodRef.current || dsOrder.length === 0) return;
-    const latest = findLatestPeriodForBrand({
-      orders: dsOrder,
-      brandFilter,
-      khList,
-      spList: dsSanPham,
-    });
-    if (latest) {
-      setSelectedYear(latest.year);
-      setSelectedMonth(latest.month);
-      hasInitializedPeriodRef.current = true;
-    }
-  }, [dsOrder, brandFilter, khList, dsSanPham]);
+  const latestPeriodForBrand = useMemo(
+    () =>
+      findLatestPeriodForBrand({
+        orders: dsOrder,
+        brandFilter,
+        khList,
+        spList: dsSanPham,
+      }),
+    [dsOrder, brandFilter, khList, dsSanPham]
+  );
+
+  const hasAnyBrandOrdersInPeriod = useMemo(
+    () =>
+      brandFilter !== "all" &&
+      hasOrdersInBrandPeriod({
+        orders: dsOrder,
+        brandFilter: "all",
+        granularity,
+        year: selectedYear,
+        month: selectedMonth,
+        specificDate,
+        khList,
+        spList: dsSanPham,
+      }),
+    [dsOrder, brandFilter, granularity, selectedYear, selectedMonth, specificDate, khList, dsSanPham]
+  );
 
   const handleChangeBrandFilter = (nextBrand: BrandFilterMode) => {
     setBrandFilter(nextBrand);
-    if (listAllPeriods || dsOrder.length === 0) return;
-    const hasInCurrentPeriod = hasOrdersInBrandPeriod({
-      orders: dsOrder,
-      brandFilter: nextBrand,
-      granularity,
-      year: selectedYear,
-      month: selectedMonth,
-      specificDate,
-      khList,
-      spList: dsSanPham,
-    });
-    if (!hasInCurrentPeriod) {
-      const latest = findLatestPeriodForBrand({
-        orders: dsOrder,
-        brandFilter: nextBrand,
-        khList,
-        spList: dsSanPham,
-      });
-      if (latest) {
-        setSpecificDate(null);
-        setSelectedYear(latest.year);
-        setSelectedMonth(latest.month);
-      }
-    }
   };
   
   const [showForm, setShowForm] = useState<{ mode: "add" | "edit"; dh?: Order } | null>(null);
@@ -519,6 +506,8 @@ export default function DonHangPage() {
         onChangeSpecificDate={setSpecificDate}
         donutMode={donutMode}
         onChangeDonutMode={setDonutMode}
+        latestPeriodForBrand={latestPeriodForBrand}
+        hasAnyBrandOrdersInPeriod={hasAnyBrandOrdersInPeriod}
       />
 
       {/* BẢNG ĐỐI SOÁT 2 THƯƠNG HIỆU: PHÍ ERP MAN PJ (1 SP) + NVL + GIA CÔNG + BÁN CHÉO */}

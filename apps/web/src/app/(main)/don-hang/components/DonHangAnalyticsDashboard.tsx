@@ -20,6 +20,7 @@ import type {
   BrandFilterMode,
   DashboardAnalyticsResult,
   DonutBreakdownMode,
+  ParsedOrderDate,
   TimeGranularity,
   TimeSeriesPoint,
 } from "../don-hang-analytics";
@@ -44,6 +45,8 @@ interface DonHangAnalyticsDashboardProps {
   onChangeSpecificDate: (date: string | null) => void;
   donutMode: DonutBreakdownMode;
   onChangeDonutMode: (mode: DonutBreakdownMode) => void;
+  latestPeriodForBrand?: ParsedOrderDate | null;
+  hasAnyBrandOrdersInPeriod?: boolean;
 }
 
 const MONTH_OPTIONS = Array.from({ length: 12 }, (_, idx) => ({
@@ -65,8 +68,18 @@ export function DonHangAnalyticsDashboard({
   onChangeSpecificDate,
   donutMode,
   onChangeDonutMode,
+  latestPeriodForBrand,
+  hasAnyBrandOrdersInPeriod = false,
 }: DonHangAnalyticsDashboardProps) {
   const [chartsExpanded, setChartsExpanded] = useState(true);
+  const nowDate = new Date();
+  const currentYearNow = nowDate.getFullYear();
+  const currentMonthNow = nowDate.getMonth() + 1;
+  const isViewingCurrentMonth =
+    granularity === "day" &&
+    year === currentYearNow &&
+    month === currentMonthNow &&
+    specificDate === null;
 
   const {
     polomiminSummary,
@@ -392,8 +405,62 @@ export function DonHangAnalyticsDashboard({
                 )}
               </div>
             )}
+
+            {!isViewingCurrentMonth && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeGranularity("day");
+                  onChangeYear(currentYearNow);
+                  onChangeMonth(currentMonthNow);
+                  onChangeSpecificDate(null);
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 text-xs font-bold hover:bg-teal-100 transition"
+              >
+                Tháng hiện tại (T{currentMonthNow}/{currentYearNow})
+              </button>
+            )}
           </div>
         </div>
+
+        {periodSummary.orderCount === 0 && (latestPeriodForBrand || hasAnyBrandOrdersInPeriod) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200">
+            <span>
+              {brandFilter === "Polomimin"
+                ? "Polomimin"
+                : brandFilter === "ManPJ"
+                  ? "Man PJ"
+                  : "ERP"}{" "}
+              chưa phát sinh đơn trong <b>{periodLabel}</b> (danh sách đơn mới nhất vẫn hiển thị đầy đủ bên dưới).
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasAnyBrandOrdersInPeriod && brandFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => onChangeBrandFilter("all")}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 transition"
+                >
+                  Xem 2 thương hiệu trong {periodLabel}
+                </button>
+              )}
+              {latestPeriodForBrand &&
+                (latestPeriodForBrand.year !== year || latestPeriodForBrand.month !== month) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeGranularity("day");
+                      onChangeYear(latestPeriodForBrand.year);
+                      onChangeMonth(latestPeriodForBrand.month);
+                      onChangeSpecificDate(null);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold transition"
+                  >
+                    Xem kỳ gần nhất có đơn: T{String(latestPeriodForBrand.month).padStart(2, "0")}/{latestPeriodForBrand.year} →
+                  </button>
+                )}
+            </div>
+          </div>
+        )}
 
         {/* Period KPI Strip (Clean Vải Thành Phẩm cards) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

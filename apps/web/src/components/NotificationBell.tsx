@@ -22,15 +22,14 @@ import {
   ShieldAlert,
   Sparkles,
   Scissors,
+  ShoppingCart,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useLenhCat } from "@/lib/data/lenh-cat-store";
-import { useKho } from "@/lib/data/kho-store";
-import { usePhanCong } from "@/lib/data/cong-no-store";
-import { KHO_VAI, KHO_VAT_TU, formatVNDShort } from "@/lib/data/real-data";
-import { getDanhSachThuChi } from "@/lib/data/thu-chi";
-import { tinhTatCaCanhBao, type CanhBao, type MucDoCanhBao, type LoaiCanhBao } from "@/lib/canh-bao-engine";
-import { useNotification, type Notification as StoredNotification } from "@/lib/notification-store";
+import { useSession } from "@/components/session-provider";
+import { type CanhBao, type MucDoCanhBao, type LoaiCanhBao } from "@/lib/canh-bao-engine";
+import type { Module } from "@/lib/permissions";
+import { useNotification } from "@/lib/notification-store";
+import { useRealtimeAlerts } from "@/lib/use-realtime-alerts";
 
 export type NotificationCategory = "all" | "unread" | "p0" | "san_xuat" | "kho_finance";
 
@@ -45,9 +44,10 @@ export interface UnifiedNotification {
   thoiGian: string;
   daDoc: boolean;
   nguon: "engine" | "user";
+  module?: Module;
 }
 
-const READ_STORAGE_KEY = "mimin_read_notifications_v2";
+const READ_STORAGE_PREFIX = "mimin_read_notifications_v2";
 
 function formatRelativeTime(isoString: string): string {
   try {
@@ -70,31 +70,38 @@ function formatRelativeTime(isoString: string): string {
 
 export function NotificationBell() {
   const router = useRouter();
-  const { dsLenhCat } = useLenhCat();
-  const { danhSachTrangThai } = useKho();
-  const { phanCong } = usePhanCong();
+  const { user } = useSession();
+  const {
+    canhBaos,
+    currentMonth,
+    currentYear,
+    isRefreshing,
+    refresh,
+  } = useRealtimeAlerts();
   const { notifications: userNotis, markAsRead: markUserNotiAsRead, markAllAsRead: markAllUserNotiAsRead } = useNotification();
+
+  const readStorageKey = `${READ_STORAGE_PREFIX}_${user?.id || "guest"}`;
 
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<NotificationCategory>("all");
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
   const [isPushSubscribed, setIsPushSubscribed] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Đọc danh sách ID đã đọc từ localStorage
+  // Đọc danh sách ID đã đọc từ localStorage (riêng theo từng user)
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(READ_STORAGE_KEY);
+      const raw = localStorage.getItem(readStorageKey) || localStorage.getItem(READ_STORAGE_PREFIX);
       if (raw) {
         setReadIds(new Set(JSON.parse(raw)));
+      } else {
+        setReadIds(new Set());
       }
       const isEnabled = localStorage.getItem("mimin_notifications_enabled") === "true";
       setIsPushSubscribed(isEnabled);
     } catch {}
-  }, []);
+  }, [readStorageKey]);
 
   // Lắng nghe thay đổi trạng thái push từ NotificationToggle
   useEffect(() => {
@@ -120,48 +127,9 @@ export function NotificationBell() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [open]);
 
-  // Quét dữ liệu thực tế từ hệ thống ERP
+  // Quét dữ liệu thực tế theo tháng hiện tại từ hook realtime dùng chung
   const allNotifications = useMemo<UnifiedNotification[]>(() => {
-    // 1. Quét dữ liệu kho thực tế
-    const vaiMap = new Map(KHO_VAI.map((v) => [v.maVT, v]));
-    const vtMap = new Map(KHO_VAT_TU.map((v) => [v.maVT, v]));
-
-    const dsKhoVai = danhSachTrangThai("vai").map((v) => {
-      const info = vaiMap.get(v.maVT);
-      return {
-        sku: v.maVT,
-        ten: info?.tenVT ? `${info.tenVT} (${v.maVT})` : v.maVT,
-        sl: v.tonKho,
-        donVi: info?.dvt || "kg",
-        tonThap: v.tonToiThieu || 500,
-      };
-    });
-
-    const dsKhoPL = danhSachTrangThai("phu-lieu").map((p) => {
-      const info = vtMap.get(p.maVT);
-      return {
-        sku: p.maVT,
-        ten: info?.tenVT ? `${info.tenVT} (${p.maVT})` : p.maVT,
-        sl: p.tonKho,
-        donVi: info?.dvt || "cái",
-        tonThap: p.tonToiThieu || 1000,
-      };
-    });
-
-    const dsKho = [...dsKhoVai, ...dsKhoPL];
-
-    // 2. Chạy cảnh báo tự động từ CanhBaoEngine
-    const rawEngineAlerts = tinhTatCaCanhBao(
-      [],
-      dsKho.length > 0 ? dsKho : undefined,
-      undefined,
-      dsLenhCat,
-      undefined,
-      phanCong
-    );
-
-    // Chuyển sang format UnifiedNotification
-    const engineNotis: UnifiedNotification[] = rawEngineAlerts.map((cb) => ({
+    const engineNotis: UnifiedNotification[] = canhBaos.map((cb: CanhBao) => ({
       id: cb.id,
       loai: cb.loai,
       mucDo: cb.mucDo,
@@ -172,35 +140,13 @@ export function NotificationBell() {
       thoiGian: cb.thoiGian,
       daDoc: readIds.has(cb.id),
       nguon: "engine",
+      module: cb.module,
     }));
 
-    // 3. Quét Thu Chi Nội Bộ (chỉ cảnh báo khoản chi lớn từ 15 triệu)
-    const thuChiNotis: UnifiedNotification[] = [];
-    try {
-      const dsThuChi = getDanhSachThuChi();
-      for (const tc of dsThuChi.slice(0, 10)) {
-        if (tc.loai === "chi" && tc.soTien >= 15000000 && thuChiNotis.length < 1) {
-          const id = `tc-lon-${tc.id}`;
-          thuChiNotis.push({
-            id,
-            loai: "thu-chi",
-            mucDo: "trung-binh",
-            tieuDe: `Khoản chi lớn: ${formatVNDShort(tc.soTien)}`,
-            noiDung: `${tc.noiDung} · Người chi: ${tc.nguoiThucHien} (${tc.ngay})`,
-            doiTuong: tc.nguoiThucHien,
-            lienKet: "/thu-chi",
-            thoiGian: tc.ngayTao,
-            daDoc: readIds.has(id),
-            nguon: "engine",
-          });
-        }
-      }
-    } catch {}
-
-    // 4. Kết hợp thông báo người dùng/hệ thống đã lưu
+    // Kết hợp thông báo người dùng/hệ thống đã lưu
     const storedUserNotis: UnifiedNotification[] = userNotis.map((un) => ({
       id: un.id,
-      loai: (un.type === "late" ? "lsx-qua-han" : un.type === "qc_fail" ? "cn-tre-sl" : un.type === "low_stock" ? "kho-sap-het" : "he-thong") as any,
+      loai: (un.type === "late" ? "lsx-qua-han" : un.type === "qc_fail" ? "cn-tre-sl" : un.type === "low_stock" ? "kho-sap-het" : un.type === "new_order" ? "don-hang" : "he-thong") as any,
       mucDo: un.type === "error" || un.type === "qc_fail" || un.type === "late" ? "cao" : "trung-binh",
       tieuDe: un.title,
       noiDung: un.body,
@@ -212,7 +158,7 @@ export function NotificationBell() {
 
     // Gộp và loại trùng ID
     const mergedMap = new Map<string, UnifiedNotification>();
-    for (const item of [...engineNotis, ...thuChiNotis, ...storedUserNotis]) {
+    for (const item of [...engineNotis, ...storedUserNotis]) {
       mergedMap.set(item.id, item);
     }
 
@@ -224,7 +170,7 @@ export function NotificationBell() {
       }
       return new Date(b.thoiGian).getTime() - new Date(a.thoiGian).getTime();
     });
-  }, [dsLenhCat, danhSachTrangThai, phanCong, userNotis, readIds, refreshKey]);
+  }, [canhBaos, userNotis, readIds]);
 
   // Thống kê phân loại
   const unreadList = useMemo(() => allNotifications.filter((n) => !n.daDoc), [allNotifications]);
@@ -240,7 +186,7 @@ export function NotificationBell() {
         return allNotifications.filter((n) => n.mucDo === "cao");
       case "san_xuat":
         return allNotifications.filter(
-          (n) => n.loai === "lsx-qua-han" || n.loai === "cn-tre-sl"
+          (n) => n.loai === "lsx-qua-han" || n.loai === "cn-tre-sl" || n.loai === "don-hang"
         );
       case "kho_finance":
         return allNotifications.filter(
@@ -258,7 +204,7 @@ export function NotificationBell() {
     updated.add(id);
     setReadIds(updated);
     try {
-      localStorage.setItem(READ_STORAGE_KEY, JSON.stringify(Array.from(updated)));
+      localStorage.setItem(readStorageKey, JSON.stringify(Array.from(updated)));
     } catch {}
     markUserNotiAsRead(id);
   };
@@ -269,7 +215,7 @@ export function NotificationBell() {
     allNotifications.forEach((n) => updated.add(n.id));
     setReadIds(updated);
     try {
-      localStorage.setItem(READ_STORAGE_KEY, JSON.stringify(Array.from(updated)));
+      localStorage.setItem(readStorageKey, JSON.stringify(Array.from(updated)));
     } catch {}
     markAllUserNotiAsRead();
     toast.success("Đã đánh dấu đã đọc tất cả thông báo");
@@ -284,14 +230,10 @@ export function NotificationBell() {
     }
   };
 
-  // Làm mới cảnh báo
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    setRefreshKey((k) => k + 1);
-    setTimeout(() => {
-      setIsRefreshing(false);
-      toast.success("Đã cập nhật dữ liệu thông báo mới nhất");
-    }, 400);
+  // Làm mới cảnh báo từ Supabase & kho live
+  const handleRefresh = async () => {
+    await refresh();
+    toast.success("Đã đồng bộ thông báo & dữ liệu real-time mới nhất");
   };
 
   // Bật/tắt thông báo đẩy
@@ -326,6 +268,12 @@ export function NotificationBell() {
         return (
           <div className="w-8 h-8 rounded-xl bg-purple-100 dark:bg-purple-950/60 text-purple-600 flex items-center justify-center shrink-0">
             <Wallet className="w-4 h-4" />
+          </div>
+        );
+      case "don-hang":
+        return (
+          <div className="w-8 h-8 rounded-xl bg-sky-100 dark:bg-sky-950/60 text-sky-600 flex items-center justify-center shrink-0">
+            <ShoppingCart className="w-4 h-4" />
           </div>
         );
       case "thu-chi":
@@ -395,7 +343,9 @@ export function NotificationBell() {
                       </span>
                     )}
                   </h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Dữ liệu sản xuất & kho real-time</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Dữ liệu T{currentMonth}/{currentYear} · Kho &amp; SX real-time
+                  </p>
                 </div>
               </div>
 
