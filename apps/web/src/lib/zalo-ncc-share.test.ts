@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildZaloDatBoMessage,
+  extractLenhCatBoBreakdownForShare,
   extractLenhCatIdFromOrder,
   formatDateVn,
   isValidZaloUrl,
@@ -131,4 +132,68 @@ test("buildZaloDatBoMessage includes cutting order ID, date, staff name, and exa
   assert.match(msg, /Bo Cổ Trơn - CÀ PHÊ: 150 bộ/);
   assert.match(msg, /Bo Cổ Trơn - XÁM NHẠT 81: 150 bộ/);
   assert.match(msg, /Tổng SL: 300 bộ/);
+});
+
+test("extractLenhCatBoBreakdownForShare extracts each Bo type, color, and cutting quantity", () => {
+  const lenhCat = {
+    id: "LC-2026-0386",
+    loaiSP: "AoTru",
+    maSP: "A LONG 02",
+    tenSP: "ÁO TRỤ PHỐI VAI",
+    tongSL: 640,
+    dsMau: [
+      {
+        ten: "KEM 023",
+        maVai: "VAI-03",
+        dinhMuc: 0.25,
+        slDuKien: 216,
+        ghiChu: "",
+        img: "https://example.com/ao-kem.jpg",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["XANH ĐEN CM"],
+        phanBoSize: [],
+      },
+      {
+        ten: "XANH ĐEN CM",
+        maVai: "VAI-12",
+        dinhMuc: 0.25,
+        slDuKien: 216,
+        ghiChu: "",
+        img: "https://example.com/ao-xanhden.jpg",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["TRẮNG"],
+        phanBoSize: [],
+      },
+      {
+        ten: "RÊU 036",
+        maVai: "VAI-09",
+        dinhMuc: 0.25,
+        slDuKien: 208,
+        ghiChu: "",
+        img: "https://example.com/ao-reu.jpg",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["TRẮNG"],
+        phanBoSize: [],
+      },
+    ],
+    dsPhuLieu: [],
+  } as unknown as LenhCat;
+
+  const khoPl = [
+    { maVT: "BO-12", tenVT: "Bo Cổ Trơn - XANH ĐEN CM", loai: "Bo cổ", mauSac: "XANH ĐEN CM", dvt: "bộ", tonKho: 0 },
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", tonKho: 820 },
+  ];
+
+  const bd = extractLenhCatBoBreakdownForShare(lenhCat, khoPl);
+  assert.equal(bd.coBoCo, true);
+  assert.equal(bd.perColorRows.length, 3);
+  assert.equal(bd.perColorRows[0].mauAo, "KEM 023");
+  assert.equal(bd.perColorRows[0].mauBo, "XANH ĐEN CM");
+  assert.equal(bd.perColorRows[0].slBoCan, 216);
+  assert.equal(bd.perColorRows[0].skuBo, "BO-12");
+
+  const boTrangSummary = bd.boSummaryLines.find((b) => b.sku === "BO-01");
+  assert.equal(boTrangSummary?.canDung, 424);
+  const boXanhDenSummary = bd.boSummaryLines.find((b) => b.sku === "BO-12");
+  assert.equal(boXanhDenSummary?.canDung, 216);
 });

@@ -24,6 +24,9 @@ import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { useSession } from "@/components/session-provider";
 import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
+import { KHO_VAT_TU } from "@/lib/data/real-data";
+import type { KhoVatTuInput } from "@/lib/dieu-phoi-vat-tu";
+import { readCachedAccessoryInventory, readImagesAccessoryCache } from "@/lib/kho-phu-lieu-deduct";
 import {
   buildZaloDatBoMessage,
   extractLenhCatIdFromOrder,
@@ -260,6 +263,34 @@ export function ChuyenTiepZaloModal({
     setEditingLink(!configuredGroupLink);
 
     const staffName = String(order.nguoiTao || user?.name || "Hồ Minh Sang").trim();
+    const cachedImages = readImagesAccessoryCache();
+    const cachedPl = readCachedAccessoryInventory(KHO_VAT_TU as any) as unknown as KhoVatTuInput[];
+    const mergedPlMap = new Map<string, KhoVatTuInput>();
+    for (const item of KHO_VAT_TU) {
+      const skuUpper = item.maVT.trim().toUpperCase();
+      mergedPlMap.set(skuUpper, {
+        maVT: item.maVT,
+        tenVT: item.tenVT,
+        loai: item.loai,
+        mauSac: item.mauSac,
+        dvt: item.dvt,
+        donGia: item.donGia,
+        tonKho: item.tonKho,
+        tonToiThieu: item.tonToiThieu,
+        hinhAnh: item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || "",
+      });
+    }
+    for (const item of cachedPl) {
+      if (!item?.maVT) continue;
+      const skuUpper = item.maVT.trim().toUpperCase();
+      const prevImg = mergedPlMap.get(skuUpper)?.hinhAnh;
+      mergedPlMap.set(skuUpper, {
+        ...item,
+        hinhAnh: item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || prevImg || "",
+      });
+    }
+    const khoPhuLieuList = Array.from(mergedPlMap.values());
+
     const initialMsg = buildZaloDatBoMessage({
       order,
       lenhCat,
@@ -274,6 +305,7 @@ export function ChuyenTiepZaloModal({
     renderPhieuDatBoCanvasPng({
       order,
       lenhCat,
+      khoPhuLieuList,
       supplierName: supplier?.ten_ncc || order.maNcc,
       supplierPhone: supplier?.sdt || "",
       staffName,
