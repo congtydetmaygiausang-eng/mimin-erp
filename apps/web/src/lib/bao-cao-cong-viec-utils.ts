@@ -1253,3 +1253,47 @@ export function summarizeEmployeePerformance(params: {
 
   return result.sort((a, b) => (b.tongSP + b.tongMaAnh * 10) - (a.tongSP + a.tongMaAnh * 10));
 }
+
+export type AdminReportViewMode = "auto" | "overview" | "detail" | "both";
+
+export interface AdminReportSectionVisibility {
+  showOverview: boolean;
+  showDetail: boolean;
+  isOneToOneDay: boolean;
+  hasMultiReportEmployee: boolean;
+}
+
+/**
+ * Avoids showing two identical tables on daily view when every employee has
+ * only a single ticket (`employeeCount === reportCount`), while automatically
+ * showing the per-employee summary above ticket details on multi-day scopes
+ * or whenever an employee submits multiple tickets in one day.
+ */
+export function resolveAdminReportSections(params: {
+  viewMode: AdminReportViewMode;
+  scope: "day" | "month" | "all";
+  employeeCount: number;
+  reportCount: number;
+}): AdminReportSectionVisibility {
+  const hasMultiReportEmployee = params.reportCount > params.employeeCount;
+  const isOneToOneDay =
+    params.scope === "day" &&
+    params.employeeCount > 0 &&
+    params.reportCount <= params.employeeCount;
+
+  if (params.viewMode === "overview") {
+    return { showOverview: true, showDetail: false, isOneToOneDay, hasMultiReportEmployee };
+  }
+  if (params.viewMode === "detail") {
+    return { showOverview: false, showDetail: true, isOneToOneDay, hasMultiReportEmployee };
+  }
+  if (params.viewMode === "both") {
+    return { showOverview: true, showDetail: true, isOneToOneDay, hasMultiReportEmployee };
+  }
+
+  if (params.scope === "day" && !hasMultiReportEmployee) {
+    return { showOverview: false, showDetail: true, isOneToOneDay, hasMultiReportEmployee };
+  }
+
+  return { showOverview: true, showDetail: true, isOneToOneDay, hasMultiReportEmployee };
+}

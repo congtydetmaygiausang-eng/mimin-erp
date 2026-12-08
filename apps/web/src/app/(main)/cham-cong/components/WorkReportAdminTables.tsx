@@ -473,6 +473,7 @@ interface BaoCaoChiTietTableProps {
   normalizedSelfCode: string;
   periodLabel: string;
   reportSource: "local" | "supabase";
+  isSingleReportPerEmployee?: boolean;
   onOpenReportModal: (emp?: BaoCaoEmployeeOption, date?: string) => void;
   onDeleteReport: (row: BaoCaoCongViecRecord) => void;
   onUpdateApproval?: (
@@ -488,6 +489,7 @@ export function BaoCaoChiTietTable({
   normalizedSelfCode,
   periodLabel,
   reportSource,
+  isSingleReportPerEmployee = false,
   onOpenReportModal,
   onDeleteReport,
   onUpdateApproval,
@@ -517,7 +519,9 @@ export function BaoCaoChiTietTable({
           </div>
           {isAdmin && (
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Chia rõ 5 cột: Nhân sự · Thời gian · Công việc làm trong ngày · Sản lượng làm · Ghi chú gửi công ty
+              {isSingleReportPerEmployee
+                ? "Mỗi nhân sự hôm nay có 1 phiếu duy nhất — hiển thị gọn 1 bảng theo từng phiếu để tránh lặp lại cùng dữ liệu"
+                : "Chia rõ 5 cột: Nhân sự · Thời gian · Công việc làm trong ngày · Sản lượng làm · Ghi chú gửi công ty"}
             </p>
           )}
         </div>
@@ -847,10 +851,17 @@ export function BaoCaoChiTietTable({
                           Lỗi: {r.sanLuongLoi.toLocaleString("vi-VN")}
                         </div>
                       )}
-                      {r.dinhMucNgay > 0 && (
-                        <div className="text-[11px] text-slate-500">
+                      {r.soGioLam > 0 && r.sanLuong > 0 && (
+                        <div className="text-[11px] font-mono text-slate-500">
+                          {(Math.round((r.sanLuong / r.soGioLam) * 10) / 10).toLocaleString("vi-VN")} {def?.unit || "SP"}/h
+                        </div>
+                      )}
+                      {r.dinhMucNgay > 0 ? (
+                        <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300">
                           Đạt {Math.round((r.sanLuong / r.dinhMucNgay) * 100)}% ĐM
                         </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-400 italic">Chưa cài ĐM</div>
                       )}
                     </td>
 

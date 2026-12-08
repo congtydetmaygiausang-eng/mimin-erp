@@ -27,8 +27,10 @@ import {
   KHAU_BAO_CAO_DEFS,
   KHAU_DEF_MAP,
   normalizeEmpCode,
+  resolveAdminReportSections,
   summarizeCompanyProduction,
   summarizeEmployeePerformance,
+  type AdminReportViewMode,
   type BaoCaoCongViecRecord,
   type DinhMucKhauMap,
   type KhauBaoCao,
@@ -95,7 +97,7 @@ export function BaoCaoSanLuongTab({
   const [localDeptFilter, setLocalDeptFilter] = useState<string>(boPhanFilter || "all");
   const [statusNoteFilter, setStatusNoteFilter] = useState<StatusNoteFilter>("all");
   const [localSearch, setLocalSearch] = useState<string>(searchQuery || "");
-  const [viewSection, setViewSection] = useState<"both" | "overview" | "detail">("both");
+  const [viewSection, setViewSection] = useState<AdminReportViewMode>("auto");
   const [refreshing, setRefreshing] = useState(false);
 
   const effectiveSearch = (localSearch || searchQuery).trim().toLowerCase();
@@ -247,6 +249,17 @@ export function BaoCaoSanLuongTab({
       quotas,
     });
   }, [isAdmin, filteredReportsScope, filteredNhanSu, chamCongRecords, dateOrPrefix, quotas]);
+
+  const adminSectionVisibility = useMemo(
+    () =>
+      resolveAdminReportSections({
+        viewMode: viewSection,
+        scope,
+        employeeCount: employeePerf.length,
+        reportCount: filteredReportsScope.length,
+      }),
+    [viewSection, scope, employeePerf.length, filteredReportsScope.length]
+  );
 
   const adminNoteStats = useMemo(() => {
     const noteCount = filteredReportsScope.filter((r) => Boolean(r.ghiChu.trim())).length;
@@ -566,11 +579,12 @@ export function BaoCaoSanLuongTab({
             </div>
 
             {isAdmin && (
-              <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70 self-start">
+              <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 dark:bg-slate-800/70 self-start">
                 {[
-                  { id: "both" as const, label: "Tổng thể & Chi tiết" },
-                  { id: "overview" as const, label: "Tổng thể theo NV" },
+                  { id: "auto" as const, label: "Gọn theo kỳ" },
                   { id: "detail" as const, label: "Chi tiết từng phiếu" },
+                  { id: "overview" as const, label: "Tổng thể theo NV" },
+                  { id: "both" as const, label: "Hiện cả 2 bảng" },
                 ].map((opt) => (
                   <button
                     key={opt.id}
@@ -710,8 +724,8 @@ export function BaoCaoSanLuongTab({
             </div>
           </div>
 
-          {/* 1. BÁO CÁO TỔNG THỂ CÔNG VIỆC THEO TỪNG NHÂN SỰ */}
-          {(viewSection === "both" || viewSection === "overview") && (
+          {/* 1. BÁO CÁO TỔNG THỂ CÔNG VIỆC THEO TỪNG NHÂN SỰ (chỉ hiện khi xem tổng hợp nhiều phiếu/nhiều ngày hoặc người dùng chọn) */}
+          {adminSectionVisibility.showOverview && (
             <BaoCaoTongTheTable
               rows={employeePerf}
               periodLabel={displayPeriodLabel}
@@ -725,8 +739,8 @@ export function BaoCaoSanLuongTab({
             />
           )}
 
-          {/* 2. CHI TIẾT TỪNG PHIẾU BÁO CÁO (6 cột tách bạch rõ ràng) */}
-          {(viewSection === "both" || viewSection === "detail") && (
+          {/* 2. CHI TIẾT TỪNG PHIẾU BÁO CÁO (5 cột tách bạch rõ ràng) */}
+          {adminSectionVisibility.showDetail && (
             <BaoCaoChiTietTable
               reports={filteredReportsScope}
               chamCongRecords={chamCongRecords}
@@ -734,6 +748,7 @@ export function BaoCaoSanLuongTab({
               normalizedSelfCode={normalizedSelfCode}
               periodLabel={displayPeriodLabel}
               reportSource={reportSource}
+              isSingleReportPerEmployee={adminSectionVisibility.isOneToOneDay}
               onOpenReportModal={onOpenReportModal}
               onDeleteReport={(r) => void handleDelete(r)}
               onUpdateApproval={handleUpdateApproval}
