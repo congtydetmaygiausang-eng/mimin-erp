@@ -1,0 +1,371 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { X, Phone, Send, Building2, AlertTriangle, PackagePlus } from "lucide-react";
+import { toast } from "sonner";
+import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
+import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
+import { useSession } from "@/components/session-provider";
+import { formatVND } from "@/lib/data/real-data";
+import type { VatTuKhoLine } from "@/lib/dieu-phoi-vat-tu";
+
+export interface DatVatTuDraftLine {
+  key: string;
+  sku: string;
+  tenVT: string;
+  mauSac: string;
+  dvt: string;
+  soLuongDat: number;
+  donGiaMua: number;
+  nhom: "vai" | "bo" | "nvt";
+}
+
+interface DatVatTuNhanhModalProps {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  lenhCatId?: string;
+  nhom: "vai" | "bo" | "nvt";
+  lines: VatTuKhoLine[];
+  onOrderCreated?: (maPhieu: string, orderedKeys: string[]) => void;
+}
+
+function makeOrderId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `pdn-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function makeOrderCode(maNcc: string): string {
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  const rnd = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `PDN-${ymd}-${(maNcc || "NCC").slice(0, 6)}-${rnd}`;
+}
+
+export function DatVatTuNhanhModal({
+  open,
+  onClose,
+  title,
+  lenhCatId,
+  nhom,
+  lines,
+  onOrderCreated,
+}: DatVatTuNhanhModalProps) {
+  const { list: dsNcc } = useNhaCungCap();
+  const { saveOrder } = usePhieuDatNcc();
+  const { user } = useSession();
+
+  const [selectedNcc, setSelectedNcc] = useState("");
+  const [ngayGiao, setNgayGiao] = useState(() =>
+    new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10)
+  );
+  const [ghiChu, setGhiChu] = useState("");
+  const [draftLines, setDraftLines] = useState<DatVatTuDraftLine[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+
+  const suggestedNccs = useMemo(() => {
+    const map = new Map<string, typeof dsNcc[number]>();
+    for (const l of lines) {
+      for (const n of l.nccGoiY || []) {
+        const full = dsNcc.find((item) => item.ma_ncc === n.ma_ncc);
+        if (full) map.set(full.ma_ncc, full);
+      }
+    }
+    const prioritized = Array.from(map.values());
+    const others = dsNcc.filter((n) => !map.has(n.ma_ncc));
+    return { prioritized, all: [...prioritized, ...others] };
+  }, [dsNcc, lines]);
+
+  useEffect(() => {
+    if (!open) return;
+    const missingOrAll = lines.filter((l) => l.thieu > 0);
+    const source = missingOrAll.length > 0 ? missingOrAll : lines;
+    setDraftLines(
+      source.map((l) => ({
+        key: l.key,
+        sku: l.sku,
+        tenVT: l.tenVT,
+        mauSac: l.mauSac,
+        dvt: l.dvt || "cái",
+        soLuongDat: l.thieu > 0 ? l.thieu : l.canDung,
+        donGiaMua: l.donGia || 0,
+        nhom: l.nhom,
+      }))
+    );
+    const firstSuggested =
+      lines.flatMap((l) => l.nccGoiY || [])[0]?.ma_ncc ||
+      suggestedNccs.prioritized[0]?.ma_ncc ||
+      "";
+    setSelectedNcc(firstSuggested);
+    setGhiChu(
+      lenhCatId
+        ? `Đặt bù vật tư thiếu cho Lệnh cắt ${lenhCatId} từ Điều phối KHSX`
+        : "Đặt bù vật tư thiếu tổng hợp từ Kế hoạch SX"
+    );
+  }, [lenhCatId, lines, open, suggestedNccs.prioritized]);
+
+  if (!open) return null;
+
+  const chosenNccObj = dsNcc.find((n) => n.ma_ncc === selectedNcc);
+  const tongTien = draftLines.reduce((s, d) => s + (d.soLuongDat || 0) * (d.donGiaMua || 0), 0);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedNcc) {
+      toast.error("Vui lòng chọn Nhà cung cấp để tạo phiếu đặt!");
+      return;
+    }
+    const validLines = draftLines.filter((d) => (Number(d.soLuongDat) || 0) > 0);
+    if (validLines.length === 0) {
+      toast.error("Cần ít nhất 1 vật tư có số lượng đặt > 0");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const now = new Date().toISOString();
+      const maPhieu = makeOrderCode(selectedNcc);
+      const nhomLabel = nhom === "bo" ? "Bo cổ" : nhom === "vai" ? "Vải thành phẩm" : "Phụ liệu / NVT";
+
+      await saveOrder({
+        id: makeOrderId(),
+        maPhieu,
+        ngayDat: now.slice(0, 10),
+        ngayGiao: ngayGiao || now.slice(0, 10),
+        nguoiTao: user?.name || "POLOMIMIN",
+        maKhachHang: "POLOMIMIN",
+        maNcc: selectedNcc,
+        maVatTu: validLines.length === 1 ? validLines[0].sku : "",
+        tenVatTu: validLines.map((v) => `${v.tenVT} (${v.soLuongDat} ${v.dvt})`).join(", ").slice(0, 220),
+        mauSac: validLines.length === 1 ? validLines[0].mauSac : "",
+        quyCach: nhomLabel,
+        donVi: validLines[0].dvt || "cái",
+        soLuong: validLines.reduce((s, v) => s + v.soLuongDat, 0),
+        donGiaMua: validLines.length === 1 ? validLines[0].donGiaMua : 0,
+        donGiaBan: 0,
+        phiVanChuyen: 0,
+        chiPhiKhac: 0,
+        thueVat: 0,
+        giaoThangKhach: false,
+        diaChiGiao: "",
+        ghiChu,
+        hinhAnh: [],
+        items: validLines.map((v) => ({
+          id: makeOrderId(),
+          maVatTu: v.sku,
+          tenVatTu: v.tenVT,
+          mauSac: v.mauSac,
+          quyCach: nhomLabel,
+          donVi: v.dvt,
+          soLuong: v.soLuongDat,
+          donGiaMua: v.donGiaMua,
+          donGiaBan: 0,
+          hinhAnh: "",
+        })),
+        trangThai: "Đã gửi NCC",
+        createdAt: now,
+      });
+
+      toast.success(`Đã tạo phiếu đặt NCC ${maPhieu} (${chosenNccObj?.ten_ncc || selectedNcc}) và lưu Supabase!`);
+      onOrderCreated?.(maPhieu, validLines.map((v) => v.key));
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể tạo phiếu đặt NCC");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden my-auto">
+        <div className="bg-gradient-to-r from-rose-700 via-rose-600 to-amber-600 px-5 py-4 text-white flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center">
+              <PackagePlus className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-rose-100">
+                Đặt Bù Vật Tư Thiếu → Lưu Supabase (Phiếu Đặt NCC)
+              </div>
+              <h3 className="text-base font-black">{title}</h3>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl hover:bg-white/15 transition cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Gợi ý NCC liên hệ nhanh */}
+          {suggestedNccs.prioritized.length > 0 && (
+            <div className="rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 p-3.5 space-y-2">
+              <div className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Nhà cung cấp phù hợp — bấm chọn hoặc gọi đặt ngay:</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {suggestedNccs.prioritized.map((n) => (
+                  <div
+                    key={n.ma_ncc}
+                    onClick={() => setSelectedNcc(n.ma_ncc)}
+                    className={`p-2.5 rounded-xl border text-xs transition cursor-pointer flex items-center justify-between gap-2 ${
+                      selectedNcc === n.ma_ncc
+                        ? "bg-white dark:bg-slate-900 border-teal-500 ring-2 ring-teal-500/20"
+                        : "bg-white/80 dark:bg-slate-800/60 border-amber-200/70 dark:border-slate-700 hover:border-teal-400"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 dark:text-white truncate">{n.ten_ncc}</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {n.nguoi_lh || n.ma_ncc} · {n.loai}
+                      </div>
+                    </div>
+                    {n.sdt && (
+                      <a
+                        href={`tel:${n.sdt}`}
+                        onClick={(ev) => ev.stopPropagation()}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1"
+                        title={`Gọi ${n.sdt}`}
+                      >
+                        <Phone className="w-3 h-3" />
+                        <span>{n.sdt}</span>
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="font-bold text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1">
+                <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                <span>Chọn Nhà cung cấp nhận đơn *</span>
+              </label>
+              <select
+                value={selectedNcc}
+                onChange={(e) => setSelectedNcc(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"
+              >
+                <option value="">-- Chọn nhà cung cấp --</option>
+                {suggestedNccs.all.map((n) => (
+                  <option key={n.ma_ncc} value={n.ma_ncc}>
+                    {n.ten_ncc} ({n.loai}) {n.sdt ? `- ${n.sdt}` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="font-bold text-slate-600 dark:text-slate-300 mb-1 block">
+                Ngày cần nhận hàng dự kiến
+              </label>
+              <input
+                type="date"
+                value={ngayGiao}
+                onChange={(e) => setNgayGiao(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          {/* Danh sách vật tư cần đặt */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between">
+              <span>Danh sách vật tư sẽ tạo phiếu đặt ({draftLines.length} mục):</span>
+              <span className="font-mono text-teal-700 dark:text-teal-400">
+                Dự kiến: {formatVND(tongTien)}
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              {draftLines.map((line, idx) => (
+                <div key={line.key} className="p-3 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-slate-900 dark:text-white truncate">
+                      {line.tenVT}
+                    </div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      {line.sku || "Chưa có mã SKU"} {line.mauSac ? `· Màu: ${line.mauSac}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="w-24">
+                      <label className="text-[10px] text-slate-400 block">SL đặt ({line.dvt})</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        value={line.soLuongDat}
+                        onChange={(e) => {
+                          const val = Math.max(0, Number(e.target.value) || 0);
+                          setDraftLines((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, soLuongDat: val } : item))
+                          );
+                        }}
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono font-bold text-rose-600"
+                      />
+                    </div>
+                    <div className="w-28">
+                      <label className="text-[10px] text-slate-400 block">Đơn giá</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={line.donGiaMua}
+                        onChange={(e) => {
+                          const val = Math.max(0, Number(e.target.value) || 0);
+                          setDraftLines((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, donGiaMua: val } : item))
+                          );
+                        }}
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 block">
+              Ghi chú gửi nhà cung cấp
+            </label>
+            <input
+              type="text"
+              value={ghiChu}
+              onChange={(e) => setGhiChu(e.target.value)}
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Đóng
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{submitting ? "Đang gửi phiếu..." : "Tạo Phiếu Đặt NCC Ngay"}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

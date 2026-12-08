@@ -417,12 +417,14 @@ const DEFAULT_MAU_CHI_PHI: MauChiPhiItem[] = [];
 
 const STORAGE_KEY_MCD = "mimin_mau_cong_doan";
 const STORAGE_KEY_MCD_DELETED = "mimin_mau_cong_doan_deleted_v2";
+const STORAGE_KEY_MCD_CUSTOMIZED = "mimin_mau_cong_doan_customized_v1";
+const MCD_VISIBILITY_DOC_ID = "__mau_cong_doan_visibility_v1__";
 const STORAGE_KEY_MCP = "mimin_mau_chi_phi";
 
-function readDeletedMcdIds(): string[] {
+function readIdListFromStorage(storageKey: string): string[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_MCD_DELETED);
+    const raw = localStorage.getItem(storageKey);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed.map((id) => String(id || "").trim()).filter(Boolean) : [];
   } catch {
@@ -430,24 +432,40 @@ function readDeletedMcdIds(): string[] {
   }
 }
 
-function addDeletedMcdId(id: string): void {
+function writeIdListToStorage(storageKey: string, ids: Iterable<string>): void {
   if (typeof window === "undefined") return;
-  const clean = String(id || "").trim();
-  if (!clean) return;
   try {
-    const next = Array.from(new Set([...readDeletedMcdIds(), clean]));
-    localStorage.setItem(STORAGE_KEY_MCD_DELETED, JSON.stringify(next));
+    localStorage.setItem(storageKey, JSON.stringify(Array.from(new Set(ids)).filter(Boolean)));
   } catch {}
 }
 
-function removeDeletedMcdId(id: string): void {
-  if (typeof window === "undefined") return;
+function readDeletedMcdIds(): string[] {
+  return readIdListFromStorage(STORAGE_KEY_MCD_DELETED);
+}
+
+function addDeletedMcdId(id: string): void {
   const clean = String(id || "").trim();
   if (!clean) return;
-  try {
-    const next = readDeletedMcdIds().filter((x) => x !== clean);
-    localStorage.setItem(STORAGE_KEY_MCD_DELETED, JSON.stringify(next));
-  } catch {}
+  writeIdListToStorage(STORAGE_KEY_MCD_DELETED, [...readDeletedMcdIds(), clean]);
+}
+
+function removeDeletedMcdId(id: string): void {
+  const clean = String(id || "").trim();
+  if (!clean) return;
+  writeIdListToStorage(
+    STORAGE_KEY_MCD_DELETED,
+    readDeletedMcdIds().filter((x) => x !== clean)
+  );
+}
+
+function readCustomizedMcdIds(): string[] {
+  return readIdListFromStorage(STORAGE_KEY_MCD_CUSTOMIZED);
+}
+
+function addCustomizedMcdId(id: string): void {
+  const clean = String(id || "").trim();
+  if (!clean) return;
+  writeIdListToStorage(STORAGE_KEY_MCD_CUSTOMIZED, [...readCustomizedMcdIds(), clean]);
 }
 const STORAGE_KEY = "mimin_lenh_cat_v4";
 const DELETED_STORAGE_KEY = "mimin_lenh_cat_deleted_v4";
@@ -1310,13 +1328,30 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           ten: row.ten,
           giaCong: Array.isArray(row.gia_cong) ? row.gia_cong : [],
         }));
-        const deletedMcdIds = readDeletedMcdIds();
+
+        const remoteVisRow = Array.isArray(remoteMcp)
+          ? (remoteMcp as any[]).find((r) => r?.id === MCD_VISIBILITY_DOC_ID)
+          : null;
+        const remoteVisObj =
+          remoteVisRow?.chi_phi && typeof remoteVisRow.chi_phi === "object" ? remoteVisRow.chi_phi : {};
+        const remoteDeletedIds: string[] = Array.isArray(remoteVisObj.deletedIds)
+          ? remoteVisObj.deletedIds.map((x: unknown) => String(x || "").trim()).filter(Boolean)
+          : [];
+        const remoteCustomizedIds: string[] = Array.isArray(remoteVisObj.customizedIds)
+          ? remoteVisObj.customizedIds.map((x: unknown) => String(x || "").trim()).filter(Boolean)
+          : [];
+
+        const mergedDeletedIds = Array.from(new Set([...readDeletedMcdIds(), ...remoteDeletedIds]));
+        const mergedCustomizedIds = Array.from(new Set([...readCustomizedMcdIds(), ...remoteCustomizedIds]));
+        if (remoteDeletedIds.length > 0) writeIdListToStorage(STORAGE_KEY_MCD_DELETED, mergedDeletedIds);
+        if (remoteCustomizedIds.length > 0) writeIdListToStorage(STORAGE_KEY_MCD_CUSTOMIZED, mergedCustomizedIds);
+
         const remoteIds = new Set(mappedMcd.map((m) => m.id));
-        const ensuredRemote = ensureCompleteMauCongDoan(mappedMcd, deletedMcdIds);
+        const ensuredRemote = ensureCompleteMauCongDoan(mappedMcd, mergedDeletedIds, mergedCustomizedIds);
 
         setDsMauCongDoan((prev) => {
           const customExtra = prev.filter(
-            (m) => m?.id && !remoteIds.has(m.id) && !STANDARD_MAU_CONG_DOAN_IDS.has(m.id) && !deletedMcdIds.includes(m.id)
+            (m) => m?.id && !remoteIds.has(m.id) && !STANDARD_MAU_CONG_DOAN_IDS.has(m.id) && !mergedDeletedIds.includes(m.id)
           );
           const merged = [...ensuredRemote.items, ...customExtra];
           try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(merged)); } catch {}
@@ -1333,6 +1368,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
                   id: m.id,
                   ten: m.ten,
                   gia_cong: m.giaCong,
+                  updated_at: new Date().toISOString(),
                 })),
                 { onConflict: "id" }
               );
@@ -1342,20 +1378,15 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       }
       if (Array.isArray(remoteMcp)) {
         const filteredMcp = remoteMcp.filter((row: any) => !isInternalConfigDocId(row?.id));
-        if (filteredMcp.length > 0) {
-          const mappedMcp: MauChiPhiItem[] = filteredMcp.map((row: any) => ({
-            id: row.id,
-            ten: row.ten,
-            chiPhi: row.chi_phi && typeof row.chi_phi === "object" ? row.chi_phi : {},
-          }));
-          setDsMauChiPhi((prev) => {
-            const remoteIds = new Set(mappedMcp.map((m) => m.id));
-            const localExtra = prev.filter((m) => !remoteIds.has(m.id));
-            const merged = [...mappedMcp, ...localExtra];
-            try { localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(merged)); } catch {}
-            return merged;
-          });
-        }
+        const mappedMcp: MauChiPhiItem[] = filteredMcp.map((row: any) => ({
+          id: row.id,
+          ten: row.ten,
+          chiPhi: row.chi_phi && typeof row.chi_phi === "object" ? row.chi_phi : {},
+        }));
+        setDsMauChiPhi(() => {
+          try { localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(mappedMcp)); } catch {}
+          return mappedMcp;
+        });
       }
     } catch (err) {
       console.warn("[LenhCat] Đồng bộ mẫu công đoạn / chi phí từ Supabase lỗi:", err);
@@ -1549,17 +1580,22 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     let active = true;
     try {
       const deletedMcdIds = readDeletedMcdIds();
+      const customizedMcdIds = readCustomizedMcdIds();
       let initialMcd = DEFAULT_MAU_CONG_DOAN;
       const storedMCD = localStorage.getItem(STORAGE_KEY_MCD);
       if (storedMCD) {
         try {
           const parsed = JSON.parse(storedMCD);
-          initialMcd = ensureCompleteMauCongDoan(Array.isArray(parsed) ? parsed : [], deletedMcdIds).items;
+          initialMcd = ensureCompleteMauCongDoan(
+            Array.isArray(parsed) ? parsed : [],
+            deletedMcdIds,
+            customizedMcdIds
+          ).items;
         } catch {
-          initialMcd = ensureCompleteMauCongDoan([], deletedMcdIds).items;
+          initialMcd = ensureCompleteMauCongDoan([], deletedMcdIds, customizedMcdIds).items;
         }
       } else {
-        initialMcd = ensureCompleteMauCongDoan([], deletedMcdIds).items;
+        initialMcd = ensureCompleteMauCongDoan([], deletedMcdIds, customizedMcdIds).items;
       }
       setDsMauCongDoan(initialMcd);
       localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(initialMcd));
@@ -2105,8 +2141,54 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     }
   }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
   
+  const syncMcdVisibilityDoc = useCallback(async () => {
+    if (LOCAL_ACCOUNT_MODE || !isSupabaseEnabled) return;
+    try {
+      const { supabase } = await import("@/lib/supabase/client");
+      if (!supabase) return;
+      const { data: existingDoc } = await supabase
+        .from("mau_chi_phi")
+        .select("chi_phi")
+        .eq("id", MCD_VISIBILITY_DOC_ID)
+        .maybeSingle();
+      const currentObj =
+        existingDoc?.chi_phi && typeof existingDoc.chi_phi === "object"
+          ? (existingDoc.chi_phi as { deletedIds?: unknown[]; customizedIds?: unknown[] })
+          : {};
+      const nextDeleted = Array.from(
+        new Set([
+          ...(Array.isArray(currentObj.deletedIds) ? currentObj.deletedIds.map(String) : []),
+          ...readDeletedMcdIds(),
+        ])
+      ).filter(Boolean);
+      const nextCustomized = Array.from(
+        new Set([
+          ...(Array.isArray(currentObj.customizedIds) ? currentObj.customizedIds.map(String) : []),
+          ...readCustomizedMcdIds(),
+        ])
+      ).filter((id) => Boolean(id) && !nextDeleted.includes(id));
+
+      await supabase.from("mau_chi_phi").upsert(
+        {
+          id: MCD_VISIBILITY_DOC_ID,
+          ten: "Mau Cong Doan Visibility",
+          chi_phi: {
+            deletedIds: nextDeleted,
+            customizedIds: nextCustomized,
+            updatedAt: new Date().toISOString(),
+          },
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "id" }
+      );
+    } catch {}
+  }, []);
+
   const themMauCongDoan = useCallback((mau: MauCongDoanItem) => {
     removeDeletedMcdId(mau.id);
+    if (STANDARD_MAU_CONG_DOAN_IDS.has(mau.id)) {
+      addCustomizedMcdId(mau.id);
+    }
     setDsMauCongDoan(prev => {
       const exists = prev.some(x => x.id === mau.id);
       const next = exists ? prev.map(x => x.id === mau.id ? mau : x) : [...prev, mau];
@@ -2118,18 +2200,32 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         try {
           const { supabase } = await import("@/lib/supabase/client");
           if (!supabase) return;
-          const { error } = await supabase.from("mau_cong_doan").upsert({
-            id: mau.id,
-            ten: mau.ten,
-            gia_cong: mau.giaCong,
-          }, { onConflict: "id" });
-          if (error) toast.error(`Chưa lưu được mẫu công đoạn lên Supabase: ${error.message}`);
+          const nowIso = new Date().toISOString();
+          const { data, error } = await supabase
+            .from("mau_cong_doan")
+            .upsert(
+              {
+                id: mau.id,
+                ten: mau.ten,
+                gia_cong: mau.giaCong,
+                updated_at: nowIso,
+              },
+              { onConflict: "id" }
+            )
+            .select("id");
+          if (error || !Array.isArray(data) || data.length === 0) {
+            toast.error(`Chưa lưu được mẫu công đoạn lên Supabase: ${error?.message || "Không có quyền ghi"}`);
+            return;
+          }
+          await syncMcdVisibilityDoc();
+          broadcastLenhCatChanged("mau_cong_doan", mau.id);
         } catch (err: any) {
           console.error("[LenhCat] Lưu mau_cong_doan lỗi:", err);
         }
       })();
     }
-  }, []);
+  }, [broadcastLenhCatChanged, syncMcdVisibilityDoc]);
+
   const xoaMauCongDoan = useCallback((id: string) => {
     addDeletedMcdId(id);
     setDsMauCongDoan(prev => {
@@ -2143,13 +2239,19 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           const { supabase } = await import("@/lib/supabase/client");
           if (!supabase) return;
           const { error } = await supabase.from("mau_cong_doan").delete().eq("id", id);
-          if (error) toast.error(`Chưa xóa được mẫu công đoạn trên Supabase: ${error.message}`);
+          if (error) {
+            toast.error(`Chưa xóa được mẫu công đoạn trên Supabase: ${error.message}`);
+            return;
+          }
+          await syncMcdVisibilityDoc();
+          broadcastLenhCatChanged("mau_cong_doan_delete", id);
         } catch (err: any) {
           console.error("[LenhCat] Xóa mau_cong_doan lỗi:", err);
         }
       })();
     }
-  }, []);
+  }, [broadcastLenhCatChanged, syncMcdVisibilityDoc]);
+
   const themMauChiPhi = useCallback((mau: MauChiPhiItem) => {
     setDsMauChiPhi(prev => {
       const exists = prev.some(x => x.id === mau.id);
@@ -2162,18 +2264,30 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         try {
           const { supabase } = await import("@/lib/supabase/client");
           if (!supabase) return;
-          const { error } = await supabase.from("mau_chi_phi").upsert({
-            id: mau.id,
-            ten: mau.ten,
-            chi_phi: mau.chiPhi,
-          }, { onConflict: "id" });
-          if (error) toast.error(`Chưa lưu được bảng chi phí lên Supabase: ${error.message}`);
+          const { data, error } = await supabase
+            .from("mau_chi_phi")
+            .upsert(
+              {
+                id: mau.id,
+                ten: mau.ten,
+                chi_phi: mau.chiPhi,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: "id" }
+            )
+            .select("id");
+          if (error || !Array.isArray(data) || data.length === 0) {
+            toast.error(`Chưa lưu được bảng chi phí lên Supabase: ${error?.message || "Không có quyền ghi"}`);
+            return;
+          }
+          broadcastLenhCatChanged("mau_chi_phi", mau.id);
         } catch (err: any) {
           console.error("[LenhCat] Lưu mau_chi_phi lỗi:", err);
         }
       })();
     }
-  }, []);
+  }, [broadcastLenhCatChanged]);
+
   const xoaMauChiPhi = useCallback((id: string) => {
     setDsMauChiPhi(prev => {
       const next = prev.filter(x => x.id !== id);
@@ -2186,13 +2300,17 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           const { supabase } = await import("@/lib/supabase/client");
           if (!supabase) return;
           const { error } = await supabase.from("mau_chi_phi").delete().eq("id", id);
-          if (error) toast.error(`Chưa xóa được bảng chi phí trên Supabase: ${error.message}`);
+          if (error) {
+            toast.error(`Chưa xóa được bảng chi phí trên Supabase: ${error.message}`);
+            return;
+          }
+          broadcastLenhCatChanged("mau_chi_phi_delete", id);
         } catch (err: any) {
           console.error("[LenhCat] Xóa mau_chi_phi lỗi:", err);
         }
       })();
     }
-  }, []);
+  }, [broadcastLenhCatChanged]);
   const capNhatTrangThai = useCallback(async (id: string, tt: TrangThaiLenhCat, u: any) => {
     const baseList = dsLenhCatRef.current;
     const lenhHienTai = baseList.find(x => x.id === id);

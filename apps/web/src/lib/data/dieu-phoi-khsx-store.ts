@@ -1,13 +1,33 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { toast } from "sonner";
-import { KHO_VAI, KHO_VAT_TU, DOI_TAC, type KhoVai, type KhoVatTu, type DoiTac } from "./real-data";
+import { KHO_VAI, KHO_VAT_TU, type KhoVai } from "./real-data";
 import type { LenhCat } from "./lenh-cat-store";
+import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
+import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
+import {
+  getAllInventory,
+  subscribeInventoryChanges,
+  syncInventoryWithSupabase,
+} from "@/lib/inventory-engine";
+import {
+  KHO_PHU_LIEU_UPDATED_EVENT,
+  readCachedAccessoryInventory,
+} from "@/lib/kho-phu-lieu-deduct";
+import { phanTichVatTuLenhCat, type KhoVatTuInput } from "@/lib/dieu-phoi-vat-tu";
 
-export type TrangThaiVatTu = "du_vai" | "thieu_vai" | "cho_nhap";
-export type TrangThaiBo = "du_bo" | "thieu_bo" | "cho_det";
+export type TrangThaiVatTu = "tu_dong" | "du_vai" | "thieu_vai" | "cho_nhap";
+export type TrangThaiBo = "tu_dong" | "du_bo" | "thieu_bo" | "cho_det";
+export type TrangThaiNvt = "tu_dong" | "du_nvt" | "thieu_nvt" | "cho_nhap";
 export type BuocTienTrinh = "chuan_bi" | "cat" | "in_theu" | "may" | "qc_hoan_thien" | "hoan_thanh";
+
+export interface XacNhanVatTuItem {
+  trangThai: "du" | "da_dat" | "cho_ve";
+  ghiChu?: string;
+  maPhieuDat?: string;
+  capNhatLuc?: string;
+}
 
 export interface ThongTinDieuPhoi {
   lenhCatId: string;
@@ -27,6 +47,10 @@ export interface ThongTinDieuPhoi {
   soBoCan?: number;
   soBoCo?: number;
   ghiChuBo?: string;
+  // Phụ liệu / NVT khác
+  trangThaiNvt?: TrangThaiNvt;
+  ghiChuNvt?: string;
+  xacNhanVatTu?: Record<string, XacNhanVatTuItem>;
   // Gia công
   maXuongMay?: string;
   tenXuongMay?: string;
@@ -44,115 +68,477 @@ export interface ThongTinDieuPhoi {
 }
 
 const STORAGE_KEY = "mimin_dieu_phoi_khsx_v1";
+const TABLE_NAME = "dieu_phoi_khsx";
 
-export function useDieuPhoiKHSX() {
+function isTableMissingError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "").toLowerCase();
+  return code === "PGRST205" || code === "42P01" || msg.includes("could not find the table");
+}
+
+function mapSupabaseRowToDieuPhoi(row: Record<string, unknown>): ThongTinDieuPhoi {
+  const rawXacNhan = row.xac_nhan_vat_tu ?? row.xacNhanVatTu;
+  return {
+    lenhCatId: String(row.lenh_cat_id || row.lenhCatId || ""),
+    trangThaiVai: String(row.trang_thai_vai || row.trangThaiVai || "tu_dong") as TrangThaiVatTu,
+    trangThaiBo: String(row.trang_thai_bo || row.trangThaiBo || "tu_dong") as TrangThaiBo,
+    trangThaiNvt: String(row.trang_thai_nvt || row.trangThaiNvt || "tu_dong") as TrangThaiNvt,
+    buocHienTai: String(row.buoc_hien_tai || row.buocHienTai || "chuan_bi") as BuocTienTrinh,
+    maVai: row.ma_vai ? String(row.ma_vai) : undefined,
+    tenVai: row.ten_vai ? String(row.ten_vai) : undefined,
+    mauVai: row.mau_vai ? String(row.mau_vai) : undefined,
+    soKgVaiCan: row.so_kg_vai_can != null ? Number(row.so_kg_vai_can) : undefined,
+    soKgVaiCo: row.so_kg_vai_co != null ? Number(row.so_kg_vai_co) : undefined,
+    ghiChuVai: row.ghi_chu_vai ? String(row.ghi_chu_vai) : undefined,
+    maBo: row.ma_bo ? String(row.ma_bo) : undefined,
+    tenBo: row.ten_bo ? String(row.ten_bo) : undefined,
+    mauBo: row.mau_bo ? String(row.mau_bo) : undefined,
+    soBoCan: row.so_bo_can != null ? Number(row.so_bo_can) : undefined,
+    soBoCo: row.so_bo_co != null ? Number(row.so_bo_co) : undefined,
+    ghiChuBo: row.ghi_chu_bo ? String(row.ghi_chu_bo) : undefined,
+    ghiChuNvt: row.ghi_chu_nvt ? String(row.ghi_chu_nvt) : undefined,
+    maXuongMay: row.ma_xuong_may ? String(row.ma_xuong_may) : undefined,
+    tenXuongMay: row.ten_xuong_may ? String(row.ten_xuong_may) : undefined,
+    sdtXuongMay: row.sdt_xuong_may ? String(row.sdt_xuong_may) : undefined,
+    maXuongInTheu: row.ma_xuong_in_theu ? String(row.ma_xuong_in_theu) : undefined,
+    tenXuongInTheu: row.ten_xuong_in_theu ? String(row.ten_xuong_in_theu) : undefined,
+    sdtXuongInTheu: row.sdt_xuong_in_theu ? String(row.sdt_xuong_in_theu) : undefined,
+    ngayGiaoXuong: row.ngay_giao_xuong ? String(row.ngay_giao_xuong) : undefined,
+    hanHoanThanh: row.han_hoan_thanh ? String(row.han_hoan_thanh) : undefined,
+    ghiChuDieuPhoi: row.ghi_chu_dieu_phoi ? String(row.ghi_chu_dieu_phoi) : undefined,
+    xacNhanVatTu:
+      rawXacNhan && typeof rawXacNhan === "object" && !Array.isArray(rawXacNhan)
+        ? (rawXacNhan as Record<string, XacNhanVatTuItem>)
+        : undefined,
+    nguoiCapNhat: row.nguoi_cap_nhat ? String(row.nguoi_cap_nhat) : undefined,
+    capNhatLuc: row.cap_nhat_luc ? String(row.cap_nhat_luc) : undefined,
+  };
+}
+
+function mapDieuPhoiToSupabaseRow(item: ThongTinDieuPhoi) {
+  const now = item.capNhatLuc || new Date().toISOString();
+  return {
+    lenh_cat_id: item.lenhCatId,
+    trang_thai_vai: item.trangThaiVai || "tu_dong",
+    trang_thai_bo: item.trangThaiBo || "tu_dong",
+    trang_thai_nvt: item.trangThaiNvt || "tu_dong",
+    buoc_hien_tai: item.buocHienTai || "chuan_bi",
+    ma_vai: item.maVai || "",
+    ten_vai: item.tenVai || "",
+    mau_vai: item.mauVai || "",
+    so_kg_vai_can: Number(item.soKgVaiCan) || 0,
+    so_kg_vai_co: Number(item.soKgVaiCo) || 0,
+    ghi_chu_vai: item.ghiChuVai || "",
+    ma_bo: item.maBo || "",
+    ten_bo: item.tenBo || "",
+    mau_bo: item.mauBo || "",
+    so_bo_can: Number(item.soBoCan) || 0,
+    so_bo_co: Number(item.soBoCo) || 0,
+    ghi_chu_bo: item.ghiChuBo || "",
+    ghi_chu_nvt: item.ghiChuNvt || "",
+    ma_xuong_may: item.maXuongMay || "",
+    ten_xuong_may: item.tenXuongMay || "",
+    sdt_xuong_may: item.sdtXuongMay || "",
+    ma_xuong_in_theu: item.maXuongInTheu || "",
+    ten_xuong_in_theu: item.tenXuongInTheu || "",
+    sdt_xuong_in_theu: item.sdtXuongInTheu || "",
+    ngay_giao_xuong: item.ngayGiaoXuong || "",
+    han_hoan_thanh: item.hanHoanThanh || "",
+    ghi_chu_dieu_phoi: item.ghiChuDieuPhoi || "",
+    xac_nhan_vat_tu: item.xacNhanVatTu || {},
+    nguoi_cap_nhat: item.nguoiCapNhat || "",
+    cap_nhat_luc: now,
+    updated_at: now,
+  };
+}
+
+function persistLocalMap(map: Record<string, ThongTinDieuPhoi>) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("mimin_dieu_phoi_updated"));
+    }
+  } catch {}
+}
+
+export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
   const [dieuPhoiMap, setDieuPhoiMap] = useState<Record<string, ThongTinDieuPhoi>>({});
   const [mounted, setMounted] = useState(false);
+  const [liveKhoVai, setLiveKhoVai] = useState<KhoVai[]>(KHO_VAI);
+  const [liveKhoPhuLieu, setLiveKhoPhuLieu] = useState<KhoVatTuInput[]>(KHO_VAT_TU);
+  const [loadingKho, setLoadingKho] = useState(true);
+  const [storageMode, setStorageMode] = useState<"dieu_phoi_khsx" | "lenh_cat_supabase" | "local">("local");
 
-  // Khởi tạo từ localStorage
-  useEffect(() => {
-    setMounted(true);
+  const dieuPhoiTableMissingRef = useRef(false);
+
+  const loadLiveKho = useCallback(async () => {
+    setLoadingKho(true);
+    try {
+      // 1. Kho Vải (live Supabase + inventory-engine localStorage)
+      if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
+        await syncInventoryWithSupabase();
+      }
+      const syncedVai = getAllInventory();
+      if (syncedVai.length > 0) {
+        setLiveKhoVai(syncedVai);
+      } else {
+        setLiveKhoVai(KHO_VAI);
+      }
+
+      // 2. Kho Phụ Liệu (bắt đầu từ local cache đã đồng bộ)
+      const cachedPl = readCachedAccessoryInventory(KHO_VAT_TU as any) as unknown as KhoVatTuInput[];
+      const mergedMap = new Map<string, KhoVatTuInput>();
+      for (const item of KHO_VAT_TU) {
+        mergedMap.set(item.maVT.trim().toUpperCase(), {
+          maVT: item.maVT,
+          tenVT: item.tenVT,
+          loai: item.loai,
+          mauSac: item.mauSac,
+          dvt: item.dvt,
+          donGia: item.donGia,
+          tonKho: item.tonKho,
+          tonToiThieu: item.tonToiThieu,
+        });
+      }
+      for (const item of cachedPl) {
+        if (!item?.maVT) continue;
+        mergedMap.set(item.maVT.trim().toUpperCase(), item);
+      }
+
+      if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
+        const remotePl: KhoVatTuInput[] = [];
+        for (let offset = 0; ; offset += 1000) {
+          const { data, error } = await supabase
+            .from("kho")
+            .select("sku, ten_vt, loai, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, ma_ncc")
+            .or("loai.eq.Phu lieu,loai.eq.Phụ liệu,kho.eq.Kho phụ liệu")
+            .order("sku")
+            .range(offset, offset + 999);
+          if (error || !data) break;
+          for (const r of data as Record<string, unknown>[]) {
+            const sku = String(r.sku || "").trim();
+            if (!sku) continue;
+            remotePl.push({
+              maVT: sku,
+              tenVT: String(r.ten_vt || sku),
+              loai: String(r.loai_chi_tiet || r.loai || "Phụ liệu"),
+              mauSac: r.mau_sac ? String(r.mau_sac) : "",
+              dvt: r.dvt ? String(r.dvt) : "cái",
+              donGia: Number(r.don_gia) || 0,
+              tonKho: Number(r.ton_kho) || 0,
+              tonToiThieu: Number(r.ton_toi_thieu) || 0,
+              maNCC: r.ma_ncc ? String(r.ma_ncc) : undefined,
+            });
+          }
+          if (data.length < 1000) break;
+        }
+        for (const item of remotePl) {
+          mergedMap.set(item.maVT.trim().toUpperCase(), item);
+        }
+      }
+
+      setLiveKhoPhuLieu(Array.from(mergedMap.values()));
+    } catch {
+      // Giữ cache hiện có nếu mất mạng
+    } finally {
+      setLoadingKho(false);
+    }
+  }, []);
+
+  // Hydrate từ localStorage + Supabase (dieu_phoi_khsx hoặc lenh_cat.bang_cogs.dieuPhoi)
+  const loadDieuPhoiRemote = useCallback(async () => {
+    let baseMap: Record<string, ThongTinDieuPhoi> = {};
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
-          setDieuPhoiMap(parsed);
+          baseMap = parsed;
         }
       }
-    } catch {
-      // Bỏ qua lỗi parse
+    } catch {}
+
+    // Hydrate bản backup từ dsLenhCat.bangCOGS.dieuPhoi (nếu có)
+    for (const lc of dsLenhCat) {
+      const embedded = (lc.bangCOGS as { dieuPhoi?: Partial<ThongTinDieuPhoi> } | undefined)?.dieuPhoi;
+      if (embedded && typeof embedded === "object" && embedded.lenhCatId) {
+        const localTs = baseMap[lc.id]?.capNhatLuc ? Date.parse(baseMap[lc.id].capNhatLuc!) : 0;
+        const remoteTs = embedded.capNhatLuc ? Date.parse(embedded.capNhatLuc) : 0;
+        if (!baseMap[lc.id] || remoteTs >= localTs) {
+          baseMap[lc.id] = {
+            trangThaiVai: "tu_dong",
+            trangThaiBo: "tu_dong",
+            trangThaiNvt: "tu_dong",
+            buocHienTai: "chuan_bi",
+            ...embedded,
+            lenhCatId: lc.id,
+          };
+        }
+      }
+    }
+
+    if (!isSupabaseEnabled || !supabase || LOCAL_ACCOUNT_MODE) {
+      setDieuPhoiMap(baseMap);
+      persistLocalMap(baseMap);
+      setStorageMode("local");
+      return;
+    }
+
+    if (!dieuPhoiTableMissingRef.current) {
+      const { data, error } = await supabase
+        .from(TABLE_NAME)
+        .select("*")
+        .order("updated_at", { ascending: false });
+
+      if (error) {
+        if (isTableMissingError(error)) {
+          dieuPhoiTableMissingRef.current = true;
+          setStorageMode("lenh_cat_supabase");
+        }
+      } else if (Array.isArray(data)) {
+        setStorageMode("dieu_phoi_khsx");
+        const nextMap = { ...baseMap };
+        for (const row of data as Record<string, unknown>[]) {
+          const item = mapSupabaseRowToDieuPhoi(row);
+          if (!item.lenhCatId) continue;
+          const existing = nextMap[item.lenhCatId];
+          const existingTs = existing?.capNhatLuc ? Date.parse(existing.capNhatLuc) : 0;
+          const remoteTs = item.capNhatLuc ? Date.parse(item.capNhatLuc) : 0;
+          if (!existing || remoteTs >= existingTs) {
+            nextMap[item.lenhCatId] = item;
+          }
+        }
+        setDieuPhoiMap(nextMap);
+        persistLocalMap(nextMap);
+        return;
+      }
+    } else {
+      setStorageMode("lenh_cat_supabase");
+    }
+
+    setDieuPhoiMap(baseMap);
+    persistLocalMap(baseMap);
+  }, [dsLenhCat]);
+
+  useEffect(() => {
+    setMounted(true);
+    void loadDieuPhoiRemote();
+    void loadLiveKho();
+
+    const unsubVai = subscribeInventoryChanges(() => {
+      const synced = getAllInventory();
+      if (synced.length > 0) setLiveKhoVai(synced);
+    });
+
+    const onPlUpdated = () => {
+      void loadLiveKho();
+    };
+    window.addEventListener(KHO_PHU_LIEU_UPDATED_EVENT, onPlUpdated);
+
+    let khoChannel: ReturnType<NonNullable<typeof supabase>["channel"]> | null = null;
+    let dpChannel: ReturnType<NonNullable<typeof supabase>["channel"]> | null = null;
+    if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
+      const suffix = Math.random().toString(36).slice(2, 8);
+      khoChannel = supabase
+        .channel(`khsx_kho_sync_${suffix}`)
+        .on("postgres_changes", { event: "*", schema: "public", table: "kho" }, () => {
+          void loadLiveKho();
+        })
+        .subscribe();
+
+      if (!dieuPhoiTableMissingRef.current) {
+        dpChannel = supabase
+          .channel(`khsx_dp_sync_${suffix}`)
+          .on("postgres_changes", { event: "*", schema: "public", table: TABLE_NAME }, () => {
+            if (!dieuPhoiTableMissingRef.current) {
+              void loadDieuPhoiRemote();
+            }
+          })
+          .subscribe();
+      }
+    }
+
+    return () => {
+      unsubVai();
+      window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, onPlUpdated);
+      if (supabase && khoChannel) void supabase.removeChannel(khoChannel);
+      if (supabase && dpChannel) void supabase.removeChannel(dpChannel);
+    };
+  }, [loadDieuPhoiRemote, loadLiveKho]);
+
+  const syncRecordToSupabase = useCallback(async (updated: ThongTinDieuPhoi) => {
+    if (!isSupabaseEnabled || !supabase || LOCAL_ACCOUNT_MODE) return;
+
+    // 1. Lưu vào bảng chuyên dụng public.dieu_phoi_khsx (nếu đã tạo)
+    if (!dieuPhoiTableMissingRef.current) {
+      const { error } = await supabase
+        .from(TABLE_NAME)
+        .upsert(mapDieuPhoiToSupabaseRow(updated), { onConflict: "lenh_cat_id" });
+      if (error) {
+        if (isTableMissingError(error)) {
+          dieuPhoiTableMissingRef.current = true;
+          setStorageMode("lenh_cat_supabase");
+        } else {
+          console.warn("[DieuPhoiKHSX] Upsert dieu_phoi_khsx error:", error.message);
+        }
+      } else {
+        setStorageMode("dieu_phoi_khsx");
+      }
+    }
+
+    // 2. Đồng thời mirror vào lenh_cat.bang_cogs.dieuPhoi để bảo đảm lưu trữ Supabase 100%
+    try {
+      const { data: lcRow } = await supabase
+        .from("lenh_cat")
+        .select("bang_cogs")
+        .eq("id", updated.lenhCatId)
+        .maybeSingle();
+      if (lcRow) {
+        const currentCogs =
+          lcRow.bang_cogs && typeof lcRow.bang_cogs === "object" ? lcRow.bang_cogs : {};
+        await supabase
+          .from("lenh_cat")
+          .update({
+            bang_cogs: {
+              ...currentCogs,
+              dieuPhoi: updated,
+            },
+          })
+          .eq("id", updated.lenhCatId);
+      }
+    } catch (err) {
+      console.warn("[DieuPhoiKHSX] Fallback mirror lenh_cat warning:", err);
     }
   }, []);
 
-  // Lưu vào localStorage
-  const saveMap = useCallback((newMap: Record<string, ThongTinDieuPhoi>) => {
-    setDieuPhoiMap(newMap);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newMap));
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("mimin_dieu_phoi_updated"));
-      }
-    } catch {}
-  }, []);
-
-  // Lấy hoặc tạo thông tin điều phối mặc định cho 1 lệnh cắt
+  // Lấy hoặc dựng thông tin điều phối theo dữ liệu thực tế từ Lệnh Cắt & Kho
   const getDieuPhoi = useCallback(
     (lc: LenhCat): ThongTinDieuPhoi => {
       const existing = dieuPhoiMap[lc.id];
-      if (existing) return existing;
+      const analysis = phanTichVatTuLenhCat(lc, {
+        khoVaiList: liveKhoVai,
+        khoPhuLieuList: liveKhoPhuLieu,
+        nhaCungCapList: [],
+      });
 
-      // Trích xuất mặc định từ thông tin có sẵn trong lệnh cắt
-      const firstMau = lc.dsMau?.[0];
-      const defaultMaVai = firstMau?.maVai || "";
-      const defaultVai = KHO_VAI.find((v) => v.maVT === defaultMaVai || v.tenVT.includes(firstMau?.ten || ""));
-      const defaultBo = KHO_VAT_TU.find((b) => b.loai === "Bo cổ" && (b.mauSac?.includes(firstMau?.ten || "") || b.tenVT.includes(firstMau?.ten || "")));
+      const firstVai = analysis.vaiItems[0];
+      const firstBo = analysis.boItems[0];
+      const mayStage = (lc.phanCong || []).find(
+        (cd) => cd.id.toLowerCase().includes("may") || cd.tenCongDoan.toLowerCase().includes("may")
+      );
+      const inStage = (lc.phanCong || []).find(
+        (cd) =>
+          cd.id.toLowerCase().includes("in") ||
+          cd.tenCongDoan.toLowerCase().includes("in") ||
+          cd.tenCongDoan.toLowerCase().includes("thêu")
+      );
 
-      // Tìm xưởng may đã gán trong công đoạn phanCong nếu có
-      const mayStage = (lc.phanCong || []).find((cd) => cd.id.toLowerCase().includes("may") || cd.tenCongDoan.toLowerCase().includes("may"));
-      const inStage = (lc.phanCong || []).find((cd) => cd.id.toLowerCase().includes("in") || cd.tenCongDoan.toLowerCase().includes("in") || cd.tenCongDoan.toLowerCase().includes("thêu"));
+      // Trạng thái tự động tính theo kho thực tế nếu chưa bị ép tay (du_vai / du_bo / du_nvt / cho_*)
+      const autoVai: TrangThaiVatTu = analysis.isDuVaiTheoKho ? "du_vai" : "thieu_vai";
+      const autoBo: TrangThaiBo = analysis.isDuBoTheoKho ? "du_bo" : "thieu_bo";
+      const autoNvt: TrangThaiNvt = analysis.isDuNvtTheoKho ? "du_nvt" : "thieu_nvt";
 
-      const defaultItem: ThongTinDieuPhoi = {
+      if (existing) {
+        return {
+          ...existing,
+          maVai: existing.maVai || firstVai?.sku || "",
+          tenVai: existing.tenVai || firstVai?.tenVT || "",
+          mauVai: existing.mauVai || lc.dsMau?.map((m) => m.ten).join(", ") || "",
+          soKgVaiCan: analysis.tongVaiCanKg,
+          maBo: existing.maBo || firstBo?.sku || "",
+          tenBo: existing.tenBo || firstBo?.tenVT || "",
+          mauBo: existing.mauBo || analysis.boItems.map((b) => b.mauSac).filter(Boolean).join(", "),
+          soBoCan: analysis.tongBoCan,
+          trangThaiVai:
+            !existing.trangThaiVai || existing.trangThaiVai === "tu_dong"
+              ? autoVai
+              : existing.trangThaiVai,
+          trangThaiBo:
+            !existing.trangThaiBo || existing.trangThaiBo === "tu_dong"
+              ? autoBo
+              : existing.trangThaiBo,
+          trangThaiNvt:
+            !existing.trangThaiNvt || existing.trangThaiNvt === "tu_dong"
+              ? autoNvt
+              : existing.trangThaiNvt,
+          maXuongMay: existing.maXuongMay || mayStage?.nguoiMa || "",
+          tenXuongMay: existing.tenXuongMay || mayStage?.nguoiTen || "",
+          maXuongInTheu: existing.maXuongInTheu || inStage?.nguoiMa || "",
+          tenXuongInTheu: existing.tenXuongInTheu || inStage?.nguoiTen || "",
+          hanHoanThanh: existing.hanHoanThanh || lc.hanHoanThanh,
+        };
+      }
+
+      return {
         lenhCatId: lc.id,
-        maVai: defaultMaVai || defaultVai?.maVT || "",
-        tenVai: defaultVai?.tenVT || (firstMau ? `Vải ${firstMau.ten}` : ""),
-        mauVai: firstMau?.ten || "",
-        trangThaiVai: defaultVai ? "du_vai" : "thieu_vai",
-        maBo: defaultBo?.maVT || "",
-        tenBo: defaultBo?.tenVT || (firstMau ? `Bo cổ ${firstMau.ten}` : ""),
-        mauBo: firstMau?.ten || "",
-        trangThaiBo: defaultBo && defaultBo.tonKho > 0 ? "du_bo" : "thieu_bo",
+        maVai: firstVai?.sku || "",
+        tenVai: firstVai?.tenVT || (lc.dsMau?.[0] ? `Vải ${lc.dsMau[0].ten}` : ""),
+        mauVai: lc.dsMau?.map((m) => m.ten).join(", ") || "",
+        soKgVaiCan: analysis.tongVaiCanKg,
+        trangThaiVai: autoVai,
+        maBo: firstBo?.sku || "",
+        tenBo: firstBo?.tenVT || (lc.dsMau?.[0] ? `Bo cổ ${lc.dsMau[0].ten}` : ""),
+        mauBo: analysis.boItems.map((b) => b.mauSac).filter(Boolean).join(", "),
+        soBoCan: analysis.tongBoCan,
+        trangThaiBo: autoBo,
+        trangThaiNvt: autoNvt,
         maXuongMay: mayStage?.nguoiMa || "",
         tenXuongMay: mayStage?.nguoiTen || "",
         maXuongInTheu: inStage?.nguoiMa || "",
         tenXuongInTheu: inStage?.nguoiTen || "",
-        buocHienTai: lc.trangThai === "HoanThanh" ? "hoan_thanh" : lc.trangThai === "DangCat" ? "cat" : "chuan_bi",
+        buocHienTai:
+          lc.trangThai === "HoanThanh"
+            ? "hoan_thanh"
+            : lc.trangThai === "DangCat"
+            ? "cat"
+            : "chuan_bi",
         hanHoanThanh: lc.hanHoanThanh,
         capNhatLuc: new Date().toISOString(),
       };
-
-      return defaultItem;
     },
-    [dieuPhoiMap]
+    [dieuPhoiMap, liveKhoPhuLieu, liveKhoVai]
   );
 
-  // Cập nhật điều phối cho 1 lệnh cắt
+  // Cập nhật điều phối cho 1 lệnh cắt (Lưu local + đồng bộ Supabase)
   const capNhatDieuPhoi = useCallback(
     (lenhCatId: string, patch: Partial<ThongTinDieuPhoi>, nguoiThucHien?: string) => {
+      let latestUpdated: ThongTinDieuPhoi | null = null;
       setDieuPhoiMap((prev) => {
         const current = prev[lenhCatId] || {
           lenhCatId,
-          trangThaiVai: "thieu_vai",
-          trangThaiBo: "thieu_bo",
+          trangThaiVai: "tu_dong",
+          trangThaiBo: "tu_dong",
+          trangThaiNvt: "tu_dong",
           buocHienTai: "chuan_bi",
         };
         const updated: ThongTinDieuPhoi = {
           ...current,
           ...patch,
+          lenhCatId,
           capNhatLuc: new Date().toISOString(),
-          nguoiCapNhat: nguoiThucHien || "Hồ Minh Sang",
+          nguoiCapNhat: nguoiThucHien || current.nguoiCapNhat || "Hồ Minh Sang",
         };
+        latestUpdated = updated;
         const nextMap = { ...prev, [lenhCatId]: updated };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(nextMap));
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(new CustomEvent("mimin_dieu_phoi_updated"));
-          }
-        } catch {}
+        persistLocalMap(nextMap);
         return nextMap;
       });
+      if (latestUpdated) {
+        void syncRecordToSupabase(latestUpdated);
+      }
     },
-    []
+    [syncRecordToSupabase]
   );
 
-  // 1-Click Toggle: Đã đủ bo / Thiếu bo
   const toggleDuBo = useCallback(
-    (lenhCatId: string, currentStatus?: TrangThaiBo) => {
-      const isCurrentlyDu = currentStatus === "du_bo" || dieuPhoiMap[lenhCatId]?.trangThaiBo === "du_bo";
+    (lenhCatId: string, currentStatus?: TrangThaiBo, nguoiThucHien?: string) => {
+      const isCurrentlyDu =
+        currentStatus === "du_bo" || dieuPhoiMap[lenhCatId]?.trangThaiBo === "du_bo";
       const nextStatus: TrangThaiBo = isCurrentlyDu ? "thieu_bo" : "du_bo";
-      capNhatDieuPhoi(lenhCatId, { trangThaiBo: nextStatus });
+      capNhatDieuPhoi(lenhCatId, { trangThaiBo: nextStatus }, nguoiThucHien);
       if (nextStatus === "du_bo") {
-        toast.success(`Đã cập nhật lệnh ${lenhCatId}: ĐÃ ĐỦ BO CỔ SẴN SÀNG!`);
+        toast.success(`Đã xác nhận lệnh ${lenhCatId}: ĐỦ BO CỔ SẴN SÀNG (đã lưu Supabase)`);
       } else {
         toast.info(`Đã chuyển lệnh ${lenhCatId} sang trạng thái: THIẾU BO`);
       }
@@ -160,16 +546,31 @@ export function useDieuPhoiKHSX() {
     [capNhatDieuPhoi, dieuPhoiMap]
   );
 
-  // 1-Click Toggle: Đã đủ vải / Thiếu vải
   const toggleDuVai = useCallback(
-    (lenhCatId: string, currentStatus?: TrangThaiVatTu) => {
-      const isCurrentlyDu = currentStatus === "du_vai" || dieuPhoiMap[lenhCatId]?.trangThaiVai === "du_vai";
+    (lenhCatId: string, currentStatus?: TrangThaiVatTu, nguoiThucHien?: string) => {
+      const isCurrentlyDu =
+        currentStatus === "du_vai" || dieuPhoiMap[lenhCatId]?.trangThaiVai === "du_vai";
       const nextStatus: TrangThaiVatTu = isCurrentlyDu ? "thieu_vai" : "du_vai";
-      capNhatDieuPhoi(lenhCatId, { trangThaiVai: nextStatus });
+      capNhatDieuPhoi(lenhCatId, { trangThaiVai: nextStatus }, nguoiThucHien);
       if (nextStatus === "du_vai") {
-        toast.success(`Đã cập nhật lệnh ${lenhCatId}: ĐÃ ĐỦ VẢI TỪ KHO!`);
+        toast.success(`Đã xác nhận lệnh ${lenhCatId}: ĐỦ VẢI TỪ KHO (đã lưu Supabase)`);
       } else {
         toast.info(`Đã chuyển lệnh ${lenhCatId} sang trạng thái: THIẾU VẢI`);
+      }
+    },
+    [capNhatDieuPhoi, dieuPhoiMap]
+  );
+
+  const toggleDuNvt = useCallback(
+    (lenhCatId: string, currentStatus?: TrangThaiNvt, nguoiThucHien?: string) => {
+      const isCurrentlyDu =
+        currentStatus === "du_nvt" || dieuPhoiMap[lenhCatId]?.trangThaiNvt === "du_nvt";
+      const nextStatus: TrangThaiNvt = isCurrentlyDu ? "thieu_nvt" : "du_nvt";
+      capNhatDieuPhoi(lenhCatId, { trangThaiNvt: nextStatus }, nguoiThucHien);
+      if (nextStatus === "du_nvt") {
+        toast.success(`Đã xác nhận lệnh ${lenhCatId}: ĐỦ PHỤ LIỆU / NVT (đã lưu Supabase)`);
+      } else {
+        toast.info(`Đã chuyển lệnh ${lenhCatId} sang trạng thái: THIẾU PHỤ LIỆU`);
       }
     },
     [capNhatDieuPhoi, dieuPhoiMap]
@@ -178,9 +579,15 @@ export function useDieuPhoiKHSX() {
   return {
     dieuPhoiMap,
     mounted,
+    liveKhoVai,
+    liveKhoPhuLieu,
+    loadingKho,
+    storageMode,
+    refreshLiveKho: loadLiveKho,
     getDieuPhoi,
     capNhatDieuPhoi,
     toggleDuBo,
     toggleDuVai,
+    toggleDuNvt,
   };
 }

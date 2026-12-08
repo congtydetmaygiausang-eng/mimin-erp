@@ -89,6 +89,25 @@ test("ensureCompleteMauCongDoan restores empty/missing templates, upgrades incom
   const withDeleted = ensureCompleteMauCongDoan(reconciled.items, ["MCD-AO-TRON"]);
   assert.equal(withDeleted.items.some((m) => m.id === "MCD-AO-TRON"), false);
   assert.equal(withDeleted.items.length, 4);
+
+  // 4. Setting nhap_kho donGia = 0 MUST be preserved across F5/reconcile (never reset to 500)
+  const boTruZeroNhapKho: StandardMauCongDoanItem = {
+    ...boTru,
+    giaCong: boTru.giaCong.map((s) => (s.id === "nhap_kho" ? { ...s, donGia: 0 } : s)),
+  };
+  const afterZero = ensureCompleteMauCongDoan([boTruZeroNhapKho]);
+  const reloadedBoTru = afterZero.items.find((m) => m.id === "MCD-BO-TRU")!;
+  assert.equal(reloadedBoTru.giaCong.find((s) => s.id === "nhap_kho")?.donGia, 0);
+
+  // 5. Customized standard template preserves user stage deletion & custom order
+  const boTruNoNhapKho: StandardMauCongDoanItem = {
+    ...boTru,
+    giaCong: boTru.giaCong.filter((s) => s.id !== "nhap_kho").reverse(),
+  };
+  const afterCustomized = ensureCompleteMauCongDoan([boTruNoNhapKho], [], ["MCD-BO-TRU"]);
+  const customBoTru = afterCustomized.items.find((m) => m.id === "MCD-BO-TRU")!;
+  assert.equal(customBoTru.giaCong.some((s) => s.id === "nhap_kho"), false);
+  assert.equal(customBoTru.giaCong[0].id, "dong_goi");
 });
 
 test("resolveMauCongDoanIdForLoaiSP & buildDefaultGiaCongForModal map and clone immutably", () => {
