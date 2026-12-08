@@ -5,6 +5,8 @@ import { detectThuongHieuOrder } from "../../../components/order-detail/helpers"
 import {
   computeOrderDashboardAnalytics,
   daysInMonth,
+  findLatestPeriodForBrand,
+  hasOrdersInBrandPeriod,
   parseOrderDateParts,
 } from "./don-hang-analytics";
 
@@ -211,4 +213,48 @@ test("computeOrderDashboardAnalytics isolates Polomimin vs ManPJ revenue and exc
   assert.equal(yearView.series[1].label, "2026");
   assert.equal(yearView.series[1].revenue, 25_000_000);
   assert.equal(yearView.growthPercent, 25); // (25M - 20M) / 20M = +25%
+});
+
+test("findLatestPeriodForBrand anchors Polomimin to Nov 2026 even when ManPJ has a Dec 2026 order", () => {
+  const orders: Order[] = [
+    makeOrder({
+      id: "dh-polo-nov",
+      maDH: "DH-2026-11-30-011",
+      ngayDat: "2026-11-30",
+      thuongHieu: "Polomimin",
+      items: [{ id: "1", spId: "M01", spTen: "Áo Polo", soLuong: 100, donGia: 100_000, thanhTien: 10_000_000 }],
+    }),
+    makeOrder({
+      id: "dh-mixed-nov",
+      maDH: "DH-2026-12-07-012",
+      ngayDat: "2026-11-29",
+      items: [
+        { id: "2", spId: "M04", spTen: "Bộ Polo", soLuong: 100, donGia: 86_000, thanhTien: 8_600_000, thuongHieuSP: "Polomimin" },
+        { id: "3", spId: "BPJ-336", spTen: "Bộ Man PJ", soLuong: 100, donGia: 96_000, thanhTien: 9_600_000, thuongHieuSP: "ManPJ" },
+      ],
+    }),
+    makeOrder({
+      id: "dh-manpj-dec",
+      maDH: "DH-2026-11-12-006",
+      ngayDat: "2026-12-11",
+      thuongHieu: "ManPJ",
+      items: [{ id: "4", spId: "CUSTOM", spTen: "Áo Sale", soLuong: 1000, donGia: 40_000, thanhTien: 40_000_000 }],
+    }),
+  ];
+
+  const poloLatest = findLatestPeriodForBrand({ orders, brandFilter: "Polomimin" });
+  assert.equal(poloLatest?.year, 2026);
+  assert.equal(poloLatest?.month, 11);
+  assert.equal(
+    hasOrdersInBrandPeriod({ orders, brandFilter: "Polomimin", granularity: "day", year: 2026, month: 12 }),
+    false
+  );
+  assert.equal(
+    hasOrdersInBrandPeriod({ orders, brandFilter: "Polomimin", granularity: "day", year: 2026, month: 11 }),
+    true
+  );
+
+  const manpjLatest = findLatestPeriodForBrand({ orders, brandFilter: "ManPJ" });
+  assert.equal(manpjLatest?.year, 2026);
+  assert.equal(manpjLatest?.month, 12);
 });

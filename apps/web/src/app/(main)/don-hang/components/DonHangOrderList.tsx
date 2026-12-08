@@ -73,6 +73,7 @@ import {
 interface DonHangOrderListProps {
   groups: OrderDateGroup[];
   totalMatchedCount: number;
+  allPeriodsMatchedCount?: number;
   summary: {
     orderCount: number;
     validOrderCount: number;
@@ -616,6 +617,7 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
   const {
     groups,
     totalMatchedCount,
+    allPeriodsMatchedCount = 0,
     summary,
     tepCounts,
     statusCounts,
@@ -1189,7 +1191,9 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
             Không có đơn hàng nào trong {activePeriodLabel}
           </div>
           <div className="text-xs sm:text-sm opacity-80 mt-1 max-w-md">
-            Bạn có thể chọn tháng khác, chuyển sang &ldquo;Cả năm&rdquo;, hoặc bấm &ldquo;Tất cả tháng&rdquo; để xem các tháng trước được chia nhóm rõ ràng.
+            {allPeriodsMatchedCount > 0
+              ? `Có ${allPeriodsMatchedCount} đơn hàng khớp bộ lọc ở các tháng khác (lưu ý: đơn tạo hôm nay nhưng chọn Ngày đặt thuộc tháng trước sẽ nằm ở tháng của Ngày đặt).`
+              : "Bạn có thể chọn tháng khác, chuyển sang \"Cả năm\", hoặc bấm \"Tất cả tháng\" để xem các tháng trước được chia nhóm rõ ràng."}
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
             {!listAllPeriods && (
@@ -1198,7 +1202,9 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
                 onClick={() => onChangeListAllPeriods(true)}
                 className="px-3.5 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold hover:bg-teal-700 transition"
               >
-                Xem tất cả các tháng (chia theo tháng)
+                {allPeriodsMatchedCount > 0
+                  ? `Xem tất cả các tháng (${allPeriodsMatchedCount} đơn)`
+                  : "Xem tất cả các tháng (chia theo tháng)"}
               </button>
             )}
             {hasActiveFilters && (

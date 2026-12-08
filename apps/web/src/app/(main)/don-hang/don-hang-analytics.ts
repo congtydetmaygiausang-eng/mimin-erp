@@ -842,3 +842,45 @@ export function computeOrderDashboardAnalytics(
     periodOrders,
   };
 }
+
+/**
+ * Finds the latest non-cancelled order period (year/month/isoDate) belonging to `brandFilter`
+ * (including mixed-brand orders that carry revenue for that brand) so switching or opening
+ * a brand tab never lands on an empty month caused by another brand's order dates.
+ */
+export function findLatestPeriodForBrand(params: {
+  orders: Order[];
+  brandFilter: BrandFilterMode;
+  khList?: KhachHangUI[];
+  spList?: Array<{ id?: string; maSP?: string; tenSP?: string; thuongHieu?: string }>;
+}): ParsedOrderDate | null {
+  const { valid } = enrichOrders(params.orders, params.khList, params.spList);
+  const scoped = projectMetaListForBrand(valid, params.brandFilter);
+
+  let latest: ParsedOrderDate | null = null;
+  for (const item of scoped) {
+    if (!item.parsedDate) continue;
+    if (!latest || item.parsedDate.isoDate > latest.isoDate) {
+      latest = item.parsedDate;
+    }
+  }
+  return latest;
+}
+
+/** Checks whether at least one valid order in `brandFilter` falls inside the active period. */
+export function hasOrdersInBrandPeriod(params: {
+  orders: Order[];
+  brandFilter: BrandFilterMode;
+  granularity: TimeGranularity;
+  year: number;
+  month: number;
+  specificDate?: string | null;
+  khList?: KhachHangUI[];
+  spList?: Array<{ id?: string; maSP?: string; tenSP?: string; thuongHieu?: string }>;
+}): boolean {
+  const { valid } = enrichOrders(params.orders, params.khList, params.spList);
+  const scoped = projectMetaListForBrand(valid, params.brandFilter);
+  return scoped.some((item) =>
+    matchesTimeScope(item, params.granularity, params.year, params.month, params.specificDate)
+  );
+}
