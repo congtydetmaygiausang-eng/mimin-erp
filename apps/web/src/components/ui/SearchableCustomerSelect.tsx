@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Phone, Search, X, UserPlus } from "lucide-react";
 import { type KhachHangUI } from "@/lib/data/khach-hang-store";
 
@@ -159,6 +159,18 @@ export function SearchableCustomerSelect({
 }: SearchableCustomerSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [open]);
 
   // Tìm khách hàng đang được chọn theo valueType hoặc fallback
   const selected = useMemo(() => {
@@ -203,7 +215,8 @@ export function SearchableCustomerSelect({
 
   const handleClear = (e: React.MouseEvent) => {
     e.stopPropagation();
-    onChange("");
+    setSearch("");
+    onChange("", undefined);
   };
 
   const handleSelectCustom = () => {
@@ -215,7 +228,7 @@ export function SearchableCustomerSelect({
   };
 
   return (
-    <div className={`relative z-30 ${className}`}>
+    <div ref={containerRef} className={`relative z-30 ${className}`}>
       {/* Box trigger chọn khách hàng */}
       <div
         className={`flex min-h-[42px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm transition focus-within:ring-2 focus-within:ring-cyan-500 dark:border-slate-600 dark:bg-slate-800 ${
@@ -274,7 +287,7 @@ export function SearchableCustomerSelect({
 
       {/* Popover kết quả tìm kiếm */}
       {open && (
-        <div className="absolute left-0 right-0 z-50 mt-1.5 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <div className="absolute left-0 right-0 z-[60] mt-1.5 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
           <div className="relative mb-2">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
@@ -283,6 +296,20 @@ export function SearchableCustomerSelect({
               placeholder="Nhập tên khách hàng, số điện thoại hoặc mã KH..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setOpen(false);
+                  return;
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (filteredCustomers.length > 0) {
+                    handleSelect(filteredCustomers[0]);
+                  } else if (allowCustom && search.trim()) {
+                    handleSelectCustom();
+                  }
+                }
+              }}
               autoFocus
             />
             {search && (
@@ -310,20 +337,6 @@ export function SearchableCustomerSelect({
           </div>
 
           <div className="max-h-72 overflow-y-auto space-y-1 pr-1">
-            {/* Tùy chọn nhập khách mới nếu cho phép allowCustom */}
-            {allowCustom && search.trim() && (
-              <button
-                type="button"
-                onClick={handleSelectCustom}
-                className="flex w-full items-center gap-2 rounded-xl border border-dashed border-cyan-400 bg-cyan-50/60 p-2.5 text-left text-sm font-semibold text-cyan-800 transition hover:bg-cyan-100/80 dark:border-cyan-700 dark:bg-cyan-950/30 dark:text-cyan-200"
-              >
-                <UserPlus className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
-                <span>
-                  Sử dụng tên: <span className="font-bold underline">&quot;{search.trim()}&quot;</span> (Khách mới)
-                </span>
-              </button>
-            )}
-
             {filteredCustomers.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500 dark:border-slate-800">
                 <p className="font-semibold text-slate-700 dark:text-slate-300">
@@ -386,11 +399,23 @@ export function SearchableCustomerSelect({
                 );
               })
             )}
+
+            {/* Tùy chọn nhập khách mới (đặt dưới kết quả khớp để tránh chọn nhầm Khách mới) */}
+            {allowCustom && search.trim() && (
+              <button
+                type="button"
+                onClick={handleSelectCustom}
+                className="flex w-full items-center gap-2 rounded-xl border border-dashed border-cyan-400 bg-cyan-50/60 p-2.5 text-left text-sm font-semibold text-cyan-800 transition hover:bg-cyan-100/80 dark:border-cyan-700 dark:bg-cyan-950/30 dark:text-cyan-200"
+              >
+                <UserPlus className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
+                <span>
+                  Sử dụng tên: <span className="font-bold underline">&quot;{search.trim()}&quot;</span> (Khách mới)
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}
-
-      {open && <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />}
     </div>
   );
 }

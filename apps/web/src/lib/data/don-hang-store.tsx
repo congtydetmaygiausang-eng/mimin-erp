@@ -9,7 +9,7 @@ import {
   createContext, useCallback, useContext,
   useEffect, useState, type ReactNode,
 } from "react";
-import type { Order, OrderItem, OrderPayment, OrderShipping, TrangThaiVanChuyen } from "@/components/order-detail/types";
+import type { Order, OrderItem, OrderPayment, OrderShipping, TrangThaiThanhToan, TrangThaiVanChuyen } from "@/components/order-detail/types";
 import { useSession } from "@/components/session-provider";
 import { LOCAL_ACCOUNT_MODE } from "../local-account-mode";
 import { localActiveAccount } from "../local-account-store";
@@ -222,33 +222,49 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       return mapped;
     },
     mapOut: (row) => {
-      // Lọc bỏ các trường chưa có cột trên Supabase (vd: dia_chi, thue_vat, tep_khach_hang, thuong_hieu, bán chéo)
-      // Nhét tạm vào cột shipping (cột JSON) để lưu trữ trên db an toàn.
-      // Dùng tên biến toàn chữ thường để tránh bị hàm camelToSnake làm hỏng format
-      const {
-        diaChi,
-        thueVAT,
-        tepKhachHang,
-        thuongHieu,
-        nguoiBan,
-        nguoiBanMa,
-        thuongHieuNhanSu,
-        tyLeHoaHongBanCheo,
-        shipping,
-        ...rest
-      } = row;
+      // Chỉ gửi đúng danh sách cột có thật trên bảng don_hang để tránh lỗi PGRST204 làm trượt đồng bộ Supabase.
+      // Các trường mở rộng (diaChi, thueVAT, tepKhachHang, thuongHieu, bán chéo) được gói an toàn vào shipping JSON.
       const packedExtras = {
-        xdiachi: diaChi,
-        xthuevat: thueVAT,
-        xtepkhachhang: tepKhachHang,
-        xthuonghieu: thuongHieu,
-        xnguoiban: nguoiBan,
-        xnguoibanma: nguoiBanMa,
-        xthuonghieunhansu: thuongHieuNhanSu,
-        xhoahongbancheo: tyLeHoaHongBanCheo,
+        xdiachi: row.diaChi,
+        xthuevat: row.thueVAT,
+        xtepkhachhang: row.tepKhachHang,
+        xthuonghieu: row.thuongHieu,
+        xnguoiban: row.nguoiBan,
+        xnguoibanma: row.nguoiBanMa,
+        xthuonghieunhansu: row.thuongHieuNhanSu,
+        xhoahongbancheo: row.tyLeHoaHongBanCheo,
       };
-      const modifiedShipping = shipping ? { ...shipping, ...packedExtras } : packedExtras;
-      return camelToSnake({ ...rest, shipping: modifiedShipping });
+      const modifiedShipping = row.shipping ? { ...row.shipping, ...packedExtras } : packedExtras;
+      const whitelisted: Record<string, any> = {
+        id: row.id,
+        ma_dh: row.maDH,
+        ngay_dat: row.ngayDat,
+        ngay_giao: row.ngayGiao,
+        khach_hang: row.khachHang,
+        sdt: row.sdt ?? "",
+        san_pham: row.sanPham ?? null,
+        loai: row.loai ?? null,
+        so_luong: row.soLuong ?? null,
+        don_gia: row.donGia ?? null,
+        thanh_tien: row.thanhTien ?? 0,
+        trang_thai: row.trangThai,
+        tien_coc: row.tienCoc ?? 0,
+        ghi_chu: row.ghiChu ?? null,
+        email: row.email ?? null,
+        loai_don_hang: row.loaiDonHang ?? null,
+        loai_don: row.loaiDon ?? null,
+        kenh_ban: row.kenhBan ?? null,
+        tong_tien: row.tongTien ?? null,
+        tien_cuoi_ky: row.tienCuoiKy ?? null,
+        giam_gia: row.giamGia ?? 0,
+        lo_hang: row.loHang ?? null,
+        items: camelToSnake(row.items || []),
+        payments: camelToSnake(row.payments || []),
+        shipping: camelToSnake(modifiedShipping),
+        trang_thai_thanh_toan: row.trangThaiThanhToan ?? null,
+        da_tru_kho: Boolean(row.daTruKho),
+      };
+      return whitelisted as Record<string, any> & { id: string };
     }
   });
   
@@ -334,6 +350,8 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
 
   const suaOrder = useCallback((id: string, data: Partial<Order>) => {
     let danGiao: Order | undefined;
+    const debtAdjustments: Array<{ kh: string; diff: number }> = [];
+
     setDsOrder(prev => {
       const oldOrder = prev.find(o => o.id === id);
       if (!oldOrder) return prev;
@@ -352,13 +370,28 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         tongTien: orderTotal,
         tienCuoiKy: conNo,
       };
-      const diff = calcConLai(newOrder) - calcConLai(oldOrder);
 
-      syncCongNoKhachHang(newOrder.khachHang, diff);
+      const oldDebt = calcConLai(oldOrder);
+      const newDebt = calcConLai(newOrder);
+      const norm = (s: string) => (s || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (norm(oldOrder.khachHang) !== norm(newOrder.khachHang)) {
+        if (oldDebt !== 0) debtAdjustments.push({ kh: oldOrder.khachHang, diff: -oldDebt });
+        if (newDebt !== 0) debtAdjustments.push({ kh: newOrder.khachHang, diff: newDebt });
+      } else {
+        const diff = newDebt - oldDebt;
+        if (diff !== 0) debtAdjustments.push({ kh: newOrder.khachHang, diff });
+      }
+
       if (newOrder.trangThai === "Đã giao" && !oldOrder.daTruKho) danGiao = newOrder;
 
       return prev.map(o => o.id === id ? newOrder : o);
     });
+
+    if (debtAdjustments.length > 0) {
+      queueMicrotask(() => {
+        debtAdjustments.forEach(({ kh, diff }) => syncCongNoKhachHang(kh, diff));
+      });
+    }
     if (danGiao) truKhoChoDon(danGiao);
   }, [setDsOrder, syncCongNoKhachHang, truKhoChoDon]);
 
@@ -388,13 +421,18 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
           o.trangThai;
         
         updatedKhachHang = o.khachHang;
+        const trangThaiThanhToan: TrangThaiThanhToan = isPaidFull
+          ? "thanh-toan-du"
+          : totalPaid > 0
+            ? "thanh-toan-mot-phan"
+            : "chua-thanh-toan";
         return {
           ...o,
           payments,
           tongTien: orderTotal,
           tienCuoiKy: remain,
           trangThai: newTrangThai,
-          trangThaiThanhToan: isPaidFull ? "thanh-toan-du" : totalPaid > 0 ? "thanh-toan-mot-phan" : "chua-thanh-toan",
+          trangThaiThanhToan,
         };
       });
       
@@ -427,12 +465,13 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
     setDsOrder(prev => prev.map(o => {
       if (o.id !== orderId) return o;
       let newShipping = o.shipping;
+      const wasDelivered = o.trangThai === "Đã giao";
       if (trangThai === "Đã giao") {
         newShipping = {
           ...(o.shipping || { phuongThuc: "tu-giao", phiVanChuyen: 0, diaChiGiao: o.diaChi || "" }),
           trangThai: "da-giao" as TrangThaiVanChuyen,
         };
-      } else if (o.trangThai === "Đã giao" && trangThai !== "Đã giao" && o.shipping?.trangThai === "da-giao") {
+      } else if (wasDelivered && o.shipping?.trangThai === "da-giao") {
         newShipping = {
           ...o.shipping,
           trangThai: "cho-xu-ly" as TrangThaiVanChuyen,

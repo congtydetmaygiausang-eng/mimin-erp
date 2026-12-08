@@ -75,7 +75,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       isOpenRef.current = true;
       const isEdit = Boolean(initial && !isNewOrder);
       const base = isEdit
-        ? initial!
+        ? { ...initial! }
         : initial && isNewOrder
         ? { ...initial, maDH: generateMaDH(dsMaDaCo) }
         : createEmptyOrder(dsMaDaCo);
@@ -308,7 +308,9 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
               <div className="p-6 space-y-3.5 text-sm">
                 <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
                   <span className="font-semibold text-slate-500 dark:text-slate-400">Mã đơn / Khách hàng</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-100 text-right">{order.khachHang}</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 text-right">
+                    {order.maDH} · {order.khachHang}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
                   <span className="font-semibold text-slate-500 dark:text-slate-400">Số lượng SP</span>
@@ -898,11 +900,28 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
               value={order.khachHang || ""}
               valueType="ten"
               onChange={(val, kh) => {
+                const prevDiaChi = order.diaChi || "";
+                const prevShipAddr = order.shipping?.diaChiGiao || "";
+                const nextDiaChi = kh ? (kh.diaChi || "") : (val ? prevDiaChi : "");
+                const nextSdt = kh ? (kh.sdt || "") : (val ? order.sdt : "");
                 const patch: Partial<Order> = {
                   khachHang: val,
-                  ...(kh?.sdt ? { sdt: kh.sdt } : {}),
-                  ...(kh?.diaChi ? { diaChi: kh.diaChi } : {}),
+                  sdt: nextSdt,
+                  diaChi: nextDiaChi,
                 };
+                if (!val) {
+                  if (prevShipAddr && prevShipAddr === prevDiaChi) {
+                    patch.shipping = {
+                      ...(order.shipping || { phuongThuc: "tu-giao", phiVanChuyen: 0, trangThai: "cho-xu-ly" }),
+                      diaChiGiao: "",
+                    };
+                  }
+                } else if (kh && (!prevShipAddr || prevShipAddr === prevDiaChi)) {
+                  patch.shipping = {
+                    ...(order.shipping || { phuongThuc: "tu-giao", phiVanChuyen: 0, trangThai: "cho-xu-ly" }),
+                    diaChiGiao: nextDiaChi,
+                  };
+                }
                 if (!order.tepKhachHang && kh) {
                   const loai = (kh.loai || "").toLowerCase();
                   if (loai.includes("xưởng")) patch.tepKhachHang = "don-san-xuat";
