@@ -311,6 +311,8 @@ export interface ProductBrandLookup {
   maSP?: string;
   tenSP?: string;
   thuongHieu?: string;
+  hinhAnh?: string;
+  dsMau?: Array<{ ten?: string; maSKU?: string; img?: string }>;
 }
 
 /**

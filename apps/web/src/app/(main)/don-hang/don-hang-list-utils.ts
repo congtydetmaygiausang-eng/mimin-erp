@@ -10,6 +10,7 @@ import {
   calcOrderPaidAmount,
   calcOrderRemainingDebt,
   calcOrderRevenueTotal,
+  detectOrderItemBrand,
   detectTepKhachHang,
   detectThuongHieuOrder,
   extractOrderSeq,
@@ -497,4 +498,162 @@ export function summarizeOrdersList(params: {
     totalPaid,
     totalDebt,
   };
+}
+
+export interface DisplayedOrderColorGroup {
+  mauTen: string;
+  qty: number;
+  sizeSummary: string;
+}
+
+export interface DisplayedOrderProductGroup {
+  key: string;
+  spId: string;
+  spTen: string;
+  brand: "Polomimin" | "ManPJ";
+  thumbImg: string;
+  totalQty: number;
+  minDonGia: number;
+  maxDonGia: number;
+  totalAmount: number;
+  lineCount: number;
+  colorSummary: DisplayedOrderColorGroup[];
+  rawItems: OrderItem[];
+}
+
+function resolveProductThumbnail(
+  item: OrderItem,
+  spList?: ProductBrandLookup[]
+): string {
+  if (item.mauImg) return item.mauImg;
+  if (!spList || spList.length === 0) return "";
+  const sp = spList.find(
+    (s) =>
+      (item.spId && item.spId !== "CUSTOM" && (s.maSP === item.spId || s.id === item.spId)) ||
+      (item.spTen && s.tenSP && s.tenSP.trim().toLowerCase() === item.spTen.trim().toLowerCase())
+  );
+  if (!sp) return "";
+  if (Array.isArray(sp.dsMau) && sp.dsMau.length > 0) {
+    if (item.mauTen) {
+      const targetColor = item.mauTen.trim().toLowerCase();
+      const matched = sp.dsMau.find((m) => m.ten && m.ten.trim().toLowerCase() === targetColor);
+      if (matched?.img) return matched.img;
+    }
+    const firstWithImg = sp.dsMau.find((m) => Boolean(m.img));
+    if (firstWithImg?.img) return firstWithImg.img;
+  }
+  return sp.hinhAnh || "";
+}
+
+/**
+ * Aggregates raw size-level `OrderItem[]` rows into TikTok Shop Seller-style
+ * product groups (`spId` + `brand`), summarizing colors, sizes, total qty & subtotal
+ * while preserving `rawItems` for optional drill-down.
+ */
+export function groupOrderItemsForDisplay(
+  items: OrderItem[],
+  spList?: ProductBrandLookup[],
+  fallbackBrand: "Polomimin" | "ManPJ" = "Polomimin"
+): DisplayedOrderProductGroup[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+
+  const groups = new Map<
+    string,
+    {
+      key: string;
+      spId: string;
+      spTen: string;
+      brand: "Polomimin" | "ManPJ";
+      thumbImg: string;
+      totalQty: number;
+      minDonGia: number;
+      maxDonGia: number;
+      totalAmount: number;
+      rawItems: OrderItem[];
+      colorMap: Map<string, { qty: number; sizes: Map<string, number> }>;
+    }
+  >();
+
+  for (const it of items) {
+    const brand = detectOrderItemBrand(it, spList, fallbackBrand);
+    const idKey =
+      it.spId && it.spId !== "CUSTOM"
+        ? it.spId.trim().toUpperCase()
+        : (it.spTen || it.sku || it.id).trim().toLowerCase();
+    const key = `${idKey}__${brand}`;
+
+    let entry = groups.get(key);
+    const qty = Number(it.soLuong) || 0;
+    const price = Number(it.donGia) || 0;
+    const amount = Number(it.thanhTien) || qty * price;
+    const img = resolveProductThumbnail(it, spList);
+
+    if (!entry) {
+      entry = {
+        key,
+        spId: it.spId && it.spId !== "CUSTOM" ? it.spId : "",
+        spTen: it.spTen || it.sku || "Sản phẩm",
+        brand,
+        thumbImg: img,
+        totalQty: 0,
+        minDonGia: price > 0 ? price : Number.MAX_SAFE_INTEGER,
+        maxDonGia: price,
+        totalAmount: 0,
+        rawItems: [],
+        colorMap: new Map(),
+      };
+      groups.set(key, entry);
+    }
+
+    if (!entry.thumbImg && img) entry.thumbImg = img;
+    entry.totalQty += qty;
+    entry.totalAmount += amount;
+    if (price > 0) {
+      entry.minDonGia = Math.min(entry.minDonGia, price);
+      entry.maxDonGia = Math.max(entry.maxDonGia, price);
+    }
+    entry.rawItems.push(it);
+
+    const colorLabel = (it.mauTen || "").trim();
+    const sizeLabel = (it.size || "").trim();
+    if (colorLabel || sizeLabel) {
+      const cKey = colorLabel || "Mặc định";
+      let cEntry = entry.colorMap.get(cKey);
+      if (!cEntry) {
+        cEntry = { qty: 0, sizes: new Map() };
+        entry.colorMap.set(cKey, cEntry);
+      }
+      cEntry.qty += qty;
+      if (sizeLabel) {
+        cEntry.sizes.set(sizeLabel, (cEntry.sizes.get(sizeLabel) || 0) + qty);
+      }
+    }
+  }
+
+  return Array.from(groups.values()).map((g) => {
+    const colorSummary: DisplayedOrderColorGroup[] = Array.from(g.colorMap.entries()).map(
+      ([mauTen, info]) => {
+        const sizeParts = Array.from(info.sizes.entries()).map(([sz, q]) => `${sz}:${q}`);
+        return {
+          mauTen,
+          qty: info.qty,
+          sizeSummary: sizeParts.join(", "),
+        };
+      }
+    );
+    return {
+      key: g.key,
+      spId: g.spId,
+      spTen: g.spTen,
+      brand: g.brand,
+      thumbImg: g.thumbImg,
+      totalQty: g.totalQty,
+      minDonGia: g.minDonGia === Number.MAX_SAFE_INTEGER ? 0 : g.minDonGia,
+      maxDonGia: g.maxDonGia,
+      totalAmount: g.totalAmount,
+      lineCount: g.rawItems.length,
+      colorSummary,
+      rawItems: g.rawItems,
+    };
+  });
 }
