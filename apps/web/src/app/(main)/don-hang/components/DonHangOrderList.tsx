@@ -953,7 +953,7 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
                     : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
                 }`}
               >
-                Tất cả tháng
+                Đơn mới nhất (Tất cả)
               </button>
             </div>
 
