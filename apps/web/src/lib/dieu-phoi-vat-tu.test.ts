@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { phanTichVatTuLenhCat, tinhTongHopThieuVatTuToanCuc, type KhoVatTuInput, type NhaCungCapSummary } from "./dieu-phoi-vat-tu";
+import { getRemainingOrderQtyForLine, phanTichVatTuLenhCat, tinhTongHopThieuVatTuToanCuc, type KhoVatTuInput, type NhaCungCapSummary } from "./dieu-phoi-vat-tu";
 import type { LenhCat } from "./data/lenh-cat-store";
 import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 
@@ -297,4 +297,77 @@ test("tinh tong thieu gop chung tren nhieu lenh cat", () => {
   const v14 = summary.find((x) => x.sku === "VAI-14");
   assert.equal(v14?.tongCanAllLenh, 50);
   assert.equal(v14?.tongThieuCanDat, 20);
+});
+
+test("chong dat trung bo theo PO da mo va co lap theo lenhCatId", () => {
+  const poFor386: PhieuDatNccPhuLieu = {
+    id: "po-386",
+    maPhieu: "PDN-386",
+    ngayDat: "2026-12-08",
+    ngayGiao: "2026-12-13",
+    nguoiTao: "Hồ Minh Sang",
+    maKhachHang: "",
+    maNcc: "NCC-006",
+    maVatTu: "BO-14",
+    tenVatTu: "Bo Cổ Trơn - ĐEN THƯỜNG",
+    mauSac: "ĐEN THƯỜNG",
+    quyCach: "Bo cổ",
+    donVi: "bộ",
+    soLuong: 150,
+    donGiaMua: 6000,
+    donGiaBan: 0,
+    phiVanChuyen: 0,
+    chiPhiKhac: 0,
+    thueVat: 0,
+    giaoThangKhach: false,
+    diaChiGiao: "",
+    ghiChu: "Đặt bù cho LC-2026-0386",
+    lenhCatId: "LC-2026-0386",
+    hinhAnh: [],
+    trangThai: "Đã gửi NCC",
+    createdAt: "2026-12-08T00:00:00Z",
+  };
+
+  const lc386 = makeLenhCat({
+    id: "LC-2026-0386",
+    loaiSP: "AoTru",
+    dsPhuLieu: [{ maPL: "BO-14", tenPL: "Bo Cổ Trơn - ĐEN THƯỜNG", soLuong: 250, donGia: 6000, dvt: "bộ" }],
+  });
+  const lc385 = makeLenhCat({
+    id: "LC-2026-0385",
+    loaiSP: "AoTru",
+    dsPhuLieu: [{ maPL: "BO-14", tenPL: "Bo Cổ Trơn - ĐEN THƯỜNG", soLuong: 200, donGia: 6000, dvt: "bộ" }],
+  });
+
+  // LC-2026-0386 đã đặt đủ 150 bộ thiếu -> còn thiếu cần đặt thêm = 0 (chặn đặt trùng)
+  const kq386 = phanTichVatTuLenhCat(lc386, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+    phieuDatNccList: [poFor386],
+  });
+  const bo386 = kq386.boItems[0];
+  assert.equal(bo386.daDatNccSL, 150);
+  assert.equal(getRemainingOrderQtyForLine(bo386), 0);
+
+  // PO của LC-2026-0386 không chặn LC-2026-0385
+  const kq385 = phanTichVatTuLenhCat(lc385, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+    phieuDatNccList: [poFor386],
+  });
+  const bo385 = kq385.boItems[0];
+  assert.equal(bo385.daDatNccSL, 0);
+  assert.equal(getRemainingOrderQtyForLine(bo385), 100);
+
+  // Khi xóa PO trong Đặt NCC phụ liệu (phieuDatNccList rỗng), LC-2026-0386 tự đồng bộ lại trạng thái chưa đặt
+  const kqAfterDelete = phanTichVatTuLenhCat(lc386, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+    phieuDatNccList: [],
+  });
+  assert.equal(kqAfterDelete.boItems[0].dsPhieuDatOpen.length, 0);
+  assert.equal(getRemainingOrderQtyForLine(kqAfterDelete.boItems[0]), 150);
 });

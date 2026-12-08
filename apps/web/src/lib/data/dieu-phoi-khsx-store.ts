@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { KHO_VAI, KHO_VAT_TU, type KhoVai } from "./real-data";
 import type { LenhCat } from "./lenh-cat-store";
+import type { PhieuDatNccPhuLieu } from "./phieu-dat-ncc";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
 import {
@@ -164,7 +165,11 @@ function persistLocalMap(map: Record<string, ThongTinDieuPhoi>) {
   } catch {}
 }
 
-export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
+export function useDieuPhoiKHSX(
+  dsLenhCat: LenhCat[] = [],
+  dsPhieuDat?: PhieuDatNccPhuLieu[],
+  loadingPhieuDat: boolean = false
+) {
   const [dieuPhoiMap, setDieuPhoiMap] = useState<Record<string, ThongTinDieuPhoi>>({});
   const [mounted, setMounted] = useState(false);
   const [liveKhoVai, setLiveKhoVai] = useState<KhoVai[]>(KHO_VAI);
@@ -448,6 +453,86 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
     }
   }, []);
 
+  // Đồng bộ dọn dẹp trạng thái "da_dat" / "cho_det" nếu phiếu đặt PO đã bị xóa bên Đặt NCC phụ liệu
+  const cleanedDeletedPoRef = useRef<string>("");
+  useEffect(() => {
+    if (!mounted || loadingPhieuDat || !dsPhieuDat) return;
+    const activeCodes = new Set(
+      dsPhieuDat
+        .filter((o) => o.trangThai !== "Đã hủy" && o.maPhieu)
+        .map((o) => o.maPhieu.trim().toUpperCase())
+    );
+    const sig = `${Array.from(activeCodes).sort().join("|")}::${Object.keys(dieuPhoiMap).length}`;
+    if (cleanedDeletedPoRef.current === sig) return;
+    cleanedDeletedPoRef.current = sig;
+
+    const toPatch: { lcId: string; patch: Partial<ThongTinDieuPhoi> }[] = [];
+
+    for (const lc of dsLenhCat) {
+      const existing = dieuPhoiMap[lc.id];
+      if (!existing) continue;
+
+      let changedXacNhan = false;
+      const cleanedXacNhan: Record<string, XacNhanVatTuItem> = {};
+      if (existing.xacNhanVatTu) {
+        for (const [k, v] of Object.entries(existing.xacNhanVatTu)) {
+          if (v?.trangThai === "da_dat" && v.maPhieuDat) {
+            if (!activeCodes.has(v.maPhieuDat.trim().toUpperCase())) {
+              changedXacNhan = true;
+              continue;
+            }
+          }
+          cleanedXacNhan[k] = v;
+        }
+      }
+
+      const analysis = phanTichVatTuLenhCat(lc, {
+        khoVaiList: liveKhoVai,
+        khoPhuLieuList: liveKhoPhuLieu,
+        nhaCungCapList: [],
+        phieuDatNccList: dsPhieuDat,
+      });
+
+      const hasOpenBoPo = analysis.boItems.some((b) => b.dsPhieuDatOpen.length > 0);
+      const shouldResetBo = existing.trangThaiBo === "cho_det" && !hasOpenBoPo;
+
+      const hasOpenNvtPo = analysis.nvtItems.some((n) => n.dsPhieuDatOpen.length > 0);
+      const shouldResetNvt = existing.trangThaiNvt === "cho_nhap" && !hasOpenNvtPo && changedXacNhan;
+
+      if (changedXacNhan || shouldResetBo || shouldResetNvt) {
+        toPatch.push({
+          lcId: lc.id,
+          patch: {
+            ...(changedXacNhan ? { xacNhanVatTu: cleanedXacNhan } : {}),
+            ...(shouldResetBo ? { trangThaiBo: "tu_dong" } : {}),
+            ...(shouldResetNvt ? { trangThaiNvt: "tu_dong" } : {}),
+          },
+        });
+      }
+    }
+
+    if (toPatch.length > 0) {
+      const now = new Date().toISOString();
+      setDieuPhoiMap((prev) => {
+        const nextMap = { ...prev };
+        for (const { lcId, patch } of toPatch) {
+          const cur = nextMap[lcId];
+          if (!cur) continue;
+          const updated: ThongTinDieuPhoi = {
+            ...cur,
+            ...patch,
+            lenhCatId: lcId,
+            capNhatLuc: now,
+          };
+          nextMap[lcId] = updated;
+          void syncRecordToSupabase(updated);
+        }
+        persistLocalMap(nextMap);
+        return nextMap;
+      });
+    }
+  }, [mounted, loadingPhieuDat, dsPhieuDat, dsLenhCat, dieuPhoiMap, liveKhoVai, liveKhoPhuLieu, syncRecordToSupabase]);
+
   // Lấy hoặc dựng thông tin điều phối theo dữ liệu thực tế từ Lệnh Cắt & Kho
   const getDieuPhoi = useCallback(
     (lc: LenhCat): ThongTinDieuPhoi => {
@@ -456,6 +541,7 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
         khoVaiList: liveKhoVai,
         khoPhuLieuList: liveKhoPhuLieu,
         nhaCungCapList: [],
+        phieuDatNccList: dsPhieuDat || [],
       });
 
       const firstVai = analysis.vaiItems[0];
@@ -477,6 +563,16 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
       const autoNvt: TrangThaiNvt = analysis.isDuNvtTheoKho ? "du_nvt" : "thieu_nvt";
 
       if (existing) {
+        const hasOpenBoPo = analysis.boItems.some((b) => b.dsPhieuDatOpen.length > 0);
+        const effectiveTrangThaiBo =
+          !analysis.coBoCo
+            ? "du_bo"
+            : existing.trangThaiBo === "cho_det" && dsPhieuDat && !loadingPhieuDat && !hasOpenBoPo
+            ? autoBo
+            : !existing.trangThaiBo || existing.trangThaiBo === "tu_dong"
+            ? autoBo
+            : existing.trangThaiBo;
+
         return {
           ...existing,
           maVai: existing.maVai || firstVai?.sku || "",
@@ -493,11 +589,7 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
             !existing.trangThaiVai || existing.trangThaiVai === "tu_dong"
               ? autoVai
               : existing.trangThaiVai,
-          trangThaiBo: !analysis.coBoCo
-            ? "du_bo"
-            : !existing.trangThaiBo || existing.trangThaiBo === "tu_dong"
-            ? autoBo
-            : existing.trangThaiBo,
+          trangThaiBo: effectiveTrangThaiBo,
           trangThaiNvt:
             !existing.trangThaiNvt || existing.trangThaiNvt === "tu_dong"
               ? autoNvt
@@ -539,7 +631,7 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
         capNhatLuc: new Date().toISOString(),
       };
     },
-    [dieuPhoiMap, liveKhoPhuLieu, liveKhoVai]
+    [dieuPhoiMap, dsPhieuDat, loadingPhieuDat, liveKhoPhuLieu, liveKhoVai]
   );
 
   // Cập nhật điều phối cho 1 lệnh cắt (Lưu local + đồng bộ Supabase)

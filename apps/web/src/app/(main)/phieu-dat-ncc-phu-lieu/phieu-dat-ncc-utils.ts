@@ -224,8 +224,13 @@ export function getOrderBuyAmount(order: PhieuDatNccPhuLieu): number {
   return (Number(order.soLuong) || 0) * (Number(order.donGiaMua) || 0);
 }
 
+export function isInternalMiminOrder(order: Pick<PhieuDatNccPhuLieu, "maKhachHang">): boolean {
+  const kh = String(order.maKhachHang || "").trim().toUpperCase();
+  return !kh || kh === "POLOMIMIN" || kh === "MIMIN";
+}
+
 export function getOrderProfitAmount(order: PhieuDatNccPhuLieu): number | null {
-  if (!order.maKhachHang) return null;
+  if (isInternalMiminOrder(order)) return null;
   const items = getNormalizedOrderItems(order);
   const doanhThu = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0) * (Number(item.donGiaBan) || 0), 0);
   const tienMua = getOrderBuyAmount(order);

@@ -350,18 +350,41 @@ function findMatchingNcc(
   return results.slice(0, 3);
 }
 
+function extractPoLenhCatId(order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "ghiChu">): string {
+  const direct = String(order.lenhCatId || "").trim().toUpperCase();
+  if (direct) return direct;
+  const note = String(order.ghiChu || "");
+  const m = note.match(/\b(LC-\d{4}-\d{3,6})\b/i);
+  return m ? m[1].toUpperCase() : "";
+}
+
+/**
+ * Tính số lượng còn thiếu thực sự cần đặt thêm cho 1 dòng vật tư (sau khi trừ phần đã có phiếu PO mở).
+ * Dùng để chặn đặt trùng những mã đã đặt đủ PO.
+ */
+export function getRemainingOrderQtyForLine(
+  line: Pick<VatTuKhoLine, "canDung" | "thieu" | "matchedInKho" | "daDatNccSL">
+): number {
+  const baseNeed = line.thieu > 0 ? line.thieu : !line.matchedInKho ? line.canDung : 0;
+  return roundQty(Math.max(0, baseNeed - (Number(line.daDatNccSL) || 0)), 2);
+}
+
 function findOpenPurchaseOrders(
   sku: string,
   tenVT: string,
-  openOrders: PhieuDatNccPhuLieu[]
+  openOrders: PhieuDatNccPhuLieu[],
+  targetLenhCatId?: string
 ): { daDatNccSL: number; dsPhieuDatOpen: VatTuKhoLine["dsPhieuDatOpen"] } {
   const cleanSku = sku.trim().toUpperCase();
   const normName = normalizeMaterialText(tenVT);
+  const normTargetLc = String(targetLenhCatId || "").trim().toUpperCase();
   let daDatNccSL = 0;
   const dsPhieuDatOpen: VatTuKhoLine["dsPhieuDatOpen"] = [];
 
   for (const order of openOrders) {
     if (!OPEN_PO_STATUSES.has(order.trangThai)) continue;
+    const poLcId = extractPoLenhCatId(order);
+    if (normTargetLc && poLcId && poLcId !== normTargetLc) continue;
     let matchedQty = 0;
 
     if (Array.isArray(order.items) && order.items.length > 0) {
@@ -583,7 +606,7 @@ export function phanTichVatTuLenhCat(
     const tonKho = roundQty(Number(entry.matched?.tonKho) || 0, 2);
     const thieu = roundQty(Math.max(0, entry.canDung - tonKho), 2);
     const matchedInKho = Boolean(entry.matched);
-    const poInfo = findOpenPurchaseOrders(entry.sku, entry.tenVT, phieuDatNccList);
+    const poInfo = findOpenPurchaseOrders(entry.sku, entry.tenVT, phieuDatNccList, lenhCat.id);
     return {
       key: `vai::${skuKey}`,
       nhom: "vai",
@@ -836,7 +859,7 @@ export function phanTichVatTuLenhCat(
     const tonKho = roundQty(Number(entry.matched?.tonKho) || 0, 2);
     const thieu = roundQty(Math.max(0, entry.canDung - tonKho), 2);
     const matchedInKho = Boolean(entry.matched);
-    const poInfo = findOpenPurchaseOrders(entry.sku, entry.tenVT, phieuDatNccList);
+    const poInfo = findOpenPurchaseOrders(entry.sku, entry.tenVT, phieuDatNccList, lenhCat.id);
     const mauAoChiTiet = Array.from(entry.mauAoMap.values());
     return {
       key: `bo::${key}`,
@@ -872,7 +895,7 @@ export function phanTichVatTuLenhCat(
     const tonKho = roundQty(Number(entry.matched?.tonKho) || 0, 2);
     const thieu = roundQty(Math.max(0, entry.canDung - tonKho), 2);
     const matchedInKho = Boolean(entry.matched);
-    const poInfo = findOpenPurchaseOrders(entry.sku, entry.tenVT, phieuDatNccList);
+    const poInfo = findOpenPurchaseOrders(entry.sku, entry.tenVT, phieuDatNccList, lenhCat.id);
     return {
       key: `nvt::${key}`,
       nhom: "nvt",

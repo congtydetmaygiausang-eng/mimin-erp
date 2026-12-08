@@ -127,8 +127,8 @@ test("buildZaloDatBoMessage includes cutting order ID, date, staff name, and exa
   assert.match(msg, /BỘ TRÒN PHỐI CHÍNH LẺ VAI/);
   assert.match(msg, /08\/12\/2026/);
   assert.match(msg, /13\/12\/2026/);
-  assert.match(msg, /Nhân sự đặt hàng: Hồ Minh Sang/);
-  assert.match(msg, /Bo Cổ Trơn - CÀ PHÊ \[BO-17\]: 150 bộ/);
-  assert.match(msg, /Bo Cổ Trơn - XÁM NHẠT 81 \[BO-25\]: 150 bộ/);
-  assert.match(msg, /TỔNG SỐ LƯỢNG ĐẶT: 300 bộ/);
+  assert.match(msg, /Người đặt: Hồ Minh Sang/);
+  assert.match(msg, /Bo Cổ Trơn - CÀ PHÊ: 150 bộ/);
+  assert.match(msg, /Bo Cổ Trơn - XÁM NHẠT 81: 150 bộ/);
+  assert.match(msg, /Tổng SL: 300 bộ/);
 });

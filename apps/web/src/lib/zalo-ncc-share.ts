@@ -180,54 +180,37 @@ export function buildZaloDatBoMessage(params: {
   supplierPhone?: string;
   staffName?: string;
 }): string {
-  const { order, lenhCat, supplierName, supplierPhone, staffName } = params;
+  const { order, lenhCat, staffName } = params;
   const items = getNormalizedItems(order);
   const lcId = extractLenhCatIdFromOrder(order) || lenhCat?.id || "";
   const spName = lenhCat?.tenSP || order.tenSanPhamLC || "";
-  const spCode = lenhCat?.maSP || order.maSanPhamLC || "";
   const tongSLDat = items.reduce((s, x) => s + (Number(x.soLuong) || 0), 0);
   const dvtChinh = items[0]?.donVi || order.donVi || "bộ";
   const nguoiDat = String(order.nguoiTao || staffName || "Hồ Minh Sang").trim();
 
+  const headerTarget = lcId
+    ? `Phiếu ${lcId}${spName ? ` (${spName})` : ""}`
+    : spName || order.maPhieu;
+
   const lines: string[] = [
-    `📦 LỆNH ĐẶT BO / PHỤ LIỆU SẢN XUẤT — MIMIN ERP`,
-    `• Mã phiếu đặt NCC: ${order.maPhieu}`,
+    `MIMIN ĐẶT BO / PHỤ LIỆU — ${headerTarget}`,
+    `• Mã đặt NCC: ${order.maPhieu}`,
+    `• Ngày đặt: ${formatDateVn(order.ngayDat)} | Hạn giao: ${formatDateVn(order.ngayGiao)}`,
+    `• Người đặt: ${nguoiDat}`,
+    `Chi tiết đặt (${items.length} mục):`,
   ];
 
-  if (lcId || spName) {
-    lines.push(
-      `• Phiếu cắt / Lệnh cắt: ${lcId || "Theo đơn"}${spName ? ` — ${spName}${spCode ? ` (${spCode})` : ""}` : ""}`
-    );
-  }
-  if (lenhCat?.tongSL) {
-    lines.push(
-      `• Tổng SL lệnh cắt: ${(lenhCat.tongSLThucTe || lenhCat.tongSL).toLocaleString("vi-VN")} SP`
-    );
-  }
-
-  lines.push(`• Ngày đặt: ${formatDateVn(order.ngayDat)} | Hạn giao cần: ${formatDateVn(order.ngayGiao)}`);
-  lines.push(`• Nhân sự đặt hàng: ${nguoiDat}`);
-  lines.push(
-    `• Nhà cung cấp: ${supplierName || order.maNcc}${supplierPhone ? ` (${supplierPhone})` : ""}`
-  );
-  lines.push(`────────────────────`);
-  lines.push(`📋 CHI TIẾT SỐ LƯỢNG ĐẶT (${items.length} mục):`);
-
-  items.forEach((item, idx) => {
+  items.forEach((item) => {
     const qtyStr = (Number(item.soLuong) || 0).toLocaleString("vi-VN");
-    const skuPart = item.maVatTu ? ` [${item.maVatTu}]` : "";
-    const colorPart = item.mauSac && !item.tenVatTu.toLowerCase().includes(item.mauSac.toLowerCase())
-      ? ` · Màu: ${item.mauSac}`
-      : "";
-    lines.push(`${idx + 1}. ${item.tenVatTu}${skuPart}${colorPart}: ${qtyStr} ${item.donVi || dvtChinh}`);
+    const colorPart =
+      item.mauSac && !item.tenVatTu.toLowerCase().includes(item.mauSac.toLowerCase())
+        ? ` (${item.mauSac})`
+        : "";
+    lines.push(`- ${item.tenVatTu}${colorPart}: ${qtyStr} ${item.donVi || dvtChinh}`);
   });
 
-  lines.push(`────────────────────`);
-  lines.push(`✅ TỔNG SỐ LƯỢNG ĐẶT: ${tongSLDat.toLocaleString("vi-VN")} ${dvtChinh}`);
-  if (order.ghiChu) {
-    lines.push(`📝 Ghi chú: ${order.ghiChu}`);
-  }
-  lines.push(`👉 Nhờ bên xưởng xác nhận đơn và lên lịch sản xuất sớm giúp MIMIN ạ!`);
+  lines.push(`Tổng SL: ${tongSLDat.toLocaleString("vi-VN")} ${dvtChinh}`);
+  lines.push(`Nhờ anh/chị xác nhận & lên lịch sản xuất sớm giúp MIMIN ạ!`);
 
   return lines.join("\n");
 }

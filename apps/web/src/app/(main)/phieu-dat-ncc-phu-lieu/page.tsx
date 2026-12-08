@@ -63,6 +63,7 @@ import {
   getOrderBoSummary,
   getOrderBuyAmount,
   getTodayIsoDate,
+  isInternalMiminOrder,
 } from "./phieu-dat-ncc-utils";
 
 const today = getTodayIsoDate();
@@ -300,6 +301,13 @@ export default function PhieuDatNccPhuLieuPage() {
     trangThai: TrangThaiPhieuDatNcc;
     createdAt: string;
     createdBy?: string;
+    lenhCatId?: string;
+    tenSanPhamLC?: string;
+    maSanPhamLC?: string;
+    hanHoanThanhLC?: string;
+    zaloSentAt?: string;
+    zaloSentBy?: string;
+    zaloGroupLink?: string;
   } | null>(null);
   const [zaloConfig, setZaloConfig] = useState<ZaloNccGroupConfig>(EMPTY_ZALO_GROUP_CONFIG);
   const [zaloShareOrder, setZaloShareOrder] = useState<PhieuDatNccPhuLieu | null>(null);
@@ -694,11 +702,11 @@ export default function PhieuDatNccPhuLieuPage() {
       ngayDat: form.ngayDat,
       ngayGiao: form.ngayGiao,
       nguoiTao: user?.name || user?.email || "Hồ Minh Sang",
-      maKhachHang: form.maKhachHang,
+      maKhachHang: orderPurpose === "internal" ? "" : form.maKhachHang,
       maNcc: form.maNcc,
       ownerOrganizationId: "mimin",
       supplierOrganizationId: `ncc:${form.maNcc}`,
-      customerOrganizationId: form.maKhachHang ? `kh:${form.maKhachHang}` : undefined,
+      customerOrganizationId: orderPurpose === "internal" || !form.maKhachHang ? undefined : `kh:${form.maKhachHang}`,
       maVatTu: first.maVatTu,
       tenVatTu: first.tenVatTu,
       mauSac: first.mauSac,
@@ -711,13 +719,20 @@ export default function PhieuDatNccPhuLieuPage() {
       chiPhiKhac: num(form.chiPhiKhac),
       thueVat: orderPurpose === "internal" ? 0 : num(form.thueVat),
       giaoThangKhach: orderPurpose === "customer" && form.giaoThangKhach,
-      diaChiGiao: form.diaChiGiao,
+      diaChiGiao: form.diaChiGiao || (orderPurpose === "internal" ? "Kho phụ liệu MIMIN" : ""),
       ghiChu: `${orderPurpose === "internal" ? "[Đặt cho MIMIN] " : "[Đặt theo đơn khách] "}${form.ghiChu}`,
       hinhAnh: files,
       items: orderItems.map((item) => (orderPurpose === "internal" ? { ...item, donGiaBan: 0 } : item)),
       trangThai,
       createdAt: editingOrderMeta?.createdAt || new Date().toISOString(),
       ...(editingOrderMeta?.createdBy ? { createdBy: editingOrderMeta.createdBy } : {}),
+      ...(editingOrderMeta?.lenhCatId ? { lenhCatId: editingOrderMeta.lenhCatId } : {}),
+      ...(editingOrderMeta?.tenSanPhamLC ? { tenSanPhamLC: editingOrderMeta.tenSanPhamLC } : {}),
+      ...(editingOrderMeta?.maSanPhamLC ? { maSanPhamLC: editingOrderMeta.maSanPhamLC } : {}),
+      ...(editingOrderMeta?.hanHoanThanhLC ? { hanHoanThanhLC: editingOrderMeta.hanHoanThanhLC } : {}),
+      ...(editingOrderMeta?.zaloSentAt ? { zaloSentAt: editingOrderMeta.zaloSentAt } : {}),
+      ...(editingOrderMeta?.zaloSentBy ? { zaloSentBy: editingOrderMeta.zaloSentBy } : {}),
+      ...(editingOrderMeta?.zaloGroupLink ? { zaloGroupLink: editingOrderMeta.zaloGroupLink } : {}),
     } as PhieuDatNccPhuLieu;
   };
 
@@ -766,7 +781,7 @@ export default function PhieuDatNccPhuLieuPage() {
     resetAfterOrderSaved(
       order.maPhieu,
       ncc ? formatSupplierOptionLabel(ncc) : order.maNcc,
-      order.maKhachHang ? "Đặt theo đơn khách / xưởng may" : "Đặt cho công ty MIMIN (Nội bộ)",
+      isInternalMiminOrder(order) ? "Đặt cho công ty MIMIN (Nội bộ)" : "Đặt theo đơn khách / xưởng may",
       wasEditing
     );
   };
@@ -817,21 +832,29 @@ export default function PhieuDatNccPhuLieuPage() {
   };
 
   const handleEdit = (order: PhieuDatNccPhuLieu) => {
+    const isInternal = isInternalMiminOrder(order);
     setEditingOrderMeta({
       id: order.id,
       trangThai: order.trangThai,
       createdAt: order.createdAt,
       createdBy: (order as { createdBy?: string }).createdBy,
+      lenhCatId: order.lenhCatId,
+      tenSanPhamLC: order.tenSanPhamLC,
+      maSanPhamLC: order.maSanPhamLC,
+      hanHoanThanhLC: order.hanHoanThanhLC,
+      zaloSentAt: order.zaloSentAt,
+      zaloSentBy: order.zaloSentBy,
+      zaloGroupLink: order.zaloGroupLink,
     });
     setLastSavedSummary(null);
     setIsComposerOpen(true);
     setActiveTab("create");
-    setOrderPurpose(order.maKhachHang ? "customer" : "internal");
+    setOrderPurpose(isInternal ? "internal" : "customer");
     setForm({
       maPhieu: order.maPhieu,
       ngayDat: order.ngayDat,
       ngayGiao: order.ngayGiao,
-      maKhachHang: order.maKhachHang || "",
+      maKhachHang: isInternal ? "" : order.maKhachHang || "",
       maNcc: order.maNcc,
       soLuong: String(order.soLuong),
       donGiaMua: String(order.donGiaMua),
@@ -840,7 +863,7 @@ export default function PhieuDatNccPhuLieuPage() {
       chiPhiKhac: String(order.chiPhiKhac),
       thueVat: String(order.thueVat),
       quyCach: order.quyCach,
-      diaChiGiao: order.diaChiGiao || "",
+      diaChiGiao: order.diaChiGiao || (isInternal ? "Kho phụ liệu MIMIN" : ""),
       ghiChu: order.ghiChu?.replace(/\[(Đặt cho MIMIN|Đặt theo đơn khách)\] /, "") || "",
       giaoThangKhach: order.giaoThangKhach || false,
     });
@@ -1102,6 +1125,9 @@ export default function PhieuDatNccPhuLieuPage() {
                     Phiếu cắt: {extractLenhCatIdFromOrder(highlightedOrder)}
                   </span>
                 )}
+                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                  {isInternalMiminOrder(highlightedOrder) ? "MIMIN (Nội bộ)" : `Khách: ${highlightedOrder.maKhachHang}`}
+                </span>
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
                 Vật tư: <b>{highlightedOrder.tenVatTu}</b> · Nhân sự đặt: <b>{highlightedOrder.nguoiTao}</b> · Ngày đặt:{" "}
@@ -1232,6 +1258,7 @@ export default function PhieuDatNccPhuLieuPage() {
                     const statusCls = PHIEU_DAT_STATUS_COLORS[order.trangThai] || "";
                     const linkedLcId = extractLenhCatIdFromOrder(order);
                     const isHighlighted = Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu);
+                    const isInternalRow = isInternalMiminOrder(order);
                     return (
                       <tr
                         key={order.id}
@@ -1242,7 +1269,18 @@ export default function PhieuDatNccPhuLieuPage() {
                         }
                       >
                         <td className="py-2.5 px-3 font-mono font-bold text-[#0F3D4C] dark:text-teal-300">
-                          {order.maPhieu}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{order.maPhieu}</span>
+                            <span
+                              className={`text-[9.5px] font-sans font-bold px-1.5 py-0.2 rounded border ${
+                                isInternalRow
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-blue-50 text-blue-700 border-blue-200"
+                              }`}
+                            >
+                              {isInternalRow ? "MIMIN (Nội bộ)" : "Đơn khách"}
+                            </span>
+                          </div>
                           <div className="text-[10px] font-normal text-slate-400">
                             {order.ngayDat}
                             {linkedLcId ? ` · ${linkedLcId}` : ""}

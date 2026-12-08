@@ -36,6 +36,7 @@ import {
   getOrderBuyAmount,
   getTodayIsoDate,
   isBoMaterialItem,
+  isInternalMiminOrder,
   normalizeTextVi,
 } from "./phieu-dat-ncc-utils";
 
@@ -112,7 +113,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
         kh,
         supplierName: ncc?.ten_ncc || order.maNcc || "Chưa rõ NCC",
         supplierPhone: ncc?.sdt || "",
-        customerName: order.maKhachHang ? kh?.ten || order.maKhachHang : "MIMIN (Nội bộ)",
+        customerName: isInternalMiminOrder(order) ? "MIMIN (Nội bộ)" : kh?.ten || order.maKhachHang,
         items,
         boSummary,
         deadline,

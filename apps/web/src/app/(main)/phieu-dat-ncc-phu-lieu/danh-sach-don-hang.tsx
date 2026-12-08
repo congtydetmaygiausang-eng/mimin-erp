@@ -53,6 +53,7 @@ import {
   getOrderBuyAmount,
   getOrderProfitAmount,
   getTodayIsoDate,
+  isInternalMiminOrder,
   normalizeTextVi,
 } from "./phieu-dat-ncc-utils";
 
@@ -146,8 +147,8 @@ export function DanhSachDonHang({
         } else if (filterStatus !== "all" && order.trangThai !== filterStatus) {
           return false;
         }
-        if (filterPurpose === "internal" && Boolean(order.maKhachHang)) return false;
-        if (filterPurpose === "customer" && !order.maKhachHang) return false;
+        if (filterPurpose === "internal" && !isInternalMiminOrder(order)) return false;
+        if (filterPurpose === "customer" && isInternalMiminOrder(order)) return false;
         if (filterNcc !== "all" && order.maNcc !== filterNcc) return false;
 
         if (normKeyword) {
@@ -455,7 +456,7 @@ export function DanhSachDonHang({
           {visibleOrders.map((order) => {
             const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
             const kh = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
-            const isInternal = !order.maKhachHang;
+            const isInternal = isInternalMiminOrder(order);
             const items = getNormalizedOrderItems(order);
             const totalQty = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0), 0);
             const totalBuyAmount = getOrderBuyAmount(order);
@@ -654,7 +655,7 @@ export function DanhSachDonHang({
                 {visibleOrders.map((order) => {
                   const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
                   const kh = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
-                  const isInternal = !order.maKhachHang;
+                  const isInternal = isInternalMiminOrder(order);
                   const items = getNormalizedOrderItems(order);
                   const totalQty = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0), 0);
                   const totalBuyAmount = getOrderBuyAmount(order);
@@ -875,7 +876,7 @@ function OrderDetailsModal({
   onDelete?: (id: string, maPhieu: string) => void;
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
 }) {
-  const isInternal = !order.maKhachHang;
+  const isInternal = isInternalMiminOrder(order);
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
 
