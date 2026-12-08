@@ -14,7 +14,9 @@ import {
 import {
   KHO_PHU_LIEU_UPDATED_EVENT,
   readCachedAccessoryInventory,
+  readImagesAccessoryCache,
 } from "@/lib/kho-phu-lieu-deduct";
+import { parseAccessoryNote } from "@/app/(main)/kho-phu-lieu/accessory-utils";
 import { phanTichVatTuLenhCat, type KhoVatTuInput } from "@/lib/dieu-phoi-vat-tu";
 
 export type TrangThaiVatTu = "tu_dong" | "du_vai" | "thieu_vai" | "cho_nhap";
@@ -186,11 +188,13 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
         setLiveKhoVai(KHO_VAI);
       }
 
-      // 2. Kho Phụ Liệu (bắt đầu từ local cache đã đồng bộ)
+      // 2. Kho Phụ Liệu (bắt đầu từ local cache + bản đồ ảnh đã đồng bộ)
+      const cachedImages = readImagesAccessoryCache();
       const cachedPl = readCachedAccessoryInventory(KHO_VAT_TU as any) as unknown as KhoVatTuInput[];
       const mergedMap = new Map<string, KhoVatTuInput>();
       for (const item of KHO_VAT_TU) {
-        mergedMap.set(item.maVT.trim().toUpperCase(), {
+        const skuUpper = item.maVT.trim().toUpperCase();
+        mergedMap.set(skuUpper, {
           maVT: item.maVT,
           tenVT: item.tenVT,
           loai: item.loai,
@@ -199,11 +203,17 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
           donGia: item.donGia,
           tonKho: item.tonKho,
           tonToiThieu: item.tonToiThieu,
+          hinhAnh: item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || "",
         });
       }
       for (const item of cachedPl) {
         if (!item?.maVT) continue;
-        mergedMap.set(item.maVT.trim().toUpperCase(), item);
+        const skuUpper = item.maVT.trim().toUpperCase();
+        const prevImg = mergedMap.get(skuUpper)?.hinhAnh;
+        mergedMap.set(skuUpper, {
+          ...item,
+          hinhAnh: item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || prevImg || "",
+        });
       }
 
       if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
@@ -219,6 +229,7 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
           for (const r of data as Record<string, unknown>[]) {
             const sku = String(r.sku || "").trim();
             if (!sku) continue;
+            const skuUpper = sku.toUpperCase();
             remotePl.push({
               maVT: sku,
               tenVT: String(r.ten_vt || sku),
@@ -229,12 +240,37 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
               tonKho: Number(r.ton_kho) || 0,
               tonToiThieu: Number(r.ton_toi_thieu) || 0,
               maNCC: r.ma_ncc ? String(r.ma_ncc) : undefined,
+              hinhAnh:
+                cachedImages[sku] ||
+                cachedImages[skuUpper] ||
+                mergedMap.get(skuUpper)?.hinhAnh ||
+                "",
             });
           }
           if (data.length < 1000) break;
         }
         for (const item of remotePl) {
           mergedMap.set(item.maVT.trim().toUpperCase(), item);
+        }
+
+        // Tải nhanh URL ảnh cho các mã BO-* chuẩn (đều dùng https URL nhẹ, tránh tải base64 lớn)
+        const { data: boImgRows } = await supabase
+          .from("kho")
+          .select("sku, ghi_chu")
+          .like("sku", "BO-%")
+          .limit(60);
+        if (Array.isArray(boImgRows)) {
+          for (const r of boImgRows as { sku?: string | null; ghi_chu?: string | null }[]) {
+            const skuKey = String(r.sku || "").trim().toUpperCase();
+            if (!skuKey) continue;
+            const { imageUrl } = parseAccessoryNote(r.ghi_chu);
+            if (imageUrl) {
+              const cur = mergedMap.get(skuKey);
+              if (cur) {
+                mergedMap.set(skuKey, { ...cur, hinhAnh: imageUrl });
+              }
+            }
+          }
         }
       }
 

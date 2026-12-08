@@ -63,10 +63,12 @@ function MaterialBreakdownList({
   items,
   emptyLabel,
   defaultExpanded = false,
+  onZoomImg,
 }: {
   items: VatTuKhoLine[];
   emptyLabel: string;
   defaultExpanded?: boolean;
+  onZoomImg?: (url: string) => void;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
 
@@ -90,6 +92,8 @@ function MaterialBreakdownList({
     <div className="space-y-1.5">
       {visible.map((line) => {
         const isShort = line.thieu > 0 || !line.matchedInKho;
+        const mauAoList = line.mauAoChiTiet || [];
+        const hasBoVisual = line.nhom === "bo" && (mauAoList.length > 0 || Boolean(line.hinhAnhVatTu));
         return (
           <div
             key={line.key}
@@ -100,14 +104,72 @@ function MaterialBreakdownList({
             }`}
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <div className="font-bold text-slate-800 dark:text-slate-100 truncate" title={line.tenVT}>
-                  {line.tenVT}
-                </div>
-                <div className="text-[10px] text-slate-500 flex flex-wrap items-center gap-1">
-                  {line.sku && <span className="font-mono">{line.sku}</span>}
-                  {line.dsMauLienQuan.length > 0 && line.nhom === "vai" && (
-                    <span className="truncate">· {line.dsMauLienQuan.join(", ")}</span>
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                {hasBoVisual && (
+                  <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                    {mauAoList.slice(0, 2).map((m, idx) =>
+                      m.img ? (
+                        <button
+                          key={`${m.tenMau}-${idx}`}
+                          type="button"
+                          onClick={() => onZoomImg?.(m.img!)}
+                          title={`Mẫu áo màu ${m.tenMau}${m.mauPhoi?.length ? ` · Phối: ${m.mauPhoi.join(", ")}` : ""} (Bấm xem lớn)`}
+                          className="relative w-9 h-9 rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 shrink-0 cursor-zoom-in group"
+                        >
+                          <img
+                            src={m.img}
+                            alt={`Áo ${m.tenMau}`}
+                            className="w-full h-full object-cover group-hover:scale-110 transition duration-150"
+                          />
+                          <span className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-white text-[8px] font-bold leading-tight text-center">
+                            Áo
+                          </span>
+                        </button>
+                      ) : null
+                    )}
+                    {line.hinhAnhVatTu && (
+                      <button
+                        type="button"
+                        onClick={() => onZoomImg?.(line.hinhAnhVatTu!)}
+                        title={`Ảnh bo cổ ${line.tenVT} trong kho (Bấm xem lớn)`}
+                        className="relative w-9 h-9 rounded-md overflow-hidden border border-rose-200 dark:border-rose-800 bg-rose-50 shrink-0 cursor-zoom-in group"
+                      >
+                        <img
+                          src={line.hinhAnhVatTu}
+                          alt={line.tenVT}
+                          className="w-full h-full object-cover group-hover:scale-110 transition duration-150"
+                        />
+                        <span className="absolute bottom-0 inset-x-0 bg-rose-700/85 text-white text-[8px] font-bold leading-tight text-center">
+                          Bo
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-slate-800 dark:text-slate-100 truncate" title={line.tenVT}>
+                    {line.tenVT}
+                  </div>
+                  <div className="text-[10px] text-slate-500 flex flex-wrap items-center gap-1">
+                    {line.sku && <span className="font-mono">{line.sku}</span>}
+                    {line.dsMauLienQuan.length > 0 && line.nhom === "vai" && (
+                      <span className="truncate">· {line.dsMauLienQuan.join(", ")}</span>
+                    )}
+                  </div>
+                  {line.nhom === "bo" && mauAoList.length > 0 && (
+                    <div className="mt-0.5 space-y-0.5">
+                      {mauAoList.map((m, idx) => (
+                        <div key={`${m.tenMau}-info-${idx}`} className="text-[10px] text-slate-600 dark:text-slate-300 leading-snug">
+                          Áo: <b className="text-slate-800 dark:text-slate-100">{m.tenMau}</b> ({fmtNum(m.sl)} SP)
+                          {m.mauPhoi && m.mauPhoi.length > 0 && (
+                            <span className="text-amber-700 dark:text-amber-300 font-medium">
+                              {" "}· Phối: {m.mauPhoi.join(", ")}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>
@@ -228,7 +290,10 @@ export function KeHoachSXTongHopView({
     dsLenhCat.forEach((lc) => {
       const dp = getDieuPhoi(lc);
       const bd = phanTichVatTuLenhCat(lc, {
-        khoVaiList: liveKhoVai,
+        khoVaiList: liveKhoVai.map((v) => ({
+          ...v,
+          hinhAnh: (v as { imageUrl?: string }).imageUrl || "",
+        })),
         khoPhuLieuList: liveKhoPhuLieu,
         nhaCungCapList: nccSummaries,
         phieuDatNccList: dsPhieuDat,
@@ -968,7 +1033,11 @@ export function KeHoachSXTongHopView({
                         </span>
                       </div>
 
-                      <MaterialBreakdownList items={bd.boItems} emptyLabel="Mẫu này không sử dụng bo cổ" />
+                      <MaterialBreakdownList
+                        items={bd.boItems}
+                        emptyLabel="Mẫu này không sử dụng bo cổ"
+                        onZoomImg={onZoomImg}
+                      />
 
                       {!isDuBo && primaryBoNcc && (
                         <div className="text-[10px] bg-white/80 dark:bg-slate-900/70 rounded-lg px-2 py-1 border border-rose-200/60 flex items-center justify-between gap-1">
@@ -1199,6 +1268,7 @@ export function KeHoachSXTongHopView({
           lenhCatId={orderModalTarget.lenhCatId}
           nhom={orderModalTarget.nhom}
           lines={orderModalTarget.lines}
+          onZoomImg={onZoomImg}
           onOrderCreated={(maPhieu, orderedKeys) => {
             if (!orderModalTarget.lenhCatId) return;
             const lcId = orderModalTarget.lenhCatId;
