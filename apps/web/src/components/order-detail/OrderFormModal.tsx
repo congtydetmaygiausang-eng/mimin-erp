@@ -7,6 +7,7 @@
 // ============================================
 
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   X, Plus, Trash2, Save, ShoppingCart, User, Phone, Calendar,
   Package, Wallet, Truck, CreditCard, AlertCircle, Box, Grid3x3, ImagePlus, MapPin,
@@ -293,9 +294,9 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
   const activeTep = order.tepKhachHang || detectTepKhachHang(order, dsKhachHang);
   const paidPercent = tongThanhToan > 0 ? Math.min(100, Math.round((daThanhToan / tongThanhToan) * 100)) : 0;
 
-  return (
-    <div className="fixed inset-0 z-[100] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 font-sans tabular-nums">
-      <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-6xl max-h-[94vh] flex flex-col overflow-hidden border border-slate-200/80 dark:border-slate-700">
+  const modalContent = (
+    <div className="fixed inset-0 z-[100] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 font-sans tabular-nums">
+      <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200/80 dark:border-slate-700">
 
         {/* CONFIRM OVERLAY */}
         {showConfirm && (
@@ -343,7 +344,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         )}
 
         {/* HEADER */}
-        <div className="bg-gradient-to-r from-teal-700 via-teal-600 to-cyan-600 text-white px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+        <div className="shrink-0 bg-gradient-to-r from-teal-700 via-teal-600 to-cyan-600 text-white px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <ShoppingCart className="w-5 h-5 shrink-0" />
@@ -364,7 +365,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         </div>
 
         {/* TABS */}
-        <div className="grid grid-cols-4 border-b border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/70">
+        <div className="shrink-0 grid grid-cols-4 border-b border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/70">
           {([
             { id: "info", step: "1", label: "Thông tin KH", icon: User },
             { id: "items", step: "2", label: `Sản phẩm (${order.items.length})`, icon: Package },
@@ -604,7 +605,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         </div>
 
         {/* FOOTER */}
-        <div className="border-t border-slate-200 dark:border-slate-700 px-5 sm:px-6 py-3.5 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+        <div className="shrink-0 border-t border-slate-200 dark:border-slate-700 px-5 sm:px-6 py-3.5 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             {tongSL.toLocaleString("vi-VN")} SP · Tiền hàng <b className="text-slate-700 dark:text-slate-200">{formatVND(tongTien)}</b> + VC <b className="text-slate-700 dark:text-slate-200">{formatVND(phiVC)}</b> ={" "}
             <span className="font-extrabold text-teal-700 dark:text-teal-300 text-base whitespace-nowrap">
@@ -630,6 +631,11 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       </div>
     </div>
   );
+
+  if (typeof document !== "undefined") {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }
 
 // ============================================
