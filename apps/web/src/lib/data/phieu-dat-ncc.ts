@@ -85,12 +85,23 @@ export interface PhieuDatNccPhuLieu extends RecordAssignment {
   updatedAt?: string;
   lichSuTrangThai?: LichSuTrangThaiPhieuDatNcc[];
   lenhCatId?: string;
+  lenhCatIds?: string[];
+  lenhCatBreakdowns?: {
+    lenhCatId: string;
+    tenSP?: string;
+    sku: string;
+    tenVT?: string;
+    mauSac?: string;
+    soLuong: number;
+  }[];
   tenSanPhamLC?: string;
   maSanPhamLC?: string;
   hanHoanThanhLC?: string;
   zaloSentAt?: string;
   zaloSentBy?: string;
   zaloGroupLink?: string;
+  daNhapKhoAt?: string;
+  daNhapKhoBy?: string;
 }
 
 export function tinhTongTienPhieuDatNcc(input: Pick<PhieuDatNccPhuLieu, "soLuong" | "donGiaMua" | "donGiaBan" | "phiVanChuyen" | "chiPhiKhac" | "thueVat">) {

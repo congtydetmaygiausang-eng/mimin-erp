@@ -9,7 +9,13 @@ import type { LenhCat } from "@/lib/data/lenh-cat-store";
 import type { UploadedFile } from "@/components/ui/ImageUploader";
 import { useSession } from "@/components/session-provider";
 import { formatVND } from "@/lib/data/real-data";
-import { getRemainingOrderQtyForLine, type MauAoBoChiTiet, type VatTuKhoLine } from "@/lib/dieu-phoi-vat-tu";
+import type { PhieuDatNccPhuLieu } from "@/lib/data/phieu-dat-ncc";
+import {
+  extractPoLenhCatIds,
+  getRemainingOrderQtyForLine,
+  type MauAoBoChiTiet,
+  type VatTuKhoLine,
+} from "@/lib/dieu-phoi-vat-tu";
 
 export interface DatVatTuDraftLine {
   key: string;
@@ -29,11 +35,17 @@ interface DatVatTuNhanhModalProps {
   onClose: () => void;
   title: string;
   lenhCatId?: string;
+  lenhCatIds?: string[];
+  lenhCatBreakdowns?: PhieuDatNccPhuLieu["lenhCatBreakdowns"];
   lenhCat?: LenhCat | null;
   nhom: "vai" | "bo" | "nvt";
   lines: VatTuKhoLine[];
   onZoomImg?: (url: string) => void;
-  onOrderCreated?: (maPhieu: string, orderedKeys: string[]) => void;
+  onOrderCreated?: (
+    maPhieu: string,
+    orderedKeys: string[],
+    lenhCatIdsIncluded: string[]
+  ) => void;
 }
 
 function makeOrderId(): string {
@@ -55,6 +67,8 @@ export function DatVatTuNhanhModal({
   onClose,
   title,
   lenhCatId,
+  lenhCatIds,
+  lenhCatBreakdowns,
   lenhCat,
   nhom,
   lines,
@@ -113,12 +127,21 @@ export function DatVatTuNhanhModal({
       suggestedNccs.prioritized[0]?.ma_ncc ||
       "";
     setSelectedNcc(firstSuggested);
+    const effectiveLcIds = Array.from(
+      new Set(
+        (lenhCatIds && lenhCatIds.length > 0 ? lenhCatIds : lenhCatId ? [lenhCatId] : [])
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
     setGhiChu(
-      lenhCatId
+      effectiveLcIds.length > 1
+        ? `Đặt gộp ${effectiveLcIds.length} lệnh cắt (${effectiveLcIds.join(", ")}) từ Điều phối KHSX`
+        : lenhCatId
         ? `Đặt bù vật tư thiếu cho Lệnh cắt ${lenhCatId} từ Điều phối KHSX`
         : "Đặt bù vật tư thiếu tổng hợp từ Kế hoạch SX"
     );
-  }, [lenhCatId, lines, open, suggestedNccs.prioritized]);
+  }, [lenhCatId, lenhCatIds, lines, open, suggestedNccs.prioritized]);
 
   if (!open) return null;
 
@@ -137,18 +160,41 @@ export function DatVatTuNhanhModal({
       return;
     }
 
-    const resolvedLcId = lenhCat?.id || lenhCatId || "";
+    const targetLcIds = Array.from(
+      new Set(
+        [...(lenhCatIds || []), lenhCat?.id || lenhCatId || ""]
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
+    const resolvedLcId = lenhCat?.id || lenhCatId || (targetLcIds.length === 1 ? targetLcIds[0] : "");
     const OPEN_STATUSES = new Set(["Đã gửi NCC", "NCC xác nhận", "Đang dệt"]);
+    let conflictedLc = "";
     const duplicateLine = validLines.find((v) => {
       const targetSku = v.sku.trim().toUpperCase();
       const targetName = v.tenVT.trim().toLowerCase();
+      const lineLcIds =
+        lenhCatBreakdowns && lenhCatBreakdowns.length > 0
+          ? Array.from(
+              new Set(
+                lenhCatBreakdowns
+                  .filter((b) => (b.sku || "").trim().toUpperCase() === targetSku)
+                  .map((b) => b.lenhCatId.trim().toUpperCase())
+              )
+            )
+          : targetLcIds;
+      const effectiveCheckLcs = lineLcIds.length > 0 ? lineLcIds : targetLcIds;
+
       return dsPhieuDat.some((po) => {
         if (!OPEN_STATUSES.has(po.trangThai)) return false;
-        const poLcId = String(po.lenhCatId || (po.ghiChu || "").match(/\b(LC-\d{4}-\d{3,6})\b/i)?.[1] || "")
-          .trim()
-          .toUpperCase();
-        if (resolvedLcId && poLcId !== resolvedLcId.trim().toUpperCase()) return false;
-        if (!resolvedLcId && poLcId) return false;
+        const poLcIds = extractPoLenhCatIds(po);
+        if (effectiveCheckLcs.length > 0) {
+          const matchedLc = effectiveCheckLcs.find((id) => poLcIds.includes(id));
+          if (!matchedLc) return false;
+          conflictedLc = matchedLc;
+        } else if (poLcIds.length > 0) {
+          return false;
+        }
         const poItems =
           Array.isArray(po.items) && po.items.length > 0
             ? po.items
@@ -163,7 +209,7 @@ export function DatVatTuNhanhModal({
 
     if (duplicateLine) {
       toast.error(
-        `Mã "${duplicateLine.tenVT}" đã có phiếu đặt đang mở cho lệnh ${resolvedLcId || "này"}, không thể đặt trùng!`
+        `Mã "${duplicateLine.tenVT}" đã có phiếu đặt đang mở cho lệnh ${conflictedLc || resolvedLcId || "này"}, không thể đặt trùng!`
       );
       return;
     }
@@ -250,13 +296,24 @@ export function DatVatTuNhanhModal({
         trangThai: "Đã gửi NCC",
         createdAt: now,
         lenhCatId: resolvedLcId || undefined,
+        lenhCatIds: targetLcIds.length > 0 ? targetLcIds : undefined,
+        lenhCatBreakdowns:
+          lenhCatBreakdowns && lenhCatBreakdowns.length > 0
+            ? lenhCatBreakdowns.filter((b) =>
+                validLines.some((v) => v.sku.trim().toUpperCase() === (b.sku || "").trim().toUpperCase())
+              )
+            : undefined,
         tenSanPhamLC: lenhCat?.tenSP || undefined,
         maSanPhamLC: lenhCat?.maSP || undefined,
         hanHoanThanhLC: lenhCat?.hanHoanThanh || undefined,
       });
 
-      toast.success(`Đã đặt thành công phiếu ${maPhieu} (${chosenNccObj?.ten_ncc || selectedNcc}) và lưu sang Đặt NCC phụ liệu!`);
-      onOrderCreated?.(maPhieu, validLines.map((v) => v.key));
+      toast.success(
+        targetLcIds.length > 1
+          ? `Đã đặt gộp thành công phiếu ${maPhieu} cho ${targetLcIds.length} lệnh (${targetLcIds.join(", ")})!`
+          : `Đã đặt thành công phiếu ${maPhieu} (${chosenNccObj?.ten_ncc || selectedNcc}) và lưu sang Đặt NCC phụ liệu!`
+      );
+      onOrderCreated?.(maPhieu, validLines.map((v) => v.key), targetLcIds);
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Không thể tạo phiếu đặt NCC");

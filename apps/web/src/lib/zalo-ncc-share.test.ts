@@ -4,6 +4,7 @@ import {
   buildZaloDatBoMessage,
   extractLenhCatBoBreakdownForShare,
   extractLenhCatIdFromOrder,
+  extractLenhCatIdsFromOrder,
   formatDateVn,
   isValidZaloUrl,
   normalizeZaloGroupLink,
@@ -196,4 +197,43 @@ test("extractLenhCatBoBreakdownForShare extracts each Bo type, color, and cuttin
   assert.equal(boTrangSummary?.canDung, 424);
   const boXanhDenSummary = bd.boSummaryLines.find((b) => b.sku === "BO-12");
   assert.equal(boXanhDenSummary?.canDung, 216);
+});
+
+test("extractLenhCatIdsFromOrder & buildZaloDatBoMessage support consolidated multi-LC PO", () => {
+  const order = makeSampleOrder({
+    maPhieu: "PDN-GOP-099",
+    lenhCatId: undefined,
+    lenhCatIds: ["LC-2026-0386", "LC-2026-0387"],
+    lenhCatBreakdowns: [
+      {
+        lenhCatId: "LC-2026-0386",
+        tenSP: "ÁO TRỤ PHỐI VAI",
+        sku: "BO-17",
+        tenVT: "Bo Cổ Trơn - CÀ PHÊ",
+        soLuong: 90,
+      },
+      {
+        lenhCatId: "LC-2026-0387",
+        tenSP: "ÁO TRỤ PHỐI SƯỜN",
+        sku: "BO-17",
+        tenVT: "Bo Cổ Trơn - CÀ PHÊ",
+        soLuong: 60,
+      },
+    ],
+    ghiChu: "Đặt gộp 2 lệnh cắt",
+  });
+
+  assert.deepEqual(extractLenhCatIdsFromOrder(order), ["LC-2026-0386", "LC-2026-0387"]);
+
+  const msg = buildZaloDatBoMessage({
+    order,
+    lenhCat: null,
+    supplierName: "Hộ KD Vũ Văn Hiệp",
+    staffName: "Hồ Minh Sang",
+  });
+
+  assert.match(msg, /Đơn gộp 2 phiếu \(LC-2026-0386, LC-2026-0387\)/);
+  assert.match(msg, /Phân bổ theo từng phiếu cắt:/);
+  assert.match(msg, /LC-2026-0386 · Bo Cổ Trơn - CÀ PHÊ: 90/);
+  assert.match(msg, /LC-2026-0387 · Bo Cổ Trơn - CÀ PHÊ: 60/);
 });

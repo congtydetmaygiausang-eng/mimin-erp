@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import {
   Scissors,
   Search,
@@ -22,7 +22,12 @@ import {
   Database,
   ChevronDown,
   ChevronUp,
+  Send,
 } from "lucide-react";
+import { toast } from "sonner";
+import { KHO_VAT_TU } from "@/lib/data/real-data";
+import type { PhieuDatNccPhuLieu } from "@/lib/data/phieu-dat-ncc";
+import { nhapKhoTuPhieuDatNcc } from "@/lib/kho-phu-lieu-sync";
 import { LOAI_SP_LABELS, type LenhCat } from "@/lib/data/lenh-cat-store";
 import {
   useDieuPhoiKHSX,
@@ -32,12 +37,29 @@ import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { useSession } from "@/components/session-provider";
 import {
+  danhGiaRuiRoTienDoBo,
+  extractPoLenhCatIds,
   getRemainingOrderQtyForLine,
+  phanBoTonKhoKhaDungChoDanhSach,
   phanTichVatTuLenhCat,
   tinhTongHopThieuVatTuToanCuc,
   type PhanTichVatTuLenhCat,
   type VatTuKhoLine,
 } from "@/lib/dieu-phoi-vat-tu";
+import {
+  ChuyenTiepZaloModal,
+  CaiDatNhomZaloModal,
+} from "@/app/(main)/phieu-dat-ncc-phu-lieu/chuyen-tiep-zalo-modal";
+import {
+  EMPTY_ZALO_GROUP_CONFIG,
+  fetchZaloGroupConfigFromSupabase,
+  type ZaloNccGroupConfig,
+} from "@/lib/zalo-ncc-share";
+import {
+  MaterialThumbnail,
+  isRealMaterialImage,
+} from "@/app/(main)/phieu-dat-ncc-phu-lieu/material-thumbnail";
+import { getFabricSwatchImage } from "@/lib/fabric-swatches";
 import { DieuPhoiLenhCatModal } from "./DieuPhoiLenhCatModal";
 import { DatVatTuNhanhModal } from "./DatVatTuNhanhModal";
 
@@ -52,6 +74,8 @@ type QuickFilter = "all" | "thieu_bo" | "thieu_vai" | "thieu_nvt" | "chua_xuong"
 interface OrderModalTarget {
   title: string;
   lenhCatId?: string;
+  lenhCatIds?: string[];
+  lenhCatBreakdowns?: PhieuDatNccPhuLieu["lenhCatBreakdowns"];
   nhom: "vai" | "bo" | "nvt";
   lines: VatTuKhoLine[];
 }
@@ -65,11 +89,13 @@ function MaterialBreakdownList({
   emptyLabel,
   defaultExpanded = false,
   onZoomImg,
+  onOpenZaloForMaPhieu,
 }: {
   items: VatTuKhoLine[];
   emptyLabel: string;
   defaultExpanded?: boolean;
   onZoomImg?: (url: string) => void;
+  onOpenZaloForMaPhieu?: (maPhieu: string) => void;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
 
@@ -94,7 +120,18 @@ function MaterialBreakdownList({
       {visible.map((line) => {
         const isShort = line.thieu > 0 || !line.matchedInKho;
         const mauAoList = line.mauAoChiTiet || [];
-        const hasThumbnails = mauAoList.some((m) => Boolean(m.img)) || Boolean(line.hinhAnhVatTu);
+        const hasRealKhoImg = isRealMaterialImage(
+          line.hinhAnhVatTu,
+          line.nhom === "bo"
+            ? "bo_co"
+            : line.nhom === "vai"
+            ? "kho_vai"
+            : line.sku.toUpperCase().startsWith("NUT-")
+            ? "nut"
+            : "phu_lieu"
+        );
+        const hasThumbnails =
+          mauAoList.some((m) => Boolean(m.img)) || Boolean(line.hinhAnhVatTu) || line.nhom !== "vai";
         const khoBadgeLabel = line.nhom === "bo" ? "Bo" : line.nhom === "vai" ? "Vải" : "NVT";
         const khoBadgeStyle =
           line.nhom === "bo"
@@ -140,11 +177,11 @@ function MaterialBreakdownList({
                           </button>
                         );
                       })}
-                    {line.hinhAnhVatTu && (
+                    {hasRealKhoImg && line.hinhAnhVatTu ? (
                       <button
                         type="button"
                         onClick={() => onZoomImg?.(line.hinhAnhVatTu!)}
-                        title={`Ảnh ${line.tenVT} trong kho (Bấm xem lớn)`}
+                        title={`Ảnh ${line.tenVT} từ kho (Bấm xem lớn)`}
                         className="relative w-9 h-9 rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 shrink-0 cursor-zoom-in group"
                       >
                         <img
@@ -156,7 +193,23 @@ function MaterialBreakdownList({
                           {khoBadgeLabel}
                         </span>
                       </button>
-                    )}
+                    ) : line.nhom !== "vai" ? (
+                      <MaterialThumbnail
+                        maMau={line.sku}
+                        tenMau={line.tenVT}
+                        category={
+                          line.nhom === "bo"
+                            ? "bo_co"
+                            : line.sku.toUpperCase().startsWith("NUT-")
+                            ? "nut"
+                            : "phu_lieu"
+                        }
+                        mauSac={line.mauSac}
+                        hinhAnh={line.hinhAnhVatTu}
+                        size="sm"
+                        className="!w-9 !h-9 !rounded-md shrink-0"
+                      />
+                    ) : null}
                   </div>
                 )}
 
@@ -203,6 +256,11 @@ function MaterialBreakdownList({
                 ) : (
                   <span className="text-[10px] font-bold text-emerald-600">✓ Đủ kho</span>
                 )}
+                {(line.daGiuChoLenhTruoc || 0) > 0 && (
+                  <div className="text-[9px] font-sans font-medium text-amber-700 dark:text-amber-300 mt-0.5 max-w-[190px] ml-auto leading-tight">
+                    Kho {fmtNum(line.tonKhoGoc ?? line.tonKho)} (đã giữ {fmtNum(line.daGiuChoLenhTruoc || 0)} cho lệnh trước → khả dụng {fmtNum(line.tonKhaDung ?? line.tonKho)})
+                  </div>
+                )}
               </div>
             </div>
 
@@ -215,12 +273,18 @@ function MaterialBreakdownList({
             {line.dsPhieuDatOpen.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
                 {line.dsPhieuDatOpen.map((po) => (
-                  <span
+                  <button
                     key={po.maPhieu}
-                    className="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/70 text-[9.5px] font-semibold"
+                    type="button"
+                    onClick={() => onOpenZaloForMaPhieu?.(po.maPhieu)}
+                    title="Bấm để mở phiếu gửi Zalo NCC ngay tại đây"
+                    className="px-1.5 py-0.5 rounded bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200/70 text-[9.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition"
                   >
-                    Đã đặt {po.maPhieu}: {fmtNum(po.soLuong)} ({po.trangThai})
-                  </span>
+                    <span>
+                      Đã đặt {po.maPhieu}: {fmtNum(po.soLuong)} ({po.trangThai})
+                    </span>
+                    <Send className="w-2.5 h-2.5 text-sky-600" />
+                  </button>
                 ))}
               </div>
             )}
@@ -258,8 +322,9 @@ export function KeHoachSXTongHopView({
 }: KeHoachSXTongHopViewProps) {
   const { user } = useSession();
   const { list: dsNcc } = useNhaCungCap();
-  const { orders: dsPhieuDat, loading: loadingPhieuDat } = usePhieuDatNcc();
+  const { orders: dsPhieuDat, loading: loadingPhieuDat, saveOrder } = usePhieuDatNcc();
   const {
+    dieuPhoiMap,
     liveKhoVai,
     liveKhoPhuLieu,
     loadingKho,
@@ -281,6 +346,98 @@ export function KeHoachSXTongHopView({
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [orderModalTarget, setOrderModalTarget] = useState<OrderModalTarget | null>(null);
 
+  const [zaloConfig, setZaloConfig] = useState<ZaloNccGroupConfig>(EMPTY_ZALO_GROUP_CONFIG);
+  const [zaloModalOrder, setZaloModalOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [showZaloSettings, setShowZaloSettings] = useState(false);
+  const [importingPoId, setImportingPoId] = useState<string | null>(null);
+  const [selectedGlobalKeys, setSelectedGlobalKeys] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchZaloGroupConfigFromSupabase().then((cfg) => {
+      if (active) setZaloConfig(cfg);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const poByMaPhieu = useMemo(() => {
+    const m = new Map<string, PhieuDatNccPhuLieu>();
+    for (const po of dsPhieuDat) {
+      if (po.maPhieu) m.set(po.maPhieu.trim().toUpperCase(), po);
+    }
+    return m;
+  }, [dsPhieuDat]);
+
+  const openZaloForMaPhieu = (maPhieu: string) => {
+    const found = poByMaPhieu.get(maPhieu.trim().toUpperCase());
+    if (!found) {
+      toast.info(`Không tìm thấy phiếu đặt ${maPhieu} trong danh sách hiện tại.`);
+      return;
+    }
+    setZaloModalOrder(found);
+  };
+
+  const handleOrderZaloSent = async (order: PhieuDatNccPhuLieu) => {
+    const now = new Date().toISOString();
+    const staffName = user?.name || user?.email || "Hồ Minh Sang";
+    const updated: PhieuDatNccPhuLieu = {
+      ...order,
+      zaloSentAt: now,
+      zaloSentBy: staffName,
+    };
+    await saveOrder(updated);
+    setZaloModalOrder(updated);
+  };
+
+  const handleConfirmPoArrived = async (po: PhieuDatNccPhuLieu) => {
+    const staffName = user?.name || user?.email || "Hồ Minh Sang";
+    setImportingPoId(po.id);
+    try {
+      const res = await nhapKhoTuPhieuDatNcc({
+        order: po,
+        standardCatalog: KHO_VAT_TU,
+        nguoiThucHien: staffName,
+      });
+      const now = new Date().toISOString();
+      await saveOrder({
+        ...po,
+        trangThai: "Đã giao",
+        daNhapKhoAt: po.daNhapKhoAt || now,
+        daNhapKhoBy: po.daNhapKhoBy || staffName,
+        lichSuTrangThai: [
+          ...(po.lichSuTrangThai || []),
+          { trangThai: "Đã giao", thoiGian: now, nguoiCapNhat: staffName },
+        ],
+      });
+
+      const affectedLcs = extractPoLenhCatIds(po);
+      for (const lcId of affectedLcs) {
+        if (dieuPhoiMap[lcId]?.trangThaiBo === "cho_det") {
+          capNhatDieuPhoi(lcId, { trangThaiBo: "tu_dong" }, staffName);
+        }
+      }
+
+      await refreshLiveKho();
+      if (res.alreadyImported) {
+        toast.info(`Phiếu ${po.maPhieu} đã nhập kho trước đó — đã chuyển Đã giao & mở khóa lệnh!`);
+      } else if (res.importedItems.length > 0) {
+        const preview = res.importedItems
+          .slice(0, 3)
+          .map((s) => `${s.sku}: +${fmtNum(s.qtyAdded)}`)
+          .join(", ");
+        toast.success(`Đã nhập kho ${po.maPhieu} (${preview}) & chuyển Đã giao!`);
+      } else {
+        toast.success(`Đã xác nhận ${po.maPhieu} Đã giao & cập nhật KHSX!`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể nhập kho từ phiếu đặt");
+    } finally {
+      setImportingPoId(null);
+    }
+  };
+
   const nccSummaries = useMemo(
     () =>
       dsNcc.map((n) => ({
@@ -294,9 +451,9 @@ export function KeHoachSXTongHopView({
     [dsNcc]
   );
 
-  // Phân loại & bóc tách 100% vật tư từng Lệnh cắt với Kho Vải + Kho Phụ Liệu sống
+  // Phân loại & bóc tách 100% vật tư từng Lệnh cắt với Kho Vải + Kho Phụ Liệu sống + Phân bổ tồn kho khả dụng (Available-to-Promise)
   const { listChuaLam, listHoanThanh, analysisById } = useMemo(() => {
-    const chuaLam: { lc: LenhCat; dp: ThongTinDieuPhoi; bd: PhanTichVatTuLenhCat }[] = [];
+    const rawChuaLam: { lc: LenhCat; dp: ThongTinDieuPhoi; bd: PhanTichVatTuLenhCat }[] = [];
     const hoanThanh: { lc: LenhCat; dp: ThongTinDieuPhoi; bd: PhanTichVatTuLenhCat }[] = [];
     const map = new Map<string, PhanTichVatTuLenhCat>();
 
@@ -305,24 +462,71 @@ export function KeHoachSXTongHopView({
       const bd = phanTichVatTuLenhCat(lc, {
         khoVaiList: liveKhoVai.map((v) => ({
           ...v,
-          hinhAnh: (v as { imageUrl?: string }).imageUrl || "",
+          hinhAnh:
+            (v as { imageUrl?: string }).imageUrl ||
+            (v as { hinhAnh?: string }).hinhAnh ||
+            getFabricSwatchImage(v.mauSac || v.tenVT, v.maVT),
         })),
         khoPhuLieuList: liveKhoPhuLieu,
         nhaCungCapList: nccSummaries,
         phieuDatNccList: dsPhieuDat,
       });
-      map.set(lc.id, bd);
 
       const isFinished = lc.trangThai === "HoanThanh" || dp.buocHienTai === "hoan_thanh";
       if (isFinished) {
+        map.set(lc.id, bd);
         hoanThanh.push({ lc, dp, bd });
       } else {
-        chuaLam.push({ lc, dp, bd });
+        rawChuaLam.push({ lc, dp, bd });
       }
     });
 
+    const allocatedChuaLam = phanBoTonKhoKhaDungChoDanhSach(
+      rawChuaLam.map((item) => ({
+        lc: item.lc,
+        bd: item.bd,
+        dp: item.dp,
+      }))
+    );
+
+    const chuaLam = allocatedChuaLam.map(({ lc, bd, dp }) => {
+      const rawDp = dieuPhoiMap[lc.id];
+      const hasOpenBoPo = bd.boItems.some((b) => b.dsPhieuDatOpen.length > 0);
+      const isAutoBo =
+        !rawDp ||
+        !rawDp.trangThaiBo ||
+        rawDp.trangThaiBo === "tu_dong" ||
+        (rawDp.trangThaiBo === "cho_det" && !loadingPhieuDat && !hasOpenBoPo);
+      const isAutoVai = !rawDp || !rawDp.trangThaiVai || rawDp.trangThaiVai === "tu_dong";
+      const isAutoNvt = !rawDp || !rawDp.trangThaiNvt || rawDp.trangThaiNvt === "tu_dong";
+
+      const effectiveDp: ThongTinDieuPhoi = {
+        ...dp,
+        ...(isAutoBo
+          ? { trangThaiBo: !bd.coBoCo || bd.isDuBoTheoKho ? "du_bo" : "thieu_bo" }
+          : {}),
+        ...(isAutoVai
+          ? { trangThaiVai: bd.isDuVaiTheoKho ? "du_vai" : "thieu_vai" }
+          : {}),
+        ...(isAutoNvt
+          ? { trangThaiNvt: bd.isDuNvtTheoKho ? "du_nvt" : "thieu_nvt" }
+          : {}),
+      };
+      map.set(lc.id, bd);
+      return { lc, dp: effectiveDp, bd };
+    });
+
     return { listChuaLam: chuaLam, listHoanThanh: hoanThanh, analysisById: map };
-  }, [dsLenhCat, dsPhieuDat, getDieuPhoi, liveKhoPhuLieu, liveKhoVai, nccSummaries]);
+  }, [
+    dieuPhoiMap,
+    dsLenhCat,
+    dsPhieuDat,
+    getDieuPhoi,
+    liveKhoPhuLieu,
+    liveKhoVai,
+    loadingPhieuDat,
+    nccSummaries,
+  ]);
 
   const globalShortages = useMemo(
     () => tinhTongHopThieuVatTuToanCuc(listChuaLam.map((x) => x.bd)),
@@ -707,97 +911,247 @@ export function KeHoachSXTongHopView({
       </div>
 
       {/* BẢNG GOM VẬT TƯ THIẾU TOÀN XƯỞNG */}
-      {showGlobalShortage && globalShortages.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 shadow-sm overflow-hidden">
-          <div className="bg-gradient-to-r from-rose-700 to-amber-600 text-white px-4 py-3 flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4" />
-              <span className="text-xs sm:text-sm font-black">
-                Bảng Tổng Hợp Vật Tư Đang Thiếu Trên {thongKe.tongDangChuanBi} Lệnh Cắt — Liên Hệ Đặt Bù Ngay
-              </span>
+      {showGlobalShortage && globalShortages.length > 0 && (() => {
+        const selectableBoKeys = globalShortages
+          .filter((g) => g.nhom === "bo" && g.tongThieuCanDat - g.daDatNccSL > 0)
+          .map((g) => g.key);
+        const validSelected = selectedGlobalKeys.filter((k) =>
+          globalShortages.some((g) => g.key === k && g.tongThieuCanDat - g.daDatNccSL > 0)
+        );
+        const allBoSelected =
+          selectableBoKeys.length > 0 && selectableBoKeys.every((k) => validSelected.includes(k));
+
+        const handleToggleAllBo = () => {
+          if (allBoSelected) {
+            setSelectedGlobalKeys((prev) => prev.filter((k) => !selectableBoKeys.includes(k)));
+          } else {
+            setSelectedGlobalKeys(selectableBoKeys);
+          }
+        };
+
+        const handleOpenConsolidatedOrder = () => {
+          const chosen = globalShortages.filter(
+            (g) => validSelected.includes(g.key) && g.tongThieuCanDat - g.daDatNccSL > 0
+          );
+          if (chosen.length === 0) {
+            toast.info("Hãy chọn ít nhất 1 mã vật tư còn thiếu chưa đặt PO.");
+            return;
+          }
+          const groups = new Set(chosen.map((c) => c.nhom));
+          if (groups.size > 1) {
+            toast.error("Chỉ gom cùng 1 nhóm vật tư (ví dụ cùng Bo cổ) trong một phiếu đặt NCC!");
+            return;
+          }
+          const nhom = chosen[0].nhom;
+          const allBreakdownLines = listChuaLam.flatMap((x) =>
+            nhom === "bo" ? x.bd.boItems : nhom === "vai" ? x.bd.vaiItems : x.bd.nvtItems
+          );
+
+          const modalLines: VatTuKhoLine[] = chosen.map((g) => {
+            const sample = allBreakdownLines.find(
+              (l) => `${l.nhom}::${(l.sku || l.tenVT).toUpperCase()}`.includes((g.sku || "").toUpperCase()) ||
+                l.tenVT === g.tenVT
+            );
+            return {
+              key: g.key,
+              nhom: g.nhom,
+              sku: g.sku,
+              tenVT: g.tenVT,
+              mauSac: g.mauSac,
+              dvt: g.dvt,
+              donGia: g.donGia,
+              canDung: g.tongCanAllLenh,
+              tonKho: g.tonKhoHienTai,
+              thieu: g.tongThieuCanDat,
+              tonSauKhiTru: g.tonKhoHienTai - g.tongCanAllLenh,
+              trangThai: g.sku ? "thieu" : "chua_co_ma",
+              matchedInKho: Boolean(g.sku),
+              nguonTrichXuat: "bom_lenh_cat",
+              dsMauLienQuan: [],
+              hinhAnhVatTu: sample?.hinhAnhVatTu,
+              mauAoChiTiet: sample?.mauAoChiTiet,
+              nccGoiY: g.nccGoiY,
+              daDatNccSL: g.daDatNccSL,
+              dsPhieuDatOpen: [],
+            };
+          });
+
+          const lcBreakdowns: NonNullable<PhieuDatNccPhuLieu["lenhCatBreakdowns"]> = [];
+          const lcIdSet = new Set<string>();
+          for (const g of chosen) {
+            for (const lcRow of g.dsLenhCatChiTiet || []) {
+              const rem = Math.max(0, Math.round((lcRow.thieu - lcRow.daDatNccSL) * 100) / 100);
+              if (rem <= 0) continue;
+              const lcObj = dsLenhCat.find((x) => x.id === lcRow.lenhCatId);
+              lcIdSet.add(lcRow.lenhCatId);
+              lcBreakdowns.push({
+                lenhCatId: lcRow.lenhCatId,
+                tenSP: lcObj?.tenSP || "",
+                sku: g.sku || g.key,
+                tenVT: g.tenVT,
+                mauSac: g.mauSac,
+                soLuong: rem,
+              });
+            }
+          }
+          const lcIds = Array.from(lcIdSet);
+          const nhomText = nhom === "bo" ? "Bo Cổ" : nhom === "vai" ? "Vải" : "Phụ Liệu";
+          setOrderModalTarget({
+            title: `Đặt Gộp ${chosen.length} mã ${nhomText} (${lcIds.length} lệnh cắt)`,
+            lenhCatId: lcIds.length === 1 ? lcIds[0] : undefined,
+            lenhCatIds: lcIds,
+            lenhCatBreakdowns: lcBreakdowns,
+            nhom,
+            lines: modalLines,
+          });
+        };
+
+        return (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 shadow-sm overflow-hidden">
+            <div className="bg-gradient-to-r from-rose-700 to-amber-600 text-white px-4 py-3 flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4" />
+                <span className="text-xs sm:text-sm font-black">
+                  Bảng Tổng Hợp Vật Tư Đang Thiếu Trên {thongKe.tongDangChuanBi} Lệnh Cắt — Liên Hệ Đặt Bù / Đặt Gộp Ngay
+                </span>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {selectableBoKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleToggleAllBo}
+                    className="text-xs font-bold bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg cursor-pointer"
+                  >
+                    {allBoSelected
+                      ? `Bỏ chọn Bo (${selectableBoKeys.length})`
+                      : `Chọn tất cả Bo thiếu (${selectableBoKeys.length})`}
+                  </button>
+                )}
+                {validSelected.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleOpenConsolidatedOrder}
+                    className="text-xs font-black bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-3 py-1 rounded-lg cursor-pointer inline-flex items-center gap-1 shadow-xs"
+                  >
+                    <ShoppingCart className="w-3.5 h-3.5" />
+                    <span>Đặt gộp {validSelected.length} mã đã chọn</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowGlobalShortage(false)}
+                  className="text-xs font-bold bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg cursor-pointer"
+                >
+                  Ẩn bảng
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowGlobalShortage(false)}
-              className="text-xs font-bold bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg cursor-pointer"
-            >
-              Ẩn bảng
-            </button>
-          </div>
-          <div className="overflow-x-auto max-h-96">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800 text-[11px] text-slate-500 uppercase sticky top-0">
-                <tr>
-                  <th className="text-left px-3 py-2">Nhóm</th>
-                  <th className="text-left px-3 py-2">Vật tư / Mã SKU</th>
-                  <th className="text-right px-3 py-2">Tổng cần</th>
-                  <th className="text-right px-3 py-2">Tồn kho</th>
-                  <th className="text-right px-3 py-2">Cần đặt thêm</th>
-                  <th className="text-left px-3 py-2">Lệnh cắt bị thiếu</th>
-                  <th className="text-left px-3 py-2">NCC liên hệ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {globalShortages.map((g) => (
-                  <tr key={g.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    <td className="px-3 py-2 font-bold uppercase text-[10px]">
-                      {g.nhom === "bo" ? (
-                        <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700">Bo cổ</span>
-                      ) : g.nhom === "vai" ? (
-                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">Vải</span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-700">NVT</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="font-bold text-slate-900 dark:text-white">{g.tenVT}</div>
-                      <div className="text-[10px] font-mono text-slate-400">{g.sku || "Chưa có SKU"}</div>
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono font-semibold">
-                      {fmtNum(g.tongCanAllLenh)} {g.dvt}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono">
-                      {fmtNum(g.tonKhoHienTai)} {g.dvt}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono font-black text-rose-600">
-                      -{fmtNum(g.tongThieuCanDat)} {g.dvt}
-                      {g.daDatNccSL > 0 && (
-                        <div className="text-[10px] font-normal text-sky-600">
-                          Đã đặt PO: {fmtNum(g.daDatNccSL)}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                      {g.soLenhAnhHuong} lệnh ({g.dsLenhCatIds.slice(0, 3).join(", ")}
-                      {g.dsLenhCatIds.length > 3 ? ` +${g.dsLenhCatIds.length - 3}` : ""})
-                    </td>
-                    <td className="px-3 py-2">
-                      {g.nccGoiY[0] ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-36">
-                            {g.nccGoiY[0].ten_ncc}
-                          </span>
-                          {g.nccGoiY[0].sdt && (
-                            <a
-                              href={`tel:${g.nccGoiY[0].sdt}`}
-                              className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px] inline-flex items-center gap-1 shrink-0"
-                            >
-                              <Phone className="w-2.5 h-2.5" />
-                              {g.nccGoiY[0].sdt}
-                            </a>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </td>
+            <div className="overflow-x-auto max-h-96">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800 text-[11px] text-slate-500 uppercase sticky top-0">
+                  <tr>
+                    <th className="text-center px-2.5 py-2 w-9">Gộp</th>
+                    <th className="text-left px-3 py-2">Nhóm</th>
+                    <th className="text-left px-3 py-2">Vật tư / Mã SKU</th>
+                    <th className="text-right px-3 py-2">Tổng cần</th>
+                    <th className="text-right px-3 py-2">Tồn kho</th>
+                    <th className="text-right px-3 py-2">Cần đặt thêm</th>
+                    <th className="text-left px-3 py-2">Lệnh cắt bị thiếu</th>
+                    <th className="text-left px-3 py-2">NCC liên hệ</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {globalShortages.map((g) => {
+                    const remNeed = Math.max(0, Math.round((g.tongThieuCanDat - g.daDatNccSL) * 100) / 100);
+                    const isChecked = validSelected.includes(g.key);
+                    return (
+                      <tr
+                        key={g.key}
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
+                          isChecked ? "bg-rose-50/60 dark:bg-rose-950/20" : ""
+                        }`}
+                      >
+                        <td className="px-2.5 py-2 text-center">
+                          {remNeed > 0 ? (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() =>
+                                setSelectedGlobalKeys((prev) =>
+                                  prev.includes(g.key)
+                                    ? prev.filter((k) => k !== g.key)
+                                    : [...prev, g.key]
+                                )
+                              }
+                              aria-label={`Chọn ${g.tenVT} để đặt gộp`}
+                              className="h-4 w-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                            />
+                          ) : (
+                            <span title="Đã đặt đủ PO cho mã này" className="text-emerald-600 font-bold text-[10px]">
+                              ✓
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 font-bold uppercase text-[10px]">
+                          {g.nhom === "bo" ? (
+                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700">Bo cổ</span>
+                          ) : g.nhom === "vai" ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">Vải</span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-700">NVT</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="font-bold text-slate-900 dark:text-white">{g.tenVT}</div>
+                          <div className="text-[10px] font-mono text-slate-400">{g.sku || "Chưa có SKU"}</div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-semibold">
+                          {fmtNum(g.tongCanAllLenh)} {g.dvt}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          {fmtNum(g.tonKhoHienTai)} {g.dvt}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-black text-rose-600">
+                          -{fmtNum(g.tongThieuCanDat)} {g.dvt}
+                          {g.daDatNccSL > 0 && (
+                            <div className="text-[10px] font-normal text-sky-600">
+                              Đã đặt PO: {fmtNum(g.daDatNccSL)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                          {g.soLenhAnhHuong} lệnh ({g.dsLenhCatIds.slice(0, 3).join(", ")}
+                          {g.dsLenhCatIds.length > 3 ? ` +${g.dsLenhCatIds.length - 3}` : ""})
+                        </td>
+                        <td className="px-3 py-2">
+                          {g.nccGoiY[0] ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-36">
+                                {g.nccGoiY[0].ten_ncc}
+                              </span>
+                              {g.nccGoiY[0].sdt && (
+                                <a
+                                  href={`tel:${g.nccGoiY[0].sdt}`}
+                                  className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px] inline-flex items-center gap-1 shrink-0"
+                                >
+                                  <Phone className="w-2.5 h-2.5" />
+                                  {g.nccGoiY[0].sdt}
+                                </a>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 3. DANH SÁCH LỆNH CẮT */}
       {currentDisplayList.length === 0 ? (
@@ -856,11 +1210,26 @@ export function KeHoachSXTongHopView({
             );
             const primaryBoNcc = hasBoCo ? bd.boItems.flatMap((b) => b.nccGoiY)[0] : undefined;
             const primaryNvtNcc = nvtMissingLines.flatMap((n) => n.nccGoiY)[0];
+            const boOpenOrders = boOrderedCodes
+              .map((code) => poByMaPhieu.get(code.trim().toUpperCase()))
+              .filter((po): po is PhieuDatNccPhuLieu => Boolean(po));
+            const boDeadlineRisk = hasBoCo
+              ? danhGiaRuiRoTienDoBo({
+                  hanHoanThanh: lc.hanHoanThanh,
+                  boItems: bd.boItems,
+                })
+              : { level: "on_track" as const, daysDiff: null, label: "" };
+            const showBoRisk = !isDuBo && boDeadlineRisk.level !== "on_track";
+            const unImportedBoPo = boOpenOrders.find((po) => !po.daNhapKhoAt);
 
             return (
               <div
                 key={lc.id}
-                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs hover:shadow-md transition-all p-4 sm:p-5 space-y-3.5"
+                className={`bg-white dark:bg-slate-900 rounded-2xl shadow-xs hover:shadow-md transition-all p-4 sm:p-5 space-y-3.5 border ${
+                  showBoRisk
+                    ? "border-rose-500 ring-2 ring-rose-500/20 dark:border-rose-700"
+                    : "border-slate-200/90 dark:border-slate-800"
+                }`}
               >
                 {/* HEADER LỆNH CẮT */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -897,6 +1266,15 @@ export function KeHoachSXTongHopView({
                           <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80 flex items-center gap-1">
                             <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
                             <span>{thieuItems.join(" · ")}</span>
+                          </span>
+                        )}
+                        {showBoRisk && (
+                          <span
+                            title={boDeadlineRisk.label}
+                            className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-600 text-white flex items-center gap-1 animate-pulse"
+                          >
+                            <Clock className="w-3 h-3" />
+                            <span>Chạm hạn may</span>
                           </span>
                         )}
                       </div>
@@ -944,18 +1322,29 @@ export function KeHoachSXTongHopView({
                   </div>
                 </div>
 
-                {/* NHẮC NHỞ ĐẶT GẤP NẾU THIẾU BO HOẶC NVT */}
-                {(!isDuBo || !isDuNvt || bd.canhBaoBoTay) && (
-                  <div className="rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/50 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                {/* NHẮC NHỞ ĐẶT GẤP NẾU THIẾU BO HOẶC NVT HOẶC CHẠM HẠN MAY */}
+                {(!isDuBo || !isDuNvt || bd.canhBaoBoTay || showBoRisk) && (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      showBoRisk
+                        ? "bg-rose-100/80 dark:bg-rose-950/50 border-rose-400 dark:border-rose-800"
+                        : "bg-rose-50/70 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-900/50"
+                    }`}
+                  >
                     <div className="flex items-center gap-2 text-rose-800 dark:text-rose-200 font-semibold">
                       <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
                       <span>
+                        {showBoRisk && (
+                          <b className="text-rose-700 dark:text-rose-300">
+                            [CHẠM HẠN MAY] {boDeadlineRisk.label} —{" "}
+                          </b>
+                        )}
                         {!isDuBo && `Thiếu ${fmtNum(bd.tongBoThieu)} bo cổ — liên hệ NCC dệt bo ngay để kịp tiến độ may. `}
                         {!isDuNvt && `Thiếu ${bd.tongNvtThieuItems} phụ liệu (${nvtMissingLines.slice(0, 3).map((n) => n.tenVT).join(", ")}${nvtMissingLines.length > 3 ? "..." : ""}) — nhắc đặt bù sớm. `}
                         {bd.canhBaoBoTay && "Sản phẩm có phối BO TAY-CỔ: kiểm tra đủ cả bo cổ & bo tay."}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       {!isDuBo && boUnorderedLines.length > 0 ? (
                         <button
                           type="button"
@@ -973,10 +1362,23 @@ export function KeHoachSXTongHopView({
                           <span>Đặt Bo Ngay</span>
                         </button>
                       ) : !isDuBo && boOrderedCodes.length > 0 ? (
-                        <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1">
-                          <Check className="w-3 h-3" />
-                          <span>Đã đặt Bo ({boOrderedCodes.join(", ")})</span>
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openZaloForMaPhieu(boOrderedCodes[0])}
+                          title="Bấm để mở gửi ảnh phiếu đặt Bo qua Zalo NCC"
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                            showBoRisk
+                              ? "bg-rose-600 hover:bg-rose-700 text-white border-rose-600"
+                              : "bg-sky-100 hover:bg-sky-200 text-sky-800 border-sky-200"
+                          }`}
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>
+                            {showBoRisk
+                              ? `Hối NCC via Zalo (${boOrderedCodes[0]})`
+                              : `Đã đặt Bo (${boOrderedCodes.join(", ")})`}
+                          </span>
+                        </button>
                       ) : null}
                       {!isDuNvt && nvtUnorderedLines.length > 0 ? (
                         <button
@@ -995,10 +1397,15 @@ export function KeHoachSXTongHopView({
                           <span>Đặt NVT Thiếu</span>
                         </button>
                       ) : !isDuNvt && nvtOrderedCodes.length > 0 ? (
-                        <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1">
-                          <Check className="w-3 h-3" />
+                        <button
+                          type="button"
+                          onClick={() => openZaloForMaPhieu(nvtOrderedCodes[0])}
+                          title="Mở gửi Zalo NCC cho phiếu phụ liệu"
+                          className="px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-800 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Send className="w-3 h-3" />
                           <span>Đã đặt NVT ({nvtOrderedCodes.join(", ")})</span>
-                        </span>
+                        </button>
                       ) : null}
                     </div>
                   </div>
@@ -1102,6 +1509,7 @@ export function KeHoachSXTongHopView({
                           items={bd.boItems}
                           emptyLabel="Chưa có dữ liệu bo cổ trong lệnh cắt"
                           onZoomImg={onZoomImg}
+                          onOpenZaloForMaPhieu={openZaloForMaPhieu}
                         />
                       )}
 
@@ -1124,44 +1532,96 @@ export function KeHoachSXTongHopView({
                     </div>
 
                     {hasBoCo && (
-                      <div className="mt-3 flex items-center gap-1.5">
-                        {!isDuBo && boUnorderedLines.length > 0 ? (
+                      <div className="mt-3 space-y-1.5">
+                        {boOpenOrders.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {boOpenOrders.map((po) => {
+                              const sentTime = po.zaloSentAt
+                                ? new Date(po.zaloSentAt).toLocaleTimeString("vi-VN", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })
+                                : "";
+                              return (
+                                <button
+                                  key={po.id}
+                                  type="button"
+                                  onClick={() => setZaloModalOrder(po)}
+                                  title="Bấm để mở hoặc gửi lại phiếu đặt qua Zalo NCC"
+                                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border inline-flex items-center gap-1 cursor-pointer transition ${
+                                    po.zaloSentAt
+                                      ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                                      : "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200"
+                                  }`}
+                                >
+                                  <Send className="w-2.5 h-2.5" />
+                                  <span>
+                                    {po.zaloSentAt
+                                      ? `✓ Đã gửi Zalo (${sentTime}${po.zaloSentBy ? ` - ${po.zaloSentBy}` : ""})`
+                                      : `Chưa gửi Zalo · Gửi ngay (${po.maPhieu})`}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                            {unImportedBoPo && (
+                              <button
+                                type="button"
+                                disabled={importingPoId === unImportedBoPo.id}
+                                onClick={() => void handleConfirmPoArrived(unImportedBoPo)}
+                                title={`Nhập kho bo từ ${unImportedBoPo.maPhieu} & tự mở khóa Đủ bo`}
+                                className="px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[10px] font-black inline-flex items-center gap-1 cursor-pointer transition"
+                              >
+                                <PackageCheck className="w-3 h-3" />
+                                <span>
+                                  {importingPoId === unImportedBoPo.id
+                                    ? "Đang nhập..."
+                                    : "Bo đã về → Nhập kho"}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1.5">
+                          {!isDuBo && boUnorderedLines.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOrderModalTarget({
+                                  title: `Đặt Bo Cổ — ${lc.id}`,
+                                  lenhCatId: lc.id,
+                                  nhom: "bo",
+                                  lines: boUnorderedLines,
+                                })
+                              }
+                              className="py-1.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1 shrink-0"
+                            >
+                              <ShoppingCart className="w-3 h-3" />
+                              <span>Đặt bo</span>
+                            </button>
+                          ) : !isDuBo && boOrderedCodes.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => openZaloForMaPhieu(boOrderedCodes[0])}
+                              title="Bấm để mở gửi Zalo NCC ngay tại KHSX (không đặt trùng)"
+                              className="py-1.5 px-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition"
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>Đã đặt PO</span>
+                            </button>
+                          ) : null}
                           <button
                             type="button"
-                            onClick={() =>
-                              setOrderModalTarget({
-                                title: `Đặt Bo Cổ — ${lc.id}`,
-                                lenhCatId: lc.id,
-                                nhom: "bo",
-                                lines: boUnorderedLines,
-                              })
-                            }
-                            className="py-1.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1 shrink-0"
+                            onClick={() => toggleDuBo(lc.id, dp.trangThaiBo, user?.name)}
+                            className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
+                              isDuBo
+                                ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                : "bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300"
+                            }`}
                           >
-                            <ShoppingCart className="w-3 h-3" />
-                            <span>Đặt bo</span>
+                            <PackageCheck className="w-3.5 h-3.5" />
+                            <span>{isDuBo ? "Đủ bo ✓" : "Xác nhận đủ bo"}</span>
                           </button>
-                        ) : !isDuBo && boOrderedCodes.length > 0 ? (
-                          <span
-                            title="Các mã bo thiếu đã có phiếu đặt đang mở, không thể đặt trùng"
-                            className="py-1.5 px-2.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 text-[11px] font-bold flex items-center gap-1 shrink-0"
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>Đã đặt PO</span>
-                          </span>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => toggleDuBo(lc.id, dp.trangThaiBo, user?.name)}
-                          className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
-                            isDuBo
-                              ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
-                              : "bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300"
-                          }`}
-                        >
-                          <PackageCheck className="w-3.5 h-3.5" />
-                          <span>{isDuBo ? "Đủ bo ✓" : "Xác nhận đủ bo"}</span>
-                        </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1201,6 +1661,7 @@ export function KeHoachSXTongHopView({
                         items={bd.nvtItems}
                         emptyLabel="Lệnh cắt chưa khai báo phụ liệu thêm"
                         onZoomImg={onZoomImg}
+                        onOpenZaloForMaPhieu={openZaloForMaPhieu}
                       />
 
                       {!isDuNvt && primaryNvtNcc && (
@@ -1351,37 +1812,67 @@ export function KeHoachSXTongHopView({
           onClose={() => setOrderModalTarget(null)}
           title={orderModalTarget.title}
           lenhCatId={orderModalTarget.lenhCatId}
+          lenhCatIds={orderModalTarget.lenhCatIds}
+          lenhCatBreakdowns={orderModalTarget.lenhCatBreakdowns}
           lenhCat={dsLenhCat.find((x) => x.id === orderModalTarget.lenhCatId) || null}
           nhom={orderModalTarget.nhom}
           lines={orderModalTarget.lines}
           onZoomImg={onZoomImg}
-          onOrderCreated={(maPhieu, orderedKeys) => {
-            if (!orderModalTarget.lenhCatId) return;
-            const lcId = orderModalTarget.lenhCatId;
-            const current = getDieuPhoi(
-              dsLenhCat.find((x) => x.id === lcId) || ({ id: lcId } as LenhCat)
-            );
-            const nextXacNhan = { ...(current.xacNhanVatTu || {}) };
+          onOrderCreated={(maPhieu, orderedKeys, lcIdsIncluded) => {
+            const targetIds = Array.from(
+              new Set([
+                ...(lcIdsIncluded || []),
+                ...(orderModalTarget.lenhCatIds || []),
+                ...(orderModalTarget.lenhCatId ? [orderModalTarget.lenhCatId] : []),
+              ])
+            ).filter(Boolean);
             const now = new Date().toISOString();
-            for (const key of orderedKeys) {
-              nextXacNhan[key] = {
-                trangThai: "da_dat",
-                maPhieuDat: maPhieu,
-                capNhatLuc: now,
-              };
+            for (const lcId of targetIds) {
+              const current = getDieuPhoi(
+                dsLenhCat.find((x) => x.id === lcId) || ({ id: lcId } as LenhCat)
+              );
+              const nextXacNhan = { ...(current.xacNhanVatTu || {}) };
+              for (const key of orderedKeys) {
+                nextXacNhan[key] = {
+                  trangThai: "da_dat",
+                  maPhieuDat: maPhieu,
+                  capNhatLuc: now,
+                };
+              }
+              capNhatDieuPhoi(
+                lcId,
+                {
+                  ...(orderModalTarget.nhom === "bo" ? { trangThaiBo: "cho_det" } : {}),
+                  ...(orderModalTarget.nhom === "nvt" ? { trangThaiNvt: "cho_nhap" } : {}),
+                  xacNhanVatTu: nextXacNhan,
+                },
+                user?.name
+              );
             }
-            capNhatDieuPhoi(
-              lcId,
-              {
-                ...(orderModalTarget.nhom === "bo" ? { trangThaiBo: "cho_det" } : {}),
-                ...(orderModalTarget.nhom === "nvt" ? { trangThaiNvt: "cho_nhap" } : {}),
-                xacNhanVatTu: nextXacNhan,
-              },
-              user?.name
-            );
+            setSelectedGlobalKeys([]);
           }}
         />
       )}
+
+      {/* Modal Gửi Zalo NCC trực tiếp tại KHSX */}
+      <ChuyenTiepZaloModal
+        open={Boolean(zaloModalOrder)}
+        onClose={() => setZaloModalOrder(null)}
+        order={zaloModalOrder}
+        zaloConfig={zaloConfig}
+        onConfigUpdated={setZaloConfig}
+        onOpenSettings={() => setShowZaloSettings(true)}
+        onOrderZaloSent={handleOrderZaloSent}
+      />
+
+      <CaiDatNhomZaloModal
+        open={showZaloSettings}
+        onClose={() => setShowZaloSettings(false)}
+        config={zaloConfig}
+        nccList={dsNcc}
+        updatedBy={user?.name || "Hồ Minh Sang"}
+        onSaved={setZaloConfig}
+      />
     </div>
   );
 }

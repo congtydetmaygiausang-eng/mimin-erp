@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  PackageCheck,
   Phone,
   RotateCcw,
   Search,
@@ -25,7 +26,10 @@ import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
 import { useWorkspace, type OrganizationWorkspace } from "@/lib/workspace-context";
-import { formatVND } from "@/lib/data/real-data";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import { KHO_VAT_TU, formatVND } from "@/lib/data/real-data";
+import { extractPoLenhCatIds } from "@/lib/dieu-phoi-vat-tu";
+import { nhapKhoTuPhieuDatNcc } from "@/lib/kho-phu-lieu-sync";
 import {
   PHIEU_DAT_STATUS_COLORS,
   buildPartnerReminderMessage,
@@ -85,9 +89,10 @@ type ProgressQuickFilter = "all" | "overdue" | "bo_pending" | "in_progress" | "d
 type ProgressSort = "urgency" | "newest" | "deadline_asc";
 
 export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
-  const { orders, loading, updateStatus } = usePhieuDatNcc();
+  const { orders, loading, saveOrder, updateStatus } = usePhieuDatNcc();
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
+  const { dsLenhCat } = useLenhCat();
   const { workspaces } = useWorkspace();
 
   const [query, setQuery] = useState("");
@@ -95,6 +100,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
   const [filterNcc, setFilterNcc] = useState<string>("all");
   const [sortBy, setSortBy] = useState<ProgressSort>("urgency");
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+  const [importingId, setImportingId] = useState<string | null>(null);
 
   const todayStr = getTodayIsoDate();
   const scopedOrders = useMemo(() => scopeOrders(orders, user, workspaces), [orders, user, workspaces]);
@@ -107,6 +113,25 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
       const boSummary = getOrderBoSummary(order);
       const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
       const buyAmount = getOrderBuyAmount(order);
+      const lcIds = extractPoLenhCatIds(order);
+      const matchingHans = lcIds
+        .map((id) => dsLenhCat.find((lc) => lc.id.toUpperCase() === id.toUpperCase())?.hanHoanThanh)
+        .filter((d): d is string => Boolean(d));
+      const earliestHanLC =
+        matchingHans.length > 0
+          ? matchingHans.sort((a, b) => a.localeCompare(b))[0]
+          : order.hanHoanThanhLC || "";
+      let boSewingRisk: { marginDays: number; earliestHanLC: string } | null = null;
+      if (deadline.isUndelivered && (boSummary.isBoOrder || lcIds.length > 0) && earliestHanLC && order.ngayGiao) {
+        const hanMs = new Date(`${earliestHanLC.slice(0, 10)}T00:00:00`).getTime();
+        const giaoMs = new Date(`${order.ngayGiao.slice(0, 10)}T00:00:00`).getTime();
+        if (!Number.isNaN(hanMs) && !Number.isNaN(giaoMs)) {
+          const marginDays = Math.round((hanMs - giaoMs) / 86_400_000);
+          if (marginDays < 3) {
+            boSewingRisk = { marginDays, earliestHanLC: earliestHanLC.slice(0, 10) };
+          }
+        }
+      }
       return {
         order,
         ncc,
@@ -118,9 +143,11 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
         boSummary,
         deadline,
         buyAmount,
+        lcIds,
+        boSewingRisk,
       };
     });
-  }, [scopedOrders, nccList, khachHangList, todayStr]);
+  }, [dsLenhCat, scopedOrders, nccList, khachHangList, todayStr]);
 
   const stats = useMemo(() => {
     const tracking = enrichedOrders.filter((e) => e.deadline.isUndelivered);
@@ -201,9 +228,51 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
       });
   }, [enrichedOrders, filterNcc, query, quickFilter, sortBy]);
 
+  const handleDeliverAndImport = async (order: PhieuDatNccPhuLieu) => {
+    const staffName = user?.name || user?.email || "Người dùng";
+    setImportingId(order.id);
+    try {
+      const res = await nhapKhoTuPhieuDatNcc({
+        order,
+        standardCatalog: KHO_VAT_TU,
+        nguoiThucHien: staffName,
+      });
+      const now = new Date().toISOString();
+      await saveOrder({
+        ...order,
+        trangThai: "Đã giao",
+        daNhapKhoAt: order.daNhapKhoAt || now,
+        daNhapKhoBy: order.daNhapKhoBy || staffName,
+        lichSuTrangThai: [
+          ...(order.lichSuTrangThai || []),
+          { trangThai: "Đã giao", thoiGian: now, nguoiCapNhat: staffName },
+        ],
+      });
+      if (res.alreadyImported) {
+        toast.info(`${order.maPhieu}: đã nhập kho trước đó, đã chuyển sang Đã giao`);
+      } else if (res.importedItems.length > 0) {
+        const preview = res.importedItems
+          .slice(0, 3)
+          .map((u) => `${u.sku}: +${u.qtyAdded}`)
+          .join(", ");
+        toast.success(`${order.maPhieu}: Đã giao & nhập kho thành công (${preview})`);
+      } else {
+        toast.success(`${order.maPhieu}: đã chuyển sang Đã giao`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể nhập kho từ phiếu đặt");
+    } finally {
+      setImportingId(null);
+    }
+  };
+
   const changeStatus = async (order: PhieuDatNccPhuLieu) => {
     const status = nextStatus(order, user);
     if (!status) return;
+    if (status === "Đã giao" && !order.daNhapKhoAt) {
+      await handleDeliverAndImport(order);
+      return;
+    }
     await updateStatus(order.id, status, user?.name || user?.email || "Người dùng");
     toast.success(`${order.maPhieu}: đã chuyển sang ${status}`);
   };
@@ -351,7 +420,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
       ) : (
         <div className="space-y-3">
           {visibleEntries.map((entry) => {
-            const { order, supplierName, supplierPhone, customerName, items, boSummary, deadline, buyAmount } = entry;
+            const { order, supplierName, supplierPhone, customerName, items, boSummary, deadline, buyAmount, lcIds, boSewingRisk } = entry;
             const activeIndex = Math.max(0, STATUS_FLOW.indexOf(order.trangThai));
             const next = nextStatus(order, user);
             const isExpanded = Boolean(expandedOrderIds[order.id]);
@@ -361,8 +430,8 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
               <article
                 key={order.id}
                 className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs overflow-hidden transition ${
-                  deadline.isOverdue
-                    ? "border-rose-200 dark:border-rose-900 border-l-4 border-l-rose-600"
+                  deadline.isOverdue || boSewingRisk
+                    ? "border-rose-300 dark:border-rose-900 border-l-4 border-l-rose-600"
                     : boSummary.isBoOrder && deadline.isUndelivered
                     ? "border-slate-200/90 dark:border-slate-800 border-l-4 border-l-amber-500"
                     : "border-slate-200/90 dark:border-slate-800 border-l-4 border-l-teal-600"
@@ -384,9 +453,28 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         {order.trangThai}
                       </span>
                       <DeadlineBadge deadline={deadline} />
+                      {boSewingRisk && (
+                        <span
+                          title={`Hạn hoàn thành lệnh cắt: ${boSewingRisk.earliestHanLC} vs Hạn giao NCC: ${order.ngayGiao}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-black"
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          Chạm hạn may ({boSewingRisk.marginDays < 0 ? `trễ ${Math.abs(boSewingRisk.marginDays)}d` : `còn ${boSewingRisk.marginDays}d`} trước {boSewingRisk.earliestHanLC})
+                        </span>
+                      )}
                       {boSummary.isBoOrder && deadline.isUndelivered && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-semibold">
                           Đơn Bo · {boSummary.totalBoQty.toLocaleString("vi-VN")} bộ chưa giao
+                        </span>
+                      )}
+                      {lcIds.length > 1 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[11px] font-bold">
+                          Gộp {lcIds.length} lệnh ({lcIds.join(", ")})
+                        </span>
+                      )}
+                      {order.daNhapKhoAt && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[11px] font-bold">
+                          <Check className="h-3 w-3" /> Đã nhập kho
                         </span>
                       )}
                       <span className="font-mono font-bold text-xs text-slate-700 dark:text-slate-300">
@@ -442,6 +530,18 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         title="Sao chép nội dung nhắc tiến độ giao hàng gửi Zalo/SMS cho đối tác"
                       >
                         <Copy className="h-3.5 w-3.5" /> Nhắc NCC
+                      </button>
+                    )}
+                    {deadline.isUndelivered && !order.daNhapKhoAt && (
+                      <button
+                        type="button"
+                        disabled={importingId === order.id}
+                        onClick={() => void handleDeliverAndImport(order)}
+                        title="Cộng tồn kho phụ liệu / bo từ phiếu này vào Kho & mở khóa lệnh cắt ở KHSX"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        <PackageCheck className="h-3.5 w-3.5" />
+                        <span>{importingId === order.id ? "Đang nhập..." : "Đã về → Nhập kho"}</span>
                       </button>
                     )}
                     {next && (

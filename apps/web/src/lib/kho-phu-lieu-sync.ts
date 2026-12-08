@@ -4,6 +4,7 @@ import {
   type RemoteKhoLightweightRow,
 } from "../app/(main)/kho-phu-lieu/accessory-utils";
 import { LOCAL_ACCOUNT_MODE } from "./local-account-mode";
+import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 import { isSupabaseEnabled, supabase } from "./supabase/client";
 import {
   applyStockUpdatesToAccessoryCache,
@@ -13,6 +14,7 @@ import {
   readCachedAccessoryInventory,
   readDeletedAccessorySkus,
   readImagesAccessoryCache,
+  roundAccessoryQty,
   shouldDeductAccessoryStockOnSave,
   tinhPhuLieuCanTheoMaPL,
   writeCachedAccessoryInventory,
@@ -350,6 +352,226 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
     daHoan,
     loi,
     tonKhoSauTru,
+  };
+}
+
+export interface NhapKhoFromPoResult {
+  alreadyImported: boolean;
+  importedItems: { sku: string; tenVT: string; qtyAdded: number; tonMoi: number; dvt: string }[];
+  unmatchedItems: string[];
+  errors: string[];
+  tonKhoSauNhap: Record<string, number>;
+}
+
+/**
+ * Nhập kho phụ liệu/Bo một lần (idempotent theo `order.daNhapKhoAt`) khi phiếu đặt NCC đã về kho.
+ * Cộng `ton_kho` trên Supabase `kho` + ghi lịch sử `giao_dich_kho` + đồng bộ local cache & phát event KHSX.
+ */
+export async function nhapKhoTuPhieuDatNcc(args: {
+  order: PhieuDatNccPhuLieu;
+  standardCatalog?: KhoAccessoryItem[];
+  nguoiThucHien: string;
+}): Promise<NhapKhoFromPoResult> {
+  const { order, standardCatalog = [], nguoiThucHien } = args;
+
+  if (order.daNhapKhoAt) {
+    return {
+      alreadyImported: true,
+      importedItems: [],
+      unmatchedItems: [],
+      errors: [],
+      tonKhoSauNhap: {},
+    };
+  }
+
+  const rawItems =
+    Array.isArray(order.items) && order.items.length > 0
+      ? order.items
+      : [
+          {
+            id: order.id,
+            maVatTu: order.maVatTu,
+            tenVatTu: order.tenVatTu,
+            mauSac: order.mauSac,
+            quyCach: order.quyCach,
+            donVi: order.donVi || "bộ",
+            soLuong: order.soLuong,
+            donGiaMua: order.donGiaMua,
+            donGiaBan: order.donGiaBan,
+            hinhAnh: "",
+          },
+        ];
+
+  const baseCatalog = readCachedAccessoryInventory(standardCatalog);
+  const bySkuUpper = new Map<string, KhoAccessoryItem>();
+  const byNormName = new Map<string, KhoAccessoryItem>();
+  const normText = (v?: string) =>
+    String(v || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[đĐ]/g, "d")
+      .toLowerCase()
+      .trim();
+
+  for (const item of [...standardCatalog, ...baseCatalog]) {
+    if (!item?.maVT) continue;
+    const upper = item.maVT.trim().toUpperCase();
+    bySkuUpper.set(upper, item);
+    if (item.tenVT) byNormName.set(normText(item.tenVT), item);
+  }
+
+  // Gom số lượng nhập theo SKU
+  const aggregated = new Map<
+    string,
+    { sku: string; tenVT: string; qty: number; dvt: string; donGia: number }
+  >();
+  const unmatchedItems: string[] = [];
+
+  for (const row of rawItems) {
+    const qty = roundAccessoryQty(Number(row.soLuong) || 0);
+    if (qty <= 0) continue;
+    const rawSku = String(row.maVatTu || "").trim().toUpperCase();
+    const matched =
+      (rawSku ? bySkuUpper.get(rawSku) : undefined) ||
+      (row.tenVatTu ? byNormName.get(normText(row.tenVatTu)) : undefined);
+    const resolvedSku = (matched?.maVT || rawSku).trim().toUpperCase();
+
+    if (!resolvedSku) {
+      unmatchedItems.push(row.tenVatTu || "Vật tư chưa có SKU");
+      continue;
+    }
+
+    const prev = aggregated.get(resolvedSku);
+    if (prev) {
+      prev.qty = roundAccessoryQty(prev.qty + qty);
+    } else {
+      aggregated.set(resolvedSku, {
+        sku: matched?.maVT || resolvedSku,
+        tenVT: matched?.tenVT || row.tenVatTu || resolvedSku,
+        qty,
+        dvt: matched?.dvt || row.donVi || "bộ",
+        donGia: Number(row.donGiaMua ?? matched?.donGia) || 0,
+      });
+    }
+  }
+
+  const importedItems: NhapKhoFromPoResult["importedItems"] = [];
+  const errors: string[] = [];
+  const tonKhoSauNhap: Record<string, number> = {};
+  const hasLiveSession = isSupabaseEnabled && Boolean(supabase) && !LOCAL_ACCOUNT_MODE;
+  const nowIso = new Date().toISOString();
+  const todayYmd = nowIso.slice(0, 10);
+  const localTxToAppend: Parameters<typeof appendLocalAccessoryTransactions>[0] = [];
+
+  const skusToFetch = Array.from(aggregated.values()).map((x) => x.sku);
+  const remoteStockBySku = new Map<string, number>();
+
+  if (hasLiveSession && supabase && skusToFetch.length > 0) {
+    const { data: rows, error: selErr } = await supabase
+      .from("kho")
+      .select("sku, ton_kho")
+      .in("sku", skusToFetch);
+    if (!selErr && Array.isArray(rows)) {
+      for (const r of rows as { sku?: string | null; ton_kho?: number | null }[]) {
+        if (r.sku) {
+          remoteStockBySku.set(r.sku.trim().toUpperCase(), Number(r.ton_kho) || 0);
+        }
+      }
+    }
+  }
+
+  for (const entry of aggregated.values()) {
+    const upper = entry.sku.trim().toUpperCase();
+    const cachedItem = bySkuUpper.get(upper);
+    const hasRemote = remoteStockBySku.has(upper);
+
+    if (!cachedItem && !hasRemote) {
+      unmatchedItems.push(`${entry.tenVT} (${entry.sku})`);
+      continue;
+    }
+
+    const tonCu = hasRemote
+      ? remoteStockBySku.get(upper)!
+      : Math.max(0, Number(cachedItem?.tonKho) || 0);
+    const tonMoi = roundAccessoryQty(tonCu + entry.qty);
+
+    if (hasLiveSession && supabase) {
+      if (hasRemote) {
+        const { error: updErr } = await supabase
+          .from("kho")
+          .update({ ton_kho: tonMoi, updated_at: nowIso })
+          .eq("sku", entry.sku);
+        if (updErr) {
+          errors.push(`${entry.tenVT}: ${updErr.message}`);
+          continue;
+        }
+      } else {
+        unmatchedItems.push(`${entry.tenVT} (${entry.sku})`);
+        continue;
+      }
+
+      const txPayload = {
+        id: `GD-NHAP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+        ngay: todayYmd,
+        loai: "NHAP",
+        loai_kho: "phu-lieu",
+        ma_vt: entry.sku,
+        ten_vt: entry.tenVT,
+        so_luong: entry.qty,
+        don_vi: entry.dvt,
+        don_gia: entry.donGia,
+        thanh_tien: Math.round(entry.qty * entry.donGia),
+        nguoi_thuc_hien: nguoiThucHien,
+        ghi_chu: `Nhập kho Bo/NVT từ phiếu đặt NCC ${order.maPhieu}`,
+      };
+      await supabase
+        .from("giao_dich_kho")
+        .insert(txPayload)
+        .then(({ error }) => {
+          if (error) {
+            console.warn(`[nhapKhoTuPhieuDatNcc] Lỗi ghi giao dịch kho ${entry.sku}:`, error.message);
+          }
+        });
+    } else {
+      localTxToAppend.push({
+        id: `GD-NHAP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+        ngay: todayYmd,
+        loai: "NHAP",
+        loaiKho: "phu-lieu",
+        maVT: entry.sku,
+        tenVT: entry.tenVT,
+        soLuong: entry.qty,
+        donVi: entry.dvt,
+        donGia: entry.donGia,
+        thanhTien: Math.round(entry.qty * entry.donGia),
+        nguoiThucHien: nguoiThucHien,
+        ghiChu: `Nhập kho Bo/NVT từ phiếu đặt NCC ${order.maPhieu}`,
+      });
+    }
+
+    tonKhoSauNhap[entry.sku] = tonMoi;
+    importedItems.push({
+      sku: entry.sku,
+      tenVT: entry.tenVT,
+      qtyAdded: entry.qty,
+      tonMoi,
+      dvt: entry.dvt,
+    });
+  }
+
+  if (localTxToAppend.length > 0) {
+    appendLocalAccessoryTransactions(localTxToAppend);
+  }
+  if (Object.keys(tonKhoSauNhap).length > 0) {
+    applyStockUpdatesToAccessoryCache(tonKhoSauNhap, standardCatalog);
+  }
+
+  return {
+    alreadyImported: false,
+    importedItems,
+    unmatchedItems,
+    errors,
+    tonKhoSauNhap,
   };
 }
 

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getRemainingOrderQtyForLine, phanTichVatTuLenhCat, tinhTongHopThieuVatTuToanCuc, type KhoVatTuInput, type NhaCungCapSummary } from "./dieu-phoi-vat-tu";
+import {
+  danhGiaRuiRoTienDoBo,
+  extractPoLenhCatIds,
+  getRemainingOrderQtyForLine,
+  phanBoTonKhoKhaDungChoDanhSach,
+  phanTichVatTuLenhCat,
+  tinhTongHopThieuVatTuToanCuc,
+  type KhoVatTuInput,
+  type NhaCungCapSummary,
+} from "./dieu-phoi-vat-tu";
 import type { LenhCat } from "./data/lenh-cat-store";
 import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 
@@ -397,4 +406,209 @@ test("chong dat trung bo theo PO da mo va co lap theo lenhCatId", () => {
   });
   assert.equal(kqAfterDelete.boItems[0].dsPhieuDatOpen.length, 0);
   assert.equal(getRemainingOrderQtyForLine(kqAfterDelete.boItems[0]), 150);
+});
+
+test("phanBoTonKhoKhaDungChoDanhSach giu cho theo hanHoanThanh som nhat truoc (Available-to-Promise)", () => {
+  // Kho BO-14 dang co 100 bo; LC-A (han 2026-12-15) can 80, LC-B (han 2026-12-25) can 80
+  const lcB = makeLenhCat({
+    id: "LC-B",
+    loaiSP: "AoTru",
+    hanHoanThanh: "2026-12-25",
+    dsPhuLieu: [{ maPL: "BO-14", tenPL: "Bo Cổ Trơn - ĐEN THƯỜNG", soLuong: 80, donGia: 6000, dvt: "bộ" }],
+  });
+  const lcA = makeLenhCat({
+    id: "LC-A",
+    loaiSP: "AoTru",
+    hanHoanThanh: "2026-12-15",
+    dsPhuLieu: [{ maPL: "BO-14", tenPL: "Bo Cổ Trơn - ĐEN THƯỜNG", soLuong: 80, donGia: 6000, dvt: "bộ" }],
+  });
+
+  const bdB = phanTichVatTuLenhCat(lcB, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+  });
+  const bdA = phanTichVatTuLenhCat(lcA, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+  });
+
+  // Truoc khi giu cho: ca 2 deu tuong du kho (100 >= 80)
+  assert.equal(bdA.isDuBoTheoKho, true);
+  assert.equal(bdB.isDuBoTheoKho, true);
+
+  const allocated = phanBoTonKhoKhaDungChoDanhSach([
+    { lc: lcB, bd: bdB },
+    { lc: lcA, bd: bdA },
+  ]);
+
+  const resA = allocated.find((x) => x.lc.id === "LC-A")!.bd;
+  const resB = allocated.find((x) => x.lc.id === "LC-B")!.bd;
+
+  assert.equal(resA.isDuBoTheoKho, true);
+  assert.equal(resA.boItems[0].tonKhaDung, 100);
+  assert.equal(resA.boItems[0].daGiuChoLenhTruoc, 0);
+  assert.equal(resA.boItems[0].thieu, 0);
+
+  assert.equal(resB.isDuBoTheoKho, false);
+  assert.equal(resB.boItems[0].tonKhoGoc, 100);
+  assert.equal(resB.boItems[0].daGiuChoLenhTruoc, 80);
+  assert.equal(resB.boItems[0].tonKhaDung, 20);
+  assert.equal(resB.boItems[0].thieu, 60);
+  assert.equal(resB.tongBoThieu, 60);
+});
+
+test("danhGiaRuiRoTienDoBo canh bao cham han may (< 3 ngay hoac tre han)", () => {
+  const mkBoLine = (ngayGiao: string) => [
+    {
+      key: "bo::BO-14",
+      nhom: "bo" as const,
+      sku: "BO-14",
+      tenVT: "Bo Cổ Trơn - ĐEN THƯỜNG",
+      mauSac: "ĐEN THƯỜNG",
+      dvt: "bộ",
+      donGia: 6000,
+      canDung: 150,
+      tonKho: 0,
+      thieu: 150,
+      tonSauKhiTru: -150,
+      trangThai: "thieu" as const,
+      matchedInKho: true,
+      nguonTrichXuat: "bom_lenh_cat" as const,
+      dsMauLienQuan: [],
+      nccGoiY: [],
+      daDatNccSL: 150,
+      dsPhieuDatOpen: [
+        { maPhieu: "PDN-SAT-HAN", trangThai: "Đã gửi NCC" as const, soLuong: 150, ngayGiao },
+      ],
+    },
+  ];
+
+  const satHan = danhGiaRuiRoTienDoBo({
+    hanHoanThanh: "2026-12-20",
+    boItems: mkBoLine("2026-12-18"),
+  });
+  assert.equal(satHan.level, "sat_han");
+  assert.equal(satHan.daysDiff, 2);
+  assert.equal(satHan.urgentMaPhieu, "PDN-SAT-HAN");
+
+  const treHan = danhGiaRuiRoTienDoBo({
+    hanHoanThanh: "2026-12-20",
+    boItems: mkBoLine("2026-12-22"),
+  });
+  assert.equal(treHan.level, "nguy_hiem");
+  assert.equal(treHan.daysDiff, -2);
+
+  const anToan = danhGiaRuiRoTienDoBo({
+    hanHoanThanh: "2026-12-20",
+    boItems: mkBoLine("2026-12-10"),
+  });
+  assert.equal(anToan.level, "on_track");
+  assert.equal(anToan.daysDiff, 10);
+});
+
+test("PO dat gop nhieu lenh cat (lenhCatIds + lenhCatBreakdowns) doi chieu dung so luong cho tung lenh", () => {
+  const poGop: PhieuDatNccPhuLieu = {
+    id: "po-gop",
+    maPhieu: "PDN-GOP-01",
+    ngayDat: "2026-12-08",
+    ngayGiao: "2026-12-13",
+    nguoiTao: "Hồ Minh Sang",
+    maKhachHang: "",
+    maNcc: "NCC-006",
+    maVatTu: "BO-14",
+    tenVatTu: "Bo Cổ Trơn - ĐEN THƯỜNG",
+    mauSac: "ĐEN THƯỜNG",
+    quyCach: "Bo cổ",
+    donVi: "bộ",
+    soLuong: 100,
+    donGiaMua: 6000,
+    donGiaBan: 0,
+    phiVanChuyen: 0,
+    chiPhiKhac: 0,
+    thueVat: 0,
+    giaoThangKhach: false,
+    diaChiGiao: "",
+    ghiChu: "Đặt gộp 2 lệnh cắt (LC-1, LC-2)",
+    lenhCatIds: ["LC-1", "LC-2"],
+    lenhCatBreakdowns: [
+      { lenhCatId: "LC-1", sku: "BO-14", soLuong: 40 },
+      { lenhCatId: "LC-2", sku: "BO-14", soLuong: 60 },
+    ],
+    hinhAnh: [],
+    trangThai: "Đã gửi NCC",
+    createdAt: "2026-12-08T00:00:00Z",
+  };
+
+  assert.deepEqual(extractPoLenhCatIds(poGop), ["LC-1", "LC-2"]);
+
+  const lc1 = makeLenhCat({
+    id: "LC-1",
+    loaiSP: "AoTru",
+    dsPhuLieu: [{ maPL: "BO-14", tenPL: "Bo Cổ Trơn - ĐEN THƯỜNG", soLuong: 140, donGia: 6000, dvt: "bộ" }],
+  });
+  const lc2 = makeLenhCat({
+    id: "LC-2",
+    loaiSP: "AoTru",
+    dsPhuLieu: [{ maPL: "BO-14", tenPL: "Bo Cổ Trơn - ĐEN THƯỜNG", soLuong: 160, donGia: 6000, dvt: "bộ" }],
+  });
+
+  const kq1 = phanTichVatTuLenhCat(lc1, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+    phieuDatNccList: [poGop],
+  });
+  const kq2 = phanTichVatTuLenhCat(lc2, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+    phieuDatNccList: [poGop],
+  });
+
+  assert.equal(kq1.boItems[0].daDatNccSL, 40);
+  assert.equal(getRemainingOrderQtyForLine(kq1.boItems[0]), 0);
+  assert.equal(kq2.boItems[0].daDatNccSL, 60);
+  assert.equal(getRemainingOrderQtyForLine(kq2.boItems[0]), 0);
+});
+
+test("resolveMauDisplayName va khop anh kho khi mau.ten bi trong giong LC-2026-0375", () => {
+  const lc = makeLenhCat({
+    id: "LC-2026-0375",
+    loaiSP: "BoTru",
+    dsMau: [
+      {
+        ten: "",
+        maVai: "VAI-01",
+        dinhMuc: 0.25,
+        slDuKien: 80,
+        maVaiQuan: "VAI-14",
+        dinhMucQuan: 0.2,
+        ghiChu: "",
+        img: "https://example.com/ao-1.jpg",
+        imgQuan: "https://example.com/quan-1.jpg",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["ĐEN THƯỜNG"],
+        phanBoSize: [],
+      },
+    ],
+    dsPhuLieu: [
+      { maPL: "BO-14", tenPL: "Bo Cổ Trơn - ĐEN THƯỜNG", soLuong: 80, donGia: 6000, dvt: "bộ" },
+    ],
+  });
+
+  const kq = phanTichVatTuLenhCat(lc, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+  });
+
+  const v01 = kq.vaiItems.find((v) => v.sku === "VAI-01");
+  assert.equal(v01?.mauAoChiTiet?.[0]?.tenMau, "TRẮNG");
+  assert.ok(v01?.hinhAnhVatTu?.includes("vai-01.jpg"));
+
+  const bo14 = kq.boItems.find((b) => b.sku === "BO-14");
+  assert.equal(bo14?.mauAoChiTiet?.[0]?.tenMau, "TRẮNG");
+  assert.equal(bo14?.hinhAnhVatTu, "https://example.com/bo-14.jpg");
 });

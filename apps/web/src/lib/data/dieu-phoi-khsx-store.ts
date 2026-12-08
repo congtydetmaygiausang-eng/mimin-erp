@@ -14,10 +14,12 @@ import {
 } from "@/lib/inventory-engine";
 import {
   KHO_PHU_LIEU_UPDATED_EVENT,
+  PL_IMAGES_KEY,
   readCachedAccessoryInventory,
   readImagesAccessoryCache,
 } from "@/lib/kho-phu-lieu-deduct";
 import { parseAccessoryNote } from "@/app/(main)/kho-phu-lieu/accessory-utils";
+import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
 import { phanTichVatTuLenhCat, type KhoVatTuInput } from "@/lib/dieu-phoi-vat-tu";
 
 export type TrangThaiVatTu = "tu_dong" | "du_vai" | "thieu_vai" | "cho_nhap";
@@ -182,23 +184,48 @@ export function useDieuPhoiKHSX(
   const loadLiveKho = useCallback(async () => {
     setLoadingKho(true);
     try {
-      // 1. Kho Vải (live Supabase + inventory-engine localStorage)
+      // 1. Kho Vải (live Supabase + inventory-engine localStorage + custom Kho Vải images)
       if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
         await syncInventoryWithSupabase();
       }
+      let vaiCustomImages: Record<string, string> = {};
+      if (typeof window !== "undefined") {
+        try {
+          const rawVaiImgs = localStorage.getItem("mimin_kho_vai_images");
+          if (rawVaiImgs) vaiCustomImages = JSON.parse(rawVaiImgs) || {};
+        } catch {}
+      }
       const syncedVai = getAllInventory();
-      if (syncedVai.length > 0) {
-        setLiveKhoVai(syncedVai);
-      } else {
-        setLiveKhoVai(KHO_VAI);
+      const rawVaiSource = syncedVai.length > 0 ? syncedVai : KHO_VAI;
+      const hydratedVai = rawVaiSource.map((v) => {
+        const customOrRemote =
+          vaiCustomImages[v.maVT] ||
+          (v as { imageUrl?: string }).imageUrl ||
+          v.hinhAnh ||
+          "";
+        const colorHint = v.mauSac || v.tenVT;
+        const resolvedImg =
+          customOrRemote && !isMismatchedLegacySwatch(customOrRemote, colorHint, v.maVT)
+            ? customOrRemote
+            : getFabricSwatchImage(colorHint, v.maVT);
+        return { ...v, imageUrl: resolvedImg, hinhAnh: resolvedImg };
+      });
+      setLiveKhoVai(hydratedVai);
+
+      const vaiImageBySku = new Map<string, string>();
+      for (const v of hydratedVai) {
+        const img = (v as { imageUrl?: string }).imageUrl || v.hinhAnh;
+        if (v.maVT && img) vaiImageBySku.set(v.maVT.trim().toUpperCase(), img);
       }
 
-      // 2. Kho Phụ Liệu (bắt đầu từ local cache + bản đồ ảnh đã đồng bộ)
+      // 2. Kho Phụ Liệu (từ local cache + bản đồ ảnh + đồng bộ toàn bộ ảnh ghi_chu trên Supabase)
       const cachedImages = readImagesAccessoryCache();
       const cachedPl = readCachedAccessoryInventory(KHO_VAT_TU as any) as unknown as KhoVatTuInput[];
       const mergedMap = new Map<string, KhoVatTuInput>();
+      const standardFallbackImg = new Map<string, string>();
       for (const item of KHO_VAT_TU) {
         const skuUpper = item.maVT.trim().toUpperCase();
+        if (item.hinhAnh) standardFallbackImg.set(skuUpper, item.hinhAnh);
         mergedMap.set(skuUpper, {
           maVT: item.maVT,
           tenVT: item.tenVT,
@@ -208,7 +235,7 @@ export function useDieuPhoiKHSX(
           donGia: item.donGia,
           tonKho: item.tonKho,
           tonToiThieu: item.tonToiThieu,
-          hinhAnh: item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || "",
+          hinhAnh: cachedImages[item.maVT] || cachedImages[skuUpper] || item.hinhAnh || "",
         });
       }
       for (const item of cachedPl) {
@@ -223,6 +250,7 @@ export function useDieuPhoiKHSX(
 
       if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
         const remotePl: KhoVatTuInput[] = [];
+        const remoteSkus: string[] = [];
         for (let offset = 0; ; offset += 1000) {
           const { data, error } = await supabase
             .from("kho")
@@ -235,6 +263,7 @@ export function useDieuPhoiKHSX(
             const sku = String(r.sku || "").trim();
             if (!sku) continue;
             const skuUpper = sku.toUpperCase();
+            remoteSkus.push(sku);
             remotePl.push({
               maVT: sku,
               tenVT: String(r.ten_vt || sku),
@@ -258,24 +287,63 @@ export function useDieuPhoiKHSX(
           mergedMap.set(item.maVT.trim().toUpperCase(), item);
         }
 
-        // Tải nhanh URL ảnh cho các mã BO-* và NUT-* chuẩn (đều dùng https URL nhẹ, tránh tải base64 lớn)
-        const { data: lightImgRows } = await supabase
-          .from("kho")
-          .select("sku, ghi_chu")
-          .or("sku.like.BO-%,sku.like.NUT-%")
-          .limit(120);
-        if (Array.isArray(lightImgRows)) {
-          for (const r of lightImgRows as { sku?: string | null; ghi_chu?: string | null }[]) {
-            const skuKey = String(r.sku || "").trim().toUpperCase();
-            if (!skuKey) continue;
-            const { imageUrl } = parseAccessoryNote(r.ghi_chu);
-            if (imageUrl) {
-              const cur = mergedMap.get(skuKey);
-              if (cur) {
-                mergedMap.set(skuKey, { ...cur, hinhAnh: imageUrl });
+        // Hydrate toàn bộ ảnh ghi_chu từ Supabase kho cho tất cả SKU Kho Phụ Liệu (không chỉ BO-/NUT-)
+        const chunks: string[][] = [];
+        for (let i = 0; i < remoteSkus.length; i += 40) {
+          chunks.push(remoteSkus.slice(i, i + 40));
+        }
+        let nextIdx = 0;
+        const freshImages: Record<string, string> = { ...cachedImages };
+        const workerCount = Math.min(4, chunks.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (nextIdx < chunks.length) {
+              const batchSkus = chunks[nextIdx++];
+              try {
+                const { data: noteRows, error: noteErr } = await supabase!
+                  .from("kho")
+                  .select("sku, ghi_chu")
+                  .in("sku", batchSkus);
+                if (!noteErr && Array.isArray(noteRows)) {
+                  for (const nr of noteRows as { sku?: string | null; ghi_chu?: string | null }[]) {
+                    const rawSku = String(nr.sku || "").trim();
+                    const skuKey = rawSku.toUpperCase();
+                    if (!skuKey) continue;
+                    const { imageUrl } = parseAccessoryNote(nr.ghi_chu);
+                    const cur = mergedMap.get(skuKey);
+                    if (!cur) continue;
+                    const colorHint = cur.mauSac || cur.tenVT;
+                    const vaiNumMatch = skuKey.match(/^(?:BO|NUT)-(\d{2})$/);
+                    const pairedVaiImg = vaiNumMatch ? vaiImageBySku.get(`VAI-${vaiNumMatch[1]}`) : undefined;
+                    let resolvedImg = "";
+                    if (imageUrl && !isMismatchedLegacySwatch(imageUrl, colorHint, rawSku)) {
+                      resolvedImg = imageUrl;
+                    } else if (skuKey.startsWith("BO-") || skuKey.startsWith("NUT-")) {
+                      const cand = pairedVaiImg || cur.hinhAnh || standardFallbackImg.get(skuKey) || "";
+                      resolvedImg =
+                        cand && !isMismatchedLegacySwatch(cand, colorHint, rawSku)
+                          ? cand
+                          : getFabricSwatchImage(colorHint, rawSku);
+                    } else if (cur.hinhAnh) {
+                      resolvedImg = cur.hinhAnh;
+                    }
+                    mergedMap.set(skuKey, { ...cur, hinhAnh: resolvedImg });
+                    if (resolvedImg && !resolvedImg.startsWith("data:")) {
+                      freshImages[rawSku] = resolvedImg;
+                      freshImages[skuKey] = resolvedImg;
+                    }
+                  }
+                }
+              } catch {
+                // Bỏ qua chunk lỗi tải nặng để không chặn hiển thị
               }
             }
-          }
+          })
+        );
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(PL_IMAGES_KEY, JSON.stringify(freshImages));
+          } catch {}
         }
       }
 
