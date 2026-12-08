@@ -327,7 +327,9 @@ export function detectOrderItemBrand(
   spList?: ProductBrandLookup[],
   fallbackBrand: ThuongHieuOrder = "Polomimin"
 ): ThuongHieuOrder {
-  const explicit = normalizeThuongHieuOrder(item.thuongHieuSP);
+  const explicit = normalizeThuongHieuOrder(
+    item.thuongHieuSP ?? (item as { thuongHieuSp?: string }).thuongHieuSp
+  );
   if (explicit) return explicit;
 
   if (spList && spList.length > 0) {

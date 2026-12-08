@@ -5,6 +5,7 @@ import type { LenhCat } from "../../../lib/data/lenh-cat-store";
 import type { PhanCongCongDoan } from "../../../lib/data/cong-no";
 import { computeOrderDashboardAnalytics } from "./don-hang-analytics";
 import { computeTwoBrandReconciliation } from "./don-hang-reconciliation";
+import { detectOrderItemBrand } from "../../../components/order-detail/helpers";
 
 test("mixed-brand order splits proportionally between Polomimin and ManPJ without mixing revenues", () => {
   const mixedOrder: Order = {
@@ -272,4 +273,112 @@ test("computeTwoBrandReconciliation reconciles ManPJ ERP fee, NVL/debt chi-ho vs
   // ERP fee (1.6M) + NVL chi hộ (2.0M) + Stage debt chi hộ (1.0M) + Custody diff (5M - 4M = +1M) + Comm diff (400k - 500k = -100k)
   // = 5,500,000đ
   assert.equal(report.netSettlementManpjOwesPolomimin, 5_500_000);
+});
+
+test("hidden cutting orders (daAn=true) exclude both lenhCat costs and linked phanCong stage debt", () => {
+  const report = computeTwoBrandReconciliation({
+    orders: [],
+    lenhCats: [
+      {
+        id: "LC-HIDDEN-1",
+        loaiLenh: "HangNha",
+        thuongHieu: "Polomimin",
+        loaiSP: "BoTru",
+        maSP: "M01",
+        tenSP: "Bộ Ẩn",
+        tongSL: 100,
+        hanHoanThanh: "2026-11-30",
+        tiLeSize: "1:1",
+        dsMau: [],
+        dsPhuLieu: [],
+        phanCong: [],
+        chiPhiCoDinh: {},
+        ngayTao: "2026-11-15",
+        daAn: true,
+        bangCOGS: {
+          tongTienVai: 5_000_000,
+          tongTienPhuLieu: 500_000,
+          giaCong1SP: 10_000,
+          tongChiPhiCoDinh: 200_000,
+          giaVonBinhQuan: 67_000,
+        },
+      } as unknown as LenhCat,
+    ],
+    phanCongList: [
+      {
+        id: "PC-HIDDEN-1",
+        lenhCatId: "LC-HIDDEN-1",
+        congDoan: "May áo",
+        nguoiPhuTrach: { loai: "Đối tác gia công", ma: "GC-TRU-001", ten: "Chị Liễu" },
+        donGiaGiao: 15_000,
+        soLuongGiao: 100,
+        donVi: "cái",
+        ngayGiao: "2026-11-15",
+        ngayXongDuKien: "2026-11-20",
+        trangThai: "Hoàn thành",
+        daThanhToan: 0,
+      },
+    ],
+    granularity: "day",
+    year: 2026,
+    month: 11,
+  });
+
+  assert.equal(report.polomimin.lenhCatCount, 0);
+  assert.equal(report.polomimin.materialCost, 0);
+  assert.equal(report.polomimin.stageDebtTotal, 0);
+  assert.equal(report.polomimin.estimatedNetMargin, 0);
+});
+
+test("detectOrderItemBrand handles snakeToCamel thuongHieuSp key from Supabase", () => {
+  const brand = detectOrderItemBrand({
+    spId: "CUSTOM-1",
+    spTen: "Áo mẫu chưa gán danh mục",
+    thuongHieuSp: "ManPJ",
+  } as unknown as Order["items"][number]);
+  assert.equal(brand, "ManPJ");
+});
+
+test("ManPJ staff selling Polomimin order updates crossSelling.manpjTeamSoldPolo and deducts commission", () => {
+  const report = computeTwoBrandReconciliation({
+    orders: [
+      {
+        id: "o-mpj-sell-polo",
+        maDH: "DH-2026-11-28-001",
+        ngayDat: "2026-11-28",
+        ngayGiao: "2026-11-30",
+        khachHang: "Khách Sỉ C",
+        sdt: "0903",
+        thuongHieu: "Polomimin",
+        nguoiBan: "Sale Man PJ",
+        thuongHieuNhanSu: "ManPJ",
+        tyLeHoaHongBanCheo: 8,
+        thanhTien: 10_000_000,
+        trangThai: "Đã duyệt",
+        items: [
+          {
+            id: "it-1",
+            spId: "M04",
+            spTen: "Bộ Tròn Mimin M04",
+            soLuong: 100,
+            donGia: 100_000,
+            thanhTien: 10_000_000,
+            thuongHieuSP: "Polomimin",
+          },
+        ],
+        payments: [],
+      },
+    ],
+    lenhCats: [],
+    phanCongList: [],
+    granularity: "day",
+    year: 2026,
+    month: 11,
+  });
+
+  assert.equal(report.crossSelling.manpjTeamSoldPoloOrders, 1);
+  assert.equal(report.crossSelling.manpjTeamSoldPoloRevenue, 10_000_000);
+  assert.equal(report.crossSelling.manpjTeamCommissionEarned, 800_000);
+  assert.equal(report.crossSelling.rows[0].direction, "manpj-sold-polo");
+  assert.equal(report.netSettlementManpjOwesPolomimin, -800_000);
 });
