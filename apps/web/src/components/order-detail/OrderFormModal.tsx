@@ -1054,6 +1054,42 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
           </div>
         </div>
 
+        {(() => {
+          const salesTeam = normalizeThuongHieuOrder(order.thuongHieuNhanSu) || currentBrand;
+          const brandSplit = splitOrderRevenueByBrand(order, dsKhachHang, dsSanPham);
+          const hasPoloProducts =
+            brandSplit.polomiminRevenue > 0 ||
+            (order.items.length === 0 && currentBrand === "Polomimin");
+          const hasManpjProducts =
+            brandSplit.manpjRevenue > 0 ||
+            (order.items.length === 0 && currentBrand === "ManPJ");
+          const manpjSoldPolo = salesTeam === "ManPJ" && hasPoloProducts;
+          const poloSoldManpj = salesTeam === "Polomimin" && hasManpjProducts;
+
+          if (manpjSoldPolo || poloSoldManpj) {
+            return (
+              <div className="rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/30 px-3 py-2 text-[11px] text-violet-900 dark:text-violet-200 flex items-start gap-2">
+                <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0 text-violet-600" />
+                <div>
+                  <b>Đang ghi nhận Bán chéo thương hiệu:</b>{" "}
+                  {manpjSoldPolo && poloSoldManpj
+                    ? "Đơn hỗn hợp có cả hàng Polomimin & Man PJ."
+                    : manpjSoldPolo
+                      ? "Nhân sự Man PJ đang bán sản phẩm của Polomimin."
+                      : "Nhân sự Polomimin đang bán sản phẩm của Man PJ."}{" "}
+                  Số liệu sẽ tự động thống kê vào mục <b>Theo dõi Bán chéo 2 chiều</b> &amp; cấn trừ cuối kỳ ở trang Đơn hàng.
+                </div>
+              </div>
+            );
+          }
+          return (
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              Lưu ý: Nếu nhân sự <b>Man PJ</b> bán hàng <b>Polomimin</b> (hoặc ngược lại), hãy chọn đúng team của Sale ở mục{" "}
+              <b>Nhân sự thuộc team</b> để hệ thống tách bảng đối soát bán chéo cuối tháng.
+            </div>
+          );
+        })()}
+
         <div className="pt-1">
           <label className="block text-xs font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
             Ghi chú đơn hàng

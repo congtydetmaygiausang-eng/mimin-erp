@@ -278,6 +278,7 @@ export function computeTwoBrandReconciliation(params: {
   for (const p of phanCongList) {
     const lenhKey = (p.lenhCatId || "").trim().toUpperCase();
     const lc = lenhKey ? lenhMap.get(lenhKey) : undefined;
+    if (lc?.daAn) continue;
     const refDate = lc?.ngayTao || lc?.ngayBatDau || p.ngayGiao;
     if (!inPeriod(refDate)) continue;
 

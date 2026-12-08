@@ -202,16 +202,23 @@ export function DonHangReconciliationPanel({
                 <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                   <div className="text-[11px] text-slate-500">NVL + Cố định SX nhà</div>
                   <div className="text-sm font-bold text-slate-800 dark:text-slate-100 mt-0.5">{formatVND(polomimin.materialCost + polomimin.fixedCost)}</div>
-                  <div className="text-[10px] text-slate-400">NVL: {formatVNDShort(polomimin.materialCost)}</div>
+                  <div className="text-[10px] text-slate-400">
+                    {polomimin.lenhCatCount === 0
+                      ? "0 lệnh SX nhà tạo trong kỳ"
+                      : `NVL: ${formatVNDShort(polomimin.materialCost)} · Cố định: ${formatVNDShort(polomimin.fixedCost)}`}
+                  </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                   <div className="text-[11px] text-slate-500">Công nợ gia công Polomimin</div>
                   <div className="text-sm font-bold text-rose-600 mt-0.5">{formatVND(polomimin.stageDebtTotal)}</div>
-                  <div className="text-[10px] text-slate-400">Còn nợ xưởng: {formatVNDShort(polomimin.stageDebtRemain)}</div>
+                  <div className="text-[10px] text-slate-400">Từ công nợ công đoạn · Còn nợ xưởng: {formatVNDShort(polomimin.stageDebtRemain)}</div>
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-700 dark:text-slate-200">Lãi gộp ước tính (DT − NVL − Gia công − Cố định):</span>
+              <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-bold text-slate-700 dark:text-slate-200">Lãi gộp ước tính (DT − NVL − Gia công − Cố định):</div>
+                  <div className="text-[10px] text-slate-400">Đối chiếu DT đơn hàng trong kỳ trừ chi phí Lệnh cắt &amp; Gia công cùng kỳ</div>
+                </div>
                 <span className={`text-sm font-extrabold ${polomimin.estimatedNetMargin >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
                   {formatVND(polomimin.estimatedNetMargin)}
                 </span>

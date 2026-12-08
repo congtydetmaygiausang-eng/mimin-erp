@@ -198,6 +198,14 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         }
         return [];
       };
+      const normalizedItems = safeParseArr(row.items).map((it: any) => {
+        if (!it || typeof it !== "object") return it;
+        if (it.thuongHieuSp !== undefined && it.thuongHieuSP === undefined) {
+          const { thuongHieuSp, ...rest } = it;
+          return { ...rest, thuongHieuSP: thuongHieuSp };
+        }
+        return it;
+      });
       const mapped = {
         ...row,
         shipping,
@@ -209,13 +217,14 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         nguoiBanMa,
         thuongHieuNhanSu,
         tyLeHoaHongBanCheo: tyLeHoaHongBanCheo !== undefined ? Number(tyLeHoaHongBanCheo) : undefined,
-        items: safeParseArr(row.items),
+        items: normalizedItems,
         payments: safeParseArr(row.payments),
       };
       
       // Fix acronyms that get mangled by snakeToCamel (e.g. ma_dh -> maDh -> maDH)
       if (mapped.maDh !== undefined) { mapped.maDH = mapped.maDh; delete mapped.maDh; }
       if (mapped.tongSl !== undefined) { mapped.tongSL = mapped.tongSl; delete mapped.tongSl; }
+      if (mapped.loaiSp !== undefined) { mapped.loaiSP = mapped.loaiSp; delete mapped.loaiSp; }
       // Fallback for loaiDon
       if (mapped.loaiDonHang === undefined && mapped.loaiDon !== undefined) mapped.loaiDonHang = mapped.loaiDon;
       
