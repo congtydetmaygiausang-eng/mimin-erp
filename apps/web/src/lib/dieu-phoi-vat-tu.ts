@@ -1,5 +1,6 @@
 import type { LenhCat, MauVai } from "./data/lenh-cat-store";
 import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
+import { getFabricSwatchImage } from "./fabric-swatches";
 
 export type KhoVatTuInput = {
   maVT: string;
@@ -59,6 +60,9 @@ export type VatTuKhoLine = {
   daDatNccSL: number;
   dsPhieuDatOpen: { maPhieu: string; trangThai: string; ngayGiao: string; soLuong: number }[];
   nccGoiY: NhaCungCapSummary[];
+  tonKhoGoc?: number;
+  daGiuChoLenhTruoc?: number;
+  tonKhaDung?: number;
 };
 
 export type PhanTichVatTuLenhCat = {
@@ -93,8 +97,18 @@ export type TongHopVatTuCanDatItem = {
   daDatNccSL: number;
   soLenhAnhHuong: number;
   dsLenhCatIds: string[];
+  dsLenhCatChiTiet?: { lenhCatId: string; thieu: number; daDatNccSL: number }[];
   nccGoiY: NhaCungCapSummary[];
 };
+
+export type BoDeadlineRiskLevel = "on_track" | "sat_han" | "nguy_hiem";
+
+export interface BoDeadlineRiskInfo {
+  level: BoDeadlineRiskLevel;
+  daysDiff: number | null;
+  label: string;
+  urgentMaPhieu?: string;
+}
 
 const OPEN_PO_STATUSES = new Set(["Đã gửi NCC", "NCC xác nhận", "Đang dệt"]);
 
@@ -350,12 +364,28 @@ function findMatchingNcc(
   return results.slice(0, 3);
 }
 
-function extractPoLenhCatId(order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "ghiChu">): string {
-  const direct = String(order.lenhCatId || "").trim().toUpperCase();
-  if (direct) return direct;
+export function extractPoLenhCatIds(
+  order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "lenhCatIds" | "ghiChu">
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const push = (val?: string | null) => {
+    const clean = String(val || "").trim().toUpperCase();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    result.push(clean);
+  };
+
+  push(order.lenhCatId);
+  if (Array.isArray(order.lenhCatIds)) {
+    for (const id of order.lenhCatIds) push(id);
+  }
   const note = String(order.ghiChu || "");
-  const m = note.match(/\b(LC-\d{4}-\d{3,6})\b/i);
-  return m ? m[1].toUpperCase() : "";
+  const matches = note.match(/\bLC-\d{4}-\d{3,6}\b/gi);
+  if (matches) {
+    for (const m of matches) push(m);
+  }
+  return result;
 }
 
 /**
@@ -383,11 +413,20 @@ function findOpenPurchaseOrders(
 
   for (const order of openOrders) {
     if (!OPEN_PO_STATUSES.has(order.trangThai)) continue;
-    const poLcId = extractPoLenhCatId(order);
-    if (normTargetLc && poLcId !== normTargetLc) continue;
+    const poLcIds = extractPoLenhCatIds(order);
+    if (normTargetLc && !poLcIds.includes(normTargetLc)) continue;
     let matchedQty = 0;
 
-    if (Array.isArray(order.items) && order.items.length > 0) {
+    if (normTargetLc && Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 0) {
+      for (const bd of order.lenhCatBreakdowns) {
+        if (String(bd.lenhCatId || "").trim().toUpperCase() !== normTargetLc) continue;
+        const bSku = String(bd.sku || "").trim().toUpperCase();
+        const bName = normalizeMaterialText(bd.tenVT);
+        if ((cleanSku && bSku === cleanSku) || (normName && bName && bName === normName)) {
+          matchedQty += Number(bd.soLuong) || 0;
+        }
+      }
+    } else if (Array.isArray(order.items) && order.items.length > 0) {
       for (const item of order.items) {
         const itemSku = (item.maVatTu || "").trim().toUpperCase();
         const itemName = normalizeMaterialText(item.tenVatTu);
@@ -509,17 +548,31 @@ export function phanTichVatTuLenhCat(
   const dsMauList = lenhCat.dsMau || [];
   const isBoProduct = lenhCat.loaiSP === "BoTru" || lenhCat.loaiSP === "BoCoTron";
 
+  const resolveMauDisplayName = (mau: MauVai, fallbackColor?: string): string => {
+    const raw = (mau.ten || "").trim();
+    if (raw) return raw;
+    const maVaiClean = (mau.maVai || "").trim().toUpperCase();
+    if (maVaiClean && khoVaiBySku.has(maVaiClean)) {
+      const kv = khoVaiBySku.get(maVaiClean)!;
+      return (kv.mauSac || kv.tenVT || maVaiClean).trim();
+    }
+    if (fallbackColor && fallbackColor.trim()) return fallbackColor.trim();
+    return maVaiClean || "";
+  };
+
   const appendMauAoToEntry = (
     target: { dsMau: Set<string>; mauAoMap: Map<string, MauAoBoChiTiet> },
     mau: MauVai,
     qtyOverride?: number,
-    boPhan: "ao" | "quan" | "chung" = "ao"
+    boPhan: "ao" | "quan" | "chung" = "ao",
+    fallbackColor?: string
   ) => {
     if (!mau) return;
-    const label = boPhan === "quan" ? `${mau.ten} (Quần)` : mau.ten;
+    const baseName = resolveMauDisplayName(mau, fallbackColor);
+    const label = boPhan === "quan" ? (baseName ? `${baseName} (Quần)` : "Quần") : baseName;
     if (label) target.dsMau.add(label);
     const chosenImg = boPhan === "quan" ? (mau.imgQuan || mau.img || "") : (mau.img || mau.imgQuan || "");
-    const mapKey = `${mau.maSKU || mau.ten || "mau"}::${boPhan}::${chosenImg}`;
+    const mapKey = `${mau.maSKU || baseName || "mau"}::${boPhan}::${chosenImg}`;
     if (!target.mauAoMap.has(mapKey)) {
       target.mauAoMap.set(mapKey, {
         tenMau: label,
@@ -548,7 +601,7 @@ export function phanTichVatTuLenhCat(
       const detail = `${mau.ten}: ${kgAo}kg (${qty} SP × ${dinhMucAo})`;
       if (existing) {
         existing.canDung = roundQty(existing.canDung + kgAo, 2);
-        appendMauAoToEntry(existing, mau, qty, "ao");
+        appendMauAoToEntry(existing, mau, qty, "ao", matched?.mauSac || matched?.tenVT);
         existing.phanBoDetail.push(detail);
       } else {
         const nextEntry = {
@@ -564,7 +617,7 @@ export function phanTichVatTuLenhCat(
           mauAoMap: new Map<string, MauAoBoChiTiet>(),
           phanBoDetail: [detail],
         };
-        appendMauAoToEntry(nextEntry, mau, qty, "ao");
+        appendMauAoToEntry(nextEntry, mau, qty, "ao", matched?.mauSac || matched?.tenVT);
         vaiMap.set(skuKey, nextEntry);
       }
     }
@@ -580,7 +633,7 @@ export function phanTichVatTuLenhCat(
       const detailQ = `Quần (${mau.ten}): ${kgQuan}kg (${qty} × ${dinhMucQuan})`;
       if (existingQ) {
         existingQ.canDung = roundQty(existingQ.canDung + kgQuan, 2);
-        appendMauAoToEntry(existingQ, mau, qty, "quan");
+        appendMauAoToEntry(existingQ, mau, qty, "quan", matchedQ?.mauSac || matchedQ?.tenVT || mau.tenVaiQuan);
         existingQ.phanBoDetail.push(detailQ);
       } else {
         const nextEntryQ = {
@@ -596,7 +649,7 @@ export function phanTichVatTuLenhCat(
           mauAoMap: new Map<string, MauAoBoChiTiet>(),
           phanBoDetail: [detailQ],
         };
-        appendMauAoToEntry(nextEntryQ, mau, qty, "quan");
+        appendMauAoToEntry(nextEntryQ, mau, qty, "quan", matchedQ?.mauSac || matchedQ?.tenVT || mau.tenVaiQuan);
         vaiMap.set(skuKeyQ, nextEntryQ);
       }
     }
@@ -623,7 +676,7 @@ export function phanTichVatTuLenhCat(
       matchedInKho,
       nguonTrichXuat: entry.nguon,
       dsMauLienQuan: Array.from(entry.dsMau),
-      hinhAnhVatTu: entry.matched?.hinhAnh,
+      hinhAnhVatTu: entry.matched?.hinhAnh || (entry.sku ? getFabricSwatchImage(entry.mauSac || entry.tenVT, entry.sku) : undefined),
       mauAoChiTiet: Array.from(entry.mauAoMap.values()),
       ghiChuChiTiet: entry.phanBoDetail.join(" · "),
       daDatNccSL: poInfo.daDatNccSL,
@@ -695,29 +748,54 @@ export function phanTichVatTuLenhCat(
       const key = (resolvedSku || normalizeMaterialText(pl.tenPL)).toUpperCase();
       const tenVT = matched?.tenVT || pl.tenPL || resolvedSku;
       const mauSac = matched?.mauSac || extractColorFromBoName(tenVT) || mauTag;
+      const resolvedMauTag =
+        mauTag ||
+        resolveMauDisplayName(mauObj || ({} as MauVai), matched?.mauSac || extractColorFromBoName(tenVT));
+      const exactBoTargetMaus = dsMauList.filter((m) => {
+        const normBoColor = normalizeMaterialText(mauSac);
+        if (!normBoColor) return false;
+        const resolvedForM = resolveMauDisplayName(m);
+        const boTargetColor = normalizeMaterialText(
+          m.boCoTheoMau === "phoiAo" && m.mauPhoi?.[0]
+            ? m.mauPhoi[0]
+            : m.boCoTheoMau === "phoiQuan" && m.mauPhoiQuan?.[0]
+            ? m.mauPhoiQuan[0]
+            : resolvedForM
+        );
+        return Boolean(
+          boTargetColor &&
+            (boTargetColor === normBoColor ||
+              boTargetColor.includes(normBoColor) ||
+              normBoColor.includes(boTargetColor))
+        );
+      });
+
       const matchedMaus: MauVai[] = mauObj
         ? [mauObj]
+        : exactBoTargetMaus.length > 0
+        ? exactBoTargetMaus
         : dsMauList.filter((m) => {
             const normBoColor = normalizeMaterialText(mauSac);
             if (!normBoColor) return false;
-            const boTargetColor = normalizeMaterialText(resolveBoColorForMau(m));
-            const mainColor = normalizeMaterialText(m.ten);
+            const mainColor = normalizeMaterialText(resolveMauDisplayName(m));
             const phoiMatch = (m.mauPhoi || []).some((p) => {
               const np = normalizeMaterialText(p);
               return np && (np === normBoColor || normBoColor.includes(np) || np.includes(normBoColor));
             });
-            return (
-              (boTargetColor && (boTargetColor === normBoColor || boTargetColor.includes(normBoColor) || normBoColor.includes(boTargetColor))) ||
-              (mainColor && (mainColor === normBoColor || mainColor.includes(normBoColor) || normBoColor.includes(mainColor))) ||
-              phoiMatch
+            return Boolean(
+              (mainColor &&
+                (mainColor === normBoColor ||
+                  mainColor.includes(normBoColor) ||
+                  normBoColor.includes(mainColor))) ||
+                phoiMatch
             );
           });
 
       const existing = boAggMap.get(key);
       if (existing) {
         existing.canDung = roundQty(existing.canDung + qty, 2);
-        for (const m of matchedMaus) appendMauAoToEntry(existing, m, mauObj ? qty : undefined);
-        if (mauTag) existing.dsMau.add(mauTag);
+        for (const m of matchedMaus) appendMauAoToEntry(existing, m, mauObj ? qty : undefined, "ao", resolvedMauTag);
+        if (resolvedMauTag) existing.dsMau.add(resolvedMauTag);
       } else {
         const nextEntry = {
           sku: matched?.maVT || resolvedSku,
@@ -729,10 +807,10 @@ export function phanTichVatTuLenhCat(
           matched,
           alternate,
           nguon: "bom_lenh_cat" as const,
-          dsMau: new Set(mauTag ? [mauTag] : []),
+          dsMau: new Set(resolvedMauTag ? [resolvedMauTag] : []),
           mauAoMap: new Map<string, MauAoBoChiTiet>(),
         };
-        for (const m of matchedMaus) appendMauAoToEntry(nextEntry, m, mauObj ? qty : undefined);
+        for (const m of matchedMaus) appendMauAoToEntry(nextEntry, m, mauObj ? qty : undefined, "ao", resolvedMauTag);
         boAggMap.set(key, nextEntry);
       }
       continue;
@@ -912,7 +990,7 @@ export function phanTichVatTuLenhCat(
       matchedInKho,
       nguonTrichXuat: "bom_lenh_cat",
       dsMauLienQuan: Array.from(entry.dsMau),
-      hinhAnhVatTu: entry.matched?.hinhAnh,
+      hinhAnhVatTu: entry.matched?.hinhAnh || (entry.sku ? getFabricSwatchImage(entry.mauSac || entry.tenVT, entry.sku) : undefined),
       mauAoChiTiet: Array.from(entry.mauAoMap.values()),
       daDatNccSL: poInfo.daDatNccSL,
       dsPhieuDatOpen: poInfo.dsPhieuDatOpen,
@@ -964,6 +1042,7 @@ export function tinhTongHopThieuVatTuToanCuc(
     {
       item: TongHopVatTuCanDatItem;
       lenhSet: Set<string>;
+      detailMap: Map<string, { lenhCatId: string; thieu: number; daDatNccSL: number }>;
     }
   >();
 
@@ -972,8 +1051,11 @@ export function tinhTongHopThieuVatTuToanCuc(
     for (const line of allLines) {
       const groupKey = `${line.nhom}::${(line.sku || normalizeMaterialText(line.tenVT)).toUpperCase()}`;
       const existing = map.get(groupKey);
+      const lineNeed = line.thieu > 0 ? line.thieu : !line.matchedInKho ? line.canDung : 0;
+
       if (existing) {
         existing.item.tongCanAllLenh = roundQty(existing.item.tongCanAllLenh + line.canDung, 2);
+        existing.item.daDatNccSL = roundQty(existing.item.daDatNccSL + (Number(line.daDatNccSL) || 0), 2);
         existing.lenhSet.add(bd.lenhCatId);
         existing.item.soLenhAnhHuong = existing.lenhSet.size;
         existing.item.dsLenhCatIds = Array.from(existing.lenhSet);
@@ -981,10 +1063,33 @@ export function tinhTongHopThieuVatTuToanCuc(
           Math.max(0, existing.item.tongCanAllLenh - existing.item.tonKhoHienTai),
           2
         );
+        const curDetail = existing.detailMap.get(bd.lenhCatId);
+        if (curDetail) {
+          curDetail.thieu = roundQty(curDetail.thieu + lineNeed, 2);
+          curDetail.daDatNccSL = roundQty(curDetail.daDatNccSL + (Number(line.daDatNccSL) || 0), 2);
+        } else {
+          existing.detailMap.set(bd.lenhCatId, {
+            lenhCatId: bd.lenhCatId,
+            thieu: lineNeed,
+            daDatNccSL: Number(line.daDatNccSL) || 0,
+          });
+        }
+        existing.item.dsLenhCatChiTiet = Array.from(existing.detailMap.values());
       } else {
         const lenhSet = new Set([bd.lenhCatId]);
+        const detailMap = new Map<string, { lenhCatId: string; thieu: number; daDatNccSL: number }>([
+          [
+            bd.lenhCatId,
+            {
+              lenhCatId: bd.lenhCatId,
+              thieu: lineNeed,
+              daDatNccSL: Number(line.daDatNccSL) || 0,
+            },
+          ],
+        ]);
         map.set(groupKey, {
           lenhSet,
+          detailMap,
           item: {
             key: groupKey,
             nhom: line.nhom,
@@ -994,11 +1099,12 @@ export function tinhTongHopThieuVatTuToanCuc(
             dvt: line.dvt,
             donGia: line.donGia,
             tongCanAllLenh: line.canDung,
-            tonKhoHienTai: line.tonKho,
-            tongThieuCanDat: roundQty(Math.max(0, line.canDung - line.tonKho), 2),
-            daDatNccSL: line.daDatNccSL,
+            tonKhoHienTai: line.tonKhoGoc ?? line.tonKho,
+            tongThieuCanDat: roundQty(Math.max(0, line.canDung - (line.tonKhoGoc ?? line.tonKho)), 2),
+            daDatNccSL: Number(line.daDatNccSL) || 0,
             soLenhAnhHuong: 1,
             dsLenhCatIds: [bd.lenhCatId],
+            dsLenhCatChiTiet: Array.from(detailMap.values()),
             nccGoiY: line.nccGoiY,
           },
         });
@@ -1014,4 +1120,147 @@ export function tinhTongHopThieuVatTuToanCuc(
       if (priority[a.nhom] !== priority[b.nhom]) return priority[a.nhom] - priority[b.nhom];
       return b.tongThieuCanDat - a.tongThieuCanDat;
     });
+}
+
+function parseIsoDayUtcMs(isoDate?: string | null): number | null {
+  const match = String(isoDate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return Date.UTC(y, m - 1, d);
+}
+
+/**
+ * Đánh giá rủi ro tiến độ Bo cổ so với hạn hoàn thành của lệnh cắt:
+ * - Trễ hạn: hạn giao PO > hạn hoàn thành lệnh cắt
+ * - Sát hạn: hạn giao PO chỉ trước hạn hoàn thành < 3 ngày (0..2 ngày)
+ */
+export function danhGiaRuiRoTienDoBo(params: {
+  hanHoanThanh?: string | null;
+  boItems: VatTuKhoLine[];
+}): BoDeadlineRiskInfo {
+  const hanMs = parseIsoDayUtcMs(params.hanHoanThanh);
+  if (hanMs === null) {
+    return { level: "on_track", daysDiff: null, label: "" };
+  }
+
+  let worstDiff: number | null = null;
+  let worstPoCode = "";
+  let worstPoDate = "";
+
+  for (const item of params.boItems) {
+    for (const po of item.dsPhieuDatOpen || []) {
+      const poMs = parseIsoDayUtcMs(po.ngayGiao);
+      if (poMs === null) continue;
+      const diff = Math.round((hanMs - poMs) / 86_400_000);
+      if (worstDiff === null || diff < worstDiff) {
+        worstDiff = diff;
+        worstPoCode = po.maPhieu;
+        worstPoDate = po.ngayGiao;
+      }
+    }
+  }
+
+  if (worstDiff === null) {
+    return { level: "on_track", daysDiff: null, label: "" };
+  }
+
+  if (worstDiff < 0) {
+    return {
+      level: "nguy_hiem",
+      daysDiff: worstDiff,
+      urgentMaPhieu: worstPoCode,
+      label: `Cảnh báo chạm hạn may: ${worstPoCode} hẹn giao ${worstPoDate}, TRỄ ${Math.abs(worstDiff)} ngày so với hạn lệnh cắt (${params.hanHoanThanh})!`,
+    };
+  }
+
+  if (worstDiff < 3) {
+    return {
+      level: "sat_han",
+      daysDiff: worstDiff,
+      urgentMaPhieu: worstPoCode,
+      label: `Sát hạn may: ${worstPoCode} giao ${worstPoDate} (chỉ trước hạn hoàn thành ${worstDiff} ngày) — cần hối NCC dệt bo!`,
+    };
+  }
+
+  return { level: "on_track", daysDiff: worstDiff, label: "", urgentMaPhieu: worstPoCode };
+}
+
+/**
+ * Phân bổ "Tồn kho khả dụng sau giữ chỗ" theo thứ tự ưu tiên hạn hoàn thành gần nhất trước.
+ * Không làm thay đổi kết quả của từng lệnh đơn lẻ khi gọi phanTichVatTuLenhCat trực tiếp.
+ */
+export function phanBoTonKhoKhaDungChoDanhSach<
+  T extends { lc: Pick<LenhCat, "id" | "hanHoanThanh">; bd: PhanTichVatTuLenhCat }
+>(entries: T[]): T[] {
+  if (entries.length === 0) return entries;
+
+  const indexed = entries.map((entry, idx) => ({ entry, idx }));
+  const priorityOrder = [...indexed].sort((a, b) => {
+    const ha = String(a.entry.lc.hanHoanThanh || "9999-12-31");
+    const hb = String(b.entry.lc.hanHoanThanh || "9999-12-31");
+    if (ha !== hb) return ha.localeCompare(hb);
+    return a.entry.lc.id.localeCompare(b.entry.lc.id);
+  });
+
+  const pool = new Map<string, number>();
+  const allocatedByIdx = new Map<number, PhanTichVatTuLenhCat>();
+
+  const allocateLines = (lines: VatTuKhoLine[]): VatTuKhoLine[] =>
+    lines.map((line) => {
+      if (!line.matchedInKho) {
+        return {
+          ...line,
+          tonKhoGoc: 0,
+          daGiuChoLenhTruoc: 0,
+          tonKhaDung: 0,
+        };
+      }
+      const poolKey = `${line.nhom}::${(line.sku || normalizeMaterialText(line.tenVT)).toUpperCase()}`;
+      if (!pool.has(poolKey)) {
+        pool.set(poolKey, roundQty(Number(line.tonKho) || 0, 2));
+      }
+      const avail = pool.get(poolKey) ?? 0;
+      const tonKhoGoc = roundQty(Number(line.tonKho) || 0, 2);
+      const daGiuChoLenhTruoc = roundQty(Math.max(0, tonKhoGoc - avail), 2);
+      const useFromKho = roundQty(Math.min(avail, line.canDung), 2);
+      pool.set(poolKey, roundQty(Math.max(0, avail - useFromKho), 2));
+
+      const newThieu = roundQty(Math.max(0, line.canDung - avail), 2);
+      return {
+        ...line,
+        tonKhoGoc,
+        daGiuChoLenhTruoc,
+        tonKhaDung: avail,
+        thieu: newThieu,
+        tonSauKhiTru: roundQty(avail - line.canDung, 2),
+        trangThai: computeLineStatus(line.canDung, avail, true, line.nhom === "vai"),
+      };
+    });
+
+  for (const { entry, idx } of priorityOrder) {
+    const vaiItems = allocateLines(entry.bd.vaiItems);
+    const boItems = allocateLines(entry.bd.boItems);
+    const nvtItems = allocateLines(entry.bd.nvtItems);
+
+    allocatedByIdx.set(idx, {
+      ...entry.bd,
+      vaiItems,
+      boItems,
+      nvtItems,
+      tongVaiThieuKg: roundQty(vaiItems.reduce((s, x) => s + x.thieu, 0), 2),
+      tongBoThieu: roundQty(boItems.reduce((s, x) => s + x.thieu, 0), 2),
+      tongNvtThieuItems: nvtItems.filter((x) => x.thieu > 0 || !x.matchedInKho).length,
+      isDuVaiTheoKho: vaiItems.length > 0 && vaiItems.every((x) => x.matchedInKho && x.thieu <= 0),
+      isDuBoTheoKho: boItems.length === 0 ? true : boItems.every((x) => x.matchedInKho && x.thieu <= 0),
+      isDuNvtTheoKho: nvtItems.length === 0 ? true : nvtItems.every((x) => x.matchedInKho && x.thieu <= 0),
+    });
+  }
+
+  return entries.map((entry, idx) => ({
+    ...entry,
+    bd: allocatedByIdx.get(idx) || entry.bd,
+  }));
 }

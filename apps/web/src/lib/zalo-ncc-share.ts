@@ -1,6 +1,7 @@
 import type { LenhCat } from "./data/lenh-cat-store";
 import type { PhieuDatNccLineItem, PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 import {
+  extractPoLenhCatIds,
   normalizeMaterialText,
   phanTichVatTuLenhCat,
   type KhoVatTuInput,
@@ -143,12 +144,16 @@ export async function saveZaloGroupConfigToSupabase(
   return next;
 }
 
-export function extractLenhCatIdFromOrder(order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "ghiChu">): string {
-  const direct = String(order.lenhCatId || "").trim().toUpperCase();
-  if (direct) return direct;
-  const note = String(order.ghiChu || "");
-  const match = note.match(/\b(LC-\d{4}-\d{3,6})\b/i);
-  return match ? match[1].toUpperCase() : "";
+export function extractLenhCatIdsFromOrder(
+  order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "lenhCatIds" | "ghiChu">
+): string[] {
+  return extractPoLenhCatIds(order);
+}
+
+export function extractLenhCatIdFromOrder(
+  order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "lenhCatIds" | "ghiChu">
+): string {
+  return extractPoLenhCatIds(order)[0] || "";
 }
 
 export function formatDateVn(isoOrDate?: string): string {
@@ -188,15 +193,19 @@ export function buildZaloDatBoMessage(params: {
 }): string {
   const { order, lenhCat, staffName } = params;
   const items = getNormalizedItems(order);
-  const lcId = extractLenhCatIdFromOrder(order) || lenhCat?.id || "";
+  const lcIds = extractLenhCatIdsFromOrder(order);
+  const lcId = lcIds[0] || lenhCat?.id || "";
   const spName = lenhCat?.tenSP || order.tenSanPhamLC || "";
   const tongSLDat = items.reduce((s, x) => s + (Number(x.soLuong) || 0), 0);
   const dvtChinh = items[0]?.donVi || order.donVi || "bộ";
   const nguoiDat = String(order.nguoiTao || staffName || "Hồ Minh Sang").trim();
 
-  const headerTarget = lcId
-    ? `Phiếu ${lcId}${spName ? ` (${spName})` : ""}`
-    : spName || order.maPhieu;
+  const headerTarget =
+    lcIds.length > 1
+      ? `Đơn gộp ${lcIds.length} phiếu (${lcIds.join(", ")})`
+      : lcId
+      ? `Phiếu ${lcId}${spName ? ` (${spName})` : ""}`
+      : spName || order.maPhieu;
 
   const lines: string[] = [
     `MIMIN ĐẶT BO / PHỤ LIỆU — ${headerTarget}`,
@@ -214,6 +223,15 @@ export function buildZaloDatBoMessage(params: {
         : "";
     lines.push(`- ${item.tenVatTu}${colorPart}: ${qtyStr} ${item.donVi || dvtChinh}`);
   });
+
+  if (lcIds.length > 1 && Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 0) {
+    lines.push("Phân bổ theo từng phiếu cắt:");
+    order.lenhCatBreakdowns.forEach((row) => {
+      const vtLabel = row.tenVT || row.sku || "Bo cổ";
+      const colorPart = row.mauSac && !vtLabel.toLowerCase().includes(row.mauSac.toLowerCase()) ? ` (${row.mauSac})` : "";
+      lines.push(`  · ${row.lenhCatId} · ${vtLabel}${colorPart}: ${Number(row.soLuong || 0).toLocaleString("vi-VN")} ${dvtChinh}`);
+    });
+  }
 
   lines.push(`Tổng SL: ${tongSLDat.toLocaleString("vi-VN")} ${dvtChinh}`);
   lines.push(`Nhờ anh/chị xác nhận & lên lịch sản xuất sớm giúp MIMIN ạ!`);
@@ -369,7 +387,9 @@ export async function renderPhieuDatBoCanvasPng(params: {
 }): Promise<{ blob: Blob; dataUrl: string }> {
   const { order, lenhCat, khoPhuLieuList = [], supplierName, supplierPhone, staffName } = params;
   const items = getNormalizedItems(order);
-  const lcId = extractLenhCatIdFromOrder(order) || lenhCat?.id || "";
+  const lcIds = extractLenhCatIdsFromOrder(order);
+  const lcId = lcIds[0] || lenhCat?.id || "";
+  const isConsolidated = lcIds.length > 1 && Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 0;
   const spName = lenhCat?.tenSP || order.tenSanPhamLC || "";
   const spCode = lenhCat?.maSP || order.maSanPhamLC || "";
   const nguoiDat = String(order.nguoiTao || staffName || "Hồ Minh Sang").trim();
@@ -427,6 +447,10 @@ export async function renderPhieuDatBoCanvasPng(params: {
 
   const poRowH = 54;
   const poBlockH = 44 + Math.max(1, items.length) * poRowH;
+  const consolidatedList = isConsolidated ? (order.lenhCatBreakdowns || []) : [];
+  const consolidatedRowH = 38;
+  const consolidatedBlockH =
+    consolidatedList.length > 0 ? 74 + consolidatedList.length * consolidatedRowH + 16 : 0;
 
   const height =
     126 + // header + top gap
@@ -434,6 +458,7 @@ export async function renderPhieuDatBoCanvasPng(params: {
     colorBlockH +
     fallbackBlockH +
     boSummaryBlockH +
+    consolidatedBlockH +
     poBlockH +
     96; // note + footer
 
@@ -491,9 +516,12 @@ export async function renderPhieuDatBoCanvasPng(params: {
 
   ctx.fillStyle = "#0f172a";
   ctx.font = "bold 16px Segoe UI, Arial, sans-serif";
-  const lcLine = lcId
-    ? `Phiếu cắt: ${lcId}${spName ? ` — ${spName}${spCode ? ` (${spCode})` : ""}` : ""}`
-    : "Đặt vật tư sản xuất MIMIN";
+  const lcLine =
+    lcIds.length > 1
+      ? `Đặt gộp ${lcIds.length} phiếu cắt: ${lcIds.join(", ")}`
+      : lcId
+      ? `Phiếu cắt: ${lcId}${spName ? ` — ${spName}${spCode ? ` (${spCode})` : ""}` : ""}`
+      : "Đặt vật tư sản xuất MIMIN";
   ctx.fillText(lcLine.slice(0, 82), 48, y + 50);
 
   ctx.fillStyle = "#334155";
@@ -752,6 +780,55 @@ export async function renderPhieuDatBoCanvasPng(params: {
 
     y += poRowH;
   });
+
+  // BẢNG 3 (NẾU LÀ ĐƠN GỘP NHIỀU LỆNH CẮT): BẢNG CHIA CHI TIẾT THEO TỪNG LỆNH CẮT
+  if (consolidatedList.length > 0) {
+    y += 18;
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
+    ctx.fillText(
+      `CHI TIẾT PHÂN BỔ CHO TỪNG LỆNH CẮT TRONG ĐƠN GỘP (${lcIds.length} lệnh):`,
+      32,
+      y + 14
+    );
+    y += 24;
+
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(32, y, width - 64, 34);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 12px Segoe UI, Arial, sans-serif";
+    ctx.fillText("LỆNH CẮT", 46, y + 21);
+    ctx.fillText("SẢN PHẨM / VẬT TƯ & MÀU", 210, y + 21);
+    ctx.fillText("MÃ SKU", 610, y + 21);
+    ctx.fillText("SỐ LƯỢNG", width - 155, y + 21);
+    y += 34;
+
+    consolidatedList.forEach((row, idx) => {
+      ctx.fillStyle = idx % 2 === 0 ? "#f8fafc" : "#ffffff";
+      ctx.fillRect(32, y, width - 64, consolidatedRowH);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.strokeRect(32, y, width - 64, consolidatedRowH);
+
+      ctx.fillStyle = "#0f766e";
+      ctx.font = "bold 13px Consolas, monospace";
+      ctx.fillText(row.lenhCatId, 46, y + 24);
+
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
+      const desc = `${row.tenVT || ""}${row.mauSac ? ` · ${row.mauSac}` : ""}${row.tenSP ? ` (${row.tenSP})` : ""}`;
+      ctx.fillText(desc.slice(0, 48), 210, y + 24);
+
+      ctx.fillStyle = "#475569";
+      ctx.font = "12px Consolas, monospace";
+      ctx.fillText((row.sku || "—").slice(0, 14), 610, y + 24);
+
+      ctx.fillStyle = "#e11d48";
+      ctx.font = "bold 13.5px Segoe UI, Arial, sans-serif";
+      ctx.fillText(`${(Number(row.soLuong) || 0).toLocaleString("vi-VN")} ${dvtChinh}`, width - 155, y + 24);
+
+      y += consolidatedRowH;
+    });
+  }
 
   // Footer ghi chú & chữ ký
   y += 18;

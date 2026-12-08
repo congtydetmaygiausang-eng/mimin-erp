@@ -93,7 +93,7 @@ export function DieuPhoiLenhCatModal({
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto animate-fade-in">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden my-auto">
         {/* Header */}
-        <div className="bg-linear-to-r from-slate-900 via-teal-950 to-slate-900 border-b border-teal-500/20 px-5 py-4 text-white flex items-center justify-between gap-4 shrink-0">
+        <div className="bg-[#0F3D4C] bg-gradient-to-r from-slate-900 via-teal-950 to-slate-900 border-b border-teal-500/20 px-5 py-4 text-white flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-teal-500/20 border border-teal-500/30 flex items-center justify-center text-teal-300">
               <Scissors className="w-5 h-5" />
