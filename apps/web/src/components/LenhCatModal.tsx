@@ -896,10 +896,10 @@ const MAU_CARD_ACCENT = [
 ] as const;
 
 export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: { isOpen: boolean; onClose: () => void; editId?: string | null; initialSP?: import("@/lib/data/danh-muc-sp-store").SanPham | null; onCreated?: (lenh: LenhCat) => void }) {
-  const { list: liveDoiTacList } = useDoiTac();
+  const { list: liveDoiTacList, deletedCodes } = useDoiTac();
   const mergedDoiTacList = useMemo(
-    () => mergeOutsourcePartners(liveDoiTacList, DOI_TAC_GIA_CONG),
-    [liveDoiTacList]
+    () => mergeOutsourcePartners(liveDoiTacList, DOI_TAC_GIA_CONG, deletedCodes),
+    [liveDoiTacList, deletedCodes]
   );
   const { list: nhanSuList } = useNhanSu();
   const nhanVienOptions: NhanVienOption[] = nhanSuList.map(nv => ({

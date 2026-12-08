@@ -112,3 +112,44 @@ test("filterOutsourceDirectory supports accentless search and multi-specialty ca
   assert.equal(allActive.length, DOI_TAC_GIA_CONG.length);
   assert.ok(matchesPartnerCategory(DOI_TAC_GIA_CONG.find((x) => x.ma === "GC-TRON-006")!, "GC-TRON"));
 });
+
+test("mergeOutsourcePartners excludes deleted built-in partners and preserves edited fields", () => {
+  const editedLanh: DoiTacGiaCong = {
+    stt: 36,
+    ma: "GC-TRON-015",
+    tenDonVi: "Xưởng may áo tròn anh Lanh (Đã cập nhật)",
+    nguoiLienHe: "Anh Lanh",
+    sdt: "0909888777",
+    email: "lanh@test.vn",
+    diaChi: "Địa chỉ mới",
+    soTaiKhoan: "11223344",
+    nganHang: "MB Bank",
+    maSoThue: "031999888",
+    chuyenMon: "May áo tròn",
+    trangThai: "ngung_hop_tac",
+    boPhan: "Sản xuất",
+    chucVu: "Đối tác gia công",
+    loaiDoiTuong: "doi_tac_gia_cong",
+    ghiChu: "Đã sửa ghi chú",
+  };
+  const softDeletedPartner: DoiTacGiaCong = {
+    ...DOI_TAC_GIA_CONG[0],
+    trangThai: "da_xoa" as unknown as DoiTacGiaCong["trangThai"],
+  };
+
+  const merged = mergeOutsourcePartners(
+    [editedLanh, softDeletedPartner],
+    DOI_TAC_GIA_CONG,
+    ["GC-IN-002"]
+  );
+
+  assert.equal(merged.some((x) => x.ma === DOI_TAC_GIA_CONG[0].ma), false);
+  assert.equal(merged.some((x) => x.ma === "GC-IN-002"), false);
+
+  const lanh = merged.find((x) => x.ma === "GC-TRON-015");
+  assert.ok(lanh);
+  assert.equal(lanh.tenDonVi, "Xưởng may áo tròn anh Lanh (Đã cập nhật)");
+  assert.equal(lanh.soTaiKhoan, "11223344");
+  assert.equal(lanh.nganHang, "MB Bank");
+  assert.equal(lanh.trangThai, "ngung_hop_tac");
+});

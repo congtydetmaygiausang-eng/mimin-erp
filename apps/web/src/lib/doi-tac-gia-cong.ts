@@ -55,6 +55,7 @@ export type DoiTacGiaCong = {
   rating?: number;            // 1-5 sao
   // === 2026-08-18 - Chuyen mon chi tiet (chon nhieu) ===
   chuyenMonChiTiet?: string[];
+  avatar?: string;
 };
 
 // ============ HELPER: Parse CCCD từ ghiChú ============
