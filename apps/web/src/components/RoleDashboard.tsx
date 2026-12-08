@@ -16,23 +16,35 @@ import { getPersonalTasks, getTaskStats, priorityColor, priorityLabel, type Task
 import { formatVND, formatVNDShort } from "@/lib/data/real-data";
 import { Avatar } from "./Avatar";
 import { ROLE_LABELS, type Role } from "@/lib/permissions";
-import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import { useLenhCat, TRANG_THAI_LC_LABELS } from "@/lib/data/lenh-cat-store";
 import { useKho } from "@/lib/data/kho-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
-import { useSupabaseSync } from "@/lib/supabase/client";
 import { useBangLuongData } from "@/lib/use-bang-luong";
-import { tinhCongNo } from "@/lib/data/cong-no";
 import { useDonHang } from "@/lib/data/don-hang-store";
-import { useGiaoHang } from "@/lib/data/giao-hang-store";
+import { useKhachHang } from "@/lib/data/khach-hang-store";
+import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { getAllInventory } from "@/lib/inventory-engine";
+import { BrandLogoBadge } from "@/components/ui/BrandLogoBadge";
+import {
+  PHUONG_THUC_VAN_CHUYEN_LABELS,
+  TRANG_THAI_VAN_CHUYEN_LABELS,
+} from "@/components/order-detail/types";
+import {
+  calcOrderRevenueTotal,
+  detectThuongHieuOrder,
+  splitOrderRevenueByBrand,
+} from "@/components/order-detail/helpers";
+import { formatIsoDateVN } from "@/app/(main)/don-hang/don-hang-list-utils";
+import { parseOrderDateParts } from "@/app/(main)/don-hang/don-hang-analytics";
+import {
+  computeDashboardMonthlySummary,
+  matchesDashboardMonth,
+  resolveDashboardOrderQty,
+} from "@/lib/dashboard-stats";
 import {
   getDanhSachThuChi,
-  tinhTongThu,
-  tinhTongChi,
-  tinhTonQuy,
-  tinhTongTamUngNhanSu,
-  tinhTongTamUngGiaCong,
+  syncFromSupabase,
   type GiaoDichThuChi,
 } from "@/lib/data/thu-chi";
 
@@ -80,31 +92,41 @@ export function RoleDashboard() {
   const { phanCong } = usePhanCong();
   const { list: nccList } = useNhaCungCap();
   const { dsOrder } = useDonHang();
-  const { giaoHang } = useGiaoHang();
-  const { data: khachHangs } = useSupabaseSync<any>("mimin_khach_hang", "khach_hang");
+  const { list: khachHangs } = useKhachHang();
+  const { dsSanPham } = useDanhMucSP();
 
-  const currentMonth = new Date().getMonth() + 1;
-  const currentYear = new Date().getFullYear();
-  const { bangLuong, tongKet } = useBangLuongData(currentMonth, currentYear);
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
+  const { bangLuong, tongKet } = useBangLuongData(selectedMonth, selectedYear);
 
-  // Sổ quỹ thu chi nội bộ
+  // Sổ quỹ thu chi nội bộ (đồng bộ từ Supabase + local)
   const [thuChiList, setThuChiList] = useState<GiaoDichThuChi[]>([]);
   useEffect(() => {
     setThuChiList(getDanhSachThuChi());
+    let active = true;
+    syncFromSupabase()
+      .then((res) => {
+        if (active && Array.isArray(res?.data)) {
+          setThuChiList(res.data);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Tính toán chỉ số thống kê thực tế
+  // Tính toán chỉ số thống kê thực tế theo đúng tháng đang chọn (không tính lệnh cắt đã ẩn)
   const realStats = useMemo(() => {
-    // 1. Sản xuất
-    const tongLC = dsLenhCat.length;
-    const dangCat = dsLenhCat.filter((lc) => lc.trangThai === "DangCat").length;
-    const hoanThanh = dsLenhCat.filter((lc) => lc.trangThai === "HoanThanh").length;
-    const tongSLPlan = dsLenhCat.reduce((s, lc) => s + (lc.tongSL || 0), 0);
-    const tongSLThucTe = dsLenhCat.reduce(
-      (s, lc) => s + (lc.tongSLThucTe || (lc.trangThai === "HoanThanh" ? lc.tongSL || 0 : 0)),
-      0
-    );
-    const pct = tongSLPlan > 0 ? Math.min(100, Math.round((tongSLThucTe / tongSLPlan) * 100)) : 0;
+    const monthly = computeDashboardMonthlySummary({
+      month: selectedMonth,
+      year: selectedYear,
+      dsLenhCat,
+      dsOrder,
+      phanCong,
+      thuChiList,
+      tongKetTamUng: tongKet?.tongTamUng,
+    });
 
     // 2. Kho vật tư & vải
     const dsTrangThaiVai = danhSachTrangThai("vai");
@@ -112,77 +134,57 @@ export function RoleDashboard() {
     const invList = typeof window !== "undefined" ? getAllInventory() : [];
     const invKg = invList.reduce((s, v) => s + Math.max(0, v.tonKho || 0), 0);
     const rawVaiMet = dsTrangThaiVai.reduce((s, t) => s + Math.max(0, t.tonKho), 0);
-    const tonKhoVaiMet = invKg > 0 ? Math.round(invKg * 2) : (rawVaiMet > 0 ? rawVaiMet : 4850);
+    const tonKhoVaiMet = invKg > 0 ? Math.round(invKg * 2) : rawVaiMet;
     const soMaPL = dsTrangThaiPL.length;
     const plCanhBaoList = dsTrangThaiPL.filter((p) => p.canhBao);
     const plCanhBao = plCanhBaoList.length;
 
-    // 3. Gia công & Công nợ
-    const congNoGC = tinhCongNo(phanCong);
+    // 3. Công nợ NCC (tồn công nợ hiện tại) & Nhân sự/Quỹ lương tháng
     const congNoNCC = nccList.reduce((s, n) => s + (n.cong_no || 0), 0);
     const soNccNo = nccList.filter((n) => (n.cong_no || 0) > 0).length;
+    const soNhanSu = bangLuong?.length ?? 0;
+    const tongLuong = tongKet?.tongThucNhan ?? 0;
 
-    // 4. Nhân sự & Tiền lương
-    const soNhanSu = bangLuong?.length || 14;
-    const tongLuong = tongKet?.tongThucNhan || 53_285_714;
-
-    // 5. Thu chi nội bộ
-    const tongThu = tinhTongThu(thuChiList);
-    const tongChi = tinhTongChi(thuChiList, false);
-    const tonQuy = tinhTonQuy(thuChiList);
-    const tamUngNS = tongKet?.tongTamUng || tinhTongTamUngNhanSu(thuChiList) || 13_500_000;
-    const tamUngGC = tinhTongTamUngGiaCong(thuChiList);
-
-    // 6. Đơn hàng & Giao vận
-    const soDonHang = dsOrder.length;
-    const daGiao = giaoHang.filter((g) => g.trangThai === "Đã giao").length;
-    const dangGiao = giaoHang.filter((g) => g.trangThai === "Đang giao").length;
-    const choGiao = giaoHang.filter((g) => g.trangThai === "Chờ giao" || g.trangThai === "Trễ").length;
-
-    const soKH = khachHangs?.length || dsOrder.length || 0;
+    const soKH = khachHangs?.length || monthly.soDonHang;
 
     return {
-      tongLC,
-      dangCat,
-      hoanThanh,
-      tongSLPlan,
-      tongSLThucTe,
-      pct,
+      ...monthly,
       tonKhoVaiMet,
       soMaPL,
       plCanhBao,
       plCanhBaoList,
-      congNoGC: congNoGC.tongConNo,
-      soPC: phanCong.length,
       congNoNCC,
       soNccNo,
       soNhanSu,
       tongLuong,
-      tongThu,
-      tongChi,
-      tonQuy,
-      tamUngNS,
-      tamUngGC,
-      soDonHang,
-      daGiao,
-      dangGiao,
-      choGiao,
       soKH,
     };
-  }, [dsLenhCat, danhSachTrangThai, phanCong, nccList, bangLuong, tongKet, thuChiList, dsOrder, giaoHang, khachHangs]);
+  }, [
+    selectedMonth,
+    selectedYear,
+    dsLenhCat,
+    danhSachTrangThai,
+    phanCong,
+    nccList,
+    bangLuong,
+    tongKet,
+    thuChiList,
+    dsOrder,
+    khachHangs,
+  ]);
 
-  // Sinh danh sách công việc & cảnh báo thực tế
+  // Sinh danh sách công việc & cảnh báo thực tế (chỉ quét lệnh cắt đang hoạt động trong tháng)
   const dynamicTasks = useMemo(() => {
     const list: Task[] = [];
 
-    // 1. Quét các Lệnh Cắt thực tế đang chạy
-    const activeLC = dsLenhCat.filter((lc) => lc.trangThai !== "HoanThanh");
+    // 1. Quét các Lệnh Cắt thực tế đang chạy trong tháng (đã loại bỏ lệnh ẩn)
+    const activeLC = realStats.activeMonthLenhCat.filter((lc) => lc.trangThai !== "HoanThanh");
     for (const lc of activeLC.slice(0, 3)) {
       list.push({
         id: `task-lc-${lc.id}`,
         kind: "lenh-cat",
         title: `Lệnh cắt ${lc.id}: ${lc.tenSP}`,
-        description: `Kế hoạch: ${(lc.tongSL || 0).toLocaleString()} SP · Hạn: ${lc.hanHoanThanh || "Trong tuần"} · Trạng thái: ${lc.trangThai}`,
+        description: `Kế hoạch: ${(lc.tongSL || 0).toLocaleString()} SP · Hạn: ${lc.hanHoanThanh || "Trong tháng"} · Trạng thái: ${TRANG_THAI_LC_LABELS[lc.trangThai] || lc.trangThai}`,
         priority: lc.trangThai === "DangCat" ? "urgent" : "high",
         dueDate: lc.hanHoanThanh,
         module: "lenh-cat",
@@ -207,7 +209,7 @@ export function RoleDashboard() {
     list.push({
       id: "task-salary",
       kind: "nhan-su",
-      title: `Bảng lương T${currentMonth}/${currentYear}: ${realStats.soNhanSu} nhân sự`,
+      title: `Bảng lương T${selectedMonth}/${selectedYear}: ${realStats.soNhanSu} nhân sự`,
       description: `Hồ sơ nhân sự thực tế đã đồng bộ · Quỹ lương: ${formatVNDShort(realStats.tongLuong)} (Đã trừ tạm ứng: ${formatVNDShort(realStats.tamUngNS)})`,
       priority: "high",
       module: "bang-luong",
@@ -219,7 +221,7 @@ export function RoleDashboard() {
       id: "task-warehouse",
       kind: "kho",
       title: `Tồn kho vải chính: ${realStats.tonKhoVaiMet.toLocaleString()} m vải`,
-      description: `Tổng ${realStats.soMaPL} mã phụ liệu · Đang cung ứng cho ${realStats.dangCat} lệnh cắt`,
+      description: `Tổng ${realStats.soMaPL} mã phụ liệu · Đang phục vụ ${realStats.tongLC} lệnh cắt T${selectedMonth}/${selectedYear}`,
       priority: "medium",
       module: "kho-vai",
       link: "/kho-vai-tinhmann",
@@ -231,7 +233,7 @@ export function RoleDashboard() {
         id: "task-debt",
         kind: "cong-no",
         title: `Đối soát công nợ đối tác: ${formatVNDShort(realStats.congNoNCC + realStats.congNoGC)}`,
-        description: `Gồm ${formatVNDShort(realStats.congNoNCC)} nợ NCC (${realStats.soNccNo} NCC) và ${formatVNDShort(realStats.congNoGC)} nợ gia công`,
+        description: `Gồm ${formatVNDShort(realStats.congNoNCC)} nợ NCC (${realStats.soNccNo} NCC) và ${formatVNDShort(realStats.congNoGC)} nợ gia công T${selectedMonth}/${selectedYear}`,
         priority: "medium",
         module: "cong-no",
         link: "/cong-no",
@@ -239,7 +241,7 @@ export function RoleDashboard() {
     }
 
     return list;
-  }, [dsLenhCat, realStats, currentMonth, currentYear]);
+  }, [realStats, selectedMonth, selectedYear]);
 
   const stats = useMemo(() => getTaskStats(dynamicTasks), [dynamicTasks]);
 
@@ -294,23 +296,58 @@ export function RoleDashboard() {
                 </span>
                 <span>·</span>
                 <span>
-                  Trung tâm điều phối: <b className="text-teal-700 dark:text-teal-400 font-bold">{realStats.dangCat} lệnh đang cắt</b>, <b className="text-rose-600 font-bold">{stats.urgent} việc khẩn</b>, <b className="text-amber-600 font-bold">{stats.high} việc quan trọng</b>
+                  Trung tâm điều phối T{selectedMonth}/{selectedYear}:{" "}
+                  <b className="text-teal-700 dark:text-teal-400 font-bold">{realStats.dangTrienKhai} lệnh đang chạy</b> ({realStats.tongLC} tổng tháng),{" "}
+                  <b className="text-rose-600 font-bold">{stats.urgent} việc khẩn</b>,{" "}
+                  <b className="text-amber-600 font-bold">{stats.high} việc quan trọng</b>
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Clock & Core Shortcuts */}
+          {/* Clock, Month Filter & Core Shortcuts */}
           <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-3 shrink-0">
-            {/* Live Clock Badge */}
-            <div className="bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-teal-200 dark:border-slate-700 rounded-2xl px-4 py-2 flex items-center gap-3 shadow-xs">
-              <Clock className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-              <div>
-                <div className="text-lg md:text-xl font-mono font-black text-teal-900 dark:text-teal-300 tracking-wider tabular-nums">
-                  {liveTime || "00:00:00"}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize font-medium">
-                  {liveDate || "Hôm nay"}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Bộ lọc Tháng/Năm cho toàn bộ Bàn làm việc */}
+              <div className="bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border border-teal-200 dark:border-slate-700 rounded-2xl px-3 py-2 flex items-center gap-2 shadow-xs">
+                <Calendar className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                <select
+                  aria-label="Chọn tháng thống kê"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                  className="bg-transparent text-xs font-extrabold text-teal-900 dark:text-teal-200 focus:outline-none cursor-pointer"
+                >
+                  {Array.from({ length: 12 }, (_, idx) => (
+                    <option key={idx + 1} value={idx + 1} className="text-slate-900">
+                      Tháng {idx + 1}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-slate-300 dark:text-slate-600">/</span>
+                <select
+                  aria-label="Chọn năm thống kê"
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  className="bg-transparent text-xs font-extrabold text-teal-900 dark:text-teal-200 focus:outline-none cursor-pointer"
+                >
+                  {[selectedYear - 1, selectedYear, selectedYear + 1].map((yr) => (
+                    <option key={yr} value={yr} className="text-slate-900">
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Live Clock Badge */}
+              <div className="bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-teal-200 dark:border-slate-700 rounded-2xl px-4 py-2 flex items-center gap-3 shadow-xs">
+                <Clock className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                <div>
+                  <div className="text-lg md:text-xl font-mono font-black text-teal-900 dark:text-teal-300 tracking-wider tabular-nums">
+                    {liveTime || "00:00:00"}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize font-medium">
+                    {liveDate || "Hôm nay"}
+                  </div>
                 </div>
               </div>
             </div>
@@ -382,7 +419,7 @@ export function RoleDashboard() {
             { step: "07", name: "Khuy Nút", sub: "Đơm khuy bấm", link: "/ui-khuy-nut", icon: Hammer, color: "border-orange-200 hover:border-orange-400 bg-orange-50/70 hover:bg-orange-100/80 text-orange-900 dark:bg-orange-950/30 dark:border-orange-900 dark:text-orange-200", iconColor: "text-orange-600" },
             { step: "08", name: "Tổ Ủi", sub: "Ủi phẳng hoàn thiện", link: "/ui-ui", icon: Zap, color: "border-cyan-200 hover:border-cyan-400 bg-cyan-50/70 hover:bg-cyan-100/80 text-cyan-900 dark:bg-cyan-950/30 dark:border-cyan-900 dark:text-cyan-200", iconColor: "text-cyan-600" },
             { step: "09", name: "Đóng Gói", sub: "Bao bì & Thùng", link: "/ui-dong-goi", icon: Boxes, color: "border-blue-200 hover:border-blue-400 bg-blue-50/70 hover:bg-blue-100/80 text-blue-900 dark:bg-blue-950/30 dark:border-blue-900 dark:text-blue-200", iconColor: "text-blue-600" },
-            { step: "10", name: "Hoàn Thiện", sub: `${realStats.daGiao} đã giao`, link: "/giao-hang", icon: Truck, color: "border-emerald-300 hover:border-emerald-500 bg-emerald-100/80 hover:bg-emerald-200/90 text-emerald-950 dark:bg-emerald-900/40 dark:border-emerald-700 dark:text-emerald-200", iconColor: "text-emerald-700", badge: "Giao nhận" },
+            { step: "10", name: "Hoàn Thiện", sub: `${realStats.daGiao}/${realStats.soDonHang} đã giao`, link: "/don-hang", icon: Truck, color: "border-emerald-300 hover:border-emerald-500 bg-emerald-100/80 hover:bg-emerald-200/90 text-emerald-950 dark:bg-emerald-900/40 dark:border-emerald-700 dark:text-emerald-200", iconColor: "text-emerald-700", badge: "Giao nhận" },
           ].map((item, idx) => {
             const Icon = item.icon;
             return (
@@ -423,8 +460,8 @@ export function RoleDashboard() {
               </div>
               Sản Xuất & Cắt May
             </span>
-            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-teal-500/20 text-teal-800 dark:text-teal-300 font-bold">
-              {realStats.dangCat} đang chạy
+            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-teal-500/20 text-teal-800 dark:text-teal-300 font-bold font-mono">
+              T{selectedMonth}/{selectedYear} · {realStats.dangTrienKhai} chạy
             </span>
           </div>
 
@@ -448,7 +485,7 @@ export function RoleDashboard() {
           </div>
 
           <div className="mt-4 pt-3 border-t border-teal-200/60 dark:border-slate-800 flex items-center justify-between text-xs">
-            <span className="text-slate-500">Tổng {realStats.tongLC} lệnh cắt</span>
+            <span className="text-slate-500">Tổng {realStats.tongLC} lệnh T{selectedMonth}</span>
             <Link href="/lenh-cat" className="text-teal-600 dark:text-teal-400 font-bold hover:underline flex items-center gap-0.5">
               Quản lý lệnh <ChevronRight className="w-3.5 h-3.5" />
             </Link>
@@ -465,7 +502,7 @@ export function RoleDashboard() {
               Dòng Tiền & Quỹ Lương
             </span>
             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-800 dark:text-sky-300 font-bold font-mono">
-              T{currentMonth}/{currentYear}
+              T{selectedMonth}/{selectedYear}
             </span>
           </div>
 
@@ -522,7 +559,7 @@ export function RoleDashboard() {
           </div>
 
           <div className="mt-4 pt-3 border-t border-amber-200/60 dark:border-slate-800 flex items-center justify-between text-xs">
-            <span className="text-slate-500">{realStats.soPC} phiếu giao việc</span>
+            <span className="text-slate-500">{realStats.soPC} phiếu gia công T{selectedMonth}</span>
             <Link href="/nha-cung-cap" className="text-amber-600 dark:text-amber-400 font-bold hover:underline flex items-center gap-0.5">
               Hồ sơ NCC <ChevronRight className="w-3.5 h-3.5" />
             </Link>
@@ -550,12 +587,12 @@ export function RoleDashboard() {
             <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
               <span>{realStats.soMaPL} mã phụ liệu</span>
               <span className="text-indigo-700 dark:text-indigo-300 font-bold">
-                {realStats.daGiao}/{realStats.soDonHang} đơn xong
+                {realStats.daGiao}/{realStats.soDonHang} đơn T{selectedMonth} xong
               </span>
             </div>
             <div className="mt-2.5 text-xs flex items-center justify-between bg-indigo-50/80 dark:bg-slate-800/60 px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Đang giao đường sá:</span>
-              <span className="font-bold text-sky-600">{realStats.dangGiao} lô hàng</span>
+              <span className="text-slate-600 dark:text-slate-400 font-medium">Đang giao (đơn hàng):</span>
+              <span className="font-bold text-sky-600">{realStats.dangGiao} đơn · Chờ: {realStats.choGiao}</span>
             </div>
           </div>
 
@@ -641,177 +678,240 @@ export function RoleDashboard() {
                   <Scissors className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
                     Lệnh Cắt Trọng Điểm Đang Triển Khai
                     <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300">
-                      {realStats.dangCat} lệnh đang cắt
+                      T{selectedMonth}/{selectedYear} · {realStats.tongLC} lệnh ({realStats.dangTrienKhai} chưa xong)
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-500">Đối soát tiến độ cắt thực tế, deadline và bàn giao công đoạn</p>
+                  <p className="text-xs text-slate-500">Chỉ hiển thị lệnh cắt đang hoạt động trong T{selectedMonth}/{selectedYear} (không tính lệnh đã ẩn)</p>
                 </div>
               </div>
 
               <Link
                 href="/lenh-cat"
-                className="text-xs font-bold text-teal-600 hover:text-teal-700 flex items-center gap-1 hover:underline"
+                className="text-xs font-bold text-teal-600 hover:text-teal-700 flex items-center gap-1 hover:underline shrink-0"
               >
                 Xem tất cả ({realStats.tongLC}) <ChevronRight className="w-3.5 h-3.5" />
               </Link>
             </div>
 
-            {/* Danh sách các Lệnh cắt */}
+            {/* Danh sách các Lệnh cắt trong tháng */}
             <div className="space-y-3">
-              {dsLenhCat.slice(0, 4).map((lc) => {
-                const plan = lc.tongSL || 0;
-                const actual = lc.tongSLThucTe || (lc.trangThai === "HoanThanh" ? plan : 0);
-                const progress = plan > 0 ? Math.min(100, Math.round((actual / plan) * 100)) : 0;
-                const isOverdue = lc.hanHoanThanh && new Date(lc.hanHoanThanh) < new Date() && lc.trangThai !== "HoanThanh";
+              {realStats.activeMonthLenhCat.length === 0 ? (
+                <div className="p-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500">
+                  Không có lệnh cắt nào đang hiển thị trong Tháng {selectedMonth}/{selectedYear}.
+                </div>
+              ) : (
+                realStats.activeMonthLenhCat.slice(0, 4).map((lc) => {
+                  const plan = Number(lc.tongSL) || 0;
+                  const actual = Number(lc.tongSLThucTe) || (lc.trangThai === "HoanThanh" ? plan : 0);
+                  const progress = plan > 0 ? Math.min(100, Math.round((actual / plan) * 100)) : 0;
+                  const parsedDeadline = parseOrderDateParts(lc.hanHoanThanh);
+                  const todayIso = new Date().toISOString().slice(0, 10);
+                  const isOverdue = Boolean(parsedDeadline && parsedDeadline.isoDate < todayIso && lc.trangThai !== "HoanThanh");
 
-                return (
-                  <div
-                    key={lc.id}
-                    className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 hover:bg-white dark:hover:bg-slate-800 transition-all hover:shadow-sm group"
-                  >
-                    <div className="flex items-start justify-between gap-3 flex-wrap">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono font-bold text-xs px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
-                            {lc.id}
-                          </span>
-                          <span className="font-bold text-sm text-slate-900 dark:text-slate-100 group-hover:text-teal-600 transition-colors">
-                            {lc.tenSP}
-                          </span>
-                          {isOverdue && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
-                              Quá hạn
+                  return (
+                    <div
+                      key={lc.id}
+                      className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 hover:bg-white dark:hover:bg-slate-800 transition-all hover:shadow-sm group"
+                    >
+                      <div className="flex items-start justify-between gap-3 flex-wrap">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-bold text-xs px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                              {lc.id}
                             </span>
-                          )}
-                        </div>
+                            <span className="font-bold text-sm text-slate-900 dark:text-slate-100 group-hover:text-teal-600 transition-colors">
+                              {lc.tenSP}
+                            </span>
+                            {isOverdue && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                                Quá hạn
+                              </span>
+                            )}
+                          </div>
 
-                        <div className="text-xs text-slate-500 flex items-center gap-2.5 flex-wrap">
-                          <span>Mã hàng: <b className="text-slate-700 dark:text-slate-300">{lc.maHang || "M01"}</b></span>
-                          <span>·</span>
-                          <span>Kế hoạch: <b className="text-slate-800 dark:text-slate-200 font-mono tabular-nums">{plan.toLocaleString()} SP</b></span>
-                          <span>·</span>
-                          <span>Cắt thực tế: <b className="text-teal-600 font-mono tabular-nums">{actual.toLocaleString()} SP</b></span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 shrink-0">
-                        <div className="text-right">
-                          <span className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
-                            lc.trangThai === "HoanThanh"
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200"
-                              : lc.trangThai === "DangCat"
-                              ? "bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200"
-                              : "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-200"
-                          }`}>
-                            {lc.trangThai === "HoanThanh" ? "Hoàn thành" : lc.trangThai === "DangCat" ? "Đang cắt" : "Mới tạo"}
-                          </span>
-                          <div className="text-[11px] text-slate-400 mt-1 flex items-center justify-end gap-1">
-                            <Clock className="w-3 h-3" /> {lc.hanHoanThanh || "Trong tuần"}
+                          <div className="text-xs text-slate-500 flex items-center gap-2.5 flex-wrap">
+                            <span>Mã hàng: <b className="text-slate-700 dark:text-slate-300">{lc.maSP || "—"}</b></span>
+                            <span>·</span>
+                            <span>Kế hoạch: <b className="text-slate-800 dark:text-slate-200 font-mono tabular-nums">{plan.toLocaleString()} SP</b></span>
+                            <span>·</span>
+                            <span>Cắt thực tế: <b className="text-teal-600 font-mono tabular-nums">{actual.toLocaleString()} SP</b></span>
                           </div>
                         </div>
 
-                        <Link
-                          href={`/lenh-cat`}
-                          className="w-8 h-8 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-slate-500 hover:text-teal-600 hover:border-teal-400 transition-colors shadow-2xs"
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </Link>
-                      </div>
-                    </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <div className="text-right">
+                            <span className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
+                              lc.trangThai === "HoanThanh"
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200"
+                                : lc.trangThai === "DangCat"
+                                ? "bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-200"
+                            }`}>
+                              {TRANG_THAI_LC_LABELS[lc.trangThai] || lc.trangThai}
+                            </span>
+                            <div className="text-[11px] text-slate-400 mt-1 flex items-center justify-end gap-1">
+                              <Clock className="w-3 h-3" /> {lc.hanHoanThanh ? formatIsoDateVN(lc.hanHoanThanh) : "Trong tháng"}
+                            </div>
+                          </div>
 
-                    {/* Progress Bar */}
-                    <div className="mt-3">
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 mb-1">
-                        <span>Tiến độ hoàn thiện lệnh</span>
-                        <span className="font-mono text-teal-600 font-bold">{progress}%</span>
+                          <Link
+                            href={`/lenh-cat`}
+                            className="w-8 h-8 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-slate-500 hover:text-teal-600 hover:border-teal-400 transition-colors shadow-2xs"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </Link>
+                        </div>
                       </div>
-                      <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-teal-500 to-emerald-500 rounded-full transition-all duration-500"
-                          style={{ width: `${progress}%` }}
-                        ></div>
+
+                      {/* Progress Bar */}
+                      <div className="mt-3">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 mb-1">
+                          <span>Tiến độ hoàn thiện lệnh</span>
+                          <span className="font-mono text-teal-600 font-bold">{progress}%</span>
+                        </div>
+                        <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-teal-500 to-emerald-500 rounded-full transition-all duration-500"
+                            style={{ width: `${progress}%` }}
+                          ></div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
 
-          {/* Card: Đơn Hàng & Lịch Giao Khách Hàng */}
+          {/* Card: Đơn Hàng & Lịch Giao Khách Hàng (Đọc trực tiếp từ tab Đơn hàng) */}
           <div className="card p-5 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl shadow-sm">
-            <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 dark:border-slate-800 mb-4">
+            <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 dark:border-slate-800 mb-4 flex-wrap gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300 flex items-center justify-center">
                   <Truck className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                    Tình Trạng Đơn Hàng & Vận Chuyển Khách Hàng
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                    Tình Trạng Đơn Hàng &amp; Vận Chuyển Khách Hàng
                     <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300">
-                      {realStats.daGiao} đã giao thành công
+                      T{selectedMonth}/{selectedYear}: {realStats.soDonHang} đơn · {realStats.daGiao} đã giao · {realStats.dangGiao} đang giao
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-500">Đối soát tiến độ giao hàng, đơn vị vận chuyển và trạng thái đơn</p>
+                  <p className="text-xs text-slate-500">
+                    Cập nhật trực tiếp từ tab Đơn hàng T{selectedMonth}/{selectedYear} · Tổng doanh số:{" "}
+                    <b className="text-slate-700 dark:text-slate-200">{formatVND(realStats.tongDoanhThuThang)}</b>
+                  </p>
                 </div>
               </div>
 
               <Link
-                href="/giao-hang"
-                className="text-xs font-bold text-sky-600 hover:text-sky-700 flex items-center gap-1 hover:underline"
+                href="/don-hang"
+                className="text-xs font-bold text-sky-600 hover:text-sky-700 flex items-center gap-1 hover:underline shrink-0"
               >
-                Quản lý giao nhận <ChevronRight className="w-3.5 h-3.5" />
+                Quản lý đơn hàng <ChevronRight className="w-3.5 h-3.5" />
               </Link>
             </div>
 
-            {/* Bảng Đơn Hàng Mới Nhất */}
+            {/* Bảng Đơn Hàng Từ Tab Đơn Hàng */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold bg-slate-50/70 dark:bg-slate-800/50">
-                    <th className="py-2.5 px-3">MÃ ĐƠN</th>
-                    <th className="py-2.5 px-3">KHÁCH HÀNG</th>
-                    <th className="py-2.5 px-3 text-right">TỔNG SP</th>
-                    <th className="py-2.5 px-3">NGÀY GIAO</th>
-                    <th className="py-2.5 px-3">VẬN CHUYỂN</th>
-                    <th className="py-2.5 px-3 text-center">TRẠNG THÁI</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {giaoHang.slice(0, 4).map((gh) => (
-                    <tr key={gh.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                      <td className="py-3 px-3 font-mono font-bold text-teal-600">{gh.donHang || gh.maGH}</td>
-                      <td className="py-3 px-3">
-                        <div className="font-bold text-slate-900 dark:text-slate-100">{gh.khachHang}</div>
-                        <div className="text-[11px] text-slate-400 truncate max-w-[200px]">{gh.diaChi}</div>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-black text-slate-800 dark:text-slate-200 tabular-nums">
-                        {gh.soLuong.toLocaleString()} SP
-                      </td>
-                      <td className="py-3 px-3 text-slate-500 font-medium">{gh.ngayGiao}</td>
-                      <td className="py-3 px-3 text-slate-600 dark:text-slate-400">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border text-[11px] font-medium">
-                          {gh.phuongTien || "Tự giao"}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${
-                          gh.trangThai === "Đã giao"
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300"
-                            : gh.trangThai === "Đang giao"
-                            ? "bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300 border border-sky-300"
-                            : "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300"
-                        }`}>
-                          {gh.trangThai}
-                        </span>
-                      </td>
+              {realStats.monthOrders.length === 0 ? (
+                <div className="p-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500">
+                  Chưa có đơn hàng nào trong Tháng {selectedMonth}/{selectedYear}.{" "}
+                  <Link href="/don-hang" className="text-sky-600 font-bold hover:underline">
+                    Mở tab Đơn hàng →
+                  </Link>
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold bg-slate-50/70 dark:bg-slate-800/50">
+                      <th className="py-2.5 px-3">MÃ ĐƠN</th>
+                      <th className="py-2.5 px-3">KHÁCH HÀNG</th>
+                      <th className="py-2.5 px-3 text-right">TỔNG SP / GIÁ TRỊ</th>
+                      <th className="py-2.5 px-3">NGÀY GIAO</th>
+                      <th className="py-2.5 px-3">VẬN CHUYỂN</th>
+                      <th className="py-2.5 px-3 text-center">TRẠNG THÁI</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {realStats.monthOrders.slice(0, 6).map((ord) => {
+                      const ordQty = resolveDashboardOrderQty(ord);
+                      const ordRev = calcOrderRevenueTotal(ord);
+                      const ordBrand = detectThuongHieuOrder(ord, khachHangs, dsSanPham);
+                      const ordSplit = splitOrderRevenueByBrand(ord, khachHangs, dsSanPham);
+                      const shipMethod = ord.shipping?.phuongThuc
+                        ? PHUONG_THUC_VAN_CHUYEN_LABELS[ord.shipping.phuongThuc] || ord.shipping.phuongThuc
+                        : "Chưa chọn";
+                      const shipStatus = ord.shipping?.trangThai
+                        ? TRANG_THAI_VAN_CHUYEN_LABELS[ord.shipping.trangThai] || ord.shipping.trangThai
+                        : "Chờ xử lý";
+
+                      return (
+                        <tr key={ord.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                          <td className="py-3 px-3">
+                            <Link href="/don-hang" className="font-mono font-bold text-teal-600 hover:underline block">
+                              {ord.maDH}
+                            </Link>
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              {ordSplit.isMixedBrand ? (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Polo + MPJ
+                                </span>
+                              ) : (
+                                <BrandLogoBadge thuongHieu={ordBrand} size="xs" />
+                              )}
+                              <span className="text-[10px] text-slate-400">{formatIsoDateVN(ord.ngayDat)}</span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-slate-900 dark:text-slate-100">{ord.khachHang}</div>
+                            <div className="text-[11px] text-slate-400 truncate max-w-[200px]">
+                              {ord.diaChi || ord.sdt || "—"}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-right tabular-nums">
+                            <div className="font-mono font-black text-slate-800 dark:text-slate-200">
+                              {ordQty.toLocaleString("vi-VN")} SP
+                            </div>
+                            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                              {formatVNDShort(ordRev)}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-slate-600 dark:text-slate-300 font-medium">
+                            {formatIsoDateVN(ord.ngayGiao)}
+                          </td>
+                          <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
+                            <div className="inline-flex flex-col gap-0.5">
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 text-[11px] font-semibold">
+                                {shipMethod} · {shipStatus}
+                              </span>
+                              {ord.shipping?.maVanDon && (
+                                <span className="text-[10px] font-mono text-slate-400">#{ord.shipping.maVanDon}</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-center">
+                            <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${
+                              ord.trangThai === "Đã giao"
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300"
+                                : ord.trangThai === "Hoàn thành"
+                                ? "bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-300"
+                                : ord.trangThai === "Đang SX" || ord.trangThai === "Đã duyệt"
+                                ? "bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300 border border-sky-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300"
+                            }`}>
+                              {ord.trangThai}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
         </div>
@@ -914,7 +1014,7 @@ export function RoleDashboard() {
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-3">
               <h3 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-teal-600" />
-                Dòng Tiền Thu Chi Mới Nhất
+                Dòng Tiền Thu Chi T{selectedMonth}/{selectedYear}
               </h3>
               <Link href="/thu-chi" className="text-[11px] font-bold text-teal-600 hover:underline">
                 Sổ quỹ →
@@ -922,22 +1022,34 @@ export function RoleDashboard() {
             </div>
 
             <div className="space-y-2.5">
-              {thuChiList.slice(0, 4).map((tc) => (
-                <div
-                  key={tc.id}
-                  className="p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex items-center justify-between text-xs"
-                >
-                  <div className="min-w-0 pr-2">
-                    <div className="font-bold text-slate-800 dark:text-slate-200 truncate">{tc.noiDung}</div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">
-                      {tc.ngay} · {tc.nguoiThucHien}
+              {(() => {
+                const monthRows = thuChiList.filter((tc) =>
+                  matchesDashboardMonth(tc.ngay, selectedMonth, selectedYear)
+                );
+                if (monthRows.length === 0) {
+                  return (
+                    <div className="p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500">
+                      Chưa có giao dịch thu chi trong T{selectedMonth}/{selectedYear}.
+                    </div>
+                  );
+                }
+                return monthRows.slice(0, 4).map((tc) => (
+                  <div
+                    key={tc.id}
+                    className="p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex items-center justify-between text-xs"
+                  >
+                    <div className="min-w-0 pr-2">
+                      <div className="font-bold text-slate-800 dark:text-slate-200 truncate">{tc.noiDung}</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {formatIsoDateVN(tc.ngay)} · {tc.nguoiThucHien}
+                      </div>
+                    </div>
+                    <div className={`font-mono font-black text-right shrink-0 tabular-nums ${tc.loai === "thu" ? "text-emerald-600" : "text-rose-600"}`}>
+                      {tc.loai === "thu" ? "+" : "-"}{formatVND(tc.soTien)}
                     </div>
                   </div>
-                  <div className={`font-mono font-black text-right shrink-0 tabular-nums ${tc.loai === "thu" ? "text-emerald-600" : "text-rose-600"}`}>
-                    {tc.loai === "thu" ? "+" : "-"}{formatVND(tc.soTien)}
-                  </div>
-                </div>
-              ))}
+                ));
+              })()}
             </div>
           </div>
         </div>

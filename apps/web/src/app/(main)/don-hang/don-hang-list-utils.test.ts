@@ -4,6 +4,7 @@ import type { Order } from "../../../components/order-detail/types";
 import {
   filterAndSortOrders,
   filterOrdersByBrandAndPeriod,
+  getOrderFinancialBreakdown,
   groupOrderItemsForDisplay,
   groupOrdersByPeriod,
   matchesOrderListPeriod,
@@ -268,4 +269,41 @@ test("groupOrderItemsForDisplay collapses size rows by product & brand with thum
   assert.equal(grouped[1].spId, "BPJ-336-PDT");
   assert.equal(grouped[1].brand, "ManPJ");
   assert.equal(grouped[1].thumbImg, "/img/bpj336.png");
+});
+
+test("getOrderFinancialBreakdown computes mixed-brand VAT split, wallet custody, and cross-selling accurately", () => {
+  const mixedOrder = makeTestOrder({
+    maDH: "DH-2026-12-07-012",
+    thuongHieu: "ManPJ",
+    nguoiBan: "Nguyễn Triết Khang",
+    thuongHieuNhanSu: "Polomimin",
+    tyLeHoaHongBanCheo: 8,
+    thueVAT: 8,
+    thanhTien: 101_600_000,
+    tongTien: 109_728_000,
+    items: [
+      { id: "p1", spId: "M04", spTen: "BỘ TRÒN MIMIN M04", soLuong: 700, donGia: 90_285.714, thanhTien: 63_200_000, thuongHieuSP: "Polomimin" },
+      { id: "m1", spId: "BPJ-331", spTen: "Bộ Trụ MANPJ", soLuong: 400, donGia: 96_000, thanhTien: 38_400_000, thuongHieuSP: "ManPJ" },
+    ],
+    payments: [
+      { id: "pay-1", phuongThuc: "ngan-hang", soTien: 50_000_000, ngayThanhToan: "2026-11-30", viNhanTien: "Polomimin" },
+    ],
+  });
+
+  const breakdown = getOrderFinancialBreakdown(mixedOrder, "Polomimin");
+  assert.equal(breakdown.isPartialBrandScope, true);
+  assert.equal(breakdown.subtotal, 101_600_000);
+  assert.equal(breakdown.vatPercent, 8);
+  assert.equal(breakdown.vatAmount, 8_128_000);
+  assert.equal(breakdown.scoped.fullOrderRevenue, 109_728_000);
+  assert.equal(breakdown.scoped.split.polomiminRevenue, 68_256_000);
+  assert.equal(breakdown.scoped.split.manpjRevenue, 41_472_000);
+  assert.equal(breakdown.scoped.split.polomiminQty, 700);
+  assert.equal(breakdown.scoped.split.manpjQty, 400);
+  assert.equal(breakdown.paidInPolomiminWallet, 50_000_000);
+  assert.equal(breakdown.paidInManpjWallet, 0);
+  assert.equal(breakdown.paymentCount, 1);
+  assert.equal(breakdown.crossSelling.direction, "polo-sold-manpj");
+  assert.equal(breakdown.crossSelling.crossRevenue, 41_472_000);
+  assert.equal(breakdown.crossSelling.commissionAmount, 3_317_760);
 });

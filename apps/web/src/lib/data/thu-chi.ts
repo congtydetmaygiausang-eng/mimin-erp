@@ -2,7 +2,7 @@
 // MIMIN ERP - Quản lý xưởng may
 
 import * as XLSX from "xlsx";
-import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
+import { supabase, isSupabaseEnabled } from "../supabase/client";
 
 export type LoaiThuChi = "chi" | "thu";
 

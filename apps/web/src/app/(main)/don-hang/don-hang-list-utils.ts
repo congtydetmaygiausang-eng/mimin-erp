@@ -4,6 +4,7 @@ import type {
   OrderItem,
   OrderStatus,
   TepKhachHang,
+  ThuongHieuOrder,
   TrangThaiThanhToan,
 } from "../../../components/order-detail/types";
 import {
@@ -14,6 +15,8 @@ import {
   detectTepKhachHang,
   detectThuongHieuOrder,
   extractOrderSeq,
+  normalizeThuongHieuOrder,
+  resolveOrderCashCustody,
   splitOrderRevenueByBrand,
   type OrderBrandRevenueSplit,
   type ProductBrandLookup,
@@ -39,6 +42,30 @@ export interface OrderScopedAmounts {
   fullOrderDebt: number;
   fullOrderQty: number;
   split: OrderBrandRevenueSplit;
+}
+
+export interface OrderFinancialBreakdown {
+  scoped: OrderScopedAmounts;
+  isPartialBrandScope: boolean;
+  subtotal: number;
+  vatPercent: number;
+  vatAmount: number;
+  shipFee: number;
+  discount: number;
+  poloPaid: number;
+  manpjPaid: number;
+  poloDebt: number;
+  manpjDebt: number;
+  paidInPolomiminWallet: number;
+  paidInManpjWallet: number;
+  paymentCount: number;
+  crossSelling: {
+    direction: "polo-sold-manpj" | "manpj-sold-polo" | null;
+    salesTeam: ThuongHieuOrder;
+    crossRevenue: number;
+    commissionRate: number;
+    commissionAmount: number;
+  };
 }
 
 export interface OrderDateGroup {
@@ -218,6 +245,88 @@ export function getOrderBrandScopedAmounts(
     fullOrderDebt,
     fullOrderQty,
     split,
+  };
+}
+
+/**
+ * Computes detailed per-order financial breakdown (subtotal, VAT, ship, discount,
+ * 2-brand split, wallet custody, and cross-selling commission) for the order card.
+ */
+export function getOrderFinancialBreakdown(
+  order: Partial<Order>,
+  brandFilter: BrandFilterMode,
+  khList?: KhachHangUI[],
+  spList?: ProductBrandLookup[]
+): OrderFinancialBreakdown {
+  const scoped = getOrderBrandScopedAmounts(order, brandFilter, khList, spList);
+  const { split, fullOrderRevenue, fullOrderPaid } = scoped;
+  const isPartialBrandScope = brandFilter !== "all" && split.isMixedBrand;
+
+  const items: OrderItem[] = Array.isArray(order.items) ? order.items : [];
+  const subtotal =
+    items.length > 0
+      ? items.reduce((s, it) => s + (Number(it.thanhTien) || 0), 0)
+      : Number(order.thanhTien) || 0;
+  const vatPercent =
+    Number(order.thueVAT) ||
+    Number((order.shipping as unknown as { xthuevat?: number } | undefined)?.xthuevat) ||
+    0;
+  const vatAmount = vatPercent > 0 ? Math.round((subtotal * vatPercent) / 100) : 0;
+  const shipFee = Number(order.shipping?.phiVanChuyen) || 0;
+  const discount = Number(order.giamGia) || 0;
+
+  let poloPaid = 0;
+  let manpjPaid = 0;
+  if (split.isMixedBrand) {
+    const poloRatio = fullOrderRevenue > 0 ? split.polomiminRevenue / fullOrderRevenue : 0.5;
+    poloPaid = Math.round(fullOrderPaid * poloRatio);
+    manpjPaid = Math.max(0, fullOrderPaid - poloPaid);
+  } else if (split.manpjRevenue > 0) {
+    manpjPaid = fullOrderPaid;
+  } else {
+    poloPaid = fullOrderPaid;
+  }
+
+  const custody = resolveOrderCashCustody(order, khList, spList);
+  const paymentCount = Array.isArray(order.payments) ? order.payments.length : 0;
+
+  const orderBrand = detectThuongHieuOrder(order, khList, spList);
+  const salesTeam: ThuongHieuOrder =
+    normalizeThuongHieuOrder(order.thuongHieuNhanSu) || orderBrand;
+  const commissionRate = Math.max(0, Number(order.tyLeHoaHongBanCheo) || 0);
+
+  let direction: "polo-sold-manpj" | "manpj-sold-polo" | null = null;
+  let crossRevenue = 0;
+  if (salesTeam === "Polomimin" && split.manpjRevenue > 0) {
+    direction = "polo-sold-manpj";
+    crossRevenue = split.manpjRevenue;
+  } else if (salesTeam === "ManPJ" && split.polomiminRevenue > 0) {
+    direction = "manpj-sold-polo";
+    crossRevenue = split.polomiminRevenue;
+  }
+
+  return {
+    scoped,
+    isPartialBrandScope,
+    subtotal,
+    vatPercent,
+    vatAmount,
+    shipFee,
+    discount,
+    poloPaid,
+    manpjPaid,
+    poloDebt: Math.max(0, split.polomiminRevenue - poloPaid),
+    manpjDebt: Math.max(0, split.manpjRevenue - manpjPaid),
+    paidInPolomiminWallet: custody.paidInPolomiminWallet,
+    paidInManpjWallet: custody.paidInManpjWallet,
+    paymentCount,
+    crossSelling: {
+      direction,
+      salesTeam,
+      crossRevenue,
+      commissionRate,
+      commissionAmount: Math.round((crossRevenue * commissionRate) / 100),
+    },
   };
 }
 
