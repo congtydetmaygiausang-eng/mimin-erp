@@ -96,7 +96,7 @@ export type TongHopVatTuCanDatItem = {
   nccGoiY: NhaCungCapSummary[];
 };
 
-const OPEN_PO_STATUSES = new Set(["Nháp", "Đã gửi NCC", "NCC xác nhận", "Đang dệt"]);
+const OPEN_PO_STATUSES = new Set(["Đã gửi NCC", "NCC xác nhận", "Đang dệt"]);
 
 const PL_ALIAS_EXACT_SKU: Record<string, string> = {
   GIAYCOTRON: "GIAYCOTRON",
@@ -384,7 +384,7 @@ function findOpenPurchaseOrders(
   for (const order of openOrders) {
     if (!OPEN_PO_STATUSES.has(order.trangThai)) continue;
     const poLcId = extractPoLenhCatId(order);
-    if (normTargetLc && poLcId && poLcId !== normTargetLc) continue;
+    if (normTargetLc && poLcId !== normTargetLc) continue;
     let matchedQty = 0;
 
     if (Array.isArray(order.items) && order.items.length > 0) {

@@ -136,17 +136,67 @@ export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
   }, [setData]);
 
   const deleteOrder = useCallback(async (id: string) => {
+    const target = data.find((item) => item.id === id);
+
     if (!LOCAL_ACCOUNT_MODE && supabase) {
-      const { error } = await supabase.from("phieu_dat_ncc_san_xuat").delete().eq("id", id);
-      if (error) {
-        throw new Error(error.message || "Không thể xóa phiếu trên Supabase");
+      let deletedCount = 0;
+      const { data: delById, error: delErr } = await supabase
+        .from("phieu_dat_ncc_san_xuat")
+        .delete()
+        .eq("id", id)
+        .select("id");
+
+      if (!delErr && Array.isArray(delById)) {
+        deletedCount = delById.length;
+      }
+
+      if (deletedCount === 0 && target?.maPhieu) {
+        const { data: delByCode, error: codeErr } = await supabase
+          .from("phieu_dat_ncc_san_xuat")
+          .delete()
+          .eq("ma_phieu", target.maPhieu)
+          .select("id");
+        if (!codeErr && Array.isArray(delByCode)) {
+          deletedCount = delByCode.length;
+        }
+      }
+
+      if (deletedCount === 0) {
+        // Kiểm tra xem row còn tồn tại trên Supabase hay không (trường hợp RLS chặn DELETE với session hiện tại)
+        const { data: stillThere } = await supabase
+          .from("phieu_dat_ncc_san_xuat")
+          .select("id, noi_dung")
+          .eq("id", id)
+          .maybeSingle();
+
+        if (stillThere) {
+          const existingContent =
+            stillThere.noi_dung && typeof stillThere.noi_dung === "object"
+              ? (stillThere.noi_dung as Record<string, unknown>)
+              : {};
+          const { error: softErr } = await supabase
+            .from("phieu_dat_ncc_san_xuat")
+            .update({
+              trang_thai: "Đã hủy",
+              noi_dung: { ...existingContent, trangThai: "Đã hủy", isDeleted: true },
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", id);
+
+          if (softErr) {
+            throw new Error(delErr?.message || softErr.message || "Không thể xóa phiếu trên Supabase");
+          }
+        } else if (delErr) {
+          throw new Error(delErr.message || "Không thể xóa phiếu trên Supabase");
+        }
       }
     }
+
     await setData((current) => current.filter((item) => item.id !== id));
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("mimin_phieu_dat_ncc_updated"));
     }
-  }, [setData]);
+  }, [data, setData]);
 
   const activeOrders = data.filter((o) => o.trangThai !== "Đã hủy" && !(o as any).isDeleted && o.maPhieu && o.maPhieu.trim() !== "");
 

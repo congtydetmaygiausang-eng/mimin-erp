@@ -138,7 +138,7 @@ export function DatVatTuNhanhModal({
     }
 
     const resolvedLcId = lenhCat?.id || lenhCatId || "";
-    const OPEN_STATUSES = new Set(["Nháp", "Đã gửi NCC", "NCC xác nhận", "Đang dệt"]);
+    const OPEN_STATUSES = new Set(["Đã gửi NCC", "NCC xác nhận", "Đang dệt"]);
     const duplicateLine = validLines.find((v) => {
       const targetSku = v.sku.trim().toUpperCase();
       const targetName = v.tenVT.trim().toLowerCase();
