@@ -55,21 +55,38 @@ const LEGACY_PARTNER_ALIASES: Record<string, string> = {
 
 /**
  * Hợp nhất danh sách đối tác live (Supabase/localStorage) với danh sách chuẩn trong code,
- * giữ nguyên đối tác mới được thêm từ trang Đối tác gia công và cập nhật tên/vị trí chuẩn.
+ * giữ nguyên đối tác mới được thêm từ trang Đối tác gia công, loại bỏ mã đã xóa và cập nhật tên/vị trí chuẩn.
  */
 export function mergeOutsourcePartners(
   livePartners: DoiTacGiaCong[] | null | undefined,
-  staticPartners: DoiTacGiaCong[]
+  staticPartners: DoiTacGiaCong[],
+  deletedCodes?: Iterable<string>
 ): DoiTacGiaCong[] {
+  const deletedSet = new Set<string>();
+  if (deletedCodes) {
+    for (const c of deletedCodes) {
+      const normalized = (c || "").trim().toUpperCase();
+      if (normalized) deletedSet.add(normalized);
+    }
+  }
+  for (const live of livePartners || []) {
+    if ((live.trangThai as string) === "da_xoa") {
+      const normalized = (live.ma || "").trim().toUpperCase();
+      if (normalized) deletedSet.add(normalized);
+    }
+  }
+
   const map = new Map<string, DoiTacGiaCong>();
 
   for (const item of staticPartners) {
-    map.set(item.ma.toUpperCase(), item);
+    const key = item.ma.toUpperCase();
+    if (deletedSet.has(key)) continue;
+    map.set(key, item);
   }
 
   for (const live of livePartners || []) {
     const key = (live.ma || "").trim().toUpperCase();
-    if (!key) continue;
+    if (!key || deletedSet.has(key)) continue;
 
     const existing = map.get(key);
     if (!existing) {
@@ -87,10 +104,11 @@ export function mergeOutsourcePartners(
       ...live,
       tenDonVi: shouldKeepStaticName ? existing.tenDonVi : (live.tenDonVi || existing.tenDonVi),
       stt: existing.stt ?? live.stt,
-      chuyenMonChiTiet:
-        live.chuyenMonChiTiet && live.chuyenMonChiTiet.length > 0
+      chuyenMonChiTiet: Array.isArray(live.chuyenMonChiTiet)
+        ? live.chuyenMonChiTiet.length > 0
           ? live.chuyenMonChiTiet
-          : existing.chuyenMonChiTiet,
+          : existing.chuyenMonChiTiet
+        : existing.chuyenMonChiTiet,
     });
   }
 
