@@ -5,16 +5,16 @@ import type { LenhCat } from "./data/lenh-cat-store";
 import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 
 const MOCK_KHO_VAI: KhoVatTuInput[] = [
-  { maVT: "VAI-01", tenVT: "TRẮNG COTTON", loai: "Vai", mauSac: "TRẮNG", dvt: "kg", donGia: 75000, tonKho: 120, tonToiThieu: 20 },
-  { maVT: "VAI-14", tenVT: "ĐEN THƯỜNG", loai: "Vai", mauSac: "ĐEN THƯỜNG", dvt: "kg", donGia: 74000, tonKho: 30, tonToiThieu: 20 },
-  { maVT: "VAI-12", tenVT: "XANH ĐEN CM", loai: "Vai", mauSac: "XANH ĐEN CM", dvt: "kg", donGia: 74000, tonKho: 400, tonToiThieu: 20 },
+  { maVT: "VAI-01", tenVT: "TRẮNG COTTON", loai: "Vai", mauSac: "TRẮNG", dvt: "kg", donGia: 75000, tonKho: 120, tonToiThieu: 20, hinhAnh: "https://example.com/vai-01.jpg" },
+  { maVT: "VAI-14", tenVT: "ĐEN THƯỜNG", loai: "Vai", mauSac: "ĐEN THƯỜNG", dvt: "kg", donGia: 74000, tonKho: 30, tonToiThieu: 20, hinhAnh: "https://example.com/vai-14.jpg" },
+  { maVT: "VAI-12", tenVT: "XANH ĐEN CM", loai: "Vai", mauSac: "XANH ĐEN CM", dvt: "kg", donGia: 74000, tonKho: 400, tonToiThieu: 20, hinhAnh: "https://example.com/vai-12.jpg" },
 ];
 
 const MOCK_KHO_PL: KhoVatTuInput[] = [
   { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 820, hinhAnh: "https://example.com/bo-01.jpg" },
   { maVT: "BO-14", tenVT: "Bo Cổ Trơn - ĐEN THƯỜNG", loai: "Bo cổ", mauSac: "ĐEN THƯỜNG", dvt: "bộ", donGia: 6000, tonKho: 100, hinhAnh: "https://example.com/bo-14.jpg" },
   { maVT: "PL-013", tenVT: "BO ĐEN", loai: "Bo cổ", mauSac: "ĐEN THƯỜNG", dvt: "cái", donGia: 5000, tonKho: 0 },
-  { maVT: "NUT-01", tenVT: "Nút - TRẮNG", loai: "Nút", mauSac: "TRẮNG", dvt: "cái", donGia: 100, tonKho: 4500 },
+  { maVT: "NUT-01", tenVT: "Nút - TRẮNG", loai: "Nút", mauSac: "TRẮNG", dvt: "cái", donGia: 100, tonKho: 4500, hinhAnh: "https://example.com/nut-01.jpg" },
   { maVT: "PL-110", tenVT: "Thun quần", loai: "Phụ liệu khác", dvt: "cái", donGia: 1200, tonKho: 500 },
   { maVT: "DAYKEO", tenVT: "Dây kéo", loai: "Dây kéo", dvt: "sp", donGia: 700, tonKho: 2000 },
   { maVT: "PL-117", tenVT: "Thẻ bài Man PJ", loai: "Phụ liệu khác", dvt: "cái", donGia: 1200, tonKho: 200 },
@@ -198,39 +198,82 @@ test("gop bo co trung SKU trong dsPhuLieu va boc tach alias PL-MOI-* & PO dang d
   assert.equal(theBai?.thieu, 550);
 });
 
-test("tu dong suy ra Bo co tu dsMau khi lenh BoCoTron chua nhap ma BO trong dsPhuLieu", () => {
-  const lc = makeLenhCat({
-    id: "LC-2026-0389",
+test("BoCoTron va AoCoTron KHONG co bo co, chi AoTru va BoTru moi co bo co", () => {
+  const boCoTron = makeLenhCat({
+    id: "LC-2026-0391",
     loaiSP: "BoCoTron",
-    tenSP: "BỘ TRÒN CHẠY DÂY PHỐI BO TAY-CỔ",
+    tenSP: "BỘ TRÒN PHỐI CHÍNH LẺ VAI",
     dsMau: [
-      { ten: "ĐEN THƯỜNG", maVai: "VAI-14", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-den.jpg", mauPhoi: ["XANH ĐÁ 08"], phanBoSize: [] },
-      { ten: "TRẮNG", maVai: "VAI-01", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-trang.jpg", phanBoSize: [] },
+      { ten: "ĐEN THƯỜNG", maVai: "VAI-14", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-den.jpg", imgQuan: "https://example.com/quan-den.jpg", mauPhoi: ["XANH ĐÁ 08"], phanBoSize: [] },
+      { ten: "TRẮNG", maVai: "VAI-01", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-trang.jpg", imgQuan: "https://example.com/quan-trang.jpg", phanBoSize: [] },
     ],
-    dsPhuLieu: [{ maPL: "DAYKEO", tenPL: "Dây kéo", soLuong: 600, donGia: 700, dvt: "sp" }],
+    dsPhuLieu: [
+      { maPL: "DAYKEO", tenPL: "Dây kéo", soLuong: 600, donGia: 700, dvt: "sp", apDungCho: "quan" },
+      { maPL: "NUT-01", tenPL: "Nút - TRẮNG", soLuong: 300, donGia: 100, dvt: "cái", apDungCho: "ao" },
+    ],
   });
 
-  const kq = phanTichVatTuLenhCat(lc, {
+  const kqTron = phanTichVatTuLenhCat(boCoTron, {
     khoVaiList: MOCK_KHO_VAI,
     khoPhuLieuList: MOCK_KHO_PL,
     nhaCungCapList: MOCK_NCC,
   });
 
-  assert.equal(kq.boItems.length, 2);
-  const boDen = kq.boItems.find((b) => b.sku === "BO-14");
+  assert.equal(kqTron.coBoCo, false);
+  assert.equal(kqTron.boItems.length, 0);
+  assert.equal(kqTron.tongBoCan, 0);
+  assert.equal(kqTron.tongBoThieu, 0);
+  assert.equal(kqTron.isDuBoTheoKho, true);
+  assert.equal(kqTron.canhBaoBoTay, false);
+
+  const vaiDen = kqTron.vaiItems.find((v) => v.sku === "VAI-14");
+  assert.equal(vaiDen?.hinhAnhVatTu, "https://example.com/vai-14.jpg");
+  assert.equal(vaiDen?.mauAoChiTiet?.[0]?.img, "https://example.com/ao-den.jpg");
+  assert.equal(vaiDen?.mauAoChiTiet?.[0]?.boPhan, "ao");
+
+  const dayKeo = kqTron.nvtItems.find((n) => n.sku === "DAYKEO");
+  assert.equal(dayKeo?.mauAoChiTiet?.[0]?.img, "https://example.com/quan-den.jpg");
+  assert.equal(dayKeo?.mauAoChiTiet?.[0]?.boPhan, "quan");
+
+  const nutTrang = kqTron.nvtItems.find((n) => n.sku === "NUT-01");
+  assert.equal(nutTrang?.hinhAnhVatTu, "https://example.com/nut-01.jpg");
+  assert.equal(nutTrang?.mauAoChiTiet?.[0]?.img, "https://example.com/ao-trang.jpg");
+
+  // AoTru / BoTru moi tu dong suy ra Bo co tu dsMau khi chua nhap ma BO-*
+  const boTru = makeLenhCat({
+    id: "LC-2026-0389",
+    loaiSP: "BoTru",
+    tenSP: "BỘ TRỤ CHẠY DÂY PHỐI BO TAY-CỔ",
+    dsMau: [
+      { ten: "ĐEN THƯỜNG", maVai: "VAI-14", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-den.jpg", mauPhoi: ["XANH ĐÁ 08"], phanBoSize: [] },
+      { ten: "TRẮNG", maVai: "VAI-01", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-trang.jpg", phanBoSize: [] },
+    ],
+    dsPhuLieu: [],
+  });
+
+  const kqTru = phanTichVatTuLenhCat(boTru, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+  });
+
+  assert.equal(kqTru.coBoCo, true);
+  assert.equal(kqTru.boItems.length, 2);
+  const boDen = kqTru.boItems.find((b) => b.sku === "BO-14");
   assert.equal(boDen?.thieu, 50);
   assert.equal(boDen?.hinhAnhVatTu, "https://example.com/bo-14.jpg");
   assert.equal(boDen?.mauAoChiTiet?.[0]?.img, "https://example.com/ao-den.jpg");
   assert.deepEqual(boDen?.mauAoChiTiet?.[0]?.mauPhoi, ["XANH ĐÁ 08"]);
-  assert.equal(kq.boItems.find((b) => b.sku === "BO-01")?.thieu, 0);
-  assert.equal(kq.canhBaoBoTay, true);
-  assert.equal(kq.isDuBoTheoKho, false);
+  assert.equal(kqTru.boItems.find((b) => b.sku === "BO-01")?.thieu, 0);
+  assert.equal(kqTru.canhBaoBoTay, true);
+  assert.equal(kqTru.isDuBoTheoKho, false);
 });
 
 test("tinh tong thieu gop chung tren nhieu lenh cat", () => {
   const bd1 = phanTichVatTuLenhCat(
     makeLenhCat({
       id: "LC-1",
+      loaiSP: "BoTru",
       dsMau: [{ ten: "ĐEN THƯỜNG", maVai: "VAI-14", dinhMuc: 0.25, slDuKien: 100, ghiChu: "", img: "", phanBoSize: [] }],
     }),
     { khoVaiList: MOCK_KHO_VAI, khoPhuLieuList: MOCK_KHO_PL, nhaCungCapList: MOCK_NCC }
@@ -238,6 +281,7 @@ test("tinh tong thieu gop chung tren nhieu lenh cat", () => {
   const bd2 = phanTichVatTuLenhCat(
     makeLenhCat({
       id: "LC-2",
+      loaiSP: "AoTru",
       dsMau: [{ ten: "ĐEN THƯỜNG", maVai: "VAI-14", dinhMuc: 0.25, slDuKien: 100, ghiChu: "", img: "", phanBoSize: [] }],
     }),
     { khoVaiList: MOCK_KHO_VAI, khoPhuLieuList: MOCK_KHO_PL, nhaCungCapList: MOCK_NCC }

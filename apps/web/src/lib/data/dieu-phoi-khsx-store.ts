@@ -253,14 +253,14 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
           mergedMap.set(item.maVT.trim().toUpperCase(), item);
         }
 
-        // Tải nhanh URL ảnh cho các mã BO-* chuẩn (đều dùng https URL nhẹ, tránh tải base64 lớn)
-        const { data: boImgRows } = await supabase
+        // Tải nhanh URL ảnh cho các mã BO-* và NUT-* chuẩn (đều dùng https URL nhẹ, tránh tải base64 lớn)
+        const { data: lightImgRows } = await supabase
           .from("kho")
           .select("sku, ghi_chu")
-          .like("sku", "BO-%")
-          .limit(60);
-        if (Array.isArray(boImgRows)) {
-          for (const r of boImgRows as { sku?: string | null; ghi_chu?: string | null }[]) {
+          .or("sku.like.BO-%,sku.like.NUT-%")
+          .limit(120);
+        if (Array.isArray(lightImgRows)) {
+          for (const r of lightImgRows as { sku?: string | null; ghi_chu?: string | null }[]) {
             const skuKey = String(r.sku || "").trim().toUpperCase();
             if (!skuKey) continue;
             const { imageUrl } = parseAccessoryNote(r.ghi_chu);
@@ -471,8 +471,9 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
       );
 
       // Trạng thái tự động tính theo kho thực tế nếu chưa bị ép tay (du_vai / du_bo / du_nvt / cho_*)
+      // Riêng các mẫu Cổ tròn / Phụ kiện (!analysis.coBoCo) không dùng bo cổ -> luôn tính là du_bo (không báo thiếu)
       const autoVai: TrangThaiVatTu = analysis.isDuVaiTheoKho ? "du_vai" : "thieu_vai";
-      const autoBo: TrangThaiBo = analysis.isDuBoTheoKho ? "du_bo" : "thieu_bo";
+      const autoBo: TrangThaiBo = !analysis.coBoCo || analysis.isDuBoTheoKho ? "du_bo" : "thieu_bo";
       const autoNvt: TrangThaiNvt = analysis.isDuNvtTheoKho ? "du_nvt" : "thieu_nvt";
 
       if (existing) {
@@ -482,18 +483,21 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
           tenVai: existing.tenVai || firstVai?.tenVT || "",
           mauVai: existing.mauVai || lc.dsMau?.map((m) => m.ten).join(", ") || "",
           soKgVaiCan: analysis.tongVaiCanKg,
-          maBo: existing.maBo || firstBo?.sku || "",
-          tenBo: existing.tenBo || firstBo?.tenVT || "",
-          mauBo: existing.mauBo || analysis.boItems.map((b) => b.mauSac).filter(Boolean).join(", "),
-          soBoCan: analysis.tongBoCan,
+          maBo: analysis.coBoCo ? (existing.maBo || firstBo?.sku || "") : "",
+          tenBo: analysis.coBoCo ? (existing.tenBo || firstBo?.tenVT || "") : "",
+          mauBo: analysis.coBoCo
+            ? (existing.mauBo || analysis.boItems.map((b) => b.mauSac).filter(Boolean).join(", "))
+            : "",
+          soBoCan: analysis.coBoCo ? analysis.tongBoCan : 0,
           trangThaiVai:
             !existing.trangThaiVai || existing.trangThaiVai === "tu_dong"
               ? autoVai
               : existing.trangThaiVai,
-          trangThaiBo:
-            !existing.trangThaiBo || existing.trangThaiBo === "tu_dong"
-              ? autoBo
-              : existing.trangThaiBo,
+          trangThaiBo: !analysis.coBoCo
+            ? "du_bo"
+            : !existing.trangThaiBo || existing.trangThaiBo === "tu_dong"
+            ? autoBo
+            : existing.trangThaiBo,
           trangThaiNvt:
             !existing.trangThaiNvt || existing.trangThaiNvt === "tu_dong"
               ? autoNvt
@@ -513,10 +517,12 @@ export function useDieuPhoiKHSX(dsLenhCat: LenhCat[] = []) {
         mauVai: lc.dsMau?.map((m) => m.ten).join(", ") || "",
         soKgVaiCan: analysis.tongVaiCanKg,
         trangThaiVai: autoVai,
-        maBo: firstBo?.sku || "",
-        tenBo: firstBo?.tenVT || (lc.dsMau?.[0] ? `Bo cổ ${lc.dsMau[0].ten}` : ""),
-        mauBo: analysis.boItems.map((b) => b.mauSac).filter(Boolean).join(", "),
-        soBoCan: analysis.tongBoCan,
+        maBo: analysis.coBoCo ? (firstBo?.sku || "") : "",
+        tenBo: analysis.coBoCo
+          ? (firstBo?.tenVT || (lc.dsMau?.[0] ? `Bo cổ ${lc.dsMau[0].ten}` : ""))
+          : "",
+        mauBo: analysis.coBoCo ? analysis.boItems.map((b) => b.mauSac).filter(Boolean).join(", ") : "",
+        soBoCan: analysis.coBoCo ? analysis.tongBoCan : 0,
         trangThaiBo: autoBo,
         trangThaiNvt: autoNvt,
         maXuongMay: mayStage?.nguoiMa || "",

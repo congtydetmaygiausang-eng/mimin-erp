@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { X, Phone, Send, Building2, AlertTriangle, PackagePlus } from "lucide-react";
 import { toast } from "sonner";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
+import type { LenhCat } from "@/lib/data/lenh-cat-store";
+import type { UploadedFile } from "@/components/ui/ImageUploader";
 import { useSession } from "@/components/session-provider";
 import { formatVND } from "@/lib/data/real-data";
 import type { MauAoBoChiTiet, VatTuKhoLine } from "@/lib/dieu-phoi-vat-tu";
@@ -27,6 +30,7 @@ interface DatVatTuNhanhModalProps {
   onClose: () => void;
   title: string;
   lenhCatId?: string;
+  lenhCat?: LenhCat | null;
   nhom: "vai" | "bo" | "nvt";
   lines: VatTuKhoLine[];
   onZoomImg?: (url: string) => void;
@@ -52,11 +56,13 @@ export function DatVatTuNhanhModal({
   onClose,
   title,
   lenhCatId,
+  lenhCat,
   nhom,
   lines,
   onZoomImg,
   onOrderCreated,
 }: DatVatTuNhanhModalProps) {
+  const router = useRouter();
   const { list: dsNcc } = useNhaCungCap();
   const { saveOrder } = usePhieuDatNcc();
   const { user } = useSession();
@@ -68,6 +74,7 @@ export function DatVatTuNhanhModal({
   const [ghiChu, setGhiChu] = useState("");
   const [draftLines, setDraftLines] = useState<DatVatTuDraftLine[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [autoRedirectToNcc, setAutoRedirectToNcc] = useState(true);
 
   const suggestedNccs = useMemo(() => {
     const map = new Map<string, typeof dsNcc[number]>();
@@ -134,6 +141,33 @@ export function DatVatTuNhanhModal({
       const now = new Date().toISOString();
       const maPhieu = makeOrderCode(selectedNcc);
       const nhomLabel = nhom === "bo" ? "Bo cổ" : nhom === "vai" ? "Vải thành phẩm" : "Phụ liệu / NVT";
+      const resolvedLcId = lenhCat?.id || lenhCatId || "";
+
+      // Thu thập hình mẫu sản phẩm & bo đính kèm phiếu đặt NCC
+      const uniqueUrls = new Set<string>();
+      const attachedFiles: UploadedFile[] = [];
+      const addThumb = (url: string | undefined, name: string) => {
+        if (!url || uniqueUrls.has(url) || attachedFiles.length >= 6) return;
+        uniqueUrls.add(url);
+        attachedFiles.push({
+          id: makeOrderId(),
+          name,
+          type: "image/jpeg",
+          size: 0,
+          dataUrl: url,
+          category: "Ảnh sản phẩm",
+          uploadedAt: now,
+        });
+      };
+      for (const v of validLines) {
+        addThumb(v.hinhAnhVatTu, `${v.tenVT || v.sku || "Vat-tu"}.jpg`);
+        for (const m of v.mauAoChiTiet || []) {
+          addThumb(m.img || m.imgQuan, `Ao-${m.tenMau}.jpg`);
+        }
+      }
+      for (const m of lenhCat?.dsMau || []) {
+        addThumb(m.img || m.imgQuan, `Mau-${m.ten || "SP"}.jpg`);
+      }
 
       await saveOrder({
         id: makeOrderId(),
@@ -157,7 +191,7 @@ export function DatVatTuNhanhModal({
         giaoThangKhach: false,
         diaChiGiao: "",
         ghiChu,
-        hinhAnh: [],
+        hinhAnh: attachedFiles,
         items: validLines.map((v) => ({
           id: makeOrderId(),
           maVatTu: v.sku,
@@ -168,15 +202,22 @@ export function DatVatTuNhanhModal({
           soLuong: v.soLuongDat,
           donGiaMua: v.donGiaMua,
           donGiaBan: 0,
-          hinhAnh: "",
+          hinhAnh: v.hinhAnhVatTu || v.mauAoChiTiet?.[0]?.img || v.mauAoChiTiet?.[0]?.imgQuan || "",
         })),
         trangThai: "Đã gửi NCC",
         createdAt: now,
+        lenhCatId: resolvedLcId || undefined,
+        tenSanPhamLC: lenhCat?.tenSP || undefined,
+        maSanPhamLC: lenhCat?.maSP || undefined,
+        hanHoanThanhLC: lenhCat?.hanHoanThanh || undefined,
       });
 
       toast.success(`Đã tạo phiếu đặt NCC ${maPhieu} (${chosenNccObj?.ten_ncc || selectedNcc}) và lưu Supabase!`);
       onOrderCreated?.(maPhieu, validLines.map((v) => v.key));
       onClose();
+      if (autoRedirectToNcc) {
+        router.push(`/phieu-dat-ncc-phu-lieu?highlight=${encodeURIComponent(maPhieu)}`);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Không thể tạo phiếu đặt NCC");
     } finally {
@@ -386,22 +427,33 @@ export function DatVatTuNhanhModal({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
-            >
-              Đóng
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{submitting ? "Đang gửi phiếu..." : "Tạo Phiếu Đặt NCC Ngay"}</span>
-            </button>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoRedirectToNcc}
+                onChange={(e) => setAutoRedirectToNcc(e.target.checked)}
+                className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+              />
+              <span>Tự động nhảy sang <b>Đặt NCC phụ liệu</b> để Gửi Zalo ngay</span>
+            </label>
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{submitting ? "Đang gửi phiếu..." : "Tạo Phiếu Đặt NCC Ngay"}</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

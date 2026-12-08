@@ -21,6 +21,7 @@ export type MauAoBoChiTiet = {
   mauPhoi?: string[];
   boCoTheoMau?: MauVai["boCoTheoMau"];
   sl: number;
+  boPhan?: "ao" | "quan" | "chung";
 };
 
 export type NhaCungCapSummary = {
@@ -62,6 +63,7 @@ export type VatTuKhoLine = {
 
 export type PhanTichVatTuLenhCat = {
   lenhCatId: string;
+  coBoCo: boolean;
   vaiItems: VatTuKhoLine[];
   boItems: VatTuKhoLine[];
   nvtItems: VatTuKhoLine[];
@@ -412,12 +414,32 @@ function resolveBoColorForMau(mau: MauVai): string {
   return mau.ten || "";
 }
 
-function orderNeedsBo(lenhCat: LenhCat): boolean {
-  if (lenhCat.loaiSP === "PhuKien") return false;
-  if (lenhCat.loaiSP === "BoTru" || lenhCat.loaiSP === "AoTru" || lenhCat.loaiSP === "AoPolo") return true;
-  if (lenhCat.loaiSP === "BoCoTron" || lenhCat.loaiSP === "AoCoTron") return true;
+/**
+ * Chỉ có Áo trụ (AoTru / AoPolo) và Bộ trụ (BoTru) mới sử dụng bo cổ.
+ * Các mẫu Cổ tròn (AoCoTron, BoCoTron) và Phụ kiện không dùng bo cổ dệt.
+ */
+export function isLenhCatCoBoCo(lenhCat: Pick<LenhCat, "loaiSP" | "tenSP">): boolean {
+  if (lenhCat.loaiSP === "BoTru" || lenhCat.loaiSP === "AoTru" || lenhCat.loaiSP === "AoPolo") {
+    return true;
+  }
+  if (
+    lenhCat.loaiSP === "BoCoTron" ||
+    lenhCat.loaiSP === "AoCoTron" ||
+    lenhCat.loaiSP === "PhuKien"
+  ) {
+    return false;
+  }
   const norm = normalizeMaterialText(lenhCat.tenSP);
-  return norm.includes("bo") || norm.includes("co ") || norm.includes("tru");
+  if (norm.includes("co tron") || norm.includes("ao tron") || norm.includes("bo tron")) {
+    return false;
+  }
+  return (
+    norm.includes("ao tru") ||
+    norm.includes("bo tru") ||
+    norm.includes("co tru") ||
+    norm.includes("ao polo") ||
+    norm.includes("bo polo")
+  );
 }
 
 export function phanTichVatTuLenhCat(
@@ -431,6 +453,7 @@ export function phanTichVatTuLenhCat(
 ): PhanTichVatTuLenhCat {
   const { khoVaiList, khoPhuLieuList, nhaCungCapList, phieuDatNccList = [] } = params;
   const brand = inferBrand(lenhCat);
+  const coBoCo = isLenhCatCoBoCo(lenhCat);
 
   const khoVaiBySku = new Map<string, KhoVatTuInput>();
   for (const v of khoVaiList) {
@@ -455,13 +478,39 @@ export function phanTichVatTuLenhCat(
       matched?: KhoVatTuInput;
       nguon: "bang_mau_ao" | "bang_mau_quan";
       dsMau: Set<string>;
+      mauAoMap: Map<string, MauAoBoChiTiet>;
       phanBoDetail: string[];
     }
   >();
 
+  const dsMauList = lenhCat.dsMau || [];
   const isBoProduct = lenhCat.loaiSP === "BoTru" || lenhCat.loaiSP === "BoCoTron";
 
-  for (const mau of lenhCat.dsMau || []) {
+  const appendMauAoToEntry = (
+    target: { dsMau: Set<string>; mauAoMap: Map<string, MauAoBoChiTiet> },
+    mau: MauVai,
+    qtyOverride?: number,
+    boPhan: "ao" | "quan" | "chung" = "ao"
+  ) => {
+    if (!mau) return;
+    const label = boPhan === "quan" ? `${mau.ten} (Quần)` : mau.ten;
+    if (label) target.dsMau.add(label);
+    const chosenImg = boPhan === "quan" ? (mau.imgQuan || mau.img || "") : (mau.img || mau.imgQuan || "");
+    const mapKey = `${mau.maSKU || mau.ten || "mau"}::${boPhan}::${chosenImg}`;
+    if (!target.mauAoMap.has(mapKey)) {
+      target.mauAoMap.set(mapKey, {
+        tenMau: label,
+        img: chosenImg,
+        imgQuan: mau.imgQuan || "",
+        mauPhoi: Array.isArray(mau.mauPhoi) ? mau.mauPhoi.filter(Boolean) : undefined,
+        boCoTheoMau: mau.boCoTheoMau,
+        sl: qtyOverride ?? resolveColorQty(mau),
+        boPhan,
+      });
+    }
+  };
+
+  for (const mau of dsMauList) {
     const qty = resolveColorQty(mau);
     const haoHutMultiplier = 1 + (Number(mau.haoHut) || 0) / 100;
 
@@ -476,10 +525,10 @@ export function phanTichVatTuLenhCat(
       const detail = `${mau.ten}: ${kgAo}kg (${qty} SP × ${dinhMucAo})`;
       if (existing) {
         existing.canDung = roundQty(existing.canDung + kgAo, 2);
-        if (mau.ten) existing.dsMau.add(mau.ten);
+        appendMauAoToEntry(existing, mau, qty, "ao");
         existing.phanBoDetail.push(detail);
       } else {
-        vaiMap.set(skuKey, {
+        const nextEntry = {
           sku: matched?.maVT || maVaiAo || "",
           tenVT: matched?.tenVT || (maVaiAo ? `Vải ${maVaiAo}` : `Vải màu ${mau.ten}`),
           mauSac: matched?.mauSac || mau.ten || "",
@@ -487,10 +536,13 @@ export function phanTichVatTuLenhCat(
           donGia: Number(matched?.donGia ?? mau.donGiaVai) || 0,
           canDung: kgAo,
           matched,
-          nguon: "bang_mau_ao",
-          dsMau: new Set(mau.ten ? [mau.ten] : []),
+          nguon: "bang_mau_ao" as const,
+          dsMau: new Set<string>(),
+          mauAoMap: new Map<string, MauAoBoChiTiet>(),
           phanBoDetail: [detail],
-        });
+        };
+        appendMauAoToEntry(nextEntry, mau, qty, "ao");
+        vaiMap.set(skuKey, nextEntry);
       }
     }
 
@@ -505,10 +557,10 @@ export function phanTichVatTuLenhCat(
       const detailQ = `Quần (${mau.ten}): ${kgQuan}kg (${qty} × ${dinhMucQuan})`;
       if (existingQ) {
         existingQ.canDung = roundQty(existingQ.canDung + kgQuan, 2);
-        if (mau.ten) existingQ.dsMau.add(`${mau.ten} (Quần)`);
+        appendMauAoToEntry(existingQ, mau, qty, "quan");
         existingQ.phanBoDetail.push(detailQ);
       } else {
-        vaiMap.set(skuKeyQ, {
+        const nextEntryQ = {
           sku: matchedQ?.maVT || maVaiQuan,
           tenVT: matchedQ?.tenVT || mau.tenVaiQuan || `Vải quần ${maVaiQuan}`,
           mauSac: matchedQ?.mauSac || mau.ten || "",
@@ -516,10 +568,13 @@ export function phanTichVatTuLenhCat(
           donGia: Number(matchedQ?.donGia ?? mau.donGiaVaiQuan) || 0,
           canDung: kgQuan,
           matched: matchedQ,
-          nguon: "bang_mau_quan",
-          dsMau: new Set(mau.ten ? [`${mau.ten} (Quần)`] : []),
+          nguon: "bang_mau_quan" as const,
+          dsMau: new Set<string>(),
+          mauAoMap: new Map<string, MauAoBoChiTiet>(),
           phanBoDetail: [detailQ],
-        });
+        };
+        appendMauAoToEntry(nextEntryQ, mau, qty, "quan");
+        vaiMap.set(skuKeyQ, nextEntryQ);
       }
     }
   }
@@ -546,6 +601,7 @@ export function phanTichVatTuLenhCat(
       nguonTrichXuat: entry.nguon,
       dsMauLienQuan: Array.from(entry.dsMau),
       hinhAnhVatTu: entry.matched?.hinhAnh,
+      mauAoChiTiet: Array.from(entry.mauAoMap.values()),
       ghiChuChiTiet: entry.phanBoDetail.join(" · "),
       daDatNccSL: poInfo.daDatNccSL,
       dsPhieuDatOpen: poInfo.dsPhieuDatOpen,
@@ -571,26 +627,6 @@ export function phanTichVatTuLenhCat(
     }
   >();
 
-  const appendMauAoToEntry = (
-    target: { dsMau: Set<string>; mauAoMap: Map<string, MauAoBoChiTiet> },
-    mau: MauVai,
-    qtyOverride?: number
-  ) => {
-    if (!mau) return;
-    if (mau.ten) target.dsMau.add(mau.ten);
-    const mapKey = `${mau.maSKU || mau.ten || "mau"}::${mau.img || ""}`;
-    if (!target.mauAoMap.has(mapKey)) {
-      target.mauAoMap.set(mapKey, {
-        tenMau: mau.ten,
-        img: mau.img || mau.imgQuan || "",
-        imgQuan: mau.imgQuan || "",
-        mauPhoi: Array.isArray(mau.mauPhoi) ? mau.mauPhoi.filter(Boolean) : undefined,
-        boCoTheoMau: mau.boCoTheoMau,
-        sl: qtyOverride ?? resolveColorQty(mau),
-      });
-    }
-  };
-
   const nvtAggMap = new Map<
     string,
     {
@@ -602,10 +638,10 @@ export function phanTichVatTuLenhCat(
       canDung: number;
       matched?: KhoVatTuInput;
       dsMau: Set<string>;
+      mauAoMap: Map<string, MauAoBoChiTiet>;
     }
   >();
 
-  const dsMauList = lenhCat.dsMau || [];
   let hasExplicitBoInBom = false;
 
   for (const pl of lenhCat.dsPhuLieu || []) {
@@ -626,6 +662,10 @@ export function phanTichVatTuLenhCat(
         : "";
 
     if (isBoAccessory(resolvedSku, pl.tenPL || matched?.tenVT || "", matched)) {
+      if (!coBoCo) {
+        // Mẫu Cổ tròn / Phụ kiện không dùng bo cổ (chỉ Áo trụ & Bộ trụ mới dùng bo cổ)
+        continue;
+      }
       hasExplicitBoInBom = true;
       const mauObj =
         typeof pl.mauIdx === "number" && dsMauList[pl.mauIdx] ? dsMauList[pl.mauIdx] : undefined;
@@ -677,12 +717,73 @@ export function phanTichVatTuLenhCat(
 
     const nvtKey = (resolvedSku || normalizeMaterialText(pl.tenPL)).toUpperCase();
     const tenNvt = matched?.tenVT || pl.tenPL || resolvedSku;
+    const mauObjNvt =
+      typeof pl.mauIdx === "number" && dsMauList[pl.mauIdx] ? dsMauList[pl.mauIdx] : undefined;
+    const normNvtName = normalizeMaterialText(`${tenNvt} ${resolvedSku}`);
+    const nvtBoPhan: "ao" | "quan" | "chung" =
+      pl.apDungCho === "quan" ||
+      normNvtName.includes("quan") ||
+      normNvtName.includes("day keo") ||
+      normNvtName.includes("tui lot")
+        ? "quan"
+        : pl.apDungCho === "ao" ||
+          normNvtName.includes("nut") ||
+          normNvtName.includes("ep keo") ||
+          normNvtName.includes("co ")
+        ? "ao"
+        : "chung";
+
+    const nvtColorHint = normalizeMaterialText(matched?.mauSac || extractColorFromBoName(tenNvt));
+    const matchedNvtMaus: MauVai[] = mauObjNvt
+      ? [mauObjNvt]
+      : nvtColorHint && (resolvedSku.toUpperCase().startsWith("NUT-") || matched?.mauSac)
+      ? dsMauList.filter((m) => {
+          const mc = normalizeMaterialText(m.ten);
+          return mc && (mc === nvtColorHint || mc.includes(nvtColorHint) || nvtColorHint.includes(mc));
+        })
+      : [];
+
+    const attachNvtVisuals = (target: { dsMau: Set<string>; mauAoMap: Map<string, MauAoBoChiTiet> }) => {
+      if (matchedNvtMaus.length > 0) {
+        for (const m of matchedNvtMaus) {
+          appendMauAoToEntry(target, m, mauObjNvt ? qty : undefined, nvtBoPhan === "quan" ? "quan" : "ao");
+        }
+      } else if (dsMauList.length > 0) {
+        const rep =
+          nvtBoPhan === "quan"
+            ? dsMauList.find((m) => Boolean(m.imgQuan)) || dsMauList[0]
+            : dsMauList.find((m) => Boolean(m.img)) || dsMauList[0];
+        if (rep) {
+          const chosenImg = nvtBoPhan === "quan" ? (rep.imgQuan || rep.img || "") : (rep.img || rep.imgQuan || "");
+          if (chosenImg) {
+            const label =
+              nvtBoPhan === "quan"
+                ? `Quần (${dsMauList.length} màu)`
+                : nvtBoPhan === "ao"
+                ? `Áo (${dsMauList.length} màu)`
+                : `Mẫu chung (${dsMauList.length} màu)`;
+            const mapKey = `shared::${nvtBoPhan}::${chosenImg}`;
+            if (!target.mauAoMap.has(mapKey)) {
+              target.mauAoMap.set(mapKey, {
+                tenMau: label,
+                img: chosenImg,
+                imgQuan: rep.imgQuan || "",
+                sl: qty,
+                boPhan: nvtBoPhan,
+              });
+            }
+          }
+        }
+      }
+    };
+
     const existingNvt = nvtAggMap.get(nvtKey);
     if (existingNvt) {
       existingNvt.canDung = roundQty(existingNvt.canDung + qty, 2);
       if (mauTag) existingNvt.dsMau.add(mauTag);
+      attachNvtVisuals(existingNvt);
     } else {
-      nvtAggMap.set(nvtKey, {
+      const nextNvt = {
         sku: matched?.maVT || resolvedSku,
         tenVT: tenNvt,
         mauSac: matched?.mauSac || mauTag || "",
@@ -691,12 +792,15 @@ export function phanTichVatTuLenhCat(
         canDung: qty,
         matched,
         dsMau: new Set(mauTag ? [mauTag] : []),
-      });
+        mauAoMap: new Map<string, MauAoBoChiTiet>(),
+      };
+      attachNvtVisuals(nextNvt);
+      nvtAggMap.set(nvtKey, nextNvt);
     }
   }
 
-  // Nếu lệnh cắt chưa nhập mã BO-* trong dsPhuLieu (vd các lệnh Bộ Cổ Tròn), tự bóc tách Bo theo từng màu trong dsMau
-  if (!hasExplicitBoInBom && orderNeedsBo(lenhCat) && dsMauList.length > 0) {
+  // Nếu lệnh cắt Áo trụ / Bộ trụ chưa nhập mã BO-* trong dsPhuLieu, tự bóc tách Bo theo từng màu trong dsMau
+  if (!hasExplicitBoInBom && coBoCo && dsMauList.length > 0) {
     for (const mau of dsMauList) {
       const qty = resolveColorQty(mau);
       if (qty <= 0) continue;
@@ -786,6 +890,7 @@ export function phanTichVatTuLenhCat(
       nguonTrichXuat: "bom_lenh_cat",
       dsMauLienQuan: Array.from(entry.dsMau),
       hinhAnhVatTu: entry.matched?.hinhAnh,
+      mauAoChiTiet: Array.from(entry.mauAoMap.values()),
       daDatNccSL: poInfo.daDatNccSL,
       dsPhieuDatOpen: poInfo.dsPhieuDatOpen,
       nccGoiY: findMatchingNcc("nvt", entry.sku, entry.tenVT, entry.matched?.loai, entry.matched?.maNCC, nhaCungCapList),
@@ -803,10 +908,11 @@ export function phanTichVatTuLenhCat(
   const isDuNvtTheoKho = nvtItems.length === 0 ? true : nvtItems.every((x) => x.matchedInKho && x.thieu <= 0);
 
   const normNameLC = normalizeMaterialText(lenhCat.tenSP);
-  const canhBaoBoTay = normNameLC.includes("bo tay") || normNameLC.includes("bo tai");
+  const canhBaoBoTay = coBoCo && (normNameLC.includes("bo tay") || normNameLC.includes("bo tai"));
 
   return {
     lenhCatId: lenhCat.id,
+    coBoCo,
     vaiItems,
     boItems,
     nvtItems,
