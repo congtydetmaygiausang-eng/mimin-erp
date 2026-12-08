@@ -11,8 +11,8 @@ const MOCK_KHO_VAI: KhoVatTuInput[] = [
 ];
 
 const MOCK_KHO_PL: KhoVatTuInput[] = [
-  { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 820 },
-  { maVT: "BO-14", tenVT: "Bo Cổ Trơn - ĐEN THƯỜNG", loai: "Bo cổ", mauSac: "ĐEN THƯỜNG", dvt: "bộ", donGia: 6000, tonKho: 100 },
+  { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 820, hinhAnh: "https://example.com/bo-01.jpg" },
+  { maVT: "BO-14", tenVT: "Bo Cổ Trơn - ĐEN THƯỜNG", loai: "Bo cổ", mauSac: "ĐEN THƯỜNG", dvt: "bộ", donGia: 6000, tonKho: 100, hinhAnh: "https://example.com/bo-14.jpg" },
   { maVT: "PL-013", tenVT: "BO ĐEN", loai: "Bo cổ", mauSac: "ĐEN THƯỜNG", dvt: "cái", donGia: 5000, tonKho: 0 },
   { maVT: "NUT-01", tenVT: "Nút - TRẮNG", loai: "Nút", mauSac: "TRẮNG", dvt: "cái", donGia: 100, tonKho: 4500 },
   { maVT: "PL-110", tenVT: "Thun quần", loai: "Phụ liệu khác", dvt: "cái", donGia: 1200, tonKho: 500 },
@@ -204,8 +204,8 @@ test("tu dong suy ra Bo co tu dsMau khi lenh BoCoTron chua nhap ma BO trong dsPh
     loaiSP: "BoCoTron",
     tenSP: "BỘ TRÒN CHẠY DÂY PHỐI BO TAY-CỔ",
     dsMau: [
-      { ten: "ĐEN THƯỜNG", maVai: "VAI-14", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "", phanBoSize: [] },
-      { ten: "TRẮNG", maVai: "VAI-01", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "", phanBoSize: [] },
+      { ten: "ĐEN THƯỜNG", maVai: "VAI-14", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-den.jpg", mauPhoi: ["XANH ĐÁ 08"], phanBoSize: [] },
+      { ten: "TRẮNG", maVai: "VAI-01", dinhMuc: 0.3, slDuKien: 150, ghiChu: "", img: "https://example.com/ao-trang.jpg", phanBoSize: [] },
     ],
     dsPhuLieu: [{ maPL: "DAYKEO", tenPL: "Dây kéo", soLuong: 600, donGia: 700, dvt: "sp" }],
   });
@@ -217,7 +217,11 @@ test("tu dong suy ra Bo co tu dsMau khi lenh BoCoTron chua nhap ma BO trong dsPh
   });
 
   assert.equal(kq.boItems.length, 2);
-  assert.equal(kq.boItems.find((b) => b.sku === "BO-14")?.thieu, 50);
+  const boDen = kq.boItems.find((b) => b.sku === "BO-14");
+  assert.equal(boDen?.thieu, 50);
+  assert.equal(boDen?.hinhAnhVatTu, "https://example.com/bo-14.jpg");
+  assert.equal(boDen?.mauAoChiTiet?.[0]?.img, "https://example.com/ao-den.jpg");
+  assert.deepEqual(boDen?.mauAoChiTiet?.[0]?.mauPhoi, ["XANH ĐÁ 08"]);
   assert.equal(kq.boItems.find((b) => b.sku === "BO-01")?.thieu, 0);
   assert.equal(kq.canhBaoBoTay, true);
   assert.equal(kq.isDuBoTheoKho, false);

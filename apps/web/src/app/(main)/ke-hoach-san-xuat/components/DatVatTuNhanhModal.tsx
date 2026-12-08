@@ -7,7 +7,7 @@ import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { useSession } from "@/components/session-provider";
 import { formatVND } from "@/lib/data/real-data";
-import type { VatTuKhoLine } from "@/lib/dieu-phoi-vat-tu";
+import type { MauAoBoChiTiet, VatTuKhoLine } from "@/lib/dieu-phoi-vat-tu";
 
 export interface DatVatTuDraftLine {
   key: string;
@@ -18,6 +18,8 @@ export interface DatVatTuDraftLine {
   soLuongDat: number;
   donGiaMua: number;
   nhom: "vai" | "bo" | "nvt";
+  hinhAnhVatTu?: string;
+  mauAoChiTiet?: MauAoBoChiTiet[];
 }
 
 interface DatVatTuNhanhModalProps {
@@ -27,6 +29,7 @@ interface DatVatTuNhanhModalProps {
   lenhCatId?: string;
   nhom: "vai" | "bo" | "nvt";
   lines: VatTuKhoLine[];
+  onZoomImg?: (url: string) => void;
   onOrderCreated?: (maPhieu: string, orderedKeys: string[]) => void;
 }
 
@@ -51,6 +54,7 @@ export function DatVatTuNhanhModal({
   lenhCatId,
   nhom,
   lines,
+  onZoomImg,
   onOrderCreated,
 }: DatVatTuNhanhModalProps) {
   const { list: dsNcc } = useNhaCungCap();
@@ -92,6 +96,8 @@ export function DatVatTuNhanhModal({
         soLuongDat: l.thieu > 0 ? l.thieu : l.canDung,
         donGiaMua: l.donGia || 0,
         nhom: l.nhom,
+        hinhAnhVatTu: l.hinhAnhVatTu,
+        mauAoChiTiet: l.mauAoChiTiet,
       }))
     );
     const firstSuggested =
@@ -289,12 +295,45 @@ export function DatVatTuNhanhModal({
             <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
               {draftLines.map((line, idx) => (
                 <div key={line.key} className="p-3 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-bold text-slate-900 dark:text-white truncate">
-                      {line.tenVT}
-                    </div>
-                    <div className="text-[11px] text-slate-500 font-mono">
-                      {line.sku || "Chưa có mã SKU"} {line.mauSac ? `· Màu: ${line.mauSac}` : ""}
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    {(line.mauAoChiTiet?.[0]?.img || line.hinhAnhVatTu) && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {line.mauAoChiTiet?.[0]?.img && (
+                          <button
+                            type="button"
+                            onClick={() => onZoomImg?.(line.mauAoChiTiet![0].img!)}
+                            title={`Mẫu áo màu ${line.mauAoChiTiet[0].tenMau}`}
+                            className="relative w-10 h-10 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 cursor-zoom-in shrink-0"
+                          >
+                            <img src={line.mauAoChiTiet[0].img} alt={line.mauAoChiTiet[0].tenMau} className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-white text-[8px] font-bold text-center">Áo</span>
+                          </button>
+                        )}
+                        {line.hinhAnhVatTu && (
+                          <button
+                            type="button"
+                            onClick={() => onZoomImg?.(line.hinhAnhVatTu!)}
+                            title={`Ảnh bo ${line.tenVT}`}
+                            className="relative w-10 h-10 rounded-lg overflow-hidden border border-rose-200 bg-rose-50 cursor-zoom-in shrink-0"
+                          >
+                            <img src={line.hinhAnhVatTu} alt={line.tenVT} className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0 inset-x-0 bg-rose-700/85 text-white text-[8px] font-bold text-center">Bo</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 dark:text-white truncate">
+                        {line.tenVT}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        {line.sku || "Chưa có mã SKU"} {line.mauSac ? `· Màu: ${line.mauSac}` : ""}
+                      </div>
+                      {line.mauAoChiTiet && line.mauAoChiTiet.length > 0 && (
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                          {line.mauAoChiTiet.map((m) => `${m.tenMau}${m.mauPhoi?.length ? ` (phối ${m.mauPhoi.join(", ")})` : ""}`).join(" · ")}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
