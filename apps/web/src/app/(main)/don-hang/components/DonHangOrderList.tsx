@@ -62,7 +62,7 @@ import type { BrandFilterMode, TimeGranularity } from "../don-hang-analytics";
 import { parseOrderDateParts } from "../don-hang-analytics";
 import {
   formatIsoDateVN,
-  getOrderBrandScopedAmounts,
+  getOrderFinancialBreakdown,
   groupOrderItemsForDisplay,
   resolveEffectiveGroupMode,
   resolveOrderPaymentState,
@@ -235,26 +235,24 @@ function SellerOrderCard({
   const tepMeta = TEP_STYLE[tep] || TEP_STYLE["don-ban-khach"];
   const TepIcon = tepMeta.icon;
   const brand = detectThuongHieuOrder(d, khList, spList);
-  const amounts = getOrderBrandScopedAmounts(d, brandFilter, khList, spList);
+  const finance = getOrderFinancialBreakdown(d, brandFilter, khList, spList);
+  const amounts = finance.scoped;
   const payState = resolveOrderPaymentState(d);
   const loai = d.loaiDonHang || d.loaiDon || "ban-le";
 
-  const isPartialBrandScope = brandFilter !== "all" && amounts.split.isMixedBrand;
+  const isPartialBrandScope = finance.isPartialBrandScope;
   const displayTotal = isPartialBrandScope ? amounts.revenue : amounts.fullOrderRevenue;
   const displayPaid = isPartialBrandScope ? amounts.paid : amounts.fullOrderPaid;
   const displayDebt = isPartialBrandScope ? amounts.debt : amounts.fullOrderDebt;
+  const displayQty = isPartialBrandScope ? amounts.qty : amounts.fullOrderQty;
   const paidPct = displayTotal > 0 ? Math.min(100, Math.round((displayPaid / displayTotal) * 100)) : 0;
+  const hasPriceExtras = finance.vatAmount > 0 || finance.shipFee > 0 || finance.discount > 0;
 
   const items = Array.isArray(d.items) ? d.items : [];
   const groupedProducts = groupOrderItemsForDisplay(items, spList, brand);
   const visibleGroups = showAllProducts ? groupedProducts : groupedProducts.slice(0, 3);
   const hiddenGroupCount = Math.max(0, groupedProducts.length - visibleGroups.length);
   const hasMultipleSizesPerProduct = items.length > groupedProducts.length;
-
-  const lastWallet =
-    d.payments && d.payments.length > 0
-      ? d.payments[d.payments.length - 1]?.viNhanTien
-      : undefined;
 
   const handleCopyCode = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -357,8 +355,8 @@ function SellerOrderCard({
 
       {/* 4-Column TikTok Shop Seller Body */}
       <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Col 1: Grouped Product Models + Variant Summary (5 cols) */}
-        <div className="lg:col-span-5 space-y-2 min-w-0">
+        {/* Col 1: Grouped Product Models + Variant Summary (4 cols) */}
+        <div className="lg:col-span-4 space-y-2 min-w-0">
           {groupedProducts.length > 0 ? (
             <>
               {!showRawSizes ? (
@@ -559,52 +557,175 @@ function SellerOrderCard({
           )}
         </div>
 
-        {/* Col 3: Financials (2 cols) */}
-        <div className="lg:col-span-2 bg-slate-50/70 dark:bg-slate-800/40 rounded-xl p-3 border border-slate-100 dark:border-slate-800 space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-slate-400">
-              {isPartialBrandScope ? `Phần ${brandFilter === "ManPJ" ? "Man PJ" : "Polo"}` : "Tổng tiền"}
-            </span>
-            <span className="font-extrabold text-slate-900 dark:text-white">
-              {formatVND(displayTotal)}
-            </span>
+        {/* Col 3: Financials (3 cols - Expanded & Detailed) */}
+        <div className="lg:col-span-3 bg-gradient-to-b from-slate-50 to-white dark:from-slate-800/60 dark:to-slate-900/90 rounded-2xl p-3.5 sm:p-4 border border-slate-200/90 dark:border-slate-700/80 shadow-xs space-y-2.5">
+          {/* Top Hero Total */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                <span>
+                  {isPartialBrandScope
+                    ? `Phần ${brandFilter === "ManPJ" ? "Man PJ" : "Polomimin"}`
+                    : "Tổng thanh toán"}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-slate-200/75 dark:bg-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 normal-case tracking-normal">
+                  {displayQty.toLocaleString("vi-VN")} SP
+                </span>
+              </div>
+              <div
+                className={`text-lg sm:text-xl font-black tracking-tight mt-0.5 ${
+                  isPartialBrandScope
+                    ? brandFilter === "ManPJ"
+                      ? "text-indigo-700 dark:text-indigo-300"
+                      : "text-emerald-700 dark:text-emerald-300"
+                    : "text-slate-900 dark:text-white"
+                }`}
+              >
+                {formatVND(displayTotal)}
+              </div>
+            </div>
           </div>
-          {isPartialBrandScope && (
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span>Tổng cả bill</span>
-              <span>{formatVND(amounts.fullOrderRevenue)}</span>
+
+          {/* 2-Brand Breakdown for Mixed Orders */}
+          {amounts.split.isMixedBrand && (
+            <div className="rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80 px-2.5 py-2 space-y-1 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                  Polomimin ({amounts.split.polomiminQty.toLocaleString("vi-VN")} SP)
+                </span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  {formatVND(amounts.split.polomiminRevenue)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
+                  <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0" />
+                  Man PJ ({amounts.split.manpjQty.toLocaleString("vi-VN")} SP)
+                </span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  {formatVND(amounts.split.manpjRevenue)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <span className="font-bold text-slate-600 dark:text-slate-300">
+                  Tổng cả bill ({amounts.fullOrderQty.toLocaleString("vi-VN")} SP)
+                </span>
+                <span className="font-extrabold text-slate-900 dark:text-white">
+                  {formatVND(amounts.fullOrderRevenue)}
+                </span>
+              </div>
             </div>
           )}
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-slate-400">Đã thu</span>
-            <span className="font-bold text-sky-600 dark:text-sky-400">
-              {formatVND(displayPaid)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/70 dark:border-slate-700">
-            <span className="text-slate-500 dark:text-slate-400">Còn nợ</span>
-            {displayDebt > 0 ? (
-              <span className="font-extrabold text-amber-600 dark:text-amber-400">
-                {formatVND(displayDebt)}
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Đủ 100%
-              </span>
-            )}
-          </div>
-          <div className="pt-1 flex items-center gap-2">
-            <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-              <div
-                className={`h-full rounded-full ${paidPct >= 100 ? "bg-emerald-500" : "bg-sky-500"}`}
-                style={{ width: `${paidPct}%` }}
-              />
+
+          {/* Price Composition Breakdown (Tiền hàng / VAT / VC / Giảm giá) */}
+          {hasPriceExtras && (
+            <div className="rounded-xl bg-slate-100/70 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 px-2.5 py-1.5 space-y-0.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                <span>Tiền hàng ({amounts.fullOrderQty.toLocaleString("vi-VN")} SP)</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-100">{formatVND(finance.subtotal)}</span>
+              </div>
+              {finance.vatAmount > 0 && (
+                <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                  <span>Thuế VAT ({finance.vatPercent}%)</span>
+                  <span className="font-semibold text-teal-700 dark:text-teal-300">+{formatVND(finance.vatAmount)}</span>
+                </div>
+              )}
+              {finance.shipFee > 0 && (
+                <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                  <span>Phí vận chuyển</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">+{formatVND(finance.shipFee)}</span>
+                </div>
+              )}
+              {finance.discount > 0 && (
+                <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                  <span>Giảm giá</span>
+                  <span className="font-semibold text-rose-600">−{formatVND(finance.discount)}</span>
+                </div>
+              )}
             </div>
-            <span className="text-[10px] font-bold text-slate-500">{paidPct}%</span>
+          )}
+
+          {/* Paid & Debt Section */}
+          <div className="space-y-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-700/80">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">
+                Đã thu {finance.paymentCount > 0 ? `(${finance.paymentCount} lần)` : ""}
+              </span>
+              <span className="text-sm font-extrabold text-sky-700 dark:text-sky-400">
+                {formatVND(displayPaid)}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">Còn nợ</span>
+              {displayDebt > 0 ? (
+                <span className="text-base font-black text-amber-600 dark:text-amber-400">
+                  {formatVND(displayDebt)}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4" /> Đủ 100%
+                </span>
+              )}
+            </div>
+
+            {isPartialBrandScope && amounts.fullOrderDebt !== displayDebt && (
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>Nợ cả bill ({amounts.split.isMixedBrand ? "Polo + MPJ" : ""})</span>
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  {formatVND(amounts.fullOrderDebt)}
+                </span>
+              </div>
+            )}
+
+            <div className="pt-0.5 flex items-center gap-2">
+              <div className="flex-1 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${paidPct >= 100 ? "bg-emerald-500" : "bg-sky-500"}`}
+                  style={{ width: `${paidPct}%` }}
+                />
+              </div>
+              <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200 min-w-[34px] text-right">
+                {paidPct}%
+              </span>
+            </div>
           </div>
-          {lastWallet && (
-            <div className="text-[10px] font-semibold text-slate-500">
-              Ví gần nhất: {lastWallet === "ManPJ" ? "Ví Man PJ" : "Ví Polomimin"}
+
+          {/* Wallet Custody & Cross-Selling Footer */}
+          {(finance.paidInPolomiminWallet > 0 || finance.paidInManpjWallet > 0 || finance.crossSelling.direction) && (
+            <div className="space-y-1 pt-1 border-t border-dashed border-slate-200 dark:border-slate-700 text-[11px]">
+              {(finance.paidInPolomiminWallet > 0 || finance.paidInManpjWallet > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-slate-600 dark:text-slate-300">
+                  <span>Ví thực thu:</span>
+                  <span className="font-semibold">
+                    {finance.paidInPolomiminWallet > 0 && (
+                      <span className="text-emerald-700 dark:text-emerald-300">
+                        Polo {formatVNDShort(finance.paidInPolomiminWallet)}
+                      </span>
+                    )}
+                    {finance.paidInPolomiminWallet > 0 && finance.paidInManpjWallet > 0 && " · "}
+                    {finance.paidInManpjWallet > 0 && (
+                      <span className="text-indigo-700 dark:text-indigo-300">
+                        MPJ {formatVNDShort(finance.paidInManpjWallet)}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {finance.crossSelling.direction && (
+                <div className="px-2 py-1 rounded-lg bg-violet-50/90 dark:bg-violet-950/30 border border-violet-200/80 dark:border-violet-800 text-violet-800 dark:text-violet-200 flex items-center justify-between gap-2">
+                  <span className="font-semibold truncate">
+                    {finance.crossSelling.direction === "polo-sold-manpj"
+                      ? "Bán chéo: Sale Polo → MPJ"
+                      : "Bán chéo: Sale MPJ → Polo"}
+                  </span>
+                  <span className="font-bold shrink-0">
+                    HH {finance.crossSelling.commissionRate}% ({formatVNDShort(finance.crossSelling.commissionAmount)})
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1125,9 +1246,9 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
         <div className="space-y-4">
           {/* Desktop TikTok Shop Seller Column Header Strip */}
           <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-4 py-2.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            <div className="col-span-5">Sản phẩm &amp; Phân loại (Gộp theo mẫu / màu)</div>
+            <div className="col-span-4">Sản phẩm &amp; Phân loại (Gộp theo mẫu / màu)</div>
             <div className="col-span-2">Khách hàng &amp; Sale</div>
-            <div className="col-span-2">Tổng đơn &amp; Thanh toán</div>
+            <div className="col-span-3">Tổng đơn &amp; Thanh toán</div>
             <div className="col-span-3 text-right">Vận chuyển &amp; Thao tác</div>
           </div>
 
