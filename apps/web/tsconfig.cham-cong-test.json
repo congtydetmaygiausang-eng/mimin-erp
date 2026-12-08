@@ -11,7 +11,8 @@
     "plugins": []
   },
   "include": [
-    "src/lib/cham-cong-bang-luong.test.ts"
+    "src/lib/cham-cong-bang-luong.test.ts",
+    "src/lib/bao-cao-cong-viec-utils.test.ts"
   ]
 }
 

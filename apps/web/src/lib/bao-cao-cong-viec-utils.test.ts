@@ -9,6 +9,7 @@ import {
   formatWorkDetailsSummary,
   mergeDinhMucKhau,
   normalizeBaoCaoFromDB,
+  resolveAdminReportSections,
   sanitizeReportDrafts,
   serializeBaoCaoChiTietToDB,
   summarizeCompanyProduction,
@@ -493,4 +494,49 @@ test("cat spread tables/codes/status, khuy_nut models + total shirts, khac custo
     formatWorkDetailsSummary(restoredKhac),
     "Khác: Hỗ trợ tổ may kiểm hàng phụ — BPJ-347"
   );
+});
+
+test("resolveAdminReportSections hides redundant daily overview when 1 employee = 1 ticket", () => {
+  // Day scope with 6 employees and 6 tickets -> auto shows detail only (no duplicate table)
+  const daySingle = resolveAdminReportSections({
+    viewMode: "auto",
+    scope: "day",
+    employeeCount: 6,
+    reportCount: 6,
+  });
+  assert.equal(daySingle.showOverview, false);
+  assert.equal(daySingle.showDetail, true);
+  assert.equal(daySingle.isOneToOneDay, true);
+  assert.equal(daySingle.hasMultiReportEmployee, false);
+
+  // Day scope where at least one employee submitted >= 2 tickets -> show both for aggregation
+  const dayMulti = resolveAdminReportSections({
+    viewMode: "auto",
+    scope: "day",
+    employeeCount: 6,
+    reportCount: 7,
+  });
+  assert.equal(dayMulti.showOverview, true);
+  assert.equal(dayMulti.showDetail, true);
+  assert.equal(dayMulti.hasMultiReportEmployee, true);
+
+  // Month scope -> always show both overview (monthly summary) & detail in auto mode
+  const monthAuto = resolveAdminReportSections({
+    viewMode: "auto",
+    scope: "month",
+    employeeCount: 6,
+    reportCount: 6,
+  });
+  assert.equal(monthAuto.showOverview, true);
+  assert.equal(monthAuto.showDetail, true);
+
+  // Explicit manual viewMode overrides remain intact
+  const forcedBoth = resolveAdminReportSections({
+    viewMode: "both",
+    scope: "day",
+    employeeCount: 6,
+    reportCount: 6,
+  });
+  assert.equal(forcedBoth.showOverview, true);
+  assert.equal(forcedBoth.showDetail, true);
 });
