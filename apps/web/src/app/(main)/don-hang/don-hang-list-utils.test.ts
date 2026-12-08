@@ -4,6 +4,7 @@ import type { Order } from "../../../components/order-detail/types";
 import {
   filterAndSortOrders,
   filterOrdersByBrandAndPeriod,
+  groupOrderItemsForDisplay,
   groupOrdersByPeriod,
   matchesOrderListPeriod,
   resolveOrderPaymentState,
@@ -239,4 +240,32 @@ test("filterAndSortOrders & groupOrdersByPeriod separate months and days accurat
     }).length,
     1
   );
+});
+
+test("groupOrderItemsForDisplay collapses size rows by product & brand with thumbnails and color summary", () => {
+  const items = [
+    { id: "1", spId: "M04", spTen: "BỘ TRÒN MIMIN M04", mauTen: "Đen", size: "L", soLuong: 12, donGia: 86_000, thanhTien: 1_032_000, thuongHieuSP: "Polomimin" as const },
+    { id: "2", spId: "M04", spTen: "BỘ TRÒN MIMIN M04", mauTen: "Đen", size: "XL", soLuong: 12, donGia: 86_000, thanhTien: 1_032_000, thuongHieuSP: "Polomimin" as const },
+    { id: "3", spId: "M04", spTen: "BỘ TRÒN MIMIN M04", mauTen: "Da", size: "L", soLuong: 10, donGia: 86_000, thanhTien: 860_000, thuongHieuSP: "Polomimin" as const },
+    { id: "4", spId: "BPJ-336-PDT", spTen: "Bộ Trụ MANPJ", mauTen: "Đen", size: "L", soLuong: 10, donGia: 96_000, thanhTien: 960_000, thuongHieuSP: "ManPJ" as const },
+  ];
+  const spList = [
+    { id: "M04", maSP: "M04", tenSP: "BỘ TRÒN MIMIN M04", thuongHieu: "Polomimin", hinhAnh: "/img/m04.png", dsMau: [{ ten: "Đen", img: "/img/m04-den.png" }] },
+    { id: "BPJ-336-PDT", maSP: "BPJ-336-PDT", tenSP: "Bộ Trụ MANPJ", thuongHieu: "ManPJ", hinhAnh: "/img/bpj336.png" },
+  ];
+
+  const grouped = groupOrderItemsForDisplay(items, spList, "Polomimin");
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].spId, "M04");
+  assert.equal(grouped[0].brand, "Polomimin");
+  assert.equal(grouped[0].totalQty, 34);
+  assert.equal(grouped[0].totalAmount, 2_924_000);
+  assert.equal(grouped[0].lineCount, 3);
+  assert.equal(grouped[0].thumbImg, "/img/m04-den.png");
+  assert.equal(grouped[0].colorSummary[0].mauTen, "Đen");
+  assert.equal(grouped[0].colorSummary[0].qty, 24);
+  assert.equal(grouped[0].colorSummary[0].sizeSummary, "L:12, XL:12");
+  assert.equal(grouped[1].spId, "BPJ-336-PDT");
+  assert.equal(grouped[1].brand, "ManPJ");
+  assert.equal(grouped[1].thumbImg, "/img/bpj336.png");
 });

@@ -62,6 +62,7 @@ import { parseOrderDateParts } from "../don-hang-analytics";
 import {
   formatIsoDateVN,
   getOrderBrandScopedAmounts,
+  groupOrderItemsForDisplay,
   resolveEffectiveGroupMode,
   resolveOrderPaymentState,
   type OrderDateGroup,
@@ -223,7 +224,8 @@ function SellerOrderCard({
   onEdit,
   onDelete,
 }: SellerOrderCardProps) {
-  const [showAllItems, setShowAllItems] = useState(false);
+  const [showAllProducts, setShowAllProducts] = useState(false);
+  const [showRawSizes, setShowRawSizes] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const statusMeta = TRANG_THAI_STYLE[d.trangThai] || TRANG_THAI_STYLE["Mới"];
@@ -235,8 +237,6 @@ function SellerOrderCard({
   const amounts = getOrderBrandScopedAmounts(d, brandFilter, khList, spList);
   const payState = resolveOrderPaymentState(d);
   const loai = d.loaiDonHang || d.loaiDon || "ban-le";
-  const hasCrossSell =
-    Boolean(d.thuongHieuNhanSu && d.thuongHieuNhanSu !== brand) || amounts.split.isMixedBrand;
 
   const isPartialBrandScope = brandFilter !== "all" && amounts.split.isMixedBrand;
   const displayTotal = isPartialBrandScope ? amounts.revenue : amounts.fullOrderRevenue;
@@ -245,8 +245,10 @@ function SellerOrderCard({
   const paidPct = displayTotal > 0 ? Math.min(100, Math.round((displayPaid / displayTotal) * 100)) : 0;
 
   const items = Array.isArray(d.items) ? d.items : [];
-  const visibleItems = showAllItems ? items : items.slice(0, 2);
-  const hiddenCount = Math.max(0, items.length - visibleItems.length);
+  const groupedProducts = groupOrderItemsForDisplay(items, spList, brand);
+  const visibleGroups = showAllProducts ? groupedProducts : groupedProducts.slice(0, 3);
+  const hiddenGroupCount = Math.max(0, groupedProducts.length - visibleGroups.length);
+  const hasMultipleSizesPerProduct = items.length > groupedProducts.length;
 
   const lastWallet =
     d.payments && d.payments.length > 0
@@ -289,14 +291,26 @@ function SellerOrderCard({
             Đặt: {formatIsoDateVN(d.ngayDat)}
           </span>
 
-          <button
-            type="button"
-            onClick={(e) => onToggleBrand(d, e)}
-            className="hover:opacity-80 transition shrink-0"
-            title="Click để chuyển thương hiệu (Polomimin ↔ Man PJ)"
-          >
-            <BrandLogoBadge thuongHieu={brand} size="xs" />
-          </button>
+          {amounts.split.isMixedBrand ? (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0"
+              title={`Đơn hỗn hợp 2 thương hiệu: Polomimin ${formatVND(amounts.split.polomiminRevenue)} + Man PJ ${formatVND(amounts.split.manpjRevenue)}`}
+            >
+              Polo + Man PJ
+              <span className="text-[10px] font-semibold opacity-80">
+                ({formatVNDShort(amounts.split.polomiminRevenue)} / {formatVNDShort(amounts.split.manpjRevenue)})
+              </span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => onToggleBrand(d, e)}
+              className="hover:opacity-80 transition shrink-0"
+              title="Click để chuyển thương hiệu (Polomimin ↔ Man PJ)"
+            >
+              <BrandLogoBadge thuongHieu={brand} size="xs" />
+            </button>
+          )}
 
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-200/70 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
             <Store className="w-3 h-3" />
@@ -312,18 +326,6 @@ function SellerOrderCard({
             <TepIcon className="w-3 h-3" />
             {tepMeta.label}
           </button>
-
-          {amounts.split.isMixedBrand && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-              Đơn hỗn hợp: Polo {formatVNDShort(amounts.split.polomiminRevenue)} / MPJ {formatVNDShort(amounts.split.manpjRevenue)}
-            </span>
-          )}
-
-          {hasCrossSell && d.nguoiBan && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">
-              Sale: {d.nguoiBan}
-            </span>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -353,118 +355,205 @@ function SellerOrderCard({
       </div>
 
       {/* 4-Column TikTok Shop Seller Body */}
-      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-        {/* Col 1: Product Lines (5 cols) */}
+      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Col 1: Grouped Product Models + Variant Summary (5 cols) */}
         <div className="lg:col-span-5 space-y-2 min-w-0">
-          {items.length > 0 ? (
+          {groupedProducts.length > 0 ? (
             <>
-              {visibleItems.map((it) => {
-                const itemBrand = detectOrderItemBrand(it, spList, brand);
-                const variantLabel = [it.mauTen, it.size].filter(Boolean).join(" · ");
-                return (
-                  <div
-                    key={it.id}
-                    className="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {it.mauImg ? (
-                        <img
-                          src={it.mauImg}
-                          alt={it.spTen}
-                          className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-lg bg-slate-200/70 dark:bg-slate-700 flex items-center justify-center text-slate-500 shrink-0">
-                          <Package className="w-4 h-4" />
+              {!showRawSizes ? (
+                <>
+                  {visibleGroups.map((grp) => {
+                    const priceLabel =
+                      grp.minDonGia <= 0
+                        ? ""
+                        : grp.minDonGia === grp.maxDonGia
+                          ? formatVND(grp.minDonGia)
+                          : `${formatVNDShort(grp.minDonGia)}–${formatVNDShort(grp.maxDonGia)}`;
+                    const shownColors = grp.colorSummary.slice(0, 4);
+                    const extraColors = Math.max(0, grp.colorSummary.length - shownColors.length);
+
+                    return (
+                      <div
+                        key={grp.key}
+                        className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          {grp.thumbImg ? (
+                            <img
+                              src={grp.thumbImg}
+                              alt={grp.spTen}
+                              className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 bg-white"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-xl bg-slate-200/70 dark:bg-slate-700 flex items-center justify-center text-slate-500 shrink-0">
+                              <Package className="w-5 h-5" />
+                            </div>
+                          )}
+
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                              {grp.spId && (
+                                <span className="px-1.5 py-0.2 rounded bg-slate-200/70 dark:bg-slate-700 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200 shrink-0">
+                                  {grp.spId}
+                                </span>
+                              )}
+                              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {grp.spTen}
+                              </span>
+                              {(amounts.split.isMixedBrand || grp.brand !== brand) && (
+                                <span
+                                  className={`px-1.5 py-0.2 rounded text-[10px] font-bold shrink-0 ${
+                                    grp.brand === "ManPJ"
+                                      ? "bg-indigo-100 text-indigo-700"
+                                      : "bg-emerald-100 text-emerald-700"
+                                  }`}
+                                >
+                                  {grp.brand === "ManPJ" ? "MPJ" : "Polo"}
+                                </span>
+                              )}
+                            </div>
+
+                            {shownColors.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {shownColors.map((c) => (
+                                  <span
+                                    key={c.mauTen}
+                                    title={c.sizeSummary ? `${c.mauTen}: ${c.sizeSummary}` : `${c.mauTen}: ${c.qty} SP`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
+                                  >
+                                    <span>{c.mauTen}</span>
+                                    <b className="text-slate-800 dark:text-slate-100">×{c.qty}</b>
+                                  </span>
+                                ))}
+                                {extraColors > 0 && (
+                                  <span className="text-[10px] font-semibold text-slate-400">
+                                    +{extraColors} màu
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Tổng: <b className="text-slate-800 dark:text-slate-100">×{grp.totalQty.toLocaleString("vi-VN")} SP</b>
+                              {priceLabel ? ` · ${priceLabel}` : ""}
+                              {grp.lineCount > 1 ? ` · ${grp.lineCount} dòng size` : ""}
+                            </div>
+                          </div>
                         </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                            {it.spTen}
-                          </span>
+
+                        <div className="text-right shrink-0 pt-0.5">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                            {formatVND(grp.totalAmount)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              ) : (
+                <div className="max-h-72 overflow-y-auto pr-1 space-y-1.5">
+                  {items.map((it) => {
+                    const itemBrand = detectOrderItemBrand(it, spList, brand);
+                    const variantLabel = [it.mauTen, it.size].filter(Boolean).join(" · ");
+                    return (
+                      <div
+                        key={it.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 text-xs"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-bold text-slate-800 dark:text-slate-100">{it.spTen}</span>
+                          {variantLabel && (
+                            <span className="text-slate-500 ml-1.5">({variantLabel})</span>
+                          )}
                           {(amounts.split.isMixedBrand || itemBrand !== brand) && (
                             <span
-                              className={`px-1.5 py-0.2 rounded text-[10px] font-bold shrink-0 ${
-                                itemBrand === "ManPJ"
-                                  ? "bg-indigo-100 text-indigo-700"
-                                  : "bg-emerald-100 text-emerald-700"
+                              className={`ml-1.5 px-1 rounded text-[10px] font-bold ${
+                                itemBrand === "ManPJ" ? "bg-indigo-100 text-indigo-700" : "bg-emerald-100 text-emerald-700"
                               }`}
                             >
                               {itemBrand === "ManPJ" ? "MPJ" : "Polo"}
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {variantLabel ? `${variantLabel} · ` : ""}
-                          <b className="text-slate-700 dark:text-slate-200">×{it.soLuong}</b>
-                          {it.donGia > 0 ? ` · ${formatVND(it.donGia)}` : ""}
+                        <div className="shrink-0 font-semibold text-slate-700 dark:text-slate-200">
+                          ×{it.soLuong} · {formatVND(it.thanhTien)}
                         </div>
                       </div>
-                    </div>
-                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200 shrink-0">
-                      {formatVND(it.thanhTien)}
-                    </div>
-                  </div>
-                );
-              })}
-              {hiddenCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllItems(true)}
-                  className="text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline pl-1"
-                >
-                  + Xem thêm {hiddenCount} dòng sản phẩm ({amounts.fullOrderQty} SP tổng)
-                </button>
+                    );
+                  })}
+                </div>
               )}
-              {showAllItems && items.length > 2 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllItems(false)}
-                  className="text-xs font-semibold text-slate-500 hover:underline pl-1"
-                >
-                  Thu gọn danh sách SP
-                </button>
-              )}
+
+              <div className="flex flex-wrap items-center gap-3 pl-1">
+                {!showRawSizes && hiddenGroupCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllProducts(true)}
+                    className="text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline"
+                  >
+                    + Xem thêm {hiddenGroupCount} mẫu SP ({amounts.fullOrderQty.toLocaleString("vi-VN")} SP tổng)
+                  </button>
+                )}
+                {!showRawSizes && showAllProducts && groupedProducts.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllProducts(false)}
+                    className="text-xs font-semibold text-slate-500 hover:underline"
+                  >
+                    Thu gọn mẫu SP
+                  </button>
+                )}
+                {hasMultipleSizesPerProduct && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRawSizes((v) => !v)}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    {showRawSizes ? "← Quay lại xem gộp theo mẫu" : `Xem chi tiết ${items.length} dòng size`}
+                  </button>
+                )}
+              </div>
             </>
           ) : (
             <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-              <div className="w-10 h-10 rounded-lg bg-slate-200/70 dark:bg-slate-700 flex items-center justify-center text-slate-500 shrink-0">
-                <Package className="w-4 h-4" />
+              <div className="w-12 h-12 rounded-xl bg-slate-200/70 dark:bg-slate-700 flex items-center justify-center text-slate-500 shrink-0">
+                <Package className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                   {d.sanPham || "Đơn hàng tổng hợp"}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Số lượng: <b>{amounts.fullOrderQty}</b> SP
+                  Số lượng: <b>{amounts.fullOrderQty.toLocaleString("vi-VN")}</b> SP
                 </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* Col 2: Customer Info (2 cols) */}
-        <div className="lg:col-span-2 space-y-1 min-w-0">
+        {/* Col 2: Customer & Sales Info (2 cols) */}
+        <div className="lg:col-span-2 space-y-1.5 min-w-0">
           <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white truncate">
             <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="truncate">{d.khachHang}</span>
+            <span className="truncate" title={d.khachHang}>{d.khachHang}</span>
           </div>
           {d.sdt && (
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-              <Phone className="w-3 h-3 shrink-0" />
+            <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 font-medium">
+              <Phone className="w-3 h-3 text-slate-400 shrink-0" />
               <span>{d.sdt}</span>
             </div>
           )}
           {d.diaChi && (
             <div className="flex items-start gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2" title={d.diaChi}>
-              <MapPin className="w-3 h-3 shrink-0 mt-0.5" />
+              <MapPin className="w-3 h-3 shrink-0 mt-0.5 text-slate-400" />
               <span>{d.diaChi}</span>
             </div>
           )}
-          {d.nguoiBan && !hasCrossSell && (
-            <div className="text-[11px] font-medium text-teal-700 dark:text-teal-400">
-              Sale: {d.nguoiBan}
+          {d.nguoiBan && (
+            <div className="pt-0.5">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                Sale: {d.nguoiBan}
+              </span>
             </div>
           )}
         </div>
@@ -1098,7 +1187,15 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
 
       {/* GROUPED TIKTOK SHOP SELLER ORDER LIST */}
       {groups.length > 0 ? (
-        <div className="space-y-5">
+        <div className="space-y-4">
+          {/* Desktop TikTok Shop Seller Column Header Strip */}
+          <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-4 py-2.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <div className="col-span-5">Sản phẩm &amp; Phân loại (Gộp theo mẫu / màu)</div>
+            <div className="col-span-2">Khách hàng &amp; Sale</div>
+            <div className="col-span-2">Tổng đơn &amp; Thanh toán</div>
+            <div className="col-span-3 text-right">Vận chuyển &amp; Thao tác</div>
+          </div>
+
           {groups.map((grp) => {
             const isCollapsed = Boolean(collapsedGroups[grp.key]);
             return (
