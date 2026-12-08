@@ -9,7 +9,8 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import {
   X, Plus, Trash2, Save, ShoppingCart, User, Phone, Calendar,
-  Package, Wallet, Truck, CreditCard, AlertCircle, Box, Grid3x3, ImagePlus, MapPin
+  Package, Wallet, Truck, CreditCard, AlertCircle, Box, Grid3x3, ImagePlus, MapPin,
+  ClipboardList, ShoppingBag, Factory, Check, ArrowRight, Sparkles, CheckCircle2, FileText
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDanhMucSP, type SanPham } from "@/lib/data/danh-muc-sp-store";
@@ -19,7 +20,7 @@ import { SearchableCustomerSelect } from "@/components/ui/SearchableCustomerSele
 import {
   type Order, type OrderItem, type OrderPayment, type OrderShipping,
   type LoaiDonHang, type TepKhachHang, type ThuongHieuOrder, type PhuongThucThanhToan, type PhuongThucVanChuyen, type TrangThaiVanChuyen,
-  LOAI_DON_HANG_LABELS, TEP_KHACH_HANG_LABELS, PHUONG_THUC_THANH_TOAN_LABELS, PHUONG_THUC_VAN_CHUYEN_LABELS,
+  LOAI_DON_HANG_LABELS, TEP_KHACH_HANG_LABELS, PHUONG_THUC_THANH_TOAN_LABELS, PHUONG_THUC_VAN_CHUYEN_LABELS, TRANG_THAI_VAN_CHUYEN_LABELS,
   KENH_BAN_SAN_OPTIONS, NGAN_HANG_OPTIONS,
 } from "./types";
 import { BrandLogoBadge, BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
@@ -287,48 +288,53 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
 
   if (!open) return null;
 
+  const activeBrand = order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham);
+  const brandSplit = splitOrderRevenueByBrand(order, dsKhachHang, dsSanPham);
+  const activeTep = order.tepKhachHang || detectTepKhachHang(order, dsKhachHang);
+  const paidPercent = tongThanhToan > 0 ? Math.min(100, Math.round((daThanhToan / tongThanhToan) * 100)) : 0;
+
   return (
-    <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[95vh] flex flex-col overflow-hidden">
-        
+    <div className="fixed inset-0 z-[100] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 font-sans tabular-nums">
+      <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-6xl max-h-[94vh] flex flex-col overflow-hidden border border-slate-200/80 dark:border-slate-700">
+
         {/* CONFIRM OVERLAY */}
         {showConfirm && (
           <div className="absolute inset-0 z-[120] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-slide-up border border-slate-200 dark:border-slate-700">
-              <div className="bg-gradient-to-r from-cyan-600 to-teal-600 px-5 py-4">
-                <h3 className="text-lg font-bold text-white text-center">Tổng Hóa Đơn</h3>
+              <div className="bg-gradient-to-r from-teal-700 to-cyan-600 px-5 py-4">
+                <h3 className="text-lg font-bold text-white text-center">Xác nhận Lưu Đơn Hàng</h3>
               </div>
-              <div className="p-6 space-y-4">
-                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Khách hàng</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-100">{order.khachHang}</span>
+              <div className="p-6 space-y-3.5 text-sm">
+                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Mã đơn / Khách hàng</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 text-right">{order.khachHang}</span>
                 </div>
-                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Số lượng SP</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-100">{tongSL} (Cái/Bộ)</span>
+                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Số lượng SP</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100">{tongSL.toLocaleString("vi-VN")} (Cái/Bộ)</span>
                 </div>
-                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Tiền hàng</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-100">{formatVND(tongTien)}</span>
+                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Tiền hàng{thueVAT > 0 ? ` + VAT (${thueVAT}%)` : ""}</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">{formatVND(tongTien + tienVAT)}</span>
                 </div>
-                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Phí vận chuyển</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-100">{formatVND(phiVC)}</span>
+                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Phí vận chuyển</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">{formatVND(phiVC)}</span>
                 </div>
-                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">Đã thanh toán</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">{formatVND(daThanhToan)}</span>
+                <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Đã thanh toán</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">{formatVND(daThanhToan)}</span>
                 </div>
-                <div className="flex justify-between items-center pt-2">
-                  <span className="text-lg font-bold text-slate-700 dark:text-slate-200">CÔNG NỢ (CẦN THU)</span>
-                  <span className="text-2xl font-black text-rose-600 dark:text-rose-400">{formatVND(conLai)}</span>
+                <div className="flex justify-between items-center pt-1">
+                  <span className="text-base font-bold text-slate-700 dark:text-slate-200">CÔNG NỢ CÒN THU</span>
+                  <span className="text-xl font-black text-rose-600 dark:text-rose-400 whitespace-nowrap">{formatVND(conLai)}</span>
                 </div>
               </div>
               <div className="p-4 bg-slate-50 dark:bg-slate-800 flex items-center gap-3">
-                <button onClick={() => setShowConfirm(false)} className="flex-1 px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-600 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition">
+                <button onClick={() => setShowConfirm(false)} className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition">
                   Quay lại sửa
                 </button>
-                <button onClick={confirmSave} className="flex-1 px-4 py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-600 text-white font-bold hover:from-cyan-700 hover:to-teal-700 shadow-md shadow-cyan-500/30 transition">
+                <button onClick={confirmSave} className="flex-1 px-4 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 text-white font-bold hover:from-teal-700 hover:to-cyan-700 shadow-md shadow-teal-500/30 transition">
                   LƯU ĐƠN HÀNG
                 </button>
               </div>
@@ -337,119 +343,284 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         )}
 
         {/* HEADER */}
-        <div className="bg-gradient-to-r from-cyan-600 to-teal-600 text-white px-6 py-4 flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-bold flex items-center gap-2">
-              <ShoppingCart className="w-5 h-5" />
-              {initial && !isNewOrder ? `Sửa đơn hàng: ${initial.maDH}` : `Tạo đơn hàng mới · ${order.maDH}`}
-            </h2>
-            <p className="text-xs text-cyan-50 mt-0.5">
-              {tongSL} sản phẩm · Tổng {formatVNDShort(tongThanhToan)} · Còn lại {formatVNDShort(conLai)}
+        <div className="bg-gradient-to-r from-teal-700 via-teal-600 to-cyan-600 text-white px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <ShoppingCart className="w-5 h-5 shrink-0" />
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight truncate">
+                {initial && !isNewOrder ? `Sửa đơn hàng: ${initial.maDH}` : `Tạo đơn hàng mới · ${order.maDH}`}
+              </h2>
+              <span className="px-2 py-0.5 rounded-full bg-white/20 text-[11px] font-bold whitespace-nowrap">
+                {brandSplit.isMixedBrand ? "Polo + Man PJ" : activeBrand === "ManPJ" ? "Man PJ" : "Polomimin"}
+              </span>
+            </div>
+            <p className="text-xs text-cyan-50/90 mt-0.5">
+              {tongSL.toLocaleString("vi-VN")} sản phẩm · Tổng đơn {formatVND(tongThanhToan)} · Đã thu {formatVND(daThanhToan)} · Còn nợ {formatVND(Math.max(0, conLai))}
             </p>
           </div>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/20 transition">
+          <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/20 transition shrink-0" aria-label="Đóng modal">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* TABS */}
-        <div className="flex border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+        <div className="grid grid-cols-4 border-b border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/70">
           {([
-            { id: "info", label: "Thông tin KH", icon: User },
-            { id: "items", label: `SP (${order.items.length})`, icon: Package },
-            { id: "payment", label: `Thanh toán (${order.payments.length})`, icon: Wallet },
-            { id: "shipping", label: "Vận chuyển", icon: Truck },
+            { id: "info", step: "1", label: "Thông tin KH", icon: User },
+            { id: "items", step: "2", label: `Sản phẩm (${order.items.length})`, icon: Package },
+            { id: "payment", step: "3", label: `Thanh toán (${order.payments.length})`, icon: Wallet },
+            { id: "shipping", step: "4", label: "Vận chuyển", icon: Truck },
           ] as const).map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 px-4 py-3 text-sm font-semibold flex items-center justify-center gap-2 transition border-b-2 ${
+                className={`px-2 sm:px-4 py-3 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition border-b-2 whitespace-nowrap ${
                   active
-                    ? "border-cyan-500 text-cyan-700 dark:text-cyan-300 bg-white dark:bg-slate-900"
-                    : "border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    ? "border-teal-600 text-teal-700 dark:text-teal-300 bg-white dark:bg-slate-900"
+                    : "border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-white/50"
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                {tab.label}
+                <span
+                  className={`w-5 h-5 rounded-full text-[11px] font-extrabold hidden sm:inline-flex items-center justify-center ${
+                    active ? "bg-teal-600 text-white" : "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {tab.step}
+                </span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{tab.label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* BODY */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {activeTab === "info" && (
-            <InfoTab order={order} onChange={updateOrder} dsKhachHang={dsKhachHang} dsSanPham={dsSanPham} dsNhanSu={dsNhanSu} />
-          )}
+        {/* 2-COLUMN WORKSPACE BODY + LIVE SUMMARY SIDEBAR */}
+        <div className="flex-1 overflow-y-auto bg-slate-50/50 dark:bg-slate-950/40">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 sm:p-6 items-start">
+            {/* LEFT MAIN TAB CONTENT (8 cols) */}
+            <div className="lg:col-span-8 min-w-0">
+              {activeTab === "info" && (
+                <InfoTab order={order} onChange={updateOrder} dsKhachHang={dsKhachHang} dsSanPham={dsSanPham} dsNhanSu={dsNhanSu} />
+              )}
 
-          {activeTab === "items" && (
-            <ItemsTab
-              order={order}
-              dsSanPham={dsSanPham}
-              onUpdateItem={updateItem}
-              onRemoveItem={removeItem}
-              onAddFromCatalog={addItemFromCatalog}
-              onUpdateSiCell={updateSiMatrixCell}
-              onClearProduct={clearProductItems}
-              onAddCustomItem={() => {
-                const newItem: OrderItem = {
-                  id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  spId: "CUSTOM",
-                  spTen: "",
-                  sku: "",
-                  soLuong: 1,
-                  donGia: 0,
-                  thanhTien: 0,
-                  thuongHieuSP: order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham),
-                };
-                setOrder((o) => ({ ...o, items: [...o.items, newItem] }));
-              }}
-              onChange={updateOrder}
-            />
-          )}
+              {activeTab === "items" && (
+                <ItemsTab
+                  order={order}
+                  dsSanPham={dsSanPham}
+                  onUpdateItem={updateItem}
+                  onRemoveItem={removeItem}
+                  onAddFromCatalog={addItemFromCatalog}
+                  onUpdateSiCell={updateSiMatrixCell}
+                  onClearProduct={clearProductItems}
+                  onAddCustomItem={() => {
+                    const newItem: OrderItem = {
+                      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      spId: "CUSTOM",
+                      spTen: "",
+                      sku: "",
+                      soLuong: 1,
+                      donGia: 0,
+                      thanhTien: 0,
+                      thuongHieuSP: order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham),
+                    };
+                    setOrder((o) => ({ ...o, items: [...o.items, newItem] }));
+                  }}
+                  onChange={updateOrder}
+                />
+              )}
 
-          {activeTab === "payment" && (
-            <PaymentTab
-              order={order}
-              tongThanhToan={tongThanhToan}
-              daThanhToan={daThanhToan}
-              conLai={conLai}
-              onAddPayment={addPayment}
-              onUpdatePayment={updatePayment}
-              onRemovePayment={removePayment}
-            />
-          )}
+              {activeTab === "payment" && (
+                <PaymentTab
+                  order={order}
+                  tongThanhToan={tongThanhToan}
+                  daThanhToan={daThanhToan}
+                  conLai={conLai}
+                  onAddPayment={addPayment}
+                  onUpdatePayment={updatePayment}
+                  onRemovePayment={removePayment}
+                />
+              )}
 
-          {activeTab === "shipping" && (
-            <ShippingTab
-              shipping={order.shipping || { phuongThuc: "ghtk", phiVanChuyen: 0, trangThai: "cho-xu-ly" as TrangThaiVanChuyen } as OrderShipping}
-              tongTien={tongTien}
-              onChange={updateShipping}
-            />
-          )}
+              {activeTab === "shipping" && (
+                <ShippingTab
+                  shipping={order.shipping || { phuongThuc: "ghtk", phiVanChuyen: 0, trangThai: "cho-xu-ly" as TrangThaiVanChuyen } as OrderShipping}
+                  customerAddress={order.diaChi}
+                  tongTien={tongTien}
+                  onChange={updateShipping}
+                />
+              )}
+            </div>
+
+            {/* RIGHT LIVE ORDER SUMMARY SIDEBAR (4 cols) */}
+            <aside className="lg:col-span-4 lg:sticky lg:top-0 space-y-3.5">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700 p-4 shadow-xs space-y-3.5">
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-teal-600" />
+                    Tổng quan đơn hàng
+                  </span>
+                  <span className="font-mono text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 px-2 py-0.5 rounded-md border border-teal-200 dark:border-teal-800 whitespace-nowrap">
+                    {order.maDH}
+                  </span>
+                </div>
+
+                {/* Customer & Meta preview */}
+                <div className="space-y-1.5 text-xs bg-slate-50/80 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Khách hàng</span>
+                    <span className="font-bold text-slate-900 dark:text-white truncate max-w-[180px]" title={order.khachHang}>
+                      {order.khachHang || "Chưa chọn khách"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Thương hiệu / Kênh</span>
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      {brandSplit.isMixedBrand ? "Polo + Man PJ" : activeBrand === "ManPJ" ? "Man PJ" : "Polomimin"} · {LOAI_DON_HANG_LABELS[order.loaiDonHang || "ban-le"]}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Tệp khách</span>
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">{TEP_KHACH_HANG_LABELS[activeTep]}</span>
+                  </div>
+                  {order.nguoiBan && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">Sale phụ trách</span>
+                      <span className="font-semibold text-violet-700 dark:text-violet-300">{order.nguoiBan}</span>
+                    </div>
+                  )}
+                </div>
+
+                {brandSplit.isMixedBrand && (
+                  <div className="p-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200 text-[11px] space-y-1">
+                    <div className="font-bold text-amber-800 dark:text-amber-300">Tách doanh thu 2 thương hiệu:</div>
+                    <div className="flex justify-between">
+                      <span className="text-emerald-700 font-semibold">Polomimin ({brandSplit.polomiminQty} SP)</span>
+                      <b className="text-emerald-700 whitespace-nowrap">{formatVND(brandSplit.polomiminRevenue)}</b>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-indigo-700 font-semibold">Man PJ ({brandSplit.manpjQty} SP)</span>
+                      <b className="text-indigo-700 whitespace-nowrap">{formatVND(brandSplit.manpjRevenue)}</b>
+                    </div>
+                  </div>
+                )}
+
+                {/* Financial breakdown */}
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Tiền hàng ({tongSL.toLocaleString("vi-VN")} SP)</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">{formatVND(tongTien)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-500">VAT (%)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={order.thueVAT || ""}
+                        placeholder="0"
+                        onChange={(e) => updateOrder({ thueVAT: Math.max(0, +e.target.value || 0) })}
+                        className="w-14 px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center outline-none focus:border-teal-500"
+                      />
+                    </div>
+                    <span className="font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">{formatVND(tienVAT)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Phí vận chuyển</span>
+                    <span className="font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">{formatVND(phiVC)}</span>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                    <span className="text-sm font-extrabold text-slate-900 dark:text-white">Tổng thanh toán</span>
+                    <span className="text-lg font-black text-teal-700 dark:text-teal-300 whitespace-nowrap">{formatVND(tongThanhToan)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Đã thu ({order.payments.length} lần)</span>
+                    <span className="font-bold text-sky-600 dark:text-sky-400 whitespace-nowrap">{formatVND(daThanhToan)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Còn nợ</span>
+                    {conLai > 0 ? (
+                      <span className="font-extrabold text-amber-600 dark:text-amber-400 whitespace-nowrap">{formatVND(conLai)}</span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-bold text-emerald-600">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Đủ 100%
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                      <div className={`h-full rounded-full ${paidPercent >= 100 ? "bg-emerald-500" : "bg-sky-500"}`} style={{ width: `${paidPercent}%` }} />
+                    </div>
+                    <span className="text-[10px] font-bold text-slate-500">{paidPercent}%</span>
+                  </div>
+                </div>
+
+                {/* Quick step navigation */}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-1.5">
+                  {activeTab !== "items" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("items")}
+                      className="px-2.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold flex items-center justify-center gap-1 transition"
+                    >
+                      <Package className="w-3.5 h-3.5" /> Chọn SP <ArrowRight className="w-3 h-3" />
+                    </button>
+                  )}
+                  {activeTab !== "payment" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("payment")}
+                      className="px-2.5 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-xs font-bold flex items-center justify-center gap-1 transition"
+                    >
+                      <Wallet className="w-3.5 h-3.5" /> Thanh toán <ArrowRight className="w-3 h-3" />
+                    </button>
+                  )}
+                  {activeTab !== "shipping" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("shipping")}
+                      className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1 transition"
+                    >
+                      <Truck className="w-3.5 h-3.5" /> Vận chuyển <ArrowRight className="w-3 h-3" />
+                    </button>
+                  )}
+                  {activeTab !== "info" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("info")}
+                      className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1 transition"
+                    >
+                      <User className="w-3.5 h-3.5" /> Thông tin KH
+                    </button>
+                  )}
+                </div>
+              </div>
+            </aside>
+          </div>
         </div>
 
         {/* FOOTER */}
-        <div className="border-t border-slate-200 dark:border-slate-700 px-6 py-4 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            {tongSL} SP × {formatVNDShort(tongTien)} + VC {formatVNDShort(phiVC)} ={" "}
-            <span className="font-bold text-emerald-600 dark:text-emerald-400 text-base">
-              {formatVNDShort(tongThanhToan)}
+        <div className="border-t border-slate-200 dark:border-slate-700 px-5 sm:px-6 py-3.5 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            {tongSL.toLocaleString("vi-VN")} SP · Tiền hàng <b className="text-slate-700 dark:text-slate-200">{formatVND(tongTien)}</b> + VC <b className="text-slate-700 dark:text-slate-200">{formatVND(phiVC)}</b> ={" "}
+            <span className="font-extrabold text-teal-700 dark:text-teal-300 text-base whitespace-nowrap">
+              {formatVND(tongThanhToan)}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button
               onClick={onClose}
-              className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold transition"
+              className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-sm transition"
             >
               Huỷ
             </button>
             <button
               onClick={handleSave}
-              className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-700 hover:to-teal-700 text-white font-bold flex items-center gap-2 shadow-lg shadow-cyan-500/30 transition"
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-700 hover:to-cyan-700 text-white font-bold text-sm flex items-center gap-2 shadow-lg shadow-teal-500/25 transition"
             >
               <Save className="w-4 h-4" />
               Lưu đơn hàng
@@ -468,239 +639,319 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
 function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order: Order; onChange: (p: Partial<Order>) => void; dsKhachHang: any[]; dsSanPham: SanPham[]; dsNhanSu: any[] }) {
   const orderTypes: LoaiDonHang[] = ["ban-le", "ban-si", "ban-lo", "tiktok", "shopee", "dat-may"];
   const currentBrand = order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham);
+  const currentTep = order.tepKhachHang || detectTepKhachHang(order, dsKhachHang);
+
   return (
-    <div className="space-y-4 max-w-2xl">
-      {/* Thương hiệu đơn hàng: Tách biệt Polomimin vs Man PJ */}
-      <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <label className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-            Thương hiệu tính doanh thu <span className="text-rose-500">*</span>
-          </label>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Tách riêng doanh số Tự SX và ERP Man PJ
+    <div className="space-y-4">
+      {/* Card 1: Mã đơn & Thời gian */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <span className="w-6 h-6 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+              <FileText className="w-3.5 h-3.5" />
+            </span>
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+              Mã đơn &amp; Thời gian thực hiện
+            </h3>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-full border border-emerald-200 dark:border-emerald-800">
+            <Sparkles className="w-3 h-3" />
+            Tự động tăng (Đơn #{extractOrderSeq(order.maDH) || 1})
           </span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {([
-            {
-              id: "Polomimin" as ThuongHieuOrder,
-              title: "Polomimin (Tự SX & Bán)",
-              desc: "Đơn tự sản xuất từ gốc đến bán ra",
-              activeClass: "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 shadow-sm",
-            },
-            {
-              id: "ManPJ" as ThuongHieuOrder,
-              title: "Man PJ (Vận hành ERP)",
-              desc: "Đơn làm dịch vụ ERP / tách riêng khỏi doanh thu nhà",
-              activeClass: "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 shadow-sm",
-            },
-          ]).map((b) => {
-            const active = currentBrand === b.id;
-            return (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => onChange({ thuongHieu: b.id })}
-                className={`p-3 rounded-xl border-2 text-left transition flex items-start gap-2.5 ${
-                  active
-                    ? b.activeClass
-                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300"
-                }`}
-              >
-                <BrandLogoIcon thuongHieu={b.id} size="md" className="mt-0.5" />
-                <div className="min-w-0">
-                  <div className="font-bold text-xs">{b.title}</div>
-                  <div className="text-[11px] opacity-75 mt-0.5">{b.desc}</div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* Ma don hang & Ngay dat */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700">
-        <div>
-          <label className="block text-xs font-semibold mb-1 text-slate-500 dark:text-slate-400">
-            Mã đơn hàng
-          </label>
-          <div className="flex items-center gap-2">
-            <span className="font-mono font-bold text-sm text-cyan-700 dark:text-cyan-300 bg-cyan-100/70 dark:bg-cyan-950/60 px-3 py-1.5 rounded-lg border border-cyan-300 dark:border-cyan-800 shadow-sm">
-              {order.maDH || "Đang tạo mã..."}
-            </span>
-            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
-              ✨ Tự động tăng (Đơn #{extractOrderSeq(order.maDH) || 1})
-            </span>
-          </div>
-        </div>
-        <div>
-          <label className="block text-xs font-semibold mb-1 text-slate-500 dark:text-slate-400">
-            Ngày đặt hàng
-          </label>
-          <input
-            type="date"
-            value={order.ngayDat || new Date().toISOString().slice(0, 10)}
-            onChange={(e) => onChange({ ngayDat: e.target.value })}
-            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Phân loại tệp khách hàng */}
-      <div>
-        <label className="block text-sm font-semibold mb-2 text-slate-700 dark:text-slate-200 flex items-center justify-between">
-          <span>Phân loại tệp khách hàng <span className="text-rose-500">*</span></span>
-          <span className="text-[11px] font-normal text-slate-400">Dùng lọc nhanh 3 tệp ở danh sách đơn hàng</span>
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          {([
-            { id: "don-hang-dat" as const, label: "📋 Đơn hàng đặt", sub: "Khách đặt may, cty, hợp đồng", activeClass: "border-purple-500 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300" },
-            { id: "don-ban-khach" as const, label: "🛍️ Đơn bán khách", sub: "Bán sỉ, bán lẻ, sàn TMĐT", activeClass: "border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300" },
-            { id: "don-san-xuat" as const, label: "🏭 Đơn sản xuất cho khách", sub: "Xưởng may, gia công theo đơn", activeClass: "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300" },
-          ]).map((t) => {
-            const currentTep = order.tepKhachHang || detectTepKhachHang(order, dsKhachHang);
-            const active = currentTep === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onChange({ tepKhachHang: t.id })}
-                className={`p-3 rounded-xl border-2 text-left transition ${
-                  active
-                    ? `${t.activeClass} shadow-sm`
-                    : "border-slate-200 dark:border-slate-700 hover:border-slate-300 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-800"
-                }`}
-              >
-                <div className="font-bold text-xs">{t.label}</div>
-                <div className="text-[10px] opacity-75 mt-0.5">{t.sub}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Loai don hang */}
-      <div>
-        <label className="block text-sm font-semibold mb-2 text-slate-700 dark:text-slate-200">
-          Loại đơn hàng <span className="text-rose-500">*</span>
-        </label>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-          {orderTypes.map((k) => {
-            const active = order.loaiDonHang === k;
-            return (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  const patch: Partial<Order> = {
-                    loaiDonHang: k,
-                    kenhBan: k === "tiktok" ? "TikTok Shop" : k === "shopee" ? "Shopee" : undefined,
-                  };
-                  if (!order.tepKhachHang) {
-                    if (k === "dat-may") patch.tepKhachHang = "don-hang-dat";
-                    else patch.tepKhachHang = "don-ban-khach";
-                  }
-                  onChange(patch);
-                }}
-                className={`px-3 py-3 rounded-xl border-2 font-semibold text-xs text-center transition ${
-                  active
-                    ? "border-cyan-500 bg-cyan-50 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300"
-                    : "border-slate-200 dark:border-slate-700 hover:border-cyan-300 text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                {LOAI_DON_HANG_LABELS[k]}
-              </button>
-            );
-          })}
-        </div>
-        {(order.loaiDonHang === "tiktok" || order.loaiDonHang === "shopee" || order.loaiDonHang === "ban-san") && (
-          <div className="mt-3">
-            <label className="block text-xs font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
-              Kênh bán sàn
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5 text-slate-500 dark:text-slate-400">
+              Mã đơn hàng
             </label>
-            <select
-              value={order.kenhBan || (order.loaiDonHang === "tiktok" ? "TikTok Shop" : order.loaiDonHang === "shopee" ? "Shopee" : "")}
-              onChange={(e) => onChange({ kenhBan: e.target.value || undefined })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
-            >
-              <option value="">-- Chọn kênh --</option>
-              {KENH_BAN_SAN_OPTIONS.map((k) => (
-                <option key={k} value={k}>{k}</option>
-              ))}
-            </select>
+            <div className="h-10 px-3 rounded-xl border border-cyan-200 dark:border-cyan-800 bg-cyan-50/70 dark:bg-cyan-950/40 flex items-center justify-between gap-2">
+              <span className="font-mono font-bold text-sm text-cyan-700 dark:text-cyan-300 whitespace-nowrap">
+                {order.maDH || "Đang tạo mã..."}
+              </span>
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* Khach hang + SDT */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-            <User className="inline w-3.5 h-3.5 mr-1" />
-            Khách hàng <span className="text-rose-500">*</span>
-          </label>
-          <SearchableCustomerSelect
-            value={order.khachHang || ""}
-            valueType="ten"
-            onChange={(val, kh) => {
-              const patch: Partial<Order> = { 
-                khachHang: val, 
-                ...(kh?.sdt ? { sdt: kh.sdt } : {}),
-                ...(kh?.diaChi ? { diaChi: kh.diaChi } : {})
-              };
-              if (!order.tepKhachHang && kh) {
-                const loai = (kh.loai || "").toLowerCase();
-                if (loai.includes("xưởng")) patch.tepKhachHang = "don-san-xuat";
-                else if (loai.includes("công ty")) patch.tepKhachHang = "don-hang-dat";
-              }
-              onChange(patch);
-            }}
-            customers={dsKhachHang}
-            placeholder="-- Tìm tên khách hàng, số điện thoại hoặc mã KH --"
-            allowCustom={true}
-          />
+          <div>
+            <label className="block text-xs font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
+              <Calendar className="inline w-3.5 h-3.5 mr-1 text-slate-400" />
+              Ngày đặt hàng
+            </label>
+            <input
+              type="date"
+              value={order.ngayDat || new Date().toISOString().slice(0, 10)}
+              onChange={(e) => onChange({ ngayDat: e.target.value })}
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
+              <Calendar className="inline w-3.5 h-3.5 mr-1 text-slate-400" />
+              Ngày giao dự kiến
+            </label>
+            <input
+              type="date"
+              value={order.ngayGiao || ""}
+              onChange={(e) => onChange({ ngayGiao: e.target.value })}
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
+            />
+          </div>
         </div>
+      </section>
+
+      {/* Card 2: Thương hiệu, Tệp KH & Loại đơn */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
+        {/* Thương hiệu tính doanh thu */}
         <div>
-          <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-            <Phone className="inline w-3.5 h-3.5 mr-1" />
-            Số điện thoại
-          </label>
-          <input
-            type="tel"
-            value={order.sdt}
-            onChange={(e) => onChange({ sdt: e.target.value })}
-            placeholder="VD: 0901234567"
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
-          />
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label className="text-sm font-bold text-slate-800 dark:text-slate-100">
+              Thương hiệu tính doanh thu <span className="text-rose-500">*</span>
+            </label>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Tách riêng doanh số Tự SX và ERP Man PJ
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {([
+              {
+                id: "Polomimin" as ThuongHieuOrder,
+                title: "Polomimin (Tự SX & Bán)",
+                desc: "Đơn tự sản xuất từ gốc đến bán ra",
+                activeClass: "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-500/30",
+                checkBg: "bg-emerald-500 text-white",
+              },
+              {
+                id: "ManPJ" as ThuongHieuOrder,
+                title: "Man PJ (Vận hành ERP)",
+                desc: "Đơn làm dịch vụ ERP / tách riêng khỏi doanh thu nhà",
+                activeClass: "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35 text-indigo-900 dark:text-indigo-200 ring-1 ring-indigo-500/30",
+                checkBg: "bg-indigo-500 text-white",
+              },
+            ]).map((b) => {
+              const active = currentBrand === b.id;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => onChange({ thuongHieu: b.id })}
+                  className={`relative p-3.5 rounded-xl border-2 text-left transition flex items-start gap-3 ${
+                    active
+                      ? b.activeClass
+                      : "border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 text-slate-600 dark:text-slate-300 hover:border-slate-300"
+                  }`}
+                >
+                  <BrandLogoIcon thuongHieu={b.id} size="md" className="mt-0.5 shrink-0" />
+                  <div className="min-w-0 flex-1 pr-5">
+                    <div className="font-bold text-xs sm:text-sm">{b.title}</div>
+                    <div className="text-[11px] opacity-80 mt-0.5 leading-snug">{b.desc}</div>
+                  </div>
+                  {active && (
+                    <span className={`absolute top-2.5 right-2.5 w-5 h-5 rounded-full flex items-center justify-center ${b.checkBg}`}>
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
 
-      {/* Dia chi */}
-      <div>
-        <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-          <MapPin className="inline w-3.5 h-3.5 mr-1" />
-          Địa chỉ
-        </label>
-        <input
-          type="text"
-          value={order.diaChi || ""}
-          onChange={(e) => onChange({ diaChi: e.target.value })}
-          placeholder="VD: 123 Nguyễn Trãi, Q1, TP.HCM"
-          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
-        />
-      </div>
+        {/* Phân loại tệp khách hàng */}
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label className="text-sm font-bold text-slate-800 dark:text-slate-100">
+              Phân loại tệp khách hàng <span className="text-rose-500">*</span>
+            </label>
+            <span className="text-[11px] text-slate-400">Dùng lọc nhanh 3 tệp ở danh sách đơn hàng</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {([
+              {
+                id: "don-hang-dat" as const,
+                label: "Đơn hàng đặt",
+                sub: "Khách đặt may, cty, hợp đồng",
+                Icon: ClipboardList,
+                activeClass: "border-purple-500 bg-purple-50/70 dark:bg-purple-950/35 text-purple-800 dark:text-purple-200 ring-1 ring-purple-500/30",
+                iconClass: "text-purple-600 dark:text-purple-400 bg-purple-100 dark:bg-purple-900/50",
+              },
+              {
+                id: "don-ban-khach" as const,
+                label: "Đơn bán khách",
+                sub: "Bán sỉ, bán lẻ, sàn TMĐT",
+                Icon: ShoppingBag,
+                activeClass: "border-sky-500 bg-sky-50/70 dark:bg-sky-950/35 text-sky-800 dark:text-sky-200 ring-1 ring-sky-500/30",
+                iconClass: "text-sky-600 dark:text-sky-400 bg-sky-100 dark:bg-sky-900/50",
+              },
+              {
+                id: "don-san-xuat" as const,
+                label: "Đơn SX cho khách",
+                sub: "Xưởng may, gia công theo đơn",
+                Icon: Factory,
+                activeClass: "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500/30",
+                iconClass: "text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/50",
+              },
+            ]).map((t) => {
+              const active = currentTep === t.id;
+              const Icon = t.Icon;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onChange({ tepKhachHang: t.id })}
+                  className={`p-3 rounded-xl border-2 text-left transition flex items-start gap-2.5 ${
+                    active
+                      ? t.activeClass
+                      : "border-slate-200 dark:border-slate-700 hover:border-slate-300 text-slate-600 dark:text-slate-400 bg-slate-50/40 dark:bg-slate-800/40"
+                  }`}
+                >
+                  <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${active ? t.iconClass : "bg-slate-200/70 dark:bg-slate-700 text-slate-500"}`}>
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-bold text-xs leading-tight">{t.label}</div>
+                    <div className="text-[11px] opacity-75 mt-0.5 leading-snug">{t.sub}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-      {/* Nhân sự bán hàng & Đối soát bán chéo */}
-      <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+        {/* Loại đơn hàng */}
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+          <label className="block text-sm font-bold mb-2 text-slate-800 dark:text-slate-100">
+            Loại đơn hàng <span className="text-rose-500">*</span>
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {orderTypes.map((k) => {
+              const active = order.loaiDonHang === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    const patch: Partial<Order> = {
+                      loaiDonHang: k,
+                      kenhBan: k === "tiktok" ? "TikTok Shop" : k === "shopee" ? "Shopee" : undefined,
+                    };
+                    if (!order.tepKhachHang) {
+                      if (k === "dat-may") patch.tepKhachHang = "don-hang-dat";
+                      else patch.tepKhachHang = "don-ban-khach";
+                    }
+                    onChange(patch);
+                  }}
+                  className={`px-2.5 py-2.5 rounded-xl border-2 font-semibold text-xs text-center transition leading-tight flex items-center justify-center min-h-[42px] ${
+                    active
+                      ? "border-cyan-500 bg-cyan-50 dark:bg-cyan-900/30 text-cyan-800 dark:text-cyan-200 shadow-sm"
+                      : "border-slate-200 dark:border-slate-700 hover:border-cyan-300 text-slate-600 dark:text-slate-300 bg-slate-50/40 dark:bg-slate-800/40"
+                  }`}
+                >
+                  {LOAI_DON_HANG_LABELS[k]}
+                </button>
+              );
+            })}
+          </div>
+          {(order.loaiDonHang === "tiktok" || order.loaiDonHang === "shopee" || order.loaiDonHang === "ban-san") && (
+            <div className="mt-3 max-w-xs">
+              <label className="block text-xs font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
+                Kênh bán sàn
+              </label>
+              <select
+                value={order.kenhBan || (order.loaiDonHang === "tiktok" ? "TikTok Shop" : order.loaiDonHang === "shopee" ? "Shopee" : "")}
+                onChange={(e) => onChange({ kenhBan: e.target.value || undefined })}
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+              >
+                <option value="">-- Chọn kênh --</option>
+                {KENH_BAN_SAN_OPTIONS.map((k) => (
+                  <option key={k} value={k}>{k}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Card 3: Thông tin Khách hàng & Liên hệ */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-3.5">
+        <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+          <span className="w-6 h-6 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+            <User className="w-3.5 h-3.5" />
+          </span>
+          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+            Thông tin khách hàng &amp; Liên hệ
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+          <div className="sm:col-span-7">
+            <label className="block text-xs font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+              Khách hàng <span className="text-rose-500">*</span>
+            </label>
+            <SearchableCustomerSelect
+              value={order.khachHang || ""}
+              valueType="ten"
+              onChange={(val, kh) => {
+                const patch: Partial<Order> = {
+                  khachHang: val,
+                  ...(kh?.sdt ? { sdt: kh.sdt } : {}),
+                  ...(kh?.diaChi ? { diaChi: kh.diaChi } : {}),
+                };
+                if (!order.tepKhachHang && kh) {
+                  const loai = (kh.loai || "").toLowerCase();
+                  if (loai.includes("xưởng")) patch.tepKhachHang = "don-san-xuat";
+                  else if (loai.includes("công ty")) patch.tepKhachHang = "don-hang-dat";
+                }
+                onChange(patch);
+              }}
+              customers={dsKhachHang}
+              placeholder="-- Tìm tên khách hàng, số điện thoại hoặc mã KH --"
+              allowCustom={true}
+            />
+          </div>
+
+          <div className="sm:col-span-5">
+            <label className="block text-xs font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+              <Phone className="inline w-3.5 h-3.5 mr-1 text-slate-400" />
+              Số điện thoại
+            </label>
+            <input
+              type="tel"
+              value={order.sdt}
+              onChange={(e) => onChange({ sdt: e.target.value })}
+              placeholder="VD: 0901234567"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-12">
+            <label className="block text-xs font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+              <MapPin className="inline w-3.5 h-3.5 mr-1 text-slate-400" />
+              Địa chỉ khách hàng
+            </label>
+            <input
+              type="text"
+              value={order.diaChi || ""}
+              onChange={(e) => onChange({ diaChi: e.target.value })}
+              placeholder="VD: 123 Nguyễn Trãi, Q1, TP.HCM"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Card 4: Nhân sự bán hàng & Ghi chú */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
             Nhân sự bán hàng &amp; Bán chéo thương hiệu
-          </label>
+          </h3>
           <span className="text-[11px] text-slate-500">Tách hoa hồng / thu hộ khi sale bán chéo</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
               Sale phụ trách đơn
             </label>
             <select
@@ -713,7 +964,7 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
                   nguoiBanMa: matched?.maNV || matched?.ma || undefined,
                 });
               }}
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-medium"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
             >
               <option value="">-- Chọn nhân sự / Mặc định --</option>
               {dsNhanSu.map((nv) => {
@@ -726,11 +977,12 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
               })}
             </select>
           </div>
+
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
               Nhân sự thuộc team
             </label>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               {([
                 { id: "Polomimin" as const, label: "Polomimin" },
                 { id: "ManPJ" as const, label: "Man PJ" },
@@ -741,12 +993,12 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
                     key={t.id}
                     type="button"
                     onClick={() => onChange({ thuongHieuNhanSu: t.id })}
-                    className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${
+                    className={`h-10 px-2 rounded-xl border text-xs font-bold transition ${
                       teamActive
                         ? t.id === "Polomimin"
-                          ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-                          : "border-indigo-500 bg-indigo-50 text-indigo-700"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                          ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+                          : "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                        : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300"
                     }`}
                   >
                     {t.label}
@@ -755,8 +1007,9 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
               })}
             </div>
           </div>
+
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
               % Hoa hồng bán chéo (nếu có)
             </label>
             <input
@@ -771,53 +1024,24 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
                 })
               }
               placeholder="VD: 5 (%)"
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold tabular-nums"
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold tabular-nums"
             />
           </div>
         </div>
-      </div>
 
-      {/* Ngay dat + Ngay giao */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-            <Calendar className="inline w-3.5 h-3.5 mr-1" />
-            Ngày đặt
+        <div className="pt-1">
+          <label className="block text-xs font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+            Ghi chú đơn hàng
           </label>
-          <input
-            type="date"
-            value={order.ngayDat}
-            onChange={(e) => onChange({ ngayDat: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
+          <textarea
+            value={order.ghiChu || ""}
+            onChange={(e) => onChange({ ghiChu: e.target.value })}
+            rows={2}
+            placeholder="Ghi chú thêm cho đơn hàng..."
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y"
           />
         </div>
-        <div>
-          <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-            <Calendar className="inline w-3.5 h-3.5 mr-1" />
-            Ngày giao dự kiến
-          </label>
-          <input
-            type="date"
-            value={order.ngayGiao}
-            onChange={(e) => onChange({ ngayGiao: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
-          />
-        </div>
-      </div>
-
-      {/* Ghi chu */}
-      <div>
-        <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-          Ghi chú
-        </label>
-        <textarea
-          value={order.ghiChu || ""}
-          onChange={(e) => onChange({ ghiChu: e.target.value })}
-          rows={3}
-          placeholder="Ghi chú thêm cho đơn hàng..."
-          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y"
-        />
-      </div>
+      </section>
     </div>
   );
 }
@@ -942,20 +1166,25 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
       <>
         {/* DANH SÁCH ITEMS CHUNG CHO MỌI LOẠI ĐƠN */}
           {order.items.length === 0 ? (
-            <div className="text-center py-12 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
-              <Box className="w-12 h-12 mx-auto text-slate-300 mb-3" />
-              <p className="text-slate-500 mb-3">Chưa có sản phẩm nào trong đơn</p>
-              <div className="flex items-center justify-center gap-3">
+            <div className="text-center py-12 px-4 bg-white dark:bg-slate-900 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm">
+              <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-cyan-50 dark:bg-cyan-950/50 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+                <Box className="w-6 h-6" />
+              </div>
+              <h4 className="font-bold text-slate-800 dark:text-slate-100 text-sm mb-1">Chưa có sản phẩm nào trong đơn</h4>
+              <p className="text-slate-500 mb-4 text-xs">Chọn sản phẩm có sẵn từ kho hoặc thêm nhanh sản phẩm may / gia công ngoài</p>
+              <div className="flex items-center justify-center gap-2.5 flex-wrap">
                 <button
+                  type="button"
                   onClick={() => setShowPicker(true)}
-                  className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-semibold text-sm flex items-center gap-2"
+                  className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-semibold text-sm flex items-center gap-2 shadow-sm transition"
                 >
                   <Plus className="w-4 h-4" />
-                  Thêm sản phẩm
+                  Chọn từ danh mục SP
                 </button>
                 <button
+                  type="button"
                   onClick={onAddCustomItem}
-                  className="px-4 py-2 rounded-lg border-2 border-emerald-500 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 font-semibold text-sm flex items-center gap-2"
+                  className="px-4 py-2 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 font-semibold text-sm flex items-center gap-2 transition"
                 >
                   <Plus className="w-4 h-4" />
                   Thêm SP ngoài
@@ -963,27 +1192,31 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
               </div>
             </div>
           ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-3.5">
+              {/* Action header card */}
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-bold text-slate-800 dark:text-slate-100 text-base">
-                    Sản phẩm trong đơn ({groupedItems.length} màu · {tongSLDon} cái)
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm sm:text-base flex items-center gap-2">
+                    <ShoppingBag className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                    Sản phẩm trong đơn ({groupedItems.length} dòng · {tongSLDon} SP)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    1 màu = 1 hàng · Chỉnh số lượng từng size trực tiếp trên các ô
+                    SP danh mục: 1 màu = 1 hàng, nhập số lượng trực tiếp từng size · SP ngoài: nhập SL &amp; đơn giá riêng
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={onAddCustomItem}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-sm transition"
+                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     SP ngoài
                   </button>
                   <button
+                    type="button"
                     onClick={() => setShowPicker(true)}
-                    className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-sm transition"
+                    className="px-3 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Thêm SP
@@ -995,15 +1228,15 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                 const split = splitOrderRevenueByBrand(order, undefined, dsSanPham);
                 if (!split.isMixedBrand) return null;
                 return (
-                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-amber-900">
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-amber-900 dark:text-amber-200">
                       Đơn hỗn hợp 2 thương hiệu — Hệ thống tự tách doanh thu chuẩn:
                     </span>
-                    <div className="flex flex-wrap items-center gap-3 tabular-nums">
-                      <span className="font-bold text-emerald-700">
+                    <div className="flex flex-wrap items-center gap-3 tabular-nums whitespace-nowrap">
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300">
                         Polomimin: {formatVND(split.polomiminRevenue)} ({split.polomiminQty} SP)
                       </span>
-                      <span className="font-bold text-indigo-700">
+                      <span className="font-bold text-indigo-700 dark:text-indigo-300">
                         Man PJ: {formatVND(split.manpjRevenue)} ({split.manpjQty} SP)
                       </span>
                     </div>
@@ -1011,20 +1244,20 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                 );
               })()}
 
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {groupedItems.map((grp) => {
                   if (grp.isCustom && grp.customItem) {
                     const item = grp.customItem;
                     return (
-                      <div key={grp.key} className="flex flex-col sm:flex-row sm:items-center gap-2 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-col sm:flex-row gap-4 w-full bg-white dark:bg-slate-900/50 p-3 rounded-xl border border-dashed border-cyan-300 dark:border-cyan-700">
-                            {/* Image Upload Area */}
-                            <div className="w-full sm:w-24 h-24 shrink-0 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-600 flex flex-col items-center justify-center text-slate-400 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 transition overflow-hidden relative cursor-pointer group">
+                      <div key={grp.key} className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm hover:border-cyan-300 dark:hover:border-cyan-700 transition">
+                        <div className="flex flex-col md:flex-row md:items-center gap-3.5">
+                          {/* Left: image + name/sku/brand */}
+                          <div className="flex items-start gap-3 flex-1 min-w-0">
+                            <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-600 flex flex-col items-center justify-center text-slate-400 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 transition overflow-hidden relative cursor-pointer group">
                               {item.mauImg ? (
                                 <>
                                   <img src={item.mauImg} alt="SP Ngoài" className="w-full h-full object-cover" />
-                                  <div 
+                                  <div
                                     className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
                                     onClick={(e) => {
                                       e.preventDefault();
@@ -1032,16 +1265,16 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                       onUpdateItem(item.id, { mauImg: "" });
                                     }}
                                   >
-                                    <Trash2 className="w-5 h-5 text-white" />
+                                    <Trash2 className="w-4 h-4 text-white" />
                                   </div>
                                 </>
                               ) : (
-                                <label className="flex flex-col items-center justify-center w-full h-full cursor-pointer p-2 text-center">
-                                  <ImagePlus className="w-6 h-6 mb-1 text-cyan-500/70" />
-                                  <span className="text-[10px] font-semibold text-slate-500">Tải ảnh lên</span>
-                                  <input 
-                                    type="file" 
-                                    className="hidden" 
+                                <label className="flex flex-col items-center justify-center w-full h-full cursor-pointer p-1.5 text-center">
+                                  <ImagePlus className="w-5 h-5 mb-0.5 text-cyan-500/80" />
+                                  <span className="text-[10px] font-semibold text-slate-500 leading-tight">Tải ảnh</span>
+                                  <input
+                                    type="file"
+                                    className="hidden"
                                     accept="image/*"
                                     onChange={(e) => {
                                       const file = e.target.files?.[0];
@@ -1050,28 +1283,27 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                         reader.onload = (ev) => onUpdateItem(item.id, { mauImg: ev.target?.result as string });
                                         reader.readAsDataURL(file);
                                       }
-                                    }} 
+                                    }}
                                   />
                                 </label>
                               )}
                             </div>
-                            
-                            {/* Info Area */}
-                            <div className="flex-1 flex flex-col gap-2">
-                              <input 
-                                type="text" 
-                                value={item.spTen || ""} 
+
+                            <div className="flex-1 min-w-0 space-y-2">
+                              <input
+                                type="text"
+                                value={item.spTen || ""}
                                 onChange={(e) => onUpdateItem(item.id, { spTen: e.target.value })}
                                 placeholder="Nhập tên sản phẩm ngoài"
-                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm font-bold focus:ring-2 focus:ring-cyan-500 outline-none shadow-sm transition"
+                                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-sm font-bold focus:ring-2 focus:ring-cyan-500 outline-none transition"
                               />
                               <div className="flex flex-wrap items-center gap-2">
-                                <input 
-                                  type="text" 
-                                  value={item.sku || ""} 
+                                <input
+                                  type="text"
+                                  value={item.sku || ""}
                                   onChange={(e) => onUpdateItem(item.id, { sku: e.target.value })}
                                   placeholder="Mã SP (không bắt buộc)"
-                                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs focus:ring-2 focus:ring-cyan-500 outline-none shadow-sm transition"
+                                  className="flex-1 min-w-[140px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:ring-2 focus:ring-cyan-500 outline-none transition"
                                 />
                                 {(() => {
                                   const itemBrand = detectOrderItemBrand(item, dsSanPham, order.thuongHieu || "Polomimin");
@@ -1090,39 +1322,44 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                               </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2 sm:gap-4 self-end sm:self-auto mt-2 sm:mt-0">
-                          <div className="flex flex-col items-start gap-1">
-                            <span className="text-[10px] uppercase font-bold text-slate-500">Số lượng</span>
-                            <input
-                              type="number"
-                              min={1}
-                              value={item.soLuong}
-                              onChange={(e) => onUpdateItem(item.id, { soLuong: Math.max(1, +e.target.value || 1) })}
-                              className="w-16 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-center focus:ring-2 focus:ring-cyan-500 outline-none shadow-sm transition"
-                            />
+                          {/* Right: qty, price, line total (never wraps 'đ'), remove */}
+                          <div className="flex flex-wrap md:flex-nowrap items-end gap-2.5 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 dark:border-slate-800 shrink-0">
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[10px] uppercase font-bold text-slate-400">Số lượng</span>
+                              <input
+                                type="number"
+                                min={1}
+                                value={item.soLuong}
+                                onChange={(e) => onUpdateItem(item.id, { soLuong: Math.max(1, +e.target.value || 1) })}
+                                className="w-16 h-9 px-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-center tabular-nums focus:ring-2 focus:ring-cyan-500 outline-none"
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[10px] uppercase font-bold text-slate-400">Đơn giá (đ)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={item.donGia}
+                                onChange={(e) => onUpdateItem(item.id, { donGia: Math.max(0, +e.target.value || 0) })}
+                                className="w-24 sm:w-28 h-9 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold text-right tabular-nums focus:ring-2 focus:ring-cyan-500 outline-none"
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[10px] uppercase font-bold text-slate-400 text-right">Thành tiền</span>
+                              <div className="h-9 min-w-[125px] px-3 rounded-xl font-bold text-sm text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex items-center justify-end whitespace-nowrap tabular-nums">
+                                {formatVND(item.thanhTien)}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveItem(item.id)}
+                              className="h-9 w-9 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0"
+                              title="Xóa sản phẩm"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
-                          <div className="flex flex-col items-start gap-1">
-                            <span className="text-[10px] uppercase font-bold text-slate-500">Đơn giá</span>
-                            <input
-                              type="number"
-                              min={0}
-                              value={item.donGia}
-                              onChange={(e) => onUpdateItem(item.id, { donGia: Math.max(0, +e.target.value || 0) })}
-                              className="w-28 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-right focus:ring-2 focus:ring-cyan-500 outline-none shadow-sm transition"
-                            />
-                          </div>
-                          <div className="font-bold text-base text-emerald-600 dark:text-emerald-400 w-28 text-right bg-emerald-50 dark:bg-emerald-900/20 px-2 py-1.5 rounded-lg">
-                            {formatVND(item.thanhTien)}
-                          </div>
-                          <button
-                            onClick={() => onRemoveItem(item.id)}
-                            className="p-2 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/30 transition shadow-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                            title="Xóa sản phẩm"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
                         </div>
                       </div>
                     );
@@ -1136,14 +1373,14 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                   return (
                     <div
                       key={grp.key}
-                      className="flex items-center justify-between gap-2.5 p-2 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-cyan-400 dark:hover:border-cyan-600 transition min-w-0 overflow-x-auto"
+                      className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-3 p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-cyan-400 dark:hover:border-cyan-600 shadow-sm transition min-w-0 overflow-x-auto"
                     >
-                      {/* CỘT 1: TÊN SẢN PHẨM & MÀU SẮC GỌN GÀNG TRÊN CÙNG DÒNG */}
-                      <div className="flex items-center gap-2 min-w-[130px] max-w-[180px] shrink-0">
+                      {/* CỘT 1: TÊN SẢN PHẨM & MÀU SẮC */}
+                      <div className="flex items-center gap-2.5 min-w-[155px] max-w-[205px] shrink-0">
                         {grp.mauImg ? (
-                          <img src={grp.mauImg} alt={grp.mauTen || ""} className="w-7 h-7 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0" />
+                          <img src={grp.mauImg} alt={grp.mauTen || ""} className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0" />
                         ) : (
-                          <div className="w-7 h-7 rounded bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-xs shrink-0">🎨</div>
+                          <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs shrink-0">🎨</div>
                         )}
                         <div className="min-w-0">
                           <div className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate" title={grp.spTen}>
@@ -1174,8 +1411,8 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                         </div>
                       </div>
 
-                      {/* CỘT 2: CÁC Ô NHẬP SIZE & TỈ LỆ NẰM NGANG TRÊN CÙNG DÒNG */}
-                      <div className="flex items-center gap-1.5 shrink-0 px-1">
+                      {/* CỘT 2: CÁC Ô NHẬP SIZE & TỈ LỆ NẰM NGANG */}
+                      <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
                         {grp.sizeConfigs.map((sc) => {
                           const itOfSize = grp.items.find(
                             (it) => (it.size || "").trim().toUpperCase() === sc.size.toUpperCase()
@@ -1191,9 +1428,8 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                   : "border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900"
                               }`}
                             >
-                              {/* Tên Size + Tỉ lệ */}
                               <span
-                                className={`px-1.5 py-1 text-[11px] font-bold border-r select-none ${
+                                className={`px-1.5 py-1 text-[11px] font-bold border-r select-none whitespace-nowrap ${
                                   val > 0
                                     ? "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/60 dark:text-cyan-200 border-cyan-300 dark:border-cyan-700"
                                     : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-700"
@@ -1203,7 +1439,6 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                 {sc.ratio > 0 && <span className="text-[9px] font-normal opacity-70">:{sc.ratio}</span>}
                               </span>
 
-                              {/* Ô input số lượng của size */}
                               <input
                                 type="number"
                                 min={0}
@@ -1221,7 +1456,7 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                     }
                                   }
                                 }}
-                                className="w-12 h-7 text-center font-bold text-xs text-slate-800 dark:text-white outline-none focus:bg-cyan-50 dark:focus:bg-cyan-950/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                className="w-11 h-7 text-center font-bold text-xs text-slate-800 dark:text-white outline-none focus:bg-cyan-50 dark:focus:bg-cyan-950/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 title={`Size ${sc.size}`}
                               />
                             </div>
@@ -1229,17 +1464,15 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                         })}
                       </div>
 
-                      {/* CỘT 3: TỔNG SL - ĐƠN GIÁ - THÀNH TIỀN - XÓA TRÊN CÙNG DÒNG */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        {/* Tổng SL */}
+                      {/* CỘT 3: TỔNG SL - ĐƠN GIÁ - THÀNH TIỀN - XÓA */}
+                      <div className="flex items-center gap-2 shrink-0 ml-auto">
                         <div className="flex items-center gap-1 text-xs font-semibold text-slate-500">
-                          <span className="text-[10px] uppercase font-bold text-slate-400 hidden sm:inline">Tổng:</span>
-                          <span className="h-7 px-2 rounded-md bg-cyan-50 dark:bg-cyan-900/30 border border-cyan-200 dark:border-cyan-800 flex items-center justify-center font-extrabold text-xs text-cyan-800 dark:text-cyan-300">
+                          <span className="text-[10px] uppercase font-bold text-slate-400 hidden sm:inline">SL:</span>
+                          <span className="h-8 px-2.5 rounded-lg bg-cyan-50 dark:bg-cyan-900/30 border border-cyan-200 dark:border-cyan-800 flex items-center justify-center font-extrabold text-xs text-cyan-800 dark:text-cyan-300 tabular-nums whitespace-nowrap">
                             {grpQty}
                           </span>
                         </div>
 
-                        {/* Đơn giá */}
                         <div className="flex items-center gap-1">
                           <span className="text-[10px] uppercase font-bold text-slate-400 hidden sm:inline">Giá:</span>
                           <input
@@ -1251,21 +1484,20 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                               const newPrice = Math.max(0, +e.target.value || 0);
                               grp.items.forEach((it) => onUpdateItem(it.id, { donGia: newPrice }));
                             }}
-                            className="w-20 sm:w-24 h-7 px-1.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold text-right focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            className="w-20 sm:w-24 h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-semibold text-right tabular-nums focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </div>
 
-                        {/* Thành tiền */}
-                        <div className="h-7 px-2 rounded-md bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-end font-bold text-xs text-emerald-600 dark:text-emerald-400 min-w-[75px]">
+                        <div className="h-8 px-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-end font-bold text-xs text-emerald-700 dark:text-emerald-300 min-w-[115px] whitespace-nowrap tabular-nums">
                           {formatVND(grpTotal)}
                         </div>
 
-                        {/* Xóa toàn bộ màu này */}
                         <button
+                          type="button"
                           onClick={() => {
                             grp.items.forEach((it) => onRemoveItem(it.id));
                           }}
-                          className="p-1.5 rounded-md text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 border border-rose-200 dark:border-rose-800/60 transition"
+                          className="h-8 w-8 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 border border-rose-200 dark:border-rose-800/60 transition flex items-center justify-center"
                           title="Xóa tất cả size của màu này"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1274,51 +1506,67 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                     </div>
                   );
                 })}
-                <div className="flex flex-col gap-2 p-3 bg-gradient-to-r from-cyan-50 to-teal-50 dark:from-cyan-900/20 dark:to-teal-900/20 rounded-lg border border-cyan-200 dark:border-cyan-800">
+
+                {/* Card tổng kết & Thuế VAT & Ghi chú */}
+                <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-cyan-200 dark:border-cyan-800/70 shadow-sm space-y-2.5">
                   <div className="flex justify-between items-center text-sm">
-                    <span className="font-semibold text-slate-600 dark:text-slate-400">Tạm tính:</span>
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    <span className="font-semibold text-slate-600 dark:text-slate-400">Tạm tính hàng hóa:</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap tabular-nums">
                       {formatVND(calcOrderTotal(order.items))}
                     </span>
                   </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap justify-between items-center gap-2 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-600 dark:text-slate-400">Thuế VAT (%):</span>
-                      <input 
+                      <input
                         type="number"
                         min="0"
                         max="100"
                         value={order.thueVAT || ""}
                         placeholder="0"
                         onChange={(e) => onChange({ thueVAT: Math.max(0, +e.target.value || 0) })}
-                        className="w-16 px-2 py-1 rounded border border-cyan-200 dark:border-cyan-700 bg-white dark:bg-slate-800 text-sm text-center focus:ring-2 focus:ring-cyan-500 outline-none transition"
+                        className="w-16 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-center font-semibold focus:ring-2 focus:ring-cyan-500 outline-none transition"
                       />
+                      <div className="flex items-center gap-1">
+                        {[0, 8, 10].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => onChange({ thueVAT: v })}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition ${
+                              (order.thueVAT || 0) === v
+                                ? "border-cyan-500 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300"
+                                : "border-slate-200 dark:border-slate-700 text-slate-500 hover:border-slate-300"
+                            }`}
+                          >
+                            {v}%
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap tabular-nums">
                       {formatVND((calcOrderTotal(order.items) * (order.thueVAT || 0)) / 100)}
                     </span>
                   </div>
-                  <div className="border-t border-cyan-200/50 dark:border-cyan-800/50 my-1"></div>
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-slate-700 dark:text-slate-200">Tổng cộng:</span>
-                    <span className="font-bold text-lg text-cyan-700 dark:text-cyan-300">
+                  <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 flex justify-between items-center">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">Tổng giá trị hàng + VAT:</span>
+                    <span className="font-extrabold text-lg text-cyan-700 dark:text-cyan-300 whitespace-nowrap tabular-nums">
                       {formatVND(calcOrderTotal(order.items) * (1 + (order.thueVAT || 0) / 100))}
                     </span>
                   </div>
-                  <div className="border-t border-cyan-200/50 dark:border-cyan-800/50 my-1"></div>
-                  <div className="flex flex-col gap-1.5">
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-1.5">
                     <span className="font-semibold text-xs text-slate-600 dark:text-slate-400">Ghi chú đơn hàng:</span>
                     <textarea
                       value={order.ghiChu || ""}
                       onChange={(e) => onChange({ ghiChu: e.target.value })}
                       rows={2}
                       placeholder="Nhập ghi chú dành cho đơn hàng này..."
-                      className="w-full px-3 py-2 rounded-lg border border-cyan-200 dark:border-cyan-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y transition"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y transition"
                     />
                   </div>
                 </div>
               </div>
-            </>
+            </div>
           )}
 
           {showPicker && (
@@ -1854,39 +2102,64 @@ interface PaymentTabProps {
 }
 
 function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, onUpdatePayment, onRemovePayment }: PaymentTabProps) {
+  const paidPct = tongThanhToan > 0 ? Math.min(100, Math.round((daThanhToan / tongThanhToan) * 100)) : 0;
+
   return (
-    <div className="space-y-4 max-w-3xl">
-      {/* Summary */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="p-3 bg-cyan-50 dark:bg-cyan-900/20 rounded-lg border border-cyan-200">
-          <div className="text-xs text-cyan-700 dark:text-cyan-300 font-semibold">Tổng đơn</div>
-          <div className="font-bold text-lg text-cyan-900 dark:text-cyan-200">{formatVNDShort(tongThanhToan)}</div>
-        </div>
-        <div className="p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg border border-emerald-200">
-          <div className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">Đã trả</div>
-          <div className="font-bold text-lg text-emerald-900 dark:text-emerald-200">{formatVNDShort(daThanhToan)}</div>
-        </div>
-        <div className={`p-3 rounded-lg border ${conLai > 0 ? "bg-amber-50 dark:bg-amber-900/20 border-amber-200" : "bg-slate-50 dark:bg-slate-800 border-slate-200"}`}>
-          <div className={`text-xs font-semibold ${conLai > 0 ? "text-amber-700 dark:text-amber-300" : "text-slate-500"}`}>
-            Còn lại
+    <div className="space-y-4">
+      {/* Summary KPIs + progress */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-3.5 bg-cyan-50/70 dark:bg-cyan-950/30 rounded-xl border border-cyan-200 dark:border-cyan-800">
+            <div className="text-xs text-cyan-700 dark:text-cyan-300 font-semibold">Tổng thanh toán</div>
+            <div className="font-extrabold text-lg text-cyan-900 dark:text-cyan-100 whitespace-nowrap tabular-nums mt-0.5">
+              {formatVND(tongThanhToan)}
+            </div>
           </div>
-          <div className={`font-bold text-lg ${conLai > 0 ? "text-amber-900 dark:text-amber-200" : "text-emerald-600"}`}>
-            {formatVNDShort(conLai)}
+          <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800">
+            <div className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">Đã thu</div>
+            <div className="font-extrabold text-lg text-emerald-800 dark:text-emerald-200 whitespace-nowrap tabular-nums mt-0.5">
+              {formatVND(daThanhToan)}
+            </div>
+          </div>
+          <div className={`p-3.5 rounded-xl border ${conLai > 0 ? "bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800" : "bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800"}`}>
+            <div className={`text-xs font-semibold ${conLai > 0 ? "text-amber-700 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+              {conLai > 0 ? "Còn thiếu" : "Trạng thái thu tiền"}
+            </div>
+            <div className={`font-extrabold text-lg whitespace-nowrap tabular-nums mt-0.5 ${conLai > 0 ? "text-amber-900 dark:text-amber-200" : "text-emerald-700 dark:text-emerald-300"}`}>
+              {conLai > 0 ? formatVND(conLai) : "Đã thu đủ 100%"}
+            </div>
           </div>
         </div>
-      </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+            <span>Tiến độ thu tiền</span>
+            <span className="tabular-nums">{paidPct}%</span>
+          </div>
+          <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${paidPct >= 100 ? "bg-emerald-500" : paidPct > 0 ? "bg-cyan-500" : "bg-slate-300"}`}
+              style={{ width: `${paidPct}%` }}
+            />
+          </div>
+        </div>
+      </section>
 
       {/* List payments */}
       {order.payments.length === 0 ? (
-        <div className="text-center py-10 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
-          <Wallet className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-          <p className="text-slate-500 mb-3 text-sm">Chưa có thanh toán nào</p>
+        <div className="text-center py-10 px-4 bg-white dark:bg-slate-900 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm">
+          <div className="w-11 h-11 mx-auto mb-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center">
+            <Wallet className="w-6 h-6" />
+          </div>
+          <h4 className="font-bold text-slate-700 dark:text-slate-200 text-sm mb-1">Chưa có giao dịch thanh toán</h4>
+          <p className="text-slate-500 mb-4 text-xs">Thêm phiếu thu theo từng phương thức thanh toán (tiền mặt, chuyển khoản, công nợ)</p>
           <div className="flex items-center justify-center gap-2 flex-wrap">
             {(Object.keys(PHUONG_THUC_THANH_TOAN_LABELS) as PhuongThucThanhToan[]).map((pt) => (
               <button
                 key={pt}
+                type="button"
                 onClick={() => onAddPayment(pt)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 hover:border-cyan-500 text-sm font-semibold"
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 hover:border-cyan-500 hover:bg-cyan-50 dark:hover:bg-cyan-950/30 text-xs font-bold transition whitespace-nowrap"
               >
                 + {PHUONG_THUC_THANH_TOAN_LABELS[pt]}
               </button>
@@ -1894,30 +2167,34 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
           </div>
         </div>
       ) : (
-        <>
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-slate-700 dark:text-slate-200">Lịch sử thanh toán ({order.payments.length})</h3>
+        <div className="space-y-3">
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-sm text-slate-800 dark:text-slate-100">
+              Lịch sử thanh toán ({order.payments.length} đợt)
+            </h3>
             <div className="flex items-center gap-1.5 flex-wrap">
               {(Object.keys(PHUONG_THUC_THANH_TOAN_LABELS) as PhuongThucThanhToan[]).map((pt) => (
                 <button
                   key={pt}
+                  type="button"
                   onClick={() => onAddPayment(pt)}
-                  className="px-2.5 py-1 rounded bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 text-xs font-semibold flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 text-xs font-bold flex items-center gap-1 whitespace-nowrap transition"
                 >
-                  <Plus className="w-3 h-3" /> {PHUONG_THUC_THANH_TOAN_LABELS[pt]}
+                  <Plus className="w-3.5 h-3.5" /> {PHUONG_THUC_THANH_TOAN_LABELS[pt]}
                 </button>
               ))}
             </div>
           </div>
-          <div className="space-y-2">
-            {order.payments.map((p) => (
-              <div key={p.id} className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700 flex gap-3">
+
+          <div className="space-y-2.5">
+            {order.payments.map((p, idx) => (
+              <div key={p.id} className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row gap-3.5">
                 {/* Cột ảnh chứng từ */}
-                <div className="w-20 h-20 shrink-0 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-600 flex flex-col items-center justify-center text-slate-400 bg-white dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 transition overflow-hidden relative cursor-pointer group">
+                <div className="w-20 h-20 shrink-0 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-600 flex flex-col items-center justify-center text-slate-400 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 transition overflow-hidden relative cursor-pointer group">
                   {p.hinhAnh ? (
                     <>
                       <img src={p.hinhAnh} alt="Chứng từ" className="w-full h-full object-cover" />
-                      <div 
+                      <div
                         className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
                         onClick={(e) => {
                           e.preventDefault();
@@ -1930,11 +2207,11 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
                     </>
                   ) : (
                     <label className="flex flex-col items-center justify-center w-full h-full cursor-pointer p-1 text-center">
-                      <ImagePlus className="w-5 h-5 mb-0.5 text-cyan-500/70" />
+                      <ImagePlus className="w-5 h-5 mb-0.5 text-cyan-500/80" />
                       <span className="text-[9px] font-semibold text-slate-500 leading-tight">Biên lai /<br/>Chứng từ</span>
-                      <input 
-                        type="file" 
-                        className="hidden" 
+                      <input
+                        type="file"
+                        className="hidden"
                         accept="image/*"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
@@ -1943,64 +2220,98 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
                             reader.onload = (ev) => onUpdatePayment(p.id, { hinhAnh: ev.target?.result as string });
                             reader.readAsDataURL(file);
                           }
-                        }} 
+                        }}
                       />
                     </label>
                   )}
                 </div>
 
                 {/* Cột thông tin */}
-                <div className="flex-1 space-y-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <select
-                      value={p.phuongThuc}
-                      onChange={(e) => onUpdatePayment(p.id, { phuongThuc: e.target.value as PhuongThucThanhToan })}
-                      className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
-                    >
-                      {(Object.keys(PHUONG_THUC_THANH_TOAN_LABELS) as PhuongThucThanhToan[]).map((pt) => (
-                        <option key={pt} value={pt}>{PHUONG_THUC_THANH_TOAN_LABELS[pt]}</option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min={0}
-                      value={p.soTien || ""}
-                      placeholder="Số tiền"
-                      onChange={(e) => onUpdatePayment(p.id, { soTien: Math.max(0, +e.target.value || 0) })}
-                      className="flex-1 min-w-[120px] px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-right font-semibold"
-                    />
-                    <span className="text-xs text-slate-500">đ</span>
-                    <input
-                      type="date"
-                      value={p.ngayThanhToan}
-                      onChange={(e) => onUpdatePayment(p.id, { ngayThanhToan: e.target.value })}
-                      className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
-                    />
-                    <select
-                      value={p.viNhanTien || order.thuongHieu || "Polomimin"}
-                      onChange={(e) => onUpdatePayment(p.id, { viNhanTien: e.target.value as ThuongHieuOrder })}
-                      title="Ví / tài khoản thực nhận tiền từ khách"
-                      className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-bold"
-                    >
-                      <option value="Polomimin">Ví Polomimin</option>
-                      <option value="ManPJ">Ví Man PJ</option>
-                    </select>
+                <div className="flex-1 min-w-0 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Đợt #{idx + 1}
+                    </span>
                     <button
+                      type="button"
                       onClick={() => onRemovePayment(p.id)}
-                      className="p-1.5 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30"
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition"
+                      title="Xóa giao dịch này"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Phương thức</label>
+                      <select
+                        value={p.phuongThuc}
+                        onChange={(e) => onUpdatePayment(p.id, { phuongThuc: e.target.value as PhuongThucThanhToan })}
+                        className="w-full h-9 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+                      >
+                        {(Object.keys(PHUONG_THUC_THANH_TOAN_LABELS) as PhuongThucThanhToan[]).map((pt) => (
+                          <option key={pt} value={pt}>{PHUONG_THUC_THANH_TOAN_LABELS[pt]}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className="text-[10px] font-bold uppercase text-slate-400">Số tiền (đ)</label>
+                        {conLai > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdatePayment(p.id, { soTien: (p.soTien || 0) + conLai })}
+                            className="text-[10px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline whitespace-nowrap"
+                          >
+                            + Điền đủ {formatVNDShort(conLai)}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        value={p.soTien || ""}
+                        placeholder="0"
+                        onChange={(e) => onUpdatePayment(p.id, { soTien: Math.max(0, +e.target.value || 0) })}
+                        className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-right font-bold tabular-nums focus:ring-2 focus:ring-cyan-500 outline-none"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Ngày thanh toán</label>
+                      <input
+                        type="date"
+                        value={p.ngayThanhToan}
+                        onChange={(e) => onUpdatePayment(p.id, { ngayThanhToan: e.target.value })}
+                        className="w-full h-9 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Ví nhận tiền</label>
+                      <select
+                        value={p.viNhanTien || order.thuongHieu || "Polomimin"}
+                        onChange={(e) => onUpdatePayment(p.id, { viNhanTien: e.target.value as ThuongHieuOrder })}
+                        title="Ví / tài khoản thực nhận tiền từ khách"
+                        className="w-full h-9 px-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
+                      >
+                        <option value="Polomimin">Polomimin</option>
+                        <option value="ManPJ">Man PJ</option>
+                      </select>
+                    </div>
+                  </div>
+
                   {/* Fields riêng cho NH */}
                   {p.phuongThuc === "ngan-hang" && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
                       <select
                         value={p.nganHang || ""}
                         onChange={(e) => onUpdatePayment(p.id, { nganHang: e.target.value || undefined })}
-                        className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
+                        className="h-9 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
                       >
-                        <option value="">-- Ngân hàng --</option>
+                        <option value="">-- Ngân hàng nhận --</option>
                         {NGAN_HANG_OPTIONS.map((nh) => (
                           <option key={nh.code} value={nh.code}>{nh.ten}</option>
                         ))}
@@ -2010,10 +2321,11 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
                         value={p.maGiaoDich || ""}
                         placeholder="Mã giao dịch (VD: FT24081...)"
                         onChange={(e) => onUpdatePayment(p.id, { maGiaoDich: e.target.value || undefined })}
-                        className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
+                        className="h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
                       />
                     </div>
                   )}
+
                   {/* Ghi chu cho cong no */}
                   {p.phuongThuc === "cong-no" && (
                     <input
@@ -2021,21 +2333,21 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
                       value={p.ghiChu || ""}
                       placeholder="VD: Công nợ 30 ngày, thanh toán cuối tháng..."
                       onChange={(e) => onUpdatePayment(p.id, { ghiChu: e.target.value || undefined })}
-                      className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
+                      className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
                     />
                   )}
                 </div>
               </div>
             ))}
           </div>
-        </>
+        </div>
       )}
 
       {conLai > 0 && order.payments.length > 0 && (
-        <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 rounded-lg flex items-start gap-2">
+        <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
-          <div className="text-xs text-amber-700 dark:text-amber-300">
-            Còn thiếu <b>{formatVND(conLai)}</b>. Có thể thêm 1 lần thanh toán nữa (multi-method).
+          <div className="text-xs text-amber-800 dark:text-amber-200">
+            Còn thiếu <b className="whitespace-nowrap tabular-nums">{formatVND(conLai)}</b>. Có thể thêm tiếp giao dịch (multi-method).
           </div>
         </div>
       )}
@@ -2047,84 +2359,155 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
 // TAB 4: VAN CHUYEN
 // ============================================
 
-function ShippingTab({ shipping, tongTien, onChange }: { shipping: OrderShipping; tongTien: number; onChange: (p: Partial<OrderShipping>) => void }) {
+function ShippingTab({ shipping, tongTien, customerAddress, onChange }: { shipping: OrderShipping; tongTien: number; customerAddress?: string; onChange: (p: Partial<OrderShipping>) => void }) {
+  const shippingStatuses: TrangThaiVanChuyen[] = ["cho-xu-ly", "cho-lay-hang", "dang-giao", "da-giao", "huy"];
+
   return (
-    <div className="space-y-4 max-w-2xl">
-      <div>
-        <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-          <Truck className="inline w-3.5 h-3.5 mr-1" />
-          Phương thức vận chuyển
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {(Object.keys(PHUONG_THUC_VAN_CHUYEN_LABELS) as PhuongThucVanChuyen[]).map((k) => {
-            const active = shipping.phuongThuc === k;
-            return (
-              <button
-                key={k}
-                onClick={() => onChange({ phuongThuc: k })}
-                className={`px-3 py-2.5 rounded-lg border-2 font-semibold text-sm text-left transition ${
-                  active
-                    ? "border-cyan-500 bg-cyan-50 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300"
-                    : "border-slate-200 dark:border-slate-700 hover:border-cyan-300 text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                {PHUONG_THUC_VAN_CHUYEN_LABELS[k]}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div className="space-y-4">
+      {/* Card 1: Phương thức & Trạng thái */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
         <div>
-          <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">Phí vận chuyển (VND)</label>
-          <input
-            type="number"
-            min={0}
-            value={shipping.phiVanChuyen || ""}
-            onChange={(e) => onChange({ phiVanChuyen: Math.max(0, +e.target.value || 0) })}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
-            placeholder="0"
-          />
-          {tongTien >= 500000 && shipping.phuongThuc !== "khach-den-lay" && (
-            <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1">
-              💡 Đơn ≥ 500k thường được freeship (tùy chính sách)
+          <label className="block text-sm font-bold mb-2.5 text-slate-800 dark:text-slate-100">
+            <Truck className="inline w-4 h-4 mr-1.5 text-cyan-600 dark:text-cyan-400" />
+            Phương thức vận chuyển
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {(Object.keys(PHUONG_THUC_VAN_CHUYEN_LABELS) as PhuongThucVanChuyen[]).map((k) => {
+              const active = shipping.phuongThuc === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => onChange({ phuongThuc: k })}
+                  className={`px-3.5 py-3 rounded-xl border-2 font-semibold text-xs sm:text-sm text-left transition flex items-center justify-between gap-2 ${
+                    active
+                      ? "border-cyan-500 bg-cyan-50/70 dark:bg-cyan-950/35 text-cyan-800 dark:text-cyan-200 shadow-sm"
+                      : "border-slate-200 dark:border-slate-700 hover:border-cyan-300 text-slate-600 dark:text-slate-300 bg-slate-50/40 dark:bg-slate-800/40"
+                  }`}
+                >
+                  <span>{PHUONG_THUC_VAN_CHUYEN_LABELS[k]}</span>
+                  {active && (
+                    <span className="w-5 h-5 rounded-full bg-cyan-500 text-white flex items-center justify-center shrink-0">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+          <label className="block text-xs font-bold uppercase tracking-wider mb-2 text-slate-500 dark:text-slate-400">
+            Trạng thái vận chuyển
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {shippingStatuses.map((st) => {
+              const active = (shipping.trangThai || "cho-xu-ly") === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => onChange({ trangThai: st })}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition whitespace-nowrap ${
+                    active
+                      ? st === "da-giao"
+                        ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : st === "huy"
+                          ? "border-rose-500 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+                          : "border-cyan-500 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300"
+                      : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300"
+                  }`}
+                >
+                  {TRANG_THAI_VAN_CHUYEN_LABELS[st]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Card 2: Phí ship & Mã vận đơn */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-200">Phí vận chuyển (VND)</label>
+              {(shipping.phiVanChuyen || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ phiVanChuyen: 0 })}
+                  className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+                >
+                  Đặt Freeship (0đ)
+                </button>
+              )}
             </div>
-          )}
+            <input
+              type="number"
+              min={0}
+              value={shipping.phiVanChuyen || ""}
+              onChange={(e) => onChange({ phiVanChuyen: Math.max(0, +e.target.value || 0) })}
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold tabular-nums focus:ring-2 focus:ring-cyan-500 outline-none"
+              placeholder="0"
+            />
+            {tongTien >= 500000 && shipping.phuongThuc !== "khach-den-lay" && (
+              <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1.5">
+                Đơn từ 500k có thể áp dụng miễn phí vận chuyển tùy chính sách
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="block text-xs font-bold mb-1.5 text-slate-700 dark:text-slate-200">Mã vận đơn (tracking)</label>
+            <input
+              type="text"
+              value={shipping.maVanDon || ""}
+              onChange={(e) => onChange({ maVanDon: e.target.value || undefined })}
+              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono focus:ring-2 focus:ring-cyan-500 outline-none"
+              placeholder="VD: GHTK123456789"
+            />
+          </div>
         </div>
+      </section>
+
+      {/* Card 3: Địa chỉ giao & Ghi chú */}
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-3.5">
         <div>
-          <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">Mã vận đơn (tracking)</label>
-          <input
-            type="text"
-            value={shipping.maVanDon || ""}
-            onChange={(e) => onChange({ maVanDon: e.target.value || undefined })}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
-            placeholder="VD: GHTK123456789"
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              <MapPin className="inline w-3.5 h-3.5 mr-1 text-slate-400" />
+              Địa chỉ giao hàng
+            </label>
+            {customerAddress && customerAddress.trim() !== (shipping.diaChiGiao || "").trim() && (
+              <button
+                type="button"
+                onClick={() => onChange({ diaChiGiao: customerAddress })}
+                className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline"
+              >
+                + Lấy từ địa chỉ khách hàng
+              </button>
+            )}
+          </div>
+          <textarea
+            value={shipping.diaChiGiao || ""}
+            onChange={(e) => onChange({ diaChiGiao: e.target.value || undefined })}
+            rows={2}
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y"
+            placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố..."
           />
         </div>
-      </div>
 
-      <div>
-        <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">Địa chỉ giao</label>
-        <textarea
-          value={shipping.diaChiGiao || ""}
-          onChange={(e) => onChange({ diaChiGiao: e.target.value || undefined })}
-          rows={2}
-          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm resize-y"
-          placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố..."
-        />
-      </div>
-
-      <div>
-        <label className="block text-sm font-semibold mb-1.5 text-slate-700 dark:text-slate-200">Ghi chú vận chuyển</label>
-        <textarea
-          value={shipping.ghiChu || ""}
-          onChange={(e) => onChange({ ghiChu: e.target.value || undefined })}
-          rows={2}
-          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm resize-y"
-          placeholder="VD: Giao giờ hành chính, gọi trước 30 phút..."
-        />
-      </div>
+        <div>
+          <label className="block text-xs font-bold mb-1.5 text-slate-700 dark:text-slate-200">Ghi chú vận chuyển</label>
+          <textarea
+            value={shipping.ghiChu || ""}
+            onChange={(e) => onChange({ ghiChu: e.target.value || undefined })}
+            rows={2}
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y"
+            placeholder="VD: Giao giờ hành chính, gọi trước 30 phút..."
+          />
+        </div>
+      </section>
     </div>
   );
 }
