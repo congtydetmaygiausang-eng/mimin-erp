@@ -459,10 +459,23 @@ export function useDieuPhoiKHSX(
     if (!mounted || loadingPhieuDat || !dsPhieuDat) return;
     const activeCodes = new Set(
       dsPhieuDat
-        .filter((o) => o.trangThai !== "Đã hủy" && o.maPhieu)
+        .filter((o) => o.trangThai !== "Đã hủy" && o.trangThai !== "Nháp" && o.maPhieu)
         .map((o) => o.maPhieu.trim().toUpperCase())
     );
-    const sig = `${Array.from(activeCodes).sort().join("|")}::${Object.keys(dieuPhoiMap).length}`;
+    const choDetStateSig = Object.values(dieuPhoiMap)
+      .filter(
+        (d) =>
+          d.trangThaiBo === "cho_det" ||
+          d.trangThaiNvt === "cho_nhap" ||
+          Object.keys(d.xacNhanVatTu || {}).length > 0
+      )
+      .map(
+        (d) =>
+          `${d.lenhCatId}:${d.trangThaiBo}:${d.trangThaiNvt}:${Object.keys(d.xacNhanVatTu || {}).length}`
+      )
+      .sort()
+      .join(",");
+    const sig = `${Array.from(activeCodes).sort().join("|")}::${choDetStateSig}`;
     if (cleanedDeletedPoRef.current === sig) return;
     cleanedDeletedPoRef.current = sig;
 
