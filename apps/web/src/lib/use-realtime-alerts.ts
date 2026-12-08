@@ -160,21 +160,28 @@ export function useRealtimeAlerts() {
 
     let channel: ReturnType<NonNullable<typeof supabase>["channel"]> | null = null;
     if (isSupabaseEnabled && supabase) {
-      channel = supabase
-        .channel("mimin_realtime_alerts_v1")
-        .on("postgres_changes", { event: "*", schema: "public", table: "lenh_cat" }, triggerDebouncedRefresh)
-        .on("postgres_changes", { event: "*", schema: "public", table: "don_hang" }, triggerDebouncedRefresh)
-        .on("postgres_changes", { event: "*", schema: "public", table: "kho" }, () => {
-          void syncRemoteSnapshots();
-        })
-        .on("postgres_changes", { event: "*", schema: "public", table: "phan_cong" }, triggerDebouncedRefresh)
-        .on("postgres_changes", { event: "*", schema: "public", table: "thu_chi" }, () => {
-          void syncFromSupabase().then((res) => {
-            if (Array.isArray(res?.data)) setThuChiList(res.data);
-            triggerDebouncedRefresh();
-          });
-        })
-        .subscribe();
+      // Unique channel name per mount avoids "cannot add postgres_changes callbacks ... after subscribe()"
+      // when NotificationBell and /canh-bao mount concurrently.
+      const channelName = `mimin_realtime_alerts_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+      try {
+        channel = supabase
+          .channel(channelName)
+          .on("postgres_changes", { event: "*", schema: "public", table: "lenh_cat" }, triggerDebouncedRefresh)
+          .on("postgres_changes", { event: "*", schema: "public", table: "don_hang" }, triggerDebouncedRefresh)
+          .on("postgres_changes", { event: "*", schema: "public", table: "kho" }, () => {
+            void syncRemoteSnapshots();
+          })
+          .on("postgres_changes", { event: "*", schema: "public", table: "phan_cong" }, triggerDebouncedRefresh)
+          .on("postgres_changes", { event: "*", schema: "public", table: "thu_chi" }, () => {
+            void syncFromSupabase().then((res) => {
+              if (Array.isArray(res?.data)) setThuChiList(res.data);
+              triggerDebouncedRefresh();
+            });
+          })
+          .subscribe();
+      } catch (err) {
+        console.warn("[useRealtimeAlerts] Realtime channel subscribe skipped:", err);
+      }
     }
 
     return () => {

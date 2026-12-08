@@ -161,17 +161,19 @@ export function inferStageLoaiNguoi(tenCongDoan: string): "noi_bo" | "xuong_ngoa
  */
 export function reconcileStandardMauCongDoan(
   existing: Partial<StandardMauCongDoanItem> | null | undefined,
-  standard: StandardMauCongDoanItem
+  standard: StandardMauCongDoanItem,
+  options?: { preserveDeletedAndOrder?: boolean }
 ): { item: StandardMauCongDoanItem; updated: boolean } {
   const existingStages = Array.isArray(existing?.giaCong) ? existing.giaCong : [];
   const hasAnyAssignee = existingStages.some((stage) => Boolean(stage?.nguoiMa));
-  if (existingStages.length === 0 || !hasAnyAssignee) {
+  if (existingStages.length === 0 || (!hasAnyAssignee && !options?.preserveDeletedAndOrder)) {
     return { item: cloneMauCongDoanItem(standard), updated: true };
   }
 
   let updated = false;
   const standardByKey = new Map(standard.giaCong.map((stage) => [stage.id, stage]));
   const existingByKey = new Map<string, StandardCongDoanItem>();
+  const preservedOrderStages: StandardCongDoanItem[] = [];
   const extras: StandardCongDoanItem[] = [];
 
   for (const rawStage of existingStages) {
@@ -189,27 +191,28 @@ export function reconcileStandardMauCongDoan(
       if (
         rawStage.id !== stdMatch.id ||
         !rawStage.loaiNguoi ||
-        !rawStage.nguoiMa ||
-        (stdMatch.id === "nhap_kho" && nextDonGia === 0 && stdMatch.donGia > 0)
+        !rawStage.nguoiMa
       ) {
         updated = true;
       }
-      existingByKey.set(key, {
+      const normalizedStage: StandardCongDoanItem = {
         ...stdMatch,
         ...rawStage,
         id: stdMatch.id,
         loaiNguoi: nextLoaiNguoi,
         nguoiMa: nextNguoiMa,
         nguoiTen: nextNguoiTen,
-        donGia: stdMatch.id === "nhap_kho" && nextDonGia === 0 ? stdMatch.donGia : nextDonGia,
+        donGia: nextDonGia,
         catChiTiet: rawStage.catChiTiet
           ? { ...stdMatch.catChiTiet, ...rawStage.catChiTiet }
           : stdMatch.catChiTiet
             ? { ...stdMatch.catChiTiet }
             : undefined,
-      });
+      };
+      existingByKey.set(key, normalizedStage);
+      preservedOrderStages.push(normalizedStage);
     } else {
-      extras.push({
+      const extraStage: StandardCongDoanItem = {
         ...rawStage,
         id: rawStage.id || `cd_${extras.length + 1}`,
         tenCongDoan: rawStage.tenCongDoan || "Công đoạn khác",
@@ -222,29 +225,36 @@ export function reconcileStandardMauCongDoan(
         daThanhToan: Number(rawStage.daThanhToan) || 0,
         conLai: Number(rawStage.conLai) || 0,
         trangThaiTT: rawStage.trangThaiTT || "chua_tra",
-      });
+      };
+      extras.push(extraStage);
+      preservedOrderStages.push(extraStage);
     }
   }
 
-  const orderedStandard: StandardCongDoanItem[] = [];
-  for (const stdStage of standard.giaCong) {
-    const existingStage = existingByKey.get(stdStage.id);
-    if (existingStage) {
-      orderedStandard.push(existingStage);
-    } else {
-      orderedStandard.push({
-        ...stdStage,
-        ...(stdStage.catChiTiet ? { catChiTiet: { ...stdStage.catChiTiet } } : {}),
-      });
+  let combined: StandardCongDoanItem[];
+  if (options?.preserveDeletedAndOrder) {
+    combined = preservedOrderStages;
+  } else {
+    const orderedStandard: StandardCongDoanItem[] = [];
+    for (const stdStage of standard.giaCong) {
+      const existingStage = existingByKey.get(stdStage.id);
+      if (existingStage) {
+        orderedStandard.push(existingStage);
+      } else {
+        orderedStandard.push({
+          ...stdStage,
+          ...(stdStage.catChiTiet ? { catChiTiet: { ...stdStage.catChiTiet } } : {}),
+        });
+        updated = true;
+      }
+    }
+
+    combined = [...orderedStandard, ...extras].sort(
+      (a, b) => (STAGE_RANK[a.id] ?? 999) - (STAGE_RANK[b.id] ?? 999)
+    );
+    if (combined.length !== existingStages.length) {
       updated = true;
     }
-  }
-
-  const combined = [...orderedStandard, ...extras].sort(
-    (a, b) => (STAGE_RANK[a.id] ?? 999) - (STAGE_RANK[b.id] ?? 999)
-  );
-  if (combined.length !== existingStages.length) {
-    updated = true;
   }
 
   const nextTen = String(existing?.ten || "").trim() || standard.ten;
@@ -263,17 +273,19 @@ export function reconcileStandardMauCongDoan(
 /**
  * Ensures all 4 canonical product templates (`Áo tròn`, `Áo trụ`, `Bộ tròn`, `Bộ trụ`)
  * exist cleanly in `dsMauCongDoan` unless explicitly deleted after this version,
- * while preserving user-created custom templates.
+ * while preserving user-created custom templates and user-customized stage deletions/order.
  */
 export function ensureCompleteMauCongDoan<T extends StandardMauCongDoanItem>(
   existingList: readonly T[] | null | undefined,
-  deletedStandardIds: Iterable<string> = []
+  deletedStandardIds: Iterable<string> = [],
+  customizedStandardIds: Iterable<string> = []
 ): {
   items: T[];
   changed: boolean;
   upsertedStandardItems: T[];
 } {
   const deletedSet = new Set(Array.from(deletedStandardIds).map((id) => String(id).trim()));
+  const customizedSet = new Set(Array.from(customizedStandardIds).map((id) => String(id).trim()));
   const list = Array.isArray(existingList) ? existingList : [];
   const byId = new Map<string, T>();
   for (const entry of list) {
@@ -292,7 +304,9 @@ export function ensureCompleteMauCongDoan<T extends StandardMauCongDoanItem>(
       continue;
     }
     const existing = byId.get(std.id);
-    const reconciled = reconcileStandardMauCongDoan(existing, std);
+    const reconciled = reconcileStandardMauCongDoan(existing, std, {
+      preserveDeletedAndOrder: customizedSet.has(std.id),
+    });
     const nextItem = reconciled.item as T;
     standardOutput.push(nextItem);
     if (!existing || reconciled.updated) {
