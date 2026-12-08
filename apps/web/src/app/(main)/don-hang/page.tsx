@@ -19,9 +19,12 @@ import { TEP_KHACH_HANG_LABELS } from "@/components/order-detail/types";
 import {
   detectTepKhachHang,
   detectThuongHieuOrder,
+  splitOrderRevenueByBrand,
 } from "@/components/order-detail/helpers";
 import {
   computeOrderDashboardAnalytics,
+  findLatestPeriodForBrand,
+  hasOrdersInBrandPeriod,
   parseOrderDateParts,
   type BrandFilterMode,
   type DonutBreakdownMode,
@@ -68,27 +71,50 @@ export default function DonHangPage() {
   const [donutMode, setDonutMode] = useState<DonutBreakdownMode>("auto");
   const hasInitializedPeriodRef = useRef(false);
 
-  // Tự động neo tháng/năm thống kê về đơn hàng gần nhất khi dữ liệu tải xong
+  // Tự động neo tháng/năm thống kê về đơn hàng gần nhất CỦA ĐÚNG THƯƠNG HIỆU ĐANG XEM
+  // để tránh đơn ở tháng khác của thương hiệu còn lại kéo sang tháng trống (0 đơn).
   useEffect(() => {
     if (hasInitializedPeriodRef.current || dsOrder.length === 0) return;
-    let latestIso = "";
-    let latestYear = selectedYear;
-    let latestMonth = selectedMonth;
-    for (const o of dsOrder) {
-      if (o.trangThai === "Hủy") continue;
-      const parsed = parseOrderDateParts(o.ngayDat);
-      if (parsed && parsed.isoDate > latestIso) {
-        latestIso = parsed.isoDate;
-        latestYear = parsed.year;
-        latestMonth = parsed.month;
-      }
-    }
-    if (latestIso) {
-      setSelectedYear(latestYear);
-      setSelectedMonth(latestMonth);
+    const latest = findLatestPeriodForBrand({
+      orders: dsOrder,
+      brandFilter,
+      khList,
+      spList: dsSanPham,
+    });
+    if (latest) {
+      setSelectedYear(latest.year);
+      setSelectedMonth(latest.month);
       hasInitializedPeriodRef.current = true;
     }
-  }, [dsOrder, selectedYear, selectedMonth]);
+  }, [dsOrder, brandFilter, khList, dsSanPham]);
+
+  const handleChangeBrandFilter = (nextBrand: BrandFilterMode) => {
+    setBrandFilter(nextBrand);
+    if (listAllPeriods || dsOrder.length === 0) return;
+    const hasInCurrentPeriod = hasOrdersInBrandPeriod({
+      orders: dsOrder,
+      brandFilter: nextBrand,
+      granularity,
+      year: selectedYear,
+      month: selectedMonth,
+      specificDate,
+      khList,
+      spList: dsSanPham,
+    });
+    if (!hasInCurrentPeriod) {
+      const latest = findLatestPeriodForBrand({
+        orders: dsOrder,
+        brandFilter: nextBrand,
+        khList,
+        spList: dsSanPham,
+      });
+      if (latest) {
+        setSpecificDate(null);
+        setSelectedYear(latest.year);
+        setSelectedMonth(latest.month);
+      }
+    }
+  };
   
   const [showForm, setShowForm] = useState<{ mode: "add" | "edit"; dh?: Order } | null>(null);
   const [showPayment, setShowPayment] = useState<Order | null>(null);
@@ -254,10 +280,44 @@ export default function DonHangPage() {
     [filtered, groupMode, granularity, listAllPeriods, brandFilter, khList, dsSanPham, sortBy]
   );
 
-  const filteredSummary = useMemo(
-    () => summarizeOrdersList({ orders: filtered, brandFilter, khList, spList: dsSanPham }),
-    [filtered, brandFilter, khList, dsSanPham]
-  );
+  const allPeriodsMatchedCount = useMemo(() => {
+    if (listAllPeriods || filtered.length > 0 || dsOrder.length === 0) return 0;
+    return filterAndSortOrders({
+      orders: dsOrder,
+      khList,
+      spList: dsSanPham,
+      brandFilter,
+      listAllPeriods: true,
+      granularity,
+      year: selectedYear,
+      month: selectedMonth,
+      specificDate: null,
+      tepFilter,
+      statusFilter: filter,
+      paymentFilter,
+      loaiFilter,
+      salesFilter,
+      search,
+      sortBy,
+    }).length;
+  }, [
+    listAllPeriods,
+    filtered.length,
+    dsOrder,
+    khList,
+    dsSanPham,
+    brandFilter,
+    granularity,
+    selectedYear,
+    selectedMonth,
+    tepFilter,
+    filter,
+    paymentFilter,
+    loaiFilter,
+    salesFilter,
+    search,
+    sortBy,
+  ]);
 
   const handleResetFilters = () => {
     setSearch("");
@@ -289,6 +349,11 @@ export default function DonHangPage() {
     toast.success(`Đơn ${dh.maDH}: đã chuyển sang thương hiệu "${nextBrand === "ManPJ" ? "Man PJ" : "Polomimin"}"`);
   };
 
+  const filteredSummary = useMemo(
+    () => summarizeOrdersList({ orders: filtered, brandFilter, khList, spList: dsSanPham }),
+    [filtered, brandFilter, khList, dsSanPham]
+  );
+
   const handleSaveForm = (order: Order) => {
     if (showForm?.mode === "add") {
       themOrder(order);
@@ -296,6 +361,24 @@ export default function DonHangPage() {
     } else if (showForm?.mode === "edit") {
       suaOrder(order.id, order);
       toast.success(`Đã cập nhật: ${order.maDH}`);
+    }
+
+    // Đồng bộ kỳ & bộ lọc về đúng đơn vừa lưu để nhân sự/admin thấy ngay ở danh sách phía dưới
+    const parsedSavedDate = parseOrderDateParts(order.ngayDat);
+    if (parsedSavedDate) {
+      setSpecificDate(null);
+      setSelectedYear(parsedSavedDate.year);
+      setSelectedMonth(parsedSavedDate.month);
+    }
+    if (brandFilter !== "all") {
+      const split = splitOrderRevenueByBrand(order, khList, dsSanPham);
+      const savedBrand = detectThuongHieuOrder(order, khList, dsSanPham);
+      const matchesActiveBrand =
+        split.isMixedBrand ||
+        (brandFilter === "Polomimin" ? split.polomiminRevenue > 0 || savedBrand === "Polomimin" : split.manpjRevenue > 0 || savedBrand === "ManPJ");
+      if (!matchesActiveBrand) {
+        setBrandFilter(savedBrand);
+      }
     }
     setShowForm(null);
   };
@@ -425,7 +508,7 @@ export default function DonHangPage() {
       <DonHangAnalyticsDashboard
         analytics={analytics}
         brandFilter={brandFilter}
-        onChangeBrandFilter={setBrandFilter}
+        onChangeBrandFilter={handleChangeBrandFilter}
         granularity={granularity}
         onChangeGranularity={setGranularity}
         year={selectedYear}
@@ -455,6 +538,7 @@ export default function DonHangPage() {
       <DonHangOrderList
         groups={orderGroups}
         totalMatchedCount={filtered.length}
+        allPeriodsMatchedCount={allPeriodsMatchedCount}
         summary={filteredSummary}
         tepCounts={tepCounts}
         statusCounts={statusCounts}
