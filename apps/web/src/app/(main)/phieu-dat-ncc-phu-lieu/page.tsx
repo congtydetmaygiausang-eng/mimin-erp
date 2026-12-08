@@ -31,6 +31,7 @@ import {
   AlertTriangle,
   CalendarClock,
   PackageCheck,
+  Settings2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ImageUploader, type UploadedFile } from "@/components/ui/ImageUploader";
@@ -48,6 +49,13 @@ import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { TheoDoiTienDo } from "./theo-doi-tien-do";
 import { DanhSachDonHang } from "./danh-sach-don-hang";
 import { MaterialThumbnail } from "./material-thumbnail";
+import { CaiDatNhomZaloModal, ChuyenTiepZaloModal } from "./chuyen-tiep-zalo-modal";
+import {
+  EMPTY_ZALO_GROUP_CONFIG,
+  extractLenhCatIdFromOrder,
+  fetchZaloGroupConfigFromSupabase,
+  type ZaloNccGroupConfig,
+} from "@/lib/zalo-ncc-share";
 import {
   PHIEU_DAT_STATUS_COLORS,
   formatSupplierOptionLabel,
@@ -293,6 +301,35 @@ export default function PhieuDatNccPhuLieuPage() {
     createdAt: string;
     createdBy?: string;
   } | null>(null);
+  const [zaloConfig, setZaloConfig] = useState<ZaloNccGroupConfig>(EMPTY_ZALO_GROUP_CONFIG);
+  const [zaloShareOrder, setZaloShareOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [showZaloSettings, setShowZaloSettings] = useState(false);
+  const [highlightedMaPhieu, setHighlightedMaPhieu] = useState("");
+
+  useEffect(() => {
+    fetchZaloGroupConfigFromSupabase().then(setZaloConfig).catch(() => {});
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const hl = params.get("highlight") || "";
+      if (hl) setHighlightedMaPhieu(hl);
+    }
+  }, []);
+
+  const highlightedOrder = useMemo(
+    () => (highlightedMaPhieu ? orders.find((o) => o.maPhieu === highlightedMaPhieu) || null : null),
+    [highlightedMaPhieu, orders]
+  );
+
+  const handleMarkZaloSent = async (targetOrder: PhieuDatNccPhuLieu, sentLink: string) => {
+    const updated: PhieuDatNccPhuLieu = {
+      ...targetOrder,
+      zaloSentAt: new Date().toISOString(),
+      zaloSentBy: user?.name || targetOrder.nguoiTao || "Hồ Minh Sang",
+      zaloGroupLink: sentLink,
+    };
+    await saveOrder(updated);
+    setZaloShareOrder(updated);
+  };
 
   const buildFreshFormState = (purpose: MucDichDatHang = "customer") => {
     const todayStr = getTodayIsoDate();
@@ -880,6 +917,15 @@ export default function PhieuDatNccPhuLieuPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowZaloSettings(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-bold transition cursor-pointer"
+                title="Cài đặt link nhóm Zalo nhận phiếu cắt & đặt Bo"
+              >
+                <Settings2 className="h-4 w-4 text-sky-200" />
+                <span>Cài Link Nhóm Zalo</span>
+              </button>
               {(!isComposerOpen || activeTab !== "create") ? (
                 <button
                   type="button"
@@ -1039,8 +1085,58 @@ export default function PhieuDatNccPhuLieuPage() {
         </div>
       </section>
 
+      {highlightedOrder && (
+        <section className="rounded-2xl border-2 border-[#0068FF]/40 bg-gradient-to-r from-sky-50 via-white to-teal-50 dark:from-sky-950/40 dark:via-slate-900 dark:to-teal-950/30 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-[#0068FF] text-white shrink-0">
+              <Send className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                <span>Phiếu đặt vừa chuyển từ KHSX:</span>
+                <span className="font-mono text-[#0068FF] bg-white dark:bg-slate-800 px-2 py-0.5 rounded-md border border-sky-200">
+                  {highlightedOrder.maPhieu}
+                </span>
+                {extractLenhCatIdFromOrder(highlightedOrder) && (
+                  <span className="font-mono text-xs text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200">
+                    Phiếu cắt: {extractLenhCatIdFromOrder(highlightedOrder)}
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                Vật tư: <b>{highlightedOrder.tenVatTu}</b> · Nhân sự đặt: <b>{highlightedOrder.nguoiTao}</b> · Ngày đặt:{" "}
+                <b>{highlightedOrder.ngayDat}</b>
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setZaloShareOrder(highlightedOrder)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0068FF] hover:bg-blue-600 text-white text-xs font-black shadow-sm transition cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{highlightedOrder.zaloSentAt ? "Gửi lại Nhóm Zalo" : "Chuyển Tiếp Nhóm Zalo"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHighlightedMaPhieu("")}
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition cursor-pointer"
+              title="Ẩn thông báo này"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </section>
+      )}
+
       {activeTab === "list" ? (
-        <DanhSachDonHang user={user} onEdit={handleEdit} onCreateNew={startNewOrder} />
+        <DanhSachDonHang
+          user={user}
+          onEdit={handleEdit}
+          onCreateNew={startNewOrder}
+          onShareZalo={(order) => setZaloShareOrder(order)}
+        />
       ) : activeTab === "progress" ? (
         <TheoDoiTienDo user={user} />
       ) : !isComposerOpen ? (
@@ -1061,6 +1157,19 @@ export default function PhieuDatNccPhuLieuPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {(() => {
+                  const savedObj = orders.find((o) => o.maPhieu === lastSavedSummary.maPhieu);
+                  if (!savedObj) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setZaloShareOrder(savedObj)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0068FF] hover:bg-blue-600 text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      <Send className="h-3.5 w-3.5" /> Gửi Zalo
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => setActiveTab("list")}
@@ -1121,11 +1230,23 @@ export default function PhieuDatNccPhuLieuPage() {
                     const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
                     const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, getTodayIsoDate());
                     const statusCls = PHIEU_DAT_STATUS_COLORS[order.trangThai] || "";
+                    const linkedLcId = extractLenhCatIdFromOrder(order);
+                    const isHighlighted = Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu);
                     return (
-                      <tr key={order.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                      <tr
+                        key={order.id}
+                        className={
+                          isHighlighted
+                            ? "bg-sky-50/90 dark:bg-sky-950/30 ring-1 ring-inset ring-[#0068FF]/40"
+                            : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                        }
+                      >
                         <td className="py-2.5 px-3 font-mono font-bold text-[#0F3D4C] dark:text-teal-300">
                           {order.maPhieu}
-                          <div className="text-[10px] font-normal text-slate-400">{order.ngayDat}</div>
+                          <div className="text-[10px] font-normal text-slate-400">
+                            {order.ngayDat}
+                            {linkedLcId ? ` · ${linkedLcId}` : ""}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3">
                           <span className="font-mono font-bold text-[11px] text-teal-800 bg-teal-50 px-1.5 py-0.2 rounded border border-teal-200 mr-1.5">
@@ -1154,13 +1275,30 @@ export default function PhieuDatNccPhuLieuPage() {
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => handleEdit(order)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
-                          >
-                            Mở sửa
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {order.trangThai !== "Đã hủy" && (
+                              <button
+                                type="button"
+                                onClick={() => setZaloShareOrder(order)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                  order.zaloSentAt
+                                    ? "bg-sky-50 hover:bg-sky-100 text-[#0068FF] border-sky-200"
+                                    : "bg-[#0068FF] hover:bg-blue-600 text-white border-[#0068FF]"
+                                }`}
+                                title="Chuyển tiếp phiếu cắt & đặt Bo sang nhóm Zalo NCC"
+                              >
+                                <Send className="h-3 w-3" />
+                                <span>{order.zaloSentAt ? "Đã gửi Zalo" : "Gửi Zalo"}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleEdit(order)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                            >
+                              Mở sửa
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1768,6 +1906,27 @@ export default function PhieuDatNccPhuLieuPage() {
         onSubmit={addCustom}
         title="Thêm Mẫu Vật Tư / Dệt Mới"
         fields={customFields}
+      />
+
+      {/* Modal Chuyển Tiếp Phiếu Cắt & Đặt Bo Sang Nhóm Zalo NCC */}
+      <ChuyenTiepZaloModal
+        open={Boolean(zaloShareOrder)}
+        onClose={() => setZaloShareOrder(null)}
+        order={zaloShareOrder}
+        zaloConfig={zaloConfig}
+        onConfigUpdated={setZaloConfig}
+        onOpenSettings={() => setShowZaloSettings(true)}
+        onOrderZaloSent={handleMarkZaloSent}
+      />
+
+      {/* Modal Cài Đặt Link Nhóm Zalo NCC */}
+      <CaiDatNhomZaloModal
+        open={showZaloSettings}
+        onClose={() => setShowZaloSettings(false)}
+        config={zaloConfig}
+        nccList={nccList}
+        updatedBy={user?.name}
+        onSaved={setZaloConfig}
       />
     </div>
   );

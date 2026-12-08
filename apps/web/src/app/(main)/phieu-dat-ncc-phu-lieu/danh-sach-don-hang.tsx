@@ -31,6 +31,7 @@ import {
   List,
   AlertTriangle,
   Plus,
+  Send,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -83,10 +84,12 @@ export function DanhSachDonHang({
   user,
   onEdit,
   onCreateNew,
+  onShareZalo,
 }: {
   user: AppUser | null;
   onEdit?: (order: PhieuDatNccPhuLieu) => void;
   onCreateNew?: () => void;
+  onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
 }) {
   const { orders, loading, deleteOrder } = usePhieuDatNcc();
   const { workspaces } = useWorkspace();
@@ -585,6 +588,21 @@ export function DanhSachDonHang({
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    {onShareZalo && order.trangThai !== "Đã hủy" && (
+                      <button
+                        type="button"
+                        onClick={() => onShareZalo(order)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                          order.zaloSentAt
+                            ? "bg-sky-50 hover:bg-sky-100 text-[#0068FF] border-sky-200"
+                            : "bg-[#0068FF] hover:bg-blue-600 text-white border-[#0068FF]"
+                        }`}
+                        title="Chuyển tiếp phiếu cắt & đặt Bo sang nhóm Zalo NCC"
+                      >
+                        <Send className="h-3.5 w-3.5 shrink-0" />
+                        <span>{order.zaloSentAt ? "Đã gửi Zalo" : "Gửi Zalo"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setSelectedOrder(order)}
@@ -753,6 +771,22 @@ export function DanhSachDonHang({
                       {/* Thao tác */}
                       <td className="p-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-1.5">
+                          {onShareZalo && order.trangThai !== "Đã hủy" && (
+                            <button
+                              type="button"
+                              onClick={() => onShareZalo(order)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                                order.zaloSentAt
+                                  ? "bg-sky-50 hover:bg-sky-100 text-[#0068FF] border-sky-200"
+                                  : "bg-[#0068FF] hover:bg-blue-600 text-white border-[#0068FF]"
+                              }`}
+                              title="Chuyển tiếp phiếu cắt & đơn đặt Bo sang nhóm Zalo NCC"
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              <span>{order.zaloSentAt ? "✓ Zalo" : "Gửi Zalo"}</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => setSelectedOrder(order)}
@@ -800,6 +834,7 @@ export function DanhSachDonHang({
           onClose={() => setSelectedOrder(null)}
           onEdit={onEdit}
           onDelete={requestDelete}
+          onShareZalo={onShareZalo}
         />
       )}
 
@@ -832,11 +867,13 @@ function OrderDetailsModal({
   onClose,
   onEdit,
   onDelete,
+  onShareZalo,
 }: {
   order: PhieuDatNccPhuLieu;
   onClose: () => void;
   onEdit?: (order: PhieuDatNccPhuLieu) => void;
   onDelete?: (id: string, maPhieu: string) => void;
+  onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
 }) {
   const isInternal = !order.maKhachHang;
   const { list: nccList } = useNhaCungCap();
@@ -1329,7 +1366,21 @@ function OrderDetailsModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onShareZalo && order.trangThai !== "Đã hủy" && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onShareZalo(order);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0068FF] hover:bg-blue-600 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                <Send className="h-4 w-4" />
+                <span>{order.zaloSentAt ? "Gửi lại Nhóm Zalo" : "Chuyển tiếp Zalo"}</span>
+              </button>
+            )}
+
             {!isInternal && (
               <button
                 type="button"

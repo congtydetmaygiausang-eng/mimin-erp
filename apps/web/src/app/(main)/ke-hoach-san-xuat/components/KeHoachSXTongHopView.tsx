@@ -23,7 +23,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
-import type { LenhCat } from "@/lib/data/lenh-cat-store";
+import { LOAI_SP_LABELS, type LenhCat } from "@/lib/data/lenh-cat-store";
 import {
   useDieuPhoiKHSX,
   type ThongTinDieuPhoi,
@@ -93,7 +93,14 @@ function MaterialBreakdownList({
       {visible.map((line) => {
         const isShort = line.thieu > 0 || !line.matchedInKho;
         const mauAoList = line.mauAoChiTiet || [];
-        const hasBoVisual = line.nhom === "bo" && (mauAoList.length > 0 || Boolean(line.hinhAnhVatTu));
+        const hasThumbnails = mauAoList.some((m) => Boolean(m.img)) || Boolean(line.hinhAnhVatTu);
+        const khoBadgeLabel = line.nhom === "bo" ? "Bo" : line.nhom === "vai" ? "Vải" : "NVT";
+        const khoBadgeStyle =
+          line.nhom === "bo"
+            ? "bg-rose-700/85"
+            : line.nhom === "vai"
+            ? "bg-amber-700/85"
+            : "bg-sky-700/85";
         return (
           <div
             key={line.key}
@@ -105,42 +112,47 @@ function MaterialBreakdownList({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2 min-w-0 flex-1">
-                {hasBoVisual && (
+                {hasThumbnails && (
                   <div className="flex items-center gap-1 shrink-0 pt-0.5">
-                    {mauAoList.slice(0, 2).map((m, idx) =>
-                      m.img ? (
-                        <button
-                          key={`${m.tenMau}-${idx}`}
-                          type="button"
-                          onClick={() => onZoomImg?.(m.img!)}
-                          title={`Mẫu áo màu ${m.tenMau}${m.mauPhoi?.length ? ` · Phối: ${m.mauPhoi.join(", ")}` : ""} (Bấm xem lớn)`}
-                          className="relative w-9 h-9 rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 shrink-0 cursor-zoom-in group"
-                        >
-                          <img
-                            src={m.img}
-                            alt={`Áo ${m.tenMau}`}
-                            className="w-full h-full object-cover group-hover:scale-110 transition duration-150"
-                          />
-                          <span className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-white text-[8px] font-bold leading-tight text-center">
-                            Áo
-                          </span>
-                        </button>
-                      ) : null
-                    )}
+                    {mauAoList
+                      .filter((m) => Boolean(m.img))
+                      .slice(0, line.nhom === "nvt" ? 1 : 2)
+                      .map((m, idx) => {
+                        const partLabel =
+                          m.boPhan === "quan" ? "Quần" : m.boPhan === "chung" ? "Mẫu" : "Áo";
+                        return (
+                          <button
+                            key={`${m.tenMau}-${idx}`}
+                            type="button"
+                            onClick={() => onZoomImg?.(m.img!)}
+                            title={`${partLabel}: ${m.tenMau}${m.mauPhoi?.length ? ` · Phối: ${m.mauPhoi.join(", ")}` : ""} (Bấm xem lớn)`}
+                            className="relative w-9 h-9 rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 shrink-0 cursor-zoom-in group"
+                          >
+                            <img
+                              src={m.img}
+                              alt={`${partLabel} ${m.tenMau}`}
+                              className="w-full h-full object-cover group-hover:scale-110 transition duration-150"
+                            />
+                            <span className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-white text-[8px] font-bold leading-tight text-center">
+                              {partLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
                     {line.hinhAnhVatTu && (
                       <button
                         type="button"
                         onClick={() => onZoomImg?.(line.hinhAnhVatTu!)}
-                        title={`Ảnh bo cổ ${line.tenVT} trong kho (Bấm xem lớn)`}
-                        className="relative w-9 h-9 rounded-md overflow-hidden border border-rose-200 dark:border-rose-800 bg-rose-50 shrink-0 cursor-zoom-in group"
+                        title={`Ảnh ${line.tenVT} trong kho (Bấm xem lớn)`}
+                        className="relative w-9 h-9 rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 shrink-0 cursor-zoom-in group"
                       >
                         <img
                           src={line.hinhAnhVatTu}
                           alt={line.tenVT}
                           className="w-full h-full object-cover group-hover:scale-110 transition duration-150"
                         />
-                        <span className="absolute bottom-0 inset-x-0 bg-rose-700/85 text-white text-[8px] font-bold leading-tight text-center">
-                          Bo
+                        <span className={`absolute bottom-0 inset-x-0 ${khoBadgeStyle} text-white text-[8px] font-bold leading-tight text-center`}>
+                          {khoBadgeLabel}
                         </span>
                       </button>
                     )}
@@ -328,7 +340,7 @@ export function KeHoachSXTongHopView({
     let tongNvtMaThieu = 0;
 
     listChuaLam.forEach(({ dp, bd }) => {
-      const boOk = dp.trangThaiBo === "du_bo";
+      const boOk = !bd.coBoCo || dp.trangThaiBo === "du_bo";
       const vaiOk = dp.trangThaiVai === "du_vai";
       const nvtOk = dp.trangThaiNvt === "du_nvt";
       const xuongOk = !!dp.tenXuongMay;
@@ -369,13 +381,13 @@ export function KeHoachSXTongHopView({
 
     return target.filter(({ lc, dp, bd }) => {
       if (activeTab === "chua_lam") {
-        if (filterThieu === "thieu_bo" && dp.trangThaiBo === "du_bo") return false;
+        if (filterThieu === "thieu_bo" && (!bd.coBoCo || dp.trangThaiBo === "du_bo")) return false;
         if (filterThieu === "thieu_vai" && dp.trangThaiVai === "du_vai") return false;
         if (filterThieu === "thieu_nvt" && dp.trangThaiNvt === "du_nvt") return false;
         if (filterThieu === "chua_xuong" && dp.tenXuongMay) return false;
         if (filterThieu === "san_sang") {
           const isFull =
-            dp.trangThaiBo === "du_bo" &&
+            (!bd.coBoCo || dp.trangThaiBo === "du_bo") &&
             dp.trangThaiVai === "du_vai" &&
             dp.trangThaiNvt === "du_nvt" &&
             !!dp.tenXuongMay;
@@ -805,20 +817,21 @@ export function KeHoachSXTongHopView({
             const firstMau = lc.dsMau?.[0];
             const imgUrl = firstMau?.img || firstMau?.imgQuan || "";
             const isDuVai = dp.trangThaiVai === "du_vai";
-            const isDuBo = dp.trangThaiBo === "du_bo";
+            const hasBoCo = bd.coBoCo;
+            const isDuBo = !hasBoCo || dp.trangThaiBo === "du_bo";
             const isDuNvt = dp.trangThaiNvt === "du_nvt";
             const isCoXuong = !!dp.tenXuongMay;
 
             const thieuItems: string[] = [];
             if (!isDuVai) thieuItems.push(`Thiếu ${fmtNum(bd.tongVaiThieuKg)}kg vải`);
-            if (!isDuBo) thieuItems.push(`Thiếu ${fmtNum(bd.tongBoThieu)} bo cổ`);
+            if (hasBoCo && !isDuBo) thieuItems.push(`Thiếu ${fmtNum(bd.tongBoThieu)} bo cổ`);
             if (!isDuNvt) thieuItems.push(`Thiếu ${bd.tongNvtThieuItems} mã NVT`);
             if (!isCoXuong) thieuItems.push("Chưa gán xưởng");
 
             const isAllReady = thieuItems.length === 0;
-            const boMissingLines = bd.boItems.filter((b) => b.thieu > 0 || !b.matchedInKho);
+            const boMissingLines = hasBoCo ? bd.boItems.filter((b) => b.thieu > 0 || !b.matchedInKho) : [];
             const nvtMissingLines = bd.nvtItems.filter((n) => n.thieu > 0 || !n.matchedInKho);
-            const primaryBoNcc = bd.boItems.flatMap((b) => b.nccGoiY)[0];
+            const primaryBoNcc = hasBoCo ? bd.boItems.flatMap((b) => b.nccGoiY)[0] : undefined;
             const primaryNvtNcc = nvtMissingLines.flatMap((n) => n.nccGoiY)[0];
 
             return (
@@ -985,7 +998,11 @@ export function KeHoachSXTongHopView({
                         </span>
                       </div>
 
-                      <MaterialBreakdownList items={bd.vaiItems} emptyLabel="Chưa gắn mã vải trong lệnh cắt" />
+                      <MaterialBreakdownList
+                        items={bd.vaiItems}
+                        emptyLabel="Chưa gắn mã vải trong lệnh cắt"
+                        onZoomImg={onZoomImg}
+                      />
                     </div>
 
                     <button
@@ -1002,10 +1019,10 @@ export function KeHoachSXTongHopView({
                     </button>
                   </div>
 
-                  {/* 2. BO CỔ & BO TAY (KHO BO) */}
+                  {/* 2. BO CỔ & BO TAY (CHỈ ÁO TRỤ & BỘ TRỤ) */}
                   <div
                     className={`p-3.5 rounded-xl border flex flex-col justify-between ${
-                      isDuBo
+                      !hasBoCo || isDuBo
                         ? "bg-slate-50/70 dark:bg-slate-800/40 border-slate-200/80"
                         : "bg-rose-50/40 dark:bg-rose-950/20 border-rose-200/80"
                     }`}
@@ -1014,32 +1031,48 @@ export function KeHoachSXTongHopView({
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold uppercase text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
                           <Layers className="w-3.5 h-3.5 text-rose-600" />
-                          <span>2. Bo Cổ ({bd.boItems.length} màu · {fmtNum(bd.tongBoCan)})</span>
+                          <span>
+                            {hasBoCo
+                              ? `2. Bo Cổ (${bd.boItems.length} màu · ${fmtNum(bd.tongBoCan)})`
+                              : "2. Bo Cổ"}
+                          </span>
                         </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                            isDuBo
-                              ? "bg-emerald-100 text-emerald-800"
+                        {!hasBoCo ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            Không dùng bo
+                          </span>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              isDuBo
+                                ? "bg-emerald-100 text-emerald-800"
+                                : dp.trangThaiBo === "cho_det"
+                                ? "bg-sky-100 text-sky-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            {isDuBo
+                              ? "✓ Đủ bo"
                               : dp.trangThaiBo === "cho_det"
-                              ? "bg-sky-100 text-sky-800"
-                              : "bg-rose-100 text-rose-800"
-                          }`}
-                        >
-                          {isDuBo
-                            ? "✓ Đủ bo"
-                            : dp.trangThaiBo === "cho_det"
-                            ? "Đang chờ dệt"
-                            : `Thiếu ${fmtNum(bd.tongBoThieu)}`}
-                        </span>
+                              ? "Đang chờ dệt"
+                              : `Thiếu ${fmtNum(bd.tongBoThieu)}`}
+                          </span>
+                        )}
                       </div>
 
-                      <MaterialBreakdownList
-                        items={bd.boItems}
-                        emptyLabel="Mẫu này không sử dụng bo cổ"
-                        onZoomImg={onZoomImg}
-                      />
+                      {!hasBoCo ? (
+                        <div className="rounded-lg bg-white/80 dark:bg-slate-900/60 border border-dashed border-slate-200 dark:border-slate-700 px-3 py-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                          Mẫu <b>{LOAI_SP_LABELS[lc.loaiSP] || lc.loaiSP}</b> không sử dụng bo cổ (chỉ Áo trụ &amp; Bộ trụ dùng bo cổ).
+                        </div>
+                      ) : (
+                        <MaterialBreakdownList
+                          items={bd.boItems}
+                          emptyLabel="Chưa có dữ liệu bo cổ trong lệnh cắt"
+                          onZoomImg={onZoomImg}
+                        />
+                      )}
 
-                      {!isDuBo && primaryBoNcc && (
+                      {hasBoCo && !isDuBo && primaryBoNcc && (
                         <div className="text-[10px] bg-white/80 dark:bg-slate-900/70 rounded-lg px-2 py-1 border border-rose-200/60 flex items-center justify-between gap-1">
                           <span className="truncate text-slate-600 dark:text-slate-300">
                             NCC Bo: <b>{primaryBoNcc.ten_ncc}</b>
@@ -1057,37 +1090,39 @@ export function KeHoachSXTongHopView({
                       )}
                     </div>
 
-                    <div className="mt-3 flex items-center gap-1.5">
-                      {!isDuBo && bd.boItems.length > 0 && (
+                    {hasBoCo && (
+                      <div className="mt-3 flex items-center gap-1.5">
+                        {!isDuBo && bd.boItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOrderModalTarget({
+                                title: `Đặt Bo Cổ — ${lc.id}`,
+                                lenhCatId: lc.id,
+                                nhom: "bo",
+                                lines: boMissingLines.length > 0 ? boMissingLines : bd.boItems,
+                              })
+                            }
+                            className="py-1.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1 shrink-0"
+                          >
+                            <ShoppingCart className="w-3 h-3" />
+                            <span>Đặt bo</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() =>
-                            setOrderModalTarget({
-                              title: `Đặt Bo Cổ — ${lc.id}`,
-                              lenhCatId: lc.id,
-                              nhom: "bo",
-                              lines: boMissingLines.length > 0 ? boMissingLines : bd.boItems,
-                            })
-                          }
-                          className="py-1.5 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1 shrink-0"
+                          onClick={() => toggleDuBo(lc.id, dp.trangThaiBo, user?.name)}
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
+                            isDuBo
+                              ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
+                              : "bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300"
+                          }`}
                         >
-                          <ShoppingCart className="w-3 h-3" />
-                          <span>Đặt bo</span>
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          <span>{isDuBo ? "Đủ bo ✓" : "Xác nhận đủ bo"}</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => toggleDuBo(lc.id, dp.trangThaiBo, user?.name)}
-                        className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1 ${
-                          isDuBo
-                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
-                            : "bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300"
-                        }`}
-                      >
-                        <PackageCheck className="w-3.5 h-3.5" />
-                        <span>{isDuBo ? "Đủ bo ✓" : "Xác nhận đủ bo"}</span>
-                      </button>
-                    </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* 3. TOÀN BỘ PHỤ LIỆU & NVT KHÁC (Nút, Thun, Dây kéo, Nhãn, Bao bì...) */}
@@ -1124,6 +1159,7 @@ export function KeHoachSXTongHopView({
                       <MaterialBreakdownList
                         items={bd.nvtItems}
                         emptyLabel="Lệnh cắt chưa khai báo phụ liệu thêm"
+                        onZoomImg={onZoomImg}
                       />
 
                       {!isDuNvt && primaryNvtNcc && (
@@ -1266,6 +1302,7 @@ export function KeHoachSXTongHopView({
           onClose={() => setOrderModalTarget(null)}
           title={orderModalTarget.title}
           lenhCatId={orderModalTarget.lenhCatId}
+          lenhCat={dsLenhCat.find((x) => x.id === orderModalTarget.lenhCatId) || null}
           nhom={orderModalTarget.nhom}
           lines={orderModalTarget.lines}
           onZoomImg={onZoomImg}
