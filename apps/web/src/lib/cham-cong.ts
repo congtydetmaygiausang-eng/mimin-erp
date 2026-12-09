@@ -124,9 +124,18 @@ export interface ChamCongRecord {
   updatedAt: string;
 }
 
+/** Chuẩn hóa mã nhân viên (bỏ ký tự ngăn cách) để NV-018 và NV018 khớp 1:1. */
+export function normalizeChamCongCode(maNV?: string): string {
+  return String(maNV ?? "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+}
+
 /** Chuẩn hóa khóa duy nhất theo (mã NV, ngày YYYY-MM-DD). */
 export function chamCongRecordKey(maNV: string, ngay: string): string {
   return `${maNV.trim().toUpperCase()}|${ngay.slice(0, 10)}`;
+}
+
+export function chamCongNormalizedKey(maNV: string, ngay: string): string {
+  return `${normalizeChamCongCode(maNV)}|${ngay.slice(0, 10)}`;
 }
 
 /** Chuyển row snake_case từ Supabase về ChamCongRecord camelCase chính xác. */
@@ -362,14 +371,174 @@ export function tinhBuCongChuNhatNghi(
   );
 }
 
-/** Cập nhật hoặc thêm 1 bản ghi vào mảng, chống trùng lặp theo id hoặc (maNV, ngay). */
+/** Cập nhật hoặc thêm 1 bản ghi vào mảng, chống trùng lặp theo id hoặc (maNV chuẩn hóa, ngay). */
 export function upsertChamCongList(current: ChamCongRecord[], record: ChamCongRecord): ChamCongRecord[] {
   const key = chamCongRecordKey(record.maNV, record.ngay);
+  const normKey = chamCongNormalizedKey(record.maNV, record.ngay);
   const idx = current.findIndex(
-    (item) => item.id === record.id || chamCongRecordKey(item.maNV, item.ngay) === key
+    (item) =>
+      item.id === record.id ||
+      chamCongRecordKey(item.maNV, item.ngay) === key ||
+      chamCongNormalizedKey(item.maNV, item.ngay) === normKey,
   );
   if (idx < 0) return [record, ...current];
   return current.map((item, i) => (i === idx ? record : item));
+}
+
+/** Áp dụng sự kiện Realtime (INSERT / UPDATE / DELETE) lên danh sách chấm công bất biến. */
+export function applyChamCongRealtimeChange(
+  current: ChamCongRecord[],
+  eventType: "INSERT" | "UPDATE" | "DELETE",
+  newRow?: Record<string, unknown> | null,
+  oldRow?: Record<string, unknown> | null,
+): ChamCongRecord[] {
+  if (eventType === "DELETE") {
+    const oldId = String(oldRow?.id ?? "");
+    const oldMa = String(oldRow?.ma_nv ?? oldRow?.maNV ?? "");
+    const oldNgay = String(oldRow?.ngay ?? "").slice(0, 10);
+    const oldNormKey = oldMa && oldNgay ? chamCongNormalizedKey(oldMa, oldNgay) : "";
+    return current.filter((item) => {
+      if (oldId && item.id === oldId) return false;
+      if (oldNormKey && chamCongNormalizedKey(item.maNV, item.ngay) === oldNormKey) return false;
+      return true;
+    });
+  }
+  if (!newRow) return current;
+  return upsertChamCongList(current, normalizeChamCongFromDB(newRow));
+}
+
+export type AdminProxyPunchAction = "check_in" | "check_out" | "status_change" | "overtime";
+
+export interface AdminProxyRecordParams {
+  employeeMaNV: string;
+  boPhan?: string;
+  adminAuthUserId?: string;
+  ngay: string;
+  todayIso: string;
+  nowTime: string;
+  nowIso: string;
+  existing?: ChamCongRecord;
+  action: AdminProxyPunchAction;
+  trangThai?: TrangThaiChamCong;
+  hours?: number;
+  ghiChu?: string;
+}
+
+/**
+ * Tạo bản ghi chấm công chuẩn xác khi Admin thao tác thay nhân sự
+ * (Vào làm hộ / Kết thúc hộ / Đổi trạng thái / Chấm tăng ca),
+ * đảm bảo luôn cập nhật đủ gioVao / gioRa / trangThai để giao diện nhân sự đồng bộ ngay.
+ */
+export function buildAdminProxyAttendanceRecord(params: AdminProxyRecordParams): ChamCongRecord {
+  const {
+    employeeMaNV,
+    boPhan,
+    adminAuthUserId,
+    ngay,
+    todayIso,
+    nowTime,
+    nowIso,
+    existing,
+    action,
+  } = params;
+
+  const isToday = ngay === todayIso;
+  const isSunWork = isWorkingSunday(ngay);
+  const shiftStart = getShiftStartTime(ngay);
+  const shiftEnd = getShiftEndTime(ngay);
+  const baseId = existing?.id || `CC-${employeeMaNV}-${ngay}`;
+  const baseAuthUserId = existing?.authUserId || adminAuthUserId;
+  const baseBoPhan = existing?.boPhan || boPhan;
+  const baseCreatedAt = existing?.createdAt || nowIso;
+
+  if (action === "check_in") {
+    const gioVao = existing?.gioVao || (isToday ? nowTime : shiftStart);
+    const late = isLateArrival(gioVao, shiftStart);
+    const isAfternoon = !isSunWork && gioVao.slice(0, 5) >= "12:30";
+    const trangThai: TrangThaiChamCong = isAfternoon ? "nua-cong" : late ? "di-tre" : "di-lam";
+    return {
+      id: baseId,
+      maNV: employeeMaNV,
+      authUserId: baseAuthUserId,
+      boPhan: baseBoPhan,
+      ngay,
+      trangThai,
+      gioVao,
+      gioRa: existing?.gioRa,
+      soGioTangCa: existing?.soGioTangCa || 0,
+      ghiChu: params.ghiChu !== undefined ? params.ghiChu : existing?.ghiChu,
+      createdAt: baseCreatedAt,
+      updatedAt: nowIso,
+    };
+  }
+
+  if (action === "check_out") {
+    const gioVao = existing?.gioVao || shiftStart;
+    const gioRa = existing?.gioRa || (isToday ? nowTime : shiftEnd);
+    const clockAnomaly = gioRa < gioVao;
+    const [inH, inM] = gioVao.split(":").map(Number);
+    const [outH, outM] = gioRa.split(":").map(Number);
+    const durationHours = !clockAnomaly ? (outH * 60 + outM - (inH * 60 + inM)) / 60 : 8;
+    const isHalfDay = !isSunWork && !clockAnomaly && (durationHours < 5.0 || gioRa < "12:30");
+    const currentStatus = existing?.trangThai || (isLateArrival(gioVao, shiftStart) ? "di-tre" : "di-lam");
+    const trangThai: TrangThaiChamCong =
+      isHalfDay && (currentStatus === "di-lam" || currentStatus === "di-tre")
+        ? "nua-cong"
+        : currentStatus;
+
+    return {
+      id: baseId,
+      maNV: employeeMaNV,
+      authUserId: baseAuthUserId,
+      boPhan: baseBoPhan,
+      ngay,
+      trangThai,
+      gioVao,
+      gioRa,
+      soGioTangCa: existing?.soGioTangCa || 0,
+      ghiChu: params.ghiChu !== undefined ? params.ghiChu : existing?.ghiChu,
+      createdAt: baseCreatedAt,
+      updatedAt: nowIso,
+    };
+  }
+
+  if (action === "overtime") {
+    const targetHours = Math.max(0, Math.round((Number(params.hours) || 0) * 100) / 100);
+    const gioVao = existing?.gioVao || (targetHours > 0 ? shiftStart : undefined);
+    const gioRa = existing?.gioRa || (targetHours > 0 ? shiftEnd : undefined);
+    const trangThai: TrangThaiChamCong = existing?.trangThai || "di-lam";
+    return {
+      id: baseId,
+      maNV: employeeMaNV,
+      authUserId: baseAuthUserId,
+      boPhan: baseBoPhan,
+      ngay,
+      trangThai,
+      gioVao,
+      gioRa,
+      soGioTangCa: targetHours,
+      ghiChu: params.ghiChu !== undefined ? params.ghiChu : existing?.ghiChu,
+      createdAt: baseCreatedAt,
+      updatedAt: nowIso,
+    };
+  }
+
+  const nextStatus = params.trangThai || "di-lam";
+  const isAbsent = nextStatus === "nghi-phep" || nextStatus === "nghi-khong-phep";
+  return {
+    id: baseId,
+    maNV: employeeMaNV,
+    authUserId: baseAuthUserId,
+    boPhan: baseBoPhan,
+    ngay,
+    trangThai: nextStatus,
+    gioVao: isAbsent ? undefined : existing?.gioVao || (isToday ? nowTime : shiftStart),
+    gioRa: isAbsent ? undefined : existing?.gioRa,
+    soGioTangCa: isAbsent ? 0 : existing?.soGioTangCa || 0,
+    ghiChu: params.ghiChu !== undefined ? params.ghiChu : existing?.ghiChu,
+    createdAt: baseCreatedAt,
+    updatedAt: nowIso,
+  };
 }
 
 /**
@@ -382,14 +551,14 @@ export function mergeChamCongRecords(
 ): ChamCongRecord[] {
   const byKey = new Map<string, ChamCongRecord>();
   for (const r of remote) {
-    const key = chamCongRecordKey(r.maNV, r.ngay);
+    const key = chamCongNormalizedKey(r.maNV, r.ngay);
     const existing = byKey.get(key);
     if (!existing || r.updatedAt >= existing.updatedAt) {
       byKey.set(key, r);
     }
   }
   for (const p of localPending) {
-    const key = chamCongRecordKey(p.maNV, p.ngay);
+    const key = chamCongNormalizedKey(p.maNV, p.ngay);
     const normalizedMaNV = p.maNV.trim().toUpperCase();
     const isSunWork = Boolean(p.ngay && isWorkingSunday(p.ngay));
     const normalizedPTrangThai: TrangThaiChamCong =
