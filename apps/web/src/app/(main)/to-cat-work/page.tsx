@@ -650,7 +650,7 @@ export default function CongViecCatPage() {
                         type="button"
                         onClick={() => setPendingRevertLC(lc)}
                         className="px-3.5 py-2.5 rounded-xl bg-amber-50 text-amber-800 font-bold text-xs sm:text-sm hover:bg-amber-100 border border-amber-200 flex items-center justify-center gap-1.5 shadow-sm shrink-0"
-                        title="Hoàn chuyển tiếp về Lệnh cắt (không xóa lệnh) và hoàn lại vải về kho"
+                        title="Hoàn chuyển tiếp về Lệnh cắt (không xóa lệnh), giữ nguyên tồn kho vải"
                       >
                         <RotateCcw className="w-4 h-4" /> Hoàn chuyển tiếp
                       </button>
@@ -778,7 +778,7 @@ export default function CongViecCatPage() {
         variant="warning"
         title="Xác nhận Hoàn chuyển tiếp về Lệnh cắt?"
         description={pendingRevertLC ? describeRevertForwardAction(pendingRevertLC, "DaTao") : ""}
-        confirmLabel="Hoàn chuyển tiếp & Hoàn kho"
+        confirmLabel="Đồng ý hoàn chuyển"
         cancelLabel="Huỷ"
       />
 

@@ -807,7 +807,9 @@ export function buildRevertedLenhCatPatch(
 }
 
 /**
- * Hoàn trả toàn bộ tồn kho vải (và phụ liệu nếu hạ về Bản nháp `Nhap`) khi Hoàn chuyển tiếp lệnh cắt.
+ * Hoàn chuyển tiếp KHÔNG tự cộng trả tồn kho vải (`public.kho` được giữ nguyên)
+ * và giữ nguyên dấu vết `bangCOGS.khoDaTru` / `phuLieuDaTru` để chống trừ đúp
+ * nếu lệnh được chỉnh sửa và chuyển tiếp lại sau đó.
  */
 export async function hoanTonKhoKhiHoanChuyenTiep(args: {
   lc: LenhCat;
@@ -821,7 +823,7 @@ export async function hoanTonKhoKhiHoanChuyenTiep(args: {
   nextBangCOGS: LenhCat["bangCOGS"];
   rollback: () => Promise<void>;
 }> {
-  const { lc, targetStatus = "DaTao", nguoiThucHien } = args;
+  const { lc } = args;
   const check = canRevertForwardToLenhCat(lc);
   if (!check.ok) {
     return {
@@ -834,84 +836,13 @@ export async function hoanTonKhoKhiHoanChuyenTiep(args: {
     };
   }
 
-  const khoDaTruCu = (lc.bangCOGS?.khoDaTru || {}) as Record<string, number>;
-  const hasFabricToRefund = Object.values(khoDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
-  let daHoanVai: string[] = [];
-  let fabricRollback = async () => {};
-
-  if (hasFabricToRefund) {
-    const kqVai = await truTonKhoVaiTheoLenhCat({
-      lenhId: lc.id,
-      dsMau: [],
-      isBo: false,
-      khoDaTruCu,
-      nguoiThucHien,
-      refundGhiChu: `Hoàn vải về kho do hoàn chuyển tiếp lệnh ${lc.id}`,
-    });
-    if (!kqVai.ok) {
-      return {
-        ok: false,
-        daHoanVai: [],
-        daHoanPhuLieu: [],
-        loi: kqVai.loi,
-        nextBangCOGS: lc.bangCOGS,
-        rollback: async () => {},
-      };
-    }
-    daHoanVai = kqVai.daHoan;
-    fabricRollback = kqVai.rollback;
-    if (daHoanVai.length > 0) {
-      try {
-        await syncInventoryWithSupabase();
-      } catch {
-        /* giữ nguyên kết quả đã hoàn trên Supabase */
-      }
-    }
-  }
-
-  const phuLieuDaTruCu = (lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>;
-  const shouldRefundAccessories =
-    targetStatus === "Nhap" &&
-    Object.values(phuLieuDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
-
-  let daHoanPhuLieu: string[] = [];
-  const nextPhuLieuDaTru: Record<string, number> | undefined = shouldRefundAccessories
-    ? {}
-    : lc.bangCOGS?.phuLieuDaTru;
-
-  if (shouldRefundAccessories) {
-    const loadedKhoPL = await loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[]);
-    const kqPL = await truTonKhoPhuLieuTheoLenhCat({
-      lenhId: lc.id,
-      dsPhuLieu: [],
-      isBo: Boolean(lc.loaiSP?.toLowerCase().includes("bo")),
-      phuLieuDaTruCu,
-      khoPhuLieuList: loadedKhoPL.items,
-      standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
-      nguoiThucHien,
-    });
-    daHoanPhuLieu = kqPL.daHoan;
-  }
-
-  const nextBangCOGS: LenhCat["bangCOGS"] = {
-    ...(lc.bangCOGS || {
-      tongTienVai: 0,
-      tongTienPhuLieu: 0,
-      giaCong1SP: 0,
-      tongChiPhiCoDinh: 0,
-      giaVonBinhQuan: 0,
-    }),
-    khoDaTru: {},
-    ...(nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: nextPhuLieuDaTru } : {}),
-  };
-
   return {
     ok: true,
-    daHoanVai,
-    daHoanPhuLieu,
+    daHoanVai: [],
+    daHoanPhuLieu: [],
     loi: [],
-    nextBangCOGS,
-    rollback: fabricRollback,
+    nextBangCOGS: lc.bangCOGS,
+    rollback: async () => {},
   };
 }
 
@@ -923,9 +854,6 @@ export function describeRevertForwardAction(
   targetStatus: "DaTao" | "Nhap" = "DaTao"
 ): string {
   const targetLabel = targetStatus === "Nhap" ? "Bản nháp" : "Đã tạo";
-  const khoDaTru = Object.entries((lc.bangCOGS?.khoDaTru || {}) as Record<string, number>)
-    .filter(([, kg]) => (Number(kg) || 0) > 0.0001);
-  const fabricLines = khoDaTru.map(([sku, kg]) => `${sku}: +${formatTonKhoVai(Number(kg))} kg`);
   const catPc = (lc.phanCong || []).find((pc) => isCuttingStage(pc));
   const hasCuttingProgress =
     catPc?.trangThaiCD === "dang_lam" ||
@@ -934,17 +862,8 @@ export function describeRevertForwardAction(
 
   const lines: string[] = [
     `Lệnh ${lc.id}${lc.tenSP ? ` (${lc.tenSP})` : ""} sẽ được hoàn chuyển tiếp về mục Lệnh cắt ở trạng thái "${targetLabel}" và ẩn khỏi Tổ Cắt – Công việc (KHÔNG xóa mất lệnh cắt).`,
+    "• Tồn kho vải thành phẩm và phụ liệu ĐƯỢC GIỮ NGUYÊN (không tự động cộng trả lại tồn kho để tránh lệch số kho thực tế).",
   ];
-  if (fabricLines.length > 0) {
-    lines.push(`• Tự động hoàn lại về Kho vải thành phẩm: ${fabricLines.join(", ")}.`);
-  }
-  if (targetStatus === "Nhap") {
-    const hasPL = Object.values((lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>)
-      .some((v) => (Number(v) || 0) > 0.0001);
-    if (hasPL) {
-      lines.push("• Tự động hoàn lại phụ liệu đã trừ do chuyển về Bản nháp.");
-    }
-  }
   if (hasCuttingProgress) {
     lines.push("• Lưu ý: Khâu Cắt sẽ đặt lại trạng thái Chờ nhận (số lượng cắt thực tế trên bảng sẽ về 0).");
   }
@@ -952,7 +871,7 @@ export function describeRevertForwardAction(
 }
 
 /**
- * Thực thi trọn gói Hoàn chuyển tiếp (Hoàn kho + Đặt lại trạng thái lệnh + Rollback nếu lỗi DB).
+ * Thực thi trọn gói Hoàn chuyển tiếp (Đặt lại trạng thái lệnh về Lệnh cắt, giữ nguyên tồn kho vải).
  */
 export async function executeRevertForwardOrder(args: {
   lc: LenhCat;
@@ -966,43 +885,34 @@ export async function executeRevertForwardOrder(args: {
   daHoanPhuLieu: string[];
   error?: string;
 }> {
-  const { lc, targetStatus = "DaTao", nguoiThucHien, suaLenhCat, user } = args;
-  const refundRes = await hoanTonKhoKhiHoanChuyenTiep({
-    lc,
-    targetStatus,
-    nguoiThucHien,
-  });
-  if (!refundRes.ok) {
+  const { lc, targetStatus = "DaTao", suaLenhCat, user } = args;
+  const check = canRevertForwardToLenhCat(lc);
+  if (!check.ok) {
     return {
       ok: false,
       daHoanVai: [],
       daHoanPhuLieu: [],
-      error: refundRes.loi.join("\n• "),
+      error: check.reason || "Không đủ điều kiện hoàn chuyển tiếp.",
     };
   }
 
   const revertPatch = buildRevertedLenhCatPatch(lc, {
     targetStatus,
-    nextBangCOGS: refundRes.nextBangCOGS,
   });
 
   try {
     await suaLenhCat(lc.id, revertPatch, user);
     return {
       ok: true,
-      daHoanVai: refundRes.daHoanVai,
-      daHoanPhuLieu: refundRes.daHoanPhuLieu,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
     };
   } catch (err: any) {
-    await refundRes.rollback();
-    try {
-      await syncInventoryWithSupabase();
-    } catch { /* bỏ qua nếu lỗi làm mới cache */ }
     return {
       ok: false,
       daHoanVai: [],
       daHoanPhuLieu: [],
-      error: err?.message || "Lỗi cập nhật trạng thái lệnh (đã hoàn tác tồn kho).",
+      error: err?.message || "Lỗi cập nhật trạng thái lệnh cắt.",
     };
   }
 }
