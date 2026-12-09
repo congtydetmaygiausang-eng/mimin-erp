@@ -40,6 +40,8 @@ import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { toast } from "sonner";
 import { USERS } from "@/lib/users";
 import { NHAN_SU } from "@/lib/data/real-data";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import { isCamelCaseAuditSnapshot } from "@/lib/data/lenh-cat-restore";
 
 const ACTION_ICONS: Record<string, any> = {
   create: Plus,
@@ -82,6 +84,7 @@ const ACTION_STYLES: Record<string, { bg: string; text: string; border: string }
 export default function AuditLogPage() {
   const { user } = useSession();
   const perm = usePermission();
+  const { restoreLenhCat } = useLenhCat();
 
   // State chính
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -120,6 +123,9 @@ export default function AuditLogPage() {
 
   // Modal chi tiết
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
+  const [selectedTrashIds, setSelectedTrashIds] = useState<Set<string>>(new Set());
+  const [restoringLogId, setRestoringLogId] = useState<string | null>(null);
+  const [isRestoringBulk, setIsRestoringBulk] = useState(false);
 
   // Bộ điều khiển Bảng theo dõi người dùng (Live User Tracker)
   const [showAllUsers, setShowAllUsers] = useState(false);
@@ -162,8 +168,12 @@ export default function AuditLogPage() {
             userAgent: d.user_agent,
             success: d.success !== false,
             errorMessage: d.error_message,
-            oldValue: d.old_value ? snakeToCamel(d.old_value) : undefined,
-            newValue: d.new_value ? snakeToCamel(d.new_value) : undefined,
+            oldValue: d.old_value
+              ? (isCamelCaseAuditSnapshot(d.old_value) ? d.old_value : snakeToCamel(d.old_value))
+              : undefined,
+            newValue: d.new_value
+              ? (isCamelCaseAuditSnapshot(d.new_value) ? d.new_value : snakeToCamel(d.new_value))
+              : undefined,
           }));
 
           // Gộp thông minh LocalStorage và Remote Supabase (khử trùng ID)
@@ -225,8 +235,12 @@ export default function AuditLogPage() {
                   userAgent: newRow.user_agent,
                   success: newRow.success !== false,
                   errorMessage: newRow.error_message,
-                  oldValue: newRow.old_value ? snakeToCamel(newRow.old_value) : undefined,
-                  newValue: newRow.new_value ? snakeToCamel(newRow.new_value) : undefined,
+                  oldValue: newRow.old_value
+                    ? (isCamelCaseAuditSnapshot(newRow.old_value) ? newRow.old_value : snakeToCamel(newRow.old_value))
+                    : undefined,
+                  newValue: newRow.new_value
+                    ? (isCamelCaseAuditSnapshot(newRow.new_value) ? newRow.new_value : snakeToCamel(newRow.new_value))
+                    : undefined,
                 };
 
                 setLogs((prev) => {
@@ -464,30 +478,38 @@ export default function AuditLogPage() {
     }
   };
 
-  // Khôi phục dữ liệu từ thùng rác
-  const handleRestore = async (log: AuditLog) => {
-    if (!log.oldValue) return;
-    if (!confirm(`Anh có chắc chắn muốn khôi phục dữ liệu: "${log.resourceName || log.description}" không?`)) return;
+  const canRestoreTrashLog = useCallback((log: AuditLog) => {
+    const isSupported = ["lenh-cat", "danh-muc-sp", "kho-thanh-pham"].includes(log.module);
+    return (
+      isSupported &&
+      log.oldValue != null &&
+      typeof log.oldValue === "object" &&
+      !Array.isArray(log.oldValue)
+    );
+  }, []);
 
-    try {
+  const restorableTrashLogs = useMemo(
+    () => trashLogs.filter((l) => canRestoreTrashLog(l)),
+    [trashLogs, canRestoreTrashLog]
+  );
+
+  // Thực thi khôi phục 1 mục dữ liệu từ thùng rác (dùng chung cho đơn lẻ & hàng loạt)
+  const executeRestoreLog = useCallback(async (log: AuditLog) => {
+    if (!canRestoreTrashLog(log)) {
+      throw new Error("Bản ghi này không chứa dữ liệu đối tượng đầy đủ để khôi phục.");
+    }
+
+    if (log.module === "lenh-cat") {
+      if (!user) {
+        throw new Error("Vui lòng đăng nhập trước khi khôi phục lệnh cắt.");
+      }
+      await restoreLenhCat(log.oldValue, user);
+    } else {
       const { supabaseUpsertRaw, camelToSnake } = await import("@/lib/supabase/sync-helper");
-
       let tableName = "";
       let payload: any = {};
 
-      if (log.module === "lenh-cat") {
-        tableName = "lenh_cat";
-        const lenh: any = log.oldValue;
-        payload = {
-          id: lenh.id, loai_lenh: lenh.loaiLenh, khach_hang: lenh.khachHang, loai_sp: lenh.loaiSP, ma_sp: lenh.maSP,
-          ten_sp: lenh.tenSP, tong_sl: lenh.tongSL, tong_sl_thuc_te: lenh.tongSLThucTe,
-          han_hoan_thanh: lenh.hanHoanThanh, ti_le_size: lenh.tiLeSize, ds_mau: lenh.dsMau, ds_phu_lieu: lenh.dsPhuLieu,
-          mau_cong_doan: lenh.mauCongDoan, phan_cong: lenh.phanCong, mau_chi_phi: lenh.mauChiPhi,
-          chi_phi_co_dinh: lenh.chiPhiCoDinh, bang_cogs: lenh.bangCOGS, phu_trach_cat: lenh.phuTrachCat,
-          phu_trach_sx: lenh.phuTrachSX, ghi_chu: lenh.ghiChu, trang_thai: lenh.trangThai,
-          phien_ban_dinh_muc: lenh.phienBanDinhMuc, ngay_tao: lenh.ngayTao, nguoi_tao: lenh.nguoiTao
-        };
-      } else if (log.module === ("danh-muc-sp" as any)) {
+      if (log.module === ("danh-muc-sp" as any)) {
         tableName = "san_pham";
         payload = camelToSnake(log.oldValue);
         payload.ma_sp = (log.oldValue as any).id;
@@ -496,40 +518,83 @@ export default function AuditLogPage() {
         tableName = "kho_thanh_pham";
         payload = camelToSnake(log.oldValue);
       } else {
-        toast.error("Chưa hỗ trợ khôi phục tự động cho phân hệ này");
-        return;
+        throw new Error("Chưa hỗ trợ khôi phục tự động cho phân hệ này");
       }
 
       await supabaseUpsertRaw(tableName, payload);
-      toast.success("Khôi phục thành công! Đã đồng bộ lại hệ thống.");
+    }
 
-      const newLog: AuditLog = {
-        id: "log_" + Date.now(),
-        timestamp: new Date().toISOString(),
-        userName: user?.name || "Unknown",
-        userId: user?.id || "",
-        userEmail: user?.email || "",
-        success: true,
-        userRole: user?.role || "user",
-        action: "create",
-        module: log.module,
-        description: `[Khôi phục từ thùng rác] ${log.resourceName || log.resourceId || ""}`,
-        resourceId: log.resourceId,
-        resourceName: log.resourceName
-      };
+    await logAudit({
+      user,
+      action: "create",
+      module: log.module,
+      description: `[Khôi phục từ thùng rác] ${log.resourceName || log.resourceId || ""}`,
+      resourceId: log.resourceId,
+      resourceName: log.resourceName,
+    });
 
-      setLogs((prev) => [newLog, ...prev]);
-      logAudit({
-        user,
-        action: "create",
-        module: log.module,
-        description: `[Khôi phục từ thùng rác] ${log.resourceName || log.resourceId || ""}`,
-        resourceId: log.resourceId,
-        resourceName: log.resourceName
+    const latestLocal = getAuditLogs().slice(-1)[0];
+    if (latestLocal) {
+      setLogs((prev) => (prev.some((l) => l.id === latestLocal.id) ? prev : [latestLocal, ...prev]));
+    }
+  }, [canRestoreTrashLog, restoreLenhCat, user]);
+
+  // Khôi phục đơn lẻ
+  const handleRestore = async (log: AuditLog) => {
+    if (!canRestoreTrashLog(log) || restoringLogId || isRestoringBulk) return;
+    if (!confirm(`Anh có chắc chắn muốn khôi phục dữ liệu: "${log.resourceName || log.resourceId || log.description}" không?`)) return;
+
+    setRestoringLogId(log.id);
+    try {
+      await executeRestoreLog(log);
+      setSelectedTrashIds((prev) => {
+        if (!prev.has(log.id)) return prev;
+        const next = new Set(prev);
+        next.delete(log.id);
+        return next;
       });
+      toast.success(`Khôi phục thành công ${log.resourceId || ""}! Đã đồng bộ lại hệ thống.`);
     } catch (e: any) {
       console.error(e);
       toast.error(`Khôi phục thất bại: ${e.message || "Lỗi không xác định"}`);
+    } finally {
+      setRestoringLogId(null);
+    }
+  };
+
+  // Khôi phục hàng loạt các mục đã chọn trong thùng rác
+  const handleBulkRestore = async () => {
+    const selectedLogs = restorableTrashLogs.filter((l) => selectedTrashIds.has(l.id));
+    if (selectedLogs.length === 0 || isRestoringBulk || restoringLogId) return;
+    if (!confirm(`Anh có chắc chắn muốn khôi phục ${selectedLogs.length} mục đã chọn về hệ thống không?`)) return;
+
+    setIsRestoringBulk(true);
+    let successCount = 0;
+    const failedIds: string[] = [];
+
+    for (const log of selectedLogs) {
+      try {
+        await executeRestoreLog(log);
+        successCount += 1;
+        setSelectedTrashIds((prev) => {
+          if (!prev.has(log.id)) return prev;
+          const next = new Set(prev);
+          next.delete(log.id);
+          return next;
+        });
+      } catch (e) {
+        console.error(`[AuditLog] Khôi phục lỗi ${log.resourceId || log.id}:`, e);
+        failedIds.push(log.resourceId || log.id);
+      }
+    }
+
+    setIsRestoringBulk(false);
+    if (failedIds.length === 0) {
+      toast.success(`Đã khôi phục thành công cả ${successCount} mục và đồng bộ lên Supabase.`);
+    } else if (successCount > 0) {
+      toast.warning(`Đã khôi phục ${successCount} mục; ${failedIds.length} mục lỗi (${failedIds.join(", ")}).`);
+    } else {
+      toast.error(`Khôi phục thất bại: ${failedIds.join(", ")}`);
     }
   };
 
@@ -1375,7 +1440,7 @@ export default function AuditLogPage() {
       {/* ============ NỘI DUNG TAB: THÙNG RÁC ĐÃ XOÁ ============ */}
       {activeTab === "trash" && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                 <Trash2 className="w-4 h-4 text-rose-500" /> Dữ Liệu Đã Xóa Có Thể Khôi Phục
@@ -1384,8 +1449,41 @@ export default function AuditLogPage() {
                 Lưu trữ các đối tượng (Lệnh cắt, Sản phẩm, Kho thành phẩm) đã bị xóa cùng toàn bộ giá trị cũ để khôi phục
               </p>
             </div>
-            <div className="text-xs font-bold font-mono px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-              {trashLogs.length} mục
+            <div className="flex flex-wrap items-center gap-2">
+              {restorableTrashLogs.length > 0 && (
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={
+                      restorableTrashLogs.length > 0 &&
+                      restorableTrashLogs.every((l) => selectedTrashIds.has(l.id))
+                    }
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedTrashIds(new Set(restorableTrashLogs.map((l) => l.id)));
+                      } else {
+                        setSelectedTrashIds(new Set());
+                      }
+                    }}
+                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  Chọn tất cả ({restorableTrashLogs.length})
+                </label>
+              )}
+              {selectedTrashIds.size > 0 && (
+                <button
+                  type="button"
+                  disabled={isRestoringBulk || Boolean(restoringLogId)}
+                  onClick={handleBulkRestore}
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  {isRestoringBulk ? "Đang khôi phục..." : `Khôi phục đã chọn (${selectedTrashIds.size})`}
+                </button>
+              )}
+              <div className="text-xs font-bold font-mono px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                {trashLogs.length} mục
+              </div>
             </div>
           </div>
 
@@ -1398,7 +1496,8 @@ export default function AuditLogPage() {
             ) : (
               trashLogs.map((log) => {
                 const timeInfo = formatAuditDateTime(log.timestamp);
-                const isSupported = ["lenh-cat", "danh-muc-sp", "kho-thanh-pham"].includes(log.module);
+                const isRestorable = canRestoreTrashLog(log);
+                const isRestoringThis = restoringLogId === log.id;
 
                 return (
                   <div
@@ -1406,6 +1505,22 @@ export default function AuditLogPage() {
                     className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                   >
                     <div className="flex items-start gap-3 min-w-0">
+                      {isRestorable && (
+                        <input
+                          type="checkbox"
+                          checked={selectedTrashIds.has(log.id)}
+                          onChange={(e) => {
+                            setSelectedTrashIds((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(log.id);
+                              else next.delete(log.id);
+                              return next;
+                            });
+                          }}
+                          className="mt-3 rounded border-slate-300 text-teal-600 focus:ring-teal-500 shrink-0"
+                          aria-label={`Chọn khôi phục ${log.resourceId || log.description}`}
+                        />
+                      )}
                       <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 flex items-center justify-center shrink-0 text-rose-600">
                         <Trash2 className="w-5 h-5" />
                       </div>
@@ -1421,6 +1536,11 @@ export default function AuditLogPage() {
                           <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold">
                             {MODULE_LABELS[log.module as Module] || log.module}
                           </span>
+                          {!isRestorable && log.module === "lenh-cat" && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">
+                              Chỉ có danh sách ID (thiếu snapshot chi tiết)
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1433,13 +1553,14 @@ export default function AuditLogPage() {
                       >
                         Xem dữ liệu cũ
                       </button>
-                      {isSupported && (
+                      {isRestorable && (
                         <button
                           type="button"
+                          disabled={isRestoringThis || isRestoringBulk}
                           onClick={() => handleRestore(log)}
-                          className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs"
+                          className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs"
                         >
-                          <Undo2 className="w-3.5 h-3.5" /> Khôi phục
+                          <Undo2 className="w-3.5 h-3.5" /> {isRestoringThis ? "Đang khôi phục..." : "Khôi phục"}
                         </button>
                       )}
                     </div>

@@ -7,14 +7,15 @@ import {
   History, Search, ArrowDownToLine, ArrowUpFromLine, Filter,
   Sparkles, Layers, CheckCircle2, ChevronRight,
   ShieldCheck, Zap, Info, RefreshCw, SlidersHorizontal,
-  LayoutGrid, List, Eye, Edit3, RotateCcw, Droplets, Printer, Download
+  LayoutGrid, List, Eye, Edit3, RotateCcw, Droplets, Printer, Download,
+  Trash2, Loader2, AlertTriangle
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { logAudit } from "@/lib/audit-log";
 import {
   getAllInventory, truTonKho, nhapKho, updateVaiInfo,
-  getInventoryByMaVT, upsertInventoryItem, subscribeInventoryChanges,
+  getInventoryByMaVT, upsertInventoryItem, deleteInventoryItem, subscribeInventoryChanges,
   goiYVai, syncInventoryWithSupabase,
   baoCaoVaiTheoLSX, DINH_MUC_VAI, HAO_HUT_MAC_DINH,
   addNewVai, getVaiImages,
@@ -24,6 +25,7 @@ import { KHO_VAI, formatVND, type KhoVai } from "@/lib/data/real-data";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { ALL_REAL_PHIEU } from "@/lib/real-workflow-data";
 import { Portal } from "@/components/ui/Portal";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { useKho } from "@/lib/data/kho-store";
 import { uploadProductFile } from "@/lib/product-upload";
 import { KeHoachNhuomTab } from "./components/KeHoachNhuomTab";
@@ -114,6 +116,8 @@ export default function KhoVaiPage() {
   const [uploadingVT, setUploadingVT] = useState<string | null>(null);
   const [editingVT, setEditingVT] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<KhoVai>>({});
+  const [deletingVai, setDeletingVai] = useState<KhoVai | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [vaiImages, setVaiImages] = useState<Record<string, string>>({});
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
   const [vaiMoc, setVaiMoc] = useState<LoVaiMoc[]>([]);
@@ -146,6 +150,8 @@ export default function KhoVaiPage() {
         if (currentVai) {
           const updatedVai: KhoVaiWithImage = { ...currentVai, imageUrl };
           await upsertInventoryItem(updatedVai);
+          updateVaiInfo(uploadingVT, { imageUrl } as Partial<KhoVai>, { skipRemoteSync: true });
+          setVaiImages(prev => ({ ...prev, [uploadingVT]: imageUrl }));
           setInventory(prev => prev.map(v => v.maVT === uploadingVT ? updatedVai : v));
         }
         toast.success("Đã tải ảnh lên và lưu thành công (nén tự động)!");
@@ -388,18 +394,53 @@ export default function KhoVaiPage() {
     const currentTH = detectThuongHieuVai(v);
     const nextTH: ThuongHieuVai = currentTH === "manpj" ? "polomimin" : "manpj";
     const nextLabel = nextTH === "manpj" ? "Vải ManPJ" : "Vải Polomimin";
+    const updated: KhoVai = { ...v, thuongHieu: nextTH };
 
-    updateVaiInfo(v.maVT, { thuongHieu: nextTH });
-    const updated = getInventoryByMaVT(v.maVT);
-    if (updated) {
-      try {
-        await upsertInventoryItem(updated);
-      } catch (error) {
-        console.error("Lỗi sync supabase:", error);
-      }
+    try {
+      await upsertInventoryItem(updated);
+      updateVaiInfo(v.maVT, { thuongHieu: nextTH }, { skipRemoteSync: true });
+      refresh();
+      toast.success(`Đã chuyển ${v.maVT} sang "${nextLabel}"`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error || "Không xác định");
+      console.error("Lỗi sync supabase:", error);
+      toast.error(`Chưa chuyển được phân loại ${v.maVT} lên Supabase: ${msg}`);
     }
-    refresh();
-    toast.success(`Đã chuyển ${v.maVT} sang "${nextLabel}"`);
+  };
+
+  // Xóa vĩnh viễn mã vải khỏi Supabase (`public.kho`) và cache cục bộ
+  const handleDeleteVai = async (item: KhoVai) => {
+    setIsDeleting(true);
+    try {
+      await deleteInventoryItem(item.maVT);
+      setInventory((prev) => prev.filter((row) => row.maVT !== item.maVT));
+      setVaiImages((prev) => {
+        const next = { ...prev };
+        delete next[item.maVT];
+        return next;
+      });
+      if (editingVT === item.maVT) setEditingVT(null);
+      if (showNhap === item.maVT) setShowNhap(null);
+      if (uploadingVT === item.maVT) setUploadingVT(null);
+      if (user) {
+        logAudit({
+          user,
+          action: "delete",
+          module: "kho-vai",
+          description: `Xóa mã vải ${item.maVT} (${item.tenVT} - ${item.mauSac})`,
+          resourceId: item.maVT,
+          resourceName: `${item.tenVT} - ${item.mauSac}`,
+          success: true,
+        });
+      }
+      setDeletingVai(null);
+      toast.success(`🗑️ Đã xóa vĩnh viễn vải ${item.maVT} (${item.tenVT} - ${item.mauSac}) trên hệ thống!`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Lỗi không xác định khi xóa vải";
+      toast.error(`Không thể xóa ${item.maVT}: ${message}`);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleTruKho = (phieuId: string) => {
@@ -862,7 +903,7 @@ export default function KhoVaiPage() {
                         <th className="py-3 px-3 text-right whitespace-nowrap">Đơn Giá (/kg)</th>
                         <th className="py-3 px-3.5 text-right whitespace-nowrap">Thành Tiền</th>
                         <th className="py-3 px-2.5 text-center whitespace-nowrap">Tình Trạng</th>
-                        <th className="py-3 px-3 text-center whitespace-nowrap sticky right-0 bg-slate-100 dark:bg-slate-800 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)] min-w-[150px]">
+                        <th className="py-3 px-3 text-center whitespace-nowrap sticky right-0 bg-slate-100 dark:bg-slate-800 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)] min-w-[215px]">
                           Thao Tác
                         </th>
                       </tr>
@@ -1041,6 +1082,16 @@ export default function KhoVaiPage() {
                                     <Edit3 className="w-3.5 h-3.5" />
                                     <span>Sửa</span>
                                   </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeletingVai(v)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center gap-1 shadow-sm transition hover:scale-105 cursor-pointer whitespace-nowrap shrink-0"
+                                    title={`Xóa mã vải ${v.maVT} trên hệ thống & Supabase`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Xóa</span>
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1211,7 +1262,15 @@ export default function KhoVaiPage() {
                       </div>
 
                       {/* Footer Actions */}
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDeletingVai(v)}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center gap-1 transition cursor-pointer"
+                          title={`Xóa mã vải ${v.maVT} trên hệ thống & Supabase`}
+                        >
+                          <Trash2 className="w-3 h-3" /> Xóa
+                        </button>
                         <button
                           type="button"
                           onClick={() => setEditingVT(v.maVT)}
@@ -1714,6 +1773,98 @@ export default function KhoVaiPage() {
           refresh={refresh}
         />
       )}
+      {/* Modal xác nhận xóa mã vải (giống chuẩn Kho phụ liệu) */}
+      <ResponsiveModal
+        open={Boolean(deletingVai)}
+        onClose={() => !isDeleting && setDeletingVai(null)}
+        maxWidth="md"
+        className="bg-white dark:bg-[#1C2128] overflow-hidden"
+      >
+        {deletingVai && (
+          <div className="p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0 text-red-600">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Xác nhận xóa vải</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Xóa khỏi danh mục và đồng bộ xóa vĩnh viễn trên Supabase (không hiện lại khi F5)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isDeleting && setDeletingVai(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Mã vải:</span>
+                <span className="font-mono font-bold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                  {deletingVai.maVT}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Loại vải &amp; màu sắc:</span>
+                <span className="font-bold text-slate-900 dark:text-white text-right">
+                  {deletingVai.tenVT} · {deletingVai.mauSac || "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Tồn kho hiện tại:</span>
+                <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                  {(Number(deletingVai.tonKho) || 0).toLocaleString("vi-VN")} {deletingVai.dvt || "kg"}
+                </span>
+              </div>
+            </div>
+
+            {(Number(deletingVai.tonKho) || 0) > 0 && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>
+                  Lưu ý: Mã vải này vẫn còn <b>{Number(deletingVai.tonKho).toLocaleString("vi-VN")} {deletingVai.dvt || "kg"}</b> tồn kho. Nếu chắc chắn bỏ mã này, bấm <b>Xóa vĩnh viễn</b>.
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeletingVai(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => void handleDeleteVai(deletingVai)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Đang xóa...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xóa vĩnh viễn</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </ResponsiveModal>
+
       {zoomImage && (
         <ImageLightbox
           src={zoomImage.src}
@@ -2077,13 +2228,15 @@ function VaiNhapKho({
     });
 
     if (r.ok) {
-      updateVaiInfo(maVT, { donGia: donGiaQuyDoi });
+      updateVaiInfo(maVT, { donGia: donGiaQuyDoi }, { skipRemoteSync: true });
       const updated = getInventoryByMaVT(maVT);
       if (updated) {
         try {
           await upsertInventoryItem(updated);
         } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error || "Không xác định");
           console.warn("Chưa đồng bộ Supabase:", error);
+          toast.warning(`Đã lưu cục bộ nhưng chưa đồng bộ giá lên Supabase: ${msg}`);
         }
       }
 

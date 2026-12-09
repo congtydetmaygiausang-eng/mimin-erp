@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { Portal } from "@/components/ui/Portal";
 import { formatVND, type KhoVai } from "@/lib/data/real-data";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
-import { updateVaiInfo, getInventoryByMaVT, upsertInventoryItem, type ThuongHieuVai } from "@/lib/inventory-engine";
+import { updateVaiInfo, upsertInventoryItem, type ThuongHieuVai } from "@/lib/inventory-engine";
 import {
   getChiTietGia3Khau, saveChiTietGia3Khau, PRESETS_VAI_MAU,
   GIA_SOI_CHUAN, GIA_DET_CHUAN,
@@ -190,10 +190,14 @@ export function VaiChinhSuaModal({
     toast.info("Đã khôi phục thông số 3 khâu chuẩn hệ thống: 74.000 đ/kg");
   };
 
-  // Xử lý Lưu
+  // Xử lý Lưu (ghi và chờ xác nhận từ Supabase trước khi cập nhật cache/đóng modal)
   const [saving, setSaving] = useState(false);
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!vt) {
+      toast.error("Không tìm thấy thông tin mã vải để cập nhật");
+      return;
+    }
     if (!tenVT.trim()) {
       toast.error("Vui lòng nhập tên loại vải");
       return;
@@ -205,22 +209,26 @@ export function VaiChinhSuaModal({
 
     setSaving(true);
     try {
-      // 1. Cập nhật thông tin kho vải vào inventory-engine
-      const updatedOk = updateVaiInfo(maVT, {
+      const cleanTonKho = Math.max(0, Number(tonKho) || 0);
+      const nextVai: KhoVai = {
+        ...vt,
         tenVT: tenVT.trim(),
         mauSac: mauSac.trim(),
         thuongHieu,
         donGia,
-        tonKho: Number(tonKho) || 0,
-      });
+        tonKho: cleanTonKho,
+        tonCay: Math.round((cleanTonKho / 20) * 10) / 10,
+        loai: kieuDet.trim() || vt.loai || "Vải",
+        tyLeHaoHut: Number(haoHutNhuom) || vt.tyLeHaoHut || 0,
+      };
 
-      if (!updatedOk) {
-        toast.error("Không tìm thấy mã vải để cập nhật");
-        setSaving(false);
-        return;
-      }
+      // 1. Bắt buộc đồng bộ Supabase thành công trước — tuyệt đối không nuốt lỗi
+      await upsertInventoryItem(nextVai);
 
-      // 2. Lưu chi tiết cấu thành giá 3 khâu vào localStorage & dispatch event
+      // 2. Sau khi Supabase xác nhận, cập nhật cache local của riêng mã vải này
+      updateVaiInfo(maVT, nextVai, { skipRemoteSync: true });
+
+      // 3. Lưu chi tiết cấu thành giá 3 khâu vào localStorage & dispatch event
       saveChiTietGia3Khau({
         maVT,
         tenVT: tenVT.trim(),
@@ -250,24 +258,15 @@ export function VaiChinhSuaModal({
         ghiChu: `Chỉnh sửa chi tiết mẻ vải: ${tenVT} - ${mauSac}`,
       });
 
-      // 3. Đồng bộ Supabase nếu có item
-      const freshItem = getInventoryByMaVT(maVT);
-      if (freshItem) {
-        try {
-          await upsertInventoryItem(freshItem);
-        } catch (err) {
-          console.warn("Chưa đồng bộ Supabase:", err);
-        }
-      }
-
       toast.success(
-        `🎉 Đã cập nhật thành công loại vải "${tenVT}" (Đơn giá: ${formatVND(donGia)}/kg, Tồn kho: ${Number(tonKho).toLocaleString()} kg)`
+        `🎉 Đã lưu lên Supabase thành công "${tenVT}" (Đơn giá: ${formatVND(donGia)}/kg, Tồn kho: ${cleanTonKho.toLocaleString()} kg)`
       );
       onSuccess();
       onClose();
     } catch (error) {
-      console.error(error);
-      toast.error("Có lỗi xảy ra khi lưu thay đổi");
+      const message = error instanceof Error ? error.message : String(error || "Không xác định");
+      console.error("[VaiChinhSuaModal] Lỗi lưu Supabase:", error);
+      toast.error(`Chưa lưu được thay đổi lên Supabase: ${message}`);
     } finally {
       setSaving(false);
     }
@@ -312,6 +311,25 @@ export function VaiChinhSuaModal({
                           setThuongHieu(nextVt.thuongHieu || "polomimin");
                           setTonKho(nextVt.tonKho || 0);
                           setDonGia(nextVt.donGia || 74000);
+                          setIsCustomDonGia(false);
+                          const g3k = getChiTietGia3Khau(newMa, nextVt.donGia, nextVt.tenVT, nextVt.mauSac);
+                          setNccSoi(g3k.nccSoi || "CT TNHH TM Quốc tế Sammoon");
+                          setLoaiSoi(g3k.loaiSoi || "Sợi 30s Poly Spandex (Sammoon)");
+                          setGiaSoi(g3k.giaSoi || GIA_SOI_CHUAN);
+                          setDinhMucSoi(g3k.dinhMucSoi || 1.0);
+                          setHaoHutSoi(g3k.haoHutSoi || 0);
+                          setVatSoi(g3k.vatSoi || 0);
+                          setNccDet(g3k.nccDet || "CT TNHH SX TM Dệt May Hải Dương");
+                          setKieuDet(g3k.kieuDet || nextVt.loai || "Cá sấu 4 chiều (Pique)");
+                          setGiaDet(g3k.giaDet || GIA_DET_CHUAN);
+                          setHaoHutDet(g3k.haoHutDet || 0);
+                          setVatDet(g3k.vatDet || 0);
+                          setNccNhuom(g3k.nccNhuom || "CT TNHH MTV Dệt Nhuộm Thái Thành");
+                          setKieuNhuom(g3k.kieuNhuom || "Nhuộm cao áp OZ chống nhiễm màu");
+                          setGiaNhuom(g3k.giaNhuom || 22000);
+                          setPhuPhiNhuom(g3k.phuPhiNhuom || 0);
+                          setHaoHutNhuom(g3k.haoHutNhuom || 0);
+                          setVatNhuom(g3k.vatNhuom || 0);
                         }
                       }}
                       className="text-xs font-bold py-0.5 px-2 rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-800 text-teal-900 dark:text-teal-200 focus:outline-none focus:ring-1 focus:ring-teal-500"
