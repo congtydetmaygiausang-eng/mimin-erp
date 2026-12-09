@@ -30,7 +30,8 @@ import CustomerAddToCartModal from "@/components/danh-muc-sp/CustomerAddToCartMo
 import { layDanhMucKhoThanhPham, layTonKhoTheoSanPham, layTonKhoTheoSanPhamSync, layDanhMucKhoThanhPhamSync, type DanhMucKhoThanhPham, type KenhBanKho, type TonKhoTheoSanPham } from "@/lib/data/ton-kho-theo-mau";
 import { useKHSX } from "@/lib/data/khsx-store";
 import { useSession } from "@/components/session-provider";
-import { supabase } from "@/lib/supabase/client";
+import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
+import { checkSupabase } from "@/lib/supabase/sync-helper";
 
 const FILTER_TABS = [
   { id: "all", label: "Tất cả", icon: Sparkles },
@@ -109,58 +110,99 @@ export default function DanhMucSanPhamPage() {
     });
   }, [user?.id]);
 
-  // Provider dữ liệu chỉ mount 1 lần ở gốc app (không remount khi chuyển
-  // trang bằng router) - nếu không tự gọi refresh() ở đây, vào lại trang
-  // này sau khi đã ở trang khác sẽ thấy dữ liệu cũ, phải F5 mới cập nhật.
+  // Đồng bộ dữ liệu realtime đa thiết bị từ Supabase (san_pham + kho_thanh_pham)
   useEffect(() => {
-    const fetchKhoData = () => {
-      refresh();
+    let cancelled = false;
+    let lastSyncAt = 0;
+
+    const fetchKhoData = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastSyncAt < 800) return;
+      lastSyncAt = now;
+
+      void refresh();
       Promise.all([layTonKhoTheoSanPham(), layDanhMucKhoThanhPham()])
         .then(([stock, catalog]) => {
+          if (cancelled) return;
           setTonKho(stock);
           setDanhMucKho(catalog);
         })
         .catch(() => {
+          if (cancelled) return;
           setTonKho({});
           setDanhMucKho({});
         });
     };
 
-    refresh();
-    fetchKhoData();
+    fetchKhoData(true);
 
     // Lắng nghe thay đổi realtime từ Supabase giữa các thiết bị (kho_thanh_pham & san_pham)
     let channel: any = null;
+    let hasSubscribedOnce = false;
     if (supabase) {
+      const channelName = `danh-muc-sp-cross-device-${Math.random().toString(36).slice(2, 7)}`;
       channel = supabase
-        .channel("danh-muc-sp-cross-device-sync")
+        .channel(channelName)
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "kho_thanh_pham" },
           () => {
-            fetchKhoData();
+            fetchKhoData(true);
           }
         )
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "san_pham" },
           () => {
-            refresh();
-            fetchKhoData();
+            fetchKhoData(true);
           }
         )
-        .subscribe();
+        .subscribe((status: string) => {
+          if (status === "SUBSCRIBED") {
+            if (hasSubscribedOnce) fetchKhoData(true);
+            hasSubscribedOnce = true;
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            fetchKhoData(true);
+          }
+        });
     }
+
+    const handleLocalRefresh = () => fetchKhoData(true);
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      fetchKhoData(true);
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "mimin_kho_thanh_pham_v2" || e.key === "mimin_danh_muc_v2") {
+        fetchKhoData(true);
+      }
+    };
 
     if (typeof window !== "undefined") {
-      window.addEventListener("mimin:kho-thanh-pham-changed", fetchKhoData);
-      window.addEventListener("mimin:danh-muc-sp-changed", fetchKhoData);
+      window.addEventListener("mimin:kho-thanh-pham-changed", handleLocalRefresh);
+      window.addEventListener("mimin:danh-muc-sp-changed", handleLocalRefresh);
+      window.addEventListener("focus", handleVisibilityOrFocus);
+      window.addEventListener("online", handleLocalRefresh);
+      window.addEventListener("storage", handleStorage);
+      document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     }
 
+    const pollTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible" && !cancelled) {
+        fetchKhoData(false);
+      }
+    }, 45_000);
+
     return () => {
+      cancelled = true;
+      clearInterval(pollTimer);
       if (typeof window !== "undefined") {
-        window.removeEventListener("mimin:kho-thanh-pham-changed", fetchKhoData);
-        window.removeEventListener("mimin:danh-muc-sp-changed", fetchKhoData);
+        window.removeEventListener("mimin:kho-thanh-pham-changed", handleLocalRefresh);
+        window.removeEventListener("mimin:danh-muc-sp-changed", handleLocalRefresh);
+        window.removeEventListener("focus", handleVisibilityOrFocus);
+        window.removeEventListener("online", handleLocalRefresh);
+        window.removeEventListener("storage", handleStorage);
+        document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       }
       if (channel && supabase) {
         supabase.removeChannel(channel);
@@ -169,7 +211,7 @@ export default function DanhMucSanPhamPage() {
   }, [refresh]);
 
   const dsDongBo = useMemo<SanPham[]>(() => {
-    const deletedIds = getDeletedDanhMucSPIds();
+    const deletedIds = isSupabaseEnabled && checkSupabase() ? new Set<string>() : getDeletedDanhMucSPIds();
     const map = new Map(
       (dsSanPham || [])
         .filter(sp => {

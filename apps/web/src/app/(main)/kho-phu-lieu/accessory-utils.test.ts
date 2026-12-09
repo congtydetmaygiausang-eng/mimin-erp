@@ -11,8 +11,11 @@ import {
   hasLegacyReplacedAccessory,
   hydrateAccessoryNotesIntoList,
   isGenericFabricSwatchUrl,
+  isLegacyOldPlBoItem,
+  isLegacyReplacedAccessory,
   isStandardBoSku,
   isStandardNutSku,
+  isSyncedExtraBoItem,
   mergeAccessoryInventory,
   parseAccessoryNote,
   reconcileBoAndNutWithKhoVai,
@@ -497,12 +500,58 @@ test("reconcileBoAndNutWithKhoVai preserves stock, cleans legacy/deleted #29-#39
   assert.equal(result.skusToDeleteRemote.includes("BO-29"), true);
   assert.equal(result.skusToDeleteRemote.includes("PL-099"), true);
 
-  // Missing color VAI-34 added cleanly without duplicating VAI-31 (already PL-100)
+  // Missing color VAI-34 added cleanly with BO-34 SKU without duplicating VAI-31 (already PL-100)
   assert.equal(result.addedBoCount, 1);
   const addedDo112 = result.nextInventory.find((i) => i.mauSac === "ĐỎ 112");
   assert.ok(addedDo112, "Expected missing fabric color ĐỎ 112 to be added to Bo Cổ");
-  assert.equal(addedDo112?.maVT, "PL-101");
+  assert.equal(addedDo112?.maVT, "BO-34");
   assert.equal(addedDo112?.loai, "Bo cổ");
   assert.equal(addedDo112?.tenVT, "Bo Cổ Trơn - ĐỎ 112");
   assert.equal(result.nextInventory.filter((i) => i.mauSac === "XANH LÁ").length, 1);
+});
+
+test("legacy PL-001..PL-039 old BO items (#29-#67) are purged while synced BO-31+ & custom PL items survive F5", () => {
+  const standardCatalog: KhoAccessoryItem[] = [
+    {
+      maVT: "BO-01",
+      tenVT: "Bo Cổ Trơn - TRẮNG",
+      loai: "Bo cổ",
+      mauSac: "TRẮNG",
+      dvt: "bộ",
+      donGia: 6000,
+      tonKho: 820,
+      tonToiThieu: 0,
+    },
+  ];
+
+  // Confirm classification rules
+  assert.equal(isLegacyOldPlBoItem({ maVT: "PL-001", tenVT: "BO TRẮNG", loai: "Bo cổ" }), true);
+  assert.equal(isLegacyOldPlBoItem({ maVT: "PL-039", tenVT: "BO ĐỎ", loai: "Bo cổ" }), true);
+  assert.equal(isLegacyOldPlBoItem({ maVT: "PL-005", tenVT: "Chỉ may", loai: "Chỉ may" }), false);
+  assert.equal(isLegacyOldPlBoItem({ maVT: "PL-071", tenVT: "Bo cổ phối sọc trắng", loai: "Bo cổ" }), false);
+  assert.equal(isSyncedExtraBoItem({ maVT: "BO-31", tenVT: "Bo Cổ Trơn - XANH LÁ", loai: "Bo cổ" }), true);
+  assert.equal(isLegacyReplacedAccessory({ maVT: "BO-31", tenVT: "Bo Cổ Trơn - XANH LÁ", loai: "Bo cổ" }), false);
+  assert.equal(isLegacyReplacedAccessory({ maVT: "PL-003", tenVT: "BO CAFE", loai: "Bo cổ" }), true);
+
+  const phase1 = buildRemoteAccessoryRows({
+    remoteRows: [
+      { sku: "BO-01", ten_vt: "Bo Cổ Trơn - TRẮNG", loai_chi_tiet: "Bo cổ", mau_sac: "TRẮNG", dvt: "bộ", don_gia: 6000, ton_kho: 820 },
+      { sku: "BO-31", ten_vt: "Bo Cổ Trơn - XANH LÁ", loai_chi_tiet: "Bo cổ", mau_sac: "XANH LÁ", dvt: "bộ", don_gia: 6000, ton_kho: 50 },
+      { sku: "PL-001", ten_vt: "BO TRẮNG", loai_chi_tiet: "Bo cổ", mau_sac: "", dvt: "bộ", don_gia: 6000, ton_kho: 320 },
+      { sku: "PL-003", ten_vt: "BO CAFE", loai_chi_tiet: "Bo cổ", mau_sac: "", dvt: "bộ", don_gia: 6000, ton_kho: 400 },
+      { sku: "PL-039", ten_vt: "BO ĐEN", loai_chi_tiet: "Bo cổ", mau_sac: "", dvt: "bộ", don_gia: 6000, ton_kho: 0 },
+      { sku: "PL-071", ten_vt: "Bo cổ phối sọc trắng", loai_chi_tiet: "Bo cổ", mau_sac: "TRẮNG", dvt: "bộ", don_gia: 6000, ton_kho: 120 },
+    ],
+    standardCatalog,
+    cachedMap: new Map(),
+    cachedImagesMap: {},
+  });
+
+  const skus = phase1.map((i) => i.maVT);
+  assert.equal(skus.includes("BO-01"), true);
+  assert.equal(skus.includes("BO-31"), true);
+  assert.equal(skus.includes("PL-071"), true);
+  assert.equal(skus.includes("PL-001"), false);
+  assert.equal(skus.includes("PL-003"), false);
+  assert.equal(skus.includes("PL-039"), false);
 });

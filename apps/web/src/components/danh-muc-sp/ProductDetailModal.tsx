@@ -6,6 +6,7 @@ import type { SanPham } from "@/lib/data/danh-muc-sp-store";
 import { formatVNDShort } from "@/lib/data/real-data";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
 import type { TonKhoTheoSize } from "@/lib/data/ton-kho-theo-mau";
+import { resolveProductDisplayMedia } from "./product-media-utils";
 
 interface ProductDetailModalProps {
   sp: SanPham | null;
@@ -47,6 +48,22 @@ export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddTo
     return sp.trangThai || "con-hang";
   }, [tonKhoTheoMau, tongTonKho, sp]);
 
+  const media = useMemo(() => resolveProductDisplayMedia(sp), [sp]);
+  const [selectedColorIndex, setSelectedColorIndex] = useState(media.initialColorIndex);
+  const [selectedImage, setSelectedImage] = useState(media.coverImage);
+  const [selectedVideo, setSelectedVideo] = useState(media.initialVideo);
+  const [viewingMode, setViewingMode] = useState<"video" | "image">(media.initialVideo ? "video" : "image");
+  const [showFullScreen, setShowFullScreen] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const fsVideoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    setSelectedColorIndex(media.initialColorIndex);
+    setSelectedImage(media.coverImage);
+    setSelectedVideo(media.initialVideo);
+    setViewingMode(media.initialVideo ? "video" : "image");
+  }, [sp?.id, media.coverImage, media.initialColorIndex, media.initialVideo]);
+
   if (!sp) return null;
 
   const soSize = (sp.bangSize?.sizes || []).length;
@@ -54,15 +71,6 @@ export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddTo
   const trangThaiInfo = TRANG_THAI_LABELS[trangThai] || TRANG_THAI_LABELS["con-hang"];
   const loaiInfoLabel = LOAI_SP_LABELS[sp.loaiSP] || sp.loaiSP;
   const laHot = sp.id.endsWith("3") || sp.id.endsWith("7") || (sp.daBan && sp.daBan > 1000);
-
-  const [selectedColorIndex, setSelectedColorIndex] = useState(0);
-  const mainImage = sp.dsMau?.[0]?.img || sp.hinhAnh || "";
-  const [selectedImage, setSelectedImage] = useState(mainImage);
-  const [selectedVideo, setSelectedVideo] = useState(sp.dsMau?.find(m => m.img === selectedImage)?.video || sp.dsMau?.[0]?.video || "");
-  const [viewingMode, setViewingMode] = useState<"video" | "image">(selectedVideo ? "video" : "image");
-  const [showFullScreen, setShowFullScreen] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const fsVideoRef = useRef<HTMLVideoElement>(null);
   const selectedColor = sp.dsMau?.[selectedColorIndex];
 
   if (!mounted) return null;

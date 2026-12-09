@@ -4,7 +4,11 @@
 // dùng để hiện "Số lượng" thật trên card sản phẩm (Danh mục sản phẩm), thay
 // cho số giả (random/công thức sin) trước đây. Chỉ cộng các dòng còn tồn
 // (trang_thai = "con") - dòng đã xuất kho không tính vào tồn hiện tại.
-import { supabaseFetchAllRaw, checkSupabase } from "@/lib/supabase/sync-helper";
+import {
+  supabaseFetchAllRawWithStatus,
+  checkSupabase,
+} from "@/lib/supabase/sync-helper";
+import { filterOutDuplicateWorkflowKhoRows } from "./cross-device-product-sync";
 
 export type TonKhoTheoSize = { size: string; sl: number }[];
 /** Map: mã SP -> tên màu -> tồn theo từng size */
@@ -98,44 +102,59 @@ function extractImage(r: any): string {
   return r.img_quan || r.imgQuan || "";
 }
 
-export async function layTonKhoTheoSanPham(): Promise<TonKhoTheoSanPham> {
-  if (!checkSupabase()) return layTonKhoTheoSanPhamSync();
-  const rows = await supabaseFetchAllRaw<any>("kho_thanh_pham", "ngay_nhap", false);
-  const localKho = typeof window !== "undefined" ? JSON.parse(localStorage.getItem("mimin_kho_thanh_pham_v2") || "[]") : [];
-  const deletedIds = getDeletedKhoIds();
-  
-  // Hợp nhất dữ liệu: Supabase là Single Source of Truth
-  // Các sản phẩm đã có trên Supabase thì lấy hoàn toàn từ server, loại bỏ triệt để các dòng local cũ khác ID tránh nhân đôi số lượng
-  const rowsMap = new Map<string, any>();
-  const remoteProductCodes = new Set<string>();
-  if (rows && rows.length > 0) {
-    for (const r of rows) {
-      if (isRowDeleted(r, deletedIds)) continue;
-      const rawMa = String(r.ma_sp || r.maSP || "").trim().toUpperCase();
-      if (rawMa) remoteProductCodes.add(rawMa);
-      if (r.id) rowsMap.set(String(r.id), r);
-    }
-  }
-  if (localKho && localKho.length > 0) {
-    for (const r of localKho) {
-      if (isRowDeleted(r, deletedIds)) continue;
-      const rawMa = String(r.ma_sp || r.maSP || "").trim().toUpperCase();
-      if (rawMa && remoteProductCodes.has(rawMa)) continue; // Bỏ qua cache local nếu server đã có sản phẩm này
-      if (r.id && !rowsMap.has(String(r.id))) rowsMap.set(String(r.id), r);
-    }
-  }
-  const effectiveRows = rowsMap.size > 0 ? Array.from(rowsMap.values()) : (rows && rows.length > 0 ? rows : localKho);
+async function fetchAuthoritativeKhoRows(): Promise<any[]> {
+  if (!checkSupabase()) return layKhoLocalFallback();
 
-  // Tự động làm mới cache localStorage từ dữ liệu hợp nhất mới nhất
-  if (typeof window !== "undefined" && rows && rows.length > 0) {
+  const { rows, ok } = await supabaseFetchAllRawWithStatus<any>(
+    "kho_thanh_pham",
+    "ngay_nhap",
+    false,
+  );
+
+  if (!ok) {
+    return layKhoLocalFallback();
+  }
+
+  const authoritativeRows = filterOutDuplicateWorkflowKhoRows(
+    rows.map((r) => ({
+      ...r,
+      maSP: String(r.ma_sp || r.maSP || "").trim(),
+    })),
+  );
+
+  if (typeof window !== "undefined") {
     try {
-      localStorage.setItem("mimin_kho_thanh_pham_v2", JSON.stringify(effectiveRows));
+      localStorage.setItem(
+        "mimin_kho_thanh_pham_v2",
+        JSON.stringify(authoritativeRows),
+      );
     } catch {}
   }
 
+  return authoritativeRows;
+}
+
+function layKhoLocalFallback(): any[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const localKho = JSON.parse(
+      localStorage.getItem("mimin_kho_thanh_pham_v2") || "[]",
+    );
+    const deletedIds = getDeletedKhoIds();
+    return Array.isArray(localKho)
+      ? localKho.filter((r: any) => !isRowDeleted(r, deletedIds))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function layTonKhoTheoSanPham(): Promise<TonKhoTheoSanPham> {
+  if (!checkSupabase()) return layTonKhoTheoSanPhamSync();
+  const effectiveRows = await fetchAuthoritativeKhoRows();
+
   const result: TonKhoTheoSanPham = {};
   for (const r of effectiveRows) {
-    if (isRowDeleted(r, deletedIds)) continue;
     const rawMaSP = String(r.ma_sp || r.maSP || "").trim();
     if (!rawMaSP) continue;
     const maSPUpper = rawMaSP.toUpperCase();
@@ -210,34 +229,10 @@ export function layTonKhoTheoSanPhamSync(): TonKhoTheoSanPham {
 /** Nguồn phân phối dùng chung cho Danh mục SP: mẫu, màu, giá và kênh bán từ Kho thành phẩm. */
 export async function layDanhMucKhoThanhPham(): Promise<DanhMucKhoThanhPham> {
   if (!checkSupabase()) return layDanhMucKhoThanhPhamSync();
-  const rows = await supabaseFetchAllRaw<any>("kho_thanh_pham", "ngay_nhap", false);
-  const localKho = typeof window !== "undefined" ? JSON.parse(localStorage.getItem("mimin_kho_thanh_pham_v2") || "[]") : [];
-  const deletedIds = getDeletedKhoIds();
-  
-  // Hợp nhất dữ liệu: Supabase là Single Source of Truth
-  // Các sản phẩm đã có trên Supabase thì lấy hoàn toàn từ server, loại bỏ các dòng local cũ tránh nhân đôi số lượng
-  const rowsMap = new Map<string, any>();
-  const remoteProductCodes = new Set<string>();
-  if (rows && rows.length > 0) {
-    for (const r of rows) {
-      if (isRowDeleted(r, deletedIds)) continue;
-      const rawMa = String(r.ma_sp || r.maSP || "").trim().toUpperCase();
-      if (rawMa) remoteProductCodes.add(rawMa);
-      if (r.id) rowsMap.set(String(r.id), r);
-    }
-  }
-  if (localKho && localKho.length > 0) {
-    for (const r of localKho) {
-      if (isRowDeleted(r, deletedIds)) continue;
-      const rawMa = String(r.ma_sp || r.maSP || "").trim().toUpperCase();
-      if (rawMa && remoteProductCodes.has(rawMa)) continue; // Bỏ qua cache local nếu server đã có sản phẩm này
-      if (r.id && !rowsMap.has(String(r.id))) rowsMap.set(String(r.id), r);
-    }
-  }
-  const effectiveRows = rowsMap.size > 0 ? Array.from(rowsMap.values()) : (rows && rows.length > 0 ? rows : localKho);
-
-  const uniqueRows = (Array.from(new Map(effectiveRows.map((r: any) => [r.id, r])).values()) as any[])
-    .filter(r => !isRowDeleted(r, deletedIds));
+  const effectiveRows = await fetchAuthoritativeKhoRows();
+  const uniqueRows = Array.from(
+    new Map(effectiveRows.map((r: any) => [r.id || `${r.ma_sp || r.maSP}-${r.mau}`, r])).values(),
+  ) as any[];
 
   const result: DanhMucKhoThanhPham = {};
   for (const r of uniqueRows) {

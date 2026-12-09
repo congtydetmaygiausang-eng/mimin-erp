@@ -234,6 +234,7 @@ export default function KhoPhuLieuPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const loadSeqRef = useRef(0);
   const lastRemoteTriggerAtRef = useRef(0);
+  const hasAutoReconciledRef = useRef(false);
 
   const handleSetViewMode = (mode: "list" | "card") => {
     setViewMode(mode);
@@ -484,7 +485,9 @@ export default function KhoPhuLieuPage() {
           setRemoteAllSkus(allSkus);
         }
 
+        let latestInventory = fastMerged;
         if (hydratedNoteSkus.size > 0) {
+          latestInventory = hydrateAccessoryNotesIntoList(fastMerged, hydratedNoteSkus, remoteNotesMap);
           setInventory((prev) => {
             const hydrated = hydrateAccessoryNotesIntoList(prev, hydratedNoteSkus, remoteNotesMap);
             if (hydrated !== prev) {
@@ -499,6 +502,75 @@ export default function KhoPhuLieuPage() {
             writeImagesCache(nextImages);
             return hydrated;
           });
+        }
+
+        // Pha 3 (1 lần/phiên): Tự dọn mã bo cũ (PL-001..PL-040 "BO ...", B2D-*) trên Supabase
+        // và tự bổ sung màu bo còn thiếu theo toàn bộ màu vải hiện có trong Kho Vải Thành Phẩm.
+        if (!hasAutoReconciledRef.current && mounted && seq === loadSeqRef.current) {
+          hasAutoReconciledRef.current = true;
+          const legacySkus = remoteRows
+            .filter((row) =>
+              isLegacyReplacedAccessory({
+                maVT: String(row.sku || ""),
+                tenVT: row.ten_vt || "",
+                loai: row.loai_chi_tiet || "",
+              })
+            )
+            .map((row) => String(row.sku || "").trim().toUpperCase())
+            .filter(Boolean);
+
+          if (legacySkus.length > 0) {
+            for (const sku of legacySkus) addDeletedSku(sku);
+            lastRemoteTriggerAtRef.current = Date.now();
+            for (let i = 0; i < legacySkus.length; i += 50) {
+              await supabase!.from("kho").delete().in("sku", legacySkus.slice(i, i + 50));
+            }
+          }
+
+          const { data: vaiRows, error: vaiErr } = await supabase!
+            .from("kho")
+            .select("sku, ten_vt, mau_sac, ghi_chu")
+            .eq("loai", "Vai")
+            .order("sku");
+
+          if (!vaiErr && vaiRows && vaiRows.length > 0 && mounted && seq === loadSeqRef.current) {
+            const reconciled = reconcileBoAndNutWithKhoVai({
+              currentInventory: latestInventory,
+              standardCatalog: KHO_VAT_TU,
+              fabrics: vaiRows as FabricSyncInput[],
+              deletedSkus: readDeletedSkus(),
+              remoteAllSkus: allSkus.length > 0 ? allSkus : remoteSkus,
+            });
+
+            if (reconciled.addedBoCount > 0 || legacySkus.length > 0) {
+              setInventory(reconciled.nextInventory);
+              writeInventoryCache(reconciled.nextInventory);
+
+              const nextImages: Record<string, string> = { ...inventoryImages };
+              for (const sku of legacySkus) delete nextImages[sku];
+              for (const item of reconciled.nextInventory) {
+                const img = item.hinhAnh || readSharedImage(item.ghiChu);
+                if (img) nextImages[item.maVT] = img;
+              }
+              setInventoryImages(nextImages);
+              writeImagesCache(nextImages);
+
+              const newlyAdded = reconciled.upsertedItems.filter(
+                (item) => !latestInventory.some((cur) => cur.maVT.toUpperCase() === item.maVT.toUpperCase())
+              );
+              if (newlyAdded.length > 0) {
+                lastRemoteTriggerAtRef.current = Date.now();
+                for (const item of newlyAdded) {
+                  await supabase!
+                    .from("kho")
+                    .upsert(buildKhoPhuLieuUpdatePayload(item), { onConflict: "sku" });
+                }
+                setRemoteAllSkus((prev) =>
+                  Array.from(new Set([...prev, ...newlyAdded.map((i) => i.maVT)]))
+                );
+              }
+            }
+          }
         }
       } catch (err) {
         console.warn("[KhoPhuLieu] loadRemote exception:", err);

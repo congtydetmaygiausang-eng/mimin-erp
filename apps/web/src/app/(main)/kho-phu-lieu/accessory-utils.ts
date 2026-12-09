@@ -145,25 +145,71 @@ export function isStandardNutSku(sku: string): boolean {
 }
 
 /**
- * Identifies legacy auto-generated `BO-*` / `B2D-*` / `NUT-*` SKUs outside the
- * standard 28-color range so custom `PL-*` items remain intact even when their
- * category is `"Bo cổ"` or `"Nút"`.
+ * Checks whether an accessory row is a legacy `PL-001..PL-040` old-format Bo Cổ item
+ * (e.g. `PL-001 BO TRẮNG` .. `PL-039`, shown as `#29..#67` before Bo standardization).
  */
-export function isLegacyReplacedAccessory(item: Pick<KhoAccessoryItem, "maVT">): boolean {
+export function isLegacyOldPlBoItem(
+  item: Pick<KhoAccessoryItem, "maVT"> &
+    Partial<Pick<KhoAccessoryItem, "tenVT" | "loai" | "ghiChu">>
+): boolean {
+  const sku = (item.maVT || "").trim().toUpperCase();
+  if (!/^PL-0(?:0[1-9]|[1-3][0-9]|40)$/.test(sku)) return false;
+
+  const ten = (item.tenVT || "").trim();
+  const loai = (item.loai || "").trim().toLowerCase();
+  const ghiChu = (item.ghiChu || "").trim().toLowerCase();
+  if (/^bo\s+cổ\s+trơn\s*-/i.test(ten) || ghiChu.includes("đồng bộ từ vải")) {
+    return false;
+  }
+
+  return (
+    loai.includes("bo cổ") ||
+    loai.includes("bo co") ||
+    /^BO(?:\s+|-|$)/i.test(ten)
+  );
+}
+
+/**
+ * Checks whether an accessory row is an extended fabric-synced `BO-29+` Bo Cổ slot.
+ */
+export function isSyncedExtraBoItem(
+  item: Pick<KhoAccessoryItem, "maVT"> &
+    Partial<Pick<KhoAccessoryItem, "tenVT" | "loai" | "ghiChu">>
+): boolean {
+  const sku = (item.maVT || "").trim().toUpperCase();
+  if (!/^BO-(?:29|[3-9]\d|[1-9]\d{2,})$/.test(sku)) return false;
+  const ten = (item.tenVT || "").trim();
+  const ghiChu = (item.ghiChu || "").trim().toLowerCase();
+  return /^bo\s+cổ\s+trơn\s*-/i.test(ten) || ghiChu.includes("đồng bộ từ vải");
+}
+
+/**
+ * Identifies legacy auto-generated `BO-*` / `B2D-*` / `NUT-*` / legacy `PL-001..PL-040` Bo
+ * entries outside the standard & fabric-synced Bo structure so custom `PL-*` items
+ * (`>= PL-041` or non-Bo items) remain intact.
+ */
+export function isLegacyReplacedAccessory(
+  item: Pick<KhoAccessoryItem, "maVT"> &
+    Partial<Pick<KhoAccessoryItem, "tenVT" | "loai" | "ghiChu">>
+): boolean {
   const sku = (item.maVT || "").trim().toUpperCase();
   if (!sku) return false;
   if (sku.startsWith("B2D-")) return true;
-  if (sku.startsWith("BO-") && !isStandardBoSku(sku)) return true;
+  if (isLegacyOldPlBoItem(item)) return true;
+  if (sku.startsWith("BO-") && !isStandardBoSku(sku) && !isSyncedExtraBoItem(item)) return true;
   if (sku.startsWith("NUT-") && !isStandardNutSku(sku)) return true;
   return false;
 }
 
 /**
- * Returns true if cached inventory still contains legacy `BO-*`/`B2D-*`/`NUT-*`
- * entries that should be cleaned into the 28-standard structure.
+ * Returns true if cached inventory still contains legacy `BO-*`/`B2D-*`/`NUT-*`/legacy `PL-*` Bo
+ * entries that should be cleaned into the fabric-synced structure.
  */
 export function hasLegacyReplacedAccessory(
-  list: Iterable<Pick<KhoAccessoryItem, "maVT">>
+  list: Iterable<
+    Pick<KhoAccessoryItem, "maVT"> &
+      Partial<Pick<KhoAccessoryItem, "tenVT" | "loai" | "ghiChu">>
+  >
 ): boolean {
   for (const item of list) {
     if (isLegacyReplacedAccessory(item)) return true;
@@ -863,13 +909,31 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
   }
 
   const addedBoItems: T[] = [];
+  const nextSyncedBoSku = (fabricSku: string): string => {
+    const match = (fabricSku || "").trim().toUpperCase().match(/^VAI-(\d+)$/);
+    if (match) {
+      const num = Number(match[1]);
+      if (Number.isFinite(num) && num >= 29) {
+        const candidate = `BO-${String(num).padStart(2, "0")}`;
+        if (!knownSkus.has(candidate)) {
+          return candidate;
+        }
+      }
+    }
+    let seq = 29;
+    while (knownSkus.has(`BO-${String(seq).padStart(2, "0")}`)) {
+      seq += 1;
+    }
+    return `BO-${String(seq).padStart(2, "0")}`;
+  };
+
   for (const fabric of fabrics) {
     const colorName = resolveFabricSyncColorName(fabric);
     const colorKey = normalizeAccessoryColorKey(colorName);
     if (!colorKey || coveredBoColors.has(colorKey)) continue;
 
     coveredBoColors.add(colorKey);
-    const newSku = computeNextAccessoryCode(knownSkus, currentInventory.length + addedBoItems.length);
+    const newSku = nextSyncedBoSku(fabric.sku);
     knownSkus.add(newSku);
 
     const fabricImg =
@@ -899,7 +963,13 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
     deletedSet
   );
 
-  const upsertedItems = [...syncedBo, ...syncedNut, ...addedBoItems];
+  // Also ensure any preserved `BO-29+` items whose color stays valid are refreshed
+  const upsertedItems = [
+    ...syncedBo,
+    ...syncedNut,
+    ...preservedOthers.filter(isSyncedExtraBoItem),
+    ...addedBoItems,
+  ];
   const cleanedCount = currentInventory.filter((item) => isLegacyReplacedAccessory(item)).length;
 
   return {

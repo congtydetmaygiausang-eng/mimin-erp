@@ -6,6 +6,7 @@ import { useDanhMucSP, type SanPham } from "@/lib/data/danh-muc-sp-store";
 import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
 import { type SizeRatioPreset, SIZE_RATIO_PRESETS, loadSharedSizeRatioPresets, buildCustomSizeRatioPreset, saveSharedSizeRatioPreset } from "@/lib/size-ratio-presets";
 import { uploadProductFile } from "@/lib/product-upload";
+import { resolveProductDisplayMedia } from "./product-media-utils";
 
 interface ProductFormModalProps {
   onClose: () => void;
@@ -103,6 +104,10 @@ export default function ProductFormModal({ onClose, onSave, initialData }: Produ
   const [giaTikTok, setGiaTikTok] = useState(initialData?.giaTikTok || 0);
   const [giaShopee, setGiaShopee] = useState(initialData?.giaShopee || 0);
 
+  const [selectedCoverImg, setSelectedCoverImg] = useState<string>(
+    () => resolveProductDisplayMedia(initialData).coverImage
+  );
+
   const handlePhanBoTongTonKho = (newTotal: number) => {
     if (dsMau.length === 0) return;
     if (dsMau.length === 1) {
@@ -199,7 +204,14 @@ export default function ProductFormModal({ onClose, onSave, initialData }: Produ
       ghiChu: ghiChu || (initialData ? initialData.ghiChu : ""),
       trangThai: initialData?.trangThai || "con-hang",
       ngayTao: initialData?.ngayTao || new Date().toISOString().substring(0, 10),
-      hinhAnh: dsMau.find(m => m.img)?.img || initialData?.hinhAnh || "",
+      hinhAnh: (() => {
+        const validVariantImgs = new Set(dsMau.map((m) => (m.img || "").trim()).filter(Boolean));
+        const firstVariantImg = dsMau.find((m) => (m.img || "").trim())?.img?.trim() || "";
+        if (selectedCoverImg && (validVariantImgs.has(selectedCoverImg) || !firstVariantImg)) {
+          return selectedCoverImg;
+        }
+        return firstVariantImg || initialData?.hinhAnh || "";
+      })(),
     };
 
     setIsSubmitting(true);
@@ -517,11 +529,31 @@ export default function ProductFormModal({ onClose, onSave, initialData }: Produ
                             const file = e.target.files?.[0];
                             if (!file) return;
                             uploadProductFile(file, "mau-anh").then((url) => {
+                              const prevImg = dsMau[i]?.img;
                               const n = [...dsMau]; n[i].img = url; setDsMau(n);
+                              if (!selectedCoverImg || (prevImg && selectedCoverImg === prevImg)) {
+                                setSelectedCoverImg(url);
+                              }
                             }).catch((err) => toast.error(err instanceof Error ? err.message : "Không upload được ảnh"));
                           }}
                         />
                       </div>
+                      {m.img && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCoverImg(m.img)}
+                          className={`text-[10px] font-bold px-1.5 py-1 rounded-lg border transition cursor-pointer ${
+                            (selectedCoverImg ? selectedCoverImg === m.img : i === dsMau.findIndex((x) => Boolean(x.img)))
+                              ? "bg-cyan-600 text-white border-cyan-600 shadow-2xs"
+                              : "bg-white text-slate-600 border-slate-300 hover:border-cyan-500 hover:text-cyan-700"
+                          }`}
+                          title="Chọn làm ảnh đại diện hiển thị ngoài Danh mục sản phẩm"
+                        >
+                          {(selectedCoverImg ? selectedCoverImg === m.img : i === dsMau.findIndex((x) => Boolean(x.img)))
+                            ? "✓ Ảnh đại diện"
+                            : "Đặt đại diện"}
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex flex-col gap-1 w-[5.25rem]">
