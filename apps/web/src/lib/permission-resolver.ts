@@ -88,8 +88,8 @@ export function can(
 
   // 2. Check data scope theo phòng ban
   const scope = PHONG_BAN_DATA_SCOPE[ctx.phongBan || "khac"];
-  // Empty array = all modules
-  if (scope.length === 0) return true;
+  // Empty array or unmapped department = follow base module permissions
+  if (!scope || scope.length === 0) return true;
 
   return scope.includes(module);
 }

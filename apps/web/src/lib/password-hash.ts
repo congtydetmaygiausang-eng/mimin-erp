@@ -54,6 +54,7 @@ export const PRECOMPUTED_HASHES: Record<string, string> = {
   "vy123": "7d8ead538a924ee16181c2e465494ba94bff800cfa4a99ac7b12157c83cbd5d6",
   "hau123": "37e0b769b63bcafda158b9a7439bd211af2b425b077f59cb2dac846d93033484",
   "vi123": "d50815d21cf43dea05989d704b9073d089771e6f88ed9c34a754cf4552977a86",
+  "yenhoa123": "f2a8c99c0be3cc9b1d1abd6670e4f63a4cf3d0e779a0b37addbe127d661f9449",
 };
 
 /**

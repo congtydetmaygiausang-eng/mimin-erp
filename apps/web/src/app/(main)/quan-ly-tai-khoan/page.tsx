@@ -40,7 +40,7 @@ const ROLE_OPTIONS = ALL_ROLES;
 
 // Phong ban
 const PHONG_BAN_OPTIONS = [
-  "ban-giam-doc", "ban-dieu-hanh", "ke-toan", "ban-content", "ban-kho",
+  "ban-giam-doc", "ban-dieu-hanh", "ke-toan", "kinh-doanh", "ban-content", "ban-kho",
   "to-cat", "to-may", "to-khuy-nut", "to-ui", "to-dong-goi",
   "ban-qc", "doi-tac", "khac",
 ] as const;
@@ -49,6 +49,7 @@ const PHONG_BAN_LABELS: Record<string, string> = {
   "ban-giam-doc": "Ban Giám Đốc",
   "ban-dieu-hanh": "Điều Hành SX",
   "ke-toan": "Kế Toán",
+  "kinh-doanh": "Kinh Doanh / Bán Hàng",
   "ban-content": "Content / Media",
   "ban-kho": "Kho Vải & Phụ Liệu",
   "to-cat": "Tổ Cắt",
@@ -65,6 +66,7 @@ const PHONG_BAN_COLORS: Record<string, string> = {
   "ban-giam-doc": "bg-rose-500",
   "ban-dieu-hanh": "bg-violet-500",
   "ke-toan": "bg-blue-500",
+  "kinh-doanh": "bg-emerald-500",
   "ban-content": "bg-pink-500",
   "ban-kho": "bg-amber-500",
   "to-cat": "bg-cyan-500",
@@ -81,6 +83,7 @@ const PHONG_BAN_TO_BO_PHAN: Record<string, string> = {
   "ban-giam-doc": "Quản lý",
   "ban-dieu-hanh": "Quản lý",
   "ke-toan": "Kế toán",
+  "kinh-doanh": "Kinh doanh",
   "ban-content": "Kinh doanh",
   "ban-kho": "Kho vận",
   "to-cat": "Sản xuất",
@@ -96,7 +99,7 @@ const PHONG_BAN_TO_BO_PHAN: Record<string, string> = {
 const BO_PHAN_TO_PHONG_BAN: Record<string, string> = {
   "Quản lý": "ban-dieu-hanh",
   "Kế toán": "ke-toan",
-  "Kinh doanh": "ban-content",
+  "Kinh doanh": "kinh-doanh",
   "Kho vận": "ban-kho",
   "Sản xuất": "to-may",
   "QC": "ban-qc",

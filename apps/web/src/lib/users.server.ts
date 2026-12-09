@@ -140,6 +140,20 @@ export const USERS_FULL: UserAccountFull[] = [
     sdt: "",
     isActive: true,
   },
+  {
+    id: "yenhoa",
+    maNV: "NV-018",
+    email: "yenhoa@mimin.vn",
+    password: "yenhoa123",
+    name: "Nguyễn Thị Yến Hoa",
+    role: "sales",
+    chucVu: "Bán hàng",
+    phongBan: "kinh-doanh",
+    nhom: "kinh-doanh",
+    laCongNhan: false,
+    sdt: "0395065827",
+    isActive: true,
+  },
 ];
 
 export function findUserByEmailFull(email: string): UserAccountFull | undefined {
