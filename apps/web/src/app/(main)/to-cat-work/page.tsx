@@ -13,6 +13,7 @@ import { soLuongDatCuaCongDoan } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage } from "@/lib/production-stage-order";
 import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
 import { computeToCatMetrics, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
+import { buildForwardToInTheuWarning } from "@/lib/in-theu-logic";
 import { reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { usePhanCong } from "@/lib/data/cong-no-store";
@@ -223,6 +224,24 @@ export default function CongViecCatPage() {
         toast.error(plan.error, { duration: 6000 });
       }
       return false;
+    }
+
+    const forwardWarn = buildForwardToInTheuWarning(workingLc, plan.nextInfo.stages);
+    if (forwardWarn && !window.confirm(forwardWarn)) {
+      return false;
+    }
+
+    const nextStageIds = new Set(plan.nextInfo.stages.map((s) => s.id));
+    const needsNextInit = (workingLc.phanCong || []).some(
+      (s: any) => nextStageIds.has(s.id) && (!s.trangThaiCD || s.trangThaiCD === "chua_bat_dau")
+    );
+    if (needsNextInit && user) {
+      const normalizedPhanCong = (workingLc.phanCong || []).map((s: any) =>
+        nextStageIds.has(s.id) && (!s.trangThaiCD || s.trangThaiCD === "chua_bat_dau")
+          ? { ...s, trangThaiCD: "cho_giao" as TrangThaiCongDoan }
+          : s
+      );
+      await suaLenhCat(workingLc.id, { phanCong: normalizedPhanCong }, user as any);
     }
 
     const nextOrderStatus = !workingLc.trangThai || workingLc.trangThai === "Nhap" || workingLc.trangThai === "DaTao"

@@ -14,7 +14,7 @@ import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, 
 import { BrandLogoBadge } from "./BrandLogoBadge";
 import { formatVND } from "@/lib/data/real-data";
 import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
-import { isMayStage } from "@/lib/production-stage-order";
+import { isInTheuStage, isMayStage } from "@/lib/production-stage-order";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
@@ -25,6 +25,7 @@ import ChonPhieuInModal from "./ChonPhieuInModal";
 import { LenhCatSummaryModal, type LenhCatSummaryView } from "@/app/(main)/lenh-cat/components/LenhCatSummaryModal";
 import { resolveInTheuCellState } from "@/lib/in-theu-display";
 import { computeToCatMetrics, resolveToCatStageStatus } from "@/lib/to-cat-logic";
+import { computeInTheuMetrics } from "@/lib/in-theu-logic";
 
 export type StageKey =
   | "lenh-cat"
@@ -233,7 +234,7 @@ export function LenhCatListView({
   function getStageMetrics(lc: LenhCat) {
     const pc = getStagePC ? getStagePC(lc) : (lc.phanCong || []).find((p: any) => {
       if (stage === "cat") return p.id === "cat" || p.tenCongDoan?.toLowerCase().includes("cắt");
-      if (stage === "in-theu") return p.id === "in" || p.id === "theu" || p.id?.startsWith("in_theu") || p.tenCongDoan?.toLowerCase().includes("in") || p.tenCongDoan?.toLowerCase().includes("thêu");
+      if (stage === "in-theu") return isInTheuStage(p);
       if (stage === "may") return isMayStage(p) && sanSangChoCongDoan(lc, p);
       if (stage === "qc") return p.id === "qc" || p.tenCongDoan?.toLowerCase().includes("qc");
       if (stage === "khuy-nut") return p.id === "khuy_nut" || p.tenCongDoan?.toLowerCase().includes("khuy");
@@ -255,9 +256,18 @@ export function LenhCatListView({
     const hasCatEntered = catMetrics.hasCatEntered;
     const emptyColorNamesCount = catMetrics.emptyColorNamesCount;
 
+    const inTheuPCs =
+      stage === "in-theu"
+        ? (getTransferCheckPCs ? getTransferCheckPCs(lc) : (lc.phanCong || []).filter(isInTheuStage))
+        : [];
+    const inTheuMetrics =
+      stage === "in-theu" ? computeInTheuMetrics(lc, inTheuPCs.length > 0 ? inTheuPCs : (pc ? [pc] : [])) : null;
+
     // SL Đạt của khâu (riêng QC khi chưa chốt thì preview theo tổ May đã báo cáo)
-    let slHoanThanh = pc?.soLuongHoanThanh ?? (pc?.trangThaiCD === "hoan_thanh" ? (pc?.soLuong || slCatThucTe) : 0);
-    let slLoi = pc?.soLuongLoi || 0;
+    let slHoanThanh = inTheuMetrics
+      ? inTheuMetrics.slHoanThanh
+      : (pc?.soLuongHoanThanh ?? (pc?.trangThaiCD === "hoan_thanh" ? (pc?.soLuong || slCatThucTe) : 0));
+    let slLoi = inTheuMetrics ? inTheuMetrics.slLoi : (pc?.soLuongLoi || 0);
     if (stage === "qc" && pc?.trangThaiCD !== "hoan_thanh" && slHoanThanh === 0) {
       const mayStages = (lc.phanCong || []).filter((p: any) => isMayStage(p));
       if (mayStages.length > 0) {
@@ -279,6 +289,8 @@ export function LenhCatListView({
       else tt = "cho_giao";
     } else if (stage === "cat") {
       tt = resolveToCatStageStatus(lc, pc);
+    } else if (inTheuMetrics) {
+      tt = inTheuMetrics.tt;
     } else {
       const rawTT = pc?.trangThaiCD as any;
       if (rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao") {
@@ -1258,7 +1270,7 @@ export function LenhCatListView({
                           >
                             {lc.tenSP}
                           </div>
-                          {(stage === "lenh-cat" || stage === "cat") && metrics.emptyColorNamesCount > 0 && (
+                          {(stage === "lenh-cat" || stage === "cat" || stage === "in-theu") && metrics.emptyColorNamesCount > 0 && (
                             <span
                               className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200"
                               title="Có màu chưa nhập tên màu trong Lệnh cắt — nên cập nhật để tránh nhầm màu ở khâu sau"

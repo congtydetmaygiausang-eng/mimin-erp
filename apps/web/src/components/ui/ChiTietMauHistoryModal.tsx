@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from "react";
 import { X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
-import { productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
+import { isInTheuStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
+import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 import { congDoanKeTiep, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { applyStageColorEntries } from "@/lib/stage-color-input";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
@@ -64,43 +65,18 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
 
       currentPCs.forEach(pc => {
         const existingSizes = mau.tyLeSizeChiTiet?.[pc.id];
-        const savedColorEntry = pc.chiTietMau?.find((color: any) =>
-          typeof color.mauIdx === "number" && resolvedMauIndex >= 0
-            ? color.mauIdx === resolvedMauIndex
-            : color.mau === mau.ten
-        );
-        if (existingSizes && existingSizes.length > 0) {
+        const savedColorEntry = findColorEntryByIdxOrName(pc.chiTietMau, resolvedMauIndex, mau.ten);
+        const existingSum = tongSizes(existingSizes);
+        if (existingSizes && existingSizes.length > 0 && (existingSum > 0 || savedColorEntry || !isInTheuStage(pc))) {
           newSizeInputs[pc.id] = existingSizes.map(s => ({ ...s }));
-          newNhanInputs[pc.id] = savedColorEntry?.soLuongNhan ?? tongSizes(existingSizes);
+          newNhanInputs[pc.id] = savedColorEntry?.soLuongNhan ?? existingSum;
           return;
         }
 
-        // SL Nhận (số nhận vào khâu này) = số ĐẠT thật của khâu liền TRƯỚC -
-        // đây là thông tin hợp lệ (không phải giả định). Khâu đầu tiên (Cắt)
-        // thì SL nhận = SL dự kiến ban đầu.
         const myIdx = sortedPCs.findIndex(p => p.id === pc.id);
-        let slNhan = 0;
-        if (myIdx > 0) {
-          for (let i = myIdx - 1; i >= 0; i--) {
-            if (productionStageRank(sortedPCs[i]) >= productionStageRank(pc)) continue;
-            const prevSizes = mau.tyLeSizeChiTiet?.[sortedPCs[i].id];
-            if (prevSizes && prevSizes.length > 0) { slNhan = tongSizes(prevSizes); break; }
-          }
-        } else {
-          slNhan = tongSizes(mau.phanBoSize);
-        }
-
-        // SL ĐẠT (số size nhập ở khâu này) KHÔNG được mặc định = số nhận -
-        // từng khâu gia công đều có thể phát sinh lỗi/rớt số lượng, không có
-        // căn cứ gì để giả định "y nguyên số nhận". Chỉ khâu Cắt (đầu tiên)
-        // mới mặc định = SL dự kiến; các khâu sau để 0, bắt nhập số thực tế -
-        // tránh lặp lại lỗi từng xảy ra: Cắt chỉ ra 488 mà May áo/Ủi/Đóng gói
-        // lại tự hiện 496 (cao hơn cả số cắt được).
         const isQuan = pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần");
         let template = (isQuan ? mau.phanBoSizeQuan : mau.phanBoSize);
         if (!template || template.length === 0) template = mau.phanBoSize || [];
-        
-        // Nếu template trống, thử lấy size từ các khâu trước để làm sườn
         if (template.length === 0 && myIdx > 0) {
           for (let i = myIdx - 1; i >= 0; i--) {
             const pSizes = mau.tyLeSizeChiTiet?.[sortedPCs[i].id];
@@ -110,11 +86,38 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
             }
           }
         }
-        
-        // Nếu vẫn trống, lấy size từ bất kỳ khâu nào có dữ liệu
         if (template.length === 0 && mau.tyLeSizeChiTiet) {
-           const someSizes = Object.values(mau.tyLeSizeChiTiet).find(s => s && s.length > 0);
-           if (someSizes) template = someSizes;
+          const someSizes = Object.values(mau.tyLeSizeChiTiet).find(s => s && s.length > 0);
+          if (someSizes) template = someSizes;
+        }
+
+        // Khâu In/Thêu: Auto-Cascade lấy bằng số lượng cắt (nếu chưa lưu số liệu In/Thêu)
+        if (isInTheuStage(pc) && !savedColorEntry) {
+          const cascaded = buildInTheuInitialInputsFromCut({
+            lc,
+            mau,
+            mauIdx: resolvedMauIndex,
+            pc,
+            templateSizes: existingSizes && existingSizes.length > 0 ? existingSizes : template,
+          });
+          newSizeInputs[pc.id] = cascaded.sizes;
+          newNhanInputs[pc.id] = cascaded.slNhan;
+          return;
+        }
+
+        // SL Nhận (số nhận vào khâu này) = số ĐẠT thật của khâu liền TRƯỚC
+        let slNhan = 0;
+        if (myIdx > 0) {
+          for (let i = myIdx - 1; i >= 0; i--) {
+            if (productionStageRank(sortedPCs[i]) >= productionStageRank(pc)) continue;
+            const prevStage = sortedPCs[i];
+            const prevSizes = mau.tyLeSizeChiTiet?.[prevStage.id];
+            if (prevSizes && prevSizes.length > 0) { slNhan = tongSizes(prevSizes); break; }
+            const prevEntry = findColorEntryByIdxOrName(prevStage.chiTietMau, resolvedMauIndex, mau.ten);
+            if (prevEntry && prevEntry.soLuongDat > 0) { slNhan = prevEntry.soLuongDat; break; }
+          }
+        } else {
+          slNhan = tongSizes(mau.phanBoSize);
         }
 
         newSizeInputs[pc.id] = template.map(s => ({ size: s.size, sl: myIdx === 0 ? (s.sl || 0) : 0 }));
@@ -130,7 +133,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   if (!isOpen || !mau) return null;
 
   const historyPCs = previousProductionStages(lc.phanCong || [],
-    historyStage ? [{ id: historyStage, tenCongDoan: "" }] : currentPCs, mau)
+    historyStage ? [{ id: historyStage, tenCongDoan: "" }] : currentPCs, mau, resolvedMauIndex)
     .filter(pc => !currentPCs.some(current => current.id === pc.id));
 
   const handleSizeChange = (pcId: string, sizeIdx: number, sl: number) => {
@@ -304,7 +307,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                 Chi tiết màu{currentMauIndex >= 0 && (lc.dsMau?.length || 0) > 1 ? ` (${currentMauIndex + 1}/${lc.dsMau?.length})` : ""}
               </span>
               <h2 className="text-[22px] md:text-2xl font-black text-slate-800 leading-none mb-2">
-                <span className="bg-gradient-to-r from-teal-600 to-sky-600 bg-clip-text text-transparent drop-shadow-sm">{mau.ten}</span>
+                <span className="bg-gradient-to-r from-teal-600 to-sky-600 bg-clip-text text-transparent drop-shadow-sm">
+                  {(mau.ten || "").trim() || `Màu #${resolvedMauIndex + 1} (chưa đặt tên)`}
+                </span>
               </h2>
               <div className="flex items-center flex-wrap gap-2 text-[10px] md:text-sm font-bold tracking-wide">
                 <span className="bg-slate-50 text-slate-600 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-slate-200 shadow-sm">Mã vải: <span className="text-slate-800">{mau.maVai || "---"}</span></span>
@@ -330,7 +335,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
               <div className="flex flex-col gap-3 md:gap-4 pb-2">
                 {historyPCs.map(pc => {
                   const sizes = mau.tyLeSizeChiTiet?.[pc.id];
-                  const data = pc.chiTietMau?.find(c => c.mau === mau.ten);
+                  const data = findColorEntryByIdxOrName(pc.chiTietMau, resolvedMauIndex, mau.ten);
 
                   if (sizes && sizes.length > 0) {
                     const tong = tongSizes(sizes);
@@ -486,7 +491,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">{pc.nguoiTen || "Chưa giao"}</div>
                           <div className="mt-2 flex items-center gap-2">
                             <span className="px-2.5 py-0.5 rounded border border-teal-200/60 bg-teal-50 text-teal-700 text-[10px] font-black uppercase tracking-widest shadow-sm">
-                              Màu: {mau.ten}
+                              Màu: {(mau.ten || "").trim() || `#${resolvedMauIndex + 1}`}
                             </span>
                             {isHoanThanh && (
                               <span className="px-2.5 py-0.5 rounded border border-emerald-200 bg-emerald-100 text-emerald-700 text-[10px] font-black uppercase tracking-widest flex items-center gap-1">
@@ -496,9 +501,34 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                           </div>
                         </div>
                         
-                        <div className="flex flex-col items-start sm:items-end bg-slate-50 px-4 py-2 rounded-2xl border border-slate-100">
-                          <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-1">Tổng đạt</span>
-                          <span className="text-emerald-600 text-3xl font-black leading-none">{tongDat.toLocaleString()}</span>
+                        <div className="flex flex-col items-start sm:items-end gap-1.5">
+                          <div className="flex flex-col items-start sm:items-end bg-slate-50 px-4 py-2 rounded-2xl border border-slate-100">
+                            <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-1">Tổng đạt</span>
+                            <span className="text-emerald-600 text-3xl font-black leading-none">{tongDat.toLocaleString()}</span>
+                          </div>
+                          {!isHoanThanh && isInTheuStage(pc) && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => {
+                                const cascaded = buildInTheuInitialInputsFromCut({
+                                  lc,
+                                  mau,
+                                  mauIdx: resolvedMauIndex,
+                                  pc,
+                                  templateSizes: sizes,
+                                });
+                                if (cascaded.slNhan <= 0) return;
+                                setHasEditedCurrent(true);
+                                setSizeInputs(prev => ({ ...prev, [pc.id]: cascaded.sizes }));
+                                setNhanInputs(prev => ({ ...prev, [pc.id]: cascaded.slNhan }));
+                              }}
+                              className="text-[11px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-lg transition"
+                              title="Sao chép lại đúng số lượng theo size từ Tổ Cắt"
+                            >
+                              ↻ Lấy bằng SL Cắt
+                            </button>
+                          )}
                         </div>
                       </div>
 
