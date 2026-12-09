@@ -8,9 +8,69 @@ import {
 import { syncInventoryWithSupabase } from "./inventory-engine";
 
 const formatTonKhoVai = (tonKho: number) =>
-  new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(tonKho);
+  new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 3 }).format(tonKho);
 
-/** Số kg vải cần cho lệnh cắt, gộp theo từng mã vải: SL dự kiến × định mức (áo + quần). */
+const roundKg = (val: number): number =>
+  Math.round((Number(val) || 0) * 10000) / 10000;
+
+export type FabricStockRow = {
+  sku?: string;
+  ten_vt?: string | null;
+  ton_kho?: number | string | null;
+  don_gia?: number | string | null;
+};
+
+export type FabricShortageItem = {
+  maVT: string;
+  tenVT: string;
+  canKg: number;
+  daTruKg: number;
+  delta: number;
+  tonKho: number;
+  thieu: number;
+  colorLabels: string[];
+  missingInKho: boolean;
+};
+
+export type AtomicFabricStep = {
+  sku: string;
+  tenVT: string;
+  donGia: number;
+  tonCu: number;
+  thayDoi: number;
+  tonMoi: number;
+  nextDaTru: number;
+};
+
+export type AtomicFabricPlan = {
+  canProceed: boolean;
+  shortages: FabricShortageItem[];
+  updates: AtomicFabricStep[];
+  nextKhoDaTru: Record<string, number>;
+  shortageMessages: string[];
+};
+
+export type FabricStorageAdapter = {
+  fetchBySkus: (skus: string[]) => Promise<Record<string, { tonKho: number; tenVT?: string; donGia?: number }>>;
+  updateStock: (sku: string, nextTonKho: number, expectedMinDeduct?: number) => Promise<{ ok: boolean; error?: string }>;
+  insertTransaction: (tx: {
+    id: string;
+    ngay: string;
+    loai: "XUAT" | "NHAP";
+    loai_kho: "Vai";
+    ma_vt: string;
+    ten_vt: string;
+    so_luong: number;
+    don_vi: "kg";
+    don_gia: number;
+    thanh_tien: number;
+    nguoi_thuc_hien: string;
+    ghi_chu: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  deleteTransaction?: (id: string) => Promise<void>;
+};
+
+/** Số kg vải cần cho lệnh cắt, gộp theo từng mã vải: SL dự kiến × định mức (áo + quần nếu là Hàng Bộ). */
 export function tinhKgVaiCanTheoMaVai(
   dsMau: MauVai[],
   isBo: boolean
@@ -20,18 +80,472 @@ export function tinhKgVaiCanTheoMaVai(
     const sl = Number(m.slDuKien) || 0;
     if (sl <= 0) continue;
     const dmAo = Number(m.dinhMuc) || 0;
-    if (m.maVai && dmAo > 0) can[m.maVai] = (can[m.maVai] || 0) + sl * dmAo;
+    if (m.maVai && dmAo > 0) {
+      can[m.maVai] = roundKg((can[m.maVai] || 0) + sl * dmAo);
+    }
     const dmQuan = Number(m.dinhMucQuan) || 0;
     if (isBo && m.maVaiQuan && dmQuan > 0) {
-      can[m.maVaiQuan] = (can[m.maVaiQuan] || 0) + sl * dmQuan;
+      can[m.maVaiQuan] = roundKg((can[m.maVaiQuan] || 0) + sl * dmQuan);
     }
   }
   return can;
 }
 
 /**
+ * Thu thập nhãn màu ("Màu 1 (XÁM TRẮNG)") đang sử dụng mỗi mã vải để báo lỗi thiếu vật tư chính xác.
+ */
+function buildColorLabelsBySku(dsMau: MauVai[], isBo: boolean): Record<string, string[]> {
+  const map: Record<string, Set<string>> = {};
+  dsMau.forEach((m, idx) => {
+    const sl = Number(m.slDuKien) || 0;
+    if (sl <= 0) return;
+    const baseLabel = m.ten ? `Màu ${idx + 1} (${m.ten})` : `Màu ${idx + 1}`;
+    if (m.maVai && (Number(m.dinhMuc) || 0) > 0) {
+      if (!map[m.maVai]) map[m.maVai] = new Set();
+      map[m.maVai].add(baseLabel);
+    }
+    if (isBo && m.maVaiQuan && (Number(m.dinhMucQuan) || 0) > 0) {
+      if (!map[m.maVaiQuan]) map[m.maVaiQuan] = new Set();
+      map[m.maVaiQuan].add(baseLabel);
+    }
+  });
+  const res: Record<string, string[]> = {};
+  for (const [sku, set] of Object.entries(map)) {
+    res[sku] = Array.from(set);
+  }
+  return res;
+}
+
+export function formatFabricShortageMessage(item: FabricShortageItem): string {
+  const colorPrefix = item.colorLabels.length > 0 ? `${item.colorLabels.join(", ")} - ` : "";
+  const extraContext =
+    item.daTruKg > 0
+      ? ` (tổng định mức ${formatTonKhoVai(item.canKg)} kg, đã xuất ${formatTonKhoVai(item.daTruKg)} kg, cần xuất thêm ${formatTonKhoVai(item.delta)} kg)`
+      : "";
+  if (item.missingInKho) {
+    return `Thiếu vải ${colorPrefix}${item.tenVT} (${item.maVT}): Cần ${formatTonKhoVai(item.delta)} kg${extraContext}, chưa có mã này trong kho vải.`;
+  }
+  return `Thiếu vải ${colorPrefix}${item.tenVT} (${item.maVT}): Cần ${formatTonKhoVai(item.delta)} kg${extraContext}, kho chỉ còn ${formatTonKhoVai(item.tonKho)} kg (thiếu ${formatTonKhoVai(item.thieu)} kg).`;
+}
+
+/**
+ * Lập kế hoạch kiểm tra & trừ tồn kho vải theo nguyên tắc All-or-Nothing:
+ * Nếu BẤT KỲ mã vải nào không đủ tồn kho (`delta > tonKho`), `canProceed = false`
+ * và `updates = []` — TUYỆT ĐỐI không trừ bất kỳ mã vải nào.
+ */
+export function planAtomicFabricDeduction(args: {
+  canBySku: Record<string, number>;
+  khoDaTruCu?: Record<string, number>;
+  stockBySku: Record<string, { tonKho: number; tenVT?: string; donGia?: number } | undefined>;
+  colorLabelsBySku?: Record<string, string[]>;
+}): AtomicFabricPlan {
+  const {
+    canBySku,
+    khoDaTruCu = {},
+    stockBySku,
+    colorLabelsBySku = {},
+  } = args;
+
+  const nextKhoDaTru: Record<string, number> = { ...khoDaTruCu };
+  const shortages: FabricShortageItem[] = [];
+  const updates: AtomicFabricStep[] = [];
+
+  const allSkus = Array.from(
+    new Set([...Object.keys(canBySku), ...Object.keys(khoDaTruCu)])
+  );
+
+  for (const maVT of allSkus) {
+    const canKg = roundKg(canBySku[maVT] || 0);
+    const daTruKg = roundKg(khoDaTruCu[maVT] || 0);
+    const delta = roundKg(canKg - daTruKg);
+
+    if (Math.abs(delta) < 0.0001) {
+      nextKhoDaTru[maVT] = canKg;
+      continue;
+    }
+
+    const row = stockBySku[maVT];
+    if (!row) {
+      if (delta > 0) {
+        shortages.push({
+          maVT,
+          tenVT: maVT,
+          canKg,
+          daTruKg,
+          delta,
+          tonKho: 0,
+          thieu: delta,
+          colorLabels: colorLabelsBySku[maVT] || [],
+          missingInKho: true,
+        });
+      }
+      continue;
+    }
+
+    const tonCu = roundKg(Number(row.tonKho) || 0);
+    const tenVT = row.tenVT || maVT;
+    const donGia = Number(row.donGia) || 0;
+
+    if (delta > 0 && tonCu + 0.0001 < delta) {
+      shortages.push({
+        maVT,
+        tenVT,
+        canKg,
+        daTruKg,
+        delta,
+        tonKho: tonCu,
+        thieu: roundKg(delta - tonCu),
+        colorLabels: colorLabelsBySku[maVT] || [],
+        missingInKho: false,
+      });
+      continue;
+    }
+
+    const actualDelta = delta > 0 ? Math.min(delta, tonCu) : delta;
+    const tonMoi = Math.max(0, roundKg(tonCu - actualDelta));
+    updates.push({
+      sku: maVT,
+      tenVT,
+      donGia,
+      tonCu,
+      thayDoi: actualDelta,
+      tonMoi,
+      nextDaTru: canKg,
+    });
+    nextKhoDaTru[maVT] = canKg;
+  }
+
+  const shortageMessages = shortages.map(formatFabricShortageMessage);
+  if (shortages.length > 0) {
+    return {
+      canProceed: false,
+      shortages,
+      updates: [],
+      nextKhoDaTru: { ...khoDaTruCu },
+      shortageMessages,
+    };
+  }
+
+  return {
+    canProceed: true,
+    shortages: [],
+    updates,
+    nextKhoDaTru,
+    shortageMessages: [],
+  };
+}
+
+/**
+ * Helper thuần tính danh sách cảnh báo thiếu vải từ state/snapshot kho hiện có
+ * (dùng chung cho Banner cảnh báo trong Modal và pre-check trước khi lưu).
+ */
+export function tinhCanhBaoThieuVaiTheoMaVai(args: {
+  dsMau: MauVai[];
+  isBo: boolean;
+  stockBySku: Record<string, { tonKho: number; tenVT?: string; donGia?: number } | undefined>;
+  khoDaTruCu?: Record<string, number>;
+}): { shortages: FabricShortageItem[]; alerts: string[] } {
+  const canBySku = tinhKgVaiCanTheoMaVai(args.dsMau, args.isBo);
+  const colorLabelsBySku = buildColorLabelsBySku(args.dsMau, args.isBo);
+  const plan = planAtomicFabricDeduction({
+    canBySku,
+    khoDaTruCu: args.khoDaTruCu || {},
+    stockBySku: args.stockBySku,
+    colorLabelsBySku,
+  });
+  return {
+    shortages: plan.shortages,
+    alerts: plan.shortageMessages,
+  };
+}
+
+/**
+ * Kiểm tra xem lệnh có còn phần vải nào chưa trừ đủ so với định mức hay không (`delta > 0`).
+ */
+export function hasPendingFabricDeduction(lc: Pick<LenhCat, "dsMau" | "loaiSP" | "bangCOGS">): boolean {
+  const isBo = Boolean(lc.loaiSP?.toLowerCase().includes("bo"));
+  const can = tinhKgVaiCanTheoMaVai(lc.dsMau || [], isBo);
+  const daTru = (lc.bangCOGS?.khoDaTru || {}) as Record<string, number>;
+  return Object.entries(can).some(([sku, kg]) => roundKg(kg - (daTru[sku] || 0)) > 0.0001);
+}
+
+async function createSupabaseFabricAdapter(): Promise<FabricStorageAdapter | null> {
+  const { supabase } = await import("@/lib/supabase/client");
+  if (!supabase) return null;
+
+  return {
+    async fetchBySkus(skus: string[]) {
+      if (skus.length === 0) return {};
+      const { data, error } = await supabase
+        .from("kho")
+        .select("sku, ton_kho, ten_vt, don_gia")
+        .in("sku", skus);
+      if (error) {
+        throw new Error(`Không đọc được tồn kho vải từ Supabase: ${error.message}`);
+      }
+      const map: Record<string, { tonKho: number; tenVT?: string; donGia?: number }> = {};
+      for (const row of data || []) {
+        const sku = String(row.sku || "").trim();
+        if (!sku) continue;
+        map[sku] = {
+          tonKho: Number(row.ton_kho) || 0,
+          tenVT: row.ten_vt || sku,
+          donGia: Number((row as { don_gia?: number }).don_gia) || 0,
+        };
+      }
+      return map;
+    },
+    async updateStock(sku: string, nextTonKho: number, expectedMinDeduct?: number) {
+      let query = supabase
+        .from("kho")
+        .update({ ton_kho: nextTonKho })
+        .eq("sku", sku);
+      if (expectedMinDeduct && expectedMinDeduct > 0) {
+        const minRequired = Math.max(0, roundKg(expectedMinDeduct - 0.001));
+        query = query.gte("ton_kho", minRequired);
+      }
+      const { data, error } = await query.select("sku");
+      if (error) return { ok: false, error: error.message };
+      if (!Array.isArray(data) || data.length === 0) {
+        return { ok: false, error: `Tồn kho mã ${sku} vừa thay đổi hoặc không còn đủ để trừ` };
+      }
+      return { ok: true };
+    },
+    async insertTransaction(tx) {
+      const { error } = await supabase.from("giao_dich_kho").insert(tx);
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    },
+    async deleteTransaction(id: string) {
+      await supabase.from("giao_dich_kho").delete().eq("id", id);
+    },
+  };
+}
+
+/**
+ * Thực thi trừ kho All-or-Nothing trên adapter (tách riêng để dễ kiểm thử cả rollback).
+ */
+export async function executeAtomicFabricDeduction(args: {
+  lenhId: string;
+  dsMau: MauVai[];
+  isBo: boolean;
+  khoDaTruCu: Record<string, number>;
+  nguoiThucHien: string;
+  adapter: FabricStorageAdapter;
+}): Promise<{
+  ok: boolean;
+  blockedByShortage: boolean;
+  shortages: FabricShortageItem[];
+  khoDaTruMoi: Record<string, number>;
+  daXuat: string[];
+  daHoan: string[];
+  loi: string[];
+  rollback: () => Promise<void>;
+}> {
+  const { lenhId, dsMau, isBo, khoDaTruCu, nguoiThucHien, adapter } = args;
+  const noopRollback = async () => {};
+
+  const canBySku = tinhKgVaiCanTheoMaVai(dsMau, isBo);
+  const allSkus = Array.from(
+    new Set([...Object.keys(canBySku), ...Object.keys(khoDaTruCu || {})])
+  );
+  if (allSkus.length === 0) {
+    return {
+      ok: true,
+      blockedByShortage: false,
+      shortages: [],
+      khoDaTruMoi: { ...(khoDaTruCu || {}) },
+      daXuat: [],
+      daHoan: [],
+      loi: [],
+      rollback: noopRollback,
+    };
+  }
+
+  let stockBySku: Record<string, { tonKho: number; tenVT?: string; donGia?: number }>;
+  try {
+    stockBySku = await adapter.fetchBySkus(allSkus);
+  } catch (err: any) {
+    return {
+      ok: false,
+      blockedByShortage: false,
+      shortages: [],
+      khoDaTruMoi: { ...(khoDaTruCu || {}) },
+      daXuat: [],
+      daHoan: [],
+      loi: [err?.message || "Không đọc được tồn kho vải từ Supabase."],
+      rollback: noopRollback,
+    };
+  }
+
+  const plan = planAtomicFabricDeduction({
+    canBySku,
+    khoDaTruCu: khoDaTruCu || {},
+    stockBySku,
+    colorLabelsBySku: buildColorLabelsBySku(dsMau, isBo),
+  });
+
+  if (!plan.canProceed) {
+    return {
+      ok: false,
+      blockedByShortage: true,
+      shortages: plan.shortages,
+      khoDaTruMoi: { ...(khoDaTruCu || {}) },
+      daXuat: [],
+      daHoan: [],
+      loi: plan.shortageMessages,
+      rollback: noopRollback,
+    };
+  }
+
+  const applied: Array<{ step: AtomicFabricStep; gdId?: string }> = [];
+  const daXuat: string[] = [];
+  const daHoan: string[] = [];
+
+  const rollback = async () => {
+    for (let i = applied.length - 1; i >= 0; i--) {
+      const entry = applied[i]!;
+      try {
+        await adapter.updateStock(entry.step.sku, entry.step.tonCu);
+        if (entry.gdId && adapter.deleteTransaction) {
+          await adapter.deleteTransaction(entry.gdId);
+        }
+      } catch (e) {
+        console.warn(`[lenh-cat] Rollback tồn kho ${entry.step.sku} gặp lỗi:`, e);
+      }
+    }
+  };
+
+  for (const step of plan.updates) {
+    const updRes = await adapter.updateStock(
+      step.sku,
+      step.tonMoi,
+      step.thayDoi > 0 ? step.thayDoi : undefined
+    );
+    if (!updRes.ok) {
+      await rollback();
+      return {
+        ok: false,
+        blockedByShortage: true,
+        shortages: [
+          {
+            maVT: step.sku,
+            tenVT: step.tenVT,
+            canKg: canBySku[step.sku] || 0,
+            daTruKg: khoDaTruCu[step.sku] || 0,
+            delta: step.thayDoi,
+            tonKho: step.tonCu,
+            thieu: Math.max(0, roundKg(step.thayDoi - step.tonCu)),
+            colorLabels: buildColorLabelsBySku(dsMau, isBo)[step.sku] || [],
+            missingInKho: false,
+          },
+        ],
+        khoDaTruMoi: { ...(khoDaTruCu || {}) },
+        daXuat: [],
+        daHoan: [],
+        loi: [updRes.error || `${step.tenVT}: cập nhật tồn kho thất bại`],
+        rollback: noopRollback,
+      };
+    }
+
+    const gdId = `GD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+    const txRes = await adapter.insertTransaction({
+      id: gdId,
+      ngay: new Date().toISOString(),
+      loai: step.thayDoi > 0 ? "XUAT" : "NHAP",
+      loai_kho: "Vai",
+      ma_vt: step.sku,
+      ten_vt: step.tenVT,
+      so_luong: Math.abs(step.thayDoi),
+      don_vi: "kg",
+      don_gia: step.donGia,
+      thanh_tien: Math.round(Math.abs(step.thayDoi) * step.donGia),
+      nguoi_thuc_hien: nguoiThucHien,
+      ghi_chu:
+        step.thayDoi > 0
+          ? `Xuất vải cắt lệnh ${lenhId}`
+          : `Hoàn vải về kho do điều chỉnh lệnh ${lenhId}`,
+    });
+
+    applied.push({ step, gdId: txRes.ok ? gdId : undefined });
+    if (!txRes.ok) {
+      console.warn(`[lenh-cat] Không ghi được giao dịch kho cho ${step.sku}:`, txRes.error);
+    }
+
+    if (step.thayDoi > 0) {
+      daXuat.push(`${step.tenVT}: -${formatTonKhoVai(step.thayDoi)} kg (còn ${formatTonKhoVai(step.tonMoi)} kg)`);
+    } else {
+      daHoan.push(`${step.tenVT}: +${formatTonKhoVai(-step.thayDoi)} kg (còn ${formatTonKhoVai(step.tonMoi)} kg)`);
+    }
+  }
+
+  return {
+    ok: true,
+    blockedByShortage: false,
+    shortages: [],
+    khoDaTruMoi: plan.nextKhoDaTru,
+    daXuat,
+    daHoan,
+    loi: [],
+    rollback,
+  };
+}
+
+/**
+ * Kiểm tra tồn kho LIVE trên Supabase cho toàn bộ vải của lệnh cắt trước khi chuyển tiếp sang Tổ Cắt.
+ * Tuyệt đối KHÔNG sửa đổi tồn kho khi chạy hàm này.
+ */
+export async function kiemTraTonKhoVaiLiveTheoLenhCat(args: {
+  dsMau: MauVai[];
+  isBo: boolean;
+  khoDaTruCu?: Record<string, number>;
+}): Promise<{
+  ok: boolean;
+  shortages: FabricShortageItem[];
+  loi: string[];
+}> {
+  const canBySku = tinhKgVaiCanTheoMaVai(args.dsMau, args.isBo);
+  const colorLabelsBySku = buildColorLabelsBySku(args.dsMau, args.isBo);
+  const skusNeeded = Object.keys(canBySku);
+  if (skusNeeded.length === 0) {
+    return { ok: true, shortages: [], loi: [] };
+  }
+
+  const adapter = await createSupabaseFabricAdapter();
+  if (!adapter) {
+    return {
+      ok: false,
+      shortages: [],
+      loi: ["Chưa kết nối được Supabase nên chưa thể kiểm tra tồn kho vải thực tế."],
+    };
+  }
+
+  try {
+    const stockBySku = await adapter.fetchBySkus(skusNeeded);
+    const plan = planAtomicFabricDeduction({
+      canBySku,
+      khoDaTruCu: args.khoDaTruCu || {},
+      stockBySku,
+      colorLabelsBySku,
+    });
+    return {
+      ok: plan.canProceed,
+      shortages: plan.shortages,
+      loi: plan.shortageMessages,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      shortages: [],
+      loi: [err?.message || "Không đọc được tồn kho vải từ Supabase."],
+    };
+  }
+}
+
+/**
  * Trừ tồn kho vải trên bảng `kho` của Supabase theo đúng định mức của lệnh cắt.
- * Chống trừ đúp qua `bangCOGS.khoDaTru`: mỗi lần chuyển tiếp / nhận việc chỉ xử lý phần CHÊNH LỆCH.
+ * Nguyên tắc All-or-Nothing: nếu BẤT KỲ mã vải nào thiếu, KHÔNG trừ bất kỳ mã nào.
+ * Chống trừ đúp qua `bangCOGS.khoDaTru`.
  */
 export async function truTonKhoVaiTheoLenhCat(args: {
   lenhId: string;
@@ -40,110 +554,33 @@ export async function truTonKhoVaiTheoLenhCat(args: {
   khoDaTruCu: Record<string, number>;
   nguoiThucHien: string;
 }): Promise<{
+  ok: boolean;
+  blockedByShortage: boolean;
+  shortages: FabricShortageItem[];
   khoDaTruMoi: Record<string, number>;
   daXuat: string[];
   daHoan: string[];
   loi: string[];
+  rollback: () => Promise<void>;
 }> {
-  const { lenhId, dsMau, isBo, khoDaTruCu, nguoiThucHien } = args;
-  const khoDaTruMoi: Record<string, number> = { ...khoDaTruCu };
-  const daXuat: string[] = [];
-  const daHoan: string[] = [];
-  const loi: string[] = [];
-
-  const { supabase } = await import("@/lib/supabase/client");
-  if (!supabase) {
-    loi.push("Chưa kết nối được Supabase nên chưa trừ được kho vải.");
-    return { khoDaTruMoi, daXuat, daHoan, loi };
+  const adapter = await createSupabaseFabricAdapter();
+  if (!adapter) {
+    return {
+      ok: false,
+      blockedByShortage: false,
+      shortages: [],
+      khoDaTruMoi: { ...(args.khoDaTruCu || {}) },
+      daXuat: [],
+      daHoan: [],
+      loi: ["Chưa kết nối được Supabase nên chưa trừ được kho vải."],
+      rollback: async () => {},
+    };
   }
 
-  const can = tinhKgVaiCanTheoMaVai(dsMau, isBo);
-  const tatCaMa = Array.from(
-    new Set([...Object.keys(can), ...Object.keys(khoDaTruCu)])
-  );
-
-  for (const maVT of tatCaMa) {
-    const canKg = can[maVT] || 0;
-    const daTruKg = khoDaTruCu[maVT] || 0;
-    const delta = canKg - daTruKg;
-    if (Math.abs(delta) < 0.0001) {
-      khoDaTruMoi[maVT] = canKg;
-      continue;
-    }
-
-    const { data: row, error: selErr } = await supabase
-      .from("kho")
-      .select("ton_kho,ten_vt,don_gia")
-      .eq("sku", maVT)
-      .maybeSingle();
-    if (selErr || !row) {
-      loi.push(
-        `${maVT}: không đọc được tồn kho${selErr ? ` (${selErr.message})` : " (không có mã này trong kho)"}`
-      );
-      continue;
-    }
-
-    const tonCu = Number(row.ton_kho) || 0;
-    const thayDoi = delta > 0 ? Math.min(delta, tonCu) : delta;
-    const tonMoi = tonCu - thayDoi;
-    const donGia = Number((row as { don_gia?: number }).don_gia) || 0;
-
-    const { error: updErr } = await supabase
-      .from("kho")
-      .update({ ton_kho: tonMoi })
-      .eq("sku", maVT);
-    if (updErr) {
-      loi.push(`${maVT}: lỗi cập nhật tồn kho (${updErr.message})`);
-      continue;
-    }
-
-    await supabase
-      .from("giao_dich_kho")
-      .insert({
-        id: `GD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-        ngay: new Date().toISOString(),
-        loai: thayDoi > 0 ? "XUAT" : "NHAP",
-        loai_kho: "Vai",
-        ma_vt: maVT,
-        ten_vt: row.ten_vt || maVT,
-        so_luong: Math.abs(thayDoi),
-        don_vi: "kg",
-        don_gia: donGia,
-        thanh_tien: Math.round(Math.abs(thayDoi) * donGia),
-        nguoi_thuc_hien: nguoiThucHien,
-        ghi_chu:
-          thayDoi > 0
-            ? `Xuất vải cắt lệnh ${lenhId}`
-            : `Hoàn vải về kho do điều chỉnh lệnh ${lenhId}`,
-      })
-      .then(({ error }) => {
-        if (error) {
-          console.warn(
-            `[lenh-cat] Không ghi được giao dịch kho cho ${maVT}:`,
-            error.message
-          );
-        }
-      });
-
-    khoDaTruMoi[maVT] = daTruKg + thayDoi;
-    const ten = row.ten_vt || maVT;
-    if (thayDoi > 0) {
-      daXuat.push(
-        `${ten}: -${formatTonKhoVai(thayDoi)} kg (còn ${formatTonKhoVai(tonMoi)} kg)`
-      );
-      if (delta - thayDoi > 0.0001) {
-        loi.push(
-          `${ten}: kho chỉ còn ${formatTonKhoVai(tonCu)} kg, thiếu ${formatTonKhoVai(delta - thayDoi)} kg so với định mức lệnh`
-        );
-      }
-    } else {
-      daHoan.push(
-        `${ten}: +${formatTonKhoVai(-thayDoi)} kg (còn ${formatTonKhoVai(tonMoi)} kg)`
-      );
-    }
-  }
-
-  return { khoDaTruMoi, daXuat, daHoan, loi };
+  return executeAtomicFabricDeduction({
+    ...args,
+    adapter,
+  });
 }
 
 function stableJsonEqual(
@@ -159,13 +596,14 @@ function stableJsonEqual(
 /**
  * Đối soát và trừ tồn kho (cả Vải + Phụ liệu) dựa trên dữ liệu LIVE của bảng `kho`
  * khi chuyển lệnh sang Tổ Cắt hoặc khi Tổ Cắt bấm "Nhận việc".
- * Hoàn toàn idempotent nhờ `bangCOGS.khoDaTru` và `bangCOGS.phuLieuDaTru`:
- * nếu đã trừ ở Lệnh cắt rồi thì Tổ Cắt nhận việc sẽ KHÔNG bao giờ trừ lặp lại.
+ * Nguyên tắc bắt buộc: nếu kho Vải không đủ -> trả về `ok = false` và KHÔNG trừ bất kỳ vải hay phụ liệu nào.
  */
 export async function reconcileLenhCatStockOnTransition(args: {
   lc: LenhCat;
   nguoiThucHien: string;
 }): Promise<{
+  ok: boolean;
+  blockedByShortage: boolean;
   nextKhoDaTru?: Record<string, number>;
   nextPhuLieuDaTru?: Record<string, number>;
   daXuatVai: string[];
@@ -174,6 +612,7 @@ export async function reconcileLenhCatStockOnTransition(args: {
   daHoanPhuLieu: string[];
   loi: string[];
   hasChanges: boolean;
+  rollback: () => Promise<void>;
 }> {
   const { lc, nguoiThucHien } = args;
   const isBo = Boolean(lc.loaiSP?.toLowerCase().includes("bo"));
@@ -190,6 +629,7 @@ export async function reconcileLenhCatStockOnTransition(args: {
   let daHoanVai: string[] = [];
   let daXuatPhuLieu: string[] = [];
   let daHoanPhuLieu: string[] = [];
+  let fabricRollback = async () => {};
 
   if ((lc.dsMau || []).length > 0 || Object.keys(khoDaTruCu).length > 0) {
     const kqVai = await truTonKhoVaiTheoLenhCat({
@@ -199,9 +639,31 @@ export async function reconcileLenhCatStockOnTransition(args: {
       khoDaTruCu,
       nguoiThucHien,
     });
+    if (!kqVai.ok) {
+      try {
+        await syncInventoryWithSupabase();
+      } catch {
+        /* giữ nguyên thông báo lỗi thiếu kho */
+      }
+      return {
+        ok: false,
+        blockedByShortage: kqVai.blockedByShortage,
+        nextKhoDaTru: undefined,
+        nextPhuLieuDaTru: undefined,
+        daXuatVai: [],
+        daHoanVai: [],
+        daXuatPhuLieu: [],
+        daHoanPhuLieu: [],
+        loi: kqVai.loi,
+        hasChanges: false,
+        rollback: async () => {},
+      };
+    }
+
     nextKhoDaTru = kqVai.khoDaTruMoi;
     daXuatVai = kqVai.daXuat;
     daHoanVai = kqVai.daHoan;
+    fabricRollback = kqVai.rollback;
     loi.push(...kqVai.loi);
     if (daXuatVai.length > 0 || daHoanVai.length > 0) {
       try {
@@ -239,6 +701,8 @@ export async function reconcileLenhCatStockOnTransition(args: {
     !stableJsonEqual(phuLieuDaTruCu, nextPhuLieuDaTru ?? phuLieuDaTruCu);
 
   return {
+    ok: true,
+    blockedByShortage: false,
     nextKhoDaTru,
     nextPhuLieuDaTru,
     daXuatVai,
@@ -247,5 +711,6 @@ export async function reconcileLenhCatStockOnTransition(args: {
     daHoanPhuLieu,
     loi,
     hasChanges,
+    rollback: fabricRollback,
   };
 }

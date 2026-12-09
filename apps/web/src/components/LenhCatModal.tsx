@@ -274,6 +274,8 @@ const getVaiOptionLabel = (vai: KhoVai) => {
 };
 
 import {
+  kiemTraTonKhoVaiLiveTheoLenhCat,
+  tinhCanhBaoThieuVaiTheoMaVai,
   tinhKgVaiCanTheoMaVai,
   truTonKhoVaiTheoLenhCat,
 } from "@/lib/lenh-cat-stock-sync";
@@ -2494,21 +2496,28 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     mauChiPhi,
   ]);
 
-  // Cảnh báo tồn kho
-  useEffect(() => {
-    const alerts: string[] = [];
-    // Mock inventory check logic (Giả sử tồn kho mỗi loại vải là 50kg, mỗi loại phụ liệu là 1000 cái)
-    // Trong thực tế sẽ lấy từ KHO_VAI.tonKho
-    dsMau.forEach((m, i) => {
-      if (m.maVai && m.slDuKien && m.dinhMuc) {
-        const req = m.slDuKien * m.dinhMuc;
-        // Lấy từ khoVaiReals
-        const v = khoVaiReals.find((x) => x.maVT === m.maVai);
-        const tonKhoThuc = v?.tonKho ?? 0;
-        if (req > tonKhoThuc) {
-          alerts.push(`Thiếu vải Màu ${i+1} (${v?.tenVT || m.maVai}): Cần ${req}kg, chỉ còn ${tonKhoThuc}kg`);
-        }
+  const buildKhoVaiStockMap = (list: KhoVai[]) => {
+    const map: Record<string, { tonKho: number; tenVT?: string; donGia?: number }> = {};
+    for (const item of list) {
+      if (item?.maVT) {
+        map[item.maVT] = {
+          tonKho: Number(item.tonKho) || 0,
+          tenVT: item.tenVT || item.maVT,
+          donGia: Number(item.donGia) || 0,
+        };
       }
+    }
+    return map;
+  };
+
+  // Cảnh báo tồn kho (gộp cả vải Áo + vải Quần nếu là Hàng Bộ, cộng dồn theo mã vải và trừ phần đã xuất của lệnh)
+  useEffect(() => {
+    const khoDaTruCu = (editing?.bangCOGS as BangCOGS | undefined)?.khoDaTru || {};
+    const { alerts } = tinhCanhBaoThieuVaiTheoMaVai({
+      dsMau,
+      isBo,
+      stockBySku: buildKhoVaiStockMap(khoVaiReals),
+      khoDaTruCu,
     });
 
     dsPhuLieu.forEach((p) => {
@@ -2524,7 +2533,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     });
 
     setCanhBaoTonKho(alerts);
-  }, [dsMau, dsPhuLieu, khoVaiReals, khoPhuLieuReals]);
+  }, [dsMau, dsPhuLieu, khoVaiReals, khoPhuLieuReals, isBo, editing]);
 
   const [uploadingColor, setUploadingColor] = useState<{ idx: number; phan: "ao" | "quan" } | null>(null);
 
@@ -2715,15 +2724,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     if (!daiSoDoAo || (isBo && !daiSoDoQuan)) thieu.push(`Sơ đồ ${!daiSoDoAo ? "áo" : "quần"} (chưa nhập chiều dài sơ đồ)`);
     if (dsMau.some(m => !m.dinhMuc || m.dinhMuc <= 0) || (isBo && dsMau.some(m => !m.dinhMucQuan || m.dinhMucQuan <= 0))) thieu.push("Định mức (còn màu chưa có định mức áo/quần)");
     if (dsMau.some(m => !m.maVai) || (isBo && dsMau.some(m => !m.maVaiQuan))) thieu.push("Vải (còn màu chưa chọn mã vải áo/quần)");
-    dsMau.forEach((mau) => {
-      const cacMaVai = [...new Set(
-        [mau.maVai, isBo ? mau.maVaiQuan : ""].filter((maVai): maVai is string => Boolean(maVai)),
-      )];
-      cacMaVai.forEach((maVai) => {
-        const canhBao = getCanhBaoTonKho(mau, maVai);
-        if (canhBao) thieu.push(canhBao);
-      });
+    const { alerts: fabricShortageAlerts } = tinhCanhBaoThieuVaiTheoMaVai({
+      dsMau,
+      isBo,
+      stockBySku: buildKhoVaiStockMap(khoVaiReals),
+      khoDaTruCu: (editing?.bangCOGS as BangCOGS | undefined)?.khoDaTru || {},
     });
+    thieu.push(...fabricShortageAlerts);
     if (!dsPhuLieu || dsPhuLieu.length === 0) thieu.push("Vật tư/phụ liệu (chưa thêm khoản mục nào)");
     const tongSLMau = dsMau.reduce((s, m) => s + (m.slDuKien || 0), 0);
     if (soSpTrongSoDo > 0 && Number(tongSL) < tongSLToiThieu) {
@@ -2845,7 +2852,56 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
     const catStage = phanCong.find(x => x.tenCongDoan?.toLowerCase().includes("cắt") || x.tenCongDoan?.toLowerCase().includes("cat"));
     const actualPhuTrachCat = catStage?.nguoiMa || phuTrachCat || "";
+
+    // CHỐT CHẶN BẮT BUỘC: kiểm tra tồn kho vải LIVE trên Supabase TRƯỚC khi lưu/chuyển khâu sang Tổ cắt.
+    // Nếu kho vải không đủ -> CHẶN HOÀN TOÀN và KHÔNG trừ tồn kho bất kỳ vật tư nào.
+    let fabricPreDeduction: Awaited<ReturnType<typeof truTonKhoVaiTheoLenhCat>> | null = null;
+    if (status === "ChuyenTiep") {
+      const liveCheck = await kiemTraTonKhoVaiLiveTheoLenhCat({
+        dsMau: finalDsMau,
+        isBo,
+        khoDaTruCu,
+      });
+      if (!liveCheck.ok) {
+        try {
+          await syncInventoryWithSupabase();
+          setKhoVaiReals(getAllInventory());
+        } catch { /* bỏ qua nếu chưa đồng bộ lại cache */ }
+        toast.error(
+          `Không thể chuyển tiếp sang Tổ cắt vì kho vải không đủ (không trừ tồn kho):\n• ${liveCheck.loi.join("\n• ")}`,
+          { duration: 10000 }
+        );
+        return;
+      }
+
+      if (editing) {
+        // Với lệnh có sẵn ID: trừ kho nguyên tử TRƯỚC, rồi mới ghi ChuyenTiep + bangCOGS.khoDaTru
+        fabricPreDeduction = await truTonKhoVaiTheoLenhCat({
+          lenhId: editing.id,
+          dsMau: finalDsMau,
+          isBo,
+          khoDaTruCu,
+          nguoiThucHien: user?.email || user?.name || "system",
+        });
+        if (!fabricPreDeduction.ok) {
+          try {
+            await syncInventoryWithSupabase();
+            setKhoVaiReals(getAllInventory());
+          } catch { /* bỏ qua nếu chưa đồng bộ lại cache */ }
+          toast.error(
+            `Không thể chuyển tiếp ${editing.id} sang Tổ cắt vì kho vải không đủ (không trừ tồn kho):\n• ${fabricPreDeduction.loi.join("\n• ")}`,
+            { duration: 10000 }
+          );
+          return;
+        }
+      }
+    }
+
+    const cogsAfterFabric: BangCOGS = fabricPreDeduction
+      ? { ...cogsData, khoDaTru: fabricPreDeduction.khoDaTruMoi }
+      : cogsData;
     let lenhIdDaLuu = "";
+    let newOrderSavedAsDaTao: LenhCat | null = null;
 
     if (editing) {
       try {
@@ -2868,7 +2924,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         phanCong: visiblePhanCong,
         mauChiPhi: matchMauChiPhiId(dsMauChiPhi, chiPhiCoDinh, mauChiPhi) || mauChiPhi || undefined,
         chiPhiCoDinh,
-        bangCOGS: cogsData,
+        bangCOGS: cogsAfterFabric,
         phuTrachCat: actualPhuTrachCat,
         phuTrachSX,
         phuTrachSoDo,
@@ -2911,13 +2967,23 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         console.warn("Lỗi đồng bộ dsMau sang khsx:", e);
       }
       } catch (err: any) {
-        toast.error("Lỗi khi cập nhật: " + (err?.message || err));
+        if (fabricPreDeduction) {
+          await fabricPreDeduction.rollback();
+          try {
+            await syncInventoryWithSupabase();
+            setKhoVaiReals(getAllInventory());
+          } catch { /* bỏ qua nếu lỗi làm mới cache */ }
+        }
+        toast.error("Lỗi khi cập nhật (đã hoàn tác tồn kho): " + (err?.message || err));
         return; // Dừng lại, không đóng modal nếu Supabase lỗi
       }
     } else {
       const candidateId = generateLenhCatId(dsLenhCat);
       let finalId = candidateId;
       let savedLenh: LenhCat | null = null;
+      // Nếu tạo mới và bấm "Lưu & chuyển khâu", tạo ở trạng thái "DaTao" trước;
+      // chỉ nâng lên "ChuyenTiep" sau khi trừ kho vải All-or-Nothing thành công.
+      const initialCreateStatus: TrangThaiLenhCat = status === "ChuyenTiep" ? "DaTao" : status;
       try {
       savedLenh = await themLenhCat({
         id: candidateId,
@@ -2945,7 +3011,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         phuTrachSoDo,
         ghiChu,
         ghiChuKyThuat,
-        trangThai: status,
+        trangThai: initialCreateStatus,
         phienBanDinhMuc: 1,
         ngayTao: formatDateForInput(ngayBatDau) || new Date().toISOString().slice(0, 10),
         ngayBatDau: formatDateForInput(ngayBatDau) || new Date().toISOString().slice(0, 10),
@@ -2972,15 +3038,18 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       }, user || getFallbackUser());
       finalId = savedLenh?.id || candidateId;
       lenhIdDaLuu = finalId;
+      newOrderSavedAsDaTao = savedLenh;
       } catch (e: any) {
         // Giữ nguyên modal + dữ liệu đang nhập để không mất công nhập lại.
         toast.error(e?.message || "Không tạo được lệnh cắt. Vui lòng thử lại.");
         return;
       }
 
-      toast.success(`Đã tạo thành công Lệnh Cắt mới: ${finalId} với trạng thái: ${status === "DaTao" ? "Đã tạo" : status === "Nhap" ? "Bản nháp" : "Chuyển tiếp"}`);
-      if (savedLenh) {
-        onCreated?.(savedLenh);
+      if (status !== "ChuyenTiep") {
+        toast.success(`Đã tạo thành công Lệnh Cắt mới: ${finalId} với trạng thái: ${status === "DaTao" ? "Đã tạo" : "Bản nháp"}`);
+        if (savedLenh) {
+          onCreated?.(savedLenh);
+        }
       }
       // Tự động đồng bộ dsMau sang Kế hoạch sản xuất tương ứng
       try {
@@ -2994,38 +3063,71 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       localStorage.removeItem("lenhCatDraft");
     }
 
-    let nextKhoDaTru: Record<string, number> | undefined;
+    let nextKhoDaTru: Record<string, number> | undefined = fabricPreDeduction?.khoDaTruMoi;
     let nextPhuLieuDaTru: Record<string, number> | undefined;
+    let fabricCheckFailed = false;
+    let newOrderFabricDeduction: Awaited<ReturnType<typeof truTonKhoVaiTheoLenhCat>> | null = null;
 
     // TRỪ TỒN KHO VẢI — chỉ khi "Lưu & chuyển khâu" (lệnh đã đẩy xuống xưởng).
-    // Lưu nháp / Hoàn tất lệnh KHÔNG trừ kho vải.
     if (status === "ChuyenTiep" && lenhIdDaLuu) {
-      try {
-        const kq = await truTonKhoVaiTheoLenhCat({
-          lenhId: lenhIdDaLuu,
-          dsMau: finalDsMau,
-          isBo,
-          khoDaTruCu,
-          nguoiThucHien: user?.email || user?.name || "system",
-        });
-        nextKhoDaTru = kq.khoDaTruMoi;
-
-        if (kq.daXuat.length > 0) {
-          toast.success(`📦 Đã trừ kho vải theo định mức:\n• ${kq.daXuat.join("\n• ")}`, { duration: 7000 });
+      if (fabricPreDeduction) {
+        // Với editing: đã trừ kho vải nguyên tử trước khi ghi ChuyenTiep
+        if (fabricPreDeduction.daXuat.length > 0) {
+          toast.success(`📦 Đã trừ kho vải theo định mức:\n• ${fabricPreDeduction.daXuat.join("\n• ")}`, { duration: 7000 });
         }
-        if (kq.daHoan.length > 0) {
-          toast.info(`↩️ Đã hoàn vải về kho (lệnh sửa giảm):\n• ${kq.daHoan.join("\n• ")}`, { duration: 7000 });
-        }
-        if (kq.loi.length > 0) {
-          toast.warning(`⚠️ Trừ kho vải chưa trọn vẹn:\n• ${kq.loi.join("\n• ")}`, { duration: 10000 });
+        if (fabricPreDeduction.daHoan.length > 0) {
+          toast.info(`↩️ Đã hoàn vải về kho (lệnh sửa giảm):\n• ${fabricPreDeduction.daHoan.join("\n• ")}`, { duration: 7000 });
         }
         try {
           await syncInventoryWithSupabase();
           setKhoVaiReals(getAllInventory());
-        } catch { /* đồng bộ lại tồn kho hiển thị, lỗi ở đây không ảnh hưởng số liệu đã ghi */ }
-      } catch (e: any) {
-        toast.error(`Lệnh đã lưu nhưng chưa trừ được kho vải: ${e?.message || e}. Mở lại lệnh và bấm "Lưu & chuyển khâu" để trừ bù.`, { duration: 10000 });
+        } catch { /* đồng bộ lại tồn kho hiển thị */ }
+      } else {
+        // Với lệnh tạo mới: trừ kho vải nguyên tử trước khi nâng trạng thái lên ChuyenTiep
+        try {
+          newOrderFabricDeduction = await truTonKhoVaiTheoLenhCat({
+            lenhId: lenhIdDaLuu,
+            dsMau: finalDsMau,
+            isBo,
+            khoDaTruCu,
+            nguoiThucHien: user?.email || user?.name || "system",
+          });
+          if (!newOrderFabricDeduction.ok) {
+            fabricCheckFailed = true;
+            try {
+              await syncInventoryWithSupabase();
+              setKhoVaiReals(getAllInventory());
+            } catch { /* bỏ qua nếu lỗi làm mới cache */ }
+            toast.error(
+              `Đã lưu lệnh ${lenhIdDaLuu} ở trạng thái "Đã tạo" nhưng CHƯA chuyển sang Tổ cắt vì kho vải không đủ (không trừ tồn kho):\n• ${newOrderFabricDeduction.loi.join("\n• ")}`,
+              { duration: 10000 }
+            );
+          } else {
+            nextKhoDaTru = newOrderFabricDeduction.khoDaTruMoi;
+            if (newOrderFabricDeduction.daXuat.length > 0) {
+              toast.success(`📦 Đã trừ kho vải theo định mức:\n• ${newOrderFabricDeduction.daXuat.join("\n• ")}`, { duration: 7000 });
+            }
+            if (newOrderFabricDeduction.daHoan.length > 0) {
+              toast.info(`↩️ Đã hoàn vải về kho (lệnh sửa giảm):\n• ${newOrderFabricDeduction.daHoan.join("\n• ")}`, { duration: 7000 });
+            }
+            try {
+              await syncInventoryWithSupabase();
+              setKhoVaiReals(getAllInventory());
+            } catch { /* đồng bộ lại tồn kho hiển thị */ }
+          }
+        } catch (e: any) {
+          fabricCheckFailed = true;
+          toast.error(`Đã lưu lệnh ${lenhIdDaLuu} ở trạng thái "Đã tạo" nhưng chưa trừ được kho vải: ${e?.message || e}.`, { duration: 10000 });
+        }
       }
+    }
+
+    if (fabricCheckFailed) {
+      if (newOrderSavedAsDaTao) {
+        onCreated?.(newOrderSavedAsDaTao);
+      }
+      onClose();
+      return;
     }
 
     // TRỪ TỒN KHO PHỤ LIỆU — tự động trừ chính xác theo số lượng vật tư khi tạo / hoàn tất /
@@ -3073,22 +3175,56 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       }
     }
 
-    if (lenhIdDaLuu && (nextKhoDaTru !== undefined || nextPhuLieuDaTru !== undefined)) {
+    const shouldUpgradeNewToChuyenTiep = !editing && status === "ChuyenTiep";
+    const needUpdateCogs =
+      (!fabricPreDeduction && nextKhoDaTru !== undefined) || nextPhuLieuDaTru !== undefined;
+
+    if (lenhIdDaLuu && (shouldUpgradeNewToChuyenTiep || needUpdateCogs)) {
       try {
         await suaLenhCat(
           lenhIdDaLuu,
           {
+            ...(shouldUpgradeNewToChuyenTiep ? { trangThai: "ChuyenTiep" } : {}),
             bangCOGS: {
-              ...cogsData,
+              ...cogsAfterFabric,
               ...(nextKhoDaTru !== undefined ? { khoDaTru: nextKhoDaTru } : {}),
               ...(nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: nextPhuLieuDaTru } : {}),
             },
           },
           user || getFallbackUser()
         );
-      } catch (e) {
+        if (shouldUpgradeNewToChuyenTiep) {
+          toast.success(`Đã tạo thành công Lệnh Cắt mới: ${lenhIdDaLuu} và chuyển tiếp sang Tổ cắt!`);
+          if (newOrderSavedAsDaTao) {
+            onCreated?.({
+              ...newOrderSavedAsDaTao,
+              trangThai: "ChuyenTiep",
+              bangCOGS: {
+                ...cogsAfterFabric,
+                ...(nextKhoDaTru !== undefined ? { khoDaTru: nextKhoDaTru } : {}),
+                ...(nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: nextPhuLieuDaTru } : {}),
+              },
+            });
+          }
+        }
+      } catch (e: any) {
+        if (shouldUpgradeNewToChuyenTiep && newOrderFabricDeduction) {
+          await newOrderFabricDeduction.rollback();
+          try {
+            await syncInventoryWithSupabase();
+            setKhoVaiReals(getAllInventory());
+          } catch { /* bỏ qua nếu lỗi làm mới cache */ }
+          toast.error(`Đã lưu lệnh ${lenhIdDaLuu} ở trạng thái "Đã tạo" nhưng lỗi chuyển khâu (đã hoàn tác tồn kho): ${e?.message || e}`);
+          if (newOrderSavedAsDaTao) {
+            onCreated?.(newOrderSavedAsDaTao);
+          }
+          onClose();
+          return;
+        }
         console.warn("[lenh-cat] Không lưu được dấu vết trừ kho vào bangCOGS:", e);
       }
+    } else if (shouldUpgradeNewToChuyenTiep && newOrderSavedAsDaTao) {
+      onCreated?.(newOrderSavedAsDaTao);
     }
 
     onClose();
