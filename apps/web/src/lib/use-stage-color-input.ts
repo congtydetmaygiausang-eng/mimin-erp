@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { useLenhCat, type LenhCat, type MauVai } from "./data/lenh-cat-store";
 import { applyStageColorEntries, type StageColorEntry } from "./stage-color-input";
+import { computeToCatMetrics } from "./to-cat-logic";
 import { productionStageRank } from "./production-stage-order";
 
 export interface StageColorSelection {
@@ -64,22 +65,38 @@ export function useStageColorInput() {
     const { lc } = applyStageColorEntries(selectedMau.lc, normalizedEntries);
     const cutting = lc.phanCong?.filter(pc => productionStageRank(pc) === 0) || [];
     const updatesCutting = normalizedEntries.some(entry => cutting.some(pc => pc.id === entry.pcId));
-    const tongSLThucTe = (lc.dsMau || []).reduce((sum, mau) => sum + cutting.reduce((total, pc) =>
-      total + (mau.tyLeSizeChiTiet?.[pc.id] || []).reduce((n, size) => n + size.sl, 0), 0), 0);
+    let nextDsMau = lc.dsMau;
+    let tongSLThucTe = lc.tongSLThucTe;
+    if (updatesCutting) {
+      const catStage = cutting[0];
+      nextDsMau = (lc.dsMau || []).map((mau, idx) => {
+        const entryForMau = normalizedEntries.find(
+          (entry) =>
+            cutting.some((pc) => pc.id === entry.pcId) &&
+            (entry.mauIdx !== undefined ? entry.mauIdx === idx : entry.data.mau === mau.ten)
+        );
+        if (!entryForMau) return mau;
+        const dat = Number(entryForMau.data.soLuongDat) || 0;
+        return { ...mau, slThucTe: dat > 0 ? dat : undefined };
+      });
+      const updatedMetrics = computeToCatMetrics({ ...lc, dsMau: nextDsMau }, catStage);
+      tongSLThucTe = updatedMetrics.slCatThucTe;
+    }
+    const nextLc = { ...lc, dsMau: nextDsMau };
     try {
       // The existing store updates local state immediately and persists the same payload.
       await suaLenhCat(lc.id, {
-        dsMau: lc.dsMau, phanCong: lc.phanCong,
+        dsMau: nextDsMau, phanCong: lc.phanCong,
         ...(updatesCutting ? { tongSLThucTe } : {}),
       }, user);
       setSelectedMau(prev => prev ? {
-        lc,
+        lc: nextLc,
         mauIdx: prev.mauIdx,
-        mau: (typeof prev.mauIdx === "number" ? lc.dsMau?.[prev.mauIdx] : undefined) ||
-          lc.dsMau?.find(mau => mau.ten === prev.mau.ten) ||
+        mau: (typeof prev.mauIdx === "number" ? nextLc.dsMau?.[prev.mauIdx] : undefined) ||
+          nextLc.dsMau?.find(mau => mau.ten === prev.mau.ten) ||
           prev.mau,
       } : null);
-      toast.success(`Đã lưu thông tin màu ${selectedMau.mau.ten}`);
+      toast.success(`Đã lưu thông tin màu ${selectedMau.mau.ten || `#${(selectedMau.mauIdx ?? 0) + 1}`}`);
       return true;
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : "Không thể lưu số lượng công đoạn");

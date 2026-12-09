@@ -10,6 +10,12 @@ import { StageCardActionsContext, type StageCardActions } from "./LenhCatCardV2"
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { congDoanKeTiep, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isMayStage } from "@/lib/production-stage-order";
+import {
+  computeToCatMetrics,
+  matchesToCatQuickFilter,
+  resolveToCatStageStatus,
+  type ToCatQuickFilterKey,
+} from "@/lib/to-cat-logic";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
 
@@ -81,6 +87,7 @@ export function StageWorkList({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedLoaiSP, setSelectedLoaiSP] = useState("ALL");
   const [selectedGiaCong, setSelectedGiaCong] = useState("ALL");
+  const [quickStatusFilter, setQuickStatusFilter] = useState<ToCatQuickFilterKey>("ALL");
   const [sortBy, setSortBy] = useState<"id_desc" | "id_asc" | "deadline_asc" | "deadline_desc" | "sl_desc" | "sl_asc">("id_desc");
   let dsNhanSu: any[] = [];
   try {
@@ -175,9 +182,41 @@ export function StageWorkList({
     return Array.from(set).filter(Boolean).sort((a, b) => a.localeCompare(b, "vi"));
   }, [stageData, dsNhanSu]);
 
+  // Helper to evaluate transfer readiness cleanly for both quick filters and buttons
+  const canStageTransfer = (lc: LenhCat, pc: any, tt: TrangThaiCongDoan) => {
+    if (!onTransferStageClick || stage === "lenh-cat" || stage === "hoan-thien" || !pc) return false;
+    if (stage === "qc") {
+      if (tt === "hoan_thanh") return false;
+    } else if (tt !== "dang_lam") {
+      return false;
+    }
+    const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [pc];
+    if (!checkPCs || checkPCs.length === 0) return false;
+    return checkPCs.every((p: any) => {
+      const sum = tongHopChuyenKhauTheoMau(lc, p);
+      return sum.ok && sum.daNhapDuMau;
+    });
+  };
+
   // Lọc và Sắp xếp kết hợp
   const filteredAndSortedList = useMemo(() => {
     let result = currentList.filter(lc => {
+      if (stage === "cat" && activeTab === "dang_lam" && quickStatusFilter !== "ALL") {
+        const pcCat = findPhanCong(lc);
+        const tt = resolveToCatStageStatus(lc, pcCat);
+        const catMetrics = computeToCatMetrics(lc, pcCat);
+        const canTransfer = canStageTransfer(lc, pcCat, tt);
+        if (
+          !matchesToCatQuickFilter(quickStatusFilter, {
+            tt,
+            canTransfer,
+            emptyColorNamesCount: catMetrics.emptyColorNamesCount,
+          })
+        ) {
+          return false;
+        }
+      }
+
       // 1. Tìm kiếm theo từ khóa (Mã LC, Mã SP, Tên SP, Tên gia công, Tên màu)
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase();
@@ -252,14 +291,34 @@ export function StageWorkList({
     });
 
     return result;
-  }, [currentList, searchTerm, selectedLoaiSP, selectedGiaCong, sortBy]);
+  }, [currentList, searchTerm, selectedLoaiSP, selectedGiaCong, sortBy, stage, activeTab, quickStatusFilter]);
 
-  const hasActiveFilters = searchTerm !== "" || selectedLoaiSP !== "ALL" || selectedGiaCong !== "ALL" || sortBy !== "id_desc";
+  const catQuickFilterCounts = useMemo(() => {
+    if (stage !== "cat" || activeTab !== "dang_lam") return null;
+    let choNhan = 0;
+    let dangCat = 0;
+    let sanSangChuyen = 0;
+    let thieuTenMau = 0;
+    currentList.forEach((lc) => {
+      const pcCat = findPhanCong(lc);
+      const tt = resolveToCatStageStatus(lc, pcCat);
+      const m = computeToCatMetrics(lc, pcCat);
+      const canTransfer = canStageTransfer(lc, pcCat, tt);
+      if (tt === "cho_giao") choNhan++;
+      else if (tt === "dang_lam" && canTransfer) sanSangChuyen++;
+      else if (tt === "dang_lam") dangCat++;
+      if (m.emptyColorNamesCount > 0) thieuTenMau++;
+    });
+    return { total: currentList.length, choNhan, dangCat, sanSangChuyen, thieuTenMau };
+  }, [currentList, stage, activeTab]);
+
+  const hasActiveFilters = searchTerm !== "" || selectedLoaiSP !== "ALL" || selectedGiaCong !== "ALL" || quickStatusFilter !== "ALL" || sortBy !== "id_desc";
 
   const handleResetFilters = () => {
     setSearchTerm("");
     setSelectedLoaiSP("ALL");
     setSelectedGiaCong("ALL");
+    setQuickStatusFilter("ALL");
     setSortBy("id_desc");
   };
 
@@ -287,18 +346,15 @@ export function StageWorkList({
     const pc = findPhanCong(lc);
     const rawTT = pc?.trangThaiCD as any;
     const tt: TrangThaiCongDoan =
-      rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao"
-        ? rawTT
-        : rawTT === "chua_bat_dau"
-          ? "cho_giao"
-          : (lc.trangThai === "HoanThanh" ? "hoan_thanh" : lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao");
-    const slCatThucTe = (lc.dsMau || []).reduce((sum, m) => {
-      if (m.slThucTe) return sum + m.slThucTe;
-      if (m.phanBoSize && m.phanBoSize.length > 0) {
-        return sum + m.phanBoSize.reduce((s, b) => s + (b.sl || 0), 0);
-      }
-      return sum + (m.slDuKien || 0);
-    }, 0) || lc.tongSL;
+      stage === "cat"
+        ? resolveToCatStageStatus(lc, pc)
+        : rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao"
+          ? rawTT
+          : rawTT === "chua_bat_dau"
+            ? "cho_giao"
+            : (lc.trangThai === "HoanThanh" ? "hoan_thanh" : lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao");
+    const catMetrics = computeToCatMetrics(lc, stage === "cat" ? pc : undefined);
+    const slCatThucTe = catMetrics.slCatThucTe;
     let slHoanThanh = pc?.soLuongHoanThanh ?? (pc?.trangThaiCD === "hoan_thanh" ? (pc?.soLuong || slCatThucTe) : 0);
     let slLoi = pc?.soLuongLoi || 0;
     if (stage === "qc" && pc?.trangThaiCD !== "hoan_thanh" && slHoanThanh === 0) {
@@ -327,18 +383,7 @@ export function StageWorkList({
     onTransferStageClick,
     canShowTransferButton: (lc) => {
       const { pc, tt } = getStageMetrics(lc);
-      if (!onTransferStageClick || stage === "lenh-cat" || stage === "hoan-thien" || !pc) return false;
-      if (stage === "qc") {
-        if (tt === "hoan_thanh") return false;
-      } else if (tt !== "dang_lam") {
-        return false;
-      }
-      const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [pc];
-      if (!checkPCs || checkPCs.length === 0) return false;
-      return checkPCs.every((p: any) => {
-        const sum = tongHopChuyenKhauTheoMau(lc, p);
-        return sum.ok && sum.daNhapDuMau;
-      });
+      return canStageTransfer(lc, pc, tt);
     },
     getNextStageLabel: (lc) => {
       const { pc } = getStageMetrics(lc);
@@ -404,6 +449,38 @@ export function StageWorkList({
         {/* Hàng 2: Thanh tìm kiếm và các bộ lọc đa tiêu chí */}
         {!isExtraTabActive && (
           <>
+            {catQuickFilterCounts && (
+              <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
+                {[
+                  { key: "ALL" as const, label: "Tất cả", count: catQuickFilterCounts.total, activeClass: "bg-slate-800 text-white border-slate-800" },
+                  { key: "cho_nhan" as const, label: "Chờ nhận việc", count: catQuickFilterCounts.choNhan, activeClass: "bg-sky-600 text-white border-sky-600" },
+                  { key: "dang_cat" as const, label: "Đang cắt", count: catQuickFilterCounts.dangCat, activeClass: "bg-amber-600 text-white border-amber-600" },
+                  { key: "san_sang_chuyen" as const, label: "Đủ màu · Chờ chuyển", count: catQuickFilterCounts.sanSangChuyen, activeClass: "bg-emerald-600 text-white border-emerald-600" },
+                  ...(catQuickFilterCounts.thieuTenMau > 0
+                    ? [{ key: "thieu_ten_mau" as const, label: "Thiếu tên màu", count: catQuickFilterCounts.thieuTenMau, activeClass: "bg-rose-600 text-white border-rose-600" }]
+                    : []),
+                ].map((chip) => {
+                  const isActive = quickStatusFilter === chip.key;
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      onClick={() => setQuickStatusFilter(chip.key)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition inline-flex items-center gap-1.5 ${
+                        isActive
+                          ? `${chip.activeClass} shadow-2xs`
+                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      <span>{chip.label}</span>
+                      <span className={`font-mono text-[11px] px-1.5 py-0.2 rounded-md ${isActive ? "bg-white/20 text-white" : "bg-white text-slate-700 border border-slate-200"}`}>
+                        {chip.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-1 border-t border-slate-100">
           {/* 1. Ô tìm kiếm Mã SP, Mã Lệnh, Tên SP */}
           <div className="lg:col-span-5 relative">

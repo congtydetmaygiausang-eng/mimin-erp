@@ -10,6 +10,9 @@ import { useLenhCat, generateLenhCatId, TRANG_THAI_LC_LABELS, type LenhCat, type
 import { useSession } from "@/components/session-provider";
 import { ConfirmDialog, EmptyState, LenhCatTableView } from "@/components/ui";
 import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
+import { syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
+import { reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
+import { isCuttingStage } from "@/lib/production-stage-order";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { PremiumHeader } from "./components/Header";
 import { FilterBar, MauSection } from "./components/FilterBar";
@@ -51,7 +54,7 @@ export default function LenhCatPage() {
   const [filterTrangThai, setFilterTrangThai] = useState<FilterLenhCatTab>("ALL");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
-  const [pendingForwardOrder, setPendingForwardOrder] = useState<LenhCat | null>(null);
+  const [pendingForwardAction, setPendingForwardAction] = useState<{ lc: LenhCat; targetStatus: TrangThaiLenhCat } | null>(null);
   const [confirmForwardLoading, setConfirmForwardLoading] = useState(false);
   // Mặc định luôn là Dạng Danh Sách theo yêu cầu của anh Cường
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -398,28 +401,105 @@ export default function LenhCatPage() {
   const handleChangeOrderStatus = async (lc: LenhCat, tt: TrangThaiLenhCat) => {
     if (tt === lc.trangThai) return;
     if (shouldConfirmForwardToToCat(tt, lc.trangThai)) {
-      setPendingForwardOrder(lc);
+      setPendingForwardAction({ lc, targetStatus: tt });
       return;
     }
     await capNhatTrangThai(lc.id, tt, user);
-    if (tt === "DangCat") {
-      toast.success(`✂️ ${lc.id} đã chuyển sang Đang Cắt`, {
-        description: "Kho vải/phụ liệu chưa bị trừ ở bước này - sẽ trừ khi tổ cắt bấm \"Nhận việc\" ở trang Cắt.",
-        duration: 6000,
-      });
-    }
   };
 
   const handleConfirmForwardToToCat = async () => {
-    if (!pendingForwardOrder || confirmForwardLoading) return;
+    if (!pendingForwardAction || confirmForwardLoading) return;
+    const { lc, targetStatus } = pendingForwardAction;
     setConfirmForwardLoading(true);
     try {
-      await capNhatTrangThai(pendingForwardOrder.id, "ChuyenTiep", user);
-      toast.success(`✂️ Đã chuyển khâu ${pendingForwardOrder.id} sang Tổ cắt!`, {
-        description: "Lệnh cắt đã được gửi xuống Tổ Cắt – Việc của tôi.",
-        duration: 5000,
+      const today = new Date().toISOString().slice(0, 10);
+      const isDirectStart = targetStatus === "DangCat";
+      const hasCatStage = (lc.phanCong || []).some((p) => isCuttingStage(p));
+      const basePhanCong = hasCatStage
+        ? lc.phanCong
+        : [
+            {
+              id: "cat",
+              tenCongDoan: "Cắt",
+              loaiNguoi: "noi_bo",
+              nguoiMa: lc.phuTrachCat || "XUONG_NHA",
+              nguoiTen: "Xưởng nhà",
+              donGia: 0,
+              soLuong: lc.tongSL,
+              thanhTien: 0,
+              daThanhToan: 0,
+              conLai: 0,
+              trangThaiTT: "chua_tra",
+              trangThaiCD: isDirectStart ? "dang_lam" : "cho_giao",
+              ...(isDirectStart ? { ngayNhanViec: today } : {}),
+            } as any,
+            ...(lc.phanCong || []),
+          ];
+
+      const nextPhanCong = (basePhanCong || []).map((pc) => {
+        if (!isCuttingStage(pc)) return pc;
+        if (isDirectStart) {
+          const nextSt =
+            !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "chua_bat_dau"
+              ? "dang_lam"
+              : pc.trangThaiCD;
+          return {
+            ...pc,
+            trangThaiCD: nextSt,
+            ngayNhanViec: pc.ngayNhanViec || today,
+          };
+        }
+        return {
+          ...pc,
+          trangThaiCD: pc.trangThaiCD && pc.trangThaiCD !== "chua_bat_dau" ? pc.trangThaiCD : "cho_giao",
+        };
       });
-      setPendingForwardOrder(null);
+
+      const stockResult = await reconcileLenhCatStockOnTransition({
+        lc,
+        nguoiThucHien: user?.email || user?.name || "system",
+      });
+
+      const patchPayload: Partial<LenhCat> = {
+        trangThai: targetStatus,
+        phanCong: nextPhanCong,
+      };
+      if (stockResult.hasChanges) {
+        patchPayload.bangCOGS = {
+          ...(lc.bangCOGS || {}),
+          ...(stockResult.nextKhoDaTru !== undefined ? { khoDaTru: stockResult.nextKhoDaTru } : {}),
+          ...(stockResult.nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: stockResult.nextPhuLieuDaTru } : {}),
+        } as any;
+      }
+
+      if (user) {
+        await suaLenhCat(lc.id, patchPayload, user);
+      } else {
+        await capNhatTrangThai(lc.id, targetStatus, user);
+      }
+
+      const exportedList = [...stockResult.daXuatVai, ...stockResult.daXuatPhuLieu];
+      if (exportedList.length > 0) {
+        toast.success(`📦 Đã xuất kho tự động cho ${lc.id}:\n• ${exportedList.join("\n• ")}`, { duration: 7000 });
+      }
+      if (stockResult.loi.length > 0) {
+        toast.warning(`⚠️ Lưu ý tồn kho ${lc.id}:\n• ${stockResult.loi.join("\n• ")}`, { duration: 9000 });
+      }
+
+      toast.success(
+        isDirectStart
+          ? `✂️ Đã chuyển ${lc.id} sang Đang cắt (Tổ Cắt đang làm)`
+          : `✂️ Đã chuyển khâu ${lc.id} sang Tổ cắt!`,
+        {
+          description: isDirectStart
+            ? "Khâu Cắt đã kích hoạt Đang làm và đối soát trừ kho vật tư."
+            : "Lệnh cắt đã hiển thị tại Tổ Cắt – Việc của tôi để tổ cắt bấm Nhận việc.",
+          duration: 5000,
+        }
+      );
+      setPendingForwardAction(null);
+    } catch (err: any) {
+      toast.error("Chưa thể chuyển trạng thái lệnh cắt: " + (err?.message || err));
     } finally {
       setConfirmForwardLoading(false);
     }
@@ -442,28 +522,30 @@ export default function LenhCatPage() {
       }));
     }
 
-    let totalThucTe = 0;
-    newDsMau.forEach(mau => {
-      if (mau.tyLeSizeChiTiet) {
-        const catKey = Object.keys(mau.tyLeSizeChiTiet).find(k =>
-          k.toLowerCase().includes("cat") ||
-          (lc.phanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt") ||
-          (fixedPhanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt")
-        );
-        if (catKey && mau.tyLeSizeChiTiet[catKey]) {
-          totalThucTe += mau.tyLeSizeChiTiet[catKey].reduce((sum: number, sz: any) => sum + (sz.sl || 0), 0);
+    const synced = syncCuttingStageFromSizes(
+      lc,
+      newDsMau,
+      fixedPhanCong && fixedPhanCong.length > 0 ? fixedPhanCong : undefined
+    );
+
+    Promise.resolve(
+      suaLenhCat(
+        lc.id,
+        {
+          dsMau: synced.dsMau,
+          phanCong: synced.phanCong,
+          tongSLThucTe: synced.tongSLThucTe,
+        },
+        user!
+      )
+    )
+      .then(() => {
+        toast.success("Đã cập nhật tỷ lệ size và đồng bộ Tổ Cắt!");
+        if (synced.emptyColorNamesCount > 0) {
+          toast.warning(`Lưu ý: Lệnh ${lc.id} có ${synced.emptyColorNamesCount} màu chưa đặt tên màu.`);
         }
-      }
-    });
-
-    Promise.resolve(suaLenhCat(lc.id, { dsMau: newDsMau, tongSLThucTe: totalThucTe }, user!))
-      .then(() => toast.success("Đã cập nhật tỷ lệ size thành công!"))
+      })
       .catch((err: any) => toast.error("Lỗi khi lưu tỷ lệ size: " + (err?.message || err)));
-
-    if (fixedPhanCong && fixedPhanCong.length > 0) {
-      Promise.resolve(suaLenhCat(lc.id, { phanCong: fixedPhanCong }, user!))
-        .catch((err: any) => console.warn("[phanCong repair]", err?.message || err));
-    }
   };
 
   const handleSaveGiaCongOrder = async (lc: LenhCat, slThucTe: number, dsPhanCong: any, newDsMau?: any[]) => {
@@ -786,18 +868,28 @@ export default function LenhCatPage() {
       )}
 
       <ConfirmDialog
-        open={Boolean(pendingForwardOrder)}
-        onClose={() => !confirmForwardLoading && setPendingForwardOrder(null)}
+        open={Boolean(pendingForwardAction)}
+        onClose={() => !confirmForwardLoading && setPendingForwardAction(null)}
         onConfirm={() => { void handleConfirmForwardToToCat(); }}
         loading={confirmForwardLoading}
         variant="warning"
-        title="Xác nhận chuyển khâu sang Tổ cắt"
+        title={
+          pendingForwardAction?.targetStatus === "DangCat"
+            ? "Xác nhận chuyển thẳng sang Đang cắt?"
+            : "Xác nhận chuyển khâu sang Tổ cắt"
+        }
         description={
-          pendingForwardOrder
-            ? `Bạn có đồng ý chuyển khâu lệnh cắt ${pendingForwardOrder.id}${pendingForwardOrder.tenSP ? ` (${pendingForwardOrder.tenSP})` : ""} từ trạng thái "${TRANG_THAI_LC_LABELS[pendingForwardOrder.trangThai]}" sang Tổ cắt không?\n\nKhi chuyển tiếp, lệnh cắt sẽ hiển thị tại mục Tổ Cắt – Việc của tôi để tổ cắt nhận việc.`
+          pendingForwardAction
+            ? pendingForwardAction.targetStatus === "DangCat"
+              ? `Lệnh ${pendingForwardAction.lc.id}${pendingForwardAction.lc.tenSP ? ` (${pendingForwardAction.lc.tenSP})` : ""} đang ở "${TRANG_THAI_LC_LABELS[pendingForwardAction.lc.trangThai]}".\n\nThông thường nên chọn "Chuyển tiếp" để Tổ Cắt tự bấm Nhận việc. Nếu chuyển thẳng sang "Đang làm", hệ thống sẽ tự động kích hoạt khâu Cắt đang làm và trừ kho vải/phụ liệu (nếu chưa trừ).`
+              : `Bạn có đồng ý chuyển khâu lệnh cắt ${pendingForwardAction.lc.id}${pendingForwardAction.lc.tenSP ? ` (${pendingForwardAction.lc.tenSP})` : ""} từ trạng thái "${TRANG_THAI_LC_LABELS[pendingForwardAction.lc.trangThai]}" sang Tổ cắt không?\n\nKhi chuyển tiếp, lệnh cắt sẽ hiển thị tại mục Tổ Cắt – Việc của tôi (trạng thái Chờ nhận) và đối soát trừ kho vật tư theo định mức.`
             : ""
         }
-        confirmLabel="Đồng ý chuyển khâu"
+        confirmLabel={
+          pendingForwardAction?.targetStatus === "DangCat"
+            ? "Chuyển thẳng & Trừ kho"
+            : "Đồng ý chuyển khâu"
+        }
         cancelLabel="Huỷ"
       />
     </div>

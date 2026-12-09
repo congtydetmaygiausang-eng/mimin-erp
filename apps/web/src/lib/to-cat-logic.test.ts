@@ -1,0 +1,174 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  computeToCatMetrics,
+  matchesToCatQuickFilter,
+  resolveToCatStageStatus,
+  syncCuttingStageFromSizes,
+} from "./to-cat-logic";
+import {
+  isLenhCatVisibleInToCat,
+  shouldConfirmForwardToToCat,
+} from "./to-cat-visibility";
+import type { LenhCat, CongDoanItem } from "./data/lenh-cat-store";
+
+function makeOrder(overrides: Partial<LenhCat> = {}): LenhCat {
+  return {
+    id: "LC-TEST-CAT-01",
+    loaiLenh: "HangNha",
+    khachHang: "Nội bộ",
+    loaiSP: "AoTru",
+    maSP: "AT-01",
+    tenSP: "Áo trụ test",
+    tongSL: 750,
+    hanHoanThanh: "2026-12-30",
+    tiLeSize: "1:2:2:1",
+    dsMau: [
+      {
+        ten: "Đen",
+        maVai: "V-DEN",
+        dinhMuc: 0.25,
+        slDuKien: 250,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [{ size: "M", sl: 125 }, { size: "L", sl: 125 }],
+      },
+      {
+        ten: "Trắng",
+        maVai: "V-TRANG",
+        dinhMuc: 0.25,
+        slDuKien: 250,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [{ size: "M", sl: 125 }, { size: "L", sl: 125 }],
+      },
+      {
+        ten: "Rêu",
+        maVai: "V-REU",
+        dinhMuc: 0.25,
+        slDuKien: 250,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [{ size: "M", sl: 125 }, { size: "L", sl: 125 }],
+      },
+    ],
+    dsPhuLieu: [],
+    phanCong: [
+      {
+        id: "cat",
+        tenCongDoan: "Cắt",
+        loaiNguoi: "noi_bo",
+        nguoiMa: "XUONG_NHA",
+        nguoiTen: "Xưởng nhà",
+        donGia: 0,
+        soLuong: 750,
+        thanhTien: 0,
+        daThanhToan: 0,
+        conLai: 0,
+        trangThaiTT: "chua_tra",
+        trangThaiCD: "dang_lam",
+      } as unknown as CongDoanItem,
+    ],
+    chiPhiCoDinh: {},
+    phuTrachCat: "XUONG_NHA",
+    trangThai: "DangCat",
+    phienBanDinhMuc: 1,
+    ngayTao: "2026-12-09",
+    ...overrides,
+  };
+}
+
+test("1. computeToCatMetrics returns 0 and hasCatEntered=false when no cutting qty has been entered (never falls back to phanBoSize or tongSL)", () => {
+  const order = makeOrder();
+  const metrics = computeToCatMetrics(order, order.phanCong[0]);
+  assert.equal(metrics.hasCatEntered, false);
+  assert.equal(metrics.slCatThucTe, 0);
+  assert.equal(metrics.slLoi, 0);
+  assert.equal(metrics.emptyColorNamesCount, 0);
+});
+
+test("2. computeToCatMetrics counts partial cut quantities accurately (e.g. 4/5 colors entered = actual sum, not 100%)", () => {
+  const partialOrder = makeOrder({
+    tongSL: 750,
+    dsMau: [
+      { ten: "Màu 1", maVai: "V1", dinhMuc: 0.2, slDuKien: 250, ghiChu: "", img: "", phanBoSize: [{ size: "M", sl: 250 }], tyLeSizeChiTiet: { cat: [{ size: "M", sl: 250 }] } },
+      { ten: "Màu 2", maVai: "V2", dinhMuc: 0.2, slDuKien: 250, ghiChu: "", img: "", phanBoSize: [{ size: "M", sl: 250 }], tyLeSizeChiTiet: { cat: [{ size: "M", sl: 245 }] } },
+      { ten: "", maVai: "V3", dinhMuc: 0.2, slDuKien: 250, ghiChu: "", img: "", phanBoSize: [{ size: "M", sl: 250 }] },
+    ],
+  });
+  const metrics = computeToCatMetrics(partialOrder, partialOrder.phanCong[0]);
+  assert.equal(metrics.hasCatEntered, true);
+  assert.equal(metrics.slCatThucTe, 495);
+  assert.equal(metrics.emptyColorNamesCount, 1);
+});
+
+test("3. resolveToCatStageStatus never fakes dang_lam when trangThaiCD is missing on ChuyenTiep/DangCat", () => {
+  const uninitialized = makeOrder({
+    trangThai: "ChuyenTiep",
+    phanCong: [{ id: "cat", tenCongDoan: "Cắt" } as unknown as CongDoanItem],
+  });
+  assert.equal(resolveToCatStageStatus(uninitialized, uninitialized.phanCong[0]), "cho_giao");
+
+  const directBypass = makeOrder({
+    trangThai: "DangCat",
+    phanCong: [{ id: "cat", tenCongDoan: "Cắt" } as unknown as CongDoanItem],
+  });
+  assert.equal(resolveToCatStageStatus(directBypass, directBypass.phanCong[0]), "cho_giao");
+
+  const completed = makeOrder({
+    trangThai: "HoanThanh",
+    phanCong: [{ id: "cat", tenCongDoan: "Cắt" } as unknown as CongDoanItem],
+  });
+  assert.equal(resolveToCatStageStatus(completed, completed.phanCong[0]), "hoan_thanh");
+});
+
+test("4. syncCuttingStageFromSizes synchronizes TyLeSizeModal output into dsMau.slThucTe, chiTietMau, soLuongHoanThanh, and tongSLThucTe", () => {
+  const order = makeOrder({
+    trangThai: "ChuyenTiep",
+    phanCong: [{ id: "cat", tenCongDoan: "Cắt", trangThaiCD: "cho_giao" } as unknown as CongDoanItem],
+  });
+  const nextDsMau = order.dsMau.map((m, idx) =>
+    idx === 0
+      ? { ...m, tyLeSizeChiTiet: { cat: [{ size: "M", sl: 130 }, { size: "L", sl: 120 }] } }
+      : idx === 1
+        ? { ...m, ten: "", tyLeSizeChiTiet: { cat: [{ size: "M", sl: 125 }, { size: "L", sl: 125 }] } }
+        : m
+  );
+
+  const synced = syncCuttingStageFromSizes(order, nextDsMau);
+  assert.equal(synced.tongSLThucTe, 500);
+  assert.equal(synced.emptyColorNamesCount, 1);
+  assert.equal(synced.dsMau[0].slThucTe, 250);
+  assert.equal(synced.dsMau[1].slThucTe, 250);
+  assert.equal(synced.dsMau[2].slThucTe, undefined);
+
+  const catPc = synced.phanCong.find((p) => p.id === "cat")!;
+  assert.equal(catPc.trangThaiCD, "dang_lam");
+  assert.equal(catPc.soLuongHoanThanh, 500);
+  assert.equal(catPc.soLuongLoi, 0);
+  assert.equal(catPc.chiTietMau?.length, 2);
+  assert.deepEqual(
+    catPc.chiTietMau?.map((c: any) => ({ mau: c.mau, mauIdx: c.mauIdx, dat: c.soLuongDat })),
+    [
+      { mau: "Đen", mauIdx: 0, dat: 250 },
+      { mau: "Màu #2", mauIdx: 1, dat: 250 },
+    ]
+  );
+});
+
+test("5. shouldConfirmForwardToToCat blocks silent skip from Nhap/DaTao into ChuyenTiep or DangCat", () => {
+  assert.equal(shouldConfirmForwardToToCat("ChuyenTiep", "Nhap"), true);
+  assert.equal(shouldConfirmForwardToToCat("DangCat", "Nhap"), true);
+  assert.equal(shouldConfirmForwardToToCat("DangCat", "DaTao"), true);
+  assert.equal(shouldConfirmForwardToToCat("DangCat", "ChuyenTiep"), false);
+  assert.equal(isLenhCatVisibleInToCat({ trangThai: "Nhap" }), false);
+  assert.equal(isLenhCatVisibleInToCat({ trangThai: "ChuyenTiep" }), true);
+});
+
+test("6. matchesToCatQuickFilter classifies cho_nhan, dang_cat, san_sang_chuyen, thieu_ten_mau cleanly", () => {
+  assert.equal(matchesToCatQuickFilter("cho_nhan", { tt: "cho_giao", canTransfer: false, emptyColorNamesCount: 0 }), true);
+  assert.equal(matchesToCatQuickFilter("dang_cat", { tt: "dang_lam", canTransfer: false, emptyColorNamesCount: 0 }), true);
+  assert.equal(matchesToCatQuickFilter("dang_cat", { tt: "dang_lam", canTransfer: true, emptyColorNamesCount: 0 }), false);
+  assert.equal(matchesToCatQuickFilter("san_sang_chuyen", { tt: "dang_lam", canTransfer: true, emptyColorNamesCount: 0 }), true);
+  assert.equal(matchesToCatQuickFilter("thieu_ten_mau", { tt: "dang_lam", canTransfer: true, emptyColorNamesCount: 2 }), true);
+});
