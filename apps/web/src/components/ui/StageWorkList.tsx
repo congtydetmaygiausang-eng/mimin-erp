@@ -49,6 +49,7 @@ interface Props {
   onToggleHideClick?: (lc: LenhCat) => void;
   onReceiveStageClick?: (lc: LenhCat) => void;
   onTransferStageClick?: (lc: LenhCat) => void;
+  onRevertForwardClick?: (lc: LenhCat) => void;
   extraActionLabel?: string;
   onExtraActionClick?: (lc: LenhCat) => void;
   getTransferCheckPCs?: (lc: LenhCat) => any[];
@@ -73,6 +74,7 @@ export function StageWorkList({
   onToggleHideClick,
   onReceiveStageClick,
   onTransferStageClick,
+  onRevertForwardClick,
   extraActionLabel,
   onExtraActionClick,
   getTransferCheckPCs,
@@ -724,6 +726,7 @@ export function StageWorkList({
             onToggleHideClick={onToggleHideClick}
             onReceiveStageClick={onReceiveStageClick}
             onTransferStageClick={onTransferStageClick}
+            onRevertForwardClick={onRevertForwardClick}
             extraActionLabel={extraActionLabel}
             onExtraActionClick={onExtraActionClick}
             getTransferCheckPCs={getTransferCheckPCs}

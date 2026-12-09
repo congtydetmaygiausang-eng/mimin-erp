@@ -6,8 +6,9 @@ import {
   AlertTriangle, Eye, EyeOff, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
   ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
-  Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search
+  Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search, RotateCcw
 } from "lucide-react";
+import { canRevertForwardToLenhCat } from "@/lib/lenh-cat-stock-sync";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
@@ -51,6 +52,7 @@ interface Props {
   onToggleHideClick?: (lc: LenhCat) => void;
   onReceiveStageClick?: (lc: LenhCat) => void;
   onTransferStageClick?: (lc: LenhCat) => void;
+  onRevertForwardClick?: (lc: LenhCat) => void;
   extraActionLabel?: string;
   onExtraActionClick?: (lc: LenhCat) => void;
   getTransferCheckPCs?: (lc: LenhCat) => any[];
@@ -187,6 +189,7 @@ export function LenhCatListView({
   onToggleHideClick,
   onReceiveStageClick,
   onTransferStageClick,
+  onRevertForwardClick,
   extraActionLabel,
   onExtraActionClick,
   getTransferCheckPCs,
@@ -371,10 +374,10 @@ export function LenhCatListView({
 
   const tableColWidths = useMemo(() => {
     const hasWideActions = Boolean(
-      onTransferStageClick || onReceiveStageClick || onExtraActionClick
+      onTransferStageClick || onReceiveStageClick || onExtraActionClick || onRevertForwardClick
     );
     const actionColWidth = hasWideActions
-      ? 248
+      ? (onRevertForwardClick ? 276 : 248)
       : stage === "lenh-cat"
       ? 268
       : onDuplicateClick || onToggleHideClick
@@ -398,7 +401,7 @@ export function LenhCatListView({
       108, // In / Thêu
       actionColWidth, // Thao Tác
     ];
-  }, [selectable, onTransferStageClick, onReceiveStageClick, onExtraActionClick, onDuplicateClick, onToggleHideClick]);
+  }, [selectable, stage, onTransferStageClick, onReceiveStageClick, onExtraActionClick, onRevertForwardClick, onDuplicateClick, onToggleHideClick]);
 
   const tableMinWidth = useMemo(
     () => tableColWidths.reduce((sum, w) => sum + w, 0),
@@ -711,6 +714,16 @@ export function LenhCatListView({
                         {lc.daAn ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                       </button>
                     )}
+                    {onRevertForwardClick && canRevertForwardToLenhCat(lc).ok && (
+                      <button
+                        type="button"
+                        onClick={() => onRevertForwardClick(lc)}
+                        className="px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] flex items-center gap-1 shrink-0"
+                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo) và hoàn kho vải`}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Hoàn chuyển
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleDelete(lc)}
@@ -1016,6 +1029,16 @@ export function LenhCatListView({
                         title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
                       >
                         {lc.daAn ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
+                    )}
+                    {onRevertForwardClick && canRevertForwardToLenhCat(lc).ok && (
+                      <button
+                        type="button"
+                        onClick={() => onRevertForwardClick(lc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs flex items-center gap-1 shrink-0"
+                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo) và hoàn kho vải`}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Hoàn chuyển
                       </button>
                     )}
                     <button
@@ -1550,6 +1573,22 @@ export function LenhCatListView({
                               ) : (
                                 <EyeOff className="w-3.5 h-3.5" />
                               )}
+                            </button>
+                          )}
+
+                          {/* Hoàn chuyển tiếp về Lệnh cắt */}
+                          {onRevertForwardClick && canRevertForwardToLenhCat(lc).ok && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRevertForwardClick(lc);
+                              }}
+                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
+                              title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo) và hoàn kho vải`}
+                            >
+                              <RotateCcw className="w-3.5 h-3.5 text-amber-700" />
+                              <span>Hoàn chuyển</span>
                             </button>
                           )}
 

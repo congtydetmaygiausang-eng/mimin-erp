@@ -6,7 +6,7 @@
 
 import { useStageColorInput } from "@/lib/use-stage-color-input";
 import { useRef, useState } from "react";
-import { Scissors, Package, Calendar, FileText, CheckCircle2, Clock, AlertTriangle, Eye, Ruler, ImageIcon, PenTool } from "lucide-react";
+import { Scissors, Package, Calendar, FileText, CheckCircle2, Clock, AlertTriangle, Eye, Ruler, ImageIcon, PenTool, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { soLuongDatCuaCongDoan } from "@/lib/data/cong-doan-helper";
@@ -14,10 +14,10 @@ import { isCuttingStage } from "@/lib/production-stage-order";
 import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
 import { computeToCatMetrics, resolveToCatStageStatus, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
 import { buildForwardToInTheuWarning } from "@/lib/in-theu-logic";
-import { hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
+import { canRevertForwardToLenhCat, describeRevertForwardAction, executeRevertForwardOrder, hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { usePhanCong } from "@/lib/data/cong-no-store";
-import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { ConfirmDialog, LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
@@ -35,6 +35,8 @@ export default function CongViecCatPage() {
   const [modalGiaCong, setModalGiaCong] = useState<{ id: string, type: "ao" | "quan" } | null>(null);
   const [modalTyLeMau, setModalTyLeMau] = useState<{ id: string, mauIdx: number } | null>(null);
   const [viewDetailId, setViewDetailId] = useState<string | null>(null);
+  const [pendingRevertLC, setPendingRevertLC] = useState<LenhCat | null>(null);
+  const [revertLoading, setRevertLoading] = useState(false);
   const receivingIdsRef = useRef<Set<string>>(new Set());
   const { selectedMau, setSelectedMau, handleSaveColorBatch } = useStageColorInput();
 
@@ -309,6 +311,35 @@ export default function CongViecCatPage() {
     return true;
   }
 
+  async function handleConfirmRevertForward() {
+    if (!pendingRevertLC || revertLoading) return;
+    const lc = pendingRevertLC;
+    setRevertLoading(true);
+    try {
+      const res = await executeRevertForwardOrder({
+        lc,
+        targetStatus: "DaTao",
+        nguoiThucHien: user?.email || user?.name || "Tổ Cắt",
+        suaLenhCat: suaLenhCat as any,
+        user: user || { id: "system", name: "Tổ Cắt" },
+      });
+      if (!res.ok) {
+        toast.error(`Chưa thể hoàn chuyển tiếp ${lc.id}:\n• ${res.error}`, { duration: 9000 });
+        return;
+      }
+      if (res.daHoanVai.length > 0) {
+        toast.info(`↩️ Đã hoàn vải về kho cho ${lc.id}:\n• ${res.daHoanVai.join("\n• ")}`, { duration: 7000 });
+      }
+      toast.success(`↩️ Đã hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo)`, {
+        description: "Lệnh cắt không bị xóa và đã được trả lại tab Lệnh cắt để chỉnh sửa hoặc chuyển lại.",
+        duration: 6000,
+      });
+      setPendingRevertLC(null);
+    } finally {
+      setRevertLoading(false);
+    }
+  }
+
   function handleCoLoi(lc: any) {
     const pc = getPhanCongCat(lc);
     if (!pc) return;
@@ -376,6 +407,7 @@ export default function CongViecCatPage() {
         onActionClick={(lc) => setViewDetailId(lc.id)}
         onReceiveStageClick={(lc) => { void handleNhanViec(lc); }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
+        onRevertForwardClick={(lc) => setPendingRevertLC(lc)}
         onDeleteClick={async (lc) => {
           const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
           if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
@@ -613,6 +645,16 @@ export default function CongViecCatPage() {
                         <Clock className="w-4 h-4" /> Làm lại
                       </button>
                     )}
+                    {canRevertForwardToLenhCat(lc).ok && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingRevertLC(lc)}
+                        className="px-3.5 py-2.5 rounded-xl bg-amber-50 text-amber-800 font-bold text-xs sm:text-sm hover:bg-amber-100 border border-amber-200 flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                        title="Hoàn chuyển tiếp về Lệnh cắt (không xóa lệnh) và hoàn lại vải về kho"
+                      >
+                        <RotateCcw className="w-4 h-4" /> Hoàn chuyển tiếp
+                      </button>
+                    )}
                   </div>
                 </div>
               </LenhCatCardV2>
@@ -727,6 +769,18 @@ export default function CongViecCatPage() {
       {viewDetailId && (
         <LenhCatModal isOpen editId={viewDetailId} onClose={() => setViewDetailId(null)} />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingRevertLC)}
+        onClose={() => !revertLoading && setPendingRevertLC(null)}
+        onConfirm={() => { void handleConfirmRevertForward(); }}
+        loading={revertLoading}
+        variant="warning"
+        title="Xác nhận Hoàn chuyển tiếp về Lệnh cắt?"
+        description={pendingRevertLC ? describeRevertForwardAction(pendingRevertLC, "DaTao") : ""}
+        confirmLabel="Hoàn chuyển tiếp & Hoàn kho"
+        cancelLabel="Huỷ"
+      />
 
     </div>
   );

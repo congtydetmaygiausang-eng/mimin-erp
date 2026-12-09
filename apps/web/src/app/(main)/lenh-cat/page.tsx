@@ -11,7 +11,7 @@ import { useSession } from "@/components/session-provider";
 import { ConfirmDialog, EmptyState, LenhCatTableView } from "@/components/ui";
 import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import { syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
-import { hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
+import { canRevertForwardToLenhCat, describeRevertForwardAction, executeRevertForwardOrder, hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { isCuttingStage } from "@/lib/production-stage-order";
 import { shouldShowLenhCatInTab } from "@/lib/lenh-cat-complete";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
@@ -57,6 +57,8 @@ export default function LenhCatPage() {
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
   const [pendingForwardAction, setPendingForwardAction] = useState<{ lc: LenhCat; targetStatus: TrangThaiLenhCat } | null>(null);
   const [confirmForwardLoading, setConfirmForwardLoading] = useState(false);
+  const [pendingRevertAction, setPendingRevertAction] = useState<{ lc: LenhCat; targetStatus: "DaTao" | "Nhap" } | null>(null);
+  const [confirmRevertLoading, setConfirmRevertLoading] = useState(false);
   const [pendingCompleteOrder, setPendingCompleteOrder] = useState<LenhCat | null>(null);
   const [confirmCompleteLoading, setConfirmCompleteLoading] = useState(false);
   // Mặc định luôn là Dạng Danh Sách theo yêu cầu của anh Cường
@@ -408,11 +410,47 @@ export default function LenhCatPage() {
       setPendingCompleteOrder(lc);
       return;
     }
+    if ((lc.trangThai === "ChuyenTiep" || lc.trangThai === "DangCat") && (tt === "DaTao" || tt === "Nhap")) {
+      const check = canRevertForwardToLenhCat(lc);
+      if (!check.ok) {
+        toast.error(check.reason || "Không thể hoàn chuyển tiếp lệnh này.");
+        return;
+      }
+      setPendingRevertAction({ lc, targetStatus: tt });
+      return;
+    }
     if (shouldConfirmForwardToToCat(tt, lc.trangThai) || (tt === "DangCat" && hasPendingFabricDeduction(lc))) {
       setPendingForwardAction({ lc, targetStatus: tt });
       return;
     }
     await capNhatTrangThai(lc.id, tt, user);
+  };
+
+  const handleConfirmRevertOrder = async () => {
+    if (!pendingRevertAction || confirmRevertLoading) return;
+    const { lc, targetStatus } = pendingRevertAction;
+    setConfirmRevertLoading(true);
+    try {
+      const res = await executeRevertForwardOrder({
+        lc,
+        targetStatus,
+        nguoiThucHien: user?.email || user?.name || "system",
+        suaLenhCat,
+        user: user!,
+      });
+      if (!res.ok) {
+        toast.error(`Chưa thể hoàn chuyển tiếp ${lc.id}:\n• ${res.error}`, { duration: 9000 });
+        return;
+      }
+      const refundedAll = [...res.daHoanVai, ...res.daHoanPhuLieu];
+      if (refundedAll.length > 0) {
+        toast.info(`↩️ Đã hoàn kho vật tư cho ${lc.id}:\n• ${refundedAll.join("\n• ")}`, { duration: 7000 });
+      }
+      toast.success(`↩️ Đã hoàn chuyển tiếp ${lc.id} về trạng thái ${targetStatus === "Nhap" ? "Bản nháp" : "Đã tạo"}`);
+      setPendingRevertAction(null);
+    } finally {
+      setConfirmRevertLoading(false);
+    }
   };
 
   const handleConfirmCompleteOrder = async () => {
@@ -793,6 +831,7 @@ export default function LenhCatPage() {
             setModalGiaCong({ lcId: lc.id, type: type || "ao" });
           }}
           onDeleteClick={(lc) => handleDelete(lc.id)}
+          onRevertForwardClick={(lc) => setPendingRevertAction({ lc, targetStatus: "DaTao" })}
           onToggleHideClick={(lc) => handleToggleHideOne(lc)}
           selectedIds={selectedIdSet}
           onToggleSelect={handleToggleSelect}
@@ -930,6 +969,18 @@ export default function LenhCatPage() {
             ? "Chuyển thẳng & Trừ kho"
             : "Đồng ý chuyển khâu"
         }
+        cancelLabel="Huỷ"
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingRevertAction)}
+        onClose={() => !confirmRevertLoading && setPendingRevertAction(null)}
+        onConfirm={() => { void handleConfirmRevertOrder(); }}
+        loading={confirmRevertLoading}
+        variant="warning"
+        title="Xác nhận Hoàn chuyển tiếp lệnh cắt?"
+        description={pendingRevertAction ? describeRevertForwardAction(pendingRevertAction.lc, pendingRevertAction.targetStatus) : ""}
+        confirmLabel="Hoàn chuyển tiếp & Hoàn kho"
         cancelLabel="Huỷ"
       />
 
