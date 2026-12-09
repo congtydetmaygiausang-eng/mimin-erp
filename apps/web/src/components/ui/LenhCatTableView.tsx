@@ -719,7 +719,7 @@ export function LenhCatListView({
                         type="button"
                         onClick={() => onRevertForwardClick(lc)}
                         className="px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] flex items-center gap-1 shrink-0"
-                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo) và hoàn kho vải`}
+                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo), giữ nguyên tồn kho vải`}
                       >
                         <RotateCcw className="w-3.5 h-3.5" /> Hoàn chuyển
                       </button>
@@ -1036,7 +1036,7 @@ export function LenhCatListView({
                         type="button"
                         onClick={() => onRevertForwardClick(lc)}
                         className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs flex items-center gap-1 shrink-0"
-                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo) và hoàn kho vải`}
+                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo), giữ nguyên tồn kho vải`}
                       >
                         <RotateCcw className="w-3.5 h-3.5" /> Hoàn chuyển
                       </button>
@@ -1585,7 +1585,7 @@ export function LenhCatListView({
                                 onRevertForwardClick(lc);
                               }}
                               className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
-                              title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo) và hoàn kho vải`}
+                              title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo), giữ nguyên tồn kho vải`}
                             >
                               <RotateCcw className="w-3.5 h-3.5 text-amber-700" />
                               <span>Hoàn chuyển</span>

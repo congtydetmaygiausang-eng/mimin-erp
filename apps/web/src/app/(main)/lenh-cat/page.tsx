@@ -980,7 +980,7 @@ export default function LenhCatPage() {
         variant="warning"
         title="Xác nhận Hoàn chuyển tiếp lệnh cắt?"
         description={pendingRevertAction ? describeRevertForwardAction(pendingRevertAction.lc, pendingRevertAction.targetStatus) : ""}
-        confirmLabel="Hoàn chuyển tiếp & Hoàn kho"
+        confirmLabel="Đồng ý hoàn chuyển"
         cancelLabel="Huỷ"
       />
 
