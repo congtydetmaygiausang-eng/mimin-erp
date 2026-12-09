@@ -14,7 +14,7 @@ import { isCuttingStage } from "@/lib/production-stage-order";
 import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
 import { computeToCatMetrics, resolveToCatStageStatus, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
 import { buildForwardToInTheuWarning } from "@/lib/in-theu-logic";
-import { reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
+import { hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
@@ -139,10 +139,18 @@ export default function CongViecCatPage() {
       );
 
       // Đối soát & trừ kho live trên Supabase theo bangCOGS.khoDaTru / phuLieuDaTru (idempotent, chống trừ đúp)
+      // Nếu thiếu vải -> chặn nhận việc và KHÔNG trừ tồn kho
       const stockResult = await reconcileLenhCatStockOnTransition({
         lc,
         nguoiThucHien: user?.email || user?.name || "Tổ Cắt",
       });
+      if (!stockResult.ok) {
+        toast.error(
+          `Chưa thể nhận việc ${lc.id} vì kho vải không đủ (không trừ tồn kho):\n• ${stockResult.loi.join("\n• ")}`,
+          { duration: 10000 }
+        );
+        return;
+      }
 
       const patchPayload: Partial<LenhCat> = {
         phanCong: nextPhanCong,
@@ -156,13 +164,22 @@ export default function CongViecCatPage() {
         } as any;
       }
 
-      if (user) {
-        await suaLenhCat(lc.id, patchPayload, user as any);
-      } else {
-        await capNhatCongDoan(lc.id, pc.id, {
-          trangThaiCD: "dang_lam",
-          trangThai: lc.trangThai === "HoanThanh" ? "HoanThanh" : "DangCat",
-        });
+      try {
+        if (user) {
+          await suaLenhCat(lc.id, patchPayload, user as any);
+        } else {
+          const ok = await capNhatCongDoan(lc.id, pc.id, {
+            trangThaiCD: "dang_lam",
+            trangThai: lc.trangThai === "HoanThanh" ? "HoanThanh" : "DangCat",
+          });
+          if (!ok) {
+            await stockResult.rollback();
+            return;
+          }
+        }
+      } catch (saveErr) {
+        await stockResult.rollback();
+        throw saveErr;
       }
 
       const exportedList = [...stockResult.daXuatVai, ...stockResult.daXuatPhuLieu];
@@ -230,6 +247,36 @@ export default function CongViecCatPage() {
     const forwardWarn = buildForwardToInTheuWarning(workingLc, plan.nextInfo.stages);
     if (forwardWarn && !window.confirm(forwardWarn)) {
       return false;
+    }
+
+    // Bảo đảm lệnh cắt đã trừ đủ số kg vải theo SL dự kiến trước khi chuyển sang khâu tiếp theo
+    if (hasPendingFabricDeduction(workingLc)) {
+      const stockCheck = await reconcileLenhCatStockOnTransition({
+        lc: workingLc,
+        nguoiThucHien: user?.email || user?.name || "Tổ Cắt",
+      });
+      if (!stockCheck.ok) {
+        toast.error(
+          `Chưa thể chuyển ${workingLc.id} sang khâu tiếp theo vì kho vải chưa đủ định mức (không trừ tồn kho):\n• ${stockCheck.loi.join("\n• ")}`,
+          { duration: 10000 }
+        );
+        return false;
+      }
+      if (stockCheck.hasChanges && user) {
+        try {
+          const nextCogs = {
+            ...(workingLc.bangCOGS || {}),
+            ...(stockCheck.nextKhoDaTru !== undefined ? { khoDaTru: stockCheck.nextKhoDaTru } : {}),
+            ...(stockCheck.nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: stockCheck.nextPhuLieuDaTru } : {}),
+          } as any;
+          await suaLenhCat(workingLc.id, { bangCOGS: nextCogs }, user as any);
+          workingLc = { ...workingLc, bangCOGS: nextCogs };
+        } catch (err) {
+          await stockCheck.rollback();
+          toast.error("Chưa lưu được dấu vết trừ kho vải, đã hoàn tác tồn kho.");
+          return false;
+        }
+      }
     }
 
     const nextStageIds = new Set(plan.nextInfo.stages.map((s) => s.id));

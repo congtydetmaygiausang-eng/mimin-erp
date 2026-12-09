@@ -11,7 +11,7 @@ import { useSession } from "@/components/session-provider";
 import { ConfirmDialog, EmptyState, LenhCatTableView } from "@/components/ui";
 import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import { syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
-import { reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
+import { hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { isCuttingStage } from "@/lib/production-stage-order";
 import { shouldShowLenhCatInTab } from "@/lib/lenh-cat-complete";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
@@ -408,7 +408,7 @@ export default function LenhCatPage() {
       setPendingCompleteOrder(lc);
       return;
     }
-    if (shouldConfirmForwardToToCat(tt, lc.trangThai)) {
+    if (shouldConfirmForwardToToCat(tt, lc.trangThai) || (tt === "DangCat" && hasPendingFabricDeduction(lc))) {
       setPendingForwardAction({ lc, targetStatus: tt });
       return;
     }
@@ -486,6 +486,15 @@ export default function LenhCatPage() {
         nguoiThucHien: user?.email || user?.name || "system",
       });
 
+      if (!stockResult.ok) {
+        toast.error(
+          `Chưa thể chuyển ${lc.id} sang Tổ cắt vì kho vải không đủ (không trừ tồn kho):\n• ${stockResult.loi.join("\n• ")}`,
+          { duration: 10000 }
+        );
+        setPendingForwardAction(null);
+        return;
+      }
+
       const patchPayload: Partial<LenhCat> = {
         trangThai: targetStatus,
         phanCong: nextPhanCong,
@@ -498,10 +507,15 @@ export default function LenhCatPage() {
         } as any;
       }
 
-      if (user) {
-        await suaLenhCat(lc.id, patchPayload, user);
-      } else {
-        await capNhatTrangThai(lc.id, targetStatus, user);
+      try {
+        if (user) {
+          await suaLenhCat(lc.id, patchPayload, user);
+        } else {
+          await capNhatTrangThai(lc.id, targetStatus, user);
+        }
+      } catch (saveErr) {
+        await stockResult.rollback();
+        throw saveErr;
       }
 
       const exportedList = [...stockResult.daXuatVai, ...stockResult.daXuatPhuLieu];
