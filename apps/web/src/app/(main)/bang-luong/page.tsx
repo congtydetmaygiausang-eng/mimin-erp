@@ -1951,37 +1951,38 @@ export default function BangLuongPage() {
                 </div>
               </div>
 
-              {/* Thông tin nhân viên & Chấm công tháng */}
+              {/* Thông tin nhân viên & Chấm công tháng (4 cột gọn, không cắt tên) */}
               {(() => {
                 const {
                   congHuongLuong,
                   soNgayNghiPhep,
                   soNgayNghiKhongPhep,
-                  soNgayChuaChamHoacNghiChuNhat,
                   diLamDu,
                 } = tinhChiTietNghiPhieuLuong(selectedSlipNV);
+                const subCongParts: string[] = [];
+                if (selectedSlipNV.ngayChuNhatNghi > 0) subCongParts.push(`CN nghỉ +${selectedSlipNV.ngayChuNhatNghi}c`);
+                if (soNgayNghiPhep > 0) subCongParts.push(`Phép +${soNgayNghiPhep}c`);
+                if (soNgayNghiKhongPhep > 0) subCongParts.push(`KP ${soNgayNghiKhongPhep}c`);
                 return (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
                     <div>
-                      <span className="text-slate-500 text-[10px] block uppercase font-medium">Họ và tên:</span>
-                      <div className="font-black text-slate-900 text-sm mt-0.5 truncate">{selectedSlipNV.tenNV}</div>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 text-[10px] block uppercase font-medium">Mã nhân viên:</span>
-                      <div className="font-mono font-bold text-teal-800 text-xs mt-0.5">
-                        {selectedSlipNV.maNV}
+                      <span className="text-slate-500 text-[10px] block uppercase font-medium">Nhân sự:</span>
+                      <div className="font-black text-slate-900 text-sm mt-0.5 leading-snug">
+                        {selectedSlipNV.tenNV}
                       </div>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 text-[10px] block uppercase font-medium">Bộ phận:</span>
-                      <div className="font-bold text-slate-800 text-xs mt-0.5 whitespace-nowrap">
-                        {selectedSlipNV.boPhan}
+                      <div className="text-[11px] text-slate-600 mt-0.5">
+                        <span className="font-mono font-bold text-teal-800">{selectedSlipNV.maNV}</span> · {selectedSlipNV.boPhan}
                       </div>
                     </div>
                     <div>
                       <span className="text-slate-500 text-[10px] block uppercase font-medium">Hình thức lương:</span>
-                      <div className="font-semibold text-indigo-700 text-xs mt-0.5 truncate">
+                      <div className="font-semibold text-indigo-700 text-xs mt-0.5">
                         {selectedSlipNV.isLuongSP ? "Lương sản phẩm" : "Lương thời gian"}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {selectedSlipNV.isLuongSP
+                          ? `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`
+                          : `${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng`}
                       </div>
                     </div>
                     <div>
@@ -1989,53 +1990,34 @@ export default function BangLuongPage() {
                       <div className="font-bold text-teal-700 text-xs mt-0.5">
                         {congHuongLuong}/{selectedSlipNV.ngayCongChuan} công ({selectedSlipNV.tyLeNgayCong}%)
                       </div>
-                      <div className="text-[10px] text-slate-500 mt-0.5">
-                        Đi làm: {selectedSlipNV.ngayCongThucTe}c{selectedSlipNV.ngayChuNhatNghi > 0 ? ` · CN nghỉ: ${selectedSlipNV.ngayChuNhatNghi}c` : ""} · Phép: {soNgayNghiPhep}
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {!selectedSlipNV.coDuLieuChamCong
+                          ? "Chưa có dữ liệu chấm công"
+                          : subCongParts.length > 0
+                            ? `Đi làm ${selectedSlipNV.ngayCongThucTe}c (${subCongParts.join(" · ")})`
+                            : diLamDu
+                              ? "Đi làm đủ chuẩn"
+                              : `Đi làm ${selectedSlipNV.ngayCongThucTe} ngày`}
                       </div>
                     </div>
                     <div>
-                      <span className="text-slate-500 text-[10px] block uppercase font-medium">Nghỉ phép / Nghỉ việc:</span>
-                      <div className="font-bold text-xs mt-0.5">
-                        {!selectedSlipNV.coDuLieuChamCong ? (
-                          <span className="text-slate-400 font-medium">Chưa có dữ liệu CC</span>
-                        ) : (
-                          <>
-                            {soNgayNghiPhep > 0 && (
-                              <span className="text-indigo-600 block text-[11px]">
-                                Phép: {soNgayNghiPhep} ngày (hưởng lương)
-                              </span>
-                            )}
-                            {soNgayNghiKhongPhep > 0 && (
-                              <span className="text-rose-600 block text-[11px]">
-                                Không phép: {soNgayNghiKhongPhep} ngày (trừ công)
-                              </span>
-                            )}
-                            {soNgayNghiPhep === 0 && soNgayNghiKhongPhep === 0 && diLamDu && (
-                              <span className="text-emerald-700 font-bold">Đi làm đủ (0 ngày nghỉ)</span>
-                            )}
-                            {soNgayNghiPhep === 0 && soNgayNghiKhongPhep === 0 && !diLamDu && (
-                              <span className="text-emerald-700 block text-[11px]">
-                                Không nghỉ (0 phép · 0 KP)
-                              </span>
-                            )}
-                            {soNgayChuaChamHoacNghiChuNhat > 0 && (
-                              <span className="text-amber-700 font-medium block text-[10px]">
-                                Chưa chấm / CN nghỉ: {soNgayChuaChamHoacNghiChuNhat} ngày
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 text-[10px] block uppercase font-medium">Giờ tăng ca:</span>
+                      <span className="text-slate-500 text-[10px] block uppercase font-medium">Tăng ca / Tạm ứng:</span>
                       <div className="font-bold text-xs mt-0.5">
                         {selectedSlipNV.gioTangCa > 0 ? (
-                          <span className="text-amber-700 font-bold">
-                            {selectedSlipNV.gioTangCa}h (+{fmtVND(selectedSlipNV.tienTangCa)})
+                          <span className="text-amber-700">
+                            {selectedSlipNV.gioTangCa} giờ (+{fmtVND(selectedSlipNV.tienTangCa)})
                           </span>
                         ) : (
-                          <span className="text-slate-400 font-normal">0 giờ</span>
+                          <span className="text-slate-400 font-normal">Không tăng ca</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] mt-0.5">
+                        {selectedSlipNV.tamUng > 0 ? (
+                          <span className="text-rose-600 font-semibold">
+                            Đã ứng: -{fmtVNDFull(selectedSlipNV.tamUng)} ({selectedSlipNV.danhSachTamUng.length} lần)
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Tạm ứng: 0 đ</span>
                         )}
                       </div>
                     </div>
@@ -2043,174 +2025,185 @@ export default function BangLuongPage() {
                 );
               })()}
 
-              {/* Bảng kê chi tiết thu nhập & các khoản khấu trừ */}
-              <div className="space-y-1">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center justify-between pb-0.5">
-                  <span>I. CHI TIẾT THU NHẬP & CÁC KHOẢN KHẤU TRỪ</span>
-                  <span className="text-[10px] font-normal text-slate-500 lowercase">
-                    (Đơn vị tính: VNĐ)
-                  </span>
-                </div>
-                <table className="w-full text-xs border border-slate-300 rounded-lg overflow-hidden border-collapse">
-                  <thead className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300 text-[11px]">
-                    <tr>
-                      <th className="py-1.5 px-3 text-left border-r border-slate-300">Hạng Mục</th>
-                      <th className="py-1.5 px-3 text-center border-r border-slate-300 w-48">Chỉ Số Thực Tế</th>
-                      <th className="py-1.5 px-3 text-right border-r border-slate-300 w-36">Đơn Giá / Mức Chuẩn</th>
-                      <th className="py-1.5 px-3 text-right w-36">Thành Tiền</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {/* NHÓM A: THU NHẬP */}
-                    <tr className="bg-slate-50/70 font-bold text-[11px] text-teal-900">
-                      <td colSpan={4} className="py-1 px-3 uppercase tracking-wider">
-                        A. CÁC KHOẢN THU NHẬP TRONG KỲ
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
-                        1. Tiền lương thời gian / Tiền công sản phẩm
-                      </td>
-                      <td className="py-2 px-3 text-center border-r border-slate-200">
-                        {selectedSlipNV.isLuongSP
-                          ? `${selectedSlipNV.soLuongDat} sp đạt`
-                          : `${selectedSlipNV.ngayCongThucTe} ngày đi làm${selectedSlipNV.ngayChuNhatNghi > 0 ? ` + ${selectedSlipNV.ngayChuNhatNghi} CN nghỉ` : ""}${selectedSlipNV.ngayPhep > 0 ? ` + ${selectedSlipNV.ngayPhep} ngày phép` : ""} / ${selectedSlipNV.ngayCongChuan} công chuẩn (Hưởng lương: ${selectedSlipNV.ngayCongHuongLuong || selectedSlipNV.ngayCongThucTe} công)`}
-                      </td>
-                      <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200">
-                        {selectedSlipNV.isLuongSP
-                          ? `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`
-                          : `${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng`}
-                      </td>
-                      <td className="py-2 px-3 text-right font-bold text-slate-900">
-                        {fmtVNDFull(selectedSlipNV.tienCong)}
-                      </td>
-                    </tr>
+              {/* Bảng kê chi tiết thu nhập & các khoản khấu trừ (chỉ hiện khoản phát sinh) */}
+              {(() => {
+                const tongThuNhapA = selectedSlipNV.tienCong + (selectedSlipNV.tienTangCa || 0) + selectedSlipNV.thuongVuot;
+                const tongPhat = selectedSlipNV.phatLoi + selectedSlipNV.phatTreHan;
+                const tongKhauTruB = selectedSlipNV.tamUng + tongPhat;
+                const chiSoCong = selectedSlipNV.ngayChuNhatNghi > 0 || selectedSlipNV.ngayPhep > 0
+                  ? `${selectedSlipNV.ngayCongThucTe}c${selectedSlipNV.ngayChuNhatNghi > 0 ? ` + ${selectedSlipNV.ngayChuNhatNghi} CN nghỉ` : ""}${selectedSlipNV.ngayPhep > 0 ? ` + ${selectedSlipNV.ngayPhep} phép` : ""} = ${selectedSlipNV.ngayCongHuongLuong || selectedSlipNV.ngayCongThucTe}/${selectedSlipNV.ngayCongChuan} công`
+                  : `${selectedSlipNV.ngayCongHuongLuong || selectedSlipNV.ngayCongThucTe} / ${selectedSlipNV.ngayCongChuan} công`;
+                return (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center justify-between">
+                      <span>I. CHI TIẾT THU NHẬP & KHẤU TRỪ</span>
+                      <span className="text-[10px] font-normal text-slate-500 lowercase">(đơn vị: vnđ)</span>
+                    </div>
+                    <table className="w-full text-xs border border-slate-300 rounded-lg overflow-hidden border-collapse">
+                      <thead className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300 text-[11px]">
+                        <tr>
+                          <th className="py-1.5 px-3 text-left border-r border-slate-300">Hạng Mục</th>
+                          <th className="py-1.5 px-3 text-center border-r border-slate-300 w-44">Chi Tiết / Số Lượng</th>
+                          <th className="py-1.5 px-3 text-right border-r border-slate-300 w-36">Đơn Giá</th>
+                          <th className="py-1.5 px-3 text-right w-32">Thành Tiền</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        <tr className="bg-slate-50/70 font-bold text-[11px] text-teal-900">
+                          <td colSpan={4} className="py-1 px-3 uppercase tracking-wider">
+                            A. THU NHẬP TRONG KỲ
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
+                            {selectedSlipNV.isLuongSP ? "1. Tiền công sản phẩm" : "1. Tiền lương theo ngày công"}
+                          </td>
+                          <td className="py-2 px-3 text-center border-r border-slate-200">
+                            {selectedSlipNV.isLuongSP ? `${selectedSlipNV.soLuongDat} sp đạt` : chiSoCong}
+                          </td>
+                          <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200 whitespace-nowrap">
+                            {selectedSlipNV.isLuongSP
+                              ? `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`
+                              : `${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng`}
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                            {fmtVNDFull(selectedSlipNV.tienCong)}
+                          </td>
+                        </tr>
 
-                    <tr>
-                      <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
-                        2. Tiền lương tăng ca (Ngoài giờ làm việc)
-                      </td>
-                      <td className="py-2 px-3 text-center border-r border-slate-200">
-                        {selectedSlipNV.gioTangCa > 0 ? (
-                          <span className="font-bold text-amber-700">{selectedSlipNV.gioTangCa} giờ</span>
-                        ) : (
-                          <span className="text-slate-400">0 giờ</span>
+                        {selectedSlipNV.gioTangCa > 0 && (
+                          <tr>
+                            <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
+                              2. Tiền lương tăng ca (Ngoài giờ)
+                            </td>
+                            <td className="py-2 px-3 text-center border-r border-slate-200 font-bold text-amber-700">
+                              {selectedSlipNV.gioTangCa} giờ
+                            </td>
+                            <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200 whitespace-nowrap">
+                              {selectedSlipNV.donGiaGioTangCa > 0
+                                ? `${selectedSlipNV.donGiaGioTangCa.toLocaleString("vi-VN")} đ/h${selectedSlipNV.heSoTangCa && selectedSlipNV.heSoTangCa !== 1 ? ` (×${selectedSlipNV.heSoTangCa})` : ""}`
+                                : "-"}
+                            </td>
+                            <td className="py-2 px-3 text-right font-bold text-amber-800 whitespace-nowrap">
+                              +{fmtVNDFull(selectedSlipNV.tienTangCa)}
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                      <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200">
-                        {selectedSlipNV.donGiaGioTangCa > 0
-                          ? `${selectedSlipNV.donGiaGioTangCa.toLocaleString("vi-VN")} đ/h (${selectedSlipNV.heSoTangCa && selectedSlipNV.heSoTangCa !== 1 ? `×${selectedSlipNV.heSoTangCa} · ` : ""}28 ngày × 8.5h)`
-                          : "-"}
-                      </td>
-                      <td className="py-2 px-3 text-right font-bold text-amber-800">
-                        {selectedSlipNV.tienTangCa > 0
-                          ? `+${fmtVNDFull(selectedSlipNV.tienTangCa)}`
-                          : "0 đ"}
-                      </td>
-                    </tr>
 
-                    {selectedSlipNV.thuongVuot > 0 && (
-                      <tr>
-                        <td className="py-2 px-3 text-slate-700 border-r border-slate-200">
-                          3. Thưởng vượt tiến độ / năng suất sản xuất
-                        </td>
-                        <td className="py-2 px-3 text-center border-r border-slate-200 text-slate-500">
-                          {selectedSlipNV.soLuongVuot} sp vượt
-                        </td>
-                        <td className="py-2 px-3 text-right text-slate-500 border-r border-slate-200">
-                          +20% đơn giá
-                        </td>
-                        <td className="py-2 px-3 text-right font-bold text-emerald-700">
-                          +{fmtVNDFull(selectedSlipNV.thuongVuot)}
-                        </td>
-                      </tr>
-                    )}
+                        {selectedSlipNV.thuongVuot > 0 && (
+                          <tr>
+                            <td className="py-2 px-3 text-slate-700 border-r border-slate-200">
+                              Thưởng vượt năng suất
+                            </td>
+                            <td className="py-2 px-3 text-center border-r border-slate-200 text-slate-500">
+                              {selectedSlipNV.soLuongVuot} sp vượt
+                            </td>
+                            <td className="py-2 px-3 text-right text-slate-500 border-r border-slate-200">
+                              +20% đơn giá
+                            </td>
+                            <td className="py-2 px-3 text-right font-bold text-emerald-700 whitespace-nowrap">
+                              +{fmtVNDFull(selectedSlipNV.thuongVuot)}
+                            </td>
+                          </tr>
+                        )}
 
-                    <tr className="bg-emerald-50/40 font-bold text-slate-900 border-t border-slate-300">
-                      <td colSpan={3} className="py-1.5 px-3 text-right uppercase text-[11px] border-r border-slate-300">
-                        Cộng Tổng Thu Nhập (A):
-                      </td>
-                      <td className="py-1.5 px-3 text-right font-black text-emerald-800">
-                        {fmtVNDFull(selectedSlipNV.tienCong + (selectedSlipNV.tienTangCa || 0) + selectedSlipNV.thuongVuot)}
-                      </td>
-                    </tr>
+                        <tr className="bg-emerald-50/40 font-bold text-slate-900 border-t border-slate-300">
+                          <td colSpan={3} className="py-1.5 px-3 text-right uppercase text-[11px] border-r border-slate-300">
+                            Tổng Thu Nhập (A):
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-black text-emerald-800 whitespace-nowrap">
+                            {fmtVNDFull(tongThuNhapA)}
+                          </td>
+                        </tr>
 
-                    {/* NHÓM B: CÁC KHOẢN KHẤU TRỪ */}
-                    <tr className="bg-slate-50/70 font-bold text-[11px] text-rose-900 border-t border-slate-300">
-                      <td colSpan={4} className="py-1 px-3 uppercase tracking-wider">
-                        B. CÁC KHOẢN KHẤU TRỪ VÀO LƯƠNG
-                      </td>
-                    </tr>
+                        <tr className="bg-slate-50/70 font-bold text-[11px] text-rose-900 border-t border-slate-300">
+                          <td colSpan={4} className="py-1 px-3 uppercase tracking-wider">
+                            B. KHẤU TRỪ VÀO LƯƠNG
+                          </td>
+                        </tr>
 
-                    <tr className="bg-amber-50/30">
-                      <td className="py-2 px-3 font-semibold text-rose-900 border-r border-slate-200">
-                        1. Khấu trừ Tạm Ứng Đã Chi (Thu Chi Nội Bộ)
-                      </td>
-                      <td className="py-2 px-3 text-center text-slate-700 border-r border-slate-200">
-                        {selectedSlipNV.danhSachTamUng.length} lần ứng
-                      </td>
-                      <td className="py-2 px-3 text-right text-slate-500 border-r border-slate-200">
-                        Theo phiếu chi thực tế
-                      </td>
-                      <td className="py-2 px-3 text-right font-black text-rose-600">
-                        {selectedSlipNV.tamUng > 0 ? `-${fmtVNDFull(selectedSlipNV.tamUng)}` : "0 đ"}
-                      </td>
-                    </tr>
+                        {tongKhauTruB === 0 ? (
+                          <tr>
+                            <td colSpan={3} className="py-2 px-3 text-slate-500 italic border-r border-slate-200">
+                              Không phát sinh tạm ứng hoặc khoản khấu trừ trong kỳ
+                            </td>
+                            <td className="py-2 px-3 text-right font-semibold text-slate-500 whitespace-nowrap">
+                              0 đ
+                            </td>
+                          </tr>
+                        ) : (
+                          <>
+                            {selectedSlipNV.tamUng > 0 && (
+                              <tr className="bg-amber-50/30">
+                                <td className="py-2 px-3 font-semibold text-rose-900 border-r border-slate-200">
+                                  1. Khấu trừ Tạm Ứng Đã Chi
+                                </td>
+                                <td className="py-2 px-3 text-center text-slate-700 border-r border-slate-200">
+                                  {selectedSlipNV.danhSachTamUng.length} lần ứng
+                                </td>
+                                <td className="py-2 px-3 text-right text-slate-500 border-r border-slate-200">
+                                  Phiếu chi nội bộ
+                                </td>
+                                <td className="py-2 px-3 text-right font-black text-rose-600 whitespace-nowrap">
+                                  -{fmtVNDFull(selectedSlipNV.tamUng)}
+                                </td>
+                              </tr>
+                            )}
+                            {tongPhat > 0 && (
+                              <tr>
+                                <td className="py-2 px-3 text-slate-700 border-r border-slate-200">
+                                  Phạt lỗi sản phẩm / Trễ hạn
+                                </td>
+                                <td className="py-2 px-3 text-center border-r border-slate-200 text-slate-500">
+                                  {selectedSlipNV.soLuongLoi > 0 ? `${selectedSlipNV.soLuongLoi} sp lỗi` : "Quy chế xưởng"}
+                                </td>
+                                <td className="py-2 px-3 text-right text-slate-500 border-r border-slate-200">
+                                  Khấu trừ
+                                </td>
+                                <td className="py-2 px-3 text-right font-medium text-rose-600 whitespace-nowrap">
+                                  -{fmtVNDFull(tongPhat)}
+                                </td>
+                              </tr>
+                            )}
+                            <tr className="bg-rose-50/40 font-bold text-slate-900 border-t border-slate-300">
+                              <td colSpan={3} className="py-1.5 px-3 text-right uppercase text-[11px] border-r border-slate-300">
+                                Tổng Khấu Trừ (B):
+                              </td>
+                              <td className="py-1.5 px-3 text-right font-black text-rose-600 whitespace-nowrap">
+                                -{fmtVNDFull(tongKhauTruB)}
+                              </td>
+                            </tr>
+                          </>
+                        )}
+                      </tbody>
 
-                    {selectedSlipNV.phatLoi + selectedSlipNV.phatTreHan > 0 && (
-                      <tr>
-                        <td className="py-2 px-3 text-slate-700 border-r border-slate-200">
-                          2. Khấu trừ phạt lỗi sản phẩm / Phạt vi phạm
-                        </td>
-                        <td className="py-2 px-3 text-center border-r border-slate-200 text-slate-500">
-                          {selectedSlipNV.soLuongLoi > 0 ? `${selectedSlipNV.soLuongLoi} sp lỗi` : "Kỷ luật"}
-                        </td>
-                        <td className="py-2 px-3 text-right text-slate-500 border-r border-slate-200">
-                          Quy chế xưởng
-                        </td>
-                        <td className="py-2 px-3 text-right font-medium text-rose-600">
-                          -{fmtVNDFull(selectedSlipNV.phatLoi + selectedSlipNV.phatTreHan)}
-                        </td>
-                      </tr>
-                    )}
+                      <tfoot className="bg-teal-50/80 text-xs font-black border-t-2 border-teal-700">
+                        <tr>
+                          <td colSpan={3} className="py-2.5 px-3 text-right uppercase text-slate-900 border-r border-slate-300 text-[12px]">
+                            LƯƠNG THỰC LĨNH CUỐI KỲ (A - B):
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-teal-900 text-base font-black whitespace-nowrap">
+                            {fmtVNDFull(selectedSlipNV.thucNhan)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
 
-                    <tr className="bg-rose-50/40 font-bold text-slate-900 border-t border-slate-300">
-                      <td colSpan={3} className="py-1.5 px-3 text-right uppercase text-[11px] border-r border-slate-300">
-                        Cộng Các Khoản Khấu TrỪ (B):
-                      </td>
-                      <td className="py-1.5 px-3 text-right font-black text-rose-600">
-                        {selectedSlipNV.tamUng + selectedSlipNV.phatLoi + selectedSlipNV.phatTreHan > 0
-                          ? `-${fmtVNDFull(selectedSlipNV.tamUng + selectedSlipNV.phatLoi + selectedSlipNV.phatTreHan)}`
-                          : "0 đ"}
-                      </td>
-                    </tr>
-                  </tbody>
-
-                  <tfoot className="bg-teal-50/80 text-xs font-black border-t-2 border-teal-700">
-                    <tr>
-                      <td colSpan={3} className="py-2.5 px-3 text-right uppercase text-slate-900 border-r border-slate-300 text-[12px]">
-                        LƯƠNG THỰC LĨNH CUỐI KỲ (A - B):
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-teal-900 text-base font-black whitespace-nowrap">
-                        {fmtVNDFull(selectedSlipNV.thucNhan)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
-
-                {/* Số tiền bằng chữ */}
-                <div className="text-[11px] italic font-medium text-slate-800 pt-0.5 flex flex-wrap items-center justify-between gap-1">
-                  <div>
-                    Số tiền thực lĩnh bằng chữ: <b className="font-bold text-slate-950">{docSoThanhChu(selectedSlipNV.thucNhan)}</b>.
+                    {/* Số tiền bằng chữ */}
+                    <div className="text-[11px] italic font-medium text-slate-800 pt-0.5 flex flex-wrap items-center justify-between gap-1">
+                      <div>
+                        Bằng chữ: <b className="font-bold text-slate-950">{docSoThanhChu(selectedSlipNV.thucNhan)}</b>.
+                      </div>
+                      <div className="text-[10px] text-slate-500 font-normal">
+                        Ngày chi trả dự kiến: {ngayChiTra} (Chuyển khoản / Tiền mặt)
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-500 font-normal">
-                    Ngày chi trả dự kiến: {ngayChiTra} (Chuyển khoản / Tiền mặt)
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
-              {/* Chi tiết từng lần tạm ứng nếu có */}
-              {selectedSlipNV.danhSachTamUng.length > 0 ? (
+              {/* Chi tiết từng lần tạm ứng (chỉ hiển thị khi có phát sinh) */}
+              {selectedSlipNV.danhSachTamUng.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-700 flex items-center justify-between">
                     <span>Bảng kê chi tiết các khoản tạm ứng trong kỳ:</span>
@@ -2249,39 +2242,31 @@ export default function BangLuongPage() {
                     </tbody>
                   </table>
                 </div>
-              ) : (
-                <div className="py-1.5 px-3 bg-slate-50 rounded-lg border border-dashed border-slate-200 text-[10px] text-slate-500 italic">
-                  * Ghi chú: Trong kỳ này nhân sự không phát sinh khoản tạm ứng lương nào.
-                </div>
               )}
 
               {/* Cam kết & Xác nhận nhân viên */}
-              <div className="text-[10px] text-slate-500 italic pt-0.5 leading-tight">
-                * Cam kết: Nhân sự đã đối chiếu chính xác ngày công làm việc, số ngày nghỉ và các lần tạm ứng đã nhận. Sau khi nhận đủ tiền lương, hai bên ký xác nhận hoàn tất nghĩa vụ chi trả lương kỳ này.
+              <div className="text-[10px] text-slate-500 italic leading-tight">
+                * Hai bên đã đối chiếu đúng ngày công, giờ tăng ca và các khoản tạm ứng trong kỳ. Ký xác nhận hoàn tất thanh toán.
               </div>
 
-              {/* BẢNG ĐỐI CHIẾU LỊCH SỬ LƯƠNG CÁC THÁNG TRƯỚC (CHỈ HIỆN TRÊN WEB, ẨN KHI IN ĐỂ VỪA 1 TRANG A4) */}
-              <div className="space-y-2 pt-2 border-t border-slate-200 print:hidden">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>II. LỊCH SỬ THU NHẬP & TẠM ỨNG CÁC THÁNG TRƯỚC</span>
+              {/* BẢNG ĐỐI CHIẾU LỊCH SỬ LƯƠNG CÁC THÁNG TRƯỚC (CHỈ HIỆN TRÊN WEB KHI ĐÃ CÓ DỮ LIỆU) */}
+              {historyMonths.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-slate-200 print:hidden">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>II. LỊCH SỬ THU NHẬP CÁC KỲ TRƯỚC</span>
+                    </div>
                   </div>
-                  <span className="text-[11px] text-slate-400">
-                    {historyMonths.length > 0 ? "Đối chiếu các kỳ đã ghi nhận" : "Bắt đầu ghi nhận từ T11/2026"}
-                  </span>
-                </div>
-
-                {historyMonths.length > 0 ? (
                   <table className="w-full text-xs border border-slate-200 rounded-xl overflow-hidden">
                     <thead className="bg-indigo-50/70 text-indigo-900 font-bold text-[11px]">
                       <tr>
                         <th className="py-1.5 px-3 text-left">Kỳ Lương</th>
                         <th className="py-1.5 px-3 text-center">Ngày Công</th>
                         <th className="py-1.5 px-3 text-right">Tổng Tiền Công</th>
-                        <th className="py-1.5 px-3 text-right text-rose-600">Tạm Ứng Đã Trừ</th>
+                        <th className="py-1.5 px-3 text-right text-rose-600">Tạm Ứng</th>
                         <th className="py-1.5 px-3 text-right text-emerald-700">Thực Lĩnh</th>
-                        <th className="py-1.5 px-3 text-center">Hành Động</th>
+                        <th className="py-1.5 px-3 text-center">Xem</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-medium">
@@ -2314,44 +2299,37 @@ export default function BangLuongPage() {
                               }}
                               className="text-[11px] font-semibold text-teal-600 hover:underline cursor-pointer"
                             >
-                              Xem kỳ này ➔
+                              Mở ➔
                             </button>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                ) : (
-                  <div className="p-3 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-xs text-slate-500 flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span>
-                      Chưa có dữ liệu lịch sử các tháng trước. Hệ thống MIMIN ERP bắt đầu áp dụng và theo dõi dữ liệu chấm công - tạm ứng tự động từ <b>Tháng 11/2026</b>.
-                    </span>
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* 4 Chữ ký xác nhận */}
-              <div className="grid grid-cols-4 gap-2 text-center text-xs pt-3 pb-1 print:pt-4">
+              <div className="grid grid-cols-4 gap-2 text-center text-xs pt-2 pb-1 print:pt-4">
                 <div>
                   <div className="font-bold text-slate-900 uppercase text-[11px]">Người Lập Biểu</div>
                   <div className="text-[10px] text-slate-500 italic">(Ký, họ tên)</div>
-                  <div className="mt-10 font-semibold text-slate-800 text-[11px]">Bùi Thị Thanh</div>
+                  <div className="mt-8 font-semibold text-slate-800 text-[11px]">Bùi Thị Thanh</div>
                 </div>
                 <div>
                   <div className="font-bold text-slate-900 uppercase text-[11px]">Kế Toán Trưởng</div>
                   <div className="text-[10px] text-slate-500 italic">(Ký, họ tên)</div>
-                  <div className="mt-10 font-semibold text-slate-800 text-[11px]">Phan Tuyết Lan</div>
+                  <div className="mt-8 font-semibold text-slate-800 text-[11px]">Phan Tuyết Lan</div>
                 </div>
                 <div>
                   <div className="font-bold text-slate-900 uppercase text-[11px]">Giám Đốc Duyệt</div>
                   <div className="text-[10px] text-slate-500 italic">(Ký, đóng dấu)</div>
-                  <div className="mt-10 font-black text-teal-900 text-[11px]">HỒ MINH SANG</div>
+                  <div className="mt-8 font-black text-teal-900 text-[11px]">HỒ MINH SANG</div>
                 </div>
                 <div>
                   <div className="font-bold text-slate-900 uppercase text-[11px]">Người Nhận Lương</div>
                   <div className="text-[10px] text-slate-500 italic">(Ký xác nhận nhận đủ)</div>
-                  <div className="mt-10 font-black text-slate-900 text-[11px]">
+                  <div className="mt-8 font-black text-slate-900 text-[11px]">
                     {selectedSlipNV.tenNV}
                   </div>
                 </div>
@@ -2359,7 +2337,7 @@ export default function BangLuongPage() {
 
               {/* Chân phiếu */}
               <div className="text-[10px] text-slate-400 text-center pt-1 border-t border-slate-200 italic">
-                Phiếu lương điện tử có giá trị đối chiếu chứng từ nội bộ MIMIN ERP · In lúc {viewTime || "Hệ thống"}
+                Phiếu lương điện tử nội bộ MIMIN ERP · In lúc {viewTime || "Hệ thống"}
               </div>
             </div>
 
