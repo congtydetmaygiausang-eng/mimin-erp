@@ -6,6 +6,19 @@ export const GIO_KET_THUC_CA_CHUAN = "17:30:00";
 // Quy chế tăng ca MIMIN: tan làm 17:30, nghỉ ngơi 30 phút, bắt đầu tính giờ tăng ca từ 18:00
 export const PHUT_NGHI_TRUOC_TANG_CA = 30;
 export const GIO_BAT_DAU_TANG_CA = "18:00:00";
+export const HE_SO_TANG_CA_CHUAN = 1.5;
+
+/**
+ * Hệ số nhân đơn giá giờ tăng ca theo kỳ lương:
+ * - Từ tháng 11/2026 trở đi (tháng 11, 12/2026 và các tháng tiếp theo): ×1.5.
+ * - Trước tháng 11/2026: giữ ×1.0.
+ */
+export function getHeSoTangCa(thang: number, nam: number): number {
+  if (nam > 2026 || (nam === 2026 && thang >= 11)) {
+    return HE_SO_TANG_CA_CHUAN;
+  }
+  return 1;
+}
 
 // Quy chế ca làm việc Chủ Nhật (cách tuần làm nửa buổi, bắt đầu 08:00 sáng, tính trọn 1 ngày công):
 export const GIO_VAO_CA_CHU_NHAT = "08:00:00";
@@ -211,31 +224,33 @@ export function tinhLuongTheoNgayCong(
 }
 
 /**
- * Đơn giá 1 giờ làm việc chuẩn theo quy chế MIMIN ERP:
- * Cơ sở 28 ngày công/tháng, mỗi ngày 8.5 tiếng làm việc chuẩn.
- * Đơn giá 1 giờ = Lương cơ bản / (28 * 8.5) = Lương cơ bản / 238
+ * Đơn giá 1 giờ làm việc chuẩn (hoặc giờ tăng ca khi truyền hệ số) theo quy chế MIMIN ERP:
+ * Cơ sở 28 ngày công/tháng, mỗi ngày 8.5 tiếng làm việc chuẩn (238 giờ/tháng).
+ * Đơn giá = Math.round((Lương cơ bản / 238) * heSo)
  */
 export function tinhDonGiaGio(
   luongCoBan: number,
   ngayCongChuan = CHUAN_NGAY_CONG_THANG,
-  gioLamChuan = CHUAN_GIO_LAM_MOI_NGAY
+  gioLamChuan = CHUAN_GIO_LAM_MOI_NGAY,
+  heSo = 1
 ): number {
   const tongGioChuan = ngayCongChuan * gioLamChuan;
-  if (luongCoBan <= 0 || tongGioChuan <= 0) return 0;
-  return Math.round(luongCoBan / tongGioChuan);
+  if (luongCoBan <= 0 || tongGioChuan <= 0 || heSo <= 0) return 0;
+  return Math.round((luongCoBan / tongGioChuan) * heSo);
 }
 
 /**
- * Tiền tăng ca = Số giờ tăng ca * Đơn giá 1 giờ chuẩn
+ * Tiền tăng ca = Số giờ tăng ca * Đơn giá 1 giờ tăng ca (mặc định hệ số ×1.5)
  */
 export function tinhTienTangCa(
   soGioTangCa: number,
   luongCoBan: number,
   ngayCongChuan = CHUAN_NGAY_CONG_THANG,
-  gioLamChuan = CHUAN_GIO_LAM_MOI_NGAY
+  gioLamChuan = CHUAN_GIO_LAM_MOI_NGAY,
+  heSoTangCa = HE_SO_TANG_CA_CHUAN
 ): number {
-  if (soGioTangCa <= 0 || luongCoBan <= 0) return 0;
-  const donGiaGio = tinhDonGiaGio(luongCoBan, ngayCongChuan, gioLamChuan);
+  if (soGioTangCa <= 0 || luongCoBan <= 0 || heSoTangCa <= 0) return 0;
+  const donGiaGio = tinhDonGiaGio(luongCoBan, ngayCongChuan, gioLamChuan, heSoTangCa);
   return Math.round(soGioTangCa * donGiaGio);
 }
 

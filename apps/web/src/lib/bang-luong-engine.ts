@@ -14,6 +14,7 @@ import {
   CHUAN_NGAY_CONG_THANG,
   CHUAN_GIO_LAM_MOI_NGAY,
   TONG_GIO_CHUAN_THANG,
+  getHeSoTangCa,
   tinhDonGiaGio,
   tinhTienTangCa,
   tinhLuongTheoNgayCong,
@@ -164,7 +165,8 @@ export interface BangLuongNV {
   ngayKhongPhep: number;   // Số ngày nghỉ không phép (trừ lương)
   soLanDiTre: number;
   gioTangCa: number;
-  donGiaGioTangCa: number;  // Đơn giá 1h làm việc chuẩn = Lương cơ bản / (28 * 8.5)
+  heSoTangCa?: number;      // Hệ số nhân lương tăng ca (1.5 từ T11/2026 trở đi)
+  donGiaGioTangCa: number;  // Đơn giá 1h tăng ca = round((Lương cơ bản / (28 * 8.5)) * heSoTangCa)
   tienTangCa: number;       // Tiền tăng ca = gioTangCa * donGiaGioTangCa
   coDuLieuChamCong: boolean;
   soLuongGiao: number;      // Tổng SL được giao
@@ -333,14 +335,26 @@ export function tinhBangLuongThang(
     const tamUng = myTamUngRecords.reduce((sum, item) => sum + (Number(item.soTien) || 0), 0);
 
     // Tính tiền tăng ca:
-    // Cơ sở 28 ngày công / 1 tháng, mỗi ngày 8.5 tiếng làm việc chuẩn = 238 giờ chuẩn.
-    // Nếu là công nhân hưởng lương SP (luongCung = 0), lấy mức sàn cơ sở 7.000.000đ (hoặc theo bộ phận) để tính đơn giá 1 giờ chuẩn
+    // Cơ sở 28 ngày công / 1 tháng, mỗi ngày 8.5 tiếng làm việc chuẩn = 238 giờ chuẩn; hệ số ×1.5 từ T11/2026 trở đi.
+    // Nếu là công nhân hưởng lương SP (luongCung = 0), lấy mức sàn cơ sở 7.000.000đ (hoặc theo bộ phận) để tính đơn giá giờ tăng ca
     const luongCoBanTinhTangCa = (luongCung && luongCung > 0)
       ? luongCung
       : (LUONG_CUNG_DEFAULT[nv.boPhan] || 7_000_000);
-    const donGiaGioTangCa = tinhDonGiaGio(luongCoBanTinhTangCa, ngayCongChuan, CHUAN_GIO_LAM_MOI_NGAY);
+    const heSoTangCa = getHeSoTangCa(thang, nam);
+    const donGiaGioTangCa = tinhDonGiaGio(
+      luongCoBanTinhTangCa,
+      ngayCongChuan,
+      CHUAN_GIO_LAM_MOI_NGAY,
+      heSoTangCa
+    );
     const gioTangCa = attSummary.gioTangCa || 0;
-    const tienTangCa = tinhTienTangCa(gioTangCa, luongCoBanTinhTangCa, ngayCongChuan, CHUAN_GIO_LAM_MOI_NGAY);
+    const tienTangCa = tinhTienTangCa(
+      gioTangCa,
+      luongCoBanTinhTangCa,
+      ngayCongChuan,
+      CHUAN_GIO_LAM_MOI_NGAY,
+      heSoTangCa
+    );
 
     // Tính tiền công & thực nhận (Tiền tăng ca được cộng thêm vào bảng lương)
     let tienCong = 0;
@@ -385,6 +399,7 @@ export function tinhBangLuongThang(
       ngayKhongPhep: attSummary.ngayKhongPhep,
       soLanDiTre: attSummary.soLanDiTre,
       gioTangCa,
+      heSoTangCa,
       donGiaGioTangCa,
       tienTangCa: Math.round(tienTangCa),
       coDuLieuChamCong: hasMonthAttendanceData,

@@ -2099,7 +2099,7 @@ export default function BangLuongPage() {
                       </td>
                       <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200">
                         {selectedSlipNV.donGiaGioTangCa > 0
-                          ? `${selectedSlipNV.donGiaGioTangCa.toLocaleString("vi-VN")} đ/h (28 ngày × 8.5h)`
+                          ? `${selectedSlipNV.donGiaGioTangCa.toLocaleString("vi-VN")} đ/h (${selectedSlipNV.heSoTangCa && selectedSlipNV.heSoTangCa !== 1 ? `×${selectedSlipNV.heSoTangCa} · ` : ""}28 ngày × 8.5h)`
                           : "-"}
                       </td>
                       <td className="py-2 px-3 text-right font-bold text-amber-800">
