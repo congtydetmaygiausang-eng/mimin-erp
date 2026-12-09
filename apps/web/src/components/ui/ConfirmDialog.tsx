@@ -11,7 +11,7 @@ export type ConfirmDialogProps = {
   description?: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  variant?: "danger" | "primary" | "warning";
+  variant?: "danger" | "primary" | "warning" | "info";
   loading?: boolean;
 };
 
@@ -52,11 +52,13 @@ export function ConfirmDialog({
 
   if (!open) return null;
 
-  const variantStyle = {
+  const variantStyleMap = {
     danger: { icon: "text-rose-600", iconBg: "bg-rose-500/10", btn: "bg-rose-500 hover:bg-rose-600" },
     warning: { icon: "text-amber-600", iconBg: "bg-amber-500/10", btn: "bg-amber-500 hover:bg-amber-600" },
+    info: { icon: "text-sky-600", iconBg: "bg-sky-500/10", btn: "bg-sky-600 hover:bg-sky-700" },
     primary: { icon: "text-brand-500", iconBg: "bg-brand-500/10", btn: "btn-primary" },
-  }[variant];
+  } as const;
+  const variantStyle = variantStyleMap[variant] ?? variantStyleMap.primary;
 
   return (
     <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 animate-fade-in">

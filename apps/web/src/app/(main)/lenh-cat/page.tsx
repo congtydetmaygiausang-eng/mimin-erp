@@ -922,7 +922,7 @@ export default function LenhCatPage() {
         onClose={() => !confirmCompleteLoading && setPendingCompleteOrder(null)}
         onConfirm={() => { void handleConfirmCompleteOrder(); }}
         loading={confirmCompleteLoading}
-        variant="info"
+        variant="primary"
         title="Xác nhận Hoàn thành toàn bộ lệnh cắt?"
         description={
           pendingCompleteOrder
