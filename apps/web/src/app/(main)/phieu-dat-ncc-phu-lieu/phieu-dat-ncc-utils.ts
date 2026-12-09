@@ -1,4 +1,8 @@
 import type { PhieuDatNccLineItem, PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "../../../lib/data/phieu-dat-ncc";
+import { KHO_VAT_TU } from "../../../lib/data/real-data";
+import { getFabricSwatchImage, isMismatchedLegacySwatch } from "../../../lib/fabric-swatches";
+import { readCachedAccessoryInventory, readImagesAccessoryCache } from "../../../lib/kho-phu-lieu-deduct";
+import type { KhoAccessoryItem } from "../kho-phu-lieu/accessory-utils";
 
 export interface SupplierLabelInput {
   ma_ncc: string;
@@ -259,4 +263,99 @@ export function buildPartnerReminderMessage(params: {
   const buyTotalText = `${Math.round(buyTotal).toLocaleString("vi-VN")} đ`;
 
   return `Chào ${supplierName || order.maNcc}, bên MIMIN xin nhắc tiến độ đơn ${order.maPhieu} (${materialSummary}, tổng ${buyTotalText}) — hạn giao ${order.ngayGiao || "---"} (${urgencyText}). Nhờ anh/chị kiểm tra và phản hồi giúp bên em lịch giao hàng cụ thể nhé!`;
+}
+
+export interface AccessoryVisualEntry {
+  sku: string;
+  tenVT: string;
+  mauSac: string;
+  loai: string;
+  hinhAnh: string;
+  category: "bo_co" | "nut" | "kho_vai" | "phu_lieu";
+}
+
+function inferCategoryFromKho(
+  sku: string,
+  tenVT: string,
+  loai: string
+): AccessoryVisualEntry["category"] {
+  const m = sku.trim().toUpperCase();
+  const l = loai.toLowerCase();
+  const t = tenVT.toLowerCase();
+  if (l.includes("vải") || l.includes("vai") || m.startsWith("VAI-") || m.startsWith("V-")) {
+    return "kho_vai";
+  }
+  if (m.startsWith("BO-") || m.startsWith("BT-") || l.includes("bo") || t.startsWith("bo ")) {
+    return "bo_co";
+  }
+  if (m.startsWith("NUT-") || m.startsWith("N-") || l.includes("nút") || l.includes("nut") || t.startsWith("nút ")) {
+    return "nut";
+  }
+  return "phu_lieu";
+}
+
+export function buildAccessoryVisualLookup(
+  items: Pick<KhoAccessoryItem, "maVT" | "tenVT" | "mauSac" | "loai" | "hinhAnh">[],
+  cachedImages: Record<string, string> = {}
+): Map<string, AccessoryVisualEntry> {
+  const map = new Map<string, AccessoryVisualEntry>();
+
+  const register = (raw: Pick<KhoAccessoryItem, "maVT" | "tenVT" | "mauSac" | "loai" | "hinhAnh">) => {
+    const sku = String(raw.maVT || "").trim();
+    if (!sku) return;
+    const skuUpper = sku.toUpperCase();
+    const tenVT = String(raw.tenVT || sku);
+    const mauSac = String(raw.mauSac || "").trim();
+    const loai = String(raw.loai || "Phụ liệu");
+    const category = inferCategoryFromKho(sku, tenVT, loai);
+    const colorHint = mauSac || tenVT;
+
+    let img = cachedImages[sku] || cachedImages[skuUpper] || raw.hinhAnh || "";
+    if (img && isMismatchedLegacySwatch(img, colorHint, sku)) {
+      img = "";
+    }
+    if (!img && (category === "bo_co" || category === "nut" || category === "kho_vai")) {
+      img = getFabricSwatchImage(colorHint, sku);
+    }
+
+    const entry: AccessoryVisualEntry = { sku, tenVT, mauSac, loai, hinhAnh: img, category };
+    map.set(skuUpper, entry);
+    const normName = normalizeTextVi(tenVT);
+    if (normName && !map.has(`NAME:${normName}`)) {
+      map.set(`NAME:${normName}`, entry);
+    }
+  };
+
+  for (const item of KHO_VAT_TU) register(item);
+  for (const item of items) register(item);
+  return map;
+}
+
+export function readLiveAccessoryVisualLookup(): Map<string, AccessoryVisualEntry> {
+  const cachedItems = readCachedAccessoryInventory(KHO_VAT_TU);
+  const cachedImages = readImagesAccessoryCache();
+  return buildAccessoryVisualLookup(cachedItems, cachedImages);
+}
+
+export function resolveOrderItemAccessoryVisual(
+  item: { maVatTu?: string | null; tenVatTu?: string | null; mauSac?: string | null; quyCach?: string | null; hinhAnh?: string | null },
+  lookup: Map<string, AccessoryVisualEntry>
+): { hinhAnh: string; mauSac: string; category: AccessoryVisualEntry["category"]; loai: string } {
+  const skuUpper = String(item.maVatTu || "").trim().toUpperCase();
+  const normName = normalizeTextVi(item.tenVatTu);
+  const found =
+    (skuUpper ? lookup.get(skuUpper) : undefined) ||
+    (normName ? lookup.get(`NAME:${normName}`) : undefined);
+
+  const category =
+    found?.category ||
+    inferCategoryFromKho(skuUpper, String(item.tenVatTu || ""), String(item.quyCach || ""));
+  const mauSac = String(item.mauSac || "").trim() || found?.mauSac || "";
+  const loai = found?.loai || String(item.quyCach || "");
+
+  let hinhAnh = found?.hinhAnh || String(item.hinhAnh || "").trim();
+  if (!hinhAnh && (category === "bo_co" || category === "nut" || category === "kho_vai")) {
+    hinhAnh = getFabricSwatchImage(mauSac || String(item.tenVatTu || ""), skuUpper);
+  }
+  return { hinhAnh, mauSac, category, loai };
 }

@@ -42,7 +42,10 @@ import {
   isBoMaterialItem,
   isInternalMiminOrder,
   normalizeTextVi,
+  readLiveAccessoryVisualLookup,
+  resolveOrderItemAccessoryVisual,
 } from "./phieu-dat-ncc-utils";
+import { MaterialThumbnail } from "./material-thumbnail";
 
 const STATUS_FLOW: TrangThaiPhieuDatNcc[] = [
   "Nháp",
@@ -103,6 +106,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
   const [importingId, setImportingId] = useState<string | null>(null);
 
   const todayStr = getTodayIsoDate();
+  const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [orders]);
   const scopedOrders = useMemo(() => scopeOrders(orders, user, workspaces), [orders, user, workspaces]);
 
   const enrichedOrders = useMemo(() => {
@@ -562,24 +566,43 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                       {items.map((it, idx) => {
                         const isBo = isBoMaterialItem(it);
+                        const vis = resolveOrderItemAccessoryVisual(it, visualLookup);
                         return (
                           <div
                             key={`${it.id || idx}`}
                             className="flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-2.5 py-1.5 text-xs"
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`font-mono font-bold text-[11px] px-1.5 py-0.5 rounded shrink-0 ${
-                                  isBo
-                                    ? "bg-amber-50 text-amber-800 border border-amber-200/80"
-                                    : "bg-slate-100 text-slate-700 border border-slate-200"
-                                }`}
-                              >
-                                {it.maVatTu || "VT"}
-                              </span>
-                              <span className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={it.tenVatTu}>
-                                {it.tenVatTu}
-                              </span>
+                              <MaterialThumbnail
+                                maMau={it.maVatTu}
+                                tenMau={it.tenVatTu}
+                                category={vis.category}
+                                loai={vis.loai}
+                                mauSac={vis.mauSac}
+                                hinhAnh={vis.hinhAnh}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  <span
+                                    className={`font-mono font-bold text-[10.5px] px-1.5 py-0.2 rounded shrink-0 ${
+                                      isBo
+                                        ? "bg-amber-50 text-amber-800 border border-amber-200/80"
+                                        : "bg-slate-100 text-slate-700 border border-slate-200"
+                                    }`}
+                                  >
+                                    {it.maVatTu || "VT"}
+                                  </span>
+                                  {vis.mauSac && (
+                                    <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 truncate">
+                                      · {vis.mauSac}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={it.tenVatTu}>
+                                  {it.tenVatTu}
+                                </div>
+                              </div>
                             </div>
                             <span className="font-mono font-bold text-teal-700 dark:text-teal-400 whitespace-nowrap shrink-0">
                               {(it.soLuong || 0).toLocaleString("vi-VN")} {it.donVi}

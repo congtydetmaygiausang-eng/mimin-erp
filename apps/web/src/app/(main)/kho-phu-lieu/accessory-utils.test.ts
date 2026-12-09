@@ -11,8 +11,11 @@ import {
   hasLegacyReplacedAccessory,
   hydrateAccessoryNotesIntoList,
   isGenericFabricSwatchUrl,
+  isStandardBoSku,
+  isStandardNutSku,
   mergeAccessoryInventory,
   parseAccessoryNote,
+  reconcileBoAndNutWithKhoVai,
   resolveRemoteAccessoryMetadata,
   serializeAccessoryNote,
   type KhoAccessoryItem,
@@ -377,4 +380,129 @@ test("isGenericFabricSwatchUrl & buildAccessoryProductImageDataUrl render exact 
       assert(decoded.includes(escaped), `Expected token "${token}" in SVG for ${item.maVT}`);
     }
   }
+});
+
+test("isStandardBoSku & isStandardNutSku strictly match 01..28 and exclude 29+", () => {
+  assert.equal(isStandardBoSku("BO-01"), true);
+  assert.equal(isStandardBoSku("BO-28"), true);
+  assert.equal(isStandardBoSku("BO-29"), false);
+  assert.equal(isStandardBoSku("BO-39"), false);
+  assert.equal(isStandardNutSku("NUT-01"), true);
+  assert.equal(isStandardNutSku("NUT-28"), true);
+  assert.equal(isStandardNutSku("NUT-29"), false);
+});
+
+test("reconcileBoAndNutWithKhoVai preserves stock, cleans legacy/deleted #29-#39, and adds missing Kho Vai colors", () => {
+  const standardCatalog: KhoAccessoryItem[] = [
+    {
+      maVT: "BO-01",
+      tenVT: "Bo Cổ Trơn - TRẮNG",
+      loai: "Bo cổ",
+      mauSac: "TRẮNG",
+      dvt: "bộ",
+      donGia: 6000,
+      tonKho: 0,
+      tonToiThieu: 0,
+    },
+    {
+      maVT: "NUT-01",
+      tenVT: "Nút - TRẮNG",
+      loai: "Nút",
+      mauSac: "TRẮNG",
+      dvt: "bộ",
+      donGia: 1000,
+      tonKho: 0,
+      tonToiThieu: 0,
+    },
+  ];
+
+  const currentInventory: KhoAccessoryItem[] = [
+    {
+      maVT: "BO-01",
+      tenVT: "Bo Cổ Trơn - TRẮNG",
+      loai: "Bo cổ",
+      mauSac: "TRẮNG",
+      dvt: "bộ",
+      donGia: 6500,
+      tonKho: 820,
+      tonToiThieu: 50,
+      hinhAnh: "https://cdn.example.com/custom-bo-01.jpg",
+    },
+    {
+      maVT: "NUT-01",
+      tenVT: "Nút - TRẮNG",
+      loai: "Nút",
+      mauSac: "TRẮNG",
+      dvt: "bộ",
+      donGia: 1000,
+      tonKho: 4500,
+      tonToiThieu: 200,
+    },
+    // Legacy/extra BO-29 & deleted PL-099 should be cleaned
+    {
+      maVT: "BO-29",
+      tenVT: "Bo Cổ - Cũ #29",
+      loai: "Bo cổ",
+      mauSac: "TÍM CŨ",
+      dvt: "bộ",
+      donGia: 6000,
+      tonKho: 0,
+      tonToiThieu: 0,
+    },
+    {
+      maVT: "PL-099",
+      tenVT: "Bo cũ đã xóa",
+      loai: "Bo cổ",
+      mauSac: "XANH CŨ",
+      dvt: "bộ",
+      donGia: 6000,
+      tonKho: 0,
+      tonToiThieu: 0,
+    },
+    {
+      maVT: "PL-100",
+      tenVT: "Bo Cổ Trơn - XANH LÁ",
+      loai: "Bo cổ",
+      mauSac: "XANH LÁ",
+      dvt: "bộ",
+      donGia: 6000,
+      tonKho: 40,
+      tonToiThieu: 0,
+    },
+  ];
+
+  const result = reconcileBoAndNutWithKhoVai({
+    currentInventory,
+    standardCatalog,
+    fabrics: [
+      { sku: "VAI-01", ten_vt: "VẢI TRẮNG", mau_sac: "TRẮNG" },
+      { sku: "VAI-31", ten_vt: "VẢI XANH LÁ", mau_sac: "XANH LÁ" }, // Đã có PL-100 -> không tạo trùng
+      { sku: "VAI-34", ten_vt: "VẢI ĐỎ 112", mau_sac: "ĐỎ 112" },    // Còn thiếu -> bổ sung mới
+    ],
+    deletedSkus: ["PL-099"],
+    remoteAllSkus: ["PL-100"],
+  });
+
+  // Live stock and custom image preserved on BO-01 and NUT-01
+  const bo01 = result.nextInventory.find((i) => i.maVT === "BO-01");
+  assert.equal(bo01?.tonKho, 820);
+  assert.equal(bo01?.donGia, 6500);
+  assert.equal(bo01?.tonToiThieu, 50);
+  assert.equal(bo01?.hinhAnh, "https://cdn.example.com/custom-bo-01.jpg");
+  assert.equal(result.nextInventory.find((i) => i.maVT === "NUT-01")?.tonKho, 4500);
+
+  // Legacy BO-29 & deleted PL-099 removed and queued for Supabase deletion
+  assert.equal(result.nextInventory.some((i) => i.maVT === "BO-29"), false);
+  assert.equal(result.nextInventory.some((i) => i.maVT === "PL-099"), false);
+  assert.equal(result.skusToDeleteRemote.includes("BO-29"), true);
+  assert.equal(result.skusToDeleteRemote.includes("PL-099"), true);
+
+  // Missing color VAI-34 added cleanly without duplicating VAI-31 (already PL-100)
+  assert.equal(result.addedBoCount, 1);
+  const addedDo112 = result.nextInventory.find((i) => i.mauSac === "ĐỎ 112");
+  assert.ok(addedDo112, "Expected missing fabric color ĐỎ 112 to be added to Bo Cổ");
+  assert.equal(addedDo112?.maVT, "PL-101");
+  assert.equal(addedDo112?.loai, "Bo cổ");
+  assert.equal(addedDo112?.tenVT, "Bo Cổ Trơn - ĐỎ 112");
+  assert.equal(result.nextInventory.filter((i) => i.mauSac === "XANH LÁ").length, 1);
 });

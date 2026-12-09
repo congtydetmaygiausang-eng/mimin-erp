@@ -134,14 +134,14 @@ export function buildKhoPhuLieuInsertPayload(item: KhoAccessoryItem) {
  * Checks whether an accessory SKU is one of the 28 standard `BO-01..BO-28` slots.
  */
 export function isStandardBoSku(sku: string): boolean {
-  return /^BO-(0[1-9]|[12][0-9])$/.test((sku || "").trim().toUpperCase());
+  return /^BO-(0[1-9]|1[0-9]|2[0-8])$/.test((sku || "").trim().toUpperCase());
 }
 
 /**
  * Checks whether an accessory SKU is one of the 28 standard `NUT-01..NUT-28` slots.
  */
 export function isStandardNutSku(sku: string): boolean {
-  return /^NUT-(0[1-9]|[12][0-9])$/.test((sku || "").trim().toUpperCase());
+  return /^NUT-(0[1-9]|1[0-9]|2[0-8])$/.test((sku || "").trim().toUpperCase());
 }
 
 /**
@@ -642,4 +642,272 @@ export function buildAccessoryProductImageDataUrl(params: {
 </svg>`;
 
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+export interface FabricSyncInput {
+  sku: string;
+  ten_vt?: string | null;
+  mau_sac?: string | null;
+  ghi_chu?: string | null;
+  hinh_anh?: string | null;
+}
+
+/**
+ * Normalizes a Bo / Nút / Vải color name into an accent-free lowercase comparison key.
+ */
+export function normalizeAccessoryColorKey(raw: string | null | undefined): string {
+  return String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/^(bo\s*co\s*(tron)?\s*[-–:]\s*|nut\s*[-–:]\s*|vai\s+)/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Resolves the canonical uppercase display color name from a Kho Vải Thành Phẩm row.
+ */
+export function resolveFabricSyncColorName(fabric: Pick<FabricSyncInput, "sku" | "ten_vt" | "mau_sac">): string {
+  const raw = (fabric.mau_sac || fabric.ten_vt || fabric.sku || "")
+    .trim()
+    .replace(/^vải\s+/i, "")
+    .trim();
+  return raw ? raw.toLocaleUpperCase("vi-VN") : (fabric.sku || "").trim().toUpperCase();
+}
+
+function isBoCategoryRow(item: Pick<KhoAccessoryItem, "maVT" | "loai" | "tenVT">): boolean {
+  const sku = (item.maVT || "").trim().toUpperCase();
+  if (isStandardBoSku(sku)) return true;
+  const loai = (item.loai || "").trim().toLowerCase();
+  const ten = (item.tenVT || "").trim().toLowerCase();
+  return loai.includes("bo cổ") || loai.includes("bo co") || ten.startsWith("bo cổ") || ten.startsWith("bo co");
+}
+
+function isCustomNonGenericImage(url: string | undefined): boolean {
+  return Boolean(url && !isGenericFabricSwatchUrl(url));
+}
+
+export interface ReconcileBoNutResult<T extends KhoAccessoryItem> {
+  nextInventory: T[];
+  upsertedItems: T[];
+  skusToDeleteRemote: string[];
+  updatedCount: number;
+  addedBoCount: number;
+  cleanedCount: number;
+}
+
+/**
+ * Synchronizes Bo Cổ & Nút inventory with active fabrics in Kho Vải Thành Phẩm:
+ * - Preserves live stock, unit price, minimum threshold, and custom uploaded images
+ * - Keeps deleted SKUs excluded and flags legacy/deleted SKUs for remote Supabase cleanup
+ * - Adds missing fabric colors from Kho Vải Thành Phẩm as `PL-XXX` `Bo cổ` items
+ */
+export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: {
+  currentInventory: T[];
+  standardCatalog: T[];
+  fabrics: FabricSyncInput[];
+  deletedSkus?: Iterable<string>;
+  remoteAllSkus?: Iterable<string>;
+}): ReconcileBoNutResult<T> {
+  const { currentInventory, standardCatalog, fabrics, deletedSkus, remoteAllSkus } = params;
+
+  const deletedSet = new Set<string>();
+  if (deletedSkus) {
+    for (const raw of deletedSkus) {
+      const upper = (raw || "").trim().toUpperCase();
+      if (upper) deletedSet.add(upper);
+    }
+  }
+
+  const skusToDeleteSet = new Set<string>(deletedSet);
+  const existingBySku = new Map<string, T>();
+  for (const item of currentInventory) {
+    const sku = (item.maVT || "").trim();
+    const upper = sku.toUpperCase();
+    if (!upper) continue;
+    if (isLegacyReplacedAccessory(item)) {
+      skusToDeleteSet.add(upper);
+      continue;
+    }
+    if (!deletedSet.has(upper)) {
+      existingBySku.set(upper, item);
+    }
+  }
+
+  const fabricBySku = new Map<string, FabricSyncInput>();
+  const fabricByColor = new Map<string, FabricSyncInput>();
+  for (const f of fabrics) {
+    const sku = (f.sku || "").trim().toUpperCase();
+    if (sku) fabricBySku.set(sku, f);
+    const key = normalizeAccessoryColorKey(resolveFabricSyncColorName(f));
+    if (key && !fabricByColor.has(key)) fabricByColor.set(key, f);
+  }
+
+  const findMatchingFabric = (targetVaiSku: string, fallbackColor: string): FabricSyncInput | undefined => {
+    const bySku = fabricBySku.get(targetVaiSku.toUpperCase());
+    if (bySku) return bySku;
+    const colorKey = normalizeAccessoryColorKey(fallbackColor);
+    return colorKey ? fabricByColor.get(colorKey) : undefined;
+  };
+
+  let updatedCount = 0;
+
+  const syncedBo: T[] = standardCatalog
+    .filter((item) => isStandardBoSku(item.maVT) && !deletedSet.has(item.maVT.trim().toUpperCase()))
+    .map((defaultBo) => {
+      const upper = defaultBo.maVT.trim().toUpperCase();
+      const existing = existingBySku.get(upper);
+      const vaiSku = upper.replace("BO-", "VAI-");
+      const matchedFabric = findMatchingFabric(vaiSku, existing?.mauSac || defaultBo.mauSac);
+      const colorName = matchedFabric
+        ? resolveFabricSyncColorName(matchedFabric)
+        : (existing?.mauSac || defaultBo.mauSac);
+      const fabricImg =
+        matchedFabric?.hinh_anh || parseAccessoryNote(matchedFabric?.ghi_chu).imageUrl || "";
+      const preservedImg = isCustomNonGenericImage(existing?.hinhAnh)
+        ? existing?.hinhAnh
+        : fabricImg || existing?.hinhAnh || defaultBo.hinhAnh;
+
+      updatedCount += 1;
+      return {
+        ...defaultBo,
+        ...(existing || {}),
+        maVT: defaultBo.maVT,
+        tenVT: `Bo Cổ Trơn - ${colorName}`,
+        loai: existing?.loai || defaultBo.loai,
+        mauSac: colorName,
+        dvt: existing?.dvt || defaultBo.dvt,
+        donGia: existing?.donGia ?? defaultBo.donGia,
+        tonKho: existing?.tonKho ?? defaultBo.tonKho,
+        tonToiThieu: existing?.tonToiThieu ?? defaultBo.tonToiThieu,
+        soCayNhap: existing?.soCayNhap ?? defaultBo.soCayNhap ?? 0,
+        tonCay: existing?.tonCay ?? defaultBo.tonCay ?? 0,
+        tyLeHaoHut: existing?.tyLeHaoHut ?? defaultBo.tyLeHaoHut ?? 0,
+        kho: existing?.kho || defaultBo.kho || "Kho phụ liệu",
+        hinhAnh: preservedImg,
+        ghiChu: matchedFabric
+          ? `Đồng bộ từ vải ${matchedFabric.sku} (${colorName})`
+          : existing?.ghiChu || defaultBo.ghiChu,
+      };
+    });
+
+  const syncedNut: T[] = standardCatalog
+    .filter((item) => isStandardNutSku(item.maVT) && !deletedSet.has(item.maVT.trim().toUpperCase()))
+    .map((defaultNut) => {
+      const upper = defaultNut.maVT.trim().toUpperCase();
+      const existing = existingBySku.get(upper);
+      const vaiSku = upper.replace("NUT-", "VAI-");
+      const matchedFabric = findMatchingFabric(vaiSku, existing?.mauSac || defaultNut.mauSac);
+      const colorName = matchedFabric
+        ? resolveFabricSyncColorName(matchedFabric)
+        : (existing?.mauSac || defaultNut.mauSac);
+      const fabricImg =
+        matchedFabric?.hinh_anh || parseAccessoryNote(matchedFabric?.ghi_chu).imageUrl || "";
+      const preservedImg = isCustomNonGenericImage(existing?.hinhAnh)
+        ? existing?.hinhAnh
+        : fabricImg || existing?.hinhAnh || defaultNut.hinhAnh;
+
+      updatedCount += 1;
+      return {
+        ...defaultNut,
+        ...(existing || {}),
+        maVT: defaultNut.maVT,
+        tenVT: `Nút - ${colorName}`,
+        loai: existing?.loai || defaultNut.loai,
+        mauSac: colorName,
+        dvt: existing?.dvt || defaultNut.dvt,
+        donGia: existing?.donGia ?? defaultNut.donGia,
+        tonKho: existing?.tonKho ?? defaultNut.tonKho,
+        tonToiThieu: existing?.tonToiThieu ?? defaultNut.tonToiThieu,
+        soCayNhap: existing?.soCayNhap ?? defaultNut.soCayNhap ?? 0,
+        tonCay: existing?.tonCay ?? defaultNut.tonCay ?? 0,
+        tyLeHaoHut: existing?.tyLeHaoHut ?? defaultNut.tyLeHaoHut ?? 0,
+        kho: existing?.kho || defaultNut.kho || "Kho phụ liệu",
+        hinhAnh: preservedImg,
+        ghiChu: matchedFabric
+          ? `Đồng bộ từ vải ${matchedFabric.sku} (${colorName})`
+          : existing?.ghiChu || defaultNut.ghiChu,
+      };
+    });
+
+  const preservedOthers = currentInventory.filter((item) => {
+    const sku = (item.maVT || "").trim();
+    const upper = sku.toUpperCase();
+    return (
+      Boolean(sku) &&
+      !deletedSet.has(upper) &&
+      !isStandardBoSku(sku) &&
+      !isStandardNutSku(sku) &&
+      !isLegacyReplacedAccessory(item)
+    );
+  });
+
+  const coveredBoColors = new Set<string>();
+  for (const item of [...syncedBo, ...preservedOthers.filter(isBoCategoryRow)]) {
+    const key = normalizeAccessoryColorKey(item.mauSac || item.tenVT);
+    if (key) coveredBoColors.add(key);
+  }
+
+  const knownSkus = new Set<string>();
+  for (const sku of [
+    ...currentInventory.map((i) => i.maVT),
+    ...standardCatalog.map((i) => i.maVT),
+    ...deletedSet,
+    ...(remoteAllSkus || []),
+  ]) {
+    const upper = (sku || "").trim().toUpperCase();
+    if (upper) knownSkus.add(upper);
+  }
+
+  const addedBoItems: T[] = [];
+  for (const fabric of fabrics) {
+    const colorName = resolveFabricSyncColorName(fabric);
+    const colorKey = normalizeAccessoryColorKey(colorName);
+    if (!colorKey || coveredBoColors.has(colorKey)) continue;
+
+    coveredBoColors.add(colorKey);
+    const newSku = computeNextAccessoryCode(knownSkus, currentInventory.length + addedBoItems.length);
+    knownSkus.add(newSku);
+
+    const fabricImg =
+      fabric.hinh_anh || parseAccessoryNote(fabric.ghi_chu).imageUrl || undefined;
+
+    addedBoItems.push({
+      maVT: newSku,
+      tenVT: `Bo Cổ Trơn - ${colorName}`,
+      loai: "Bo cổ",
+      mauSac: colorName,
+      dvt: "bộ",
+      donGia: 6000,
+      tonKho: 0,
+      tonToiThieu: 0,
+      soCayNhap: 0,
+      tonCay: 0,
+      tyLeHaoHut: 0,
+      kho: "Kho phụ liệu",
+      hinhAnh: fabricImg,
+      ghiChu: `Đồng bộ từ vải ${fabric.sku} (${colorName})`,
+    } as T);
+  }
+
+  const combined = mergeAccessoryInventory(
+    [...syncedBo, ...syncedNut, ...preservedOthers, ...addedBoItems],
+    standardCatalog,
+    deletedSet
+  );
+
+  const upsertedItems = [...syncedBo, ...syncedNut, ...addedBoItems];
+  const cleanedCount = currentInventory.filter((item) => isLegacyReplacedAccessory(item)).length;
+
+  return {
+    nextInventory: combined,
+    upsertedItems,
+    skusToDeleteRemote: Array.from(skusToDeleteSet),
+    updatedCount,
+    addedBoCount: addedBoItems.length,
+    cleanedCount,
+  };
 }

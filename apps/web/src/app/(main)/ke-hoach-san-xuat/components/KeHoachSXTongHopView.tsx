@@ -1860,6 +1860,7 @@ export function KeHoachSXTongHopView({
         onClose={() => setZaloModalOrder(null)}
         order={zaloModalOrder}
         zaloConfig={zaloConfig}
+        khoPhuLieuList={liveKhoPhuLieu}
         onConfigUpdated={setZaloConfig}
         onOpenSettings={() => setShowZaloSettings(true)}
         onOrderZaloSent={handleOrderZaloSent}

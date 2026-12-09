@@ -55,6 +55,8 @@ import {
   getTodayIsoDate,
   isInternalMiminOrder,
   normalizeTextVi,
+  readLiveAccessoryVisualLookup,
+  resolveOrderItemAccessoryVisual,
 } from "./phieu-dat-ncc-utils";
 
 const ORDER_FILTER_STATUSES: Array<"all" | "overdue" | TrangThaiPhieuDatNcc> = [
@@ -111,6 +113,7 @@ export function DanhSachDonHang({
   } | null>(null);
 
   const todayStr = getTodayIsoDate();
+  const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [orders]);
 
   const scopedOrderList = useMemo(
     () => scopeOrders(orders, user, workspaces),
@@ -466,6 +469,16 @@ export function DanhSachDonHang({
             const statusClass =
               PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
             const firstItem = items[0];
+            const firstVis = resolveOrderItemAccessoryVisual(
+              {
+                maVatTu: firstItem?.maVatTu || order.maVatTu,
+                tenVatTu: firstItem?.tenVatTu || order.tenVatTu,
+                mauSac: firstItem?.mauSac || order.mauSac,
+                quyCach: firstItem?.quyCach || order.quyCach,
+                hinhAnh: firstItem?.hinhAnh,
+              },
+              visualLookup
+            );
 
             return (
               <article
@@ -512,8 +525,10 @@ export function DanhSachDonHang({
                     <MaterialThumbnail
                       maMau={firstItem?.maVatTu || order.maVatTu}
                       tenMau={firstItem?.tenVatTu || order.tenVatTu}
-                      mauSac={firstItem?.mauSac || order.mauSac}
-                      hinhAnh={firstItem?.hinhAnh}
+                      category={firstVis.category}
+                      loai={firstVis.loai}
+                      mauSac={firstVis.mauSac}
+                      hinhAnh={firstVis.hinhAnh}
                       size="md"
                     />
                     <div className="min-w-0 flex-1">
@@ -521,6 +536,11 @@ export function DanhSachDonHang({
                         {(firstItem?.maVatTu || order.maVatTu) && (
                           <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
                             {firstItem?.maVatTu || order.maVatTu}
+                          </span>
+                        )}
+                        {firstVis.mauSac && (
+                          <span className="text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                            Màu: {firstVis.mauSac}
                           </span>
                         )}
                         {items.length > 1 && (
@@ -722,25 +742,58 @@ export function DanhSachDonHang({
 
                       {/* Mặt hàng & Số lượng */}
                       <td className="p-3.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {order.maVatTu && (
-                            <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
-                              {order.maVatTu}
-                            </span>
-                          )}
-                          {boSummary.isBoOrder && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                              Bo
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-semibold text-slate-800 dark:text-slate-200 leading-snug mt-0.5">
-                          {order.tenVatTu || `${items.length} mặt hàng`}
-                        </div>
-                        <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                          {(totalQty || 0).toLocaleString("vi-VN")}{" "}
-                          <span className="text-[10px] font-normal text-slate-500">{order.donVi}</span>
-                        </div>
+                        {(() => {
+                          const firstRowItem = items[0];
+                          const rowVis = resolveOrderItemAccessoryVisual(
+                            {
+                              maVatTu: firstRowItem?.maVatTu || order.maVatTu,
+                              tenVatTu: firstRowItem?.tenVatTu || order.tenVatTu,
+                              mauSac: firstRowItem?.mauSac || order.mauSac,
+                              quyCach: firstRowItem?.quyCach || order.quyCach,
+                              hinhAnh: firstRowItem?.hinhAnh,
+                            },
+                            visualLookup
+                          );
+                          return (
+                            <div className="flex items-center gap-2.5">
+                              <MaterialThumbnail
+                                maMau={firstRowItem?.maVatTu || order.maVatTu}
+                                tenMau={firstRowItem?.tenVatTu || order.tenVatTu}
+                                category={rowVis.category}
+                                loai={rowVis.loai}
+                                mauSac={rowVis.mauSac}
+                                hinhAnh={rowVis.hinhAnh}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {(order.maVatTu || firstRowItem?.maVatTu) && (
+                                    <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                                      {order.maVatTu || firstRowItem?.maVatTu}
+                                    </span>
+                                  )}
+                                  {rowVis.mauSac && (
+                                    <span className="text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                      Màu: {rowVis.mauSac}
+                                    </span>
+                                  )}
+                                  {boSummary.isBoOrder && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                      Bo
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-semibold text-slate-800 dark:text-slate-200 leading-snug mt-0.5 line-clamp-1">
+                                  {order.tenVatTu || `${items.length} mặt hàng`}
+                                </div>
+                                <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                  {(totalQty || 0).toLocaleString("vi-VN")}{" "}
+                                  <span className="text-[10px] font-normal text-slate-500">{order.donVi}</span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Giá trị đặt NCC */}
@@ -879,6 +932,7 @@ function OrderDetailsModal({
   const isInternal = isInternalMiminOrder(order);
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
+  const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [order.id]);
 
   // Tìm NCC chi tiết từ Store
   const supplier = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
@@ -933,7 +987,8 @@ function OrderDetailsModal({
       .join("");
 
     const vat = isSupplier ? 0 : vatDauRa;
-    const imageUrl = order.hinhAnh?.[0]?.dataUrl || items[0]?.hinhAnh || "";
+    const firstPrintVis = items[0] ? resolveOrderItemAccessoryVisual(items[0], visualLookup) : null;
+    const imageUrl = order.hinhAnh?.[0]?.dataUrl || firstPrintVis?.hinhAnh || items[0]?.hinhAnh || "";
 
     const frame = document.createElement("iframe");
     frame.setAttribute("aria-hidden", "true");
@@ -1195,15 +1250,19 @@ function OrderDetailsModal({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {items.map((item) => (
+                  {items.map((item) => {
+                    const itemVis = resolveOrderItemAccessoryVisual(item, visualLookup);
+                    return (
                     <tr key={item.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
                       <td className="p-3">
                         <div className="flex items-center gap-3">
                           <MaterialThumbnail
                             maMau={item.maVatTu}
                             tenMau={item.tenVatTu}
-                            mauSac={item.mauSac}
-                            hinhAnh={item.hinhAnh}
+                            category={itemVis.category}
+                            loai={itemVis.loai}
+                            mauSac={itemVis.mauSac}
+                            hinhAnh={itemVis.hinhAnh}
                             size="sm"
                           />
                           <div>
@@ -1217,7 +1276,7 @@ function OrderDetailsModal({
                         </div>
                       </td>
                       <td className="p-3 text-slate-600 dark:text-slate-400">
-                        <div>{item.mauSac || "—"}</div>
+                        <div>{itemVis.mauSac || "—"}</div>
                         <div className="text-[11px] opacity-75 line-clamp-1">
                           {item.quyCach || "Theo thỏa thuận"}
                         </div>
@@ -1238,7 +1297,8 @@ function OrderDetailsModal({
                         {formatVND(item.soLuong * item.donGiaMua)}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -12,14 +12,14 @@ interface HeaderProps {
 
 export function PremiumHeader({ stats, onCreate }: HeaderProps) {
   return (
-    <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-2xl md:rounded-3xl p-4 sm:p-5 mb-4 sm:mb-5 space-y-4">
+    <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-2xl md:rounded-3xl p-3 sm:p-5 mb-3 sm:mb-5 space-y-3 sm:space-y-4">
       {/* Top: Title & Actions */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 md:gap-6">
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-2.5 sm:gap-4 md:gap-6">
         <div>
-          <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
-            <Scissors className="w-7 h-7 text-sky-600" /> Tổng Quan Sản Xuất
+          <h1 className="text-xl sm:text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
+            <Scissors className="w-5 h-5 sm:w-7 sm:h-7 text-sky-600 shrink-0" /> Tổng Quan Sản Xuất
           </h1>
-          <p className="text-xs sm:text-sm font-semibold text-slate-600 mt-1 max-w-xl">
+          <p className="text-[11px] sm:text-sm font-semibold text-slate-600 mt-0.5 sm:mt-1 max-w-xl leading-snug">
             Quản lý toàn bộ vòng đời lệnh cắt: phân bổ size, theo dõi tiến độ các khâu gia công và kiểm soát giá vốn tự động.
           </p>
         </div>
@@ -27,7 +27,7 @@ export function PremiumHeader({ stats, onCreate }: HeaderProps) {
         <div className="flex items-center w-full md:w-auto shrink-0">
           <button
             onClick={onCreate}
-            className="w-full md:w-auto justify-center group px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center gap-2 whitespace-nowrap"
+            className="w-full md:w-auto justify-center group px-4 py-2 sm:py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center gap-2 whitespace-nowrap"
           >
             <Plus className="w-4 h-4 group-hover:rotate-90 transition-transform duration-300" />
             <span className="uppercase tracking-wide">Tạo lệnh cắt</span>
@@ -36,7 +36,7 @@ export function PremiumHeader({ stats, onCreate }: HeaderProps) {
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
         <DashboardStat
           icon={<Package className="w-3.5 h-3.5" />}
           label="Tổng Lệnh Đang Chạy"
@@ -72,13 +72,13 @@ export function PremiumHeader({ stats, onCreate }: HeaderProps) {
 
 function DashboardStat({ icon, label, value, sub, colorClass }: { icon: React.ReactNode; label: string; value: string; sub: string; colorClass: string }) {
   return (
-    <div className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
-      <div className="text-xs font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1">
-        {icon} {label}
+    <div className="bg-white/80 backdrop-blur-sm rounded-xl sm:rounded-2xl border border-white p-2.5 sm:p-4 shadow-sm transition hover:scale-[1.02]">
+      <div className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1 leading-tight">
+        {icon} <span className="truncate">{label}</span>
       </div>
       <div className="mt-1 flex flex-col">
-        <span className={`text-2xl font-black ${colorClass}`}>{value}</span>
-        <span className="text-[11px] font-bold text-slate-400 mt-0.5">{sub}</span>
+        <span className={`text-lg sm:text-2xl font-black tabular-nums leading-tight ${colorClass}`}>{value}</span>
+        <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 mt-0.5 truncate">{sub}</span>
       </div>
     </div>
   );

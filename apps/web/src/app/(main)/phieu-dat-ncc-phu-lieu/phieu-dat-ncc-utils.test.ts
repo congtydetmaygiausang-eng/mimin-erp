@@ -8,6 +8,8 @@ import {
   getOrderBoSummary,
   getOrderBuyAmount,
   isBoMaterialItem,
+  buildAccessoryVisualLookup,
+  resolveOrderItemAccessoryVisual,
 } from "./phieu-dat-ncc-utils";
 
 function makeOrder(overrides: Partial<PhieuDatNccPhuLieu>): PhieuDatNccPhuLieu {
@@ -105,4 +107,53 @@ test("buildPartnerReminderMessage generates clear overdue Bo reminder text", () 
   assert.match(msg, /BO-12 - Bo navy/);
   assert.match(msg, /quá hạn 68 ngày/);
   assert.match(msg, /Công ty Cổ phần Dệt Nhuộm Phú Long/);
+});
+
+test("buildAccessoryVisualLookup & resolveOrderItemAccessoryVisual resolve live Kho Phu Lieu photo & color accurately", () => {
+  const lookup = buildAccessoryVisualLookup(
+    [
+      {
+        maVT: "BO-12",
+        tenVT: "Bo Cổ Trơn - XANH ĐEN CM",
+        mauSac: "XANH ĐEN CM",
+        loai: "Bo cổ",
+        hinhAnh: "https://example.com/kho-pl-bo12.jpg",
+      },
+      {
+        maVT: "DAYKEO",
+        tenVT: "Dây kéo",
+        mauSac: "Đen",
+        loai: "Phụ liệu",
+        hinhAnh: "https://example.com/kho-pl-daykeo.jpg",
+      },
+    ],
+    { "BO-12": "https://example.com/kho-pl-bo12-uploaded.jpg" }
+  );
+
+  // Order item lacking stored image resolves uploaded image & color from Kho Phụ Liệu
+  const visBo12 = resolveOrderItemAccessoryVisual(
+    { maVatTu: "BO-12", tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM", mauSac: "", hinhAnh: "" },
+    lookup
+  );
+  assert.equal(visBo12.category, "bo_co");
+  assert.equal(visBo12.mauSac, "XANH ĐEN CM");
+  assert.equal(visBo12.hinhAnh, "https://example.com/kho-pl-bo12-uploaded.jpg");
+
+  // Standard BO-14 falls back to catalog swatch with category=bo_co
+  const visBo14 = resolveOrderItemAccessoryVisual(
+    { maVatTu: "BO-14", tenVatTu: "Bo Cổ Trơn - ĐEN THƯỜNG", mauSac: "", hinhAnh: "" },
+    lookup
+  );
+  assert.equal(visBo14.category, "bo_co");
+  assert.equal(visBo14.mauSac, "ĐEN THƯỜNG");
+  assert.match(visBo14.hinhAnh, /swatch_VAI-14\.jpg/);
+
+  // Non-BO accessory keeps exact uploaded photo & color from Kho Phụ Liệu
+  const visDayKeo = resolveOrderItemAccessoryVisual(
+    { maVatTu: "DAYKEO", tenVatTu: "Dây kéo", mauSac: "", hinhAnh: "" },
+    lookup
+  );
+  assert.equal(visDayKeo.category, "phu_lieu");
+  assert.equal(visDayKeo.mauSac, "Đen");
+  assert.equal(visDayKeo.hinhAnh, "https://example.com/kho-pl-daykeo.jpg");
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildZaloDatBoMessage,
+  buildZaloShareBoPlan,
   extractLenhCatBoBreakdownForShare,
   extractLenhCatIdFromOrder,
   extractLenhCatIdsFromOrder,
@@ -236,4 +237,144 @@ test("extractLenhCatIdsFromOrder & buildZaloDatBoMessage support consolidated mu
   assert.match(msg, /Phân bổ theo từng phiếu cắt:/);
   assert.match(msg, /LC-2026-0386 · Bo Cổ Trơn - CÀ PHÊ: 90/);
   assert.match(msg, /LC-2026-0387 · Bo Cổ Trơn - CÀ PHÊ: 60/);
+});
+
+test("buildZaloShareBoPlan hides in-stock Bo colors and keeps single accurate order table", () => {
+  const lenhCat = {
+    id: "LC-2026-0385",
+    loaiSP: "AoTru",
+    maSP: "A LONG 03",
+    tenSP: "ÁO TRỤ PHỐI CHÍNH - LẺ",
+    tongSL: 600,
+    dsMau: [
+      {
+        ten: "TRẮNG IN 150/144 (THƯA) (16/1)",
+        maVai: "VAI-28",
+        dinhMuc: 0.25,
+        slDuKien: 200,
+        ghiChu: "",
+        img: "https://example.com/ao-trang-in.jpg",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["XANH ĐEN CM"],
+        phanBoSize: [],
+      },
+      {
+        ten: "XANH ĐEN CM",
+        maVai: "VAI-12",
+        dinhMuc: 0.25,
+        slDuKien: 200,
+        ghiChu: "",
+        img: "https://example.com/ao-xanhden.jpg",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["TRẮNG"],
+        phanBoSize: [],
+      },
+      {
+        ten: "RÊU 036",
+        maVai: "VAI-09",
+        dinhMuc: 0.25,
+        slDuKien: 200,
+        ghiChu: "",
+        img: "https://example.com/ao-reu.jpg",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["TRẮNG"],
+        phanBoSize: [],
+      },
+    ],
+    dsPhuLieu: [],
+  } as unknown as LenhCat;
+
+  const khoPl = [
+    { maVT: "BO-12", tenVT: "Bo Cổ Trơn - XANH ĐEN CM", loai: "Bo cổ", mauSac: "XANH ĐEN CM", dvt: "bộ", tonKho: 0 },
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", tonKho: 400 },
+  ];
+
+  const order = makeSampleOrder({
+    maPhieu: "PDN-20261208-NCC-00-PQSA",
+    lenhCatId: "LC-2026-0385",
+    tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM",
+    soLuong: 200,
+    items: [
+      {
+        id: "i-bo12",
+        maVatTu: "BO-12",
+        tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM",
+        mauSac: "XANH ĐEN CM",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 200,
+        donGiaMua: 6000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+    ],
+  });
+
+  const plan = buildZaloShareBoPlan({ order, lenhCat, khoPhuLieuList: khoPl });
+  assert.equal(plan.coBoCo, true);
+  // Chỉ giữ lại duy nhất màu cần đặt (BO-12), ẩn 2 màu áo dùng BO-01 vì kho đã có sẵn 400 bộ
+  assert.equal(plan.visibleColorRows.length, 1);
+  assert.equal(plan.visibleColorRows[0].skuBo, "BO-12");
+  assert.equal(plan.visibleColorRows[0].mauAo, "TRẮNG IN 150/144 (THƯA) (16/1)");
+  assert.equal(plan.visibleColorRows[0].slBoDat, 200);
+
+  // Chỉ 1 bảng duy nhất cho item đặt NCC, không hiện BO-01 đã có sẵn
+  assert.equal(plan.orderTableRows.length, 1);
+  assert.equal(plan.orderTableRows[0].maVatTu, "BO-12");
+  assert.equal(plan.orderTableRows[0].soLuong, 200);
+  assert.match(plan.orderTableRows[0].aoDetail || "", /TRẮNG IN 150\/144/);
+});
+
+test("buildZaloShareBoPlan adjusts card slBoDat accurately when warehouse has partial stock", () => {
+  const lenhCat = {
+    id: "LC-2026-0399",
+    loaiSP: "AoTru",
+    maSP: "A1",
+    tenSP: "ÁO TRỤ",
+    tongSL: 200,
+    dsMau: [
+      {
+        ten: "TRẮNG",
+        maVai: "VAI-01",
+        dinhMuc: 0.25,
+        slDuKien: 200,
+        ghiChu: "",
+        img: "",
+        boCoTheoMau: "phoiAo",
+        mauPhoi: ["XANH ĐEN CM"],
+        phanBoSize: [],
+      },
+    ],
+    dsPhuLieu: [],
+  } as unknown as LenhCat;
+
+  const khoPl = [
+    { maVT: "BO-12", tenVT: "Bo Cổ Trơn - XANH ĐEN CM", loai: "Bo cổ", mauSac: "XANH ĐEN CM", dvt: "bộ", tonKho: 50 },
+  ];
+
+  const order = makeSampleOrder({
+    lenhCatId: "LC-2026-0399",
+    soLuong: 150,
+    items: [
+      {
+        id: "i1",
+        maVatTu: "BO-12",
+        tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM",
+        mauSac: "XANH ĐEN CM",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 150,
+        donGiaMua: 6000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+    ],
+  });
+
+  const plan = buildZaloShareBoPlan({ order, lenhCat, khoPhuLieuList: khoPl });
+  assert.equal(plan.visibleColorRows.length, 1);
+  assert.equal(plan.visibleColorRows[0].tonKhoBo, 50);
+  assert.equal(plan.visibleColorRows[0].slBoDat, 150);
+  assert.equal(plan.orderTableRows[0].tonKho, 50);
+  assert.equal(plan.orderTableRows[0].soLuong, 150);
 });

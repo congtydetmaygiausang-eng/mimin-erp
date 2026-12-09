@@ -71,9 +71,9 @@ export function FilterBar({
   onResetFilters
 }: FilterBarProps) {
   return (
-    <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm mb-4 space-y-3">
+    <div className="bg-white p-2.5 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-sm mb-3 sm:mb-4 space-y-2.5 sm:space-y-3">
       {/* Hàng 1: Tabs Trạng thái và Nút tạo mẫu */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3">
         {/* Segmented Control for Tabs */}
         <div className="flex items-center bg-slate-100 p-1 rounded-xl w-full sm:w-auto overflow-x-auto no-scrollbar tab-scroll-mobile">
           {FILTER_STATUSES.map((tt) => {
@@ -122,17 +122,17 @@ export function FilterBar({
 
       {/* Hàng 2: Thanh tìm kiếm Mã SP, Mã Lệnh, Phân loại, Gia công nhận, Sắp xếp */}
       {setSearchTerm && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-2 border-t border-slate-100">
+        <div className="grid grid-cols-2 lg:grid-cols-12 gap-2 sm:gap-2.5 pt-2 border-t border-slate-100">
           {/* Ô tìm kiếm */}
-          <div className="lg:col-span-5 relative">
+          <div className="col-span-2 lg:col-span-5 relative">
             <div className="relative flex items-center">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Tìm mã SP (VD: M01), mã lệnh cắt (LC-...), tên SP..."
-                className="w-full pl-9 pr-8 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium placeholder:text-slate-400 transition"
+                placeholder="Tìm mã SP, mã lệnh LC-..., tên SP..."
+                className="w-full pl-9 pr-8 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium placeholder:text-slate-400 transition"
               />
               {searchTerm && (
                 <button
@@ -148,57 +148,57 @@ export function FilterBar({
 
           {/* Phân loại SP */}
           {setSelectedLoaiSP && (
-            <div className="lg:col-span-3 relative">
+            <div className="col-span-1 lg:col-span-3 relative">
               <div className="relative flex items-center">
-                <Layers className="w-3.5 h-3.5 text-teal-600 absolute left-3 pointer-events-none" />
+                <Layers className="w-3.5 h-3.5 text-teal-600 absolute left-2.5 sm:left-3 pointer-events-none" />
                 <select
                   value={selectedLoaiSP}
                   onChange={(e) => setSelectedLoaiSP(e.target.value)}
-                  className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer"
+                  className="w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer truncate"
                 >
-                  <option value="ALL">Tất cả loại SP ({danhSachLoaiSP.length})</option>
+                  <option value="ALL">Loại SP ({danhSachLoaiSP.length})</option>
                   {danhSachLoaiSP.map((loai) => (
                     <option key={loai} value={loai}>
                       {LOAI_SP_LABELS[loai as keyof typeof LOAI_SP_LABELS] || loai}
                     </option>
                   ))}
                 </select>
-                <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+                <div className="absolute right-2 sm:right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
               </div>
             </div>
           )}
 
           {/* Người phụ trách */}
           {setSelectedGiaCong && (
-            <div className="lg:col-span-2 relative">
+            <div className="col-span-1 lg:col-span-2 relative">
               <div className="relative flex items-center">
-                <User className="w-3.5 h-3.5 text-indigo-600 absolute left-3 pointer-events-none" />
+                <User className="w-3.5 h-3.5 text-indigo-600 absolute left-2.5 sm:left-3 pointer-events-none" />
                 <select
                   value={selectedGiaCong}
                   onChange={(e) => setSelectedGiaCong(e.target.value)}
-                  className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer"
+                  className="w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer truncate"
                 >
-                  <option value="ALL">Người phụ trách ({danhSachGiaCong.length})</option>
+                  <option value="ALL">Phụ trách ({danhSachGiaCong.length})</option>
                   {danhSachGiaCong.map((gc) => (
                     <option key={gc} value={gc}>
                       {gc}
                     </option>
                   ))}
                 </select>
-                <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+                <div className="absolute right-2 sm:right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
               </div>
             </div>
           )}
 
           {/* Sắp xếp theo mã mới nhất / cũ nhất */}
           {setSortBy && (
-            <div className="lg:col-span-2 relative">
+            <div className="col-span-2 lg:col-span-2 relative">
               <div className="relative flex items-center">
-                <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-3 pointer-events-none" />
+                <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 sm:left-3 pointer-events-none" />
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
-                  className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer"
+                  className="w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer"
                 >
                   <option value="id_desc">Mã mới nhất ↓</option>
                   <option value="id_asc">Mã cũ nhất ↑</option>
@@ -265,44 +265,45 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
         <button
           type="button"
           onClick={() => setShowDanhSachMau(v => !v)}
-          className="w-full flex items-center justify-between px-4 sm:px-5 py-3 text-sm font-bold bg-gradient-to-r from-white via-slate-50/70 to-teal-50/40 dark:from-slate-900 dark:to-slate-800/80 hover:from-slate-50 transition"
+          className="w-full flex items-center justify-between px-3 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-bold bg-gradient-to-r from-white via-slate-50/70 to-teal-50/40 dark:from-slate-900 dark:to-slate-800/80 hover:from-slate-50 transition"
         >
-          <span className="flex flex-wrap items-center gap-2 text-slate-800 dark:text-white">
-            <span className="w-7 h-7 rounded-lg bg-[#0F3D4C]/10 text-[#0F3D4C] dark:text-teal-300 flex items-center justify-center">
-              <Layers className="w-4 h-4" />
+          <span className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-slate-800 dark:text-white min-w-0">
+            <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#0F3D4C]/10 text-[#0F3D4C] dark:text-teal-300 flex items-center justify-center shrink-0">
+              <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </span>
-            <span>Danh sách mẫu đã lưu</span>
-            <span className="px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200/80 dark:bg-teal-950/60 dark:text-teal-300 text-xs font-bold">
+            <span>Mẫu đã lưu</span>
+            <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200/80 dark:bg-teal-950/60 dark:text-teal-300 text-[11px] sm:text-xs font-bold">
               {dsMauCongDoan.length} công đoạn
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-xs font-bold">
+            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] sm:text-xs font-bold">
               {dsMauChiPhi.length} bảng chi phí
             </span>
           </span>
-          <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${showDanhSachMau ? "rotate-180" : ""}`} />
+          <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${showDanhSachMau ? "rotate-180" : ""}`} />
         </button>
 
         {showDanhSachMau && (
-          <div className="border-t border-slate-200 dark:border-slate-700 p-4 sm:p-5 bg-slate-50/70 dark:bg-slate-900/40 space-y-5">
-            {/* Mẫu Công Đoạn: Lưới 4 cột đều nhau (Áo tròn, Áo trụ, Bộ tròn, Bộ trụ) */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="border-t border-slate-200 dark:border-slate-700 p-3 sm:p-5 bg-slate-50/70 dark:bg-slate-900/40 space-y-4 sm:space-y-5">
+            {/* Mẫu Công Đoạn: Lướt ngang trên PWA mobile, lưới 4 cột đều nhau trên desktop */}
+            <div className="space-y-2.5 sm:space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-[#0F3D4C]/10 text-[#0F3D4C] dark:text-teal-300 flex items-center justify-center">
+                  <span className="w-6 h-6 rounded-lg bg-[#0F3D4C]/10 text-[#0F3D4C] dark:text-teal-300 flex items-center justify-center shrink-0">
                     <Layers className="w-3.5 h-3.5" />
                   </span>
                   <div>
                     <h4 className="text-xs font-extrabold text-[#0F3D4C] dark:text-teal-300 uppercase tracking-wider">
                       Mẫu Công Đoạn ({dsMauCongDoan.length})
                     </h4>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="hidden sm:block text-[11px] text-slate-500">
                       Quy trình chuẩn &amp; đơn giá gia công theo sản phẩm — bấm <strong>Xem chi tiết</strong> để mở từng khâu
                     </p>
                   </div>
                 </div>
+                <span className="text-[10px] font-semibold text-slate-400 sm:hidden">Vuốt ngang →</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-start">
+              <div className="flex sm:grid overflow-x-auto sm:overflow-visible snap-x snap-mandatory sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5 items-start no-scrollbar pb-1 sm:pb-0">
                 {dsMauCongDoan.map((m) => {
                   const stages = Array.isArray(m.giaCong) ? m.giaCong : [];
                   const summary = summarizeMauCongDoan(stages);
@@ -317,7 +318,7 @@ export function MauSection({ dsMauCongDoan, dsMauChiPhi, showDanhSachMau, setSho
                   return (
                     <div
                       key={m.id}
-                      className={`group rounded-2xl border bg-white dark:bg-slate-900 shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col ${
+                      className={`group min-w-[270px] w-[82vw] sm:w-auto sm:min-w-0 shrink-0 snap-start rounded-2xl border bg-white dark:bg-slate-900 shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col ${
                         isExpanded
                           ? "border-[#0F3D4C]/50 ring-2 ring-[#0F3D4C]/10"
                           : isStandard

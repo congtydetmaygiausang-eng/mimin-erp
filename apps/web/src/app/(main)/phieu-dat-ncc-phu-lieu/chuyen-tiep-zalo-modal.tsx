@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Calendar,
@@ -215,6 +215,7 @@ interface ChuyenTiepZaloModalProps {
   onClose: () => void;
   order: PhieuDatNccPhuLieu | null;
   zaloConfig: ZaloNccGroupConfig;
+  khoPhuLieuList?: KhoVatTuInput[];
   onConfigUpdated: (next: ZaloNccGroupConfig) => void;
   onOpenSettings: () => void;
   onOrderZaloSent: (order: PhieuDatNccPhuLieu, sentLink: string) => Promise<void> | void;
@@ -225,6 +226,7 @@ export function ChuyenTiepZaloModal({
   onClose,
   order,
   zaloConfig,
+  khoPhuLieuList: externalKhoPhuLieuList,
   onConfigUpdated,
   onOpenSettings,
   onOrderZaloSent,
@@ -242,6 +244,11 @@ export function ChuyenTiepZaloModal({
   const [savingLink, setSavingLink] = useState(false);
   const [sending, setSending] = useState(false);
 
+  const openedKeyRef = useRef("");
+  const renderedSigRef = useRef("");
+  const pngUrlRef = useRef("");
+  const linkDirtyRef = useRef(false);
+
   const lcId = useMemo(() => (order ? extractLenhCatIdFromOrder(order) : ""), [order]);
   const lenhCat = useMemo(
     () => (lcId ? dsLenhCat.find((lc) => lc.id.toUpperCase() === lcId.toUpperCase()) || null : null),
@@ -257,66 +264,173 @@ export function ChuyenTiepZaloModal({
     [zaloConfig, order]
   );
 
-  useEffect(() => {
-    if (!open || !order) return;
-    setInlineGroupLink(configuredGroupLink);
-    setEditingLink(!configuredGroupLink);
-
-    const staffName = String(order.nguoiTao || user?.name || "Hồ Minh Sang").trim();
+  const mergedKhoPhuLieuList = useMemo(() => {
     const cachedImages = readImagesAccessoryCache();
     const cachedPl = readCachedAccessoryInventory(KHO_VAT_TU as any) as unknown as KhoVatTuInput[];
     const mergedPlMap = new Map<string, KhoVatTuInput>();
-    for (const item of KHO_VAT_TU) {
+
+    const upsertItem = (item: KhoVatTuInput, preferIncomingStock: boolean) => {
+      if (!item?.maVT) return;
       const skuUpper = item.maVT.trim().toUpperCase();
+      const prev = mergedPlMap.get(skuUpper);
+      const img =
+        item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || prev?.hinhAnh || "";
       mergedPlMap.set(skuUpper, {
-        maVT: item.maVT,
-        tenVT: item.tenVT,
-        loai: item.loai,
-        mauSac: item.mauSac,
-        dvt: item.dvt,
-        donGia: item.donGia,
-        tonKho: item.tonKho,
-        tonToiThieu: item.tonToiThieu,
-        hinhAnh: item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || "",
+        ...(prev || {}),
+        ...item,
+        tonKho: preferIncomingStock
+          ? Number(item.tonKho) || 0
+          : item.tonKho !== undefined
+          ? Number(item.tonKho) || 0
+          : prev?.tonKho || 0,
+        hinhAnh: img,
       });
+    };
+
+    for (const item of KHO_VAT_TU) {
+      upsertItem(
+        {
+          maVT: item.maVT,
+          tenVT: item.tenVT,
+          loai: item.loai,
+          mauSac: item.mauSac,
+          dvt: item.dvt,
+          donGia: item.donGia,
+          tonKho: item.tonKho,
+          tonToiThieu: item.tonToiThieu,
+          hinhAnh: item.hinhAnh,
+        },
+        false
+      );
     }
     for (const item of cachedPl) {
-      if (!item?.maVT) continue;
-      const skuUpper = item.maVT.trim().toUpperCase();
-      const prevImg = mergedPlMap.get(skuUpper)?.hinhAnh;
-      mergedPlMap.set(skuUpper, {
-        ...item,
-        hinhAnh: item.hinhAnh || cachedImages[item.maVT] || cachedImages[skuUpper] || prevImg || "",
-      });
+      upsertItem(item, false);
     }
-    const khoPhuLieuList = Array.from(mergedPlMap.values());
+    if (Array.isArray(externalKhoPhuLieuList)) {
+      for (const item of externalKhoPhuLieuList) {
+        upsertItem(item, true);
+      }
+    }
+    return Array.from(mergedPlMap.values());
+  }, [externalKhoPhuLieuList]);
 
-    const initialMsg = buildZaloDatBoMessage({
-      order,
-      lenhCat,
+  const staffName = String(order?.nguoiTao || user?.name || "Hồ Minh Sang").trim();
+
+  // Signature ổn định theo dữ liệu thực để tránh re-render gây giật giao diện khi store hydrate
+  const renderSignature = useMemo(() => {
+    if (!open || !order) return "";
+    const orderItemsSig = (order.items || []).map((it) => [
+      it.maVatTu,
+      it.tenVatTu,
+      it.mauSac,
+      it.soLuong,
+      it.donVi,
+      it.hinhAnh,
+    ]);
+    const boKhoSig = mergedKhoPhuLieuList
+      .filter((k) => {
+        const up = (k.maVT || "").toUpperCase();
+        return up.startsWith("BO-") || (k.loai || "").toLowerCase().includes("bo");
+      })
+      .map((k) => `${k.maVT}:${k.tonKho ?? 0}:${Boolean(k.hinhAnh)}`);
+    const lenhCatSig = lenhCat
+      ? {
+          id: lenhCat.id,
+          tenSP: lenhCat.tenSP,
+          tongSL: lenhCat.tongSLThucTe || lenhCat.tongSL,
+          dsMau: (lenhCat.dsMau || []).map((m) => [
+            m.ten,
+            m.slThucTe || m.slDuKien,
+            m.boCoTheoMau,
+            m.mauPhoi?.[0],
+            m.img,
+          ]),
+          dsPhuLieu: (lenhCat.dsPhuLieu || []).map((p) => [p.maPL, p.tenPL, p.soLuong, p.mauIdx]),
+        }
+      : null;
+
+    return JSON.stringify({
+      id: order.id,
+      maPhieu: order.maPhieu,
+      ngayDat: order.ngayDat,
+      ngayGiao: order.ngayGiao,
+      ghiChu: order.ghiChu,
+      staffName,
       supplierName: supplier?.ten_ncc || order.maNcc,
       supplierPhone: supplier?.sdt || "",
-      staffName,
+      soLuong: order.soLuong,
+      items: orderItemsSig,
+      breakdowns: order.lenhCatBreakdowns || [],
+      lenhCat: lenhCatSig,
+      boKhoSig,
     });
-    setMessageText(initialMsg);
+  }, [open, order, staffName, supplier?.ten_ncc, supplier?.sdt, lenhCat, mergedKhoPhuLieuList]);
+
+  // Chỉ reset trạng thái link & tin nhắn khi mở modal mới hoặc đổi sang phiếu khác
+  useEffect(() => {
+    if (!open || !order) {
+      openedKeyRef.current = "";
+      renderedSigRef.current = "";
+      pngUrlRef.current = "";
+      linkDirtyRef.current = false;
+      setPngUrl("");
+      setPngBlob(null);
+      setRenderingImg(false);
+      return;
+    }
+
+    const sessionKey = `${order.id}::${order.maPhieu}`;
+    if (openedKeyRef.current !== sessionKey) {
+      openedKeyRef.current = sessionKey;
+      renderedSigRef.current = "";
+      pngUrlRef.current = "";
+      linkDirtyRef.current = false;
+      setPngUrl("");
+      setPngBlob(null);
+      setInlineGroupLink(configuredGroupLink);
+      setEditingLink(!configuredGroupLink);
+      setMessageText(
+        buildZaloDatBoMessage({
+          order,
+          lenhCat,
+          supplierName: supplier?.ten_ncc || order.maNcc,
+          supplierPhone: supplier?.sdt || "",
+          staffName,
+        })
+      );
+    } else if (!linkDirtyRef.current && configuredGroupLink && !inlineGroupLink) {
+      setInlineGroupLink(configuredGroupLink);
+      setEditingLink(false);
+    }
+  }, [open, order, configuredGroupLink, inlineGroupLink, lenhCat, supplier, staffName]);
+
+  // Kết xuất ảnh Canvas chỉ khi dữ liệu renderSignature thực sự đổi — không xóa ảnh đang hiển thị để tránh giật
+  useEffect(() => {
+    if (!open || !order || !renderSignature) return;
+    if (renderedSigRef.current === renderSignature && pngUrlRef.current) return;
 
     let cancelled = false;
-    setRenderingImg(true);
+    if (!pngUrlRef.current) {
+      setRenderingImg(true);
+    }
+
     renderPhieuDatBoCanvasPng({
       order,
       lenhCat,
-      khoPhuLieuList,
+      khoPhuLieuList: mergedKhoPhuLieuList,
       supplierName: supplier?.ten_ncc || order.maNcc,
       supplierPhone: supplier?.sdt || "",
       staffName,
     })
       .then((res) => {
         if (cancelled) return;
+        renderedSigRef.current = renderSignature;
+        pngUrlRef.current = res.dataUrl;
         setPngUrl(res.dataUrl);
         setPngBlob(res.blob);
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && !pngUrlRef.current) {
           setPngUrl("");
           setPngBlob(null);
         }
@@ -328,11 +442,9 @@ export function ChuyenTiepZaloModal({
     return () => {
       cancelled = true;
     };
-  }, [open, order, lenhCat, supplier, user?.name, configuredGroupLink]);
+  }, [open, order, renderSignature, lenhCat, mergedKhoPhuLieuList, supplier, staffName]);
 
   if (!open || !order) return null;
-
-  const staffName = String(order.nguoiTao || user?.name || "Hồ Minh Sang").trim();
   const totalQty =
     order.items && order.items.length > 0
       ? order.items.reduce((s, x) => s + (Number(x.soLuong) || 0), 0)
@@ -449,7 +561,7 @@ export function ChuyenTiepZaloModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-2.5 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2.5 sm:p-5"
       onClick={onClose}
     >
       <div
@@ -572,7 +684,10 @@ export function ChuyenTiepZaloModal({
                 <input
                   type="text"
                   value={inlineGroupLink}
-                  onChange={(e) => setInlineGroupLink(e.target.value)}
+                  onChange={(e) => {
+                    linkDirtyRef.current = true;
+                    setInlineGroupLink(e.target.value);
+                  }}
                   placeholder="Dán link nhóm Zalo NCC (VD: https://zalo.me/g/...)"
                   className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono"
                 />
@@ -626,17 +741,17 @@ export function ChuyenTiepZaloModal({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white overflow-hidden flex items-center justify-center min-h-[260px] max-h-[420px]">
-                {renderingImg ? (
-                  <div className="text-xs text-slate-500 py-12">Đang kết xuất ảnh Phiếu Cắt & Lệnh Đặt Bo...</div>
-                ) : pngUrl ? (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white overflow-hidden flex items-center justify-center h-[340px] sm:h-[390px]">
+                {pngUrl ? (
                   <img
                     src={pngUrl}
                     alt={`Phiếu cắt đặt Bo ${order.maPhieu}`}
-                    className="w-full h-auto max-h-[410px] object-contain"
+                    className="w-full h-full object-contain"
                   />
+                ) : renderingImg ? (
+                  <div className="text-xs text-slate-500">Đang kết xuất ảnh Phiếu Cắt & Lệnh Đặt Bo...</div>
                 ) : (
-                  <div className="text-xs text-slate-400 py-12">Không tạo được ảnh preview</div>
+                  <div className="text-xs text-slate-400">Không tạo được ảnh preview</div>
                 )}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
