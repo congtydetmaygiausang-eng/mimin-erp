@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, type ReactNode } from "react";
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Flame, LogIn, LogOut, Search, TableProperties, Users, RefreshCw, type LucideIcon, Trash2 } from "lucide-react";
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Flame, LogIn, LogOut, Search, TableProperties, RefreshCw, type LucideIcon, Trash2 } from "lucide-react";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useBaoCaoCongViec } from "@/lib/use-bao-cao-cong-viec";
@@ -41,6 +41,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AttendanceDashboard } from "./components/AttendanceDashboard";
 import { TangCaModal } from "./components/TangCaModal";
+import { CalendarProxyModal } from "./components/CalendarProxyModal";
 import { AttendanceCellTooltip, type HoveredCellState } from "./components/AttendanceCellTooltip";
 import { BaoCaoCongViecModal, type BaoCaoEmployeeOption } from "./components/BaoCaoCongViecModal";
 import { DinhMucKhauModal } from "./components/DinhMucKhauModal";
@@ -58,8 +59,10 @@ export default function ChamCongPage() {
   const { dsLenhCat } = useLenhCat();
   const { user } = useSession();
   const { records, saveRecord, deleteRecord, clearRecords, flushPending, refreshRecords, pendingCount, loading: loadingChamCong, source } = useChamCong();
-  const [adminProxyMaNV, setAdminProxyMaNV] = useState<string>("");
-  const [adminProxyDate, setAdminProxyDate] = useState<string>(() => toIsoDate(new Date()));
+  const [calendarProxyTarget, setCalendarProxyTarget] = useState<{
+    employee: { maNV: string; hoTen: string; boPhan: string; chucVu?: string };
+    ngay: string;
+  } | null>(null);
   const {
     reports: workReports,
     quotas: stageQuotas,
@@ -471,6 +474,54 @@ export default function ChamCongPage() {
     }
   };
 
+  const handleSaveCustomTimes = async (
+    emp: { maNV: string; hoTen: string; boPhan: string },
+    ngay: string,
+    gioVao?: string,
+    gioRa?: string,
+  ): Promise<boolean> => {
+    if (!isAdmin || !user || submittingPunch) return false;
+    const norm = normalizeCode(emp.maNV);
+    const existing =
+      records.find((r) => normalizeCode(r.maNV) === norm && r.ngay.slice(0, 10) === ngay) ||
+      recordMap.get(chamCongRecordKey(emp.maNV, ngay)) ||
+      recordMap.get(`${norm}__${ngay}`);
+
+    setSubmittingPunch(true);
+    try {
+      const now = new Date();
+      const record = buildAdminProxyAttendanceRecord({
+        employeeMaNV: emp.maNV,
+        boPhan: emp.boPhan,
+        adminAuthUserId: user.id,
+        ngay,
+        todayIso: today,
+        nowTime: toLocalTime(now),
+        nowIso: now.toISOString(),
+        existing,
+        action: "custom_times",
+        gioVao,
+        gioRa,
+      });
+
+      const res = await saveRecord(record);
+      if (!res.ok) {
+        toast.error(res.error || "Không thể lưu giờ chấm công hộ.");
+        return false;
+      }
+      if (!res.synced) {
+        toast.warning(`Đã lưu tạm giờ chấm công hộ ${emp.hoTen}, sẽ tự đồng bộ lên máy chủ.`);
+        return true;
+      }
+      const inStr = record.gioVao ? record.gioVao.slice(0, 5) : "--:--";
+      const outStr = record.gioRa ? record.gioRa.slice(0, 5) : "--:--";
+      toast.success(`Đã lưu giờ chấm công ${emp.hoTen} (${ngay}): Vào ${inStr} · Ra ${outStr}`);
+      return true;
+    } finally {
+      setSubmittingPunch(false);
+    }
+  };
+
   const handleOpenTangCaModal = (emp: { maNV: string; hoTen: string; boPhan: string; chucVu?: string; viTri?: string }, dateStr: string) => {
     const chucVuFound =
       emp.chucVu ||
@@ -797,103 +848,6 @@ export default function ChamCongPage() {
         />
       )}
 
-      {/* Bảng Admin chấm công hộ nhân sự (Vào làm / Kết thúc / Tăng ca) đồng bộ real-time hai chiều */}
-      {isAdmin && nhanSu.length > 0 && (() => {
-        const activeList = nhanSu.filter((e) => e.trangThai !== "nghi_viec");
-        const candidatePool = activeList.length > 0 ? activeList : nhanSu;
-        const selectedMa =
-          adminProxyMaNV ||
-          (selectedEmployeeFilter !== "all" ? selectedEmployeeFilter : candidatePool[0]?.maNV || "");
-        const proxyEmp =
-          candidatePool.find((e) => normalizeChamCongCode(e.maNV) === normalizeChamCongCode(selectedMa)) ||
-          candidatePool[0];
-        if (!proxyEmp) return null;
-        const proxyDate = adminProxyDate || today;
-        const proxyRecord = records.find(
-          (r) => normalizeChamCongCode(r.maNV) === normalizeChamCongCode(proxyEmp.maNV) && r.ngay.slice(0, 10) === proxyDate,
-        );
-        return (
-          <section className="card p-3 sm:p-4 border border-teal-200/80 dark:border-teal-800/50 bg-teal-50/40 dark:bg-teal-950/15">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-wrap">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">
-                  <Users className="h-4 w-4 text-teal-600 shrink-0" />
-                  <span>Admin chấm công hộ nhân sự</span>
-                </div>
-                <select
-                  aria-label="Chọn nhân sự chấm công hộ"
-                  className="input h-9 min-w-[210px] text-xs sm:text-sm font-semibold"
-                  value={proxyEmp.maNV}
-                  onChange={(e) => setAdminProxyMaNV(e.target.value)}
-                >
-                  {candidatePool.map((emp) => (
-                    <option key={emp.maNV} value={emp.maNV}>
-                      {emp.maNV} · {emp.hoTen} ({emp.boPhan})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  aria-label="Chọn ngày chấm công hộ"
-                  type="date"
-                  className="input h-9 text-xs sm:text-sm font-medium"
-                  value={proxyDate}
-                  onChange={(e) => setAdminProxyDate(e.target.value || today)}
-                />
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className={`px-2 py-1 rounded-lg font-bold border ${proxyRecord?.gioVao ? "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400"}`}>
-                    Vào: {proxyRecord?.gioVao ? proxyRecord.gioVao.slice(0, 5) : "--:--"}
-                  </span>
-                  <span className={`px-2 py-1 rounded-lg font-bold border ${proxyRecord?.gioRa ? "bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300" : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400"}`}>
-                    Ra: {proxyRecord?.gioRa ? proxyRecord.gioRa.slice(0, 5) : "--:--"}
-                  </span>
-                  <span className={`px-2 py-1 rounded-lg font-bold border ${(proxyRecord?.soGioTangCa || 0) > 0 ? "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400"}`}>
-                    Tăng ca: +{(proxyRecord?.soGioTangCa || 0)}h
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={submittingPunch || Boolean(proxyRecord?.gioVao)}
-                  onClick={() => void handleAdminProxyPunch(proxyEmp, proxyDate, "check_in")}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 text-xs font-bold text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <LogIn className="h-3.5 w-3.5" />
-                  <span>{proxyRecord?.gioVao ? `Đã vào (${proxyRecord.gioVao.slice(0, 5)})` : "Vào làm hộ"}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={submittingPunch || Boolean(proxyRecord?.gioRa)}
-                  onClick={() => void handleAdminProxyPunch(proxyEmp, proxyDate, "check_out")}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 px-3 text-xs font-bold text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>{proxyRecord?.gioRa ? `Đã kết thúc (${proxyRecord.gioRa.slice(0, 5)})` : "Kết thúc hộ"}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={submittingPunch}
-                  onClick={() => handleOpenTangCaModal(proxyEmp, proxyDate)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 text-xs font-bold text-white shadow-xs transition"
-                >
-                  <Flame className="h-3.5 w-3.5" />
-                  <span>{(proxyRecord?.soGioTangCa || 0) > 0 ? `Sửa tăng ca (+${proxyRecord?.soGioTangCa}h)` : "Tăng ca hộ"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void refreshRecords()}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50"
-                  title="Đồng bộ lại dữ liệu mới nhất"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          </section>
-        );
-      })()}
-
       {/* Thanh chuyển Tab đặt ngay trên đầu để Admin mở Quản lý báo cáo công việc toàn nhân sự chỉ với 1 chạm */}
       <section className="card p-3 md:p-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -952,6 +906,36 @@ export default function ChamCongPage() {
           setSelectedEmployeeMaNV={setSelectedEmployeeFilter}
         />
       )}
+
+      {/* Modal Chấm công hộ trực tiếp trên lịch (Admin click vào từng ô ngày của nhân sự) */}
+      {isAdmin && calendarProxyTarget && (() => {
+        const liveRecord =
+          records.find(
+            (r) =>
+              normalizeCode(r.maNV) === normalizeCode(calendarProxyTarget.employee.maNV) &&
+              r.ngay.slice(0, 10) === calendarProxyTarget.ngay,
+          ) ||
+          recordMap.get(chamCongRecordKey(calendarProxyTarget.employee.maNV, calendarProxyTarget.ngay)) ||
+          recordMap.get(`${normalizeCode(calendarProxyTarget.employee.maNV)}__${calendarProxyTarget.ngay}`);
+        return (
+          <CalendarProxyModal
+            open={Boolean(calendarProxyTarget)}
+            onClose={() => setCalendarProxyTarget(null)}
+            employee={calendarProxyTarget.employee}
+            ngay={calendarProxyTarget.ngay}
+            record={liveRecord}
+            submitting={submittingPunch}
+            onProxyPunch={(action) =>
+              handleAdminProxyPunch(calendarProxyTarget.employee, calendarProxyTarget.ngay, action)
+            }
+            onSelectStatus={(tt) => updateStatus(calendarProxyTarget.employee.maNV, calendarProxyTarget.ngay, tt)}
+            onSaveCustomTimes={(gioVao, gioRa) =>
+              handleSaveCustomTimes(calendarProxyTarget.employee, calendarProxyTarget.ngay, gioVao, gioRa)
+            }
+            onOpenTangCa={() => handleOpenTangCaModal(calendarProxyTarget.employee, calendarProxyTarget.ngay)}
+          />
+        );
+      })()}
 
       {/* Modal Chấm Tăng Ca: Dùng chung cho cả tự chấm và Admin click vào bất kỳ ô ngày/nhân sự nào */}
       {tangCaTarget && (
@@ -1061,7 +1045,7 @@ export default function ChamCongPage() {
               <h2 className="font-semibold capitalize">{monthLabel}</h2>
               <span className="text-xs opacity-70">
                 {isAdmin
-                  ? "Admin có thể chỉnh trực tiếp ô trạng thái bên dưới."
+                  ? "Admin bấm trực tiếp vào từng ô ngày trên lịch để chấm hộ (Vào làm / Kết thúc / Tăng ca / Trạng thái)."
                   : "Bảng chấm công cá nhân — dùng nút Vào làm & Kết thúc phía trên."}
               </span>
             </div>
@@ -1187,16 +1171,29 @@ export default function ChamCongPage() {
                               }`}
                           >
                             <div className="relative inline-flex items-center justify-center">
-                              <select
+                              <button
+                                type="button"
                                 aria-label={`${employee.hoTen} ngày ${day.getDate()}`}
                                 disabled={!canEditGrid}
-                                className={`h-8 w-11 appearance-none rounded-md border-0 text-center text-[11px] font-bold outline-none ring-teal-500 focus:ring-2 ${canEditGrid ? "cursor-pointer" : "cursor-default"} disabled:cursor-not-allowed disabled:opacity-75 ${status?.className || "bg-slate-100 text-slate-400 dark:bg-slate-800"}`}
-                                value={effectiveStatus || ""}
-                                onChange={(event) => void updateStatus(employee.maNV, ngay, event.target.value as TrangThaiChamCong | "")}
+                                onClick={() => {
+                                  if (!canEditGrid) return;
+                                  handleCellMouseLeave();
+                                  setCalendarProxyTarget({
+                                    employee: {
+                                      maNV: employee.maNV,
+                                      hoTen: employee.hoTen,
+                                      boPhan: employee.boPhan,
+                                      chucVu: (employee as { chucVu?: string }).chucVu,
+                                    },
+                                    ngay,
+                                  });
+                                }}
+                                className={`inline-flex h-8 w-11 items-center justify-center rounded-md border-0 text-center text-[11px] font-bold outline-none ring-teal-500 transition focus:ring-2 ${
+                                  canEditGrid ? "cursor-pointer hover:ring-2 hover:ring-teal-500/50 active:scale-95" : "cursor-default"
+                                } disabled:cursor-not-allowed disabled:opacity-75 ${status?.className || "bg-slate-100 text-slate-400 dark:bg-slate-800"}`}
                               >
-                                <option value="">—</option>
-                                {TRANG_THAI_CHAM_CONG.map((item) => <option key={item.value} value={item.value}>{item.shortLabel}</option>)}
-                              </select>
+                                {status?.shortLabel || "—"}
+                              </button>
 
                               {/* Huy hiệu tăng ca hiển thị số giờ (+...h) - Click để xem/sửa */}
                               {record && record.soGioTangCa > 0 ? (

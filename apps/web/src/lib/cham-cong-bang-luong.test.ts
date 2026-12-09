@@ -706,3 +706,59 @@ test("tang ca ngay thuong bat dau tu 18:00 sau khi tan ca 17:30 va nghi 30 phut"
   assert.equal(isEarlyLeave("17:30:00"), false);
   assert.equal(isEarlyLeave("17:29:00"), true);
 });
+
+test("chinh gio vao/ra truc tiep tren lich (custom_times) tu tinh trang thai va bao toan tang ca", () => {
+  const onTime = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV02",
+    boPhan: "Kho",
+    adminAuthUserId: "admin-1",
+    ngay: "2026-12-09",
+    todayIso: "2026-12-09",
+    nowTime: "19:50:00",
+    nowIso: TS,
+    existing: makeRecord("1", "NV02", "2026-12-09", "di-tre", { soGioTangCa: 2 }),
+    action: "custom_times",
+    gioVao: "07:28",
+    gioRa: "17:35",
+  });
+  assert.equal(onTime.gioVao, "07:28:00");
+  assert.equal(onTime.gioRa, "17:35:00");
+  assert.equal(onTime.trangThai, "di-lam");
+  assert.equal(onTime.soGioTangCa, 2);
+
+  const late = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV02",
+    ngay: "2026-12-09",
+    todayIso: "2026-12-09",
+    nowTime: "19:50:00",
+    nowIso: TS,
+    action: "custom_times",
+    gioVao: "08:15",
+    gioRa: "17:30",
+  });
+  assert.equal(late.trangThai, "di-tre");
+
+  const halfDay = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV02",
+    ngay: "2026-12-09",
+    todayIso: "2026-12-09",
+    nowTime: "19:50:00",
+    nowIso: TS,
+    action: "custom_times",
+    gioVao: "07:30",
+    gioRa: "11:30",
+  });
+  assert.equal(halfDay.trangThai, "nua-cong");
+
+  const sunWork = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV02",
+    ngay: "2026-11-29",
+    todayIso: "2026-12-09",
+    nowTime: "19:50:00",
+    nowIso: TS,
+    action: "custom_times",
+    gioVao: "08:00",
+    gioRa: "12:00",
+  });
+  assert.equal(sunWork.trangThai, "di-lam");
+});
