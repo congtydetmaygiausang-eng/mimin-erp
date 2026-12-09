@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
 import { isKhuyNutStage } from "@/lib/production-stage-order";
+import { isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
@@ -50,13 +51,9 @@ export default function UiKhuyNutPage() {
     }) || [];
   }
 
-  // LC chờ Khuy Nút: khâu liền trước (QC hoặc May) đã hoàn thành
-  const lcHT = dsLenhCat.filter(lc => {
-    if (lc.daAn || lc.trangThai === "Nhap") return false;
-    const htPCs = getHTPC(lc);
-    if (htPCs.length === 0) return false;
-    return htPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
-  });
+  // LC chờ Khuy Nút: khâu liền trước (QC hoặc May) đã hoàn thành, hoặc toàn lệnh đã HoanThanh
+  const lcHT = dsLenhCat.filter(lc => isOrderStageEligible(lc, getHTPC(lc)));
+  const htKpi = summarizeStageKpiCounts(lcHT, getHTPC);
 
 
 
@@ -141,10 +138,10 @@ export default function UiKhuyNutPage() {
         {/* KPI */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
-            { label: "Đang làm", value: lcHT.filter(lc => getHTPC(lc).some((pc: any) => pc.trangThaiCD === "dang_lam")).length, color: "text-amber-700" },
-            { label: "Chờ nhận", value: lcHT.filter(lc => getHTPC(lc).some((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao")).length, color: "text-slate-800" },
-            { label: "Hoàn thành", value: lcHT.filter(lc => getHTPC(lc).every((pc: any) => pc.trangThaiCD === "hoan_thanh")).length, color: "text-emerald-700" },
-            { label: "Có lỗi", value: lcHT.filter(lc => getHTPC(lc).some((pc: any) => pc.trangThaiCD === "co_loi")).length, color: "text-rose-700" },
+            { label: "Đang làm", value: htKpi.dangLam, color: "text-amber-700" },
+            { label: "Chờ nhận", value: htKpi.choNhan, color: "text-slate-800" },
+            { label: "Hoàn thành", value: htKpi.hoanThanh, color: "text-emerald-700" },
+            { label: "Có lỗi", value: htKpi.coLoi, color: "text-rose-700" },
           ].map(k => (
             <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wide">{k.label}</div>
@@ -233,7 +230,7 @@ export default function UiKhuyNutPage() {
                     <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">Tiến độ chi tiết</span>
                   </div>
                   {htPCs.map((pc: any) => {
-                    const tt = (pc.trangThaiCD as TrangThaiCongDoan) || "cho_giao";
+                    const tt = resolveEffectiveStageStatus(lc, pc);
                     const style = TRANG_THAI_CD_STYLE[tt] || TRANG_THAI_CD_STYLE["cho_giao"];
 
                     return (

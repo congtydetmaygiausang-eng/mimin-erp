@@ -112,6 +112,7 @@ export function resolveToCatStageStatus(
   lc: Pick<LenhCat, "trangThai">,
   pcCat?: Pick<CongDoanItem, "trangThaiCD"> | null
 ): TrangThaiCongDoan {
+  if (lc.trangThai === "HoanThanh") return "hoan_thanh";
   const rawTT = pcCat?.trangThaiCD as TrangThaiCongDoan | undefined;
   if (
     rawTT === "dang_lam" ||
@@ -122,7 +123,6 @@ export function resolveToCatStageStatus(
   ) {
     return rawTT;
   }
-  if (lc.trangThai === "HoanThanh") return "hoan_thanh";
   return "cho_giao";
 }
 

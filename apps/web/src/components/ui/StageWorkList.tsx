@@ -22,6 +22,7 @@ import {
   type InTheuQuickFilterKey,
 } from "@/lib/in-theu-logic";
 import { useSession } from "@/components/session-provider";
+import { isOrderStageCompleted } from "@/lib/lenh-cat-complete";
 import { toast } from "sonner";
 
 export interface ExtraTabItem {
@@ -149,20 +150,16 @@ export function StageWorkList({
   const dangLamList = useMemo(() => {
     return stageData.filter(lc => {
       const pc = getStageCompletionPCs(lc);
-      if (Array.isArray(pc)) {
-        return !pc.every((p: any) => p.trangThaiCD === "hoan_thanh");
-      }
-      return pc && pc.trangThaiCD !== "hoan_thanh";
+      if (!pc || (Array.isArray(pc) && pc.length === 0)) return false;
+      return !isOrderStageCompleted(lc, pc);
     });
   }, [stageData]);
 
   const hoanThanhList = useMemo(() => {
     return stageData.filter(lc => {
       const pc = getStageCompletionPCs(lc);
-      if (Array.isArray(pc)) {
-        return pc.length > 0 && pc.every((p: any) => p.trangThaiCD === "hoan_thanh");
-      }
-      return pc && pc.trangThaiCD === "hoan_thanh";
+      if (!pc || (Array.isArray(pc) && pc.length === 0)) return false;
+      return isOrderStageCompleted(lc, pc);
     });
   }, [stageData]);
 

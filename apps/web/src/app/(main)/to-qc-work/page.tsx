@@ -80,23 +80,24 @@ export default function UiQCPage() {
       .reduce((s, h) => s + h.slDat, 0);
   }
 
-  // LC có công đoạn may đang chờ QC hoặc đang có lỗi, HOẶC đã xong hết nhưng chưa bấm ghép bộ QC
-  const activeLenhCat = dsLenhCat.filter(lc => !lc.daAn && lc.trangThai !== "Nhap");
+  // LC có công đoạn may đang chờ QC / đang sửa lỗi / đã xong QC, HOẶC toàn lệnh đã HoanThanh
+  const activeLenhCat = dsLenhCat.filter(lc => !lc.daAn && lc.trangThai !== "Nhap" && lc.trangThai !== "DaTao");
   const lcChoQC = activeLenhCat.filter(lc => {
     const mayPCs = getMayPC(lc);
+    const qcPC = lc.phanCong?.find((pc: any) => isQCStage(pc));
+    if (lc.trangThai === "HoanThanh") return mayPCs.length > 0 || Boolean(qcPC);
     if (mayPCs.length === 0) return false;
 
-    // Nếu khâu QC đã hoàn thành -> Không hiển thị nữa
-    // BUG FIX: Bỏ điều kiện này đi để QC sau khi hoàn thành vẫn hiển thị để theo dõi như các khâu khác
-    const qcPC = lc.phanCong?.find((pc: any) => pc.id === "qc");
-    // if (qcPC && qcPC.trangThaiCD === "hoan_thanh") return false;
-
-    // Phải có ít nhất 1 khâu may đã đến QC (cho_qc, co_loi, hoan_thanh)
     const hasToQC = mayPCs.some((pc: any) => pc.trangThaiCD === "cho_qc" || pc.trangThaiCD === "co_loi" || pc.trangThaiCD === "hoan_thanh");
     return hasToQC;
   });
 
-  const tongSPChoKiem = lcChoQC.reduce((s, lc) => s + (lc.tongSL || 0), 0);
+  const lcPendingQC = lcChoQC.filter(lc => {
+    if (lc.trangThai === "HoanThanh") return false;
+    const qcPC = lc.phanCong?.find((pc: any) => isQCStage(pc));
+    return qcPC?.trangThaiCD !== "hoan_thanh";
+  });
+  const tongSPChoKiem = lcPendingQC.reduce((s, lc) => s + (lc.tongSL || 0), 0);
   const today = new Date().toISOString().slice(0, 10);
 
   const tongDatHomNay = activeLenhCat.reduce((s, lc) =>
@@ -679,12 +680,12 @@ export default function UiQCPage() {
             <ShieldCheck className="w-7 h-7 text-emerald-600" /> QC – Kiểm tra chất lượng
           </h1>
           <p className="text-sm font-bold text-slate-600 mt-1">
-            {lcChoQC.length} lô chờ kiểm · {tongSPChoKiem.toLocaleString()} SP
+            {lcPendingQC.length} lô chờ kiểm · {tongSPChoKiem.toLocaleString()} SP
           </p>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           {[
-            { label: "Chờ kiểm", value: lcChoQC.length, color: "text-amber-700", bg: "bg-white/80", icon: ClipboardCheck },
+            { label: "Chờ kiểm", value: lcPendingQC.length, color: "text-amber-700", bg: "bg-white/80", icon: ClipboardCheck },
             { label: "SP cần kiểm", value: tongSPChoKiem, color: "text-slate-800", bg: "bg-white/80", icon: ShieldCheck },
             { label: "Đạt hôm nay", value: tongDatHomNay, color: "text-emerald-700", bg: "bg-emerald-50/80", icon: CheckCircle2 },
             { label: "Trả lại hôm nay", value: tongTraLaiHomNay, color: "text-rose-700", bg: "bg-rose-50/80", icon: XCircle },

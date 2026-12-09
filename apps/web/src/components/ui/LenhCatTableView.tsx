@@ -291,6 +291,8 @@ export function LenhCatListView({
       tt = resolveToCatStageStatus(lc, pc);
     } else if (inTheuMetrics) {
       tt = inTheuMetrics.tt;
+    } else if (lc.trangThai === "HoanThanh") {
+      tt = "hoan_thanh";
     } else {
       const rawTT = pc?.trangThaiCD as any;
       if (rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao") {
@@ -298,7 +300,7 @@ export function LenhCatListView({
       } else if (rawTT === "chua_bat_dau") {
         tt = "cho_giao";
       } else {
-        tt = lc.trangThai === "HoanThanh" ? "hoan_thanh" : (lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao");
+        tt = lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao";
       }
     }
 

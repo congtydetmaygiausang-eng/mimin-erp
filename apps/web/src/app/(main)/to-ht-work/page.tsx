@@ -17,6 +17,7 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { kiemTraTruocHoanThanh, sanSangChoCongDoan, soLuongDatCuaCongDoan, thongKeLoiLenhCat } from "@/lib/data/cong-doan-helper";
 import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isQCStage, isUiStage, productionStageRank } from "@/lib/production-stage-order";
+import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { useSession } from "@/components/session-provider";
@@ -357,7 +358,7 @@ export default function UiHoanThienPage() {
                     <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">Tiến độ chi tiết</span>
                   </div>
                   {htPCs.map((pc: any) => {
-                    const tt = (pc.trangThaiCD as TrangThaiCongDoan) || "cho_giao";
+                    const tt = resolveEffectiveStageStatus(lc, pc);
                     const style = TRANG_THAI_CD_STYLE[tt] || TRANG_THAI_CD_STYLE["cho_giao"];
                     const key = `${lc.id}-${pc.id}`;
 

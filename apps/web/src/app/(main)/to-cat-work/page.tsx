@@ -12,7 +12,7 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { soLuongDatCuaCongDoan } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage } from "@/lib/production-stage-order";
 import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
-import { computeToCatMetrics, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
+import { computeToCatMetrics, resolveToCatStageStatus, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
 import { buildForwardToInTheuWarning } from "@/lib/in-theu-logic";
 import { reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { prepareStageTransfer } from "@/lib/stage-transition";
@@ -90,6 +90,7 @@ export default function CongViecCatPage() {
   });
 
   const tongSLChuaCat = lcCoCat.reduce((s, lc) => {
+    if (lc.trangThai === "HoanThanh") return s;
     const pc = getPhanCongCat(lc);
     if (!pc || pc.trangThaiCD === "hoan_thanh") return s;
     const m = computeToCatMetrics(lc, pc);
@@ -303,9 +304,9 @@ export default function CongViecCatPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
             { label: "Lệnh được giao", value: lcCoCat.length, icon: Package, color: "text-sky-600" },
-            { label: "Đang cắt", value: lcCoCat.filter(lc => getPhanCongCat(lc)?.trangThaiCD === "dang_lam").length, icon: Clock, color: "text-amber-600" },
-            { label: "Đã cắt xong", value: lcCoCat.filter(lc => getPhanCongCat(lc)?.trangThaiCD === "hoan_thanh").length, icon: CheckCircle2, color: "text-emerald-700" },
-            { label: "Có lỗi", value: lcCoCat.filter(lc => getPhanCongCat(lc)?.trangThaiCD === "co_loi").length, icon: AlertTriangle, color: "text-rose-700" },
+            { label: "Đang cắt", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "dang_lam").length, icon: Clock, color: "text-amber-600" },
+            { label: "Đã cắt xong", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "hoan_thanh").length, icon: CheckCircle2, color: "text-emerald-700" },
+            { label: "Có lỗi", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "co_loi").length, icon: AlertTriangle, color: "text-rose-700" },
           ].map(k => (
             <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1">
