@@ -48,6 +48,7 @@ import {
   normalizeRemoteDummyVisibility,
   serializeCompactLenhCatCache,
 } from "./lenh-cat-sync-utils";
+import { prepareRestoredLenhCat } from "./lenh-cat-restore";
 
 export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
 export type LoaiLenh = "HangNha" | "HangDat";
@@ -608,6 +609,7 @@ interface LenhCatStore {
   dsLenhCat: LenhCat[];
   getOrderById: (id: string) => LenhCat | undefined;
   themLenhCat: (lenh: LenhCat, nguoiTao: AppUser) => Promise<LenhCat>;
+  restoreLenhCat: (rawSnapshot: unknown, nguoiKhoiPhuc: AppUser) => Promise<LenhCat>;
   suaLenhCat: (id: string, lenh: Partial<LenhCat>, nguoiSua: AppUser) => Promise<void>;
   xoaLenhCat: (id: string, nguoiXoa: AppUser) => Promise<void>;
   anNhieuLenhCat: (ids: string[], an: boolean, nguoiThucHien: AppUser) => Promise<void>;
@@ -825,8 +827,8 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     tenSP: item.ten_sp || item.tenSp || item.tenSP,
     tongSL: item.tong_sl || item.tongSl || item.tongSL,
     tongSLThucTe: item.tong_sl_thuc_te || item.tongSlThucTe || item.tongSLThucTe,
-    tongSLThucTeAo: item.tong_sl_thuc_te_ao || item.tongSlThucTeAo || item.tongSLThucTeAo,
-    tongSLThucTeQuan: item.tong_sl_thuc_te_quan || item.tongSlThucTeQuan || item.tongSLThucTeQuan,
+    tongSLThucTeAo: item.tong_sl_thuc_te_ao || item.tongSlThucTeAo || item.tongSLThucTeAo || tl.tongSLThucTeAo,
+    tongSLThucTeQuan: item.tong_sl_thuc_te_quan || item.tongSlThucTeQuan || item.tongSLThucTeQuan || tl.tongSLThucTeQuan,
     hanHoanThanh: normalizeDateStr(item.han_hoan_thanh || item.hanHoanThanh),
     tiLeSize: item.ti_le_size || item.tiLeSize,
     dsMau: item.ds_mau || item.dsMau || [],
@@ -1764,6 +1766,47 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     return fullLenh;
   }, [broadcastLenhCatChanged]);
 
+  const restoreLenhCat = useCallback(async (rawSnapshot: unknown, _u: AppUser): Promise<LenhCat> => {
+    const { order: restoredOrder, dbRow } = prepareRestoredLenhCat(rawSnapshot);
+    const id = restoredOrder.id;
+
+    if (!LOCAL_ACCOUNT_MODE) {
+      const { supabase } = await import("@/lib/supabase/client");
+      if (!supabase) throw new Error("Supabase chưa kết nối");
+
+      const { data: savedRows, error } = await supabase
+        .from("lenh_cat")
+        .upsert(dbRow, { onConflict: "id" })
+        .select("id");
+
+      if (error) {
+        throw new Error(`Không thể khôi phục ${id} lên Supabase: ${error.message}`);
+      }
+      if (!savedRows || savedRows.length === 0) {
+        throw new Error(`Không có quyền khôi phục ${id} lên Supabase (bị chặn bởi chính sách RLS).`);
+      }
+
+      if (DUMMY_ORDER_IDS.has(id)) {
+        await syncDummyVisibilityToSupabase({ [id]: Boolean(restoredOrder.daAn) });
+      }
+    }
+
+    pendingDeleteRef.current.delete(id);
+    recentlyDeletedAtRef.current.delete(id);
+    pendingCreateRef.current.add(id);
+    removeDeletedLenhCatIds([id]);
+    updateHiddenLenhCatMap([id], restoredOrder.daAn ? true : (DUMMY_ORDER_IDS.has(id) ? false : null));
+
+    const nextList = dsLenhCatRef.current.some((item) => item.id === id)
+      ? dsLenhCatRef.current.map((item) => (item.id === id ? restoredOrder : item))
+      : prependCreatedOrder(dsLenhCatRef.current, restoredOrder);
+    dsLenhCatRef.current = nextList;
+    saveLenhCatCache(nextList);
+    setDsLenhCat(nextList);
+    broadcastLenhCatChanged("create", id);
+    return restoredOrder;
+  }, [broadcastLenhCatChanged, syncDummyVisibilityToSupabase]);
+
   const suaLenhCat = useCallback(async (id: string, lenh: Partial<LenhCat>, u: AppUser) => {
     if (lenh.daAn !== undefined) {
       updateHiddenLenhCatMap([id], Boolean(lenh.daAn));
@@ -2493,7 +2536,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   if (!isLoaded || !isSupabaseDone) return null;
 
   return (
-    <LenhCatContext.Provider value={{ dsLenhCat, getOrderById, themLenhCat, suaLenhCat, xoaLenhCat, anNhieuLenhCat, xoaNhieuLenhCat, refreshLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, reset, loading }}>
+    <LenhCatContext.Provider value={{ dsLenhCat, getOrderById, themLenhCat, restoreLenhCat, suaLenhCat, xoaLenhCat, anNhieuLenhCat, xoaNhieuLenhCat, refreshLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, reset, loading }}>
       {children}
     </LenhCatContext.Provider>
   );
@@ -2516,6 +2559,10 @@ export function useLenhCat() {
       themLenhCat: async (...args: Parameters<typeof ctx.themLenhCat>) => {
         if (!hasAccountPermission(localActiveAccount(), "lenh-cat", "create", can)) throw new Error("Không có quyền tạo lệnh");
         return ctx.themLenhCat(...args);
+      },
+      restoreLenhCat: async (...args: Parameters<typeof ctx.restoreLenhCat>) => {
+        if (!hasAccountPermission(localActiveAccount(), "lenh-cat", "create", can)) throw new Error("Không có quyền khôi phục lệnh");
+        return ctx.restoreLenhCat(...args);
       },
       suaLenhCat: async (...args: Parameters<typeof ctx.suaLenhCat>) => {
         assertLocalProductionPatch(getOrder(args[0]), args[1]);

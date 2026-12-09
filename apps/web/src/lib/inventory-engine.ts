@@ -5,6 +5,8 @@ import type { PhieuWorkflow } from "./workflow-data";
 import { KHO_VAI, KHO_VAT_TU, formatVND, type KhoVai, type ThuongHieuVai } from "./data/real-data";
 import { logAudit } from "./audit-log";
 import { getFabricSwatchImage, isMismatchedLegacySwatch, VAI_28_SWATCH_MAP } from "./fabric-swatches";
+import { removeChiTietGia3Khau } from "./fabric-cost-breakdown";
+import { LOCAL_ACCOUNT_MODE } from "./local-account-mode";
 
 
 // ============ ĐỊNH MỨC VẢI (m/cái) theo sản phẩm + size ============
@@ -125,11 +127,45 @@ export interface TruTonKhoResult {
   message: string;
 }
 
-import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
+import { supabase, isSupabaseEnabled } from "./supabase/client";
 
 const TON_KHO_KEY = "mimin_kho_vai_inventory";
+const KHO_VAI_DELETED_KEY = "mimin_kho_vai_deleted";
 
 const KHO_VAI_LOAI = "Vai";
+
+export function readDeletedVaiSkus(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(KHO_VAI_DELETED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addDeletedVaiSku(maVT: string): void {
+  if (typeof window === "undefined") return;
+  const upper = maVT.trim().toUpperCase();
+  if (!upper) return;
+  const next = Array.from(new Set([...readDeletedVaiSkus(), upper]));
+  try {
+    localStorage.setItem(KHO_VAI_DELETED_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+export function removeDeletedVaiSku(maVT: string): void {
+  if (typeof window === "undefined") return;
+  const upper = maVT.trim().toUpperCase();
+  if (!upper) return;
+  const next = readDeletedVaiSkus().filter((s) => s !== upper);
+  try {
+    localStorage.setItem(KHO_VAI_DELETED_KEY, JSON.stringify(next));
+  } catch {}
+}
 
 type KhoSupabaseRow = {
   sku: string;
@@ -261,23 +297,123 @@ function fromSupabaseKhoRow(row: KhoSupabaseRow, current?: KhoVai): KhoVai {
   } as KhoVaiWithImage;
 }
 
-export async function upsertInventoryItem(v: KhoVai): Promise<void> {
-  if (!isSupabaseEnabled || !supabase) {
+type KhoMutationClient = Pick<NonNullable<typeof supabase>, "from">;
+
+export async function upsertInventoryItem(
+  v: KhoVai,
+  options?: { client?: KhoMutationClient | null }
+): Promise<void> {
+  if (LOCAL_ACCOUNT_MODE) {
+    removeDeletedVaiSku(v.maVT);
+    return;
+  }
+  const db = options?.client ?? supabase;
+  if (!options?.client && !isSupabaseEnabled) {
     throw new Error("Supabase chưa được cấu hình");
   }
-  const { error } = await supabase
+  if (!db) {
+    throw new Error("Supabase chưa được cấu hình");
+  }
+  const { data, error } = await db
     .from("kho")
-    .upsert(toSupabaseKhoRow(v), { onConflict: "sku" });
+    .upsert(toSupabaseKhoRow(v), { onConflict: "sku" })
+    .select("sku");
   if (error) {
     throw new Error([error.message, error.details, error.hint, error.code].filter(Boolean).join(" · "));
   }
+  if (!data || data.length === 0) {
+    throw new Error(`Supabase không xác nhận lưu mã vải ${v.maVT} (vui lòng kiểm tra đăng nhập / quyền RLS).`);
+  }
+  removeDeletedVaiSku(v.maVT);
+}
+
+/**
+ * Xóa hoàn chỉnh mã vải khỏi Supabase (`public.kho`), cache `localStorage`, ảnh và bảng giá 3 khâu.
+ * Kiểm tra xác nhận từ Supabase (`.select("sku")` + verify không còn bản ghi) để không bao giờ
+ * xóa giả trên local khi RLS/FK chặn ở server.
+ */
+export async function deleteInventoryItem(
+  maVT: string,
+  options?: { client?: KhoMutationClient | null }
+): Promise<void> {
+  const cleanSku = maVT.trim();
+  if (!cleanSku) throw new Error("Mã vải không hợp lệ");
+
+  if (!LOCAL_ACCOUNT_MODE) {
+    const db = options?.client ?? supabase;
+    if (!options?.client && !isSupabaseEnabled) {
+      throw new Error("Supabase chưa được cấu hình");
+    }
+    if (!db) {
+      throw new Error("Supabase chưa được cấu hình");
+    }
+    const { data, error } = await db
+      .from("kho")
+      .delete()
+      .eq("sku", cleanSku)
+      .select("sku");
+
+    if (error) {
+      if (error.code === "23503") {
+        throw new Error(
+          `Không thể xóa ${cleanSku} do đang có phiếu giao dịch hoặc dữ liệu liên kết trên Supabase (${error.message}).`
+        );
+      }
+      throw new Error([error.message, error.details, error.hint, error.code].filter(Boolean).join(" · "));
+    }
+
+    if (!data || data.length === 0) {
+      const { data: stillExists, error: checkErr } = await db
+        .from("kho")
+        .select("sku")
+        .eq("sku", cleanSku)
+        .maybeSingle();
+      if (checkErr) {
+        throw new Error(`Không kiểm tra được trạng thái xóa ${cleanSku}: ${checkErr.message}`);
+      }
+      if (stillExists) {
+        throw new Error(`Không có quyền xóa mã vải ${cleanSku} trên Supabase (bị chặn bởi chính sách RLS).`);
+      }
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    const inv = getInventory();
+    const targetUpper = cleanSku.toUpperCase();
+    let changed = false;
+    const next: Record<string, KhoVai> = {};
+    for (const [k, v] of Object.entries(inv)) {
+      if (k.trim().toUpperCase() === targetUpper) {
+        changed = true;
+      } else {
+        next[k] = v;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(TON_KHO_KEY, JSON.stringify(next));
+    }
+    removeVaiImage(cleanSku);
+    removeChiTietGia3Khau(cleanSku);
+  }
+  addDeletedVaiSku(cleanSku);
 }
 
 export function getInventory(): Record<string, KhoVai> {
   if (typeof window === "undefined") return {};
   try {
     const raw = localStorage.getItem(TON_KHO_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, KhoVai>;
+      const deletedSet = new Set(readDeletedVaiSkus());
+      if (deletedSet.size === 0) return parsed;
+      const filtered: Record<string, KhoVai> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!deletedSet.has(k.trim().toUpperCase())) {
+          filtered[k] = v;
+        }
+      }
+      return filtered;
+    }
   } catch {}
   // Supabase là nguồn dữ liệu chính. Không tự sinh lại danh mục/tồn kho mẫu
   // khi kho thật đang trống hoặc người quản trị vừa xoá toàn bộ dữ liệu vải.
@@ -315,8 +451,10 @@ export async function syncInventoryWithSupabase(): Promise<void> {
     }
     if (data) {
       const current = getInventory();
+      const deletedSet = new Set(readDeletedVaiSkus());
       const remoteInventory: Record<string, KhoVai> = {};
       (data as KhoSupabaseRow[]).forEach((row) => {
+        if (deletedSet.has(String(row.sku || "").trim().toUpperCase())) return;
         const staticFallback = KHO_VAI.find((item) => item.maVT === row.sku);
         remoteInventory[row.sku] = fromSupabaseKhoRow(
           row,
@@ -487,16 +625,27 @@ export function updateTonKho(maVT: string, tonKhoMoi: number): boolean {
 }
 
 /** Cập nhật thông tin chung của 1 loại vải (tên, màu, đơn giá, tồn kho) */
-export function updateVaiInfo(maVT: string, update: Partial<KhoVai>): boolean {
+export function updateVaiInfo(
+  maVT: string,
+  update: Partial<KhoVai>,
+  options?: { skipRemoteSync?: boolean }
+): boolean {
   const inv = getInventory();
   if (!inv[maVT]) return false;
   inv[maVT] = { ...inv[maVT], ...update };
-  saveInventory(inv);
+  if (options?.skipRemoteSync) {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(TON_KHO_KEY, JSON.stringify(inv));
+    }
+  } else {
+    saveInventory(inv);
+  }
   return true;
 }
 
 /** Thêm mã vải mới vào inventory (dùng khi tạo mã vải mới từ tab Danh mục) */
 export function addNewVai(vai: Omit<KhoVai, "tonKho"> & { tonKho?: number }): boolean {
+  removeDeletedVaiSku(vai.maVT);
   const inv = getInventory();
   if (inv[vai.maVT]) return false; // đã tồn tại
   inv[vai.maVT] = { ...vai, tonKho: vai.tonKho ?? 0 };

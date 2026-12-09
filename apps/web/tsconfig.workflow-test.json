@@ -14,6 +14,8 @@
     "src/lib/quy-trinh-10-buoc.test.ts",
     "src/lib/to-cat-logic.test.ts",
     "src/lib/to-cat-visibility.test.ts",
-    "src/lib/in-theu-logic.test.ts"
+    "src/lib/in-theu-logic.test.ts",
+    "src/lib/inventory-engine.test.ts",
+    "src/lib/data/lenh-cat-restore.test.ts"
   ]
 }

@@ -341,3 +341,19 @@ export function saveChiTietGia3Khau(data: ChiTietGia3Khau): void {
     console.error("Lỗi khi lưu mimin_kho_vai_gia_3_khau:", e);
   }
 }
+
+/**
+ * Xóa cấu thành giá 3 khâu khi mã vải bị xóa khỏi kho
+ */
+export function removeChiTietGia3Khau(maVT: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const all = getAllGia3Khau();
+    if (maVT in all) {
+      delete all[maVT];
+      localStorage.setItem(STORAGE_KEY_3_KHAU, JSON.stringify(all));
+    }
+  } catch (e) {
+    console.error("Lỗi khi xóa mimin_kho_vai_gia_3_khau:", e);
+  }
+}
