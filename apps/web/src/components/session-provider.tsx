@@ -423,8 +423,9 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ email, password }),
       });
       if (res.ok) {
-        const { user: userRecord } = await res.json();
-        const u: AppUser = {
+        const resJson = await res.json();
+        const userRecord = resJson.user;
+        let finalUser: AppUser = {
           id: userRecord.id,
           email: userRecord.email,
           name: userRecord.name,
@@ -436,12 +437,34 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
           donGia: userRecord.donGia,
           laCongNhan: userRecord.laCongNhan,
         };
-        setUser(u);
-        setAuthSource("demo");
-        createSessionWithTTL(u);
+
+        // Nếu server đã tạo/đồng bộ user sang Supabase Auth, tự nâng cấp lên JWT session thật để nhận Realtime
+        if (resJson.supabaseSynced && isSupabaseEnabled && supabase) {
+          try {
+            const { data: sbData } = await supabase.auth.signInWithPassword({ email, password });
+            if (sbData?.user) {
+              if (sbData.session?.access_token) {
+                try {
+                  supabase.realtime.setAuth(sbData.session.access_token);
+                } catch {}
+              }
+              finalUser = await buildAppUserFromSupabase(supabase, sbData.user, email);
+              await loadSharedPermissionMatrix().catch(() => {});
+            }
+          } catch {
+            // Giữ fallback session nếu tạm thời chưa nâng cấp được JWT
+          }
+        }
+
+        setUser(finalUser);
+        setAuthSource(finalUser.source);
+        createSessionWithTTL(finalUser);
         clearLoginFailures(email);
         updateUserActivity(email, true);
-        return { ok: true, user: u };
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("mimin_auth_changed"));
+        }
+        return { ok: true, user: finalUser };
       }
     } catch {
       // network fail, fall through to legacy
@@ -472,6 +495,9 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
     if (isSupabaseEnabled && supabase) {
       try { await supabase.auth.signOut(); } catch {}
     }
+    try {
+      await fetch("/api/auth/login", { method: "DELETE" });
+    } catch {}
     setUser(null);
     setAuthSource("none");
     clearSession();

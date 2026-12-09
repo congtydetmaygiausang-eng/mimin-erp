@@ -22,6 +22,9 @@ import {
   getDaysInMonth,
   mergeChamCongRecords,
   normalizeChamCongFromDB,
+  applyChamCongRealtimeChange,
+  buildAdminProxyAttendanceRecord,
+  upsertChamCongList,
   tinhLuongTheoNgayCong,
   tinhPhanTramNgayCong,
   tinhTyLeNgayCong,
@@ -316,6 +319,92 @@ test("role sales (Yen Hoa NV-018) chi truy cap dung 4 phan he: cham-cong, don-ha
   assert.equal(healed.sales["kho-thanh-pham"], "rcu");
   assert.equal(healed.sales["danh-muc-sp"], "rcu");
   assert.equal(healed.sales["dashboard"], "");
+});
+
+test("admin cham ho vao lam, ket thuc, tang ca va realtime sync dong bo chinh xac voi phia nhan su", () => {
+  const checkedIn = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV-018",
+    boPhan: "Kinh doanh",
+    adminAuthUserId: "admin-uuid",
+    ngay: "2026-12-09",
+    todayIso: "2026-12-09",
+    nowTime: "07:25:00",
+    nowIso: "2026-12-09T07:25:00.000Z",
+    action: "check_in",
+  });
+  assert.equal(checkedIn.gioVao, "07:25:00");
+  assert.equal(checkedIn.trangThai, "di-lam");
+  assert.equal(checkedIn.gioRa, undefined);
+
+  // Realtime INSERT tu Supabase dong bo ve may nhan su ngay (ke ca khi maNV khac dau gach ngang NV018 vs NV-018)
+  const localStale: ChamCongRecord[] = [
+    makeRecord("CC-NV018-2026-12-09", "NV018", "2026-12-09", "di-lam"),
+  ];
+  const afterRealtimeInsert = applyChamCongRealtimeChange(localStale, "INSERT", {
+    id: checkedIn.id,
+    ma_nv: "NV-018",
+    ngay: "2026-12-09",
+    trang_thai: "di-lam",
+    gio_vao: "07:25:00",
+    so_gio_tang_ca: 0,
+    updated_at: "2026-12-09T07:25:00.000Z",
+  });
+  assert.equal(afterRealtimeInsert.length, 1);
+  assert.equal(afterRealtimeInsert[0].gioVao, "07:25:00");
+
+  // Admin bam ket thuc ho -> tu cap nhat gioRa
+  const checkedOut = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV-018",
+    boPhan: "Kinh doanh",
+    adminAuthUserId: "admin-uuid",
+    ngay: "2026-12-09",
+    todayIso: "2026-12-09",
+    nowTime: "17:35:00",
+    nowIso: "2026-12-09T17:35:00.000Z",
+    existing: checkedIn,
+    action: "check_out",
+  });
+  assert.equal(checkedOut.gioVao, "07:25:00");
+  assert.equal(checkedOut.gioRa, "17:35:00");
+  assert.equal(checkedOut.trangThai, "di-lam");
+
+  // Admin cham tang ca ho 2.5h -> cap nhat dung gio tang ca va gio vao/ra neu chua co
+  const withOvertime = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV-018",
+    boPhan: "Kinh doanh",
+    adminAuthUserId: "admin-uuid",
+    ngay: "2026-12-09",
+    todayIso: "2026-12-09",
+    nowTime: "20:00:00",
+    nowIso: "2026-12-09T20:00:00.000Z",
+    existing: checkedOut,
+    action: "overtime",
+    hours: 2.5,
+  });
+  assert.equal(withOvertime.soGioTangCa, 2.5);
+  assert.equal(withOvertime.gioRa, "17:35:00");
+
+  // Admin chon trang thai "di-lam" tren bang luoi cho ngay hom nay khi chua co gio vao -> tu dien gio vao de khoa nut ben NV
+  const gridMarked = buildAdminProxyAttendanceRecord({
+    employeeMaNV: "NV-018",
+    ngay: "2026-12-09",
+    todayIso: "2026-12-09",
+    nowTime: "08:05:00",
+    nowIso: "2026-12-09T08:05:00.000Z",
+    action: "status_change",
+    trangThai: "di-tre",
+  });
+  assert.equal(gridMarked.gioVao, "08:05:00");
+  assert.equal(gridMarked.trangThai, "di-tre");
+
+  // Realtime DELETE loai bo ban ghi dung cap (maNV, ngay)
+  const afterDelete = applyChamCongRealtimeChange(
+    upsertChamCongList([], withOvertime),
+    "DELETE",
+    null,
+    { id: withOvertime.id, ma_nv: "NV-018", ngay: "2026-12-09" },
+  );
+  assert.equal(afterDelete.length, 0);
 });
 
 test("tam ung khong bi nham lan cho Luong Hoang Phi (NV04) khi noi dung chua tu 'chi phi' va han tra luong mung 10", () => {

@@ -19,10 +19,12 @@ import {
   getShiftStartTime,
   getShiftEndTime,
   TRANG_THAI_CHAM_CONG,
+  buildAdminProxyAttendanceRecord,
   chamCongRecordKey,
   getDaysInMonth,
   isEarlyLeave,
   isLateArrival,
+  normalizeChamCongCode,
   tinhPhanTramNgayCong,
   tinhBuCongChuNhatNghi,
   toIsoDate,
@@ -55,7 +57,9 @@ export default function ChamCongPage() {
   const { list: nhanSu, loading: loadingNhanSu } = useNhanSu();
   const { dsLenhCat } = useLenhCat();
   const { user } = useSession();
-  const { records, saveRecord, deleteRecord, clearRecords, flushPending, pendingCount, loading: loadingChamCong, source } = useChamCong();
+  const { records, saveRecord, deleteRecord, clearRecords, flushPending, refreshRecords, pendingCount, loading: loadingChamCong, source } = useChamCong();
+  const [adminProxyMaNV, setAdminProxyMaNV] = useState<string>("");
+  const [adminProxyDate, setAdminProxyDate] = useState<string>(() => toIsoDate(new Date()));
   const {
     reports: workReports,
     quotas: stageQuotas,
@@ -338,7 +342,9 @@ export default function ChamCongPage() {
   // và giờ vào ca bắt đầu từ 08:00 (nếu gioVao <= 08:00 mà bị ghi di-tre do mốc 07:30 cũ thì chuyển thành di-lam).
   useEffect(() => {
     if (!records || records.length === 0) return;
+    const ownCode = normalizeCode(currentEmployee?.maNV);
     const recordsToFix = records.filter((r) => {
+      if (!isAdmin && (!ownCode || normalizeCode(r.maNV) !== ownCode)) return false;
       if (!r.ngay || !isWorkingSunday(r.ngay)) return false;
       // 1. Nếu đang là nua-cong trên Chủ Nhật làm việc -> cần chuyển thành di-lam (1 ngày công)
       if (r.trangThai === "nua-cong") return true;
@@ -358,7 +364,7 @@ export default function ChamCongPage() {
         });
       });
     }
-  }, [records, saveRecord]);
+  }, [records, saveRecord, isAdmin, currentEmployee?.maNV]);
 
   // Chỉ Admin mới được sửa tay bảng lưới; toàn bộ nhân viên chỉ dùng Vào làm & Kết thúc
   const canEditGrid = isAdmin;
@@ -375,7 +381,9 @@ export default function ChamCongPage() {
       return;
     }
 
-    const existing = recordMap.get(chamCongRecordKey(maNV, ngay));
+    const existing =
+      recordMap.get(chamCongRecordKey(maNV, ngay)) ||
+      recordMap.get(`${normalizeCode(maNV)}__${ngay}`);
     if (trangThai === "") {
       if (existing) {
         const res = await deleteRecord(existing, user);
@@ -386,26 +394,80 @@ export default function ChamCongPage() {
       return;
     }
 
-    const now = new Date().toISOString();
-    const record: ChamCongRecord = {
-      id: existing?.id || `CC-${maNV}-${ngay}`,
-      maNV,
-      authUserId: existing?.authUserId || user?.id,
-      boPhan: existing?.boPhan || nhanSu.find((employee) => employee.maNV === maNV)?.boPhan,
+    const now = new Date();
+    const empBoPhan = nhanSu.find((employee) => normalizeCode(employee.maNV) === normalizeCode(maNV))?.boPhan;
+    const record = buildAdminProxyAttendanceRecord({
+      employeeMaNV: maNV,
+      boPhan: empBoPhan,
+      adminAuthUserId: user?.id,
       ngay,
+      todayIso: today,
+      nowTime: toLocalTime(now),
+      nowIso: now.toISOString(),
+      existing,
+      action: "status_change",
       trangThai,
-      soGioTangCa: existing?.soGioTangCa || 0,
-      gioVao: existing?.gioVao,
-      gioRa: existing?.gioRa,
-      ghiChu: existing?.ghiChu,
-      createdAt: existing?.createdAt || now,
-      updatedAt: now,
-    };
+    });
     const res = await saveRecord(record);
     if (!res.ok) {
       toast.error(res.error || "Không thể lưu dữ liệu chấm công.");
     } else if (!res.synced) {
       toast.warning("Đã lưu tạm trên thiết bị, hệ thống sẽ tự đồng bộ khi có kết nối.");
+    }
+  };
+
+  const handleAdminProxyPunch = async (
+    emp: { maNV: string; hoTen: string; boPhan: string },
+    ngay: string,
+    action: "check_in" | "check_out",
+  ) => {
+    if (!isAdmin || !user || submittingPunch) return;
+    const norm = normalizeCode(emp.maNV);
+    const existing =
+      records.find((r) => normalizeCode(r.maNV) === norm && r.ngay.slice(0, 10) === ngay) ||
+      recordMap.get(chamCongRecordKey(emp.maNV, ngay)) ||
+      recordMap.get(`${norm}__${ngay}`);
+
+    if (action === "check_in" && existing?.gioVao) {
+      toast.info(`${emp.hoTen} đã vào làm lúc ${existing.gioVao.slice(0, 5)} ngày ${ngay} rồi.`);
+      return;
+    }
+    if (action === "check_out" && existing?.gioRa) {
+      toast.info(`${emp.hoTen} đã kết thúc lúc ${existing.gioRa.slice(0, 5)} ngày ${ngay} rồi.`);
+      return;
+    }
+
+    setSubmittingPunch(true);
+    try {
+      const now = new Date();
+      const record = buildAdminProxyAttendanceRecord({
+        employeeMaNV: emp.maNV,
+        boPhan: emp.boPhan,
+        adminAuthUserId: user.id,
+        ngay,
+        todayIso: today,
+        nowTime: toLocalTime(now),
+        nowIso: now.toISOString(),
+        existing,
+        action,
+      });
+
+      const res = await saveRecord(record);
+      if (!res.ok) {
+        toast.error(res.error || "Không thể chấm công hộ nhân sự.");
+        return;
+      }
+      if (!res.synced) {
+        toast.warning(`Đã lưu tạm chấm công hộ ${emp.hoTen}, sẽ tự đồng bộ lên máy chủ.`);
+        return;
+      }
+      if (action === "check_in") {
+        toast.success(`Đã chấm Vào làm hộ ${emp.hoTen} lúc ${(record.gioVao || "").slice(0, 5)} (${ngay})`);
+      } else {
+        toast.success(`Đã chấm Kết thúc hộ ${emp.hoTen} lúc ${(record.gioRa || "").slice(0, 5)} (${ngay})`);
+      }
+    } finally {
+      setSubmittingPunch(false);
     }
   };
 
@@ -572,33 +634,28 @@ export default function ChamCongPage() {
     try {
       const { employee, date } = tangCaTarget;
       const now = new Date();
-      const timestamp = now.toISOString();
       const normEmpCode = normalizeCode(employee.maNV);
-      const existing = recordMap.get(chamCongRecordKey(employee.maNV, date))
-        || recordMap.get(`${normEmpCode}__${date}`);
+      const existing =
+        records.find((r) => normalizeCode(r.maNV) === normEmpCode && r.ngay.slice(0, 10) === date) ||
+        recordMap.get(chamCongRecordKey(employee.maNV, date)) ||
+        recordMap.get(`${normEmpCode}__${date}`);
 
       const targetHours = Math.max(0, Math.round((Number(hours) || 0) * 100) / 100);
-
-      // Đảm bảo dữ liệu chính xác:
-      // Nếu nhân sự tăng ca nhưng chưa có giờ vào/ra, tự động gán ca chuẩn để không bị tính là nghỉ
-      const gioVao = existing?.gioVao || (targetHours > 0 ? GIO_VAO_CA_CHUAN : undefined);
-      const gioRa = existing?.gioRa || (targetHours > 0 ? GIO_KET_THUC_CA_CHUAN : undefined);
-      const trangThai: TrangThaiChamCong = existing?.trangThai || "di-lam";
-
-      const res = await saveRecord({
-        id: existing?.id || `CC-${employee.maNV}-${date}`,
-        maNV: employee.maNV,
-        authUserId: existing?.authUserId || user.id,
-        boPhan: existing?.boPhan || employee.boPhan,
+      const overtimeRecord = buildAdminProxyAttendanceRecord({
+        employeeMaNV: employee.maNV,
+        boPhan: employee.boPhan,
+        adminAuthUserId: user.id,
         ngay: date,
-        trangThai,
-        gioVao,
-        gioRa,
-        soGioTangCa: targetHours,
-        ghiChu: ghiChu !== undefined ? ghiChu : existing?.ghiChu,
-        createdAt: existing?.createdAt || timestamp,
-        updatedAt: timestamp,
+        todayIso: today,
+        nowTime: toLocalTime(now),
+        nowIso: now.toISOString(),
+        existing,
+        action: "overtime",
+        hours: targetHours,
+        ghiChu,
       });
+
+      const res = await saveRecord(overtimeRecord);
 
       if (!res.ok) {
         toast.error(res.error || "Không thể lưu giờ tăng ca.", { duration: 5000 });
@@ -739,6 +796,103 @@ export default function ChamCongPage() {
           }}
         />
       )}
+
+      {/* Bảng Admin chấm công hộ nhân sự (Vào làm / Kết thúc / Tăng ca) đồng bộ real-time hai chiều */}
+      {isAdmin && nhanSu.length > 0 && (() => {
+        const activeList = nhanSu.filter((e) => e.trangThai !== "nghi_viec");
+        const candidatePool = activeList.length > 0 ? activeList : nhanSu;
+        const selectedMa =
+          adminProxyMaNV ||
+          (selectedEmployeeFilter !== "all" ? selectedEmployeeFilter : candidatePool[0]?.maNV || "");
+        const proxyEmp =
+          candidatePool.find((e) => normalizeChamCongCode(e.maNV) === normalizeChamCongCode(selectedMa)) ||
+          candidatePool[0];
+        if (!proxyEmp) return null;
+        const proxyDate = adminProxyDate || today;
+        const proxyRecord = records.find(
+          (r) => normalizeChamCongCode(r.maNV) === normalizeChamCongCode(proxyEmp.maNV) && r.ngay.slice(0, 10) === proxyDate,
+        );
+        return (
+          <section className="card p-3 sm:p-4 border border-teal-200/80 dark:border-teal-800/50 bg-teal-50/40 dark:bg-teal-950/15">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">
+                  <Users className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span>Admin chấm công hộ nhân sự</span>
+                </div>
+                <select
+                  aria-label="Chọn nhân sự chấm công hộ"
+                  className="input h-9 min-w-[210px] text-xs sm:text-sm font-semibold"
+                  value={proxyEmp.maNV}
+                  onChange={(e) => setAdminProxyMaNV(e.target.value)}
+                >
+                  {candidatePool.map((emp) => (
+                    <option key={emp.maNV} value={emp.maNV}>
+                      {emp.maNV} · {emp.hoTen} ({emp.boPhan})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label="Chọn ngày chấm công hộ"
+                  type="date"
+                  className="input h-9 text-xs sm:text-sm font-medium"
+                  value={proxyDate}
+                  onChange={(e) => setAdminProxyDate(e.target.value || today)}
+                />
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className={`px-2 py-1 rounded-lg font-bold border ${proxyRecord?.gioVao ? "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400"}`}>
+                    Vào: {proxyRecord?.gioVao ? proxyRecord.gioVao.slice(0, 5) : "--:--"}
+                  </span>
+                  <span className={`px-2 py-1 rounded-lg font-bold border ${proxyRecord?.gioRa ? "bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300" : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400"}`}>
+                    Ra: {proxyRecord?.gioRa ? proxyRecord.gioRa.slice(0, 5) : "--:--"}
+                  </span>
+                  <span className={`px-2 py-1 rounded-lg font-bold border ${(proxyRecord?.soGioTangCa || 0) > 0 ? "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400"}`}>
+                    Tăng ca: +{(proxyRecord?.soGioTangCa || 0)}h
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={submittingPunch || Boolean(proxyRecord?.gioVao)}
+                  onClick={() => void handleAdminProxyPunch(proxyEmp, proxyDate, "check_in")}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 text-xs font-bold text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>{proxyRecord?.gioVao ? `Đã vào (${proxyRecord.gioVao.slice(0, 5)})` : "Vào làm hộ"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingPunch || Boolean(proxyRecord?.gioRa)}
+                  onClick={() => void handleAdminProxyPunch(proxyEmp, proxyDate, "check_out")}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 px-3 text-xs font-bold text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{proxyRecord?.gioRa ? `Đã kết thúc (${proxyRecord.gioRa.slice(0, 5)})` : "Kết thúc hộ"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingPunch}
+                  onClick={() => handleOpenTangCaModal(proxyEmp, proxyDate)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 text-xs font-bold text-white shadow-xs transition"
+                >
+                  <Flame className="h-3.5 w-3.5" />
+                  <span>{(proxyRecord?.soGioTangCa || 0) > 0 ? `Sửa tăng ca (+${proxyRecord?.soGioTangCa}h)` : "Tăng ca hộ"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void refreshRecords()}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                  title="Đồng bộ lại dữ liệu mới nhất"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Thanh chuyển Tab đặt ngay trên đầu để Admin mở Quản lý báo cáo công việc toàn nhân sự chỉ với 1 chạm */}
       <section className="card p-3 md:p-4">
@@ -1201,9 +1355,11 @@ function SelfAttendanceCard({ employee, record, todayReportsCount = 0, submittin
   onOvertime: () => void;
   onWorkReport: () => void;
 }) {
+  const checkedIn = Boolean(record?.gioVao);
   const complete = Boolean(record?.gioVao && record?.gioRa);
   const soGioTangCa = record?.soGioTangCa || 0;
   const needsReportReminder = Boolean(record?.gioRa && todayReportsCount === 0);
+  const showStatusStrip = checkedIn || complete || soGioTangCa > 0 || needsReportReminder;
   return (
     <section className="card overflow-hidden border border-teal-200/70 dark:border-teal-700/40">
       <div className="flex flex-col gap-1.5 bg-gradient-to-r from-teal-600 via-teal-700 to-cyan-700 px-4 py-3 text-white sm:flex-row sm:items-center sm:justify-between md:px-5">
@@ -1249,21 +1405,35 @@ function SelfAttendanceCard({ employee, record, todayReportsCount = 0, submittin
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:min-w-[580px]">
           <button
             type="button"
-            disabled={submitting || Boolean(record?.gioVao)}
+            disabled={submitting || checkedIn}
             onClick={onCheckIn}
-            className="flex min-h-16 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-3 font-bold text-white shadow-md transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex min-h-16 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-3 font-bold text-white shadow-md transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-55"
           >
-            <LogIn className="h-5 w-5" />
-            <span>Vào làm</span>
+            {checkedIn ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <LogIn className="h-5 w-5 shrink-0" />}
+            <div className="flex flex-col items-start leading-tight text-left">
+              <span>{checkedIn ? "Đã chấm công" : "Vào làm"}</span>
+              {checkedIn && record?.gioVao && (
+                <span className="text-[10px] font-semibold text-emerald-100 tabular-nums">
+                  Lúc {record.gioVao.slice(0, 5)}
+                </span>
+              )}
+            </div>
           </button>
           <button
             type="button"
-            disabled={submitting || !record?.gioVao || Boolean(record?.gioRa)}
+            disabled={submitting || !checkedIn || Boolean(record?.gioRa)}
             onClick={onCheckOut}
-            className="flex min-h-16 items-center justify-center gap-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 px-3 py-3 font-bold text-white shadow-md transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex min-h-16 items-center justify-center gap-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 px-3 py-3 font-bold text-white shadow-md transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-55"
           >
-            <LogOut className="h-5 w-5" />
-            <span>Kết thúc</span>
+            {record?.gioRa ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <LogOut className="h-5 w-5 shrink-0" />}
+            <div className="flex flex-col items-start leading-tight text-left">
+              <span>{record?.gioRa ? "Đã kết thúc" : "Kết thúc"}</span>
+              {record?.gioRa && (
+                <span className="text-[10px] font-semibold text-cyan-100 tabular-nums">
+                  Lúc {record.gioRa.slice(0, 5)}
+                </span>
+              )}
+            </div>
           </button>
           <button
             type="button"
@@ -1274,7 +1444,7 @@ function SelfAttendanceCard({ employee, record, todayReportsCount = 0, submittin
           >
             <Flame className="h-5 w-5 text-amber-100 animate-pulse shrink-0" />
             <div className="flex flex-col items-start leading-tight">
-              <span>Tăng Ca</span>
+              <span>{soGioTangCa > 0 ? "Đã tăng ca" : "Tăng Ca"}</span>
               {soGioTangCa > 0 ? (
                 <span className="text-[10px] font-semibold text-amber-100 bg-black/20 px-1.5 py-0.2 rounded-full">
                   +{soGioTangCa}h đã ghi
@@ -1315,10 +1485,14 @@ function SelfAttendanceCard({ employee, record, todayReportsCount = 0, submittin
           </button>
         </div>
       </div>
-      {(complete || needsReportReminder) && (
+      {showStatusStrip && (
         <div className="border-t border-emerald-200 bg-emerald-50 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-300">
           <span>
-            {complete ? "Đã hoàn tất chấm công vào / kết thúc hôm nay" : "Nhắc nhở báo cáo cuối ca"}
+            {complete
+              ? `Đã hoàn tất chấm công (${record?.gioVao?.slice(0, 5)} – ${record?.gioRa?.slice(0, 5)}) hôm nay`
+              : checkedIn
+                ? `Đã chấm công vào làm lúc ${record?.gioVao?.slice(0, 5)} — Đang trong ca làm việc`
+                : "Nhắc nhở báo cáo cuối ca"}
             {needsReportReminder && (
               <button
                 type="button"

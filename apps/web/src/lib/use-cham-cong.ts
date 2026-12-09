@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
-import { camelToSnake, useSupabaseRealtime } from "@/lib/supabase/sync-helper";
+import { camelToSnake, shouldSkipBackgroundSync } from "@/lib/supabase/sync-helper";
+import { authFetch } from "@/lib/auth-fetch";
 import {
+  applyChamCongRealtimeChange,
   chamCongRecordKey,
   isWorkingSunday,
   mergeChamCongRecords,
@@ -77,45 +79,97 @@ function savePendingMap(map: Record<string, ChamCongRecord>) {
   } catch {}
 }
 
-async function upsertRecordToSupabase(record: ChamCongRecord): Promise<{
+async function fetchRemoteChamCongRows(): Promise<{
+  ok: boolean;
+  rows: ChamCongRecord[];
+  via: "supabase" | "api";
+}> {
+  if (isSupabaseEnabled && supabase) {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData.session?.user?.id) {
+        const { data, error } = await supabase
+          .from("cham_cong")
+          .select("*")
+          .order("ngay", { ascending: false });
+        if (!error && Array.isArray(data)) {
+          return {
+            ok: true,
+            rows: data.map((row) => normalizeChamCongFromDB(row as Record<string, unknown>)),
+            via: "supabase",
+          };
+        }
+      }
+    } catch {
+      // Fall through to /api/cham-cong
+    }
+  }
+
+  try {
+    const res = await authFetch("/api/cham-cong", { cache: "no-store" });
+    if (res.ok) {
+      const json = (await res.json()) as { ok?: boolean; records?: Record<string, unknown>[] };
+      if (json.ok && Array.isArray(json.records)) {
+        return {
+          ok: true,
+          rows: json.records.map((row) => normalizeChamCongFromDB(row)),
+          via: "api",
+        };
+      }
+    }
+  } catch {
+    // Ignore offline fallback error
+  }
+
+  return { ok: false, rows: [], via: "api" };
+}
+
+async function upsertRecordToServer(record: ChamCongRecord): Promise<{
   synced: boolean;
   reason?: "OFFLINE" | "NO_SESSION" | "DB_ERROR";
   error?: string;
 }> {
-  if (!isSupabaseEnabled || !supabase) {
-    return { synced: false, reason: "OFFLINE" };
+  if (isSupabaseEnabled && supabase) {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const sessionUserId = sessionData.session?.user?.id;
+      if (sessionUserId) {
+        const sanitized: ChamCongRecord = {
+          ...record,
+          authUserId: isUuid(record.authUserId) ? record.authUserId : sessionUserId,
+        };
+        const payload = camelToSnake(sanitized);
+        const { error } = await supabase
+          .from("cham_cong")
+          .upsert(payload, { onConflict: "ma_nv,ngay" });
+
+        if (!error) {
+          return { synced: true };
+        }
+        console.warn("[cham-cong] direct upsert fail, fallback API:", error.message);
+      }
+    } catch {
+      // Fall through to API sync
+    }
   }
 
   try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const sessionUserId = sessionData.session?.user?.id;
-    if (!sessionUserId) {
-      return {
-        synced: false,
-        reason: "NO_SESSION",
-        error: "Phiên Supabase chưa đăng nhập hoặc đã hết hạn.",
-      };
+    const res = await authFetch("/api/cham-cong", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "upsert", record }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (res.ok && json.ok) {
+      return { synced: true };
     }
-
-    const sanitized: ChamCongRecord = {
-      ...record,
-      authUserId: isUuid(record.authUserId) ? record.authUserId : sessionUserId,
-    };
-    const payload = camelToSnake(sanitized);
-
-    const { error } = await supabase
-      .from("cham_cong")
-      .upsert(payload, { onConflict: "ma_nv,ngay" });
-
-    if (error) {
-      console.error("[cham-cong] upsert fail:", error.message, error.details);
-      return { synced: false, reason: "DB_ERROR", error: error.message };
+    if (res.status === 401) {
+      return { synced: false, reason: "NO_SESSION", error: json.error || "Phiên đăng nhập chưa được xác thực." };
     }
-
-    return { synced: true };
+    return { synced: false, reason: "DB_ERROR", error: json.error || `HTTP ${res.status}` };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { synced: false, reason: "DB_ERROR", error: message };
+    return { synced: false, reason: "OFFLINE", error: message };
   }
 }
 
@@ -128,6 +182,16 @@ export function useChamCong() {
   const [pendingCount, setPendingCount] = useState<number>(
     () => Object.keys(loadPendingMap()).length
   );
+  const [authRev, setAuthRev] = useState(0);
+  const fetchModeRef = useRef<"supabase" | "api">("supabase");
+  const lastFetchAtRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onAuthChanged = () => setAuthRev((r) => r + 1);
+    window.addEventListener("mimin_auth_changed", onAuthChanged);
+    return () => window.removeEventListener("mimin_auth_changed", onAuthChanged);
+  }, []);
 
   const flushPending = useCallback(async (remoteHint?: ChamCongRecord[]) => {
     const pendingMap = loadPendingMap();
@@ -153,7 +217,7 @@ export function useChamCong() {
           }
         : pendingRecord;
 
-      const res = await upsertRecordToSupabase(candidate);
+      const res = await upsertRecordToServer(candidate);
       if (res.synced) {
         delete nextPending[key];
         syncedAny = true;
@@ -171,66 +235,122 @@ export function useChamCong() {
     return entries.length - remaining;
   }, []);
 
+  const fetchRecords = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastFetchAtRef.current < 1500) return;
+    lastFetchAtRef.current = now;
+
+    const localPending = Object.values(loadPendingMap());
+    setPendingCount(localPending.length);
+
+    const res = await fetchRemoteChamCongRows();
+    if (res.ok) {
+      fetchModeRef.current = res.via;
+      const merged = mergeChamCongRecords(res.rows, Object.values(loadPendingMap()));
+      setRecords(merged);
+      saveLocal(merged);
+      setSource("supabase");
+      if (Object.keys(loadPendingMap()).length > 0) {
+        void flushPending(res.rows);
+      }
+    }
+    setLoading(false);
+  }, [flushPending]);
+
   useEffect(() => {
     let active = true;
-
-    const fetchRecords = async () => {
-      const localPending = Object.values(loadPendingMap());
-      setPendingCount(localPending.length);
-
-      if (!isSupabaseEnabled || !supabase) {
-        if (active) setLoading(false);
-        return;
-      }
-
-      const { data, error } = await supabase
-        .from("cham_cong")
-        .select("*")
-        .order("ngay", { ascending: false });
-
-      if (!active) return;
-
-      if (!error) {
-        const remote = (data || []).map((row) =>
-          normalizeChamCongFromDB(row as Record<string, unknown>)
-        );
-        const merged = mergeChamCongRecords(remote, Object.values(loadPendingMap()));
-        setRecords(merged);
-        saveLocal(merged);
-        setSource("supabase");
-        if (Object.keys(loadPendingMap()).length > 0) {
-          void flushPending(remote);
-        }
-      } else {
-        console.warn("[cham-cong] Lỗi Supabase, giữ local:", error.message);
-      }
-
-      if (active) setLoading(false);
-    };
-
-    void fetchRecords();
+    void fetchRecords(true);
 
     const handleOnline = () => {
-      void flushPending();
+      if (!active) return;
+      void flushPending().then(() => fetchRecords(true));
     };
+    const handleFocusOrVisible = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (active) void fetchRecords(true);
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue || !active) return;
+      try {
+        const parsed = JSON.parse(e.newValue);
+        if (Array.isArray(parsed)) {
+          const normalized = parsed.map((item) => normalizeChamCongFromDB(item as Record<string, unknown>));
+          setRecords(mergeChamCongRecords(normalized, Object.values(loadPendingMap())));
+        }
+      } catch {}
+    };
+
     if (typeof window !== "undefined") {
       window.addEventListener("online", handleOnline);
+      window.addEventListener("focus", handleFocusOrVisible);
+      window.addEventListener("storage", handleStorage);
+      document.addEventListener("visibilitychange", handleFocusOrVisible);
     }
+
+    // Fallback poll nhẹ khi tab đang mở: nhanh hơn (8s) nếu user đang chạy fallback API không có JWT Realtime
+    const pollTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible" && active) {
+        void fetchRecords(false);
+      }
+    }, fetchModeRef.current === "api" ? 8_000 : 18_000);
 
     return () => {
       active = false;
+      clearInterval(pollTimer);
       if (typeof window !== "undefined") {
         window.removeEventListener("online", handleOnline);
+        window.removeEventListener("focus", handleFocusOrVisible);
+        window.removeEventListener("storage", handleStorage);
+        document.removeEventListener("visibilitychange", handleFocusOrVisible);
       }
     };
-  }, [flushPending]);
+  }, [authRev, fetchRecords, flushPending]);
 
-  // Đăng ký realtime updates từ Supabase
-  useSupabaseRealtime<ChamCongRecord>("cham_cong", setRecords, {
-    mapIn: (row: unknown) => normalizeChamCongFromDB(row as Record<string, unknown>),
-    primaryKey: "id",
-    localStorageKey: STORAGE_KEY,
-  });
+  // Đăng ký realtime updates từ Supabase theo đúng cặp chuẩn hóa (maNV, ngay) + onReconnect
+  useEffect(() => {
+    if (!isSupabaseEnabled || !supabase) return;
+    let hasSubscribedOnce = false;
+    let lastReconnectAt = 0;
+
+    const channelName = `cham-cong-realtime-${authRev}-${Math.random().toString(36).slice(2, 7)}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "cham_cong" },
+        (payload) => {
+          setRecords((current) => {
+            const next = applyChamCongRealtimeChange(
+              current,
+              payload.eventType as "INSERT" | "UPDATE" | "DELETE",
+              (payload.new || null) as Record<string, unknown> | null,
+              (payload.old || null) as Record<string, unknown> | null,
+            );
+            const merged = mergeChamCongRecords(next, Object.values(loadPendingMap()));
+            saveLocal(merged);
+            return merged;
+          });
+        },
+      )
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          if (hasSubscribedOnce) {
+            void fetchRecords(true);
+          }
+          hasSubscribedOnce = true;
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          const now = Date.now();
+          if (now - lastReconnectAt >= 15_000 && !shouldSkipBackgroundSync()) {
+            lastReconnectAt = now;
+            void fetchRecords(true);
+          }
+        }
+      });
+
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [authRev, fetchRecords]);
 
   const saveRecord = useCallback(async (rawRecord: ChamCongRecord): Promise<ChamCongSaveResult> => {
     // Đảm bảo không bao giờ lưu "nua-cong" trên ngày Chủ Nhật làm việc (vì CN làm nửa buổi tính đủ 1 ngày công)
@@ -254,8 +374,8 @@ export function useChamCong() {
     savePendingMap(pendingMap);
     setPendingCount(Object.keys(pendingMap).length);
 
-    // 2. Đồng bộ lên Supabase
-    const syncRes = await upsertRecordToSupabase(record);
+    // 2. Đồng bộ lên Supabase / Server API
+    const syncRes = await upsertRecordToServer(record);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("mimin_cham_cong_updated"));
     }
@@ -276,11 +396,23 @@ export function useChamCong() {
   }, []);
 
   const clearRecords = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    let deletedOnServer = false;
     if (isSupabaseEnabled && supabase) {
-      const { error } = await supabase.from("cham_cong").delete().neq("id", "none");
-      if (error) {
-        console.warn("[cham-cong] Lỗi xóa dữ liệu:", error.message);
-        return { ok: false, error: error.message };
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData.session?.user?.id) {
+        const { error } = await supabase.from("cham_cong").delete().neq("id", "none");
+        if (!error) deletedOnServer = true;
+      }
+    }
+    if (!deletedOnServer) {
+      const res = await authFetch("/api/cham-cong", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear" }),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        return { ok: false, error: json.error || "Không thể xóa dữ liệu chấm công trên máy chủ." };
       }
     }
     setRecords([]);
@@ -301,11 +433,25 @@ export function useChamCong() {
     const pendingMap = loadPendingMap();
     const isLocalOnly = Boolean(pendingMap[key]) && !isSupabaseEnabled;
 
-    if (isSupabaseEnabled && supabase && !isLocalOnly) {
-      const { error } = await supabase.from("cham_cong").delete().eq("id", record.id);
-      if (error) {
-        console.warn("[cham-cong] Lỗi xóa bản ghi:", error.message);
-        return { ok: false, error: error.message };
+    if (!isLocalOnly) {
+      let deleted = false;
+      if (isSupabaseEnabled && supabase) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData.session?.user?.id) {
+          const { error } = await supabase.from("cham_cong").delete().eq("id", record.id);
+          if (!error) deleted = true;
+        }
+      }
+      if (!deleted) {
+        const res = await authFetch("/api/cham-cong", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", id: record.id }),
+        });
+        if (!res.ok) {
+          const json = (await res.json().catch(() => ({}))) as { error?: string };
+          return { ok: false, error: json.error || "Không thể xóa bản ghi trên máy chủ." };
+        }
       }
     }
 
@@ -346,6 +492,7 @@ export function useChamCong() {
     deleteRecord,
     clearRecords,
     flushPending,
+    refreshRecords: () => fetchRecords(true),
     pendingCount,
     loading,
     source,
