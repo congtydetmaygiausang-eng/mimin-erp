@@ -4,6 +4,8 @@ import {
   CHUAN_NGAY_CONG_THANG,
   CHUAN_GIO_LAM_MOI_NGAY,
   TONG_GIO_CHUAN_THANG,
+  HE_SO_TANG_CA_CHUAN,
+  getHeSoTangCa,
   tinhDonGiaGio,
   tinhTienTangCa,
   GIO_KET_THUC_CA_CHUAN,
@@ -184,8 +186,10 @@ test("tinhBangLuongThang tich hop ngay cong chuan 28, ho tro NV06+ va giu tuong 
   assert.equal(cn01.isLuongSP, true);
   assert.equal(cn01.ngayCongThucTe, 1);
   assert.equal(cn01.gioTangCa, 2);
-  assert.equal(cn01.tienTangCa, 58_824);
-  assert.equal(cn01.thucNhan, 258_824);
+  assert.equal(cn01.heSoTangCa, 1.5);
+  assert.equal(cn01.donGiaGioTangCa, 44_118);
+  assert.equal(cn01.tienTangCa, 88_236);
+  assert.equal(cn01.thucNhan, 288_236);
 
   // Thang chua co du lieu cham cong: giu nguyen muc luong co ban lich su
   const legacyPayroll = tinhBangLuongThang(10, 2026, [], employees, []);
@@ -447,39 +451,70 @@ test("tam ung khong bi nham lan cho Luong Hoang Phi (NV04) khi noi dung chua tu 
   assert.equal(nv04.ngayTra, "2026-12-10");
 });
 
-test("tinh tang ca tren co so 28 ngay cong / 1 thang chia 8.5 tieng moi ngay va cong vao bang luong", () => {
-  // 1. Kiem tra cong thuc don gia gio
+test("tinh tang ca x1.5 tu T11/2026, T12/2026 va cac thang tiep theo tren co so 238 gio chuan", () => {
+  // 1. Kiem tra he so theo ky luong
+  assert.equal(HE_SO_TANG_CA_CHUAN, 1.5);
+  assert.equal(getHeSoTangCa(10, 2026), 1);
+  assert.equal(getHeSoTangCa(11, 2026), 1.5);
+  assert.equal(getHeSoTangCa(12, 2026), 1.5);
+  assert.equal(getHeSoTangCa(1, 2027), 1.5);
+
+  // 2. Kiem tra cong thuc don gia gio chuan (x1.0) va don gia gio tang ca (x1.5)
   // 28 * 8.5 = 238 gio chuan / thang
-  // Luong 14,000,000 / 238 = 58,823.53 -> 58,824 d/gio
+  // Luong 7,000,000 / 238 = 29,411.76 -> 29,412 d/gio; x1.5 = 44,117.65 -> 44,118 d/gio
   assert.equal(CHUAN_GIO_LAM_MOI_NGAY, 8.5);
   assert.equal(TONG_GIO_CHUAN_THANG, 238);
   assert.equal(tinhDonGiaGio(14_000_000), Math.round(14_000_000 / 238));
-  assert.equal(tinhDonGiaGio(7_000_000), Math.round(7_000_000 / 238));
+  assert.equal(tinhDonGiaGio(7_000_000), 29_412);
+  assert.equal(tinhDonGiaGio(7_000_000, 28, 8.5, 1.5), 44_118);
 
-  // 2. Tien tang ca = soGio * donGiaGio
-  // 10 gio tang ca voi muc luong 7,000,000: 10 * 29,412 = 294,120 d
-  const donGia7M = tinhDonGiaGio(7_000_000); // 29,412
-  assert.equal(tinhTienTangCa(10, 7_000_000), 10 * donGia7M);
+  // 3. Tien tang ca = soGio * donGiaGioTangCa (mac dinh x1.5)
+  // 10 gio tang ca voi muc luong 7,000,000: 10 * 44,118 = 441,180 d
+  const donGiaTC7M = tinhDonGiaGio(7_000_000, 28, 8.5, 1.5); // 44,118
+  assert.equal(tinhTienTangCa(10, 7_000_000), 10 * donGiaTC7M);
 
-  // 3. Tich hop vao tinhBangLuongThang: tien tang ca duoc cong vao thucLinh
+  // 4. Tich hop vao tinhBangLuongThang cho T11/2026, T12/2026 va T01/2027
   const employees = [
     { ma: "NV03", ten: "Nguyễn Triết Khang", boPhan: "Sản xuất", donGia: 0, luongCung: 7_000_000 },
+    { ma: "NV-012", ten: "Hồ Lê Khánh Duy", boPhan: "Sản xuất", donGia: 0, luongCung: 7_000_000 },
   ];
   const chamCong = [
     makeRecord("1", "NV03", "2026-11-01", "di-lam", { soGioTangCa: 2 }),
     makeRecord("2", "NV03", "2026-11-02", "di-lam", { soGioTangCa: 3 }),
+    makeRecord("3", "NV-012", "2026-11-10", "di-lam", { soGioTangCa: 11.5 }),
+    makeRecord("4", "NV-012", "2026-12-10", "di-lam", { soGioTangCa: 4 }),
+    makeRecord("5", "NV-012", "2027-01-10", "di-lam", { soGioTangCa: 2 }),
   ];
 
-  const payroll = tinhBangLuongThang(11, 2026, [], employees, chamCong);
-  const nv03 = payroll.find((r) => r.maNV === "NV03")!;
+  const payrollNov = tinhBangLuongThang(11, 2026, [], employees, chamCong);
+  const nv03 = payrollNov.find((r) => r.maNV === "NV03")!;
+  const nv012Nov = payrollNov.find((r) => r.maNV === "NV-012")!;
 
   assert.equal(nv03.gioTangCa, 5);
-  assert.equal(nv03.donGiaGioTangCa, donGia7M);
-  assert.equal(nv03.tienTangCa, 5 * donGia7M);
-  // Tien cong 2 ngay: 7,000,000 * (2/28) = 500,000
-  // Thuc nhan = tienCong + tienTangCa
+  assert.equal(nv03.heSoTangCa, 1.5);
+  assert.equal(nv03.donGiaGioTangCa, donGiaTC7M);
+  assert.equal(nv03.tienTangCa, 220_590);
+  // Tien cong 2 ngay: 7,000,000 * (2/28) = 500,000; thuc nhan = 500,000 + 220,590
   assert.equal(nv03.tienCong, 500_000);
-  assert.equal(nv03.thucNhan, 500_000 + 5 * donGia7M);
+  assert.equal(nv03.thucNhan, 720_590);
+
+  // Case NV-012 11.5h tang ca T11/2026: 11.5 * 44,118 = 507,357 d
+  assert.equal(nv012Nov.heSoTangCa, 1.5);
+  assert.equal(nv012Nov.donGiaGioTangCa, 44_118);
+  assert.equal(nv012Nov.tienTangCa, 507_357);
+
+  // Thang 12/2026 va 01/2027 cung ap dung x1.5
+  const payrollDec = tinhBangLuongThang(12, 2026, [], employees, chamCong);
+  const nv012Dec = payrollDec.find((r) => r.maNV === "NV-012")!;
+  assert.equal(nv012Dec.heSoTangCa, 1.5);
+  assert.equal(nv012Dec.donGiaGioTangCa, 44_118);
+  assert.equal(nv012Dec.tienTangCa, 4 * 44_118);
+
+  const payrollJan = tinhBangLuongThang(1, 2027, [], employees, chamCong);
+  const nv012Jan = payrollJan.find((r) => r.maNV === "NV-012")!;
+  assert.equal(nv012Jan.heSoTangCa, 1.5);
+  assert.equal(nv012Jan.donGiaGioTangCa, 44_118);
+  assert.equal(nv012Jan.tienTangCa, 2 * 44_118);
 });
 
 test("quy che chu nhat cach tuan lam nua buoi (08:00 - 12:00) tinh tron 1 ngay cong", () => {
@@ -605,8 +640,8 @@ test("tinhChiTietNghiPhieuLuong chi bao khong phep theo du lieu cham cong that, 
   assert.equal(nv09.ngayCongHuongLuong, 28);
   assert.equal(nv09.tyLeNgayCong, 100);
   assert.equal(nv09.tienCong, 10_000_000);
-  assert.equal(nv09.tienTangCa, 546_221);
-  assert.equal(nv09.thucNhan, 10_546_221);
+  assert.equal(nv09.tienTangCa, 819_325);
+  assert.equal(nv09.thucNhan, 10_819_325);
   assert.equal(nv09.ngayPhep, 0);
   assert.equal(nv09.ngayKhongPhep, 0);
 
