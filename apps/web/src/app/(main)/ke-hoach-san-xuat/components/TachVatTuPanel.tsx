@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { X, Package, Send, Layers } from "lucide-react";
+import { X, Package, Send, Layers, CheckSquare, Square } from "lucide-react";
 import { toast } from "sonner";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
@@ -47,6 +47,10 @@ export function TachVatTuPanel({ open, onClose, items }: Props) {
   const [giaTheoKho, setGiaTheoKho] = useState<Record<string, number>>({});
   // Đơn giá người dùng sửa tay, key giống chonNcc
   const [giaSua, setGiaSua] = useState<Record<string, string>>({});
+  // NCC tổng cho từng nhóm (áp dụng hàng loạt)
+  const [nccNhom, setNccNhom] = useState<Record<string, string>>({});
+  // Các dòng được tick chọn (mặc định true nếu chưa bỏ tick)
+  const [unselectedKeys, setUnselectedKeys] = useState<Record<string, boolean>>({});
   const [dangGui, setDangGui] = useState(false);
 
   const nhomVatTu = useMemo(() => gomVatTuTheoNhom(items), [items]);
@@ -79,7 +83,37 @@ export function TachVatTuPanel({ open, onClose, items }: Props) {
   if (!open) return null;
 
   const khoaDong = (d: DongVatTuTachRa) => `${d.nhom}||${d.ten}`;
+  const isRowChecked = (d: DongVatTuTachRa) => !unselectedKeys[khoaDong(d)];
   const nccCuaDong = (d: DongVatTuTachRa) => chonNcc[khoaDong(d)] ?? nccTheoKho[d.ten] ?? "";
+
+  const toggleAllInGroup = (danhSach: DongVatTuTachRa[]) => {
+    const allChecked = danhSach.every((d) => isRowChecked(d));
+    setUnselectedKeys((prev) => {
+      const next = { ...prev };
+      for (const d of danhSach) {
+        if (allChecked) next[khoaDong(d)] = true;
+        else delete next[khoaDong(d)];
+      }
+      return next;
+    });
+  };
+
+  const applyBulkNccToGroup = (nhom: string, danhSach: DongVatTuTachRa[], maNcc: string) => {
+    if (!maNcc) {
+      toast.warning(`Vui lòng chọn nhà cung cấp cho nhóm "${nhom}"`);
+      return;
+    }
+    const checkedRows = danhSach.filter((d) => isRowChecked(d));
+    const targets = checkedRows.length > 0 ? checkedRows : danhSach;
+    setChonNcc((prev) => {
+      const next = { ...prev };
+      for (const d of targets) {
+        next[khoaDong(d)] = maNcc;
+      }
+      return next;
+    });
+    toast.success(`Đã chọn "${tenNcc(maNcc)}" cho ${targets.length} màu/vật tư trong "${nhom}"!`);
+  };
   const giaCuaDong = (d: DongVatTuTachRa): number => {
     const sua = giaSua[khoaDong(d)];
     if (sua !== undefined && sua !== "") return Number(sua) || 0;
@@ -141,8 +175,13 @@ export function TachVatTuPanel({ open, onClose, items }: Props) {
    * Trong 1 loại nếu các dòng gán nhiều NCC khác nhau thì tách thành nhiều phiếu, mỗi NCC 1 phiếu.
    */
   const chuyenDatTheoNhom = async (nhom: string, danhSach: DongVatTuTachRa[]) => {
+    const checkedRows = danhSach.filter((d) => isRowChecked(d));
+    if (checkedRows.length === 0) {
+      toast.error(`Chưa chọn dòng nào trong nhóm "${nhom}"`);
+      return;
+    }
     const theoNcc = new Map<string, DongVatTuTachRa[]>();
-    danhSach.forEach((d) => {
+    checkedRows.forEach((d) => {
       const ncc = nccCuaDong(d);
       if (!ncc) return;
       if (!theoNcc.has(ncc)) theoNcc.set(ncc, []);
@@ -194,43 +233,118 @@ export function TachVatTuPanel({ open, onClose, items }: Props) {
             Chưa có vật tư nào để tách. Hãy nhập Màu Vải / Phụ Liệu cho các dòng Kế Hoạch Chính Thức.
           </div>
         ) : (
-          nhomVatTu.map((g) => (
+          nhomVatTu.map((g) => {
+            const allChecked = g.danhSach.every((d) => isRowChecked(d));
+            const checkedCount = g.danhSach.filter((d) => isRowChecked(d)).length;
+            const isVaiGroup = g.nhom.toLowerCase().includes("vải") || g.danhSach.some((d) => d.donVi === "kg");
+            const tongKgNhom = g.danhSach.reduce((s, d) => s + (d.donVi === "kg" ? d.soLuong : d.soLuongKg || 0), 0);
+            const tongCayNhom = tongKgNhom / 20;
+            return (
             <div key={g.nhom} className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-              <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 flex items-center justify-between gap-3">
-                <div className="text-xs font-black text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Package className="w-3.5 h-3.5 text-teal-600" /> {g.nhom}
-                  <span className="font-normal text-slate-400">
-                    · {g.danhSach.length} loại · {fmtSo(g.danhSach.reduce((s, d) => s + thanhTien(d), 0))}đ
-                  </span>
+              <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleAllInGroup(g.danhSach)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-700 cursor-pointer"
+                    title="Chọn / bỏ chọn tất cả dòng trong nhóm"
+                  >
+                    {allChecked ? <CheckSquare className="w-4 h-4 text-emerald-600" /> : <Square className="w-4 h-4 text-slate-400" />}
+                    <span>Chọn tất cả ({checkedCount}/{g.danhSach.length})</span>
+                  </button>
+                  <div className="text-xs font-black text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Package className="w-3.5 h-3.5 text-teal-600" /> {g.nhom}
+                    <span className="font-normal text-slate-500 tabular-nums">
+                      · {g.danhSach.length} loại
+                      {isVaiGroup && tongKgNhom > 0 ? ` · ${fmtSo(tongKgNhom, 1)} kg (≈ ${fmtSo(tongCayNhom, 1)} cây)` : ""}
+                      {" · "}
+                      {fmtSo(g.danhSach.reduce((s, d) => s + thanhTien(d), 0))}đ
+                    </span>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={dangGui}
-                  onClick={() => chuyenDatTheoNhom(g.nhom, g.danhSach)}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <Send className="w-3.5 h-3.5" /> Chuyển Đặt NCC
-                </button>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={nccNhom[g.nhom] || ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNccNhom((prev) => ({ ...prev, [g.nhom]: val }));
+                      if (val) applyBulkNccToGroup(g.nhom, g.danhSach, val);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold outline-none max-w-[210px]"
+                    title="Chọn 1 nhà cung cấp áp dụng cho tất cả màu đang chọn"
+                  >
+                    <option value="">
+                      {isVaiGroup ? "— Chọn NCC nhuộm cho tất cả màu —" : "— Chọn NCC cho tất cả —"}
+                    </option>
+                    {dsNcc.map((n) => (
+                      <option key={n.ma_ncc} value={n.ma_ncc}>
+                        {n.ten_ncc}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => applyBulkNccToGroup(g.nhom, g.danhSach, nccNhom[g.nhom] || "")}
+                    className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold cursor-pointer shrink-0"
+                  >
+                    Áp dụng tất cả
+                  </button>
+                  <button
+                    type="button"
+                    disabled={dangGui}
+                    onClick={() => chuyenDatTheoNhom(g.nhom, g.danhSach)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Chuyển Đặt NCC
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-[1fr_120px_110px_110px_170px] gap-2 px-3 py-1.5 text-[10px] font-bold text-slate-400 border-b border-slate-100 dark:border-slate-800">
+              <div className="grid grid-cols-[28px_1fr_145px_110px_110px_185px] gap-2 px-3 py-1.5 text-[10px] font-bold text-slate-400 border-b border-slate-100 dark:border-slate-800">
+                <div className="text-center">✓</div>
                 <div>Vật tư</div>
-                <div className="text-right">Số lượng</div>
+                <div className="text-right">Số lượng (≈ cây)</div>
                 <div className="text-right">Đơn giá</div>
                 <div className="text-right">Thành tiền</div>
                 <div>Nhà cung cấp</div>
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {g.danhSach.map((d) => (
+                {g.danhSach.map((d) => {
+                  const checked = isRowChecked(d);
+                  const soCay = d.donVi === "kg" ? d.soLuong / 20 : d.soLuongKg !== undefined ? d.soLuongKg / 20 : null;
+                  return (
                   <div
                     key={khoaDong(d)}
-                    className="grid grid-cols-[1fr_120px_110px_110px_170px] gap-2 items-center px-3 py-2 text-xs"
+                    className={`grid grid-cols-[28px_1fr_145px_110px_110px_185px] gap-2 items-center px-3 py-2 text-xs ${
+                      checked ? "" : "opacity-50"
+                    }`}
                   >
+                    <div className="flex justify-center">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setUnselectedKeys((prev) => {
+                            const next = { ...prev };
+                            if (checked) next[khoaDong(d)] = true;
+                            else delete next[khoaDong(d)];
+                            return next;
+                          })
+                        }
+                        className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                      />
+                    </div>
                     <div className="font-semibold text-slate-700 dark:text-slate-300 truncate" title={d.ten}>
                       {d.ten}
                     </div>
-                    <div className="text-right font-mono text-emerald-700 dark:text-emerald-400 font-bold">
+                    <div className="text-right tabular-nums text-emerald-700 dark:text-emerald-400 font-bold">
                       {fmtSo(d.soLuong, d.donVi === "kg" ? 1 : 0)} {d.donVi}
-                      {d.soLuongKg !== undefined && (
+                      {soCay !== null && soCay > 0 && (
+                        <span className="block text-[10px] text-teal-700 dark:text-teal-400 font-semibold">
+                          ≈ {fmtSo(soCay, 1)} cây (20kg)
+                        </span>
+                      )}
+                      {d.soLuongKg !== undefined && d.donVi !== "kg" && (
                         <span className="block text-[10px] text-slate-400 font-normal">≈{fmtSo(d.soLuongKg, 2)} kg</span>
                       )}
                     </div>
@@ -241,9 +355,9 @@ export function TachVatTuPanel({ open, onClose, items }: Props) {
                       onChange={(e) => setGiaSua((c) => ({ ...c, [khoaDong(d)]: e.target.value }))}
                       placeholder="Đơn giá"
                       title={`Đơn giá / ${d.soLuongKg !== undefined ? "kg" : d.donVi}`}
-                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-right font-mono text-xs outline-none"
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-right tabular-nums text-xs outline-none"
                     />
-                    <div className="text-right font-mono text-slate-700 dark:text-slate-300">
+                    <div className="text-right tabular-nums text-slate-700 dark:text-slate-300">
                       {thanhTien(d) > 0 ? fmtSo(thanhTien(d)) + "đ" : "–"}
                     </div>
                     <select
@@ -257,10 +371,12 @@ export function TachVatTuPanel({ open, onClose, items }: Props) {
                       ))}
                     </select>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
-          ))
+            );
+          })
         )}
 
         {tongVon > 0 && (

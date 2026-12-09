@@ -45,8 +45,18 @@ interface NhuomMau {
   so_kg_thuc_te: number | null; trang_thai: string;
 }
 interface MauRow { id: string; vaiSku: string; tenMau: string; soCay: string; giaNhuom: string; hexMau: string; xuong: string; }
+function safeRandomUUID(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
 function newMauRow(): MauRow {
-  return { id: crypto.randomUUID(), vaiSku: "", tenMau: "", soCay: "", giaNhuom: "", hexMau: "#ffffff", xuong: "" };
+  return { id: safeRandomUUID(), vaiSku: "", tenMau: "", soCay: "", giaNhuom: "", hexMau: "#ffffff", xuong: "" };
 }
 // Đoán màu hex từ tên màu phổ biến
 function guessHex(name: string): string {
@@ -251,7 +261,7 @@ interface SoiRow {
   soThung: number; kgMoiThung: number; soKg: number; donGia: number; vat: number;
 }
 function newSoiRow(): SoiRow {
-  return { id: crypto.randomUUID(), loaiSoi: "", maLoSoi: "", soThung: 0, kgMoiThung: 0, soKg: 0, donGia: 0, vat: 8 };
+  return { id: safeRandomUUID(), loaiSoi: "", maLoSoi: "", soThung: 0, kgMoiThung: 0, soKg: 0, donGia: 0, vat: 8 };
 }
 function uid() { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`; }
 

@@ -31,6 +31,13 @@ export default function KeHoachSXPage() {
 
   // Tab chính: Theo Mã / Kế Hoạch 30 Ngày / Kế Hoạch Tháng (MRP) / Điều Phối Lệnh Cắt
   const [mainTab, setMainTab] = useState<MainTabKeHoachSX>("khsx");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const tabParam = new URLSearchParams(window.location.search).get("tab");
+    if (tabParam === "ke_hoach_30_ngay" || tabParam === "tong_hop" || tabParam === "khsx") {
+      setMainTab(tabParam);
+    }
+  }, []);
 
   // Chế độ xem: Mặc định Dạng Danh Sách (list)
   const [viewMode, setViewModeState] = useState<ViewMode>("list");
