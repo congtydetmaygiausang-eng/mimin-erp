@@ -30,7 +30,7 @@ import {
   type TrangThaiChamCong,
 } from "./cham-cong";
 import { tinhBangLuongThang, tinhChiTietNghiPhieuLuong } from "./bang-luong-engine";
-import { canView, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, type Role } from "./permissions";
+import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, type Role } from "./permissions";
 
 const TS = "2026-11-12T00:00:00.000Z";
 
@@ -273,6 +273,49 @@ test("role attendance chi vao duoc cham-cong va redirect mac dinh ve /cham-cong"
   delete (missingAttendanceMatrix.attendance as Record<string, unknown>)["cham-cong"];
   const healedAttendance = normalizeMatrix(missingAttendanceMatrix);
   assert.equal(healedAttendance.attendance["cham-cong"], "rcu");
+});
+
+test("role sales (Yen Hoa NV-018) chi truy cap dung 4 phan he: cham-cong, don-hang, kho-thanh-pham, danh-muc-sp", () => {
+  const allowedModules = ["cham-cong", "danh-muc-sp", "don-hang", "kho-thanh-pham"] as const;
+  assert.deepEqual([...getAccessibleModules("sales")].sort(), [...allowedModules]);
+
+  for (const mod of allowedModules) {
+    assert.equal(canView("sales", mod), true, `sales phai xem duoc ${mod}`);
+    assert.equal(canCreate("sales", mod), true, `sales phai tao duoc ${mod}`);
+    assert.equal(canEdit("sales", mod), true, `sales phai sua duoc ${mod}`);
+    assert.equal(canDelete("sales", mod), false, `sales khong xoa truc tiep ${mod}`);
+  }
+
+  const blockedModules = [
+    "dashboard",
+    "nhan-su",
+    "bang-luong",
+    "lenh-cat",
+    "ke-hoach-sx",
+    "kho-vai",
+    "kho-phu-lieu",
+    "thu-chi",
+    "cai-dat",
+    "khach-hang",
+    "nha-cung-cap",
+    "giao-hang",
+    "phan-quyen-tuy-chinh",
+    "cong-no-cong-doan",
+  ] as const;
+  for (const mod of blockedModules) {
+    assert.equal(canView("sales", mod), false, `sales khong duoc xem ${mod}`);
+  }
+
+  assert.equal(getDefaultLandingRoute("sales").replace(/\/$/, ""), "/cham-cong");
+
+  const staleMatrixWithoutSales = structuredClone(getEffectivePermissions());
+  delete (staleMatrixWithoutSales as Record<string, unknown>).sales;
+  const healed = normalizeMatrix(staleMatrixWithoutSales);
+  assert.equal(healed.sales["cham-cong"], "rcu");
+  assert.equal(healed.sales["don-hang"], "rcu");
+  assert.equal(healed.sales["kho-thanh-pham"], "rcu");
+  assert.equal(healed.sales["danh-muc-sp"], "rcu");
+  assert.equal(healed.sales["dashboard"], "");
 });
 
 test("tam ung khong bi nham lan cho Luong Hoang Phi (NV04) khi noi dung chua tu 'chi phi' va han tra luong mung 10", () => {

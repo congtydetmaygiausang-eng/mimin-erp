@@ -102,6 +102,7 @@ const ROLE_TITLES: Record<string, string> = {
   finishing: "Tổ trưởng hoàn thiện",
   accountant: "Kế toán",
   attendance: "Nhân viên Chấm công",
+  sales: "Nhân viên Bán hàng",
 };
 
 async function buildAppUserFromSupabase(

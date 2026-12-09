@@ -5,7 +5,7 @@
 
 import { isSupabaseEnabled, supabase } from "./supabase/client";
 
-export type Role = "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "content" | "partner" | "supplier" | "workshop_customer" | "buyer_customer" | "cutting" | "printing" | "buttoning" | "ironing" | "packaging" | "attendance";
+export type Role = "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "content" | "partner" | "supplier" | "workshop_customer" | "buyer_customer" | "cutting" | "printing" | "buttoning" | "ironing" | "packaging" | "attendance" | "sales";
 export type Action = "view" | "create" | "edit" | "delete";
 
 export type Module =
@@ -76,6 +76,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   ironing: "Tổ trưởng ủi",
   packaging: "Tổ trưởng đóng gói",
   attendance: "Nhân viên Chấm công",
+  sales: "Nhân viên Bán hàng",
 };
 
 export const ROLE_COLORS: Record<Role, string> = {
@@ -97,6 +98,7 @@ export const ROLE_COLORS: Record<Role, string> = {
   ironing: "from-orange-500 to-yellow-500",
   packaging: "from-stone-500 to-neutral-500",
   attendance: "from-teal-500 to-cyan-500",
+  sales: "from-emerald-500 to-teal-600",
 };
 
 export const MODULE_LABELS: Record<Module, string> = {
@@ -538,6 +540,13 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
   attendance: {
     "cham-cong": "rcu",
   },
+  // Nhân viên Bán hàng: Chấm công + Đơn hàng + Kho thành phẩm + Danh mục sản phẩm.
+  sales: {
+    "cham-cong": "rcu",
+    "don-hang": "rcu",
+    "kho-thanh-pham": "rcu",
+    "danh-muc-sp": "rcu",
+  },
 };
 
 /** Quyền cho các phân hệ dùng chung và tài khoản ngoài hệ thống. */
@@ -629,6 +638,7 @@ const INTERNAL_ATTENDANCE_ROLES: Role[] = [
   "ironing",
   "packaging",
   "attendance",
+  "sales",
 ];
 
 function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
@@ -800,7 +810,7 @@ export function getFullMatrix(): Record<Role, Partial<Record<Module, string>>> {
 
 export const ALL_ROLES: Role[] = [
   "admin", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "supplier", "workshop_customer", "buyer_customer",
-  "cutting", "printing", "buttoning", "ironing", "packaging", "attendance"
+  "cutting", "printing", "buttoning", "ironing", "packaging", "attendance", "sales"
 ];
 
 /** Tuyến mặc định sau khi đăng nhập hoặc quay về trang chính theo vai trò. */

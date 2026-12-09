@@ -11,7 +11,7 @@ export interface UserAccount {
   email: string;
   passwordHash: string;     // ✅ Hash, không phải plain text
   name: string;
-  role: "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "attendance";
+  role: "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "attendance" | "sales";
   nhom: string;
   phongBan?: string;
   maNV?: string;
@@ -48,6 +48,7 @@ export const USER_ACCOUNTS_SECURE: UserAccount[] = [
   { id: "u26", email: "phien@mimin.vn", passwordHash: PRECOMPUTED_HASHES["phien123"], name: "Trần Thị Bé Phiên", role: "sewing", nhom: "gap", phongBan: "hoan-thien", maNV: "NV016", chucVu: "CN Gấp - Tem - Đóng bao", trangThai: "active" },
   { id: "u27", email: "long@mimin.vn", passwordHash: PRECOMPUTED_HASHES["123456789"], name: "Dương Hoàng Long", role: "attendance", nhom: "cham-cong", phongBan: "Hành chính", maNV: "NV-016", chucVu: "Nhân sự", trangThai: "active" },
   { id: "u28", email: "vi@mimin.vn", passwordHash: PRECOMPUTED_HASHES["123456789"], name: "Phạm Quốc Vĩ", role: "attendance", nhom: "cham-cong", phongBan: "to-may", maNV: "NV-017", chucVu: "Nhân viên", trangThai: "active" },
+  { id: "u29", email: "yenhoa@mimin.vn", passwordHash: PRECOMPUTED_HASHES["yenhoa123"], name: "Nguyễn Thị Yến Hoa", role: "sales", nhom: "kinh-doanh", phongBan: "kinh-doanh", maNV: "NV-018", chucVu: "Bán hàng", sdt: "0395065827", trangThai: "active" },
 ];
 // Verify helper
 export async function findUserByEmail(email: string, password: string): Promise<UserAccount | null> {
