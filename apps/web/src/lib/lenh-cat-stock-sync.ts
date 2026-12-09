@@ -6,6 +6,7 @@ import {
   truTonKhoPhuLieuTheoLenhCat,
 } from "./kho-phu-lieu-sync";
 import { syncInventoryWithSupabase } from "./inventory-engine";
+import { isCuttingStage, isNhapKhoStage } from "./production-stage-order";
 
 const formatTonKhoVai = (tonKho: number) =>
   new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 3 }).format(tonKho);
@@ -332,6 +333,7 @@ export async function executeAtomicFabricDeduction(args: {
   khoDaTruCu: Record<string, number>;
   nguoiThucHien: string;
   adapter: FabricStorageAdapter;
+  refundGhiChu?: string;
 }): Promise<{
   ok: boolean;
   blockedByShortage: boolean;
@@ -342,7 +344,7 @@ export async function executeAtomicFabricDeduction(args: {
   loi: string[];
   rollback: () => Promise<void>;
 }> {
-  const { lenhId, dsMau, isBo, khoDaTruCu, nguoiThucHien, adapter } = args;
+  const { lenhId, dsMau, isBo, khoDaTruCu, nguoiThucHien, adapter, refundGhiChu } = args;
   const noopRollback = async () => {};
 
   const canBySku = tinhKgVaiCanTheoMaVai(dsMau, isBo);
@@ -464,7 +466,7 @@ export async function executeAtomicFabricDeduction(args: {
       ghi_chu:
         step.thayDoi > 0
           ? `Xuất vải cắt lệnh ${lenhId}`
-          : `Hoàn vải về kho do điều chỉnh lệnh ${lenhId}`,
+          : (refundGhiChu || `Hoàn vải về kho do điều chỉnh lệnh ${lenhId}`),
     });
 
     applied.push({ step, gdId: txRes.ok ? gdId : undefined });
@@ -553,6 +555,7 @@ export async function truTonKhoVaiTheoLenhCat(args: {
   isBo: boolean;
   khoDaTruCu: Record<string, number>;
   nguoiThucHien: string;
+  refundGhiChu?: string;
 }): Promise<{
   ok: boolean;
   blockedByShortage: boolean;
@@ -713,4 +716,293 @@ export async function reconcileLenhCatStockOnTransition(args: {
     hasChanges,
     rollback: fabricRollback,
   };
+}
+
+const ACTIVE_DOWNSTREAM_STAGE_STATUSES = new Set([
+  "dang_lam",
+  "cho_qc",
+  "hoan_thanh",
+  "co_loi",
+]);
+
+/**
+ * Kiểm tra xem lệnh cắt đã chuyển tiếp sang Tổ cắt có được phép "Hoàn chuyển tiếp"
+ * quay lại tab Lệnh cắt (Đã tạo / Bản nháp) hay không.
+ * - Chỉ cho phép khi lệnh đang ở `ChuyenTiep` hoặc `DangCat` (chưa `HoanThanh`, chưa ẩn).
+ * - Chặn nếu bất kỳ công đoạn phía sau khâu Cắt (In/Thêu, Tổ May, QC, Khuy nút, Ủi, Đóng gói)
+ *   đã bắt đầu làm hoặc đã có sản lượng.
+ */
+export function canRevertForwardToLenhCat(
+  lc?: Pick<LenhCat, "trangThai" | "daAn" | "phanCong"> | null
+): { ok: boolean; reason?: string } {
+  if (!lc) return { ok: false, reason: "Không tìm thấy lệnh cắt." };
+  if (lc.daAn) return { ok: false, reason: "Lệnh đang ở mục Đã ẩn, vui lòng hiện lại trước khi hoàn chuyển tiếp." };
+  if (lc.trangThai === "HoanThanh") {
+    return { ok: false, reason: "Lệnh đã chốt Hoàn thành toàn bộ quy trình, không thể hoàn chuyển tiếp." };
+  }
+  if (lc.trangThai !== "ChuyenTiep" && lc.trangThai !== "DangCat") {
+    return { ok: false, reason: "Lệnh chưa chuyển sang Tổ cắt nên không cần hoàn chuyển tiếp." };
+  }
+
+  for (const pc of lc.phanCong || []) {
+    if (isCuttingStage(pc) || isNhapKhoStage(pc)) continue;
+    const status = String((pc as any).trangThaiCD || "");
+    const slHT = Number((pc as any).soLuongHoanThanh) || 0;
+    const slDat = Number((pc as any).soLuongDatCuoi) || 0;
+    if (ACTIVE_DOWNSTREAM_STAGE_STATUSES.has(status) || slHT > 0 || slDat > 0) {
+      return {
+        ok: false,
+        reason: `Công đoạn "${pc.tenCongDoan}" phía sau đã được triển khai, không thể hoàn chuyển tiếp từ Tổ cắt.`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Tạo payload cập nhật lệnh cắt khi Hoàn chuyển tiếp từ Tổ cắt về Lệnh cắt:
+ * - Đặt `trangThai` về `DaTao` (mặc định) hoặc `Nhap`
+ * - Đặt các công đoạn Cắt trong `phanCong` về `cho_giao`, xóa mốc nhận/hoàn thành cắt
+ * - Cập nhật `bangCOGS` đã xóa dấu vết `khoDaTru` (và `phuLieuDaTru` nếu về `Nhap`).
+ */
+export function buildRevertedLenhCatPatch(
+  lc: LenhCat,
+  options: {
+    targetStatus?: "DaTao" | "Nhap";
+    nextBangCOGS?: LenhCat["bangCOGS"];
+  } = {}
+): Partial<LenhCat> {
+  const targetStatus = options.targetStatus || "DaTao";
+  const nextPhanCong = (lc.phanCong || []).map((pc: any) => {
+    if (!isCuttingStage(pc)) return pc;
+    const resetChiTiet = pc.catChiTiet
+      ? {
+          nhanLieu: pc.catChiTiet.nhanLieu === "khong_can" ? "khong_can" : "cho_lam",
+          traiVai: pc.catChiTiet.traiVai === "khong_can" ? "khong_can" : "cho_lam",
+          catHang: pc.catChiTiet.catHang === "khong_can" ? "khong_can" : "cho_lam",
+          epNhan: pc.catChiTiet.epNhan === "khong_can" ? "khong_can" : "cho_lam",
+          epKeo: pc.catChiTiet.epKeo === "khong_can" ? "khong_can" : "cho_lam",
+        }
+      : undefined;
+
+    return {
+      ...pc,
+      trangThaiCD: "cho_giao" as const,
+      ngayNhanViec: undefined,
+      ngayHoanThanh: undefined,
+      soLuongHoanThanh: 0,
+      soLuongLoi: 0,
+      lyDoLoi: undefined,
+      ...(resetChiTiet ? { catChiTiet: resetChiTiet } : {}),
+    };
+  });
+
+  return {
+    trangThai: targetStatus,
+    tongSLThucTe: 0,
+    phanCong: nextPhanCong as LenhCat["phanCong"],
+    ...(options.nextBangCOGS !== undefined ? { bangCOGS: options.nextBangCOGS } : {}),
+  };
+}
+
+/**
+ * Hoàn trả toàn bộ tồn kho vải (và phụ liệu nếu hạ về Bản nháp `Nhap`) khi Hoàn chuyển tiếp lệnh cắt.
+ */
+export async function hoanTonKhoKhiHoanChuyenTiep(args: {
+  lc: LenhCat;
+  targetStatus?: "DaTao" | "Nhap";
+  nguoiThucHien: string;
+}): Promise<{
+  ok: boolean;
+  daHoanVai: string[];
+  daHoanPhuLieu: string[];
+  loi: string[];
+  nextBangCOGS: LenhCat["bangCOGS"];
+  rollback: () => Promise<void>;
+}> {
+  const { lc, targetStatus = "DaTao", nguoiThucHien } = args;
+  const check = canRevertForwardToLenhCat(lc);
+  if (!check.ok) {
+    return {
+      ok: false,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      loi: [check.reason || "Không đủ điều kiện hoàn chuyển tiếp."],
+      nextBangCOGS: lc.bangCOGS,
+      rollback: async () => {},
+    };
+  }
+
+  const khoDaTruCu = (lc.bangCOGS?.khoDaTru || {}) as Record<string, number>;
+  const hasFabricToRefund = Object.values(khoDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
+  let daHoanVai: string[] = [];
+  let fabricRollback = async () => {};
+
+  if (hasFabricToRefund) {
+    const kqVai = await truTonKhoVaiTheoLenhCat({
+      lenhId: lc.id,
+      dsMau: [],
+      isBo: false,
+      khoDaTruCu,
+      nguoiThucHien,
+      refundGhiChu: `Hoàn vải về kho do hoàn chuyển tiếp lệnh ${lc.id}`,
+    });
+    if (!kqVai.ok) {
+      return {
+        ok: false,
+        daHoanVai: [],
+        daHoanPhuLieu: [],
+        loi: kqVai.loi,
+        nextBangCOGS: lc.bangCOGS,
+        rollback: async () => {},
+      };
+    }
+    daHoanVai = kqVai.daHoan;
+    fabricRollback = kqVai.rollback;
+    if (daHoanVai.length > 0) {
+      try {
+        await syncInventoryWithSupabase();
+      } catch {
+        /* giữ nguyên kết quả đã hoàn trên Supabase */
+      }
+    }
+  }
+
+  const phuLieuDaTruCu = (lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>;
+  const shouldRefundAccessories =
+    targetStatus === "Nhap" &&
+    Object.values(phuLieuDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
+
+  let daHoanPhuLieu: string[] = [];
+  const nextPhuLieuDaTru: Record<string, number> | undefined = shouldRefundAccessories
+    ? {}
+    : lc.bangCOGS?.phuLieuDaTru;
+
+  if (shouldRefundAccessories) {
+    const loadedKhoPL = await loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[]);
+    const kqPL = await truTonKhoPhuLieuTheoLenhCat({
+      lenhId: lc.id,
+      dsPhuLieu: [],
+      isBo: Boolean(lc.loaiSP?.toLowerCase().includes("bo")),
+      phuLieuDaTruCu,
+      khoPhuLieuList: loadedKhoPL.items,
+      standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
+      nguoiThucHien,
+    });
+    daHoanPhuLieu = kqPL.daHoan;
+  }
+
+  const nextBangCOGS: LenhCat["bangCOGS"] = {
+    ...(lc.bangCOGS || {
+      tongTienVai: 0,
+      tongTienPhuLieu: 0,
+      giaCong1SP: 0,
+      tongChiPhiCoDinh: 0,
+      giaVonBinhQuan: 0,
+    }),
+    khoDaTru: {},
+    ...(nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: nextPhuLieuDaTru } : {}),
+  };
+
+  return {
+    ok: true,
+    daHoanVai,
+    daHoanPhuLieu,
+    loi: [],
+    nextBangCOGS,
+    rollback: fabricRollback,
+  };
+}
+
+/**
+ * Mô tả chi tiết nội dung xác nhận trước khi Hoàn chuyển tiếp lệnh cắt.
+ */
+export function describeRevertForwardAction(
+  lc: LenhCat,
+  targetStatus: "DaTao" | "Nhap" = "DaTao"
+): string {
+  const targetLabel = targetStatus === "Nhap" ? "Bản nháp" : "Đã tạo";
+  const khoDaTru = Object.entries((lc.bangCOGS?.khoDaTru || {}) as Record<string, number>)
+    .filter(([, kg]) => (Number(kg) || 0) > 0.0001);
+  const fabricLines = khoDaTru.map(([sku, kg]) => `${sku}: +${formatTonKhoVai(Number(kg))} kg`);
+  const catPc = (lc.phanCong || []).find((pc) => isCuttingStage(pc));
+  const hasCuttingProgress =
+    catPc?.trangThaiCD === "dang_lam" ||
+    catPc?.trangThaiCD === "hoan_thanh" ||
+    (Number(lc.tongSLThucTe) || 0) > 0;
+
+  const lines: string[] = [
+    `Lệnh ${lc.id}${lc.tenSP ? ` (${lc.tenSP})` : ""} sẽ được hoàn chuyển tiếp về mục Lệnh cắt ở trạng thái "${targetLabel}" và ẩn khỏi Tổ Cắt – Công việc (KHÔNG xóa mất lệnh cắt).`,
+  ];
+  if (fabricLines.length > 0) {
+    lines.push(`• Tự động hoàn lại về Kho vải thành phẩm: ${fabricLines.join(", ")}.`);
+  }
+  if (targetStatus === "Nhap") {
+    const hasPL = Object.values((lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>)
+      .some((v) => (Number(v) || 0) > 0.0001);
+    if (hasPL) {
+      lines.push("• Tự động hoàn lại phụ liệu đã trừ do chuyển về Bản nháp.");
+    }
+  }
+  if (hasCuttingProgress) {
+    lines.push("• Lưu ý: Khâu Cắt sẽ đặt lại trạng thái Chờ nhận (số lượng cắt thực tế trên bảng sẽ về 0).");
+  }
+  return lines.join("\n\n");
+}
+
+/**
+ * Thực thi trọn gói Hoàn chuyển tiếp (Hoàn kho + Đặt lại trạng thái lệnh + Rollback nếu lỗi DB).
+ */
+export async function executeRevertForwardOrder(args: {
+  lc: LenhCat;
+  targetStatus?: "DaTao" | "Nhap";
+  nguoiThucHien: string;
+  suaLenhCat: (id: string, patch: Partial<LenhCat>, u: any) => Promise<void>;
+  user: any;
+}): Promise<{
+  ok: boolean;
+  daHoanVai: string[];
+  daHoanPhuLieu: string[];
+  error?: string;
+}> {
+  const { lc, targetStatus = "DaTao", nguoiThucHien, suaLenhCat, user } = args;
+  const refundRes = await hoanTonKhoKhiHoanChuyenTiep({
+    lc,
+    targetStatus,
+    nguoiThucHien,
+  });
+  if (!refundRes.ok) {
+    return {
+      ok: false,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      error: refundRes.loi.join("\n• "),
+    };
+  }
+
+  const revertPatch = buildRevertedLenhCatPatch(lc, {
+    targetStatus,
+    nextBangCOGS: refundRes.nextBangCOGS,
+  });
+
+  try {
+    await suaLenhCat(lc.id, revertPatch, user);
+    return {
+      ok: true,
+      daHoanVai: refundRes.daHoanVai,
+      daHoanPhuLieu: refundRes.daHoanPhuLieu,
+    };
+  } catch (err: any) {
+    await refundRes.rollback();
+    try {
+      await syncInventoryWithSupabase();
+    } catch { /* bỏ qua nếu lỗi làm mới cache */ }
+    return {
+      ok: false,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      error: err?.message || "Lỗi cập nhật trạng thái lệnh (đã hoàn tác tồn kho).",
+    };
+  }
 }
