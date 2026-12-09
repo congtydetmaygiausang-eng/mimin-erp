@@ -18,6 +18,14 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
 import { getInTheuTarget, getInTheuTargetLabel, isCuttingStage, isInTheuStage } from "@/lib/production-stage-order";
 import { prepareStageTransfer } from "@/lib/stage-transition";
+import {
+  isOrderEligibleForInTheu,
+  pickPrimaryInTheuPC,
+  resolveInTheuStageStatus,
+  resolveOverallInTheuStatus,
+} from "@/lib/in-theu-logic";
+import { resolveInTheuCellState } from "@/lib/in-theu-display";
+import { computeToCatMetrics } from "@/lib/to-cat-logic";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
 import { LenhCatModal } from "@/components/LenhCatModal";
@@ -53,10 +61,8 @@ export default function UiInTheuPage() {
     }) || [];
   }
 
-  // Ổ KHÓA: Chỉ hiển thị Lệnh cắt có In/Thêu, và Cắt ĐÃ XONG
-  const lcCoIntd = dsLenhCat.filter(lc =>
-    !lc.daAn && lc.trangThai !== "Nhap"
-  ).filter(lc => {
+  // Ổ KHÓA: Chỉ hiển thị Lệnh cắt đã qua Nhập/DaTao, có khâu In/Thêu, và Cắt ĐÃ XONG
+  const lcCoIntd = dsLenhCat.filter(isOrderEligibleForInTheu).filter(lc => {
     const intdPCs = getIntdPC(lc);
     if (intdPCs.length === 0) return false;
     return intdPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
@@ -67,16 +73,26 @@ export default function UiInTheuPage() {
     return catPC?.trangThaiCD ?? "cho_giao";
   }
 
-  async function handleChuyenKhau(lcTarget: LenhCat, pcTarget?: any, forceRecordDefect = false): Promise<boolean> {
-    const intdPCs = getIntdPC(lcTarget);
+  async function handleChuyenKhau(
+    lcTarget: LenhCat,
+    pcTarget?: any,
+    forceRecordDefect = false,
+    evidence?: { bangChungURLs?: string[]; chuKy?: string }
+  ): Promise<boolean> {
+    const liveLc = dsLenhCat.find((item) => item.id === lcTarget.id) || lcTarget;
+    const intdPCs = getIntdPC(liveLc);
     const activePCs = pcTarget
-      ? [pcTarget]
-      : intdPCs.filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
+      ? [intdPCs.find((p: any) => p.id === pcTarget.id) || pcTarget]
+      : intdPCs.filter((p: any) => {
+          const st = resolveInTheuStageStatus(liveLc, p);
+          return st === "dang_lam" || st === "cho_giao";
+        });
     if (activePCs.length === 0) return false;
 
+    const plannedList: { pc: any; plan: ReturnType<typeof prepareStageTransfer> }[] = [];
     for (const pc of activePCs) {
       const plan = prepareStageTransfer({
-        lc: lcTarget,
+        lc: liveLc,
         pc,
         nextStatus: "hoan_thanh",
         forceRecordMissingAsDefect: forceRecordDefect,
@@ -87,7 +103,16 @@ export default function UiInTheuPage() {
         if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
         return false;
       }
-      capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      plannedList.push({ pc, plan });
+    }
+
+    for (const { pc, plan } of plannedList) {
+      const ok = await capNhatCongDoan(liveLc.id, pc.id, {
+        ...plan.patchData,
+        ...(evidence?.bangChungURLs !== undefined ? { bangChungURLs: evidence.bangChungURLs } : {}),
+        ...(evidence?.chuKy !== undefined ? { chuKy: evidence.chuKy } : {}),
+      });
+      if (!ok) return false;
       toast.success(
         `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
           (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +
@@ -97,35 +122,35 @@ export default function UiInTheuPage() {
     return true;
   }
 
+  async function handleNhanHang(lc: LenhCat, targetPcs?: any[]) {
+    const today = new Date().toISOString().slice(0, 10);
+    const listToReceive = targetPcs && targetPcs.length > 0
+      ? targetPcs
+      : getIntdPC(lc).filter((p: any) => {
+          const st = resolveInTheuStageStatus(lc, p);
+          return st === "cho_giao" || st === "co_loi";
+        });
+    if (listToReceive.length === 0) return;
 
-
-  function handleNhanHang(lc: any, pc: any) {
-    capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
-    toast.success(`🎨 Nhận hàng In/Thêu: ${lc.id} – ${pc.tenCongDoan}`);
-  }
-
-  function handleHoanThanh(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
-    // Evidence uploads may take time; finalize from the latest saved quantities.
-    lc = dsLenhCat.find(item => item.id === lc.id) || lc;
-    pc = lc.phanCong?.find((item: { id: string }) => item.id === pc.id) || pc;
-    // Bắt buộc khai báo đạt/lỗi theo màu + chặn số vượt khâu trước.
-    const kiemTra = kiemTraTruocHoanThanh(lc, pc);
-    if (!kiemTra.ok) {
-      toast.error(kiemTra.loi!, { duration: 6000 });
-      return;
+    const receiveIds = new Set(listToReceive.map((p: any) => p.id));
+    if (user) {
+      const nextPhanCong = (lc.phanCong || []).map((p: any) =>
+        receiveIds.has(p.id)
+          ? {
+              ...p,
+              trangThaiCD: "dang_lam" as TrangThaiCongDoan,
+              ngayNhanViec: p.ngayNhanViec || today,
+            }
+          : p
+      );
+      await suaLenhCat(lc.id, { phanCong: nextPhanCong }, user as any);
+    } else {
+      for (const p of listToReceive) {
+        await capNhatCongDoan(lc.id, p.id, { trangThaiCD: "dang_lam" });
+      }
     }
-    const tongDat = kiemTra.slDat;
-    const tongLoi = kiemTra.slLoi;
-
-    capNhatCongDoan(lc.id, pc.id, {
-      trangThaiCD: "hoan_thanh",
-      soLuongHoanThanh: tongDat,
-      soLuongLoi: tongLoi,
-      bangChungURLs: bangChungURLs,
-      chuKy: chuKyUrl
-    });
-    toast.success(`✅ Chuyển tiếp thành công: ${tongDat} SP (Lỗi: ${tongLoi})`);
-    setUploadModal(null);
+    const labels = listToReceive.map((p: any) => p.tenCongDoan).join(", ");
+    toast.success(`🎨 Nhận hàng In/Thêu: ${lc.id} – ${labels}`);
   }
 
   return (
@@ -142,10 +167,10 @@ export default function UiInTheuPage() {
         {/* KPI */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
-            { label: "Đang làm", value: lcCoIntd.filter(lc => getIntdPC(lc).some((pc: any) => pc.trangThaiCD === "dang_lam")).length, color: "text-amber-600" },
-            { label: "Chờ nhận", value: lcCoIntd.filter(lc => getIntdPC(lc).some((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao")).length, color: "text-slate-700" },
-            { label: "Hoàn thành", value: lcCoIntd.filter(lc => getIntdPC(lc).every((pc: any) => pc.trangThaiCD === "hoan_thanh")).length, color: "text-emerald-700" },
-            { label: "Có lỗi", value: lcCoIntd.filter(lc => getIntdPC(lc).some((pc: any) => pc.trangThaiCD === "co_loi")).length, color: "text-rose-700" },
+            { label: "Đang làm", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "dang_lam").length, color: "text-amber-600" },
+            { label: "Chờ nhận", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "cho_giao").length, color: "text-sky-600" },
+            { label: "Hoàn thành", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "hoan_thanh").length, color: "text-emerald-700" },
+            { label: "Có lỗi", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "co_loi").length, color: "text-rose-700" },
           ].map(k => (
             <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wide">{k.label}</div>
@@ -155,18 +180,16 @@ export default function UiInTheuPage() {
         </div>
       </div>
 
-            {/* Bảng danh sách và Tab trạng thái */}
+      {/* Bảng danh sách và Tab trạng thái */}
       <StageWorkList
         data={lcCoIntd}
         stage="in-theu"
         stageKeyword="in"
-        getStagePC={(lc) => getIntdPC(lc)?.[0]}
+        getStagePC={(lc) => pickPrimaryInTheuPC(lc, getIntdPC(lc))}
+        getTransferCheckPCs={(lc) => getIntdPC(lc)}
         onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
-        onReceiveStageClick={(lc) => {
-          const pending = getIntdPC(lc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "cho_giao");
-          pending.forEach((p: any) => handleNhanHang(lc, p));
-        }}
+        onReceiveStageClick={(lc) => { void handleNhanHang(lc); }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         emptyMessage="Tuyệt vời! Bạn đã hoàn thành tất cả công việc In / Thêu"
         extraTabs={[
@@ -182,6 +205,8 @@ export default function UiInTheuPage() {
             const intdPCs = getIntdPC(lc);
             const catTT = getCatTT(lc);
             const catDone = catTT === "hoan_thanh";
+            const inTheuState = resolveInTheuCellState(lc);
+            const catMetrics = computeToCatMetrics(lc);
 
             return (
               <LenhCatCardV2
@@ -194,6 +219,16 @@ export default function UiInTheuPage() {
                     {!catDone && (
                       <div className="px-3 py-1 bg-amber-50 border border-amber-200 text-xs text-amber-700 font-bold flex items-center gap-1.5 rounded-full">
                         <Clock className="w-3 h-3" /> Chờ Tổ Cắt ({TRANG_THAI_CD_LABELS[catTT as TrangThaiCongDoan] || "Chờ giao"})
+                      </div>
+                    )}
+                    {inTheuState.status === "missing_logo" && (
+                      <div className="px-2.5 py-1 bg-orange-50 border border-orange-200 text-[11px] text-orange-700 font-bold flex items-center gap-1 rounded-full">
+                        <AlertTriangle className="w-3 h-3" /> Chưa có mẫu In/Thêu
+                      </div>
+                    )}
+                    {catMetrics.emptyColorNamesCount > 0 && (
+                      <div className="px-2.5 py-1 bg-amber-50 border border-amber-200 text-[11px] text-amber-700 font-bold flex items-center gap-1 rounded-full">
+                        <AlertTriangle className="w-3 h-3" /> Thiếu tên {catMetrics.emptyColorNamesCount} màu
                       </div>
                     )}
                     <BoWaitingReminderButton lc={lc} />
@@ -248,7 +283,7 @@ export default function UiInTheuPage() {
                     <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">Tiến độ chi tiết</span>
                   </div>
                   {intdPCs.map((pc: any) => {
-                    const tt = (pc.trangThaiCD as TrangThaiCongDoan) || "cho_giao";
+                    const tt = resolveInTheuStageStatus(lc, pc);
                     const style = TRANG_THAI_CD_STYLE[tt] || TRANG_THAI_CD_STYLE["cho_giao"];
                     const scopeTarget = getInTheuTarget(pc);
                     const showScopeBadge = laHangBo(lc);
@@ -281,7 +316,7 @@ export default function UiInTheuPage() {
                         {/* Buttons */}
                         <div className="flex flex-col sm:flex-row gap-2">
                           {tt === "cho_giao" && (
-                            <button onClick={() => handleNhanHang(lc, pc)}
+                            <button onClick={() => { void handleNhanHang(lc, [pc]); }}
                               className="flex-1 py-2.5 rounded-xl bg-purple-500 text-white font-bold text-sm hover:bg-purple-600 transition-colors flex items-center justify-center gap-1.5 shadow-sm shadow-purple-200">
                               <Package className="w-4 h-4" /> Nhận hàng In/Thêu
                             </button>
@@ -302,17 +337,21 @@ export default function UiInTheuPage() {
                                 <div className="flex gap-2">
                                   <button
                                     onClick={() => {
+                                      const latestLc = dsLenhCat.find(item => item.id === lc.id) || lc;
+                                      const latestPc = latestLc.phanCong?.find((p: any) => p.id === pc.id) || pc;
                                       if (isEditing) {
                                         setEditingPC(null);
-                                        const kiemTra = kiemTraTruocHoanThanh(lc, pc);
+                                        void handleChuyenKhau(latestLc, latestPc, false, {
+                                          bangChungURLs: latestPc.bangChungURLs || [],
+                                          chuKy: latestPc.chuKy || "",
+                                        });
+                                      } else {
+                                        const kiemTra = kiemTraTruocHoanThanh(latestLc, latestPc);
                                         if (!kiemTra.ok) {
-                                          toast.error(kiemTra.loi);
+                                          toast.error(kiemTra.loi || "Vui lòng nhập số lượng từng màu trước khi hoàn thành.", { duration: 6000 });
                                           return;
                                         }
-                                        capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "hoan_thanh", nguoiMa: user?.maNV, nguoiTen: user?.name, bangChungURLs: pc.bangChungURLs || [], chuKy: pc.chuKy || "" });
-                                        toast.success("Đã hoàn thành");
-                                      } else {
-                                        setUploadModal({ lc, pc });
+                                        setUploadModal({ lc: latestLc, pc: latestPc });
                                       }
                                     }}
                                     className={`flex-1 py-2.5 rounded-xl text-white font-bold text-sm hover:bg-emerald-600 transition-colors flex items-center justify-center gap-1.5 shadow-sm shadow-emerald-200 ${isEditing ? 'bg-rose-500 hover:bg-rose-600' : 'bg-emerald-500 hover:bg-emerald-600'}`}
@@ -357,7 +396,7 @@ export default function UiInTheuPage() {
                             );
                           })()}
                           {tt === "co_loi" && (
-                            <button onClick={() => handleNhanHang(lc, pc)}
+                            <button onClick={() => { void handleNhanHang(lc, [pc]); }}
                               className="flex-1 py-2.5 rounded-xl bg-amber-500 text-white font-bold text-sm hover:bg-amber-600 transition-colors flex items-center justify-center gap-1.5 shadow-sm shadow-amber-200">
                               <Clock className="w-4 h-4" /> Làm lại
                             </button>
@@ -381,7 +420,10 @@ export default function UiInTheuPage() {
           lc={selectedMau.lc}
           mau={selectedMau.mau}
           mauIndex={selectedMau.mauIdx}
-          currentPCs={getIntdPC(selectedMau.lc).filter((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam")}
+          currentPCs={getIntdPC(selectedMau.lc).filter((pc: any) => {
+            const st = resolveInTheuStageStatus(selectedMau.lc, pc);
+            return st === "cho_giao" || st === "dang_lam";
+          })}
           onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}
           historyStage="in_theu"
@@ -398,8 +440,14 @@ export default function UiInTheuPage() {
       <UploadBangChungModal 
         open={!!uploadModal}
         onClose={() => setUploadModal(null)}
-        onConfirm={(urls, chuKyUrl) => {
-          if (uploadModal) handleHoanThanh(uploadModal.lc, uploadModal.pc, urls, chuKyUrl);
+        onConfirm={async (urls, chuKyUrl) => {
+          if (uploadModal) {
+            const ok = await handleChuyenKhau(uploadModal.lc, uploadModal.pc, false, {
+              bangChungURLs: urls,
+              chuKy: chuKyUrl,
+            });
+            if (ok) setUploadModal(null);
+          }
         }}
         existingUrls={uploadModal?.pc?.bangChungURLs}
         existingChuKy={uploadModal?.pc?.chuKy}

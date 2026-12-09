@@ -106,12 +106,23 @@ export function productionStageRank(stage: StageIdentity): number {
   return 99;
 }
 
-export function previousProductionStages(stages: CongDoanItem[], current: StageIdentity[], mau: MauVai) {
+export function previousProductionStages(
+  stages: CongDoanItem[],
+  current: StageIdentity[],
+  mau: MauVai,
+  mauIdx?: number
+) {
   const boundary = Math.min(...current.map(productionStageRank));
   if (!current.length || boundary === 99) return [];
+  const cleanMauTen = (mau.ten || "").trim();
   return stages.filter(stage => {
     const sizes = mau.tyLeSizeChiTiet?.[stage.id];
-    const saved = stage.chiTietMau?.some(color => color.mau === mau.ten);
+    const saved = stage.chiTietMau?.some((color: any) => {
+      if (typeof mauIdx === "number" && mauIdx >= 0 && typeof color.mauIdx === "number") {
+        return color.mauIdx === mauIdx;
+      }
+      return cleanMauTen !== "" && (color.mau || "").trim() === cleanMauTen;
+    });
     return productionStageRank(stage) < boundary && !current.some(pc => pc.id === stage.id)
       && (saved || sizes?.some(size => size.sl > 0));
   }).sort((a, b) => productionStageRank(a) - productionStageRank(b));
