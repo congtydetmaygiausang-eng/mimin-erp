@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { congDoanTienQuyet, kiemTraTruocHoanThanh, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage, isMayStage } from "@/lib/production-stage-order";
+import { isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, type ChiTietMauInput } from "@/components/ui";
 import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
@@ -56,14 +57,9 @@ export default function UiMayPage() {
 
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   
-  // Lọc LC có công đoạn may CỦA TÔI và các khâu trước (Cắt, In/Thêu) đã hoàn thành
-  const lcCoMay = dsLenhCat.filter(lc =>
-    !lc.daAn && lc.trangThai !== "Nhap"
-  ).filter(lc => {
-    const mayPCs = getMayPC(lc);
-    if (mayPCs.length === 0) return false;
-    return mayPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
-  });
+  // Lọc LC có công đoạn may CỦA TÔI và các khâu trước (Cắt, In/Thêu) đã hoàn thành, hoặc toàn lệnh đã HoanThanh
+  const lcCoMay = dsLenhCat.filter(lc => isOrderStageEligible(lc, getMayPC(lc)));
+  const mayKpi = summarizeStageKpiCounts(lcCoMay, getMayPC);
 
   function getCatTT(lc: any) {
     const catPC = lc.phanCong?.find((pc: any) => isCuttingStage(pc)) as any;
@@ -183,10 +179,10 @@ export default function UiMayPage() {
         {/* KPI */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
-            { label: "Đang may", value: lcCoMay.filter(lc => getMayPC(lc).some((pc: any) => pc.trangThaiCD === "dang_lam")).length, color: "text-amber-600" },
-            { label: "Chờ nhận", value: lcCoMay.filter(lc => getMayPC(lc).some((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao")).length, color: "text-slate-700" },
-            { label: "Hoàn thành", value: lcCoMay.filter(lc => getMayPC(lc).every((pc: any) => pc.trangThaiCD === "hoan_thanh")).length, color: "text-emerald-700" },
-            { label: "Có lỗi", value: lcCoMay.filter(lc => getMayPC(lc).some((pc: any) => pc.trangThaiCD === "co_loi")).length, color: "text-rose-700" },
+            { label: "Đang may", value: mayKpi.dangLam, color: "text-amber-600" },
+            { label: "Chờ nhận", value: mayKpi.choNhan, color: "text-slate-700" },
+            { label: "Hoàn thành", value: mayKpi.hoanThanh, color: "text-emerald-700" },
+            { label: "Có lỗi", value: mayKpi.coLoi, color: "text-rose-700" },
           ].map(k => (
             <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wide">{k.label}</div>
@@ -298,7 +294,7 @@ export default function UiMayPage() {
                     <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">Tiến độ chi tiết</span>
                   </div>
                   {mayPCs.map((pc: any) => {
-                    const tt = (pc.trangThaiCD as TrangThaiCongDoan) || "cho_giao";
+                    const tt = resolveEffectiveStageStatus(lc, pc);
                     const style = TRANG_THAI_CD_STYLE[tt] || TRANG_THAI_CD_STYLE["cho_giao"];
                     const bgStyle = tt === "dang_lam" ? "bg-gradient-to-br from-[#fffef5] to-[#fffcd4] border-amber-200/60 shadow-sm" : style.bg;
                     const stageReady = sanSangChoCongDoan(lc, pc);

@@ -56,6 +56,8 @@ export default function LenhCatPage() {
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
   const [pendingForwardAction, setPendingForwardAction] = useState<{ lc: LenhCat; targetStatus: TrangThaiLenhCat } | null>(null);
   const [confirmForwardLoading, setConfirmForwardLoading] = useState(false);
+  const [pendingCompleteOrder, setPendingCompleteOrder] = useState<LenhCat | null>(null);
+  const [confirmCompleteLoading, setConfirmCompleteLoading] = useState(false);
   // Mặc định luôn là Dạng Danh Sách theo yêu cầu của anh Cường
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [expandedMauCD, setExpandedMauCD] = useState<string | null>(null);
@@ -400,11 +402,33 @@ export default function LenhCatPage() {
 
   const handleChangeOrderStatus = async (lc: LenhCat, tt: TrangThaiLenhCat) => {
     if (tt === lc.trangThai) return;
+    if (tt === "HoanThanh") {
+      setPendingCompleteOrder(lc);
+      return;
+    }
     if (shouldConfirmForwardToToCat(tt, lc.trangThai)) {
       setPendingForwardAction({ lc, targetStatus: tt });
       return;
     }
     await capNhatTrangThai(lc.id, tt, user);
+  };
+
+  const handleConfirmCompleteOrder = async () => {
+    if (!pendingCompleteOrder || confirmCompleteLoading) return;
+    const lc = pendingCompleteOrder;
+    setConfirmCompleteLoading(true);
+    try {
+      await capNhatTrangThai(lc.id, "HoanThanh", user);
+      toast.success(`🎉 Đã chốt Hoàn thành toàn bộ quy trình cho ${lc.id}`, {
+        description: "Lệnh đã được đồng bộ lên Supabase, chuyển vào mục Hoàn thành ở Lệnh cắt và mục Đã hoàn thành tại tất cả các khâu đến Hoàn Thiện Tổng Hợp.",
+        duration: 6000,
+      });
+      setPendingCompleteOrder(null);
+    } catch {
+      // capNhatTrangThai đã rollback và hiển thị lỗi Supabase
+    } finally {
+      setConfirmCompleteLoading(false);
+    }
   };
 
   const handleConfirmForwardToToCat = async () => {
@@ -890,6 +914,22 @@ export default function LenhCatPage() {
             ? "Chuyển thẳng & Trừ kho"
             : "Đồng ý chuyển khâu"
         }
+        cancelLabel="Huỷ"
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingCompleteOrder)}
+        onClose={() => !confirmCompleteLoading && setPendingCompleteOrder(null)}
+        onConfirm={() => { void handleConfirmCompleteOrder(); }}
+        loading={confirmCompleteLoading}
+        variant="info"
+        title="Xác nhận Hoàn thành toàn bộ lệnh cắt?"
+        description={
+          pendingCompleteOrder
+            ? `Lệnh ${pendingCompleteOrder.id}${pendingCompleteOrder.tenSP ? ` (${pendingCompleteOrder.tenSP})` : ""} sẽ chuyển sang trạng thái Hoàn thành đến tận bước Hoàn Thiện Tổng Hợp.\n\n• Lưu đồng bộ trạng thái lệnh và toàn bộ công đoạn lên Supabase.\n• Lệnh chuyển sang mục Hoàn thành trên tab Lệnh cắt.\n• Tất cả các khâu (Cắt, In/Thêu, May, QC, Khuy nút, Ủi, Đóng gói, Hoàn thiện) vẫn giữ lệnh này tại mục Đã hoàn thành để tra cứu & đối soát.`
+            : ""
+        }
+        confirmLabel="Xác nhận Hoàn thành"
         cancelLabel="Huỷ"
       />
     </div>

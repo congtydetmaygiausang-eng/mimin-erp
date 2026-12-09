@@ -61,10 +61,11 @@ export default function UiInTheuPage() {
     }) || [];
   }
 
-  // Ổ KHÓA: Chỉ hiển thị Lệnh cắt đã qua Nhập/DaTao, có khâu In/Thêu, và Cắt ĐÃ XONG
+  // Ổ KHÓA: Chỉ hiển thị Lệnh cắt đã qua Nhập/DaTao, có khâu In/Thêu, và Cắt ĐÃ XONG (hoặc toàn lệnh đã HoanThanh -> nằm trong Đã hoàn thành)
   const lcCoIntd = dsLenhCat.filter(isOrderEligibleForInTheu).filter(lc => {
     const intdPCs = getIntdPC(lc);
     if (intdPCs.length === 0) return false;
+    if (lc.trangThai === "HoanThanh") return true;
     return intdPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
   });
 

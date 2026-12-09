@@ -26,6 +26,7 @@ export function resolveInTheuStageStatus(
   lc: Pick<LenhCat, "trangThai">,
   pc?: Pick<CongDoanItem, "trangThaiCD"> | null
 ): TrangThaiCongDoan {
+  if (lc.trangThai === "HoanThanh") return "hoan_thanh";
   const rawTT = pc?.trangThaiCD as TrangThaiCongDoan | undefined;
   if (
     rawTT === "dang_lam" ||
@@ -36,7 +37,6 @@ export function resolveInTheuStageStatus(
   ) {
     return rawTT;
   }
-  if (lc.trangThai === "HoanThanh") return "hoan_thanh";
   return "cho_giao";
 }
 
