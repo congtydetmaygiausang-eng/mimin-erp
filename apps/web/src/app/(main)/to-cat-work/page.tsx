@@ -5,17 +5,17 @@
 // Xem lệnh cắt được giao, cập nhật trạng thái, xem sơ đồ cắt
 
 import { useStageColorInput } from "@/lib/use-stage-color-input";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Scissors, Package, Calendar, FileText, CheckCircle2, Clock, AlertTriangle, Eye, Ruler, ImageIcon, PenTool } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { buildChiTietMauFromSizes, soLuongDatCuaCongDoan } from "@/lib/data/cong-doan-helper";
+import { soLuongDatCuaCongDoan } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage } from "@/lib/production-stage-order";
 import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
+import { computeToCatMetrics, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
+import { reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { usePhanCong } from "@/lib/data/cong-no-store";
-import { useKho } from "@/lib/data/kho-store";
-import { KHO_VAI, KHO_VAT_TU } from "@/lib/data/real-data";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
@@ -27,14 +27,14 @@ import { canAccessStage } from "@/lib/account-access";
 import { can } from "@/lib/permissions";
 
 export default function CongViecCatPage() {
-  const { dsLenhCat, capNhatCongDoan, capNhatTrangThai, suaLenhCat, xoaLenhCat } = useLenhCat();
+  const { dsLenhCat, capNhatCongDoan, suaLenhCat, xoaLenhCat } = useLenhCat();
   const { themPhanCong } = usePhanCong();
-  const { themGiaoDich } = useKho();
   const { user } = useSession();
 
   const [modalGiaCong, setModalGiaCong] = useState<{ id: string, type: "ao" | "quan" } | null>(null);
   const [modalTyLeMau, setModalTyLeMau] = useState<{ id: string, mauIdx: number } | null>(null);
   const [viewDetailId, setViewDetailId] = useState<string | null>(null);
+  const receivingIdsRef = useRef<Set<string>>(new Set());
   const { selectedMau, setSelectedMau, handleSaveColorBatch } = useStageColorInput();
 
   function getPhanCongCat(lc: any) {
@@ -91,122 +91,91 @@ export default function CongViecCatPage() {
   const tongSLChuaCat = lcCoCat.reduce((s, lc) => {
     const pc = getPhanCongCat(lc);
     if (!pc || pc.trangThaiCD === "hoan_thanh") return s;
-    return s + (lc.tongSL || 0);
+    const m = computeToCatMetrics(lc, pc);
+    return s + Math.max(0, (lc.tongSL || 0) - m.slCatThucTe);
   }, 0);
 
-  function handleNhanViec(lc: any) {
+  async function handleNhanViec(lc: LenhCat) {
+    if (receivingIdsRef.current.has(lc.id)) return;
     const pc = getPhanCongCat(lc);
     if (!pc) return;
-    capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
-    capNhatTrangThai(lc.id, "DangCat", null);
+    receivingIdsRef.current.add(lc.id);
 
-    // Tự động xuất kho vải & phụ liệu.
-    // Công thức: định mức × SL DỰ KIẾN CỦA TỪNG MÀU × (1 + hao hụt%).
-    // KHÔNG dùng lc.tongSL cho mỗi màu - làm vậy lệnh 2 màu sẽ trừ vải gấp đôi,
-    // 3 màu gấp ba (mỗi màu trừ theo tổng SL của cả lệnh).
     try {
-      const ngay = new Date().toISOString().split("T")[0];
-      const nguoiThucHien = user?.name || "Tổ Cắt";
-      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const today = new Date().toISOString().slice(0, 10);
+      const hasCatInOrder = Array.isArray(lc.phanCong) && lc.phanCong.some(isCuttingStage);
+      const basePhanCong = hasCatInOrder
+        ? lc.phanCong
+        : [
+            {
+              ...pc,
+              id: pc.id || "cat",
+              tenCongDoan: pc.tenCongDoan || "Cắt",
+              loaiNguoi: pc.loaiNguoi || "noi_bo",
+              nguoiMa: pc.nguoiMa || lc.phuTrachCat || "XUONG_NHA",
+              nguoiTen: pc.nguoiTen || "Xưởng nhà",
+              donGia: pc.donGia || 0,
+              soLuong: lc.tongSL,
+              thanhTien: 0,
+              daThanhToan: 0,
+              conLai: 0,
+              trangThaiTT: "chua_tra",
+              trangThaiCD: "dang_lam",
+              ngayNhanViec: today,
+            } as any,
+            ...(lc.phanCong || []),
+          ];
 
-      // 1. Xuất vải
-      lc.dsMau?.forEach((mau: any) => {
-        const slMau = mau.slDuKien || 0;
-        if (!slMau) return;
-        const haoHut = mau.haoHut ?? 5; // % hao hụt mặc định 5%
+      const nextPhanCong = basePhanCong.map((stageItem: any) =>
+        stageItem.id === pc.id || isCuttingStage(stageItem)
+          ? {
+              ...stageItem,
+              trangThaiCD: "dang_lam" as TrangThaiCongDoan,
+              ngayNhanViec: stageItem.ngayNhanViec || today,
+            }
+          : stageItem
+      );
 
-        if (mau.maVai && mau.dinhMuc) {
-          const vai = KHO_VAI.find((v) => v.maVT === mau.maVai);
-          const soLuong = round2(mau.dinhMuc * slMau * (1 + haoHut / 100));
-          const donGia = vai?.donGia || 0;
-          themGiaoDich({
-            ngay, loai: "XUAT", loaiKho: "vai", maVT: mau.maVai, tenVT: vai?.tenVT || `Vải ${mau.ten}`,
-            soLuong,
-            donVi: vai?.dvt || "kg", donGia, thanhTien: round2(soLuong * donGia),
-            nguonNhap: `Lệnh cắt ${lc.id}`,
-            nguoiThucHien, ghiChu: `Xuất tự động LC ${lc.id} - màu ${mau.ten}: ${slMau} SP × ${mau.dinhMuc} + ${haoHut}% hao hụt`
-          });
-        }
-        if (mau.maVaiQuan && mau.dinhMucQuan) {
-          const vaiQuan = KHO_VAI.find((v) => v.maVT === mau.maVaiQuan);
-          const soLuong = round2(mau.dinhMucQuan * slMau * (1 + haoHut / 100));
-          const donGia = vaiQuan?.donGia || 0;
-          themGiaoDich({
-            ngay, loai: "XUAT", loaiKho: "vai", maVT: mau.maVaiQuan, tenVT: vaiQuan?.tenVT || `Vải Quần ${mau.ten}`,
-            soLuong,
-            donVi: vaiQuan?.dvt || "kg", donGia, thanhTien: round2(soLuong * donGia),
-            nguonNhap: `Lệnh cắt ${lc.id}`,
-            nguoiThucHien, ghiChu: `Xuất tự động (Quần) LC ${lc.id} - màu ${mau.ten}: ${slMau} SP × ${mau.dinhMucQuan} + ${haoHut}% hao hụt`
-          });
-        }
+      // Đối soát & trừ kho live trên Supabase theo bangCOGS.khoDaTru / phuLieuDaTru (idempotent, chống trừ đúp)
+      const stockResult = await reconcileLenhCatStockOnTransition({
+        lc,
+        nguoiThucHien: user?.email || user?.name || "Tổ Cắt",
       });
 
-      // 2. Xuất phụ liệu (số lượng đã là tổng cho cả lệnh, không nhân theo màu)
-      lc.dsPhuLieu?.forEach((pl: any) => {
-        if (pl.maPL && pl.soLuong) {
-          const vt = KHO_VAT_TU.find((v) => v.maVT === pl.maPL);
-          const donGia = vt?.donGia || pl.donGia || 0;
-          themGiaoDich({
-            ngay, loai: "XUAT", loaiKho: "phu-lieu", maVT: pl.maPL, tenVT: pl.tenPL,
-            soLuong: pl.soLuong,
-            donVi: vt?.dvt || pl.dvt || "cái", donGia, thanhTien: round2(pl.soLuong * donGia),
-            nguonNhap: `Lệnh cắt ${lc.id}`,
-            nguoiThucHien, ghiChu: `Xuất tự động cho LC ${lc.id}`
-          });
-        }
-      });
+      const patchPayload: Partial<LenhCat> = {
+        phanCong: nextPhanCong,
+        trangThai: lc.trangThai === "HoanThanh" ? "HoanThanh" : "DangCat",
+      };
+      if (stockResult.hasChanges) {
+        patchPayload.bangCOGS = {
+          ...(lc.bangCOGS || {}),
+          ...(stockResult.nextKhoDaTru !== undefined ? { khoDaTru: stockResult.nextKhoDaTru } : {}),
+          ...(stockResult.nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: stockResult.nextPhuLieuDaTru } : {}),
+        } as any;
+      }
 
-      toast.success(`✂️ Đã nhận việc và tự động xuất vật tư cho: ${lc.id}`);
-    } catch (e) {
-      toast.error(`⚠️ Có lỗi khi xuất kho tự động!`);
-    }
-  }
-
-  async function handleHoanThanh(lc: any, newDsMau?: any[], totalThucTe?: number, bangChungURLs?: string[], chuKy?: string) {
-    const pc = getPhanCongCat(lc);
-    if (!pc) return;
-
-    const targetLc = newDsMau ? { ...lc, dsMau: newDsMau } : lc;
-    const derivedChiTietMau = buildChiTietMauFromSizes(targetLc, pc.id);
-    const effectiveChiTietMau = derivedChiTietMau.length > 0 ? derivedChiTietMau : (pc.chiTietMau || []);
-    const slFromColors = effectiveChiTietMau.reduce((s: number, m: any) => s + (Number(m?.soLuongDat) || 0), 0);
-    const hasCatInOrder = Array.isArray(lc.phanCong) && lc.phanCong.some(isCuttingStage);
-
-    if (newDsMau && typeof totalThucTe === 'number') {
-      try {
-        const patch: Partial<LenhCat> = { dsMau: newDsMau, tongSLThucTe: totalThucTe };
-        if (!hasCatInOrder) {
-          patch.phanCong = [{ ...pc, id: pc.id || "cat", tenCongDoan: pc.tenCongDoan || "Cắt", loaiNguoi: pc.loaiNguoi || "noi_bo", nguoiMa: pc.nguoiMa || lc.phuTrachCat || "XUONG_NHA", nguoiTen: pc.nguoiTen || "Xưởng nhà", donGia: pc.donGia || 0, soLuong: totalThucTe, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", trangThaiCD: "dang_lam" } as any, ...(lc.phanCong || [])];
-        }
-        await suaLenhCat(lc.id, patch, user as any);
-        const saved = await capNhatCongDoan(lc.id, pc.id, {
-          trangThaiCD: "hoan_thanh",
-          soLuongHoanThanh: totalThucTe,
-          soLuongDatCuoi: totalThucTe,
-          ...(effectiveChiTietMau.length > 0 ? { chiTietMau: effectiveChiTietMau } : {}),
-          ...(bangChungURLs?.length ? { bangChungURLs } : {}),
-          ...(chuKy ? { chuKy } : {})
+      if (user) {
+        await suaLenhCat(lc.id, patchPayload, user as any);
+      } else {
+        await capNhatCongDoan(lc.id, pc.id, {
+          trangThaiCD: "dang_lam",
+          trangThai: lc.trangThai === "HoanThanh" ? "HoanThanh" : "DangCat",
         });
-        if (saved) toast.success(`✅ Lưu thông số và hoàn thành: ${totalThucTe} SP`);
-      } catch (err: any) {
-        toast.error("Lỗi khi lưu Lệnh cắt: " + (err?.message || "Không xác định"));
       }
-    } else {
-      const sl = totalThucTe || (slFromColors > 0 ? slFromColors : 0) || lc.tongSLThucTe || lc.tongSL;
-      if (!hasCatInOrder) {
-        await suaLenhCat(lc.id, {
-          phanCong: [{ ...pc, id: pc.id || "cat", tenCongDoan: pc.tenCongDoan || "Cắt", loaiNguoi: pc.loaiNguoi || "noi_bo", nguoiMa: pc.nguoiMa || lc.phuTrachCat || "XUONG_NHA", nguoiTen: pc.nguoiTen || "Xưởng nhà", donGia: pc.donGia || 0, soLuong: sl, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", trangThaiCD: "dang_lam" } as any, ...(lc.phanCong || [])]
-        }, user as any);
+
+      const exportedList = [...stockResult.daXuatVai, ...stockResult.daXuatPhuLieu];
+      if (exportedList.length > 0) {
+        toast.success(`✂️ Đã nhận việc & xuất kho tự động cho ${lc.id}:\n• ${exportedList.join("\n• ")}`, { duration: 7000 });
+      } else {
+        toast.success(`✂️ Đã nhận việc lệnh cắt ${lc.id} (vật tư đã được đối soát đủ).`);
       }
-      const saved = await capNhatCongDoan(lc.id, pc.id, {
-        trangThaiCD: "hoan_thanh",
-        soLuongHoanThanh: sl,
-        soLuongDatCuoi: sl,
-        ...(effectiveChiTietMau.length > 0 ? { chiTietMau: effectiveChiTietMau } : {}),
-        ...(bangChungURLs?.length ? { bangChungURLs } : {}),
-        ...(chuKy ? { chuKy } : {})
-      });
-      if (saved) toast.success(`✅ Chuyển tiếp thành công: ${sl} SP`);
+      if (stockResult.loi.length > 0) {
+        toast.warning(`⚠️ Lưu ý tồn kho ${lc.id}:\n• ${stockResult.loi.join("\n• ")}`, { duration: 9000 });
+      }
+    } catch (e: any) {
+      toast.error(`⚠️ Lỗi khi nhận việc / đối soát kho: ${e?.message || "Không xác định"}`);
+    } finally {
+      receivingIdsRef.current.delete(lc.id);
     }
   }
 
@@ -338,7 +307,7 @@ export default function CongViecCatPage() {
         onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onGiaCongClick={(lc, type) => setModalGiaCong({ id: lc.id, type: type || "ao" })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
-        onReceiveStageClick={(lc) => handleNhanViec(lc)}
+        onReceiveStageClick={(lc) => { void handleNhanViec(lc); }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         onDeleteClick={async (lc) => {
           const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
@@ -510,7 +479,7 @@ export default function CongViecCatPage() {
                   <div className="flex flex-col sm:flex-row gap-2 pt-3 border-t border-slate-100">
                     {tt === "cho_giao" && (
                       <button
-                        onClick={() => handleNhanViec(lc)}
+                        onClick={() => { void handleNhanViec(lc); }}
                         className="flex-1 py-2.5 rounded-xl bg-sky-500 text-white font-bold text-sm hover:bg-sky-600 transition-colors flex items-center justify-center gap-1.5 shadow-sm shadow-sky-200"
                       >
                         <Scissors className="w-4 h-4" /> Bắt đầu cắt & Xuất kho
@@ -571,7 +540,7 @@ export default function CongViecCatPage() {
                     })()}
                     {tt === "co_loi" && (
                       <button
-                        onClick={() => handleNhanViec(lc)}
+                        onClick={() => { void handleNhanViec(lc); }}
                         className="flex-1 py-2 rounded-xl bg-amber-500 text-white font-bold text-sm hover:bg-amber-600 flex items-center justify-center gap-1.5"
                       >
                         <Clock className="w-4 h-4" /> Làm lại
@@ -612,24 +581,35 @@ export default function CongViecCatPage() {
             lc={activeTyLeLC}
             mauIdx={modalTyLeMau.mauIdx}
             onClose={() => setModalTyLeMau(null)}
-            onSave={(mauIdx, newTyLe, tongDuCat) => {
+            onSave={async (mauIdx, newTyLe, tongDuCat, fixedPhanCong) => {
               const newDsMau = [...(activeTyLeLC.dsMau || [])];
-              newDsMau[mauIdx] = { ...newDsMau[mauIdx], tyLeSizeChiTiet: { ...newDsMau[mauIdx].tyLeSizeChiTiet, ...newTyLe } };
+              newDsMau[mauIdx] = {
+                ...newDsMau[mauIdx],
+                tyLeSizeChiTiet: { ...newDsMau[mauIdx].tyLeSizeChiTiet, ...newTyLe },
+              };
 
-              let totalThucTe = 0;
-              newDsMau.forEach(mau => {
-                if (mau.tyLeSizeChiTiet) {
-                  const catKey = Object.keys(mau.tyLeSizeChiTiet).find(k => k.toLowerCase().includes("cat"));
-                  if (catKey && mau.tyLeSizeChiTiet[catKey]) {
-                    totalThucTe += mau.tyLeSizeChiTiet[catKey].reduce((sum: number, sz: any) => sum + (sz.sl || 0), 0);
-                  }
-                }
-              });
+              const synced = syncCuttingStageFromSizes(
+                activeTyLeLC,
+                newDsMau,
+                fixedPhanCong && fixedPhanCong.length > 0 ? fixedPhanCong : undefined
+              );
 
-              suaLenhCat(activeTyLeLC.id, { dsMau: newDsMau, tongSLThucTe: totalThucTe }, user as any);
+              await suaLenhCat(
+                activeTyLeLC.id,
+                {
+                  dsMau: synced.dsMau,
+                  phanCong: synced.phanCong,
+                  tongSLThucTe: synced.tongSLThucTe,
+                },
+                user as any
+              );
+              toast.success(`Đã lưu SL cắt (${synced.tongSLThucTe.toLocaleString("vi-VN")} SP) và đồng bộ về Lệnh cắt!`);
+              if (synced.emptyColorNamesCount > 0) {
+                toast.warning(`Lưu ý: Lệnh ${activeTyLeLC.id} còn ${synced.emptyColorNamesCount} màu chưa có tên — nên bổ sung ở tab Lệnh cắt.`);
+              }
 
               if (tongDuCat && tongDuCat > 0) {
-                const confirmPenalty = confirm(`Cảnh báo: Khâu gia công sau đang có số lượng lớn hơn khâu Cắt ${tongDuCat} SP (Màu: ${newDsMau[mauIdx].ten}).\n\nBạn có muốn tự động tạo lệnh Trừ tiền (Phạt thất thoát vải) đối với Tổ Cắt không?`);
+                const confirmPenalty = confirm(`Cảnh báo: Khâu gia công sau đang có số lượng lớn hơn khâu Cắt ${tongDuCat} SP (Màu: ${newDsMau[mauIdx].ten || `#${mauIdx + 1}`}).\n\nBạn có muốn tự động tạo lệnh Trừ tiền (Phạt thất thoát vải) đối với Tổ Cắt không?`);
                 if (confirmPenalty) {
                   const catPC = getPhanCongCat(activeTyLeLC) as any;
                   if (catPC && catPC.nguoiMa) {

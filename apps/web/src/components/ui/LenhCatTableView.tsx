@@ -24,6 +24,7 @@ import { inPhieuLenhCatA4 } from "@/lib/phieu-lenh-cat-print";
 import ChonPhieuInModal from "./ChonPhieuInModal";
 import { LenhCatSummaryModal, type LenhCatSummaryView } from "@/app/(main)/lenh-cat/components/LenhCatSummaryModal";
 import { resolveInTheuCellState } from "@/lib/in-theu-display";
+import { computeToCatMetrics, resolveToCatStageStatus } from "@/lib/to-cat-logic";
 
 export type StageKey =
   | "lenh-cat"
@@ -248,14 +249,11 @@ export function LenhCatListView({
       return false;
     });
 
-    // Tính SL thực tế cắt (Single source of truth)
-    const slCatThucTe = (lc.dsMau || []).reduce((sum, m) => {
-      if (m.slThucTe) return sum + m.slThucTe;
-      if (m.phanBoSize && m.phanBoSize.length > 0) {
-        return sum + m.phanBoSize.reduce((s, b) => s + (b.sl || 0), 0);
-      }
-      return sum + (m.slDuKien || 0);
-    }, 0) || lc.tongSL;
+    // Tính SL thực tế cắt (Single source of truth - tuyệt đối không dùng SL dự kiến làm SL đạt Tổ Cắt)
+    const catMetrics = computeToCatMetrics(lc, stage === "cat" ? pc : undefined);
+    const slCatThucTe = catMetrics.slCatThucTe;
+    const hasCatEntered = catMetrics.hasCatEntered;
+    const emptyColorNamesCount = catMetrics.emptyColorNamesCount;
 
     // SL Đạt của khâu (riêng QC khi chưa chốt thì preview theo tổ May đã báo cáo)
     let slHoanThanh = pc?.soLuongHoanThanh ?? (pc?.trangThaiCD === "hoan_thanh" ? (pc?.soLuong || slCatThucTe) : 0);
@@ -279,6 +277,8 @@ export function LenhCatListView({
       else if (lc.trangThai === "HoanThanh") tt = "hoan_thanh";
       else if (lc.trangThai === "ChuyenTiep") tt = "dang_lam";
       else tt = "cho_giao";
+    } else if (stage === "cat") {
+      tt = resolveToCatStageStatus(lc, pc);
     } else {
       const rawTT = pc?.trangThaiCD as any;
       if (rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao") {
@@ -290,21 +290,11 @@ export function LenhCatListView({
       }
     }
 
-    const hasCatEntered = (lc.dsMau || []).some((m) => {
-      if (m.slThucTe && m.slThucTe > 0) return true;
-      const catKey = Object.keys(m.tyLeSizeChiTiet || {}).find(
-        (k) =>
-          k.toLowerCase().includes("cat") ||
-          (lc.phanCong?.find((p: any) => p.id === k)?.tenCongDoan || "").toLowerCase().includes("cắt")
-      );
-      if (!catKey) return false;
-      return (m.tyLeSizeChiTiet![catKey] || []).reduce((s, b) => s + (b.sl || 0), 0) > 0;
-    });
-
     return {
       pc,
       slCatThucTe,
       hasCatEntered,
+      emptyColorNamesCount,
       slHoanThanh,
       slLoi,
       lyDoLoi,
@@ -1268,6 +1258,15 @@ export function LenhCatListView({
                           >
                             {lc.tenSP}
                           </div>
+                          {(stage === "lenh-cat" || stage === "cat") && metrics.emptyColorNamesCount > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200"
+                              title="Có màu chưa nhập tên màu trong Lệnh cắt — nên cập nhật để tránh nhầm màu ở khâu sau"
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              Thiếu tên {metrics.emptyColorNamesCount} màu
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -1295,9 +1294,13 @@ export function LenhCatListView({
                       {/* SL Đạt */}
                       <td className="py-2.5 px-2 text-right">
                         {stage === "cat" ? (
-                          <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
-                            {metrics.slCatThucTe?.toLocaleString()}
-                          </span>
+                          metrics.hasCatEntered && metrics.slCatThucTe > 0 ? (
+                            <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
+                              {metrics.slCatThucTe.toLocaleString()}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-slate-300 text-xs" title="Chưa nhập số lượng cắt thực tế">—</span>
+                          )
                         ) : metrics.slHoanThanh > 0 || metrics.slLoi > 0 ? (
                           <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
                             {metrics.slHoanThanh?.toLocaleString()}

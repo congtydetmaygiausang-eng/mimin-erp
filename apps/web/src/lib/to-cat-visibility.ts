@@ -21,12 +21,23 @@ export function isLenhCatVisibleInToCat(lc: {
 }
 
 /**
- * Chỉ hỏi xác nhận "Có đồng ý chuyển khâu sang Tổ cắt không?" khi đang chuyển
- * sang trạng thái "ChuyenTiep" từ trạng thái khác (Bản nháp / Đã tạo / tạo mới).
+ * Bắt buộc hỏi xác nhận khi đẩy lệnh vào quy trình Tổ Cắt:
+ * - Chuyển vào "ChuyenTiep" từ trạng thái khác (Bản nháp / Đã tạo / Đang làm...)
+ * - Hoặc nhảy cóc trực tiếp từ Bản nháp / Đã tạo / chưa có trạng thái sang "DangCat"
+ *   (tránh vô tình bỏ qua bước Chuyển tiếp và Nhận việc xuất kho).
  */
 export function shouldConfirmForwardToToCat(
   targetStatus: TrangThaiLenhCat | string,
   currentStatus?: TrangThaiLenhCat | string | null
 ): boolean {
-  return targetStatus === "ChuyenTiep" && currentStatus !== "ChuyenTiep";
+  if (targetStatus === "ChuyenTiep" && currentStatus !== "ChuyenTiep") {
+    return true;
+  }
+  if (
+    targetStatus === "DangCat" &&
+    (!currentStatus || currentStatus === "Nhap" || currentStatus === "DaTao")
+  ) {
+    return true;
+  }
+  return false;
 }
