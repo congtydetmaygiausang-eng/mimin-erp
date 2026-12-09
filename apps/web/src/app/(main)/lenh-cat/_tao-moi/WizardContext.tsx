@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { type LoaiLenh, type LoaiSP, type TrangThaiLenhCat, type MauVai, type LenhCatPhuLieu, type PhanCongGiaCong, type ChiPhiCoDinh } from "@/lib/data/lenh-cat-store";
 import { DEFAULT_CHI_PHI_CO_DINH_FALLBACK } from "@/lib/mau-chi-phi-defaults";
 import { type UploadedFile } from "@/components/ui/ImageUploader";
@@ -113,6 +114,22 @@ const WizardContext = createContext<WizardContextType | undefined>(undefined);
 
 export function WizardProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<WizardState>(defaultState);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = localStorage.getItem("mimin_prefill_lenh_cat_wizard");
+    if (!raw) return;
+    localStorage.removeItem("mimin_prefill_lenh_cat_wizard");
+    try {
+      const parsed = JSON.parse(raw) as Partial<WizardState>;
+      if (parsed && typeof parsed === "object") {
+        setState((prev) => ({ ...prev, ...parsed }));
+        toast.success(`Đã nạp dữ liệu mã ${parsed.maSP || ""} từ KHSX — anh bổ sung thêm sơ đồ & thông tin còn thiếu nhé!`);
+      }
+    } catch {
+      // ignore invalid prefill JSON
+    }
+  }, []);
 
   const updateState = (updates: Partial<WizardState>) => {
     setState((prev) => ({ ...prev, ...updates }));
