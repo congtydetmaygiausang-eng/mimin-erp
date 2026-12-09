@@ -83,7 +83,7 @@ export function Header({
               onClick={onSyncBo}
               disabled={isSyncingBo}
               className="px-3.5 py-2 bg-emerald-600/80 hover:bg-emerald-600 text-white border border-emerald-400/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-sm cursor-pointer backdrop-blur-sm disabled:opacity-50"
-              title="Đồng bộ 28 màu bo cổ và 28 màu nút chuẩn theo 28 màu vải thành phẩm"
+              title="Đồng bộ bo cổ & nút theo màu vải đang có trong Kho Vải Thành Phẩm (bổ sung màu còn thiếu)"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-emerald-100 ${isSyncingBo ? "animate-spin" : ""}`} />
               <span>{isSyncingBo ? "Đang đồng bộ..." : "Đồng bộ Bo & Nút từ Vải TP"}</span>

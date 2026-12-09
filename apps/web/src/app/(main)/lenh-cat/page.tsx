@@ -36,7 +36,11 @@ export default function LenhCatPage() {
     ten: "",
     giaCong: buildDefaultGiaCongForModal("BoTru"),
   }));
-  const [newMauCP, setNewMauCP] = useState({ id: "", ten: "", chiPhi: { baoBi: 0, temNhan: 0, khauHao: 0 } });
+  const [newMauCP, setNewMauCP] = useState<{ id: string; ten: string; chiPhi: Record<string, number> }>({
+    id: "",
+    ten: "",
+    chiPhi: { "Bao bì": 0, "Tem nhãn": 0, "Khấu hao": 0 },
+  });
 
   const [showModal, setShowModal] = useState(false);
   const deletingIdsRef = useRef<Set<string>>(new Set());
@@ -386,7 +390,8 @@ export default function LenhCatPage() {
     setShowTaoMauCD(true);
   };
   const handleCreateCP = () => {
-    setNewMauCP({ id: "cp_" + Date.now(), ten: "", chiPhi: { baoBi: 0, temNhan: 0, khauHao: 0 } });
+    setCustomCostName("");
+    setNewMauCP({ id: "cp_" + Date.now(), ten: "", chiPhi: { "Bao bì": 0, "Tem nhãn": 0, "Khấu hao": 0 } });
     setShowTaoMauCP(true);
   };
 
@@ -529,10 +534,10 @@ export default function LenhCatPage() {
         onDeleteCP={(id) => { xoaMauChiPhi(id); toast.success("Đã xoá bảng giá"); }}
       />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2 px-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-slate-500">
-            Hiển thị: <b className="text-teal-700">{filteredLC.length}</b> / {filterTrangThai === "DA_AN" ? hiddenLenhCat.length : stats.tongLC} lệnh cắt
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1 px-0.5 sm:px-1">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+          <span className="text-xs font-bold text-slate-500 whitespace-nowrap">
+            Hiển thị: <b className="text-teal-700">{filteredLC.length}</b>/{filterTrangThai === "DA_AN" ? hiddenLenhCat.length : stats.tongLC} lệnh
             {filterTrangThai === "DA_AN" ? " (đang ẩn)" : ""}
           </span>
 
@@ -540,14 +545,14 @@ export default function LenhCatPage() {
             <button
               type="button"
               onClick={() => handleToggleSelectAll(!allVisibleSelected)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] sm:text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
             >
               {allVisibleSelected ? (
                 <CheckSquare className="w-3.5 h-3.5 text-teal-600" />
               ) : (
                 <Square className="w-3.5 h-3.5 text-slate-400" />
               )}
-              {allVisibleSelected ? "Bỏ chọn tất cả" : `Chọn tất cả (${filteredLC.length})`}
+              {allVisibleSelected ? "Bỏ chọn" : `Chọn tất cả (${filteredLC.length})`}
             </button>
           )}
 

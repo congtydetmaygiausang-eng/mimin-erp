@@ -77,6 +77,47 @@ function ButtonClothIcon({ className }: { className?: string }) {
   );
 }
 
+export function inferMaterialCategory(
+  maMau?: string | null,
+  tenMau?: string | null,
+  loai?: string | null
+): "bo_co" | "nut" | "kho_vai" | "phu_lieu" {
+  const m = (maMau || "").trim().toUpperCase();
+  const t = (tenMau || "").trim().toLowerCase();
+  const l = (loai || "").trim().toLowerCase();
+
+  if (
+    l.includes("vải") ||
+    l.includes("vai") ||
+    m.startsWith("VAI-") ||
+    m.startsWith("V-")
+  ) {
+    return "kho_vai";
+  }
+  if (
+    m.startsWith("BO-") ||
+    m.startsWith("BT-") ||
+    l.includes("bo cổ") ||
+    l === "bo" ||
+    t.startsWith("bo ") ||
+    t.includes("bo cổ") ||
+    t.includes("bo trơn")
+  ) {
+    return "bo_co";
+  }
+  if (
+    m.startsWith("NUT-") ||
+    m.startsWith("N-") ||
+    l.includes("nút") ||
+    l.includes("nut") ||
+    t.startsWith("nút ") ||
+    t.startsWith("nut ")
+  ) {
+    return "nut";
+  }
+  return "phu_lieu";
+}
+
 /**
  * Kiểm tra xem một đường dẫn hình ảnh có phải là ảnh thực tế (ảnh swatch / ảnh upload)
  * hay chỉ là ảnh placeholder logo "M" (/icons/icon-192.png)
@@ -359,14 +400,18 @@ export function getPhuLieuIconConfig(ma: string = "", ten: string = "", loai: st
 export function MaterialThumbnail({
   maMau = "",
   tenMau = "",
-  category = "phu_lieu",
+  category,
   loai = "",
   mauSac = "",
   hinhAnh,
   size = "md",
   className = "",
 }: MaterialThumbnailProps) {
-  const hasRealImage = isRealMaterialImage(hinhAnh, category);
+  const effectiveCategory =
+    category && category !== "phu_lieu"
+      ? category
+      : inferMaterialCategory(maMau, tenMau, loai);
+  const hasRealImage = isRealMaterialImage(hinhAnh, effectiveCategory);
 
   // Kích thước container
   const sizeClasses = {
@@ -394,7 +439,7 @@ export function MaterialThumbnail({
   }
 
   // Xử lý icon riêng cho Bo Cổ khi chưa có ảnh
-  if (category === "bo_co") {
+  if (effectiveCategory === "bo_co") {
     return (
       <div
         className={`relative flex shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-teal-300 dark:border-teal-700 bg-gradient-to-br from-teal-100 via-emerald-50 to-teal-200/80 dark:from-teal-950/60 dark:via-emerald-950/40 dark:to-teal-900/50 p-1 text-center shadow-2xs ${sizeClasses} ${className}`}
@@ -408,7 +453,7 @@ export function MaterialThumbnail({
   }
 
   // Xử lý icon riêng cho Nút khi chưa có ảnh
-  if (category === "nut") {
+  if (effectiveCategory === "nut") {
     return (
       <div
         className={`relative flex shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-indigo-300 dark:border-indigo-700 bg-gradient-to-br from-indigo-100 via-blue-50 to-indigo-200/80 dark:from-indigo-950/60 dark:via-blue-950/40 dark:to-indigo-900/50 p-1 text-center shadow-2xs ${sizeClasses} ${className}`}
@@ -422,7 +467,7 @@ export function MaterialThumbnail({
   }
 
   // Xử lý icon riêng cho Kho Vải khi chưa có ảnh
-  if (category === "kho_vai") {
+  if (effectiveCategory === "kho_vai") {
     return (
       <div
         className={`relative flex shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-cyan-300 dark:border-cyan-700 bg-gradient-to-br from-cyan-100 via-sky-50 to-cyan-200/80 dark:from-cyan-950/60 dark:via-sky-950/40 dark:to-cyan-900/50 p-1 text-center shadow-2xs ${sizeClasses} ${className}`}
@@ -444,7 +489,7 @@ export function MaterialThumbnail({
       title={`${tenMau || maMau} (${cfg.label})`}
     >
       <div className={`flex items-center justify-center ${size === "sm" ? "" : "mb-0.5"}`}>
-        {React.cloneElement(cfg.icon as React.ReactElement, {
+        {React.cloneElement(cfg.icon as React.ReactElement<{ className?: string }>, {
           className: size === "sm" ? "w-4 h-4" : "w-5 h-5",
         })}
       </div>

@@ -46,6 +46,7 @@ import { useKho } from "@/lib/data/kho-store";
 
 // Extended UI model for NCC
 type NCC = {
+  id?: string;
   stt: number;
   ma_ncc: string;
   ten: string;
@@ -90,7 +91,8 @@ function cleanGhiChu(ghiChu: string = ""): string {
 function mapToUI(db: NhaCungCapModel, index: number): NCC {
   const bank = parseBankInfo(db.ghi_chu);
   return {
-    stt: index + 1,
+    id: db.id,
+    stt: db.stt && db.stt > 0 ? db.stt : index + 1,
     ma_ncc: db.ma_ncc || `NCC-${String(index + 1).padStart(3, "0")}`,
     ten: db.ten_ncc,
     vaiTro: db.loai || "Khác",
@@ -106,31 +108,35 @@ function mapToUI(db: NhaCungCapModel, index: number): NCC {
     rating: db.rating || 4,
     avatar: "",
     facebookUrl: db.facebook_url || "",
-    nganHang: db.ngan_hang || bank.nganHang || (index % 2 === 0 ? "Vietcombank" : "MB Bank"),
-    soTK: db.so_tk || bank.soTK || `99${db.sdt?.replace(/\D/g, "") || "888666"}`,
-    chuTK: db.chu_tk || bank.chuTK || db.ten_ncc,
+    nganHang: db.ngan_hang || bank.nganHang || "",
+    soTK: db.so_tai_khoan || bank.soTK || "",
+    chuTK: db.chu_tk || bank.chuTK || "",
     trangThai: db.trang_thai || "Đang hợp tác",
     danhMucChiTiet: db.danh_muc_chi_tiet || [],
   };
 }
 
 function mapToDB(ui: NCC): NhaCungCapModel {
-  let finalGhiChu = ui.ghiChu || "";
+  let finalGhiChu = cleanGhiChu(ui.ghiChu || "");
   if (ui.soTK && ui.nganHang) {
-    finalGhiChu = `${finalGhiChu} [NH: ${ui.nganHang} - ${ui.soTK} - ${ui.chuTK || ui.ten}]`.trim();
+    finalGhiChu = `${finalGhiChu} [NH: ${ui.nganHang.trim()} - ${ui.soTK.trim()} - ${(ui.chuTK || ui.ten).trim()}]`.trim();
   }
   return {
-    id: ui.ma_ncc || `NCC-${Date.now()}`,
-    ma_ncc: ui.ma_ncc || `NCC-${Date.now()}`,
-    ten_ncc: ui.ten,
+    id: ui.id || "",
+    stt: ui.stt,
+    ma_ncc: (ui.ma_ncc || `NCC-${Date.now()}`).trim().toUpperCase(),
+    ten_ncc: ui.ten.trim(),
     loai: ui.vaiTro,
-    sdt: ui.sdt,
-    email: ui.mail,
-    dia_chi: ui.diaChi,
+    sdt: ui.sdt.trim(),
+    email: ui.mail.trim(),
+    dia_chi: ui.diaChi.trim(),
     cong_no: ui.congNo,
     don_gia: ui.donGia,
-    mst: ui.maSoThue,
-    nguoi_lh: ui.nguoiLienHe,
+    mst: ui.maSoThue.trim(),
+    nguoi_lh: ui.nguoiLienHe.trim(),
+    ngan_hang: (ui.nganHang || "").trim(),
+    so_tai_khoan: (ui.soTK || "").trim(),
+    chu_tk: (ui.chuTK || "").trim(),
     ghi_chu: finalGhiChu,
     rating: ui.rating,
     han_muc: ui.hanMucNo || 0,
@@ -239,26 +245,49 @@ export default function NhaCungCapPage() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const handleSave = async (ncc: NCC) => {
-    let payload = ncc;
-    if (showForm?.mode === "add" && !ncc.ma_ncc) {
+  const handleSave = async (ncc: NCC): Promise<boolean> => {
+    let payload = {
+      ...ncc,
+      ma_ncc: (ncc.ma_ncc || "").trim().toUpperCase(),
+    };
+    const prevMa = showForm?.mode === "edit" ? showForm.ncc?.ma_ncc : undefined;
+
+    if (showForm?.mode === "add" && !payload.ma_ncc) {
       const maxCode = rawList.reduce((max, item) => {
         const value = Number(item.ma_ncc.match(/^NCC-(\d+)$/)?.[1] || 0);
         return Math.max(max, value);
       }, 0);
-      payload = { ...ncc, ma_ncc: `NCC-${String(maxCode + 1).padStart(3, "0")}` };
+      payload = { ...payload, ma_ncc: `NCC-${String(maxCode + 1).padStart(3, "0")}` };
     }
+
+    const isDuplicateCode = rawList.some((item) => {
+      const itemMa = item.ma_ncc.trim().toUpperCase();
+      if (prevMa && itemMa === prevMa.trim().toUpperCase()) return false;
+      return itemMa === payload.ma_ncc;
+    });
+    if (isDuplicateCode) {
+      toast.error(`Mã nhà cung cấp ${payload.ma_ncc} đã tồn tại, vui lòng nhập mã khác.`);
+      return false;
+    }
+
     const dbNCC = mapToDB(payload);
     if (showForm?.mode === "add") {
       const ok = await themNCC(dbNCC);
-      if (ok) toast.success(`Đã thêm đối tác ${payload.ma_ncc}: ${payload.ten}`);
-      else toast.error(`Không thể lưu NCC ${payload.ma_ncc} lên hệ thống`);
+      if (!ok) {
+        toast.error(`Không thể lưu NCC ${payload.ma_ncc} lên Supabase`);
+        return false;
+      }
+      toast.success(`Đã thêm đối tác ${payload.ma_ncc}: ${payload.ten}`);
     } else {
-      const ok = await suaNCC(dbNCC);
-      if (ok) toast.success(`Đã cập nhật đối tác: ${payload.ten}`);
-      else toast.error(`Không thể cập nhật đối tác: ${payload.ten}`);
+      const ok = await suaNCC(dbNCC, prevMa);
+      if (!ok) {
+        toast.error(`Không thể cập nhật đối tác: ${payload.ten}`);
+        return false;
+      }
+      toast.success(`Đã cập nhật đối tác: ${payload.ten}`);
     }
     setShowForm(null);
+    return true;
   };
 
   const handleDelete = async (ncc: NCC) => {
@@ -621,18 +650,26 @@ export default function NhaCungCapPage() {
                       <div className="flex items-center gap-1.5 min-w-0">
                         <CreditCard className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                         <div className="truncate">
-                          <span className="text-slate-500">{n.nganHang}: </span>
-                          <span className="font-mono font-bold text-teal-800 dark:text-teal-300">{n.soTK}</span>
+                          {n.soTK ? (
+                            <>
+                              <span className="text-slate-500">{n.nganHang || "Ngân hàng"}: </span>
+                              <span className="font-mono font-bold text-teal-800 dark:text-teal-300">{n.soTK}</span>
+                            </>
+                          ) : (
+                            <span className="text-slate-400 italic">Chưa có STK ngân hàng</span>
+                          )}
                         </div>
                       </div>
-                      <button
-                        onClick={() => copyText(n.soTK || "", n.ma_ncc + "-stk")}
-                        className="text-teal-700 hover:text-teal-900 font-semibold flex items-center gap-0.5 shrink-0 pl-1"
-                        title="Copy số tài khoản"
-                      >
-                        {copiedId === n.ma_ncc + "-stk" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                        <span>Copy</span>
-                      </button>
+                      {n.soTK && (
+                        <button
+                          onClick={() => copyText(n.soTK || "", n.ma_ncc + "-stk")}
+                          className="text-teal-700 hover:text-teal-900 font-semibold flex items-center gap-0.5 shrink-0 pl-1"
+                          title="Copy số tài khoản"
+                        >
+                          {copiedId === n.ma_ncc + "-stk" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          <span>Copy</span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Chỉ số tài chính & hạn mức nợ */}
@@ -825,19 +862,25 @@ export default function NhaCungCapPage() {
 
                       {/* Ngân hàng */}
                       <td className="p-3.5">
-                        <div className="font-semibold text-teal-800 dark:text-teal-300 text-[11px]">
-                          {n.nganHang}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                          <span>{n.soTK}</span>
-                          <button
-                            onClick={() => copyText(n.soTK || "", n.ma_ncc + "-t-stk")}
-                            className="text-slate-400 hover:text-slate-600"
-                            title="Copy STK"
-                          >
-                            {copiedId === n.ma_ncc + "-t-stk" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-2.5 h-2.5" />}
-                          </button>
-                        </div>
+                        {n.soTK ? (
+                          <>
+                            <div className="font-semibold text-teal-800 dark:text-teal-300 text-[11px]">
+                              {n.nganHang || "Ngân hàng"}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                              <span>{n.soTK}</span>
+                              <button
+                                onClick={() => copyText(n.soTK || "", n.ma_ncc + "-t-stk")}
+                                className="text-slate-400 hover:text-slate-600"
+                                title="Copy STK"
+                              >
+                                {copiedId === n.ma_ncc + "-t-stk" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-2.5 h-2.5" />}
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-slate-400 italic">Chưa có</span>
+                        )}
                       </td>
 
                       {/* Địa chỉ */}
@@ -960,8 +1003,9 @@ function NCCFormModal({
   mode: "add" | "edit";
   ncc?: NCC;
   onClose: () => void;
-  onSave: (n: NCC) => void;
+  onSave: (n: NCC) => Promise<boolean>;
 }) {
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<NCC>(
     ncc || {
       stt: 99,
@@ -980,7 +1024,7 @@ function NCCFormModal({
       rating: 4.5,
       avatar: "",
       facebookUrl: "",
-      nganHang: "Vietcombank (VCB)",
+      nganHang: "",
       soTK: "",
       chuTK: "",
       trangThai: "Đang hợp tác",
@@ -988,11 +1032,17 @@ function NCCFormModal({
     }
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!form.ten.trim()) return toast.error("Vui lòng nhập tên Nhà Cung Cấp");
     if (!form.sdt.trim()) return toast.error("Vui lòng nhập số điện thoại liên hệ");
-    onSave(form);
+    setSaving(true);
+    try {
+      await onSave(form);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1243,10 +1293,11 @@ function NCCFormModal({
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-700 hover:to-cyan-700 text-white shadow-md shadow-teal-500/25 transition flex items-center gap-2"
+              disabled={saving}
+              className="px-6 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-700 hover:to-cyan-700 text-white shadow-md shadow-teal-500/25 transition flex items-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               {mode === "add" ? <Plus className="w-4 h-4" /> : <Edit2 className="w-4 h-4" />}
-              {mode === "add" ? "Thêm Đối Tác" : "Lưu Thay Đổi"}
+              {saving ? "Đang lưu..." : mode === "add" ? "Thêm Đối Tác" : "Lưu Thay Đổi"}
             </button>
           </div>
         </form>

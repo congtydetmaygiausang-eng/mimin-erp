@@ -51,6 +51,8 @@ import {
   isStandardNutSku,
   mergeAccessoryInventory,
   parseAccessoryNote,
+  reconcileBoAndNutWithKhoVai,
+  type FabricSyncInput,
   type KhoAccessoryItem,
   type ParsedAccessoryNote,
   type RemoteKhoLightweightRow,
@@ -244,12 +246,12 @@ export default function KhoPhuLieuPage() {
     return parseAccessoryNote(ghiChu).imageUrl;
   };
 
-  // Hàm đồng bộ danh sách Bo & Nút theo 28 màu Vải thành phẩm
+  // Hàm đồng bộ danh sách Bo & Nút theo màu vải đang có trong Kho Vải Thành Phẩm (thiếu màu nào bổ sung màu đó)
   const dongBoBoTuKhoVai = async () => {
     setIsSyncingBo(true);
     try {
-      // 1. Lấy danh sách 28 loại vải từ Vải thành phẩm (Supabase hoặc local)
-      let dsVai: any[] = [];
+      // 1. Lấy danh sách vải đang có trong Kho Vải Thành Phẩm (Supabase hoặc local)
+      let dsVai: FabricSyncInput[] = [];
       if (isSupabaseEnabled && supabase) {
         const { data, error } = await supabase
           .from("kho")
@@ -257,7 +259,7 @@ export default function KhoPhuLieuPage() {
           .eq("loai", "Vai")
           .order("sku");
         if (!error && data && data.length > 0) {
-          dsVai = data;
+          dsVai = data as FabricSyncInput[];
         }
       }
       if (dsVai.length === 0) {
@@ -269,89 +271,56 @@ export default function KhoPhuLieuPage() {
             ten_vt: v.tenVT,
             mau_sac: v.mauSac,
             ghi_chu: v.ghiChu,
-            hinh_anh: (v as any).imageUrl || v.hinhAnh,
+            hinh_anh: (v as any).imageUrl || v.hinhAnh || "",
           }));
         }
       }
 
-      // Tạo map 28 bo & 28 nút theo vải
-      const standard28Bo = KHO_VAT_TU.filter((item) => /^BO-(0[1-9]|[12][0-9])$/.test(item.maVT));
-      const standard28Nut = KHO_VAT_TU.filter((item) => /^NUT-(0[1-9]|[12][0-9])$/.test(item.maVT));
-
-      const newBoList: KhoVai[] = standard28Bo.map((defaultBo, idx) => {
-        const vaiSku = defaultBo.maVT.replace("BO-", "VAI-");
-        const vaiItem = dsVai.find((v) => v.sku === vaiSku) || dsVai[idx];
-        const colorName = vaiItem?.mau_sac || vaiItem?.ten_vt || defaultBo.mauSac;
-        const img = vaiItem?.hinh_anh || readSharedImage(vaiItem?.ghi_chu) || defaultBo.hinhAnh;
-        return {
-          ...defaultBo,
-          tenVT: `Bo Cổ Trơn - ${colorName}`,
-          mauSac: colorName,
-          hinhAnh: img,
-          ghiChu: `Đồng bộ từ vải ${vaiSku} (${colorName})`,
-        };
+      const reconciled = reconcileBoAndNutWithKhoVai({
+        currentInventory: inventory,
+        standardCatalog: KHO_VAT_TU,
+        fabrics: dsVai,
+        deletedSkus: readDeletedSkus(),
+        remoteAllSkus,
       });
 
-      const newNutList: KhoVai[] = standard28Nut.map((defaultNut, idx) => {
-        const vaiSku = defaultNut.maVT.replace("NUT-", "VAI-");
-        const vaiItem = dsVai.find((v) => v.sku === vaiSku) || dsVai[idx];
-        const colorName = vaiItem?.mau_sac || vaiItem?.ten_vt || defaultNut.mauSac;
-        const img = vaiItem?.hinh_anh || readSharedImage(vaiItem?.ghi_chu) || defaultNut.hinhAnh;
-        return {
-          ...defaultNut,
-          tenVT: `Nút - ${colorName}`,
-          mauSac: colorName,
-          hinhAnh: img,
-          ghiChu: `Đồng bộ từ vải ${vaiSku} (${colorName})`,
-        };
-      });
+      setInventory(reconciled.nextInventory);
+      writeInventoryCache(reconciled.nextInventory);
 
-      // Lọc giữ toàn bộ phụ liệu khác (bao gồm cả mã PL-* thuộc loại Bo cổ / Nút) & tôn trọng danh sách đã xóa
-      const deletedSet = new Set(readDeletedSkus());
-      const otherItems = inventory.filter(
-        (item) =>
-          !deletedSet.has(item.maVT.trim().toUpperCase()) &&
-          !isStandardBoSku(item.maVT) &&
-          !isStandardNutSku(item.maVT) &&
-          !isLegacyReplacedAccessory(item)
-      );
-      const combined = mergeAccessoryInventory([...newBoList, ...newNutList, ...otherItems], KHO_VAT_TU, deletedSet);
-      setInventory(combined);
-      writeInventoryCache(combined);
-
-      // Cập nhật ảnh bo và nút
       const newImages: Record<string, string> = { ...inventoryImages };
-      [...newBoList, ...newNutList].forEach((item) => {
+      for (const sku of reconciled.skusToDeleteRemote) {
+        delete newImages[sku];
+      }
+      for (const item of reconciled.upsertedItems) {
         if (item.hinhAnh) newImages[item.maVT] = item.hinhAnh;
-      });
+      }
       setInventoryImages(newImages);
       writeImagesCache(newImages);
 
-      // Đồng bộ lên Supabase nếu có
+      // Đồng bộ lên Supabase nếu có (dọn mã thừa/đã xóa trước, sau đó upsert bo & nút còn hiệu lực)
       if (isSupabaseEnabled && supabase) {
-        for (const item of [...newBoList, ...newNutList]) {
-          const payload = {
-            sku: item.maVT,
-            ten_vt: item.tenVT,
-            loai: "Phu lieu",
-            loai_chi_tiet: item.loai,
-            mau_sac: item.mauSac,
-            dvt: item.dvt,
-            don_gia: item.donGia,
-            ton_kho: item.tonKho || 0,
-            ton_toi_thieu: item.tonToiThieu || 0,
-            so_cay_nhap: 0,
-            ton_cay: 0,
-            ty_le_hao_hut: 0,
-            kho: "Kho phụ liệu",
-            ghi_chu: JSON.stringify({ note: item.ghiChu, imageUrl: item.hinhAnh }),
-            updated_at: new Date().toISOString(),
-          };
-          await supabase.from("kho").upsert(payload, { onConflict: "sku" });
+        for (let i = 0; i < reconciled.skusToDeleteRemote.length; i += 50) {
+          const skuChunk = reconciled.skusToDeleteRemote.slice(i, i + 50);
+          await supabase.from("kho").delete().in("sku", skuChunk);
+        }
+        for (const item of reconciled.upsertedItems) {
+          await supabase
+            .from("kho")
+            .upsert(buildKhoPhuLieuUpdatePayload(item), { onConflict: "sku" });
+        }
+        if (reconciled.addedBoCount > 0) {
+          setRemoteAllSkus((prev) =>
+            Array.from(new Set([...prev, ...reconciled.upsertedItems.map((i) => i.maVT)]))
+          );
         }
       }
 
-      toast.success("Đã đồng bộ 28 màu Bo và 28 màu Nút chuẩn theo 28 màu vải thành phẩm!");
+      const parts = [
+        `cập nhật ${reconciled.updatedCount} mã Bo/Nút`,
+        reconciled.addedBoCount > 0 ? `bổ sung ${reconciled.addedBoCount} màu bo còn thiếu từ Kho Vải TP` : null,
+        reconciled.cleanedCount > 0 ? `dọn ${reconciled.cleanedCount} mã bo cũ thừa` : null,
+      ].filter(Boolean);
+      toast.success(`Đã đồng bộ theo Kho Vải Thành Phẩm: ${parts.join(", ")}!`);
     } catch (err: any) {
       console.error("Lỗi đồng bộ bo & nút:", err);
       toast.error(`Đồng bộ thất bại: ${err?.message || "Lỗi không xác định"}`);
@@ -821,7 +790,7 @@ export default function KhoPhuLieuPage() {
         if (sortBy === "giatri-desc") return gtB - gtA;
         if (sortBy === "dongia-desc") return (Number(b.donGia) || 0) - (Number(a.donGia) || 0);
         if (sortBy === "ten") return a.tenVT.localeCompare(b.tenVT, "vi");
-        return a.maVT.localeCompare(b.maVT, "vi");
+        return a.maVT.localeCompare(b.maVT, "vi", { numeric: true });
       });
   }, [inventory, search, filterLoai, filterDvt, filterTrangThai, sortBy, trangThaiMap]);
 

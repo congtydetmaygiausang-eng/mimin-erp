@@ -455,7 +455,9 @@ export function DatVatTuNhanhModal({
                             className="relative w-10 h-10 rounded-lg overflow-hidden border border-rose-200 bg-rose-50 cursor-zoom-in shrink-0"
                           >
                             <img src={line.hinhAnhVatTu} alt={line.tenVT} className="w-full h-full object-cover" />
-                            <span className="absolute bottom-0 inset-x-0 bg-rose-700/85 text-white text-[8px] font-bold text-center">Bo</span>
+                            <span className="absolute bottom-0 inset-x-0 bg-rose-700/85 text-white text-[8px] font-bold text-center">
+                              {line.nhom === "bo" ? "Bo" : line.nhom === "vai" ? "Vải" : "NVT"}
+                            </span>
                           </button>
                         )}
                       </div>

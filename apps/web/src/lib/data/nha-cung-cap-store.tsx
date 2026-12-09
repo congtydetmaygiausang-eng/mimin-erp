@@ -2,31 +2,30 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
 import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
-import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled, enqueueSupabaseRead, markSupabaseFailure, recordSupabaseSuccess } from "@/lib/supabase/client";
-import { NCCS, formatVNDShort } from "@/lib/data/real-data";
-import { toast } from "sonner";
+import {
+  supabase,
+  isSupabaseEnabled,
+  enqueueSupabaseRead,
+  markSupabaseFailure,
+  recordSupabaseSuccess,
+} from "@/lib/supabase/client";
+import { NCCS } from "@/lib/data/real-data";
+import {
+  buildNhaCungCapWritePayload,
+  fromDBNhaCungCap,
+  isSupplierDBRow,
+  isUuidString,
+  normalizeNccStatus,
+  type LoaiNccSanXuatVai,
+  type NhaCungCapModel,
+} from "./nha-cung-cap-utils";
 
-export type NhaCungCapModel = {
-  id: string;
-  ma_ncc: string;
-  ten_ncc: string;
-  han_muc?: number; // P1 - 2026-08-07 - han muc cho no
-  loai: string;
-  dia_chi?: string;
-  sdt?: string;
-  email?: string;
-  mst?: string;
-  nguoi_lh?: string;
-  cong_no: number;
-  don_gia?: string;
-  ghi_chu?: string;
-  trang_thai?: string;
-  rating?: number; // P2 - 2026-08-07 - tach ra column rieng (truoc day luu trong ghi_chu text)
-  facebook_url?: string; // 2026-08-08 - them link FB
-  danh_muc_chi_tiet?: string[]; // 2026-08-18 - Danh muc chi tiet chon nhieu
+export {
+  fromDBNhaCungCap,
+  buildNhaCungCapWritePayload as toDBNhaCungCap,
+  type LoaiNccSanXuatVai,
+  type NhaCungCapModel,
 };
-
-export type LoaiNccSanXuatVai = "soi" | "det" | "nhuom";
 
 export function thuocNhomSanXuatVai(ncc: NhaCungCapModel, nhom: LoaiNccSanXuatVai): boolean {
   const source = [ncc.loai, ...(ncc.danh_muc_chi_tiet || [])]
@@ -39,74 +38,43 @@ export function thuocNhomSanXuatVai(ncc: NhaCungCapModel, nhom: LoaiNccSanXuatVa
   return source.includes("nhuom");
 }
 
-// Convert UI model to DB model
-export function toDBNhaCungCap(ncc: NhaCungCapModel) {
-  const stt = parseInt(ncc.ma_ncc.replace(/\D/g, "")) || 0;
-  return {
-    id: ncc.id,
-    stt: stt,
-    ma_ncc: ncc.ma_ncc,
-    ten_ncc: ncc.ten_ncc,
-    loai: ncc.loai || "Khác",
-    chuyen_mon: ncc.loai || "Khác", // Bắt buộc trên DB
-    nguoi_lh: ncc.nguoi_lh || "",
-    sdt: ncc.sdt || "",
-    email: ncc.email || "",
-    dia_chi: ncc.dia_chi || "",
-    ma_so_thue: ncc.mst || "",
-    trang_thai: ncc.trang_thai || "Đang hợp tác",
-    ghi_chu: ncc.ghi_chu || "",
-    han_muc: ncc.han_muc || 0,
-    cong_no: ncc.cong_no || 0,
-    don_gia: ncc.don_gia || "",
-    rating: ncc.rating || 4,
-    facebook_url: ncc.facebook_url || "", // 2026-08-08
-    danh_muc_chi_tiet: ncc.danh_muc_chi_tiet || [], // 2026-08-18
-  };
-}
-
-// Convert DB to UI
-export function fromDBNhaCungCap(row: any): NhaCungCapModel {
-  let rating = row.rating || 4;
-  if (!row.rating) {
-    const match = row.ghi_chu?.match(/Rating:\s*([\d.]+)/);
-    if (match) rating = parseFloat(match[1]);
-  }
-  return {
-    id: row.id,
-    ma_ncc: row.ma_ncc,
-    ten_ncc: row.ten_ncc,
-    han_muc: row.han_muc || 0,
-    loai: row.loai || row.chuyen_mon || "",
-    dia_chi: row.dia_chi || "",
-    sdt: row.sdt || "",
-    email: row.email || "",
-    mst: row.ma_so_thue || "",
-    nguoi_lh: row.nguoi_lh || "",
-    cong_no: row.cong_no || 0,
-    don_gia: row.don_gia || "",
-    ghi_chu: row.ghi_chu || "",
-    trang_thai: row.trang_thai || "",
-    rating,
-    facebook_url: row.facebook_url || "", // 2026-08-08
-    danh_muc_chi_tiet: Array.isArray(row.danh_muc_chi_tiet) ? row.danh_muc_chi_tiet : [], // 2026-08-18
-  };
-}
-
 type NhanCungCapContextType = {
   list: NhaCungCapModel[];
   themNCC: (ncc: NhaCungCapModel) => Promise<boolean>;
-  suaNCC: (ncc: NhaCungCapModel) => Promise<boolean>;
+  suaNCC: (ncc: NhaCungCapModel, prevMa?: string) => Promise<boolean>;
   xoaNCC: (ma_ncc: string) => Promise<boolean>;
   loading: boolean;
 };
 
 const Ctx = createContext<NhanCungCapContextType | null>(null);
 const STORAGE_KEY = "mimin_nha_cung_cap_v1";
+const DELETED_STORAGE_KEY = "mimin_nha_cung_cap_deleted_v1";
 
-// Default seed data
+function readDeletedCache(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(DELETED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((c) => String(c || "").trim().toUpperCase()).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeDeletedCache(codes: Iterable<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify(Array.from(new Set(codes))));
+  } catch {}
+}
+
+// Default seed data (fallback only when DB is unreachable and local cache is empty)
 const DEFAULT_SEED: NhaCungCapModel[] = NCCS.map((n, i) => ({
-  id: `NCC-${String(i + 1).padStart(3, "0")}`, // bắt buộc
+  id: `NCC-${String(i + 1).padStart(3, "0")}`,
+  stt: 101 + i,
   ma_ncc: `NCC-${String(i + 1).padStart(3, "0")}`,
   ten_ncc: n.ten,
   loai: n.vaiTro,
@@ -126,10 +94,17 @@ export function NhaCungCapProvider({ children }: { children: ReactNode }) {
   const [list, setList] = useState<NhaCungCapModel[]>(() => {
     if (typeof window === "undefined") return [];
     try {
+      const deletedSet = new Set(readDeletedCache());
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter(
+            (x: NhaCungCapModel) =>
+              normalizeNccStatus(x.trang_thai) !== "da_xoa" &&
+              !deletedSet.has(String(x.ma_ncc || "").trim().toUpperCase())
+          );
+        }
       }
     } catch {}
     return [];
@@ -146,82 +121,113 @@ export function NhaCungCapProvider({ children }: { children: ReactNode }) {
     return true;
   });
 
-  useEffect(() => {
+  const fetchSupabase = useCallback(async () => {
+    const cachedDeleted = readDeletedCache();
+    const deletedSet = new Set(cachedDeleted);
+
+    if (!isSupabaseEnabled || !supabase) {
+      setList((prev) => {
+        const base = prev.length > 0 ? prev : DEFAULT_SEED;
+        const active = base.filter(
+          (x) =>
+            normalizeNccStatus(x.trang_thai) !== "da_xoa" &&
+            !deletedSet.has(String(x.ma_ncc || "").trim().toUpperCase())
+        );
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(active));
+        } catch {}
+        return active;
+      });
+      setLoading(false);
+      return;
+    }
+
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setList(parsed);
+      const client = supabase;
+      const { data, error } = await enqueueSupabaseRead(async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const out = await client
+            .from("nha_cung_cap")
+            .select("*")
+            .order("stt", { ascending: true })
+            .order("created_at", { ascending: true })
+            .abortSignal(controller.signal);
+          if (!out.error) recordSupabaseSuccess();
+          return out;
+        } catch (e) {
+          markSupabaseFailure();
+          throw e;
+        } finally {
+          clearTimeout(timer);
         }
+      });
+      if (error) throw error;
+
+      const rows = (data || []) as any[];
+      const supplierRows = rows.filter(isSupplierDBRow);
+
+      if (supplierRows.length > 0) {
+        const nextDeleted = new Set<string>(deletedSet);
+        const mapped: NhaCungCapModel[] = [];
+
+        for (const row of supplierRows) {
+          const maKey = String(row.ma_ncc || "").trim().toUpperCase();
+          if (!maKey) continue;
+          if (normalizeNccStatus(row.trang_thai) === "da_xoa") {
+            nextDeleted.add(maKey);
+            continue;
+          }
+          if (nextDeleted.has(maKey) && row.updated_at) {
+            nextDeleted.delete(maKey);
+          }
+          mapped.push(fromDBNhaCungCap(row));
+        }
+
+        writeDeletedCache(nextDeleted);
+        setList(mapped);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped));
+        } catch {}
+      } else {
+        const activeSeed = DEFAULT_SEED.filter(
+          (x) => !deletedSet.has(x.ma_ncc.trim().toUpperCase())
+        );
+        setList(activeSeed);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(activeSeed));
+        } catch {}
       }
-    } catch (err) {}
+    } catch (err) {
+      console.warn("[NCCStore] Không tải được danh sách từ Supabase, dùng cache local:", err);
+      setList((prev) => {
+        if (prev.length > 0) return prev;
+        return DEFAULT_SEED.filter((x) => !deletedSet.has(x.ma_ncc.trim().toUpperCase()));
+      });
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    let mounted = true;
-    const fetchSupabase = async () => {
-      if (!isSupabaseEnabled) {
-        if (list.length === 0) setList(DEFAULT_SEED);
-        setLoading(false);
-        return;
-      }
-      try {
-        const client = supabase!;
-        const { data, error } = await enqueueSupabaseRead(async () => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 4000);
-          try {
-            const out = await client
-              .from("nha_cung_cap")
-              .select("*")
-              .like("ma_ncc", "NCC-%")
-              .order("created_at", { ascending: true })
-              .abortSignal(controller.signal);
-            if (!out.error) recordSupabaseSuccess();
-            return out;
-          } catch (e) {
-            markSupabaseFailure();
-            throw e;
-          } finally {
-            clearTimeout(timer);
-          }
-        });
-        if (error) throw error;
-        
-        if (mounted) {
-          if (data && data.length > 0) {
-            const mapped = data.map(fromDBNhaCungCap);
-            setList(mapped);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped));
-          } else {
-            setList(DEFAULT_SEED);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_SEED));
-            // Background seed
-            Promise.all(DEFAULT_SEED.map(ncc => 
-              supabaseUpsert("nha_cung_cap", toDBNhaCungCap(ncc))
-            )).catch(() => {});
-          }
-        }
-      } catch (err) {
-        if (mounted && list.length === 0) setList(DEFAULT_SEED);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-    fetchSupabase();
-    return () => { mounted = false; };
-  }, []);
+    void fetchSupabase();
+  }, [fetchSupabase]);
+
+  useSupabaseRealtime("nha_cung_cap", fetchSupabase);
 
   const themNCC = useCallback(async (ncc: NhaCungCapModel) => {
-    let savedNCC = ncc;
-    if (isSupabaseEnabled) {
+    const cleanMa = (ncc.ma_ncc || "").trim();
+    const cleanTen = (ncc.ten_ncc || "").trim();
+    if (!cleanMa || !cleanTen) return false;
+
+    let savedNCC: NhaCungCapModel = { ...ncc, ma_ncc: cleanMa, ten_ncc: cleanTen };
+    if (isSupabaseEnabled && supabase) {
       try {
-        const dbRow = toDBNhaCungCap(ncc);
-        const { id: _id, cong_no: _congNo, ...insertRow } = dbRow;
-        const { data, error } = await supabase!
+        const dbPayload = buildNhaCungCapWritePayload(savedNCC);
+        const { data, error } = await supabase
           .from("nha_cung_cap")
-          .insert(insertRow)
+          .upsert(dbPayload, { onConflict: "ma_ncc" })
           .select("*")
           .single();
         if (error) throw error;
@@ -231,43 +237,180 @@ export function NhaCungCapProvider({ children }: { children: ReactNode }) {
         return false;
       }
     }
-    setList(prev => {
-      const newList = [...prev, savedNCC];
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newList));
+
+    const nextDeleted = readDeletedCache().filter((c) => c !== cleanMa.toUpperCase());
+    writeDeletedCache(nextDeleted);
+
+    setList((prev) => {
+      const filtered = prev.filter((x) => x.ma_ncc.toUpperCase() !== cleanMa.toUpperCase());
+      const newList = [...filtered, savedNCC];
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(newList));
+      } catch {}
       return newList;
     });
     return true;
   }, []);
 
-  const suaNCC = useCallback(async (ncc: NhaCungCapModel) => {
-    if (isSupabaseEnabled) {
-      try {
-        const saved = await supabaseUpsert("nha_cung_cap", toDBNhaCungCap(ncc));
-        if (!saved) return false;
-      } catch (err) { return false; }
-    }
-    setList(prev => {
-      const newList = prev.map(x => x.ma_ncc === ncc.ma_ncc ? ncc : x);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newList));
-      return newList;
-    });
-    return true;
-  }, []);
+  const suaNCC = useCallback(
+    async (ncc: NhaCungCapModel, prevMa?: string) => {
+      const cleanMa = (ncc.ma_ncc || "").trim();
+      const targetMa = (prevMa || cleanMa).trim();
+      const cleanTen = (ncc.ten_ncc || "").trim();
+      if (!cleanMa || !cleanTen) return false;
 
-  const xoaNCC = useCallback(async (ma_ncc: string) => {
-    setList(prev => {
-      const newList = prev.filter(x => x.ma_ncc !== ma_ncc);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newList));
-      return newList;
-    });
-    if (isSupabaseEnabled) {
-      try {
-        await supabase!.from("nha_cung_cap").delete().eq("ma_ncc", ma_ncc);
-        return true;
-      } catch (err) { return false; }
-    }
-    return true;
-  }, []);
+      const existing = list.find(
+        (x) => x.ma_ncc.trim().toUpperCase() === targetMa.toUpperCase()
+      );
+      const targetUuid = isUuidString(ncc.id)
+        ? ncc.id.trim()
+        : isUuidString(existing?.id)
+          ? existing!.id.trim()
+          : "";
+
+      let savedNCC: NhaCungCapModel = {
+        ...ncc,
+        id: targetUuid || ncc.id || cleanMa,
+        stt: ncc.stt ?? existing?.stt,
+        ma_ncc: cleanMa,
+        ten_ncc: cleanTen,
+      };
+
+      if (isSupabaseEnabled && supabase) {
+        try {
+          const dbPayload = buildNhaCungCapWritePayload(savedNCC, {
+            existingStt: existing?.stt,
+          });
+          let savedRow: any = null;
+
+          if (targetUuid) {
+            const { data, error } = await supabase
+              .from("nha_cung_cap")
+              .update(dbPayload)
+              .eq("id", targetUuid)
+              .select("*")
+              .maybeSingle();
+            if (error) {
+              console.error("[NCC] Lỗi cập nhật đối tác theo id:", error.message, error.details);
+              return false;
+            }
+            savedRow = data;
+          }
+
+          if (!savedRow) {
+            const { data, error } = await supabase
+              .from("nha_cung_cap")
+              .update(dbPayload)
+              .eq("ma_ncc", targetMa)
+              .select("*")
+              .maybeSingle();
+            if (error) {
+              console.error("[NCC] Lỗi cập nhật đối tác theo ma_ncc:", error.message, error.details);
+              return false;
+            }
+            savedRow = data;
+          }
+
+          if (!savedRow && targetMa.toUpperCase() === cleanMa.toUpperCase()) {
+            const { data, error } = await supabase
+              .from("nha_cung_cap")
+              .upsert(dbPayload, { onConflict: "ma_ncc" })
+              .select("*")
+              .single();
+            if (error) {
+              console.error("[NCC] Lỗi upsert đối tác:", error.message, error.details);
+              return false;
+            }
+            savedRow = data;
+          }
+
+          if (!savedRow) return false;
+          savedNCC = fromDBNhaCungCap(savedRow);
+        } catch (err) {
+          console.error("[NCC] Exception suaNCC:", err);
+          return false;
+        }
+      }
+
+      if (targetMa.toUpperCase() !== cleanMa.toUpperCase()) {
+        const nextDeleted = readDeletedCache().filter((c) => c !== cleanMa.toUpperCase());
+        writeDeletedCache(nextDeleted);
+      }
+
+      setList((prev) => {
+        const exists = prev.some(
+          (x) => x.ma_ncc.trim().toUpperCase() === targetMa.toUpperCase()
+        );
+        const newList = exists
+          ? prev.map((x) =>
+              x.ma_ncc.trim().toUpperCase() === targetMa.toUpperCase() ? savedNCC : x
+            )
+          : [...prev, savedNCC];
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(newList));
+        } catch {}
+        return newList;
+      });
+      return true;
+    },
+    [list]
+  );
+
+  const xoaNCC = useCallback(
+    async (ma_ncc: string) => {
+      const cleanMa = (ma_ncc || "").trim();
+      const upperMa = cleanMa.toUpperCase();
+      if (!cleanMa) return false;
+
+      const targetItem = list.find((x) => x.ma_ncc.trim().toUpperCase() === upperMa);
+
+      if (isSupabaseEnabled && supabase) {
+        try {
+          const deleteQuery = isUuidString(targetItem?.id)
+            ? supabase.from("nha_cung_cap").delete().eq("id", targetItem!.id)
+            : supabase.from("nha_cung_cap").delete().eq("ma_ncc", cleanMa);
+
+          const { error } = await deleteQuery;
+          if (error) {
+            const isForeignKey =
+              error.code === "23503" || error.message.toLowerCase().includes("foreign key");
+            if (isForeignKey && targetItem) {
+              const tombstone = buildNhaCungCapWritePayload(targetItem, {
+                existingStt: targetItem.stt,
+                forceStatus: "da_xoa",
+              });
+              const { error: softErr } = await supabase
+                .from("nha_cung_cap")
+                .upsert(tombstone, { onConflict: "ma_ncc" });
+              if (softErr) {
+                console.error("[NCC] Lỗi xóa mềm NCC:", softErr.message, softErr.details);
+                return false;
+              }
+            } else {
+              console.error("[NCC] Lỗi xóa NCC trên Supabase:", error.message, error.details);
+              return false;
+            }
+          }
+        } catch (err) {
+          console.error("[NCC] Exception xoaNCC:", err);
+          return false;
+        }
+      }
+
+      const nextDeleted = Array.from(new Set([...readDeletedCache(), upperMa]));
+      writeDeletedCache(nextDeleted);
+
+      setList((prev) => {
+        const newList = prev.filter((x) => x.ma_ncc.trim().toUpperCase() !== upperMa);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(newList));
+        } catch {}
+        return newList;
+      });
+      return true;
+    },
+    [list]
+  );
 
   return (
     <Ctx.Provider value={{ list, themNCC, suaNCC, xoaNCC, loading }}>

@@ -51,6 +51,13 @@ import { DanhSachDonHang } from "./danh-sach-don-hang";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { CaiDatNhomZaloModal, ChuyenTiepZaloModal } from "./chuyen-tiep-zalo-modal";
 import {
+  loadKhoPhuLieuLightweight,
+  PL_IMAGES_KEY as SHARED_PL_IMAGES_KEY,
+} from "@/lib/kho-phu-lieu-sync";
+import { parseAccessoryNote } from "../kho-phu-lieu/accessory-utils";
+import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
+import { getAllInventory, syncInventoryWithSupabase } from "@/lib/inventory-engine";
+import {
   EMPTY_ZALO_GROUP_CONFIG,
   extractLenhCatIdFromOrder,
   fetchZaloGroupConfigFromSupabase,
@@ -58,12 +65,15 @@ import {
 } from "@/lib/zalo-ncc-share";
 import {
   PHIEU_DAT_STATUS_COLORS,
+  buildAccessoryVisualLookup,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
+  getNormalizedOrderItems,
   getOrderBoSummary,
   getOrderBuyAmount,
   getTodayIsoDate,
   isInternalMiminOrder,
+  resolveOrderItemAccessoryVisual,
 } from "./phieu-dat-ncc-utils";
 
 const today = getTodayIsoDate();
@@ -117,23 +127,6 @@ export interface UnifiedMaterialItem {
   tonKho?: number;
 }
 
-type KhoPhuLieuRow = {
-  sku: string;
-  ten_vt: string | null;
-  loai_chi_tiet: string | null;
-  mau_sac: string | null;
-  dvt: string | null;
-  don_gia: number | null;
-  ton_kho: number | null;
-  ton_toi_thieu: number | null;
-  so_cay_nhap: number | null;
-  ton_cay: number | null;
-  ty_le_hao_hut: number | null;
-  kho: string | null;
-  ghi_chu: string | null;
-  hinh_anh?: string | null;
-};
-
 const PL_IMAGES_KEY = "mimin_kho_phuLieu_images";
 const PL_INVENTORY_KEY = "mimin_kho_phuLieu_custom";
 
@@ -171,7 +164,6 @@ const parseSharedGhiChu = (ghiChu: string | null | undefined): { note: string; i
   return { note: finalNote === ghiChu ? ghiChu : finalNote, imageUrl: finalImage };
 };
 
-const readSharedImage = (ghiChu: string | null | undefined): string => parseSharedGhiChu(ghiChu).imageUrl;
 const readSharedNote = (ghiChu: string | null | undefined): string => parseSharedGhiChu(ghiChu).note;
 
 // Danh mục phụ liệu may mặc mở rộng
@@ -296,6 +288,8 @@ export default function PhieuDatNccPhuLieuPage() {
   const [orderItems, setOrderItems] = useState<PhieuDatNccLineItem[]>([]);
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [warehouseMaterials, setWarehouseMaterials] = useState<KhoVai[]>(KHO_VAT_TU);
+  const [liveKhoVaiList, setLiveKhoVaiList] = useState<KhoVai[]>(KHO_VAI);
+  const [zoomMaterialImg, setZoomMaterialImg] = useState<{ url: string; caption: string } | null>(null);
   const [editingOrderMeta, setEditingOrderMeta] = useState<{
     id: string;
     trangThai: TrangThaiPhieuDatNcc;
@@ -384,45 +378,122 @@ export default function PhieuDatNccPhuLieuPage() {
     };
 
     const loadRemoteMaterials = async () => {
-      if (!isSupabaseEnabled || !supabase) return;
-      const baseFields =
-        "sku, ten_vt, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, so_cay_nhap, ton_cay, ty_le_hao_hut, kho, ghi_chu";
-      const imageResult = await supabase
-        .from("kho")
-        .select(`${baseFields}, hinh_anh`)
-        .eq("loai", "Phu lieu")
-        .order("sku");
-      let rows = imageResult.data as unknown as KhoPhuLieuRow[] | null;
-      let loadError = imageResult.error;
+      try {
+        // 1. Tải Kho Vải sống để đồng bộ ảnh swatch/upload của vải & đối chiếu BO-/NUT-
+        if (isSupabaseEnabled && supabase) {
+          await syncInventoryWithSupabase();
+        }
+        let vaiCustomImages: Record<string, string> = {};
+        try {
+          const rawVaiImgs = localStorage.getItem("mimin_kho_vai_images");
+          if (rawVaiImgs) vaiCustomImages = JSON.parse(rawVaiImgs) || {};
+        } catch {}
+        const syncedVai = getAllInventory();
+        const vaiSource = syncedVai.length > 0 ? syncedVai : KHO_VAI;
+        const hydratedVai = vaiSource.map((v) => {
+          const customOrRemote =
+            vaiCustomImages[v.maVT] ||
+            (v as { imageUrl?: string }).imageUrl ||
+            v.hinhAnh ||
+            "";
+          const colorHint = v.mauSac || v.tenVT;
+          const resolvedImg =
+            customOrRemote && !isMismatchedLegacySwatch(customOrRemote, colorHint, v.maVT)
+              ? customOrRemote
+              : getFabricSwatchImage(colorHint, v.maVT);
+          return { ...v, hinhAnh: resolvedImg };
+        });
+        if (mounted) setLiveKhoVaiList(hydratedVai);
 
-      if (loadError?.code === "PGRST204" || loadError?.code === "42703") {
-        const fallbackResult = await supabase.from("kho").select(baseFields).eq("loai", "Phu lieu").order("sku");
-        rows = fallbackResult.data as unknown as KhoPhuLieuRow[] | null;
-        loadError = fallbackResult.error;
-      }
-      if (loadError || !mounted || !rows) return;
+        const vaiImageBySku = new Map<string, string>();
+        for (const v of hydratedVai) {
+          if (v.maVT && v.hinhAnh) vaiImageBySku.set(v.maVT.trim().toUpperCase(), v.hinhAnh);
+        }
 
-      const remote = rows.map((row) => {
-        const fallback = KHO_VAT_TU.find((item) => item.maVT === row.sku);
-        return {
-          ...(fallback || {}),
-          maVT: row.sku,
-          tenVT: row.ten_vt || fallback?.tenVT || row.sku,
-          loai: row.loai_chi_tiet || fallback?.loai || "Phụ liệu",
-          mauSac: row.mau_sac || fallback?.mauSac || "",
-          dvt: row.dvt || fallback?.dvt || "cái",
-          donGia: Number(row.don_gia) || fallback?.donGia || 0,
-          tonKho: Number(row.ton_kho) || 0,
-          tonToiThieu: Number(row.ton_toi_thieu) || 0,
-          soCayNhap: Number(row.so_cay_nhap) || 0,
-          tonCay: Number(row.ton_cay) || 0,
-          tyLeHaoHut: Number(row.ty_le_hao_hut) || 0,
-          kho: row.kho || "Kho phụ liệu",
-          ghiChu: row.ghi_chu || "",
-          hinhAnh: row.hinh_anh || readSharedImage(row.ghi_chu) || fallback?.hinhAnh || "",
-        } satisfies KhoVai;
-      });
-      if (remote.length > 0) setWarehouseMaterials(remote);
+        // 2. Tải Kho Phụ Liệu nhẹ theo batch + hydrate ảnh ghi_chu trên toàn bộ SKU
+        const { items: loadedPl } = await loadKhoPhuLieuLightweight(KHO_VAT_TU);
+        const plBySku = new Map<string, KhoVai>();
+        let cachedImgMap: Record<string, string> = {};
+        try {
+          const rawImg = localStorage.getItem(PL_IMAGES_KEY);
+          if (rawImg) cachedImgMap = JSON.parse(rawImg) || {};
+        } catch {}
+
+        for (const item of loadedPl) {
+          const skuKey = item.maVT.trim().toUpperCase();
+          const colorHint = item.mauSac || item.tenVT;
+          const vaiNumMatch = skuKey.match(/^(?:BO|NUT)-(\d{2})$/);
+          const pairedVaiImg = vaiNumMatch ? vaiImageBySku.get(`VAI-${vaiNumMatch[1]}`) : undefined;
+          let img = cachedImgMap[item.maVT] || cachedImgMap[skuKey] || item.hinhAnh || "";
+          if (img && isMismatchedLegacySwatch(img, colorHint, item.maVT)) img = "";
+          if (!img && (skuKey.startsWith("BO-") || skuKey.startsWith("NUT-"))) {
+            const fallbackBo = KHO_VAT_TU.find((x) => x.maVT.toUpperCase() === skuKey);
+            img = pairedVaiImg || fallbackBo?.hinhAnh || getFabricSwatchImage(colorHint, item.maVT);
+          }
+          plBySku.set(skuKey, { ...item, hinhAnh: img });
+        }
+
+        if (mounted && plBySku.size > 0) {
+          setWarehouseMaterials(Array.from(plBySku.values()));
+        }
+
+        if (isSupabaseEnabled && supabase) {
+          const skus = Array.from(plBySku.values()).map((x) => x.maVT);
+          const chunks: string[][] = [];
+          for (let i = 0; i < skus.length; i += 40) chunks.push(skus.slice(i, i + 40));
+          let idx = 0;
+          const freshImages: Record<string, string> = { ...cachedImgMap };
+          await Promise.all(
+            Array.from({ length: Math.min(4, chunks.length) }, async () => {
+              while (idx < chunks.length) {
+                if (!mounted) return;
+                const batch = chunks[idx++];
+                try {
+                  const { data: noteRows, error: noteErr } = await supabase!
+                    .from("kho")
+                    .select("sku, ghi_chu")
+                    .in("sku", batch);
+                  if (!noteErr && Array.isArray(noteRows)) {
+                    for (const nr of noteRows as { sku?: string | null; ghi_chu?: string | null }[]) {
+                      const rawSku = String(nr.sku || "").trim();
+                      const skuKey = rawSku.toUpperCase();
+                      const cur = plBySku.get(skuKey);
+                      if (!cur) continue;
+                      const { imageUrl, note } = parseAccessoryNote(nr.ghi_chu);
+                      const colorHint = cur.mauSac || cur.tenVT;
+                      const vaiNumMatch = skuKey.match(/^(?:BO|NUT)-(\d{2})$/);
+                      const pairedVaiImg = vaiNumMatch ? vaiImageBySku.get(`VAI-${vaiNumMatch[1]}`) : undefined;
+                      let resolvedImg = "";
+                      if (imageUrl && !isMismatchedLegacySwatch(imageUrl, colorHint, rawSku)) {
+                        resolvedImg = imageUrl;
+                      } else if (skuKey.startsWith("BO-") || skuKey.startsWith("NUT-")) {
+                        const cand = pairedVaiImg || cur.hinhAnh || "";
+                        resolvedImg =
+                          cand && !isMismatchedLegacySwatch(cand, colorHint, rawSku)
+                            ? cand
+                            : getFabricSwatchImage(colorHint, rawSku);
+                      } else {
+                        resolvedImg = cur.hinhAnh || "";
+                      }
+                      plBySku.set(skuKey, { ...cur, ghiChu: note || cur.ghiChu, hinhAnh: resolvedImg });
+                      if (resolvedImg && !resolvedImg.startsWith("data:")) {
+                        freshImages[rawSku] = resolvedImg;
+                        freshImages[skuKey] = resolvedImg;
+                      }
+                    }
+                  }
+                } catch {}
+              }
+            })
+          );
+          try {
+            localStorage.setItem(SHARED_PL_IMAGES_KEY, JSON.stringify(freshImages));
+          } catch {}
+          if (mounted && plBySku.size > 0) {
+            setWarehouseMaterials(Array.from(plBySku.values()));
+          }
+        }
+      } catch {}
     };
 
     loadCachedMaterials();
@@ -479,15 +550,14 @@ export default function PhieuDatNccPhuLieuPage() {
       }
     });
 
-    // 3. Kho Vải (KHO_VAI)
-    KHO_VAI.forEach((item) => {
+    // 3. Kho Vải (live Kho Vải + swatch chuẩn)
+    liveKhoVaiList.forEach((item) => {
       const code = (item.maMoi || item.maVT).toUpperCase();
       if (seenCodes.has(code)) return;
       seenCodes.add(code);
 
-      // Ảnh swatch vải
-      const swatchNum = (item.maMoi || "").replace("VAI", "").replace("VAI-", "").trim();
-      const localSwatch = swatchNum ? `/swatches/vai-${swatchNum.padStart(2, "0")}.jpg` : "";
+      const resolvedVaiImg =
+        item.hinhAnh || getFabricSwatchImage(item.mauChuan || item.mauSac || item.tenVT, item.maVT);
 
       list.push({
         id: `VAI-${item.maVT}`,
@@ -502,7 +572,7 @@ export default function PhieuDatNccPhuLieuPage() {
         giaMuaThamKhao: item.donGia || 75000,
         giaBanDeXuat: Math.ceil(((item.donGia || 75000) * 1.25) / 1000) * 1000,
         soLuongToiThieu: 10,
-        hinhAnh: item.hinhAnh || localSwatch || "/swatches/vai-01.jpg",
+        hinhAnh: resolvedVaiImg,
         trangThai: "Đang dùng",
         tonKho: item.tonKho || 0,
       });
@@ -539,7 +609,27 @@ export default function PhieuDatNccPhuLieuPage() {
     });
 
     return list;
-  }, [warehouseMaterials, catalogMaterials]);
+  }, [warehouseMaterials, liveKhoVaiList, catalogMaterials]);
+
+  const warehouseVisualLookup = useMemo(() => {
+    const combined = [...warehouseMaterials, ...liveKhoVaiList];
+    const map = buildAccessoryVisualLookup(combined);
+    for (const item of allMaterials) {
+      const skuUpper = item.maMau.trim().toUpperCase();
+      if (skuUpper && item.hinhAnh) {
+        const cur = map.get(skuUpper);
+        map.set(skuUpper, {
+          sku: item.maMau,
+          tenVT: item.tenMau,
+          mauSac: item.mauSac || cur?.mauSac || "",
+          loai: item.loai || cur?.loai || "",
+          hinhAnh: item.hinhAnh || cur?.hinhAnh || "",
+          category: item.category,
+        });
+      }
+    }
+    return map;
+  }, [warehouseMaterials, liveKhoVaiList, allMaterials]);
 
   // Bộ lọc theo Tab danh mục & Ô tìm kiếm
   const filtered = useMemo(() => {
@@ -696,6 +786,15 @@ export default function PhieuDatNccPhuLieuPage() {
       return null;
     }
     const first = orderItems[0];
+    const firstVis = resolveOrderItemAccessoryVisual(first, warehouseVisualLookup);
+    const enrichedItems = orderItems.map((item) => {
+      const vis = resolveOrderItemAccessoryVisual(item, warehouseVisualLookup);
+      return {
+        ...(orderPurpose === "internal" ? { ...item, donGiaBan: 0 } : item),
+        mauSac: item.mauSac || vis.mauSac,
+        hinhAnh: item.hinhAnh || vis.hinhAnh,
+      };
+    });
     return {
       id: editingOrderMeta?.id || crypto.randomUUID(),
       maPhieu: form.maPhieu,
@@ -709,7 +808,7 @@ export default function PhieuDatNccPhuLieuPage() {
       customerOrganizationId: orderPurpose === "internal" || !form.maKhachHang ? undefined : `kh:${form.maKhachHang}`,
       maVatTu: first.maVatTu,
       tenVatTu: first.tenVatTu,
-      mauSac: first.mauSac,
+      mauSac: first.mauSac || firstVis.mauSac,
       quyCach: first.quyCach,
       donVi: first.donVi,
       soLuong: orderItems.reduce((sum, item) => sum + item.soLuong, 0),
@@ -722,7 +821,7 @@ export default function PhieuDatNccPhuLieuPage() {
       diaChiGiao: form.diaChiGiao || (orderPurpose === "internal" ? "Kho phụ liệu MIMIN" : ""),
       ghiChu: `${orderPurpose === "internal" ? "[Đặt cho MIMIN] " : "[Đặt theo đơn khách] "}${form.ghiChu}`,
       hinhAnh: files,
-      items: orderItems.map((item) => (orderPurpose === "internal" ? { ...item, donGiaBan: 0 } : item)),
+      items: enrichedItems,
       trangThai,
       createdAt: editingOrderMeta?.createdAt || new Date().toISOString(),
       ...(editingOrderMeta?.createdBy ? { createdBy: editingOrderMeta.createdBy } : {}),
@@ -867,22 +966,21 @@ export default function PhieuDatNccPhuLieuPage() {
       ghiChu: order.ghiChu?.replace(/\[(Đặt cho MIMIN|Đặt theo đơn khách)\] /, "") || "",
       giaoThangKhach: order.giaoThangKhach || false,
     });
-    setOrderItems(
-      order.items || [
-        {
-          id: crypto.randomUUID(),
-          maVatTu: order.maVatTu,
-          tenVatTu: order.tenVatTu,
-          mauSac: order.mauSac,
-          quyCach: order.quyCach,
-          donVi: order.donVi,
-          soLuong: order.soLuong,
-          donGiaMua: order.donGiaMua,
-          donGiaBan: order.donGiaBan,
-          hinhAnh: order.hinhAnh?.[0]?.dataUrl || "",
-        },
-      ]
-    );
+    const rawEditItems = getNormalizedOrderItems(order).map((it) => {
+      const vis = resolveOrderItemAccessoryVisual(it, warehouseVisualLookup);
+      return {
+        ...it,
+        mauSac: it.mauSac || vis.mauSac,
+        hinhAnh: vis.hinhAnh || it.hinhAnh,
+      };
+    });
+    setOrderItems(rawEditItems);
+    const firstMatchedMat = rawEditItems[0]
+      ? allMaterials.find(
+          (m) => m.maMau.toUpperCase() === (rawEditItems[0].maVatTu || "").trim().toUpperCase()
+        )
+      : null;
+    setSelectedId(firstMatchedMat?.id || "");
     setFiles(order.hinhAnh || []);
   };
 
@@ -1287,10 +1385,58 @@ export default function PhieuDatNccPhuLieuPage() {
                           </div>
                         </td>
                         <td className="py-2.5 px-3">
-                          <span className="font-mono font-bold text-[11px] text-teal-800 bg-teal-50 px-1.5 py-0.2 rounded border border-teal-200 mr-1.5">
-                            {order.maVatTu || "VT"}
-                          </span>
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">{order.tenVatTu}</span>
+                          {(() => {
+                            const firstOrderItem = getNormalizedOrderItems(order)[0];
+                            const vis = resolveOrderItemAccessoryVisual(
+                              {
+                                maVatTu: firstOrderItem?.maVatTu || order.maVatTu,
+                                tenVatTu: firstOrderItem?.tenVatTu || order.tenVatTu,
+                                mauSac: firstOrderItem?.mauSac || order.mauSac,
+                                quyCach: firstOrderItem?.quyCach || order.quyCach,
+                                hinhAnh: firstOrderItem?.hinhAnh,
+                              },
+                              warehouseVisualLookup
+                            );
+                            return (
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  onClick={() =>
+                                    vis.hinhAnh &&
+                                    setZoomMaterialImg({
+                                      url: vis.hinhAnh,
+                                      caption: `${firstOrderItem?.tenVatTu || order.tenVatTu}${vis.mauSac ? ` · Màu: ${vis.mauSac}` : ""}`,
+                                    })
+                                  }
+                                  className={vis.hinhAnh ? "cursor-zoom-in shrink-0" : "shrink-0"}
+                                >
+                                  <MaterialThumbnail
+                                    maMau={firstOrderItem?.maVatTu || order.maVatTu}
+                                    tenMau={firstOrderItem?.tenVatTu || order.tenVatTu}
+                                    category={vis.category}
+                                    loai={vis.loai}
+                                    mauSac={vis.mauSac}
+                                    hinhAnh={vis.hinhAnh}
+                                    size="sm"
+                                  />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-mono font-bold text-[11px] text-teal-800 bg-teal-50 px-1.5 py-0.2 rounded border border-teal-200">
+                                      {order.maVatTu || firstOrderItem?.maVatTu || "VT"}
+                                    </span>
+                                    {vis.mauSac && (
+                                      <span className="text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                        Màu: {vis.mauSac}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="font-semibold text-slate-800 dark:text-slate-200 line-clamp-1 mt-0.5">
+                                    {order.tenVatTu}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-slate-900 dark:text-white">{ncc?.ten_ncc || order.maNcc}</div>
@@ -1751,30 +1897,56 @@ export default function PhieuDatNccPhuLieuPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {orderItems.map((item) => (
-                            <tr key={item.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                              <td className="p-2.5">
-                                <div className="flex items-center gap-2.5">
-                                  <MaterialThumbnail
-                                    maMau={item.maVatTu}
-                                    tenMau={item.tenVatTu}
-                                    mauSac={item.mauSac}
-                                    size="sm"
-                                  />
-                                  <div>
-                                    <div className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">
-                                      {item.maVatTu}
-                                    </div>
-                                    <div className="font-medium text-slate-800 dark:text-slate-200">
-                                      {item.tenVatTu}
+                          {orderItems.map((item) => {
+                            const vis = resolveOrderItemAccessoryVisual(item, warehouseVisualLookup);
+                            const displayImg = vis.hinhAnh || item.hinhAnh;
+                            const displayColor = item.mauSac || vis.mauSac;
+                            return (
+                              <tr key={item.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                                <td className="p-2.5">
+                                  <div className="flex items-center gap-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        displayImg &&
+                                        setZoomMaterialImg({
+                                          url: displayImg,
+                                          caption: `${item.maVatTu ? `${item.maVatTu} · ` : ""}${item.tenVatTu}${displayColor ? ` · Màu: ${displayColor}` : ""}`,
+                                        })
+                                      }
+                                      title={displayImg ? "Bấm để phóng to hình ảnh vật tư từ Kho Phụ Liệu" : item.tenVatTu}
+                                      className={`shrink-0 ${displayImg ? "cursor-zoom-in hover:ring-2 hover:ring-emerald-500 rounded-xl transition" : "cursor-default"}`}
+                                    >
+                                      <MaterialThumbnail
+                                        maMau={item.maVatTu}
+                                        tenMau={item.tenVatTu}
+                                        category={vis.category}
+                                        loai={vis.loai}
+                                        mauSac={displayColor}
+                                        hinhAnh={displayImg}
+                                        size="md"
+                                      />
+                                    </button>
+                                    <div>
+                                      <div className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">
+                                        {item.maVatTu}
+                                      </div>
+                                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                                        {item.tenVatTu}
+                                      </div>
                                     </div>
                                   </div>
-                                </div>
-                              </td>
-                              <td className="p-2.5 text-slate-600 dark:text-slate-400">
-                                <div>{item.mauSac || "—"}</div>
-                                <div className="text-[11px] opacity-75">{item.donVi}</div>
-                              </td>
+                                </td>
+                                <td className="p-2.5 text-slate-700 dark:text-slate-300">
+                                  {displayColor ? (
+                                    <span className="inline-block font-bold text-xs px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                                      {displayColor}
+                                    </span>
+                                  ) : (
+                                    <span>—</span>
+                                  )}
+                                  <div className="text-[11px] text-slate-500 mt-0.5">{item.donVi}</div>
+                                </td>
                               <td className="p-2.5 text-center">
                                 <input
                                   type="number"
@@ -1806,7 +1978,8 @@ export default function PhieuDatNccPhuLieuPage() {
                                 </button>
                               </td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1858,6 +2031,76 @@ export default function PhieuDatNccPhuLieuPage() {
                     />
                   </div>
                 </div>
+
+                {/* Ảnh vật tư & màu đồng bộ trực tiếp từ Kho Phụ Liệu */}
+                {orderItems.length > 0 && (
+                  <div className="rounded-2xl border border-teal-200/80 dark:border-teal-900/50 bg-teal-50/40 dark:bg-teal-950/15 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-teal-900 dark:text-teal-200 flex items-center gap-1.5">
+                        <ImageIcon className="h-4 w-4 text-teal-600" />
+                        <span>Hình ảnh vật tư &amp; màu đặt NCC (lấy từ Kho Phụ Liệu)</span>
+                      </span>
+                      <span className="text-[11px] text-teal-700/80 dark:text-teal-300/80">
+                        Bấm vào ảnh để xem rõ chi tiết màu &amp; mã vật tư
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {orderItems.map((item) => {
+                        const vis = resolveOrderItemAccessoryVisual(item, warehouseVisualLookup);
+                        const imgUrl = vis.hinhAnh || item.hinhAnh;
+                        const colorLabel = item.mauSac || vis.mauSac;
+                        return (
+                          <div
+                            key={`preview-${item.id}`}
+                            className="flex items-center gap-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-2.5 shadow-2xs"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                imgUrl &&
+                                setZoomMaterialImg({
+                                  url: imgUrl,
+                                  caption: `${item.maVatTu ? `${item.maVatTu} · ` : ""}${item.tenVatTu}${colorLabel ? ` · Màu: ${colorLabel}` : ""}`,
+                                })
+                              }
+                              className={`shrink-0 ${imgUrl ? "cursor-zoom-in hover:ring-2 hover:ring-teal-500 rounded-xl transition" : "cursor-default"}`}
+                            >
+                              <MaterialThumbnail
+                                maMau={item.maVatTu}
+                                tenMau={item.tenVatTu}
+                                category={vis.category}
+                                loai={vis.loai}
+                                mauSac={colorLabel}
+                                hinhAnh={imgUrl}
+                                size="lg"
+                              />
+                            </button>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {item.maVatTu && (
+                                  <span className="font-mono text-[11px] font-black px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                                    {item.maVatTu}
+                                  </span>
+                                )}
+                                {colorLabel && (
+                                  <span className="text-[11px] font-bold px-2 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                    Màu: {colorLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs font-bold text-slate-900 dark:text-white line-clamp-1">
+                                {item.tenVatTu}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500">
+                                SL đặt: <b className="text-rose-600">{(item.soLuong || 0).toLocaleString("vi-VN")} {item.donVi}</b>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Đính kèm hình ảnh mẫu gửi NCC */}
                 <div className="rounded-2xl border border-dashed border-emerald-300 bg-emerald-50/30 p-4 dark:bg-emerald-950/10">
@@ -1952,6 +2195,7 @@ export default function PhieuDatNccPhuLieuPage() {
         onClose={() => setZaloShareOrder(null)}
         order={zaloShareOrder}
         zaloConfig={zaloConfig}
+        khoPhuLieuList={warehouseMaterials}
         onConfigUpdated={setZaloConfig}
         onOpenSettings={() => setShowZaloSettings(true)}
         onOrderZaloSent={handleMarkZaloSent}
@@ -1966,6 +2210,36 @@ export default function PhieuDatNccPhuLieuPage() {
         updatedBy={user?.name}
         onSaved={setZaloConfig}
       />
+
+      {zoomMaterialImg && (
+        <div
+          className="fixed inset-0 z-[10050] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setZoomMaterialImg(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-3 max-w-lg w-full space-y-2.5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                {zoomMaterialImg.caption}
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomMaterialImg(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={zoomMaterialImg.url}
+              alt={zoomMaterialImg.caption}
+              className="w-full max-h-[70vh] object-contain rounded-xl bg-slate-50 dark:bg-slate-950"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
