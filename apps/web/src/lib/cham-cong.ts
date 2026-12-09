@@ -407,7 +407,7 @@ export function applyChamCongRealtimeChange(
   return upsertChamCongList(current, normalizeChamCongFromDB(newRow));
 }
 
-export type AdminProxyPunchAction = "check_in" | "check_out" | "status_change" | "overtime";
+export type AdminProxyPunchAction = "check_in" | "check_out" | "status_change" | "overtime" | "custom_times";
 
 export interface AdminProxyRecordParams {
   employeeMaNV: string;
@@ -422,11 +422,57 @@ export interface AdminProxyRecordParams {
   trangThai?: TrangThaiChamCong;
   hours?: number;
   ghiChu?: string;
+  gioVao?: string;
+  gioRa?: string;
+}
+
+function normalizeClockTime(value?: string): string | undefined {
+  const clean = (value || "").trim();
+  if (!clean) return undefined;
+  const parts = clean.split(":");
+  if (parts.length < 2) return undefined;
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  const s = parts.length >= 3 ? Number(parts[2]) : 0;
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return undefined;
+  }
+  const pad = (n: number) => String(Math.max(0, Math.min(59, Math.trunc(n)))).padStart(2, "0");
+  return `${pad(h)}:${pad(m)}:${Number.isFinite(s) ? pad(s) : "00"}`;
+}
+
+function resolveStatusFromClockTimes(args: {
+  ngay: string;
+  gioVao?: string;
+  gioRa?: string;
+  fallbackStatus?: TrangThaiChamCong;
+}): TrangThaiChamCong {
+  const { ngay, gioVao, gioRa, fallbackStatus } = args;
+  const isSunWork = isWorkingSunday(ngay);
+  const shiftStart = getShiftStartTime(ngay);
+
+  if (gioVao && gioRa) {
+    const clockAnomaly = gioRa < gioVao;
+    const [inH, inM] = gioVao.split(":").map(Number);
+    const [outH, outM] = gioRa.split(":").map(Number);
+    const durationHours = !clockAnomaly ? (outH * 60 + outM - (inH * 60 + inM)) / 60 : 8;
+    const isHalfDay = !isSunWork && !clockAnomaly && (durationHours < 5.0 || gioRa < "12:30");
+    if (isHalfDay) return "nua-cong";
+    return isLateArrival(gioVao, shiftStart) ? "di-tre" : "di-lam";
+  }
+
+  if (gioVao) {
+    const isAfternoon = !isSunWork && gioVao.slice(0, 5) >= "12:30";
+    if (isAfternoon) return "nua-cong";
+    return isLateArrival(gioVao, shiftStart) ? "di-tre" : "di-lam";
+  }
+
+  return fallbackStatus || "di-lam";
 }
 
 /**
  * Tạo bản ghi chấm công chuẩn xác khi Admin thao tác thay nhân sự
- * (Vào làm hộ / Kết thúc hộ / Đổi trạng thái / Chấm tăng ca),
+ * (Vào làm hộ / Kết thúc hộ / Đổi trạng thái / Chấm tăng ca / Chỉnh giờ trực tiếp trên lịch),
  * đảm bảo luôn cập nhật đủ gioVao / gioRa / trangThai để giao diện nhân sự đồng bộ ngay.
  */
 export function buildAdminProxyAttendanceRecord(params: AdminProxyRecordParams): ChamCongRecord {
@@ -453,9 +499,7 @@ export function buildAdminProxyAttendanceRecord(params: AdminProxyRecordParams):
 
   if (action === "check_in") {
     const gioVao = existing?.gioVao || (isToday ? nowTime : shiftStart);
-    const late = isLateArrival(gioVao, shiftStart);
-    const isAfternoon = !isSunWork && gioVao.slice(0, 5) >= "12:30";
-    const trangThai: TrangThaiChamCong = isAfternoon ? "nua-cong" : late ? "di-tre" : "di-lam";
+    const trangThai = resolveStatusFromClockTimes({ ngay, gioVao });
     return {
       id: baseId,
       maNV: employeeMaNV,
@@ -475,16 +519,38 @@ export function buildAdminProxyAttendanceRecord(params: AdminProxyRecordParams):
   if (action === "check_out") {
     const gioVao = existing?.gioVao || shiftStart;
     const gioRa = existing?.gioRa || (isToday ? nowTime : shiftEnd);
-    const clockAnomaly = gioRa < gioVao;
-    const [inH, inM] = gioVao.split(":").map(Number);
-    const [outH, outM] = gioRa.split(":").map(Number);
-    const durationHours = !clockAnomaly ? (outH * 60 + outM - (inH * 60 + inM)) / 60 : 8;
-    const isHalfDay = !isSunWork && !clockAnomaly && (durationHours < 5.0 || gioRa < "12:30");
-    const currentStatus = existing?.trangThai || (isLateArrival(gioVao, shiftStart) ? "di-tre" : "di-lam");
-    const trangThai: TrangThaiChamCong =
-      isHalfDay && (currentStatus === "di-lam" || currentStatus === "di-tre")
-        ? "nua-cong"
-        : currentStatus;
+    const trangThai = resolveStatusFromClockTimes({
+      ngay,
+      gioVao,
+      gioRa,
+      fallbackStatus: existing?.trangThai,
+    });
+
+    return {
+      id: baseId,
+      maNV: employeeMaNV,
+      authUserId: baseAuthUserId,
+      boPhan: baseBoPhan,
+      ngay,
+      trangThai,
+      gioVao,
+      gioRa,
+      soGioTangCa: existing?.soGioTangCa || 0,
+      ghiChu: params.ghiChu !== undefined ? params.ghiChu : existing?.ghiChu,
+      createdAt: baseCreatedAt,
+      updatedAt: nowIso,
+    };
+  }
+
+  if (action === "custom_times") {
+    const gioVao = normalizeClockTime(params.gioVao);
+    const gioRa = normalizeClockTime(params.gioRa);
+    const trangThai = resolveStatusFromClockTimes({
+      ngay,
+      gioVao,
+      gioRa,
+      fallbackStatus: existing?.trangThai,
+    });
 
     return {
       id: baseId,

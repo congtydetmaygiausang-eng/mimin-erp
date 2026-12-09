@@ -5,9 +5,7 @@ import {
   canRevertForwardToLenhCat,
   describeRevertForwardAction,
   executeAtomicFabricDeduction,
-  executeRevertForwardOrder,
   hasPendingFabricDeduction,
-  hoanTonKhoKhiHoanChuyenTiep,
   planAtomicFabricDeduction,
   tinhCanhBaoThieuVaiTheoMaVai,
   tinhKgVaiCanTheoMaVai,
@@ -232,7 +230,7 @@ test("3. executeAtomicFabricDeduction giữ nguyên tồn kho khi thiếu vải,
   assert.equal(txC.size, 0);
 });
 
-test("4. Hoàn chuyển tiếp (canRevertForwardToLenhCat, buildRevertedLenhCatPatch & giữ nguyên tồn kho vải)", async () => {
+test("4. Hoàn chuyển tiếp (canRevertForwardToLenhCat, buildRevertedLenhCatPatch & hoàn kho vải)", async () => {
   const baseOrder = {
     id: "LC-2026-0389",
     tenSP: "BỘ TRÒN CHẠY DÂY PHỐI BO TAY-CỔ",
@@ -264,7 +262,7 @@ test("4. Hoàn chuyển tiếp (canRevertForwardToLenhCat, buildRevertedLenhCatP
   } as unknown as LenhCat;
 
   assert.equal(canRevertForwardToLenhCat(baseOrder).ok, true);
-  assert.ok(describeRevertForwardAction(baseOrder, "DaTao").includes("ĐƯỢC GIỮ NGUYÊN"));
+  assert.ok(describeRevertForwardAction(baseOrder, "DaTao").includes("VAI-02: +40 kg"));
   assert.ok(describeRevertForwardAction(baseOrder, "DaTao").includes("KHÔNG xóa mất lệnh cắt"));
 
   // Chặn nếu khâu sau (In/Thêu) đã nhận làm
@@ -279,42 +277,49 @@ test("4. Hoàn chuyển tiếp (canRevertForwardToLenhCat, buildRevertedLenhCatP
   assert.equal(canRevertForwardToLenhCat({ ...baseOrder, trangThai: "HoanThanh" } as LenhCat).ok, false);
   assert.equal(canRevertForwardToLenhCat({ ...baseOrder, trangThai: "DaTao" } as LenhCat).ok, false);
 
-  // Hoàn chuyển tiếp KHÔNG đụng vào tồn kho vải và giữ nguyên bangCOGS.khoDaTru
-  const noRefundRes = await hoanTonKhoKhiHoanChuyenTiep({
-    lc: baseOrder,
-    targetStatus: "DaTao",
+  // Hoàn trả vải về kho (delta âm -> NHAP vào kho)
+  const stock: Record<string, number> = { "VAI-02": 0, "VAI-08": 35.01 };
+  const txs: Array<{ loai: string; ghi_chu: string; so_luong: number }> = [];
+  const refundRes = await executeAtomicFabricDeduction({
+    lenhId: baseOrder.id,
+    dsMau: [],
+    isBo: false,
+    khoDaTruCu: { "VAI-02": 40, "VAI-08": 84.99 },
     nguoiThucHien: "test@mimin.vn",
-  });
-  assert.equal(noRefundRes.ok, true);
-  assert.equal(noRefundRes.daHoanVai.length, 0);
-  assert.equal(noRefundRes.daHoanPhuLieu.length, 0);
-  assert.deepEqual(noRefundRes.nextBangCOGS?.khoDaTru, { "VAI-02": 40, "VAI-08": 84.99 });
-
-  const capturedPatches: Array<Partial<LenhCat>> = [];
-  const execRes = await executeRevertForwardOrder({
-    lc: baseOrder,
-    targetStatus: "DaTao",
-    nguoiThucHien: "test@mimin.vn",
-    suaLenhCat: async (_id, patch) => {
-      capturedPatches.push(patch);
+    refundGhiChu: `Hoàn vải về kho do hoàn chuyển tiếp lệnh ${baseOrder.id}`,
+    adapter: {
+      async fetchBySkus() {
+        return {
+          "VAI-02": { tonKho: stock["VAI-02"]!, tenVT: "XÁM TRẮNG", donGia: 74000 },
+          "VAI-08": { tonKho: stock["VAI-08"]!, tenVT: "RÊU", donGia: 62000 },
+        };
+      },
+      async updateStock(sku, nextTonKho) {
+        stock[sku] = nextTonKho;
+        return { ok: true };
+      },
+      async insertTransaction(tx) {
+        txs.push({ loai: tx.loai, ghi_chu: tx.ghi_chu, so_luong: tx.so_luong });
+        return { ok: true };
+      },
     },
-    user: { id: "u1", name: "Test" },
   });
-  assert.equal(execRes.ok, true);
-  assert.equal(execRes.daHoanVai.length, 0);
-  assert.equal(capturedPatches.length, 1);
-  assert.equal(capturedPatches[0]?.trangThai, "DaTao");
-  assert.equal(capturedPatches[0]?.tongSLThucTe, 0);
-  assert.equal(capturedPatches[0]?.bangCOGS, undefined);
+
+  assert.equal(refundRes.ok, true);
+  assert.equal(stock["VAI-02"], 40);
+  assert.equal(stock["VAI-08"], 120);
+  assert.equal(txs.length, 2);
+  assert.ok(txs.every((t) => t.loai === "NHAP" && t.ghi_chu.includes("hoàn chuyển tiếp")));
 
   // Patch reset trạng thái về DaTao & reset khâu Cắt về cho_giao
   const patch = buildRevertedLenhCatPatch(baseOrder, {
     targetStatus: "DaTao",
+    nextBangCOGS: { ...baseOrder.bangCOGS!, khoDaTru: {} },
   });
   assert.equal(patch.trangThai, "DaTao");
   assert.equal(patch.tongSLThucTe, 0);
   assert.equal(patch.phanCong?.[0]?.trangThaiCD, "cho_giao");
   assert.equal(patch.phanCong?.[0]?.catChiTiet?.nhanLieu, "cho_lam");
   assert.equal(patch.phanCong?.[0]?.catChiTiet?.epNhan, "khong_can");
-  assert.equal(patch.bangCOGS, undefined);
+  assert.deepEqual(patch.bangCOGS?.khoDaTru, {});
 });

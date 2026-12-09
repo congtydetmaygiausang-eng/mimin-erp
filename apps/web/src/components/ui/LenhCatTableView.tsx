@@ -9,6 +9,7 @@ import {
   Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search, RotateCcw
 } from "lucide-react";
 import { canRevertForwardToLenhCat } from "@/lib/lenh-cat-stock-sync";
+import { RowActionMenu, type RowActionMenuItem } from "./RowActionMenu";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, detectLoaiSP } from "@/lib/data/lenh-cat-store";
@@ -223,6 +224,59 @@ export function LenhCatListView({
     }
   };
 
+  const buildOrderRowMenuItems = (lc: LenhCat): RowActionMenuItem[] => {
+    const items: RowActionMenuItem[] = [];
+    if (onActionClick) {
+      items.push({
+        key: "edit",
+        label: "Xem / Sửa lệnh",
+        icon: <Edit2 className="w-3.5 h-3.5 text-slate-600" />,
+        onClick: () => onActionClick(lc),
+      });
+    }
+    if (onDuplicateClick) {
+      items.push({
+        key: "duplicate",
+        label: "Nhân bản lệnh cắt",
+        icon: <Copy className="w-3.5 h-3.5 text-violet-600" />,
+        onClick: () => onDuplicateClick(lc),
+      });
+    }
+    items.push({
+      key: "print",
+      label: "In phiếu A4",
+      icon: <Printer className="w-3.5 h-3.5 text-slate-600" />,
+      onClick: () => setPrintModalLC(lc),
+    });
+    if (onRevertForwardClick && canRevertForwardToLenhCat(lc).ok) {
+      items.push({
+        key: "revert",
+        label: "Hoàn chuyển tiếp về Lệnh cắt",
+        icon: <RotateCcw className="w-3.5 h-3.5 text-amber-700" />,
+        variant: "warning",
+        onClick: () => onRevertForwardClick(lc),
+      });
+    }
+    if (onToggleHideClick) {
+      items.push({
+        key: "toggle-hide",
+        label: lc.daAn ? "Hiện lại lệnh cắt" : "Ẩn lệnh cắt",
+        icon: lc.daAn ? <Eye className="w-3.5 h-3.5 text-emerald-700" /> : <EyeOff className="w-3.5 h-3.5 text-amber-700" />,
+        variant: lc.daAn ? "default" : "warning",
+        onClick: () => onToggleHideClick(lc),
+      });
+    }
+    items.push({
+      key: "delete",
+      label: "Xóa lệnh cắt",
+      icon: <Trash2 className="w-3.5 h-3.5 text-rose-600" />,
+      variant: "danger",
+      dividerBefore: items.length > 0,
+      onClick: () => handleDelete(lc),
+    });
+    return items;
+  };
+
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [printModalLC, setPrintModalLC] = useState<LenhCat | null>(null);
@@ -373,16 +427,15 @@ export function LenhCatListView({
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const tableColWidths = useMemo(() => {
-    const hasWideActions = Boolean(
-      onTransferStageClick || onReceiveStageClick || onExtraActionClick || onRevertForwardClick
+    const hasStagePrimaryActions = Boolean(
+      onTransferStageClick || onReceiveStageClick || extraActionLabel
     );
-    const actionColWidth = hasWideActions
-      ? (onRevertForwardClick ? 276 : 248)
-      : stage === "lenh-cat"
-      ? 268
-      : onDuplicateClick || onToggleHideClick
-      ? 228
-      : 200;
+    const actionColWidth =
+      stage === "lenh-cat"
+        ? 152
+        : hasStagePrimaryActions
+        ? 216
+        : 162;
     return [
       ...(selectable ? [32] : []), // Checkbox
       34,  // # STT
@@ -401,7 +454,7 @@ export function LenhCatListView({
       108, // In / Thêu
       actionColWidth, // Thao Tác
     ];
-  }, [selectable, stage, onTransferStageClick, onReceiveStageClick, onExtraActionClick, onRevertForwardClick, onDuplicateClick, onToggleHideClick]);
+  }, [selectable, stage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
 
   const tableMinWidth = useMemo(
     () => tableColWidths.reduce((sum, w) => sum + w, 0),
@@ -674,64 +727,11 @@ export function LenhCatListView({
                     >
                       <CheckSquare className="w-3.5 h-3.5" /> Nhập SL
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onActionClick?.(lc)}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-bold text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0"
-                      title="Mở form chỉnh sửa đầy đủ"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" /> Sửa
-                    </button>
-                    {onDuplicateClick && (
-                      <button
-                        type="button"
-                        onClick={() => onDuplicateClick(lc)}
-                        className="p-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 shrink-0"
-                        title="Nhân bản lệnh cắt"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setPrintModalLC(lc)}
-                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0"
-                      title="In phiếu A4"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                    </button>
-                    {onToggleHideClick && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleHideClick(lc)}
-                        className={`p-1.5 rounded-lg border shrink-0 ${
-                          lc.daAn
-                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
-                            : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
-                        }`}
-                        title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
-                      >
-                        {lc.daAn ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                      </button>
-                    )}
-                    {onRevertForwardClick && canRevertForwardToLenhCat(lc).ok && (
-                      <button
-                        type="button"
-                        onClick={() => onRevertForwardClick(lc)}
-                        className="px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] flex items-center gap-1 shrink-0"
-                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo), giữ nguyên tồn kho vải`}
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> Hoàn chuyển
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(lc)}
-                      className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 shrink-0"
-                      title={`Xóa lệnh cắt ${lc.id}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <RowActionMenu
+                      items={buildOrderRowMenuItems(lc)}
+                      buttonLabel="Thao tác"
+                      buttonTitle={`Mở menu thao tác cho ${lc.id}`}
+                    />
                   </div>
 
                   {/* "Xem chi tiết" bung ra: tổng số lượng ĐÃ CẮT theo từng màu + tiến trình */}
@@ -956,34 +956,11 @@ export function LenhCatListView({
 
                   <div className="flex items-center flex-wrap gap-1.5 shrink-0">
                     <button
-                      onClick={() => onActionClick?.(lc)}
-                      className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 font-bold text-xs shadow-2xs"
-                      title="Xem và sửa lệnh"
-                    >
-                      <Edit2 className="w-3.5 h-3.5 inline mr-1" /> Sửa
-                    </button>
-                    {onDuplicateClick && (
-                      <button
-                        onClick={() => onDuplicateClick(lc)}
-                        className="p-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200"
-                        title="Nhân bản lệnh cắt"
-                      >
-                        <Copy className="w-4 h-4" />
-                      </button>
-                    )}
-                    <button
-                      onClick={() => setPrintModalLC(lc)}
-                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
-                      title="In phiếu A4 (Lệnh Cắt / Kiểm Đếm)"
-                    >
-                      <Printer className="w-4 h-4" />
-                    </button>
-                    <button
                       onClick={() => {
                         if (onTyLeClick) onTyLeClick(lc);
                         else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs"
+                      className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-xs"
                     >
                       Nhập SL
                     </button>
@@ -1018,36 +995,10 @@ export function LenhCatListView({
                         </button>
                       );
                     })()}
-                    {onToggleHideClick && (
-                      <button
-                        onClick={() => onToggleHideClick(lc)}
-                        className={`p-1.5 rounded-lg border ${
-                          lc.daAn
-                            ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
-                            : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
-                        }`}
-                        title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
-                      >
-                        {lc.daAn ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                      </button>
-                    )}
-                    {onRevertForwardClick && canRevertForwardToLenhCat(lc).ok && (
-                      <button
-                        type="button"
-                        onClick={() => onRevertForwardClick(lc)}
-                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs flex items-center gap-1 shrink-0"
-                        title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo), giữ nguyên tồn kho vải`}
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> Hoàn chuyển
-                      </button>
-                    )}
-                    <button
-                      onClick={() => handleDelete(lc)}
-                      className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200"
-                      title={`Xóa lệnh cắt ${lc.id}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <RowActionMenu
+                      items={buildOrderRowMenuItems(lc)}
+                      buttonTitle={`Mở menu thao tác cho ${lc.id}`}
+                    />
                     <button
                       onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
                       className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600"
@@ -1470,55 +1421,25 @@ export function LenhCatListView({
 
                       {/* Thao tác */}
                       <td className="py-2.5 px-2 text-right align-middle">
-                        <div className={`flex items-center justify-end gap-1 ${stage === "lenh-cat" ? "flex-nowrap" : "flex-wrap"}`}>
-                          {/* Sửa */}
-                          <button
-                            onClick={() => onActionClick?.(lc)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
-                            title="Xem và chỉnh sửa Lệnh Cắt"
-                          >
-                            <Edit2 className="w-3.5 h-3.5 text-slate-600" />
-                            <span>Sửa</span>
-                          </button>
-
-                          {/* Nhân bản */}
-                          {onDuplicateClick && (
-                            <button
-                              onClick={() => onDuplicateClick(lc)}
-                              className="inline-flex items-center justify-center p-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 transition-colors shrink-0"
-                              title="Nhân bản lệnh cắt"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {/* In phiếu */}
-                          <button
-                            onClick={() => setPrintModalLC(lc)}
-                            className="inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors shrink-0"
-                            title="In phiếu A4 (Lệnh Cắt / Kiểm Đếm)"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* Nhập SL */}
+                        <div className="flex items-center justify-end gap-1 flex-nowrap">
+                          {/* Nhập SL (luôn giữ ngoài ở tất cả các khâu) */}
                           <button
                             onClick={() => {
                               if (onTyLeClick) onTyLeClick(lc);
                               else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
                             title="Nhập số lượng & tỷ lệ size"
                           >
                             <CheckSquare className="w-3.5 h-3.5" />
                             <span>Nhập SL</span>
                           </button>
 
-                          {/* Nút thao tác đặc thù theo khâu (VD: Đối soát tổng) */}
+                          {/* Nút thao tác đặc thù theo khâu (VD: Đối soát / Nhập kho) */}
                           {extraActionLabel && onExtraActionClick && (
                             <button
                               onClick={() => onExtraActionClick(lc)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
                               title={extraActionLabel}
                             >
                               <ClipboardList className="w-3.5 h-3.5" />
@@ -1530,7 +1451,7 @@ export function LenhCatListView({
                           {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
                             <button
                               onClick={() => onReceiveStageClick(lc)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
                               title="Nhận việc bắt đầu khâu này"
                             >
                               <Play className="w-3.5 h-3.5" />
@@ -1538,14 +1459,14 @@ export function LenhCatListView({
                             </button>
                           )}
                           {(stage === "in-theu" || stage === "may" || stage === "qc") && (
-                      <BoWaitingReminderButton lc={lc} compact />
-                    )}
-                    {canShowTransferButton(lc, metrics) && (() => {
+                            <BoWaitingReminderButton lc={lc} compact />
+                          )}
+                          {canShowTransferButton(lc, metrics) && (() => {
                             const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
                             return (
                               <button
                                 onClick={() => onTransferStageClick!(lc)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[148px]"
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[132px]"
                                 title={`Chuyển sang khâu kế tiếp: ${nextInfo?.label || "Khâu sau"}`}
                               >
                                 <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -1554,59 +1475,11 @@ export function LenhCatListView({
                             );
                           })()}
 
-                          {/* Ẩn / Hiện lại */}
-                          {onToggleHideClick && (
-                            <button
-                              onClick={() => onToggleHideClick(lc)}
-                              className={`inline-flex items-center gap-1 p-1.5 rounded-lg border font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 ${
-                                lc.daAn
-                                  ? "px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
-                                  : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
-                              }`}
-                              title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
-                            >
-                              {lc.daAn ? (
-                                <>
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Hiện</span>
-                                </>
-                              ) : (
-                                <EyeOff className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          )}
-
-                          {/* Hoàn chuyển tiếp về Lệnh cắt */}
-                          {onRevertForwardClick && canRevertForwardToLenhCat(lc).ok && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRevertForwardClick(lc);
-                              }}
-                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
-                              title={`Hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo), giữ nguyên tồn kho vải`}
-                            >
-                              <RotateCcw className="w-3.5 h-3.5 text-amber-700" />
-                              <span>Hoàn chuyển</span>
-                            </button>
-                          )}
-
-                          {/* Xóa */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDelete(lc);
-                            }}
-                            className={`inline-flex items-center justify-center gap-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-medium text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 ${
-                              stage === "lenh-cat" ? "p-1.5" : "px-2 py-1.5"
-                            }`}
-                            title={`Xóa lệnh cắt ${lc.id}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                            {stage !== "lenh-cat" && <span>Xóa</span>}
-                          </button>
+                          {/* Menu chọn gom gọn (Sửa, Nhân bản, In, Hoàn chuyển, Ẩn/Hiện, Xóa) */}
+                          <RowActionMenu
+                            items={buildOrderRowMenuItems(lc)}
+                            buttonTitle={`Mở menu thao tác cho ${lc.id}`}
+                          />
 
                           {/* Mở rộng chi tiết màu & thao tác khâu */}
                           <button
