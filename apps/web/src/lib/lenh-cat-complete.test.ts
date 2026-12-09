@@ -5,6 +5,7 @@ import {
   isOrderStageCompleted,
   isOrderStageEligible,
   resolveEffectiveStageStatus,
+  shouldShowLenhCatInTab,
   summarizeStageKpiCounts,
 } from "./lenh-cat-complete";
 import type { CongDoanItem, LenhCat } from "./data/lenh-cat-store";
@@ -128,4 +129,26 @@ test("3. summarizeStageKpiCounts chỉ tính lệnh HoanThanh vào Hoàn thành,
     hoanThanh: 1,
     coLoi: 0,
   });
+});
+
+test("4. shouldShowLenhCatInTab ẩn lệnh HoanThanh khỏi tab Tất cả nhưng hiện ở tab Hoàn thành", () => {
+  const dangCat = makeOrder({ trangThai: "DangCat" });
+  const nhap = makeOrder({ trangThai: "Nhap" });
+  const hoanThanh = makeOrder({ trangThai: "HoanThanh" });
+  const daAnHoanThanh = makeOrder({ trangThai: "HoanThanh", daAn: true });
+
+  // Tab mặc định Tất cả ("ALL") ở Lệnh cắt chỉ giữ lệnh đang chạy, không hiển thị lệnh đã Hoàn thành
+  assert.equal(shouldShowLenhCatInTab(dangCat, "ALL"), true);
+  assert.equal(shouldShowLenhCatInTab(nhap, "ALL"), true);
+  assert.equal(shouldShowLenhCatInTab(hoanThanh, "ALL"), false);
+  assert.equal(shouldShowLenhCatInTab(daAnHoanThanh, "ALL"), false);
+
+  // Tab "HoanThanh" hiển thị các lệnh đã hoàn thành chưa bị ẩn
+  assert.equal(shouldShowLenhCatInTab(hoanThanh, "HoanThanh"), true);
+  assert.equal(shouldShowLenhCatInTab(dangCat, "HoanThanh"), false);
+  assert.equal(shouldShowLenhCatInTab(daAnHoanThanh, "HoanThanh"), false);
+
+  // Tab "DA_AN" giữ nguyên hành vi hiển thị lệnh đã ẩn
+  assert.equal(shouldShowLenhCatInTab(daAnHoanThanh, "DA_AN"), true);
+  assert.equal(shouldShowLenhCatInTab(hoanThanh, "DA_AN"), false);
 });

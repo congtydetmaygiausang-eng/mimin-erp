@@ -126,3 +126,21 @@ export function summarizeStageKpiCounts<T extends Pick<LenhCat, "trangThai">>(
 
   return { dangLam, choNhan, hoanThanh, coLoi };
 }
+
+/**
+ * Quy tắc lọc hiển thị tại màn hình Lệnh cắt (`/lenh-cat/`):
+ * - `DA_AN`: chỉ hiện lệnh đã ẩn (`daAn === true`).
+ * - `ALL`: danh sách lệnh cắt đang xử lý mặc định — tự động ẩn lệnh `HoanThanh`
+ *   vì lệnh hoàn thành sẽ chuyển sang tab `Hoàn thành` (`HoanThanh`).
+ * - Các tab trạng thái cụ thể (`HoanThanh`, `Nhap`, `DaTao`, `DangCat`, `ChuyenTiep`):
+ *   hiển thị đúng các lệnh chưa ẩn có trạng thái tương ứng.
+ */
+export function shouldShowLenhCatInTab(
+  lc: Pick<LenhCat, "trangThai" | "daAn">,
+  filterTab: "ALL" | "DA_AN" | LenhCat["trangThai"]
+): boolean {
+  if (filterTab === "DA_AN") return !!lc.daAn;
+  if (lc.daAn) return false;
+  if (filterTab === "ALL") return lc.trangThai !== "HoanThanh";
+  return lc.trangThai === filterTab;
+}
