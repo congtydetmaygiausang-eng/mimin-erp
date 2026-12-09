@@ -13,6 +13,7 @@ import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import { syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
 import { reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { isCuttingStage } from "@/lib/production-stage-order";
+import { shouldShowLenhCatInTab } from "@/lib/lenh-cat-complete";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { PremiumHeader } from "./components/Header";
 import { FilterBar, MauSection } from "./components/FilterBar";
@@ -122,6 +123,7 @@ export default function LenhCatPage() {
     HoanThanh: stats.hoanThanh, ChuyenTiep: stats.chuyenTiep,
     DA_AN: hiddenLenhCat.length,
   };
+  const activeRunningCount = Math.max(0, stats.tongLC - stats.hoanThanh);
 
   const sourceList = filterTrangThai === "DA_AN" ? hiddenLenhCat : activeLenhCat;
 
@@ -151,8 +153,8 @@ export default function LenhCatPage() {
 
   const filteredLC = useMemo(() => {
     let result = sourceList.filter((l) => {
-      // 1. Filter Trạng thái
-      if (filterTrangThai !== "ALL" && filterTrangThai !== "DA_AN" && l.trangThai !== filterTrangThai) return false;
+      // 1. Filter Trạng thái (tab Tất cả mặc định ẩn các lệnh đã Hoàn thành — chúng chuyển sang mục Hoàn thành)
+      if (!shouldShowLenhCatInTab(l, filterTrangThai)) return false;
 
       // 2. Filter Từ khóa (Mã LC, Mã SP, Tên SP, Tên gia công, Tên màu)
       if (searchTerm.trim()) {
@@ -607,7 +609,7 @@ export default function LenhCatPage() {
       <FilterBar
         filterTrangThai={filterTrangThai}
         setFilterTrangThai={setFilterTrangThai}
-        totalCount={stats.tongLC}
+        totalCount={activeRunningCount}
         counts={filterCounts}
         onCreateCD={handleCreateCD}
         onCreateCP={handleCreateCP}
@@ -643,7 +645,7 @@ export default function LenhCatPage() {
       <div className="flex flex-wrap items-center justify-between gap-2 mb-1 px-0.5 sm:px-1">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
           <span className="text-xs font-bold text-slate-500 whitespace-nowrap">
-            Hiển thị: <b className="text-teal-700">{filteredLC.length}</b>/{filterTrangThai === "DA_AN" ? hiddenLenhCat.length : stats.tongLC} lệnh
+            Hiển thị: <b className="text-teal-700">{filteredLC.length}</b>/{filterTrangThai === "ALL" ? activeRunningCount : (filterCounts[filterTrangThai] ?? activeRunningCount)} lệnh
             {filterTrangThai === "DA_AN" ? " (đang ẩn)" : ""}
           </span>
 
