@@ -20,6 +20,10 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { supabase, isSupabaseEnabled } from "./client";
+import {
+  applyRealtimeRowMutation,
+  reconcileAuthoritativeRemote,
+} from "../data/cross-device-product-sync";
 
 // Bộ đệm ghi nhớ các bảng bị chặn quyền (42501 RLS) hoặc bảng chưa tạo (42P01 / PGRST205) để tuyệt đối không gửi request spam lên Supabase
 const PERMANENTLY_BLOCKED_TABLES = new Set<string>(["vat_tu_dat_san_xuat"]);
@@ -166,48 +170,110 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Pr
  * Tự động convert snake_case → camelCase cho khớp với app code
  * Tích hợp AbortController chống nghẽn server và cờ chặn bảng không có quyền RLS
  */
-export async function supabaseFetchAll<T = any>(
+const SUPABASE_PAGE_SIZE = 1000;
+
+async function fetchTableRowsPaginated<T = any>(
   table: string,
-  orderBy: string = "created_at",
-  ascending: boolean = false
-): Promise<T[]> {
-  if (!checkSupabase() || blockedTables.has(table)) return [];
+  orderBy: string,
+  ascending: boolean,
+  convertToCamel: boolean,
+  logLabel: string,
+): Promise<{ rows: T[]; ok: boolean }> {
+  if (!checkSupabase() || blockedTables.has(table)) {
+    return { rows: [], ok: false };
+  }
 
   return enqueueSupabaseRead(async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
 
     try {
-      const { data, error } = await supabase!
-        .from(table)
-        .select("*")
-        .order(orderBy, { ascending })
-        .abortSignal(controller.signal);
+      const allRows: T[] = [];
+      let offset = 0;
+
+      while (true) {
+        const { data, error } = await supabase!
+          .from(table)
+          .select("*")
+          .order(orderBy, { ascending })
+          .range(offset, offset + SUPABASE_PAGE_SIZE - 1)
+          .abortSignal(controller.signal);
+
+        if (error) {
+          clearTimeout(timer);
+          if (isTableUnavailableError(error)) {
+            blockedTables.add(table);
+            console.warn(
+              `[Supabase] Bảng "${table}" không khả dụng (${error.code || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`,
+            );
+          } else {
+            console.warn(`[Supabase] ${logLabel}(${table}) error:`, error.message);
+          }
+          return { rows: [], ok: false };
+        }
+
+        const batch = data || [];
+        for (const row of batch) {
+          allRows.push((convertToCamel ? snakeToCamel(row) : row) as T);
+        }
+
+        if (batch.length < SUPABASE_PAGE_SIZE) break;
+        offset += SUPABASE_PAGE_SIZE;
+      }
 
       clearTimeout(timer);
-
-      if (error) {
-        if (isTableUnavailableError(error)) {
-          blockedTables.add(table);
-          console.warn(`[Supabase] Bảng "${table}" không khả dụng (${error.code || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`);
-        } else {
-          console.warn(`[Supabase] fetchAll(${table}) error:`, error.message);
-        }
-        return [];
-      }
       recordSupabaseSuccess();
-      return (data || []).map((row) => snakeToCamel(row)) as T[];
+      return { rows: allRows, ok: true };
     } catch (e: any) {
       clearTimeout(timer);
       markSupabaseFailure();
       if (e?.name === "AbortError") {
-        console.warn(`[Supabase] fetchAll(${table}) timeout sau ${QUERY_TIMEOUT_MS}ms (Đã hủy request để chống quá tải Postgres).`);
+        console.warn(
+          `[Supabase] ${logLabel}(${table}) timeout sau ${QUERY_TIMEOUT_MS}ms (Đã hủy request để chống quá tải Postgres).`,
+        );
       } else {
-        console.warn(`[Supabase] fetchAll(${table}) exception:`, e?.message);
+        console.warn(`[Supabase] ${logLabel}(${table}) exception:`, e?.message);
       }
-      return [];
+      return { rows: [], ok: false };
     }
   });
+}
+
+/**
+ * Fetch tất cả rows từ 1 bảng kèm trạng thái `ok` để phân biệt DB rỗng vs lỗi mạng.
+ * Hỗ trợ phân trang tự động vượt mốc 1.000 dòng của PostgREST.
+ */
+export async function supabaseFetchAllWithStatus<T = any>(
+  table: string,
+  orderBy: string = "created_at",
+  ascending: boolean = false,
+): Promise<{ rows: T[]; ok: boolean }> {
+  return fetchTableRowsPaginated<T>(table, orderBy, ascending, true, "fetchAll");
+}
+
+/**
+ * Fetch tất cả rows từ 1 bảng
+ * Tự động convert snake_case → camelCase cho khớp với app code
+ * Tích hợp AbortController chống nghẽn server và cờ chặn bảng không có quyền RLS
+ */
+export async function supabaseFetchAll<T = any>(
+  table: string,
+  orderBy: string = "created_at",
+  ascending: boolean = false
+): Promise<T[]> {
+  const { rows } = await fetchTableRowsPaginated<T>(table, orderBy, ascending, true, "fetchAll");
+  return rows;
+}
+
+/**
+ * Fetch tất cả rows từ 1 bảng camelCase (KHÔNG convert key) kèm trạng thái `ok`.
+ */
+export async function supabaseFetchAllRawWithStatus<T = any>(
+  table: string,
+  orderBy: string = "created_at",
+  ascending: boolean = false,
+): Promise<{ rows: T[]; ok: boolean }> {
+  return fetchTableRowsPaginated<T>(table, orderBy, ascending, false, "fetchAllRaw");
 }
 
 /**
@@ -221,43 +287,8 @@ export async function supabaseFetchAllRaw<T = any>(
   orderBy: string = "created_at",
   ascending: boolean = false
 ): Promise<T[]> {
-  if (!checkSupabase() || blockedTables.has(table)) return [];
-
-  return enqueueSupabaseRead(async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
-
-    try {
-      const { data, error } = await supabase!
-        .from(table)
-        .select("*")
-        .order(orderBy, { ascending })
-        .abortSignal(controller.signal);
-
-      clearTimeout(timer);
-
-      if (error) {
-        if (isTableUnavailableError(error)) {
-          blockedTables.add(table);
-          console.warn(`[Supabase] Bảng "${table}" không khả dụng (${error.code || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`);
-        } else {
-          console.warn(`[Supabase] fetchAllRaw(${table}) error:`, error.message);
-        }
-        return [];
-      }
-      recordSupabaseSuccess();
-      return (data || []) as T[];
-    } catch (e: any) {
-      clearTimeout(timer);
-      markSupabaseFailure();
-      if (e?.name === "AbortError") {
-        console.warn(`[Supabase] fetchAllRaw(${table}) timeout sau ${QUERY_TIMEOUT_MS}ms (Đã hủy request để chống quá tải Postgres).`);
-      } else {
-        console.warn(`[Supabase] fetchAllRaw(${table}) exception:`, e?.message);
-      }
-      return [];
-    }
-  });
+  const { rows } = await fetchTableRowsPaginated<T>(table, orderBy, ascending, false, "fetchAllRaw");
+  return rows;
 }
 
 /**
@@ -431,6 +462,15 @@ export function useSupabaseSync<T extends { id: string }>(
      * Cột để check conflict khi upsert (mặc định 'id')
      */
     onConflict?: string;
+    /**
+     * Khi bật: Supabase là nguồn sự thật tuyệt đối giữa các máy.
+     * Không tự ghép lại DEFAULT / initialData hoặc lọc theo tombstone localStorage.
+     */
+    authoritativeRemote?: boolean;
+    /**
+     * Chu kỳ fallback sync khi tab đang hiển thị (ms), mặc định 90.000ms.
+     */
+    pollIntervalMs?: number;
   }
 ) {
   const initialDataRef = useRef(initialData);
@@ -439,6 +479,7 @@ export function useSupabaseSync<T extends { id: string }>(
 
   const mapOut = options?.mapOut;
   const onConflict = options?.onConflict || "id";
+  const authoritativeRemote = Boolean(options?.authoritativeRemote);
   const upsertRow = useCallback(
     (row: T) => (mapOut ? supabaseUpsertRaw(table, mapOut(row), onConflict) : supabaseUpsert(table, row, onConflict)),
     [table, mapOut, onConflict]
@@ -456,22 +497,25 @@ export function useSupabaseSync<T extends { id: string }>(
   const loadLocal = useCallback((): T[] => {
     if (typeof window === "undefined") return [];
     try {
-      const deletedSet = getDeletedIdsForStorageKey(localStorageKey);
+      const isAuthRemote = Boolean(optionsRef.current?.authoritativeRemote);
+      const deletedSet = isAuthRemote ? new Set<string>() : getDeletedIdsForStorageKey(localStorageKey);
       const raw = localStorage.getItem(localStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
           const cleanParsed = deletedSet.size > 0 ? parsed.filter(item => !isItemDeleted(item, deletedSet)) : parsed;
-          const init = initialDataRef.current;
-          if (Array.isArray(init) && init.length > 0) {
-            const existingIds = new Set(cleanParsed.map((item: any) => item?.id));
-            const missing = init.filter((item: any) => item?.id && !existingIds.has(item.id) && !isItemDeleted(item, deletedSet));
-            if (missing.length > 0) {
-              const combined = [...missing, ...cleanParsed];
-              try {
-                localStorage.setItem(localStorageKey, JSON.stringify(combined));
-              } catch { }
-              return combined;
+          if (!isAuthRemote) {
+            const init = initialDataRef.current;
+            if (Array.isArray(init) && init.length > 0) {
+              const existingIds = new Set(cleanParsed.map((item: any) => item?.id));
+              const missing = init.filter((item: any) => item?.id && !existingIds.has(item.id) && !isItemDeleted(item, deletedSet));
+              if (missing.length > 0) {
+                const combined = [...missing, ...cleanParsed];
+                try {
+                  localStorage.setItem(localStorageKey, JSON.stringify(combined));
+                } catch { }
+                return combined;
+              }
             }
           }
           return cleanParsed;
@@ -485,25 +529,27 @@ export function useSupabaseSync<T extends { id: string }>(
   const [data, setDataState] = useState<T[]>(() => {
     if (typeof window !== "undefined") {
       try {
-        const deletedSet = getDeletedIdsForStorageKey(localStorageKey);
+        const deletedSet = authoritativeRemote ? new Set<string>() : getDeletedIdsForStorageKey(localStorageKey);
         const raw = localStorage.getItem(localStorageKey);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
             const cleanParsed = deletedSet.size > 0 ? parsed.filter(item => !isItemDeleted(item, deletedSet)) : parsed;
-            if (Array.isArray(initialData) && initialData.length > 0) {
+            if (!authoritativeRemote && cleanParsed.length > 0 && Array.isArray(initialData) && initialData.length > 0) {
               const existingIds = new Set(cleanParsed.map((item: any) => item?.id));
               const missing = initialData.filter((item: any) => item?.id && !existingIds.has(item.id) && !isItemDeleted(item, deletedSet));
               if (missing.length > 0) {
                 return [...missing, ...cleanParsed];
               }
             }
-            return cleanParsed;
+            if (authoritativeRemote || cleanParsed.length > 0) {
+              return cleanParsed;
+            }
           }
         }
       } catch { }
     }
-    return initialData;
+    return authoritativeRemote ? [] : initialData;
   });
 
   // Nếu local đã có dữ liệu thì không chặn giao diện bằng loading spinner
@@ -536,24 +582,47 @@ export function useSupabaseSync<T extends { id: string }>(
     if (blockedTables.has(table) || !checkSupabase()) return;
     if (!force && shouldSkipBackgroundSync()) return;
     const now = Date.now();
-    if (!force && now - lastFetchAtRef.current < 15_000) return;
+    if (!force && now - lastFetchAtRef.current < 10_000) return;
     lastFetchAtRef.current = now;
     try {
-      let remote = await supabaseFetchAll<any>(table);
-      if (optionsRef.current?.mapIn) {
-        remote = remote.map(optionsRef.current.mapIn);
-      }
-      const deletedSet = getDeletedIdsForStorageKey(localStorageKey);
-      if (remote && remote.length > 0) {
-        const cleanRemote = deletedSet.size > 0 ? remote.filter((item: any) => !isItemDeleted(item, deletedSet)) : remote;
-        setDataState(cleanRemote);
-        saveLocal(cleanRemote);
-        setSource("supabase");
+      const { rows: rawRemote, ok } = await supabaseFetchAllWithStatus<any>(table);
+      const isAuthRemote = Boolean(optionsRef.current?.authoritativeRemote);
+      if (ok) {
+        const mapped = optionsRef.current?.mapIn
+          ? rawRemote.map(optionsRef.current.mapIn)
+          : rawRemote;
+        if (isAuthRemote) {
+          const { rows: nextRows } = reconcileAuthoritativeRemote(mapped, []);
+          setDataState(nextRows);
+          saveLocal(nextRows);
+          setSource("supabase");
+          setError(null);
+        } else {
+          const deletedSet = getDeletedIdsForStorageKey(localStorageKey);
+          const cleanRemote =
+            deletedSet.size > 0
+              ? mapped.filter((item: any) => !isItemDeleted(item, deletedSet))
+              : mapped;
+          if (cleanRemote.length > 0) {
+            setDataState(cleanRemote);
+            saveLocal(cleanRemote);
+            setSource("supabase");
+          } else {
+            const local = loadLocal();
+            if (local.length > 0) {
+              setDataState(local);
+              setSource("local");
+            } else {
+              setDataState([]);
+              saveLocal([]);
+              setSource("supabase");
+            }
+          }
+        }
       } else {
         const local = loadLocal();
         if (local.length > 0) {
-          const cleanLocal = deletedSet.size > 0 ? local.filter((item: any) => !isItemDeleted(item, deletedSet)) : local;
-          setDataState(cleanLocal);
+          setDataState(local);
           setSource("local");
         }
       }
@@ -564,7 +633,7 @@ export function useSupabaseSync<T extends { id: string }>(
     }
   }, [table, localStorageKey, loadLocal, saveLocal]);
 
-  // Fetch on mount + whenever auth changes + tab focus/online + gentle fallback poll
+  // Fetch on mount + whenever auth changes + tab focus/online/storage + gentle fallback poll
   useEffect(() => {
     let cancelled = false;
     const local = loadLocal();
@@ -582,21 +651,32 @@ export function useSupabaseSync<T extends { id: string }>(
 
     const handleFocusOrVisible = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (!cancelled) void syncFromSupabase(false);
+      if (!cancelled) void syncFromSupabase(Boolean(optionsRef.current?.authoritativeRemote));
     };
     const handleOnline = () => {
-      if (!cancelled) void syncFromSupabase(false);
+      if (!cancelled) void syncFromSupabase(true);
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== localStorageKey || !e.newValue || cancelled) return;
+      try {
+        const parsed = JSON.parse(e.newValue);
+        if (Array.isArray(parsed)) {
+          setDataState(parsed);
+        }
+      } catch { }
     };
 
     if (typeof window !== "undefined") {
       window.addEventListener("focus", handleFocusOrVisible);
       window.addEventListener("online", handleOnline);
+      window.addEventListener("storage", handleStorage);
       document.addEventListener("visibilitychange", handleFocusOrVisible);
     }
-    const pollIntervalMs = 90_000 + Math.floor(Math.random() * 15_000);
+    const basePoll = optionsRef.current?.pollIntervalMs ?? 90_000;
+    const pollIntervalMs = basePoll + Math.floor(Math.random() * 5_000);
     const pollTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "visible" && !cancelled) {
-        void syncFromSupabase(false);
+        void syncFromSupabase(Boolean(optionsRef.current?.authoritativeRemote));
       }
     }, pollIntervalMs);
 
@@ -606,50 +686,58 @@ export function useSupabaseSync<T extends { id: string }>(
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", handleFocusOrVisible);
         window.removeEventListener("online", handleOnline);
+        window.removeEventListener("storage", handleStorage);
         document.removeEventListener("visibilitychange", handleFocusOrVisible);
       }
     };
-  }, [table, authRev, loadLocal, syncFromSupabase]);
+  }, [table, localStorageKey, authRev, loadLocal, syncFromSupabase]);
 
   // Subscribe realtime updates từ Supabase (tự re-subscribe khi authRev thay đổi)
   useEffect(() => {
     if (!checkSupabase() || blockedTables.has(table)) return;
     let lastErrorSyncAt = 0;
-    const channelName = `mimin-sync-${table}-${authRev}`;
+    let hasSubscribedOnce = false;
+    const channelName = `mimin-sync-${table}-${authRev}-${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase!
       .channel(channelName)
       .on("postgres_changes",
         { event: "*", schema: "public", table },
         (payload) => {
           console.log(`[Realtime] ${table}:`, payload.eventType);
+          const pk = optionsRef.current?.onConflict || "id";
           setDataState((prev) => {
-            let next = [...prev];
+            let mappedRow: any = null;
             if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
               const rawNew = payload.new || {};
               const camelPayload = snakeToCamel(rawNew);
-              const newRow = optionsRef.current?.mapIn ? optionsRef.current.mapIn({ ...rawNew, ...camelPayload }) : (camelPayload as T);
-              const idx = next.findIndex((r) => r.id === newRow.id);
-              if (idx >= 0) next[idx] = newRow;
-              else next = [newRow, ...next];
-            } else if (payload.eventType === "DELETE") {
-              const oldPayload = payload.old as any;
-              const oldId = oldPayload.id || oldPayload.ma_sp || oldPayload.ma_khsx || oldPayload.ma_lenh;
-              if (oldId) {
-                next = next.filter((r) => r.id !== oldId && (r as any).dbId !== oldId);
-              }
+              mappedRow = optionsRef.current?.mapIn
+                ? optionsRef.current.mapIn({ ...rawNew, ...camelPayload })
+                : camelPayload;
             }
+            const next = applyRealtimeRowMutation(
+              prev as Record<string, unknown>[],
+              payload.eventType as "INSERT" | "UPDATE" | "DELETE",
+              mappedRow,
+              (payload.old || null) as Record<string, unknown> | null,
+              pk,
+            ) as T[];
             saveLocal(next);
             return next;
           });
         }
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        if (status === "SUBSCRIBED") {
+          if (hasSubscribedOnce) {
+            void syncFromSupabase(true);
+          }
+          hasSubscribedOnce = true;
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
           const now = Date.now();
-          if (now - lastErrorSyncAt >= 45_000 && !shouldSkipBackgroundSync()) {
+          if (now - lastErrorSyncAt >= 15_000 && !shouldSkipBackgroundSync()) {
             lastErrorSyncAt = now;
             console.warn(`[Realtime] ${table} channel ${status}, re-syncing from Supabase`);
-            void syncFromSupabase(false);
+            void syncFromSupabase(true);
           }
         }
       });
@@ -720,7 +808,11 @@ export function useSupabaseSync<T extends { id: string }>(
     });
   }, [table, saveLocal, upsertRow]);
 
-  return { data, setData, loading, error, source };
+  const refresh = useCallback(() => {
+    return syncFromSupabase(true);
+  }, [syncFromSupabase]);
+
+  return { data, setData, loading, error, source, refresh };
 }
 
 /**
@@ -755,6 +847,7 @@ export function useSupabaseRealtime<T>(
     if (!checkSupabase()) return;
 
     let lastReconnectAt = 0;
+    let hasSubscribedOnce = false;
     // Thêm random suffix để tránh trùng channel name khi mount
     const channelName = `${table}-realtime-${authRev}-${Math.random().toString(36).slice(2)}`;
     const channel = supabase!
@@ -765,49 +858,24 @@ export function useSupabaseRealtime<T>(
         (payload) => {
           console.log(`[Realtime] ${table}:`, payload.eventType);
           const currentOpts = optionsRef.current;
+          const pk = currentOpts?.primaryKey || "id";
           setDataState((prev) => {
-            let next = [...prev];
+            let mappedRow: any = null;
             if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
               const rawNew = payload.new || {};
               const camelPayload = snakeToCamel(rawNew);
               const mergedForMap = { ...rawNew, ...camelPayload };
-              const newRow = currentOpts?.mapIn ? currentOpts.mapIn(mergedForMap) : (camelPayload as T);
-              const pk = currentOpts?.primaryKey || "id";
-              // Tìm bằng khóa chính của object đã map, hỗ trợ cả maKH / id
-              const rowId = (newRow as any)[pk] || (newRow as any).id || (newRow as any).maKH || rawNew.ma_kh || rawNew.id;
-              const idx = next.findIndex((r) => {
-                const rKey = (r as any)[pk] || (r as any).id || (r as any).maKH;
-                return rKey && rowId && rKey === rowId;
-              });
-
-              if (idx >= 0) {
-                if (payload.eventType === "UPDATE" && !currentOpts?.mapIn) {
-                  next[idx] = { ...next[idx], ...newRow };
-                } else {
-                  next[idx] = newRow;
-                }
-              } else if (rowId) {
-                next = [newRow, ...next];
-              }
-            } else if (payload.eventType === "DELETE") {
-              const oldPayload = payload.old as any;
-              // Khóa chính trên Supabase (vd: ma_sp, ma_khsx, id, v.v...)
-              const dbPrimaryKey = oldPayload.id || oldPayload.ma_sp || oldPayload.ma_khsx || oldPayload.ma_lenh || oldPayload.ma_kh || oldPayload.ma_nv || oldPayload.ma_ncc;
-              if (dbPrimaryKey) {
-                // Ta so sánh với tất cả các khóa có thể của local object để tìm
-                next = next.filter(
-                  (r: any) =>
-                    r.id !== dbPrimaryKey &&
-                    r.maKH !== dbPrimaryKey &&
-                    r.maNV !== dbPrimaryKey &&
-                    r.maNCC !== dbPrimaryKey &&
-                    r.maSP !== dbPrimaryKey &&
-                    r.maKHSX !== dbPrimaryKey &&
-                    r.maLenh !== dbPrimaryKey &&
-                    r.dbId !== dbPrimaryKey
-                );
-              }
+              mappedRow = currentOpts?.mapIn
+                ? currentOpts.mapIn(mergedForMap)
+                : camelPayload;
             }
+            const next = applyRealtimeRowMutation(
+              prev as Record<string, unknown>[],
+              payload.eventType as "INSERT" | "UPDATE" | "DELETE",
+              mappedRow,
+              (payload.old || null) as Record<string, unknown> | null,
+              pk,
+            ) as T[];
 
             // Persist realtime update to localStorage if requested
             if (currentOpts?.localStorageKey) {
@@ -820,9 +888,14 @@ export function useSupabaseRealtime<T>(
         }
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        if (status === "SUBSCRIBED") {
+          if (hasSubscribedOnce) {
+            optionsRef.current?.onReconnect?.();
+          }
+          hasSubscribedOnce = true;
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
           const now = Date.now();
-          if (now - lastReconnectAt >= 45_000 && !shouldSkipBackgroundSync()) {
+          if (now - lastReconnectAt >= 15_000 && !shouldSkipBackgroundSync()) {
             lastReconnectAt = now;
             console.warn(`[Realtime] ${table} status ${status}`);
             optionsRef.current?.onReconnect?.();

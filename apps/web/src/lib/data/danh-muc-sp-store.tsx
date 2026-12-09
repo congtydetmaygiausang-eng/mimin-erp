@@ -322,35 +322,28 @@ function mapSanPhamFromDB(item: any, localData: SanPham[]): SanPham {
 }
 
 export function DanhMucSPProvider({ children }: { children: ReactNode }) {
-  // Đọc local data một lần để merge
+  // Đọc local data một lần để bổ sung metadata khi chưa có từ DB
   const getLocalData = () => {
-    const deletedSet = getDeletedDanhMucSPIds();
     try {
       const cached = localStorage.getItem(STORAGE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter((p: any) => {
-            const k = String(p.id || p.maSP || "").trim().toUpperCase();
-            return !deletedSet.has(k);
-          });
-        }
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch { }
-    return DEFAULT_SAN_PHAM.filter((p) => {
-      const k = String(p.id || p.maSP || "").trim().toUpperCase();
-      return !deletedSet.has(k);
-    });
+    return isSupabaseEnabled ? [] : DEFAULT_SAN_PHAM;
   };
 
-  const { data: dsSanPham, setData: setDsSanPham, loading } = useSupabaseSync<SanPham>(
+  const { data: dsSanPham, setData: setDsSanPham, loading, refresh } = useSupabaseSync<SanPham>(
     STORAGE_KEY,
     "san_pham",
-    DEFAULT_SAN_PHAM,
+    isSupabaseEnabled ? [] : DEFAULT_SAN_PHAM,
     {
       mapOut: (row) => buildDBPayload(row),
       mapIn: (row) => mapSanPhamFromDB(row, getLocalData()),
-      onConflict: "id"
+      onConflict: "id",
+      authoritativeRemote: isSupabaseEnabled,
+      pollIntervalMs: 45_000,
     }
   );
 
@@ -827,9 +820,9 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
     }
   }, [setDsSanPham]);
 
-  // Đảm bảo dsSanPham luôn duy nhất theo ma_sp (id), ưu tiên bản ghi có dbId và lọc triệt để các sản phẩm đã xóa
+  // Đảm bảo dsSanPham luôn duy nhất theo ma_sp (id), ưu tiên bản ghi có dbId
   const uniqueDsSanPham = useMemo(() => {
-    const deletedSet = getDeletedDanhMucSPIds();
+    const deletedSet = isSupabaseEnabled ? new Set<string>() : getDeletedDanhMucSPIds();
     const map = new Map<string, SanPham>();
     for (const sp of dsSanPham || []) {
       const key = (sp.id || "").trim().toUpperCase();
@@ -848,9 +841,6 @@ export function DanhMucSPProvider({ children }: { children: ReactNode }) {
     }
     return Array.from(map.values());
   }, [dsSanPham]);
-
-  // Hook này tự động sync, hàm refresh giữ lại để tương thích API cũ nhưng ko cần làm gì
-  const refresh = useCallback(() => { }, []);
 
   return (
     <DanhMucSPContext.Provider value={{ dsSanPham: uniqueDsSanPham, themSP, suaSP, xoaSP, loading, refresh }}>

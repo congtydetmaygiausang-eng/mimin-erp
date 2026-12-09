@@ -6,6 +6,7 @@ import { Shirt, ShoppingCart, FileText, Truck, Star, Heart, Package, TrendingUp,
 import type { SanPham } from "@/lib/data/danh-muc-sp-store";
 import { formatVNDShort } from "@/lib/data/real-data";
 import type { TonKhoTheoSize } from "@/lib/data/ton-kho-theo-mau";
+import { resolveProductDisplayMedia } from "./product-media-utils";
 
 interface ProductLibraryCardProps {
   sp: SanPham;
@@ -127,10 +128,10 @@ export default function ProductLibraryCard({
     return String(n);
   };
 
-  const realVariantImg = sp.dsMau?.find((m) => m.img && !m.img.startsWith("/product-models/"))?.img;
-  const hasRealMainImg = sp.hinhAnh && !sp.hinhAnh.startsWith("/product-models/");
-  const fallbackModelImg = sp.id ? `/product-models/${sp.id}.png` : "";
-  const displayImage = (hasRealMainImg ? sp.hinhAnh : (realVariantImg || sp.hinhAnh)) || sp.dsMau?.find((m) => m.img)?.img || sp.dsMau?.[0]?.img || fallbackModelImg || "";
+  const { coverImage: displayImage } = useMemo(
+    () => resolveProductDisplayMedia(sp),
+    [sp]
+  );
 
   return (
     <div 
