@@ -68,11 +68,13 @@ const ALL_USERS = [
   { email: "giang@mimin.vn",     name: "Nguyễn Hoàng Giang (NV08 - Chấm công)", role: "attendance" },
   { email: "tuanthanh@mimin.vn", name: "Lê Tuấn Thành (NV09 - Chấm công)",      role: "attendance" },
   { email: "lam@mimin.vn",       name: "Trần Hoàng Lâm (NV10 - Chấm công)",     role: "attendance" },
-  { email: "chi@mimin.vn",       name: "Lục Thị Kim Chi (NV-011 - Chấm công)",  role: "attendance" },
   { email: "duy@mimin.vn",       name: "Hồ Lê Khánh Duy (NV-012 - Chấm công)",  role: "attendance" },
   { email: "nhung@mimin.vn",     name: "Dương Tuyết Nhung (NV-013 - Chấm công)", role: "attendance" },
   { email: "tu@mimin.vn",        name: "Nguyễn Tuấn Tú (NV-014 - Chấm công)",   role: "attendance" },
   { email: "vi@mimin.vn",        name: "Phạm Quốc Vĩ (NV-017 - Chấm công)",      role: "attendance" },
+  { email: "camthu@mimin.vn",    name: "Nguyễn Thị Cẩm Thu (NV-019 - Chấm công)", role: "attendance" },
+  // Kiểm đếm Gia công (Outsource Checker)
+  { email: "chi@mimin.vn",       name: "Lục Thị Kim Chi (NV-011 - Kiểm đếm GC)", role: "outsource_checker" },
   // Bán hàng (Sales)
   { email: "yenhoa@mimin.vn",    name: "Nguyễn Thị Yến Hoa (NV-018 - Bán hàng)", role: "sales" },
   // Partner (NCC gia công)
