@@ -18,6 +18,7 @@ export const ROUTE_MODULES: ReadonlyArray<readonly [string, Module]> = [
   ["/ui-intd", "to-in-theu"], ["/ui-khuy-nut", "to-khuy-nut"], ["/ui-ui", "to-ui"], ["/ui-dong-goi", "to-dong-goi"],
   ["/qc", "kiem-tra-chat-luong"], ["/to-qc-work", "kiem-tra-chat-luong"], ["/kiem-tra-cl", "kiem-tra-chat-luong"], ["/trang-chu-qc", "kiem-tra-chat-luong"],
   ["/hoan-thien", "hoan-thien"], ["/to-ht-work", "hoan-thien"], ["/trang-chu-hoan-thien", "hoan-thien"], ["/cong-viec-hoan-thien", "hoan-thien"], ["/san-luong-hoan-thien", "hoan-thien"], ["/tien-cong-hoan-thien", "hoan-thien"], ["/ban-giao-hoan-thien", "hoan-thien"],
+  ["/kiem-dem-gia-cong", "kiem-dem-gia-cong"],
   ["/gia-cong-ngoai", "gia-cong-ngoai"], ["/trang-chu-gia-cong", "trang-chu-gia-cong"], ["/cong-viec", "cong-viec-gia-cong"], ["/san-luong", "san-luong-gia-cong"], ["/tien-cong", "tien-cong-gia-cong"], ["/ban-giao", "ban-giao-gia-cong"],
   ["/dashboard", "dashboard"], ["/realtime", "realtime"], ["/canh-bao", "bao-cao"], ["/bao-cao", "bao-cao"], ["/nhan-su", "nhan-su"], ["/tin-nhan", "tin-nhan"], ["/bang-tin", "tin-nhan"],
   ["/profile", "dashboard"], ["/ca-nhan", "dashboard"], ["/mau-da-thich", "so-do-chien-luoc"], ["/so-do-chien-luoc", "so-do-chien-luoc"],

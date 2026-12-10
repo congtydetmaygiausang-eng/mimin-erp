@@ -35,6 +35,7 @@ import {
   type TrangThaiChamCong,
 } from "./cham-cong";
 import { tinhBangLuongThang, tinhChiTietNghiPhieuLuong } from "./bang-luong-engine";
+import { findUserByEmail, findUserByMaNV } from "./users";
 import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, type Role } from "./permissions";
 
 const TS = "2026-11-12T00:00:00.000Z";
@@ -280,6 +281,19 @@ test("role attendance chi vao duoc cham-cong va redirect mac dinh ve /cham-cong"
   delete (missingAttendanceMatrix.attendance as Record<string, unknown>)["cham-cong"];
   const healedAttendance = normalizeMatrix(missingAttendanceMatrix);
   assert.equal(healedAttendance.attendance["cham-cong"], "rcu");
+
+  // Tai khoan Nguyen Thi Cam Thu (NV-019 - Gap Xep) dung role attendance: chi vao cham-cong & bao cao CV
+  const camThuByEmail = findUserByEmail("camthu@mimin.vn");
+  const camThuByMa = findUserByMaNV("NV-019");
+  assert.ok(camThuByEmail);
+  assert.equal(camThuByEmail?.id, camThuByMa?.id);
+  assert.equal(camThuByEmail?.maNV, "NV-019");
+  assert.equal(camThuByEmail?.role, "attendance");
+  assert.equal(canView(camThuByEmail?.role, "cham-cong"), true);
+  assert.equal(canCreate(camThuByEmail?.role, "cham-cong"), true);
+  assert.equal(canEdit(camThuByEmail?.role, "cham-cong"), true);
+  assert.equal(canDelete(camThuByEmail?.role, "cham-cong"), false);
+  assert.equal(getDefaultLandingRoute(camThuByEmail?.role).replace(/\/$/, ""), "/cham-cong");
 });
 
 test("role sales (Yen Hoa NV-018) chi truy cap dung 4 phan he: cham-cong, don-hang, kho-thanh-pham, danh-muc-sp", () => {

@@ -33,7 +33,7 @@
     "test:gate4": "tsc -p tsconfig.brave-test.json && node --test .test-dist/sourcing/gate4-agent-company-contract.test.js",
     "test:gate4-overview": "tsc -p tsconfig.brave-test.json && node --test .test-dist/sourcing/gate4-agent-company-contract.test.js",
     "test:cham-cong": "tsc -p tsconfig.cham-cong-test.json && node --test .test-dist-cham-cong/lib/cham-cong-bang-luong.test.js",
-    "test:workflow": "tsc -p tsconfig.workflow-test.json && node --test .test-dist-workflow/lib/quy-trinh-10-buoc.test.js .test-dist-workflow/lib/to-cat-logic.test.js .test-dist-workflow/lib/to-cat-visibility.test.js .test-dist-workflow/lib/in-theu-logic.test.js .test-dist-workflow/lib/inventory-engine.test.js .test-dist-workflow/lib/data/lenh-cat-restore.test.js .test-dist-workflow/lib/lenh-cat-complete.test.js .test-dist-workflow/lib/lenh-cat-stock-sync.test.js"
+    "test:workflow": "tsc -p tsconfig.workflow-test.json && node --test .test-dist-workflow/lib/quy-trinh-10-buoc.test.js .test-dist-workflow/lib/to-cat-logic.test.js .test-dist-workflow/lib/to-cat-visibility.test.js .test-dist-workflow/lib/in-theu-logic.test.js .test-dist-workflow/lib/inventory-engine.test.js .test-dist-workflow/lib/data/lenh-cat-restore.test.js .test-dist-workflow/lib/lenh-cat-complete.test.js .test-dist-workflow/lib/lenh-cat-stock-sync.test.js .test-dist-workflow/lib/kiem-dem-gia-cong.test.js"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.30",

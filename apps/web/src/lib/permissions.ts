@@ -5,7 +5,7 @@
 
 import { isSupabaseEnabled, supabase } from "./supabase/client";
 
-export type Role = "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "content" | "partner" | "supplier" | "workshop_customer" | "buyer_customer" | "cutting" | "printing" | "buttoning" | "ironing" | "packaging" | "attendance" | "sales";
+export type Role = "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "content" | "partner" | "supplier" | "workshop_customer" | "buyer_customer" | "cutting" | "printing" | "buttoning" | "ironing" | "packaging" | "attendance" | "sales" | "outsource_checker";
 export type Action = "view" | "create" | "edit" | "delete";
 
 export type Module =
@@ -55,7 +55,8 @@ export type Module =
   | "to-khuy-nut"
   | "to-ui"
   | "to-dong-goi"
-  | "thu-chi";
+  | "thu-chi"
+  | "kiem-dem-gia-cong";
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "Quản trị viên",
@@ -77,6 +78,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   packaging: "Tổ trưởng đóng gói",
   attendance: "Nhân viên Chấm công",
   sales: "Nhân viên Bán hàng",
+  outsource_checker: "Kiểm đếm Gia công",
 };
 
 export const ROLE_COLORS: Record<Role, string> = {
@@ -99,6 +101,7 @@ export const ROLE_COLORS: Record<Role, string> = {
   packaging: "from-stone-500 to-neutral-500",
   attendance: "from-teal-500 to-cyan-500",
   sales: "from-emerald-500 to-teal-600",
+  outsource_checker: "from-emerald-600 to-teal-700",
 };
 
 export const MODULE_LABELS: Record<Module, string> = {
@@ -147,6 +150,7 @@ export const MODULE_LABELS: Record<Module, string> = {
   "to-ui": "Tổ Ủi",
   "to-dong-goi": "Tổ Đóng Gói",
   "thu-chi": "Thu chi nội bộ",
+  "kiem-dem-gia-cong": "Kiểm đếm Gia công",
 };
 
 // Permission Matrix: 7 role × 21 module × 4 action
@@ -196,6 +200,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "to-ui": "rcud",
     "to-dong-goi": "rcud",
     "thu-chi": "rcud",
+    "kiem-dem-gia-cong": "rcud",
   },
   // Planner (chuyên viên kế hoạch): tạo lệnh cắt, KH, đơn hàng, KHSX. Xem các phần liên quan
   planner: {
@@ -235,6 +240,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
     "thu-chi": "rcud",
+    "kiem-dem-gia-cong": "r",
   },
   // Warehouse (quản lý kho): CRUD kho, xem các phần liên quan
   warehouse: {
@@ -336,6 +342,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
     "thu-chi": "rcud",
+    "kiem-dem-gia-cong": "rcu",
   },
   // Finishing (tổ trưởng hoàn thiện): CRUD hoàn thiện, giao hàng
   finishing: {
@@ -371,6 +378,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
     "thu-chi": "rcud",
+    "kiem-dem-gia-cong": "rcu",
   },
   // Các role sản xuất chi tiết mới thêm
   cutting: {
@@ -443,6 +451,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
     "thu-chi": "rcud",
+    "kiem-dem-gia-cong": "r",
   },
   // Content (Content / Media): CRUD danh mục SP, xem đơn hàng + sản xuất để chụp ảnh, báo cáo marketing
   content: {
@@ -547,6 +556,11 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "kho-thanh-pham": "rcu",
     "danh-muc-sp": "rcu",
   },
+  // Nhân viên Kiểm đếm Gia công (chị Kim Chi NV-011): Chấm công + Kiểm đếm nhận hàng gia công (ảnh + chữ ký).
+  outsource_checker: {
+    "cham-cong": "rcu",
+    "kiem-dem-gia-cong": "rcu",
+  },
 };
 
 /** Quyền cho các phân hệ dùng chung và tài khoản ngoài hệ thống. */
@@ -639,6 +653,7 @@ const INTERNAL_ATTENDANCE_ROLES: Role[] = [
   "packaging",
   "attendance",
   "sales",
+  "outsource_checker",
 ];
 
 function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
@@ -665,6 +680,16 @@ function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
         base[role]["cham-cong"] = "rcu";
       }
     });
+  }
+
+  // Auto-heal ma trận cũ trong DB khi mới thêm phân hệ kiem-dem-gia-cong
+  if (matrix.outsource_checker?.["kiem-dem-gia-cong"] === undefined) {
+    base.outsource_checker["cham-cong"] = base.outsource_checker["cham-cong"] || "rcu";
+    base.outsource_checker["kiem-dem-gia-cong"] = "rcu";
+    if (!base.qc["kiem-dem-gia-cong"]) base.qc["kiem-dem-gia-cong"] = "rcu";
+    if (!base.finishing["kiem-dem-gia-cong"]) base.finishing["kiem-dem-gia-cong"] = "rcu";
+    if (!base.accountant["kiem-dem-gia-cong"]) base.accountant["kiem-dem-gia-cong"] = "r";
+    if (!base.planner["kiem-dem-gia-cong"]) base.planner["kiem-dem-gia-cong"] = "r";
   }
 
   return base;
@@ -810,13 +835,14 @@ export function getFullMatrix(): Record<Role, Partial<Record<Module, string>>> {
 
 export const ALL_ROLES: Role[] = [
   "admin", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "supplier", "workshop_customer", "buyer_customer",
-  "cutting", "printing", "buttoning", "ironing", "packaging", "attendance", "sales"
+  "cutting", "printing", "buttoning", "ironing", "packaging", "attendance", "sales", "outsource_checker"
 ];
 
 /** Tuyến mặc định sau khi đăng nhập hoặc quay về trang chính theo vai trò. */
 export function getDefaultLandingRoute(role?: string | null): string {
   if (!role) return "/login/";
   if (role === "partner") return "/trang-chu-gia-cong/";
+  if (role === "outsource_checker" && canView(role, "kiem-dem-gia-cong")) return "/kiem-dem-gia-cong/";
   if (canView(role, "dashboard")) return "/dashboard/";
   if (canView(role, "cham-cong")) return "/cham-cong/";
   const fallbackRoutes: ReadonlyArray<readonly [Module, string]> = [
@@ -847,5 +873,5 @@ export const ALL_MODULES: Module[] = [
   "audit-log", "phan-quyen-tuy-chinh", "danh-muc-sp", "dat-ncc-phu-lieu",
   "hoa-don", "van-chuyen", "tin-nhan", "workspace",
   "cong-viec-gia-cong", "ban-giao-gia-cong", "san-luong-gia-cong", "tien-cong-gia-cong",
-  "to-cat", "to-in-theu", "to-khuy-nut", "to-ui", "to-dong-goi", "thu-chi"
+  "to-cat", "to-in-theu", "to-khuy-nut", "to-ui", "to-dong-goi", "thu-chi", "kiem-dem-gia-cong"
 ];

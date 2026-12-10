@@ -34,6 +34,7 @@ const ROUTE_TO_MODULE: { match: string; module: Module }[] = [
   { match: "/ui-ui",          module: "to-ui" },
   { match: "/ui-dong-goi",    module: "to-dong-goi" },
   { match: "/to-ht-work",     module: "hoan-thien" },
+  { match: "/kiem-dem-gia-cong", module: "kiem-dem-gia-cong" },
   { match: "/to-may-work",    module: "to-may" },
   { match: "/tong-hop-cong-doan", module: "bao-cao" },
   { match: "/lenh-tong",       module: "ke-hoach-sx" },

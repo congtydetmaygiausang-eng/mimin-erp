@@ -42,6 +42,8 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
   ironing: "Tổ trưởng ủi - Quản lý tổ ủi",
   packaging: "Tổ trưởng đóng gói - Quản lý tổ đóng gói",
   attendance: "Nhân viên Chấm công - Chỉ vào trang chấm công Vào làm / Kết thúc",
+  sales: "Bán hàng & Kho thành phẩm - Chấm công, Đơn hàng, Kho thành phẩm, Danh mục SP",
+  outsource_checker: "Kiểm đếm Gia công - Chấm công & Kiểm đếm, ký nhận hàng gia công",
 };
 
 export default function PhanQuenCuaToiPage() {

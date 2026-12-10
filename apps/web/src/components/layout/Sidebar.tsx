@@ -47,6 +47,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   CheckCircle2,
+  ClipboardCheck,
   Bot,
   Cpu,
   Zap,
@@ -154,6 +155,7 @@ const NAV: NavItem[] = [
       { href: "/ui-ui", label: "Tổ Ủi – Việc của tôi", icon: Wind, iconColor: "text-orange-400", permModule: "to-ui" },
       { href: "/ui-dong-goi", label: "Đóng gói nhập kho – Việc của tôi", icon: Package, iconColor: "text-pink-400", permModule: "to-dong-goi" },
       { href: "/to-ht-work", label: "Hoàn Thiện (Tổng hợp)", icon: CheckCircle2, iconColor: "text-teal-300", permModule: "hoan-thien" },
+      { href: "/kiem-dem-gia-cong", label: "Kiểm đếm Gia công", icon: ClipboardCheck, iconColor: "text-emerald-300", permModule: "kiem-dem-gia-cong" },
     ]
   },
   {

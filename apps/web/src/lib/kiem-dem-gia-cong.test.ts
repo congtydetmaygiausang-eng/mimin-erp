@@ -1,0 +1,252 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildOrderKiemDemSummary,
+  resolveOrderOutsourcePlan,
+  summarizeByWorkshop,
+  normalizeKiemDemFromDB,
+  serializeKiemDemToDB,
+  type KiemDemRecord,
+} from "./kiem-dem-gia-cong";
+import type { LenhCat } from "./data/lenh-cat-store";
+import {
+  canView,
+  canCreate,
+  canEdit,
+  canDelete,
+  getAccessibleModules,
+  getDefaultLandingRoute,
+  normalizeMatrix,
+  getEffectivePermissions,
+} from "./permissions";
+import { findUserByEmail, findUserByMaNV } from "./users";
+
+function makeCongDoan(overrides: { id: string; tenCongDoan: string; nguoiMa: string; nguoiTen: string; donGia: number }): LenhCat["phanCong"][number] {
+  return {
+    ...overrides,
+    loaiNguoi: "xuong_ngoai",
+    soLuong: 400,
+    thanhTien: 0,
+    soLuongHoanThanh: 0,
+    daThanhToan: 0,
+    conLai: 0,
+    trangThaiTT: "chua_tra",
+    trangThaiCD: "cho_giao",
+  };
+}
+
+function makeLenhCat(overrides: Partial<LenhCat> = {}): LenhCat {
+  return {
+    id: "LC-2026-0004",
+    loaiLenh: "HangNha",
+    loaiSP: "BoCoTron",
+    maSP: "M04",
+    tenSP: "BỘ TRÒN PHỐI ĐÔ M04",
+    tongSL: 384,
+    tongSLThucTe: 0,
+    tiLeSize: "1:1:1:1",
+    hanHoanThanh: "2026-12-20",
+    ngayTao: "2026-12-01",
+    nguoiTao: "Admin",
+    phuTrachCat: "Xưởng nhà",
+    phuTrachSX: "Nguyễn Hoàng Giang",
+    trangThai: "DangCat",
+    phienBanDinhMuc: 1,
+    dsMau: [],
+    dsPhuLieu: [],
+    phanCong: [
+      makeCongDoan({ id: "in_theu", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-006", nguoiTen: "Xưởng thêu anh Vui", donGia: 1500 }),
+      makeCongDoan({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRON-003", nguoiTen: "Xưởng may tròn anh Chiến", donGia: 13000 }),
+      makeCongDoan({ id: "may_quan", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-004", nguoiTen: "Xưởng may quần chị Hương", donGia: 9500 }),
+    ],
+    chiPhiCoDinh: {},
+    ...overrides,
+  };
+}
+
+function makeKD(overrides: Partial<KiemDemRecord> = {}): KiemDemRecord {
+  return {
+    id: `KD-${Math.random().toString(36).slice(2, 8)}`,
+    lenhCatId: "LC-2026-0004",
+    maSP: "M04",
+    tenSP: "BỘ TRÒN PHỐI ĐÔ M04",
+    loaiSP: "BoCoTron",
+    congDoan: "may_ao",
+    maXuong: "GC-TRON-003",
+    tenXuong: "Xưởng may tròn anh Chiến",
+    ngayGiaoThucTe: "2026-12-10T09:30",
+    kyDoiSoat: "2026-12",
+    slDat: 100,
+    slLoi: 0,
+    chotHoanTat: false,
+    lyDoChot: "",
+    nguoiGiao: "Anh Chiến",
+    maNvNhan: "NV-011",
+    tenNvNhan: "Lục Thị Kim Chi",
+    hinhAnhUrls: ["https://cdn.example.com/a1.jpg"],
+    chuKyNguoiGiaoUrl: "data:image/png;base64,abc",
+    chuKyNguoiNhanUrl: "data:image/png;base64,def",
+    ghiChu: "",
+    trangThai: "hop_le",
+    createdAt: "2026-12-10T09:30:00Z",
+    updatedAt: "2026-12-10T09:30:00Z",
+    ...overrides,
+  };
+}
+
+test("1. resolveOrderOutsourcePlan uu tien SL cat thuc te, tach dung Bo vs Ao le vs Khong In/Theu", () => {
+  // Hang bo co tongSLThucTe = 405 (cat thuc te lon hon du kien 384)
+  const m04 = makeLenhCat({ tongSL: 384, tongSLThucTe: 405 });
+  const planBo = resolveOrderOutsourcePlan(m04);
+  assert.equal(planBo.slCanGiao, 405);
+  assert.equal(planBo.nguonSL, "cat_thuc_te");
+  assert.equal(planBo.plans.may_ao.apDung, true);
+  assert.equal(planBo.plans.may_quan.apDung, true);
+  assert.equal(planBo.plans.in_theu.apDung, true);
+  assert.equal(planBo.plans.may_ao.slCanGiao, 405);
+
+  // Ao tru le M274: chi co May Ao, mien May Quan & In/Theu
+  const m274 = makeLenhCat({
+    id: "LC-2026-0274",
+    maSP: "M274",
+    loaiSP: "AoTru",
+    tongSL: 400,
+    tongSLThucTe: 0,
+    phanCong: [
+      makeCongDoan({ id: "may_ao", tenCongDoan: "May Áo", nguoiMa: "GC-TRU-007", nguoiTen: "Xưởng may anh Long", donGia: 15000 }),
+    ],
+  });
+  const planAo = resolveOrderOutsourcePlan(m274);
+  assert.equal(planAo.slCanGiao, 400);
+  assert.equal(planAo.nguonSL, "du_kien");
+  assert.equal(planAo.plans.may_ao.apDung, true);
+  assert.equal(planAo.plans.may_quan.apDung, false);
+  assert.equal(planAo.plans.in_theu.apDung, false);
+
+  // Hang bo nhung In/Theu ghi Khong co (nhu BPJ-344)
+  const bpj344 = makeLenhCat({
+    id: "LC-2026-0368",
+    maSP: "BPJ-344",
+    ghiChu: "Bàn cắt 200 | In/Thêu: Không có.",
+    phanCong: [
+      makeCongDoan({ id: "may_ao", tenCongDoan: "May Áo", nguoiMa: "GC-TRU-005", nguoiTen: "Xưởng may trụ anh Thông", donGia: 15000 }),
+      makeCongDoan({ id: "may_quan", tenCongDoan: "May Quần", nguoiMa: "GC-QUAN-003", nguoiTen: "Xưởng may quần anh Thơ", donGia: 9500 }),
+    ],
+  });
+  const plan344 = resolveOrderOutsourcePlan(bpj344);
+  assert.equal(plan344.plans.may_ao.apDung, true);
+  assert.equal(plan344.plans.may_quan.apDung, true);
+  assert.equal(plan344.plans.in_theu.apDung, false);
+});
+
+test("2. Cong don nhieu dot giao lech pha, mac dinh Thieu X can bu khi co loi, va cho phep Chot hoan tat", () => {
+  const m04 = makeLenhCat({ tongSL: 400 });
+
+  // Dot 1: In/theu giao du 400. May quan giao 2 dot = 400. May ao giao 395 dat + 5 loi.
+  const recs: KiemDemRecord[] = [
+    makeKD({ id: "KD-1", congDoan: "in_theu", tenXuong: "Xưởng thêu anh Vui", slDat: 400, slLoi: 0 }),
+    makeKD({ id: "KD-2", congDoan: "may_quan", tenXuong: "Xưởng may quần chị Hương", slDat: 180, slLoi: 0, ngayGiaoThucTe: "2026-12-08T10:00" }),
+    makeKD({ id: "KD-3", congDoan: "may_quan", tenXuong: "Xưởng may quần chị Hương", slDat: 220, slLoi: 0, ngayGiaoThucTe: "2026-12-10T14:00" }),
+    makeKD({ id: "KD-4", congDoan: "may_ao", tenXuong: "Xưởng may tròn anh Chiến", slDat: 395, slLoi: 5 }),
+    // 1 ban ghi nhap sai da bi Admin huy -> khong duoc tinh vao tong
+    makeKD({ id: "KD-ERR", congDoan: "may_ao", slDat: 99, slLoi: 0, trangThai: "da_huy" }),
+  ];
+
+  const sum1 = buildOrderKiemDemSummary(m04, recs);
+  assert.equal(sum1.stages.in_theu.status, "du");
+  assert.equal(sum1.stages.may_quan.status, "du");
+  assert.equal(sum1.stages.may_quan.soDotGiao, 2);
+  // Mac dinh 395 dat + 5 loi < 400 dat -> Thieu 5 can bu!
+  assert.equal(sum1.stages.may_ao.status, "thieu_can_bu");
+  assert.equal(sum1.stages.may_ao.tongDat, 395);
+  assert.equal(sum1.stages.may_ao.tongLoi, 5);
+  assert.equal(sum1.stages.may_ao.conThieu, 5);
+  assert.equal(sum1.overallStatus, "dang_giao_thieu");
+  assert.equal(sum1.tongSoDotGiao, 4); // Bo qua ban ghi da_huy
+
+  // Khi xuong bao het vai bu va kiem dem bam Chot hoan tat (chotHoanTat = true)
+  const recsClosed: KiemDemRecord[] = [
+    ...recs,
+    makeKD({
+      id: "KD-5",
+      congDoan: "may_ao",
+      slDat: 0,
+      slLoi: 0,
+      chotHoanTat: true,
+      lyDoChot: "Xưởng báo hết vải bù 5 cái lỗi",
+      ngayGiaoThucTe: "2026-12-12T16:00",
+    }),
+  ];
+  const sum2 = buildOrderKiemDemSummary(m04, recsClosed);
+  assert.equal(sum2.stages.may_ao.status, "chot_du_co_loi");
+  assert.equal(sum2.stages.may_ao.daChotHoanTat, true);
+  assert.equal(sum2.overallStatus, "hoan_tat_co_loi");
+});
+
+test("3. summarizeByWorkshop tong hop dung theo tung xuong & serialize DB giu nguyen anh/chu ky", () => {
+  const m04 = makeLenhCat({ id: "LC-1", maSP: "M04", tongSL: 400 });
+  const m274 = makeLenhCat({
+    id: "LC-2",
+    maSP: "M274",
+    loaiSP: "AoTru",
+    tongSL: 400,
+    phanCong: [
+      makeCongDoan({ id: "may_ao", tenCongDoan: "May Áo", nguoiMa: "GC-TRON-003", nguoiTen: "Xưởng may tròn anh Chiến", donGia: 13000 }),
+    ],
+  });
+
+  const s1 = buildOrderKiemDemSummary(m04, [
+    makeKD({ lenhCatId: "LC-1", congDoan: "may_ao", slDat: 400 }),
+  ]);
+  const s2 = buildOrderKiemDemSummary(m274, [
+    makeKD({ lenhCatId: "LC-2", congDoan: "may_ao", slDat: 250, slLoi: 10 }),
+  ]);
+
+  const wsStats = summarizeByWorkshop([s1, s2]);
+  const chien = wsStats.find((w) => w.tenXuong === "Xưởng may tròn anh Chiến")!;
+  assert.equal(chien.soMaMayAo, 2);
+  assert.equal(chien.soMaMayAoDu, 1);
+  assert.equal(chien.slMayAoCan, 800);
+  assert.equal(chien.slMayAoDat, 650);
+  assert.equal(chien.slMayAoLoi, 10);
+  assert.equal(chien.tongMaGiaoDu, 1);
+  assert.equal(chien.tongMaConThieu, 1);
+
+  const sample = makeKD({ id: "KD-DB-1" });
+  const serialized = serializeKiemDemToDB(sample);
+  const restored = normalizeKiemDemFromDB(serialized);
+  assert.equal(restored.id, "KD-DB-1");
+  assert.deepEqual(restored.hinhAnhUrls, ["https://cdn.example.com/a1.jpg"]);
+  assert.equal(restored.chuKyNguoiGiaoUrl, "data:image/png;base64,abc");
+  assert.equal(restored.chuKyNguoiNhanUrl, "data:image/png;base64,def");
+});
+
+test("4. Phan quyen outsource_checker cho Kim Chi (chi@mimin.vn / NV-011) va khong lo cho nhan su cham cong khac", () => {
+  const chiByEmail = findUserByEmail("chi@mimin.vn");
+  const chiByMa = findUserByMaNV("NV-011");
+  assert.ok(chiByEmail);
+  assert.equal(chiByEmail?.id, chiByMa?.id);
+  assert.equal(chiByEmail?.role, "outsource_checker");
+
+  // chi@mimin.vn chi duoc vao cham-cong & kiem-dem-gia-cong, khong co quyen xoa bang chung
+  assert.deepEqual([...getAccessibleModules("outsource_checker")].sort(), ["cham-cong", "kiem-dem-gia-cong"]);
+  assert.equal(canView("outsource_checker", "cham-cong"), true);
+  assert.equal(canCreate("outsource_checker", "cham-cong"), true);
+  assert.equal(canView("outsource_checker", "kiem-dem-gia-cong"), true);
+  assert.equal(canCreate("outsource_checker", "kiem-dem-gia-cong"), true);
+  assert.equal(canEdit("outsource_checker", "kiem-dem-gia-cong"), true);
+  assert.equal(canDelete("outsource_checker", "kiem-dem-gia-cong"), false);
+  assert.equal(canView("outsource_checker", "bang-luong"), false);
+  assert.equal(canView("outsource_checker", "lenh-cat"), false);
+  assert.equal(getDefaultLandingRoute("outsource_checker").replace(/\/$/, ""), "/kiem-dem-gia-cong");
+
+  // Nhan su cham cong thuong (camthu, vi...) KHONG duoc xem kiem-dem-gia-cong
+  assert.equal(canView("attendance", "kiem-dem-gia-cong"), false);
+
+  // Auto-heal ma tran cu khong co kiem-dem-gia-cong
+  const legacyMatrix = structuredClone(getEffectivePermissions());
+  delete (legacyMatrix as Record<string, unknown>).outsource_checker;
+  const healed = normalizeMatrix(legacyMatrix);
+  assert.equal(healed.outsource_checker["kiem-dem-gia-cong"], "rcu");
+  assert.equal(healed.outsource_checker["cham-cong"], "rcu");
+});
