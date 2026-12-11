@@ -227,26 +227,6 @@ export const MOCK_THU_CHI: GiaoDichThuChi[] = [
     roleNguoiNhap: "admin",
     ngayTao: "2026-11-16T15:20:00.000Z",
   },
-  {
-    id: "TC-20261112-005",
-    loai: "chi",
-    danhMuc: "tam_ung",
-    loaiTamUng: "gia_cong",
-    maDoiTac: "GC-QUAN-004",
-    tenDoiTac: "LÊ THỊ HOÀI HƯƠNG (Chị Hương)",
-    loaiGiaCong: "May quần",
-    maLenhCat: "LC-M758",
-    soTien: 2000000,
-    hinhThuc: "tien_mat",
-    ngay: "2026-11-12",
-    nguoiThucHien: "Anh Cường",
-    nguoiNhan: "GC-QUAN-004 - LÊ THỊ HOÀI HƯƠNG (Chị Hương)",
-    noiDung: "Tạm ứng tiền may quần đợt đầu xưởng Chị Hương",
-    nguoiNhap: "Bùi Thị Thanh",
-    emailNguoiNhap: "thanh@mimin.vn",
-    roleNguoiNhap: "accountant",
-    ngayTao: "2026-11-12T11:00:00.000Z",
-  },
   // === CÁC KHOẢN TẠM ỨNG NHÂN SỰ NỘI BỘ (Khấu trừ Bảng Lương) ===
   {
     id: "TC-20261118-002",
@@ -267,24 +247,6 @@ export const MOCK_THU_CHI: GiaoDichThuChi[] = [
     ngayTao: "2026-11-18T14:15:20.000Z",
   },
   {
-    id: "TC-20261115-001",
-    loai: "chi",
-    danhMuc: "tam_ung",
-    loaiTamUng: "nhan_su",
-    maDoiTac: "NV02",
-    tenDoiTac: "Lê Định",
-    soTien: 1000000,
-    hinhThuc: "tien_mat",
-    ngay: "2026-11-15",
-    nguoiThucHien: "Anh Cường",
-    nguoiNhan: "NV02 - Lê Định",
-    noiDung: "Tạm ứng lương đợt 1 tháng 11/2026 cho nhân viên Kho vận",
-    nguoiNhap: "Bùi Thị Thanh",
-    emailNguoiNhap: "thanh@mimin.vn",
-    roleNguoiNhap: "accountant",
-    ngayTao: "2026-11-15T09:30:15.000Z",
-  },
-  {
     id: "TC-20261110-003",
     loai: "chi",
     danhMuc: "tam_ung",
@@ -303,21 +265,6 @@ export const MOCK_THU_CHI: GiaoDichThuChi[] = [
     ngayTao: "2026-11-10T10:05:45.000Z",
   },
   // Các khoản tạm ứng mẫu tháng 10/2026 (để kiểm tra xem tháng trước)
-  {
-    id: "TC-20261015-009",
-    loai: "chi",
-    danhMuc: "tam_ung",
-    soTien: 1000000,
-    hinhThuc: "tien_mat",
-    ngay: "2026-10-15",
-    nguoiThucHien: "Anh Cường",
-    nguoiNhan: "NV02 - Lê Định",
-    noiDung: "Tạm ứng lương đợt 1 tháng 10/2026",
-    nguoiNhap: "Bùi Thị Thanh",
-    emailNguoiNhap: "thanh@mimin.vn",
-    roleNguoiNhap: "accountant",
-    ngayTao: "2026-10-15T08:20:00.000Z",
-  },
   {
     id: "TC-20261012-008",
     loai: "chi",
@@ -379,36 +326,6 @@ export const MOCK_THU_CHI: GiaoDichThuChi[] = [
     ngayTao: "2026-10-03T08:00:00.000Z",
   },
   {
-    id: "TC-20261002-001",
-    loai: "chi",
-    danhMuc: "sua_chua",
-    soTien: 520000,
-    hinhThuc: "chuyen_khoan",
-    ngay: "2026-10-02",
-    nguoiThucHien: "Anh Cường",
-    nguoiNhan: "Thợ máy anh Hùng",
-    noiDung: "Thay ổ chao máy 1 kim Juki bàn 2 + tra dầu bảo dưỡng máy vắt sổ",
-    nguoiNhap: "Bùi Thị Thanh",
-    emailNguoiNhap: "thanh@mimin.vn",
-    roleNguoiNhap: "accountant",
-    ngayTao: "2026-10-02T03:20:00.000Z",
-  },
-  {
-    id: "TC-20261001-002",
-    loai: "chi",
-    danhMuc: "dien_nuoc",
-    soTien: 4850000,
-    hinhThuc: "chuyen_khoan",
-    ngay: "2026-10-01",
-    nguoiThucHien: "Anh Cường",
-    nguoiNhan: "Điện lực EVN Hóc Môn",
-    noiDung: "Tiền điện sản xuất 3 pha xưởng may tháng 09/2026",
-    nguoiNhap: "Bùi Thị Thanh",
-    emailNguoiNhap: "thanh@mimin.vn",
-    roleNguoiNhap: "accountant",
-    ngayTao: "2026-10-01T02:00:00.000Z",
-  },
-  {
     id: "TC-20261001-001",
     loai: "chi",
     danhMuc: "an_uong",
@@ -458,6 +375,17 @@ export const MOCK_THU_CHI: GiaoDichThuChi[] = [
 const STORAGE_KEY = "mimin_thu_chi_noi_bo";
 const DELETED_KEY = "mimin_thu_chi_deleted_ids";
 const SUPABASE_TABLE = "thu_chi_noi_bo";
+
+// Các phiếu ảo cũ do Bùi Thị Thanh nhập từ bộ dữ liệu mẫu phải luôn bị loại bỏ vĩnh viễn
+export const PURGED_MOCK_THU_CHI_IDS = new Set([
+  "TC-20261115-001",
+  "TC-20261112-005",
+  "TC-20261015-009",
+  "TC-20261002-001",
+  "TC-20261001-002",
+]);
+
+const STATIC_MOCK_THU_CHI_IDS = new Set(MOCK_THU_CHI.map((x) => x.id));
 
 /** Quản lý danh sách ID phiếu đã xóa để ngăn Supabase sync lại */
 function getDeletedIds(): string[] {
@@ -695,7 +623,9 @@ export function getDanhSachThuChi(): GiaoDichThuChi[] {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       const deleted = new Set(getDeletedIds());
-      return parsed.filter((x) => !deleted.has(x.id));
+      return parsed.filter(
+        (x) => !deleted.has(x.id) && !PURGED_MOCK_THU_CHI_IDS.has(x.id)
+      );
     }
     return [];
   } catch (err) {
@@ -759,16 +689,23 @@ export async function syncFromSupabase(): Promise<{ data: GiaoDichThuChi[]; erro
       const deletedSet = new Set(deletedIds);
       const remoteMapped = data
         .map(mapFromDbRow)
-        .filter((x) => !deletedSet.has(x.id));
+        .filter((x) => !deletedSet.has(x.id) && !PURGED_MOCK_THU_CHI_IDS.has(x.id));
 
-      // Hợp nhất dữ liệu: lấy remote + bổ sung các phiếu local mới tạo chưa kịp đẩy
+      // Hợp nhất dữ liệu: lấy remote + bổ sung các phiếu local thực do người dùng mới tạo chưa kịp đẩy
+      // Không bao giờ đẩy ngược MOCK_THU_CHI hay phiếu ảo đã purge lên lại Supabase
       const remoteIdSet = new Set(remoteMapped.map((x) => x.id));
-      const localOnly = localData.filter((x) => !remoteIdSet.has(x.id) && !deletedSet.has(x.id));
-      
+      const localOnly = localData.filter(
+        (x) =>
+          !remoteIdSet.has(x.id) &&
+          !deletedSet.has(x.id) &&
+          !STATIC_MOCK_THU_CHI_IDS.has(x.id) &&
+          !PURGED_MOCK_THU_CHI_IDS.has(x.id)
+      );
+
       const merged = [...localOnly, ...remoteMapped].sort((a, b) => b.ngay.localeCompare(a.ngay));
       luuDanhSachThuChi(merged);
 
-      // Nếu có phiếu local chưa có trên remote, tự động sync lên
+      // Nếu có phiếu local thực chưa có trên remote, tự động sync lên
       if (localOnly.length > 0) {
         void syncAllToSupabase(localOnly);
       }
