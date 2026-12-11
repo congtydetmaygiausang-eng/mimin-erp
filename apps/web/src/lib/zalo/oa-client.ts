@@ -1,29 +1,64 @@
-// Zalo Official Account (OA) API client - ket noi + dang bai san pham
+// Zalo Official Account (OA) API client - kết nối OAuth v4 + đăng bài sản phẩm qua Article API v2.0
+import crypto from "crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
-const ZALO_APP_ID = process.env.ZALO_APP_ID || "";
-const ZALO_APP_SECRET = process.env.ZALO_APP_SECRET || "";
-const ZALO_OA_CALLBACK_URL = process.env.ZALO_OA_CALLBACK_URL || "";
+const ZALO_APP_ID = (process.env.ZALO_APP_ID || "").trim();
+const ZALO_APP_SECRET = (process.env.ZALO_APP_SECRET || "").trim();
+const ZALO_OA_CALLBACK_URL = (process.env.ZALO_OA_CALLBACK_URL || "").trim();
 
 const OAUTH_BASE = "https://oauth.zaloapp.com/v4/oa";
-const OPENAPI_BASE = "https://openapi.zalo.me/v3.0/oa";
+const OPENAPI_V3_BASE = "https://openapi.zalo.me/v3.0/oa";
+const ARTICLE_V2_CREATE_URL = "https://openapi.zalo.me/v2.0/article/create";
+const PUBLIC_WEB_ORIGIN = "https://mimin.vn";
 
-export function buildZaloAuthorizeUrl(state: string): string {
+export interface ZaloEnvStatus {
+  configured: boolean;
+  missingVars: string[];
+  appId: string | null;
+  callbackUrl: string;
+}
+
+export function resolveZaloCallbackUrl(fallbackOrigin?: string): string {
+  if (ZALO_OA_CALLBACK_URL) return ZALO_OA_CALLBACK_URL;
+  if (fallbackOrigin) return `${fallbackOrigin.replace(/\/+$/, "")}/api/zalo/callback/`;
+  return `${PUBLIC_WEB_ORIGIN}/api/zalo/callback/`;
+}
+
+export function getZaloEnvStatus(fallbackOrigin?: string): ZaloEnvStatus {
+  const missingVars: string[] = [];
+  if (!ZALO_APP_ID) missingVars.push("ZALO_APP_ID");
+  if (!ZALO_APP_SECRET) missingVars.push("ZALO_APP_SECRET");
+  return {
+    configured: missingVars.length === 0,
+    missingVars,
+    appId: ZALO_APP_ID || null,
+    callbackUrl: resolveZaloCallbackUrl(fallbackOrigin),
+  };
+}
+
+/** Tính chữ ký HMAC-SHA256(access_token, AppSecret) khi bật kiểm tra appsecret_proof trên Zalo Developers. */
+export function computeAppSecretProof(accessToken: string, appSecret = ZALO_APP_SECRET): string {
+  if (!accessToken || !appSecret) return "";
+  return crypto.createHmac("sha256", appSecret).update(accessToken).digest("hex");
+}
+
+export function buildZaloAuthorizeUrl(state: string, fallbackOrigin?: string): string {
   const params = new URLSearchParams({
     app_id: ZALO_APP_ID,
-    redirect_uri: ZALO_OA_CALLBACK_URL,
+    redirect_uri: resolveZaloCallbackUrl(fallbackOrigin),
     state,
   });
-  return `https://oauth.zaloapp.com/v4/oa/permission?${params.toString()}`;
+  return `${OAUTH_BASE}/permission?${params.toString()}`;
 }
 
 interface ZaloTokenResponse {
   access_token?: string;
   refresh_token?: string;
-  expires_in?: string;
+  expires_in?: string | number;
   error?: number;
   error_name?: string;
   error_reason?: string;
+  error_description?: string;
 }
 
 async function exchangeCodeForToken(code: string): Promise<ZaloTokenResponse> {
@@ -40,24 +75,46 @@ async function exchangeCodeForToken(code: string): Promise<ZaloTokenResponse> {
     },
     body,
   });
-  return r.json();
+  return (await r.json()) as ZaloTokenResponse;
 }
 
-export async function connectZaloOA(code: string, connectedBy?: string): Promise<{ ok: boolean; error?: string }> {
-  if (!supabaseAdmin) return { ok: false, error: "Supabase chưa được cấu hình" };
+export async function connectZaloOA(
+  code: string,
+  connectedBy?: string,
+  oaId?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const env = getZaloEnvStatus();
+  if (!env.configured) {
+    return {
+      ok: false,
+      error: `Thiếu biến môi trường trên server: ${env.missingVars.join(", ")}`,
+    };
+  }
+  if (!supabaseAdmin) return { ok: false, error: "Supabase chưa được cấu hình (SUPABASE_SERVICE_ROLE_KEY)" };
+
   const tokenRes = await exchangeCodeForToken(code);
   if (!tokenRes.access_token) {
-    return { ok: false, error: tokenRes.error_reason || "Không lấy được access token từ Zalo" };
+    return {
+      ok: false,
+      error:
+        tokenRes.error_description ||
+        tokenRes.error_reason ||
+        tokenRes.error_name ||
+        "Không lấy được access token từ Zalo",
+    };
   }
   const expiresAt = new Date(Date.now() + Number(tokenRes.expires_in || 0) * 1000).toISOString();
-  const { error } = await supabaseAdmin.from("zalo_oa_config").upsert({
+  const payload: Record<string, unknown> = {
     id: "default",
     access_token: tokenRes.access_token,
-    refresh_token: tokenRes.refresh_token,
+    refresh_token: tokenRes.refresh_token || null,
     token_expires_at: expiresAt,
     connected_by: connectedBy || null,
     updated_at: new Date().toISOString(),
-  });
+  };
+  if (oaId) payload.oa_id = oaId;
+
+  const { error } = await supabaseAdmin.from("zalo_oa_config").upsert(payload);
   if (error) return { ok: false, error: error.message };
   return { ok: true };
 }
@@ -76,14 +133,59 @@ async function refreshAccessToken(refreshToken: string): Promise<ZaloTokenRespon
     },
     body,
   });
-  return r.json();
+  return (await r.json()) as ZaloTokenResponse;
+}
+
+export async function getZaloConnectionStatus(fallbackOrigin?: string): Promise<{
+  configured: boolean;
+  missingVars: string[];
+  connected: boolean;
+  oaId: string | null;
+  tokenExpiresAt: string | null;
+  updatedAt: string | null;
+  callbackUrl: string;
+}> {
+  const env = getZaloEnvStatus(fallbackOrigin);
+  if (!supabaseAdmin) {
+    return {
+      configured: env.configured,
+      missingVars: env.missingVars,
+      connected: false,
+      oaId: null,
+      tokenExpiresAt: null,
+      updatedAt: null,
+      callbackUrl: env.callbackUrl,
+    };
+  }
+  const { data } = await supabaseAdmin
+    .from("zalo_oa_config")
+    .select("oa_id, access_token, refresh_token, token_expires_at, updated_at")
+    .eq("id", "default")
+    .maybeSingle();
+
+  return {
+    configured: env.configured,
+    missingVars: env.missingVars,
+    connected: Boolean(data?.access_token || data?.refresh_token),
+    oaId: (data?.oa_id as string | null) || null,
+    tokenExpiresAt: (data?.token_expires_at as string | null) || null,
+    updatedAt: (data?.updated_at as string | null) || null,
+    callbackUrl: env.callbackUrl,
+  };
 }
 
 /** Lấy access token còn hạn; tự refresh nếu đã hết hạn. */
 export async function getValidAccessToken(): Promise<{ token?: string; error?: string }> {
-  if (!supabaseAdmin) return { error: "Supabase chưa được cấu hình" };
+  const env = getZaloEnvStatus();
+  if (!env.configured) {
+    return { error: `Chưa cấu hình ${env.missingVars.join(", ")} trên Vercel/server.` };
+  }
+  if (!supabaseAdmin) return { error: "Supabase chưa được cấu hình (SUPABASE_SERVICE_ROLE_KEY)" };
+
   const { data, error } = await supabaseAdmin.from("zalo_oa_config").select("*").eq("id", "default").single();
-  if (error || !data?.access_token) return { error: "Chưa kết nối Zalo OA. Vào Danh mục sản phẩm → Kết nối Zalo OA." };
+  if (error || !data?.access_token) {
+    return { error: "Chưa kết nối Zalo OA. Vào Danh mục sản phẩm → Kết nối Zalo OA." };
+  }
 
   const expiresAt = data.token_expires_at ? new Date(data.token_expires_at).getTime() : 0;
   if (expiresAt > Date.now() + 60_000) {
@@ -92,70 +194,207 @@ export async function getValidAccessToken(): Promise<{ token?: string; error?: s
 
   if (!data.refresh_token) return { error: "Token Zalo OA đã hết hạn, cần kết nối lại." };
   const refreshed = await refreshAccessToken(data.refresh_token);
-  if (!refreshed.access_token) return { error: refreshed.error_reason || "Không làm mới được token Zalo OA" };
+  if (!refreshed.access_token) {
+    return { error: refreshed.error_description || refreshed.error_reason || "Không làm mới được token Zalo OA" };
+  }
 
   const newExpiresAt = new Date(Date.now() + Number(refreshed.expires_in || 0) * 1000).toISOString();
-  await supabaseAdmin.from("zalo_oa_config").update({
-    access_token: refreshed.access_token,
-    refresh_token: refreshed.refresh_token || data.refresh_token,
-    token_expires_at: newExpiresAt,
-    updated_at: new Date().toISOString(),
-  }).eq("id", "default");
+  await supabaseAdmin
+    .from("zalo_oa_config")
+    .update({
+      access_token: refreshed.access_token,
+      refresh_token: refreshed.refresh_token || data.refresh_token,
+      token_expires_at: newExpiresAt,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", "default");
 
   return { token: refreshed.access_token };
 }
 
 export interface SanPhamDangBai {
+  maSP?: string;
   tenSP: string;
+  loaiSP?: string;
   moTa?: string;
   gia?: number;
+  giaLe?: number;
   soLuongTon?: number;
   hinhAnhUrl?: string;
+  chiTietMau?: Array<{ tenMau: string; anhUrl?: string }>;
+  linkSanPham?: string;
 }
 
 /**
- * Đăng tin sản phẩm mới lên Zalo OA (dạng tin nhắn broadcast tới người theo dõi OA).
- * LƯU Ý: API cụ thể (message broadcast / article) phụ thuộc gói OA đã đăng ký với Zalo -
- * cần test thực tế 1 lần trước khi tự động hoá hàng loạt.
+ * Chuẩn hóa ảnh thành URL công khai HTTPS để Zalo Article API tải được.
+ * Nếu ảnh đang là dataUrl base64, upload lên Supabase Storage bucket công khai (`chung-tu-san-xuat`).
  */
-export async function postProductToZaloOA(sp: SanPhamDangBai): Promise<{ ok: boolean; error?: string; raw?: unknown }> {
+async function resolvePublicImageUrl(rawUrl?: string, tag = "cover"): Promise<string | undefined> {
+  const s = (rawUrl || "").trim();
+  if (!s) return undefined;
+  if (s.startsWith("https://") || s.startsWith("http://")) return s;
+  if (s.startsWith("/")) return `${PUBLIC_WEB_ORIGIN}${s}`;
+
+  if (s.startsWith("data:") && supabaseAdmin) {
+    try {
+      const match = s.match(/^data:([^;]+);base64,(.+)$/);
+      if (!match) return undefined;
+      const mime = match[1];
+      const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
+      const buf = Buffer.from(match[2], "base64");
+      const filePath = `zalo-articles/${Date.now()}-${tag}.${ext}`;
+      const { error } = await supabaseAdmin.storage
+        .from("chung-tu-san-xuat")
+        .upload(filePath, buf, { contentType: mime, upsert: true });
+      if (!error) {
+        const { data } = supabaseAdmin.storage.from("chung-tu-san-xuat").getPublicUrl(filePath);
+        if (data?.publicUrl) return data.publicUrl;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function buildOpenApiHeaders(token: string): Record<string, string> {
+  const proof = computeAppSecretProof(token);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    access_token: token,
+  };
+  if (proof) headers.appsecret_proof = proof;
+  return headers;
+}
+
+/**
+ * Đăng bài giới thiệu sản phẩm mới từ web lên Zalo OA thông qua Article API v2.0
+ * (`https://openapi.zalo.me/v2.0/article/create`), có kèm chữ ký `appsecret_proof`.
+ */
+export async function postProductToZaloOA(
+  sp: SanPhamDangBai
+): Promise<{ ok: boolean; articleId?: string; error?: string; raw?: unknown }> {
   const { token, error } = await getValidAccessToken();
   if (!token) return { ok: false, error };
 
-  const lines = [
-    `🆕 MẪU MỚI: ${sp.tenSP}`,
-    sp.moTa ? sp.moTa : undefined,
-    sp.gia ? `Giá: ${sp.gia.toLocaleString("vi-VN")}đ` : undefined,
-    sp.soLuongTon !== undefined ? `Tồn kho: ${sp.soLuongTon.toLocaleString("vi-VN")}` : undefined,
+  const coverUrl =
+    (await resolvePublicImageUrl(sp.hinhAnhUrl, "cover")) || `${PUBLIC_WEB_ORIGIN}/logo.png`;
+
+  const titleRaw = sp.maSP ? `[${sp.maSP}] ${sp.tenSP}` : sp.tenSP;
+  const title = titleRaw.trim().slice(0, 150);
+
+  const summaryParts = [
+    sp.loaiSP ? `Dòng: ${sp.loaiSP}` : undefined,
+    sp.gia ? `Giá sỉ từ ${sp.gia.toLocaleString("vi-VN")}đ` : undefined,
+    sp.giaLe ? `Giá lẻ ${sp.giaLe.toLocaleString("vi-VN")}đ` : undefined,
+  ].filter(Boolean);
+  const description = (
+    sp.moTa?.trim() ||
+    summaryParts.join(" • ") ||
+    `${sp.tenSP} — Xưởng dệt may POLOMIMIN (GIÀU SANG TEXTILE) trực tiếp sản xuất.`
+  ).slice(0, 300);
+
+  const bodyBlocks: Array<Record<string, string>> = [];
+  const infoLines = [
+    `📌 Sản phẩm: ${title}`,
+    sp.loaiSP ? `• Phân loại: ${sp.loaiSP}` : undefined,
+    sp.gia ? `• Giá sỉ xưởng: ${sp.gia.toLocaleString("vi-VN")} ₫` : undefined,
+    sp.giaLe ? `• Giá bán lẻ tham khảo: ${sp.giaLe.toLocaleString("vi-VN")} ₫` : undefined,
+    sp.soLuongTon !== undefined
+      ? `• Tồn kho hiện sẵn: ${sp.soLuongTon.toLocaleString("vi-VN")} SP`
+      : undefined,
+    sp.chiTietMau && sp.chiTietMau.length > 0
+      ? `• Bảng màu (${sp.chiTietMau.length} màu): ${sp.chiTietMau.map((m) => m.tenMau).join(", ")}`
+      : undefined,
   ].filter(Boolean);
 
-  const payload = sp.hinhAnhUrl
-    ? {
-        recipient: { user_id: "" },
-        message: {
-          attachment: {
-            type: "template",
-            payload: {
-              template_type: "media",
-              elements: [{ media_type: "image", url: sp.hinhAnhUrl }],
-            },
-          },
-          text: lines.join("\n"),
-        },
-      }
-    : { message: { text: lines.join("\n") } };
+  bodyBlocks.push({ type: "text", content: infoLines.join("\n") });
+  if (sp.moTa?.trim()) {
+    bodyBlocks.push({ type: "text", content: sp.moTa.trim() });
+  }
 
-  const r = await fetch(`${OPENAPI_BASE}/message`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      access_token: token,
+  // Đính kèm tối đa 5 ảnh màu sản phẩm (nếu có URL công khai HTTPS)
+  if (sp.chiTietMau && sp.chiTietMau.length > 0) {
+    const colorResolved = await Promise.all(
+      sp.chiTietMau.slice(0, 5).map(async (m, idx) => ({
+        tenMau: m.tenMau,
+        url: await resolvePublicImageUrl(m.anhUrl, `color-${idx}`),
+      }))
+    );
+    for (const c of colorResolved) {
+      if (c.url) {
+        bodyBlocks.push({
+          type: "image",
+          url: c.url,
+          caption: `${sp.maSP ? `${sp.maSP} - ` : ""}Màu ${c.tenMau}`.slice(0, 120),
+        });
+      }
+    }
+  }
+
+  bodyBlocks.push({
+    type: "text",
+    content: `🏭 Tổng kho sỉ POLOMIMIN — GIÀU SANG TEXTILE (tự sản xuất Dệt • Nhuộm • May).\n🌐 Xem chi tiết tại: ${sp.linkSanPham || `${PUBLIC_WEB_ORIGIN}/danh-muc-sp/`}`,
+  });
+
+  const payload = {
+    type: "normal",
+    title,
+    author: "POLOMIMIN",
+    cover: {
+      cover_type: "photo",
+      photo_url: coverUrl,
+      status: "show",
     },
+    description,
+    body: bodyBlocks,
+    status: "show",
+    comment: "show",
+  };
+
+  const r = await fetch(ARTICLE_V2_CREATE_URL, {
+    method: "POST",
+    headers: buildOpenApiHeaders(token),
     body: JSON.stringify(payload),
   });
-  const json = await r.json().catch(() => ({}));
+  const json = (await r.json().catch(() => ({}))) as {
+    error?: number;
+    message?: string;
+    data?: { id?: string; token?: string };
+  };
+
   if (json.error && json.error !== 0) {
-    return { ok: false, error: json.message || "Zalo API trả lỗi", raw: json };
+    const hint =
+      json.error === -1241 || json.error === -242
+        ? " (Kiểm tra lại ZALO_APP_SECRET cho appsecret_proof)"
+        : json.error === -216 || json.error === -201
+          ? " (Token hết hạn hoặc chưa cấp đủ quyền Article API)"
+          : "";
+    return {
+      ok: false,
+      error: `${json.message || "Zalo Article API trả lỗi"} [code ${json.error}]${hint}`,
+      raw: json,
+    };
   }
-  return { ok: true, raw: json };
+
+  return {
+    ok: true,
+    articleId: json.data?.id || json.data?.token,
+    raw: json,
+  };
+}
+
+/** Kiểm tra thông tin OA bằng access token hiện tại (kèm appsecret_proof). */
+export async function fetchZaloOAProfile(): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  const { token, error } = await getValidAccessToken();
+  if (!token) return { ok: false, error };
+  const r = await fetch(`${OPENAPI_V3_BASE}/getoa`, {
+    method: "GET",
+    headers: buildOpenApiHeaders(token),
+  });
+  const json = (await r.json().catch(() => ({}))) as { error?: number; message?: string; data?: unknown };
+  if (json.error && json.error !== 0) {
+    return { ok: false, error: json.message || `Mã lỗi ${json.error}` };
+  }
+  return { ok: true, data: json.data };
 }

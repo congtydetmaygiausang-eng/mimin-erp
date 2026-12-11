@@ -27,6 +27,7 @@ import type { GioHangItem } from "@/lib/data/gio-hang-store";
 import { useCustomerCart } from "@/lib/data/customer-cart-store";
 import CustomerCheckoutModal from "@/components/danh-muc-sp/CustomerCheckoutModal";
 import CustomerAddToCartModal from "@/components/danh-muc-sp/CustomerAddToCartModal";
+import ZaloSyncModal from "@/components/danh-muc-sp/ZaloSyncModal";
 import { layDanhMucKhoThanhPham, layTonKhoTheoSanPham, layTonKhoTheoSanPhamSync, layDanhMucKhoThanhPhamSync, type DanhMucKhoThanhPham, type KenhBanKho, type TonKhoTheoSanPham } from "@/lib/data/ton-kho-theo-mau";
 import { useKHSX } from "@/lib/data/khsx-store";
 import { useSession } from "@/components/session-provider";
@@ -65,6 +66,7 @@ export default function DanhMucSanPhamPage() {
     const zaloStatus = searchParams?.get("zalo");
     if (zaloStatus === "success") {
       toast.success("Đã kết nối Zalo OA thành công!");
+      setZaloConnected(true);
       router.replace("/danh-muc-sp");
     } else if (zaloStatus === "error") {
       toast.error(`Kết nối Zalo OA thất bại: ${searchParams?.get("msg") || "Lỗi không xác định"}`);
@@ -86,6 +88,8 @@ export default function DanhMucSanPhamPage() {
   const [productToEdit, setProductToEdit] = useState<SanPham | null>(null);
   const [productForCart, setProductForCart] = useState<SanPham | null>(null);
   const [productForLenhCat, setProductForLenhCat] = useState<SanPham | null>(null);
+  const [productForZalo, setProductForZalo] = useState<SanPham | null>(null);
+  const [zaloConnected, setZaloConnected] = useState<boolean>(false);
   const [showGioHang, setShowGioHang] = useState(false);
   const [orderFormInitial, setOrderFormInitial] = useState<Order | null>(null);
   const [orderFromCart, setOrderFromCart] = useState(false);
@@ -101,6 +105,10 @@ export default function DanhMucSanPhamPage() {
 
   useEffect(() => {
     setMounted(true);
+    fetch("/api/zalo/status", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { connected?: boolean }) => setZaloConnected(Boolean(d?.connected)))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -756,9 +764,14 @@ export default function DanhMucSanPhamPage() {
                 </button>
                 <a
                   href="/api/zalo/connect"
-                  className="col-span-2 flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 bg-sky-600 text-white font-extrabold rounded-xl md:rounded-2xl shadow-lg hover:bg-sky-500 transition-colors whitespace-nowrap text-sm"
+                  className={`col-span-2 flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 text-white font-extrabold rounded-xl md:rounded-2xl shadow-lg transition-colors whitespace-nowrap text-sm ${
+                    zaloConnected
+                      ? "bg-emerald-600 hover:bg-emerald-500"
+                      : "bg-sky-600 hover:bg-sky-500"
+                  }`}
                 >
-                  <Send className="w-4 h-4 md:w-5 md:h-5" /> Kết Nối Zalo OA
+                  <Send className="w-4 h-4 md:w-5 md:h-5" />
+                  {zaloConnected ? "Zalo OA: Đã kết nối" : "Kết Nối Zalo OA"}
                 </a>
               </div>
             </div>
@@ -923,8 +936,26 @@ export default function DanhMucSanPhamPage() {
           onProduceOrder={handleProduceOrder}
           onEdit={handleEditProduct}
           onDelete={handleDeleteProduct}
+          onShareZalo={(sp) => setProductForZalo(sp)}
         />
       )}
+
+      <ZaloSyncModal
+        sp={productForZalo}
+        tonKhoTong={(() => {
+          if (!productForZalo) return undefined;
+          const map =
+            tonKho[productForZalo.id] ||
+            (productForZalo.maSP ? tonKho[productForZalo.maSP] : undefined) ||
+            (productForZalo.id ? tonKho[productForZalo.id.toUpperCase()] : undefined);
+          if (!map) return undefined;
+          return Object.values(map).reduce(
+            (sum, rows) => sum + (Array.isArray(rows) ? rows : []).reduce((s, r) => s + (r.sl || 0), 0),
+            0
+          );
+        })()}
+        onClose={() => setProductForZalo(null)}
+      />
 
       {showProductForm && (
         <ProductFormModal
