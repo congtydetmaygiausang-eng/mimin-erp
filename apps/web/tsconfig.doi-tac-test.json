@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "isolatedModules": false,
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "noEmit": false,
+    "outDir": ".test-dist-doi-tac",
+    "rootDir": "src",
+    "plugins": []
+  },
+  "include": [
+    "src/lib/data/doi-tac-utils.test.ts",
+    "src/lib/assignee-search.test.ts",
+    "src/lib/data/nha-cung-cap-utils.test.ts"
+  ]
+}

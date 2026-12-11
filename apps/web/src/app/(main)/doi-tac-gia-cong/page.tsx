@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Users, Search, Phone, MapPin, Building2, CreditCard, FileText,
@@ -81,6 +81,43 @@ function getPartnerInitials(tenDonVi: string) {
   return (clean || tenDonVi || "GC").slice(0, 2).toUpperCase();
 }
 
+async function compressPartnerAvatar(file: File, maxSize = 320, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Không đọc được file ảnh"));
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result;
+      if (typeof dataUrl !== "string") {
+        reject(new Error("Dữ liệu ảnh không hợp lệ"));
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round((img.width || maxSize) * scale));
+        const height = Math.max(1, Math.round((img.height || maxSize) * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        try {
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => reject(new Error("Không xử lý được định dạng ảnh"));
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function DoiTacGiaCongPage() {
   const { list: rawList, deletedCodes, themDoiTac, suaDoiTac, xoaDoiTac } = useDoiTac();
   const list = useMemo(
@@ -88,24 +125,31 @@ export default function DoiTacGiaCongPage() {
     [rawList, deletedCodes]
   );
 
+  const [search, setSearch] = useState("");
+  const [loaiFilter, setLoaiFilter] = useState<PartnerFilterCategory>("ALL");
+  const [trangThaiFilter, setTrangThaiFilter] = useState<"ALL" | "dang_hop_tac" | "ngung_hop_tac">("ALL");
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [selectedMa, setSelectedMa] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState<{ mode: "add" | "edit"; dt?: DoiTacGiaCong } | null>(null);
+  usePermission();
+
+  const selected = useMemo(
+    () => (selectedMa ? list.find((d) => d.ma.toUpperCase() === selectedMa.toUpperCase()) ?? null : null),
+    [list, selectedMa]
+  );
+  const existingCodes = useMemo(() => list.map((d) => d.ma.toUpperCase()), [list]);
+
   const handleDeletePartner = async (dt: DoiTacGiaCong): Promise<boolean> => {
     if (!confirm(`Xoá đối tác "${dt.tenDonVi}" (${dt.ma})?`)) return false;
     const ok = await xoaDoiTac(dt.ma);
     if (ok) {
       toast.success(`Đã xoá ${dt.tenDonVi}`);
-      if (selected?.ma === dt.ma) setSelected(null);
+      if (selectedMa?.toUpperCase() === dt.ma.toUpperCase()) setSelectedMa(null);
       return true;
     }
     toast.error("Lỗi khi xoá đối tác trên Supabase");
     return false;
   };
-  const [search, setSearch] = useState("");
-  const [loaiFilter, setLoaiFilter] = useState<PartnerFilterCategory>("ALL");
-  const [trangThaiFilter, setTrangThaiFilter] = useState<"ALL" | "dang_hop_tac" | "ngung_hop_tac">("ALL");
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
-  const [selected, setSelected] = useState<DoiTacGiaCong | null>(null);
-  const [showForm, setShowForm] = useState<{ mode: "add" | "edit"; dt?: DoiTacGiaCong } | null>(null);
-  usePermission();
 
   const stats = useMemo(() => {
     return {
@@ -449,7 +493,7 @@ export default function DoiTacGiaCongPage() {
                     return (
                       <tr
                         key={d.ma}
-                        onClick={() => setSelected(d)}
+                        onClick={() => setSelectedMa(d.ma)}
                         className="group hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-colors cursor-pointer"
                       >
                         <td className="py-3.5 pl-5 pr-2 align-top">
@@ -460,9 +504,17 @@ export default function DoiTacGiaCongPage() {
 
                         <td className="py-3.5 px-3 align-top">
                           <div className="flex items-start gap-3">
-                            <div className={`w-9 h-9 rounded-xl border flex items-center justify-center font-extrabold text-xs shrink-0 ${tone.avatar}`}>
-                              {getPartnerInitials(d.tenDonVi)}
-                            </div>
+                            {d.avatar ? (
+                              <img
+                                src={d.avatar}
+                                alt={d.tenDonVi}
+                                className="w-9 h-9 rounded-xl border border-slate-200 object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className={`w-9 h-9 rounded-xl border flex items-center justify-center font-extrabold text-xs shrink-0 ${tone.avatar}`}>
+                                {getPartnerInitials(d.tenDonVi)}
+                              </div>
+                            )}
                             <div className="min-w-0">
                               <div className="font-bold text-slate-900 dark:text-white group-hover:text-teal-700 transition-colors leading-snug">
                                 {d.tenDonVi}
@@ -561,7 +613,7 @@ export default function DoiTacGiaCongPage() {
                           <div className="inline-flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
-                              onClick={() => setSelected(d)}
+                              onClick={() => setSelectedMa(d.ma)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-2xs transition cursor-pointer"
                             >
                               <Eye className="w-3.5 h-3.5" /> Chi tiết
@@ -604,14 +656,22 @@ export default function DoiTacGiaCongPage() {
                 return (
                   <div
                     key={d.ma}
-                    onClick={() => setSelected(d)}
+                    onClick={() => setSelectedMa(d.ma)}
                     className="bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 rounded-2xl p-3.5 shadow-2xs flex flex-col gap-2.5 hover:border-teal-300 transition cursor-pointer"
                   >
                     <div className="flex justify-between items-start gap-2">
                       <div className="flex items-start gap-2.5 min-w-0">
-                        <div className={`w-9 h-9 rounded-xl border flex items-center justify-center font-extrabold text-xs shrink-0 ${tone.avatar}`}>
-                          {getPartnerInitials(d.tenDonVi)}
-                        </div>
+                        {d.avatar ? (
+                          <img
+                            src={d.avatar}
+                            alt={d.tenDonVi}
+                            className="w-9 h-9 rounded-xl border border-slate-200 object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center font-extrabold text-xs shrink-0 ${tone.avatar}`}>
+                            {getPartnerInitials(d.tenDonVi)}
+                          </div>
+                        )}
                         <div className="min-w-0">
                           <div className="font-bold text-slate-900 dark:text-white leading-snug truncate">{d.tenDonVi}</div>
                           <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
@@ -667,7 +727,7 @@ export default function DoiTacGiaCongPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setSelected(d)}
+                          onClick={() => setSelectedMa(d.ma)}
                           className="text-[11px] px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold"
                         >
                           Chi tiết
@@ -694,6 +754,7 @@ export default function DoiTacGiaCongPage() {
               <EntityCard
                 key={d.ma}
                 name={d.tenDonVi}
+                avatarUrl={d.avatar || undefined}
                 avatarSize="lg"
                 contactPhone={d.sdt}
                 badges={[
@@ -712,7 +773,9 @@ export default function DoiTacGiaCongPage() {
                   { label: "Số lô đã làm", value: "—", icon: Layers },
                   { label: "Công nợ", value: d.congNo && d.congNo > 0 ? formatVNDShort(d.congNo) : "—", icon: Wallet },
                 ]}
-                onView={() => setSelected(d)}
+                onView={() => setSelectedMa(d.ma)}
+                onEdit={() => setShowForm({ mode: "edit", dt: d })}
+                onDelete={() => handleDeletePartner(d)}
               />
             ))}
           </EntityCardGrid>
@@ -723,9 +786,9 @@ export default function DoiTacGiaCongPage() {
       {selected && (
         <DoiTacDetail
           dt={selected}
-          onClose={() => setSelected(null)}
+          onClose={() => setSelectedMa(null)}
           onEdit={(dt) => {
-            setSelected(null);
+            setSelectedMa(null);
             setShowForm({ mode: "edit", dt });
           }}
           onDelete={handleDeletePartner}
@@ -735,12 +798,13 @@ export default function DoiTacGiaCongPage() {
         <DoiTacFormModal
           mode={showForm.mode}
           dt={showForm.dt}
+          existingCodes={existingCodes}
           onClose={() => setShowForm(null)}
           onSave={async (newDt, prevMa) => {
             if (showForm.mode === "add") {
               const ok = await themDoiTac(newDt);
               if (ok) {
-                toast.success("Thêm đối tác gia công mới thành công");
+                toast.success("Thêm đối tác gia công mới thành công (đã lưu Supabase)");
                 setShowForm(null);
                 return true;
               }
@@ -765,56 +829,97 @@ export default function DoiTacGiaCongPage() {
 function DoiTacFormModal({
   mode,
   dt,
+  existingCodes,
   onClose,
   onSave,
 }: {
   mode: "add" | "edit";
   dt?: DoiTacGiaCong;
+  existingCodes: string[];
   onClose: () => void;
   onSave: (d: DoiTacGiaCong, prevMa?: string) => Promise<boolean>;
 }) {
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState<any>(dt ? { ...dt } : {
-    ma: `GC-${Date.now().toString().slice(-4)}`,
-    tenDonVi: "",
-    nguoiLienHe: "",
-    chuyenMon: "In-Thêu",
-    sdt: "",
-    email: "",
-    diaChi: "",
-    soTaiKhoan: "",
-    nganHang: "",
-    maSoThue: "",
-    trangThai: "dang_hop_tac",
-    ghiChu: "",
-    avatar: "",
-    // === P0/P1 - 2026-08-07 - Cong no gia cong ===
-    congNo: 0,
-    daThanhToan: 0,
-    conLai: 0,
-    hanMucNo: 0,
-    ngayHopTac: new Date().toISOString().substring(0, 10),
-    thoiHanThanhToan: 30,
-    phuongThucTT: "Chuyển khoản",
-    rating: 4.0,
-  });
+  const backdropMouseDownRef = useRef(false);
+  const [form, setForm] = useState<any>(
+    dt
+      ? {
+          ...dt,
+          congNo: dt.congNo ?? 0,
+          daThanhToan: dt.daThanhToan ?? 0,
+          conLai: dt.conLai ?? ((dt.congNo || 0) - (dt.daThanhToan || 0)),
+          hanMucNo: dt.hanMucNo ?? 0,
+          ngayHopTac: dt.ngayHopTac || "",
+          thoiHanThanhToan: dt.thoiHanThanhToan ?? 30,
+          phuongThucTT: dt.phuongThucTT || "Chuyển khoản",
+          rating: dt.rating ?? 4.0,
+          avatar: dt.avatar || "",
+        }
+      : {
+          ma: `GC-${Date.now().toString().slice(-4)}`,
+          tenDonVi: "",
+          nguoiLienHe: "",
+          chuyenMon: "In-Thêu",
+          sdt: "",
+          email: "",
+          diaChi: "",
+          soTaiKhoan: "",
+          nganHang: "",
+          maSoThue: "",
+          trangThai: "dang_hop_tac",
+          ghiChu: "",
+          avatar: "",
+          // === P0/P1 - 2026-08-07 - Cong no gia cong ===
+          congNo: 0,
+          daThanhToan: 0,
+          conLai: 0,
+          hanMucNo: 0,
+          ngayHopTac: new Date().toISOString().substring(0, 10),
+          thoiHanThanhToan: 30,
+          phuongThucTT: "Chuyển khoản",
+          rating: 4.0,
+        }
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.ma?.trim() || !form.tenDonVi?.trim()) {
+    const cleanMa = (form.ma || "").trim();
+    const cleanTen = (form.tenDonVi || "").trim();
+    if (!cleanMa || !cleanTen) {
       toast.error("Vui lòng nhập Mã đối tác và Tên xưởng");
+      return;
+    }
+    const cleanUpper = cleanMa.toUpperCase();
+    const prevUpper = (dt?.ma || "").trim().toUpperCase();
+    const isDuplicate =
+      mode === "add"
+        ? existingCodes.includes(cleanUpper)
+        : cleanUpper !== prevUpper && existingCodes.includes(cleanUpper);
+    if (isDuplicate) {
+      toast.error(`Mã đối tác "${cleanMa}" đã tồn tại. Vui lòng chọn mã khác.`);
       return;
     }
     setSaving(true);
     try {
-      await onSave(form, dt?.ma);
+      await onSave({ ...form, ma: cleanMa, tenDonVi: cleanTen }, dt?.ma);
     } finally {
       setSaving(false);
     }
   };
 
   const modalNode = (
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !saving) {
+          onClose();
+        }
+        backdropMouseDownRef.current = false;
+      }}
+    >
       <div className="w-full sm:w-[96%] sm:max-w-3xl rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 min-h-[90vh] sm:min-h-0 max-h-[92vh] sm:max-h-[88vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
@@ -851,21 +956,33 @@ function DoiTacFormModal({
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
-                    if (file) {
-                      const reader = new FileReader();
-                      reader.onload = (ev) => setForm({ ...form, avatar: ev.target?.result as string });
-                      reader.readAsDataURL(file);
+                    if (!file) return;
+                    try {
+                      const compressed = await compressPartnerAvatar(file);
+                      setForm((prev: any) => ({ ...prev, avatar: compressed }));
+                    } catch {
+                      toast.error("Không thể tải ảnh logo, vui lòng chọn file ảnh khác");
                     }
+                    e.target.value = "";
                   }}
                 />
               </label>
             </div>
 
-            <div className="text-center sm:text-left space-y-1">
+            <div className="text-center sm:text-left space-y-1 flex-1">
               <div className="text-sm font-semibold text-slate-900 dark:text-white">Logo / Ảnh Xưởng Gia Công</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">Tải logo biển hiệu xưởng thêu/in hoặc ảnh đại diện chủ xưởng</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">Tải logo biển hiệu xưởng thêu/in hoặc ảnh đại diện chủ xưởng (tự động nén nhẹ & lưu Supabase)</div>
+              {form.avatar && (
+                <button
+                  type="button"
+                  onClick={() => setForm((prev: any) => ({ ...prev, avatar: "" }))}
+                  className="inline-flex items-center gap-1 mt-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-semibold transition"
+                >
+                  <X className="w-3.5 h-3.5" /> Xoá logo hiện tại
+                </button>
+              )}
             </div>
           </div>
 
@@ -1060,10 +1177,19 @@ function DoiTacDetail({ dt, onClose, onEdit, onDelete }: { dt: DoiTacGiaCong; on
     <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in" onClick={onClose}>
       <div className="w-full sm:w-[96%] sm:max-w-2xl rounded-t-3xl sm:rounded-3xl p-6 min-h-[85vh] sm:min-h-0 max-h-[97vh] sm:max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4 pb-3 border-b" style={{ borderColor: "var(--border)" }}>
-          <div>
-            <div className="text-xs font-mono text-brand-600">{dt.ma}</div>
-            <h3 className="text-lg font-bold">{dt.tenDonVi}</h3>
-            <p className="text-sm text-slate-500 mt-0.5">Người liên hệ: <b className="text-slate-700">{dt.nguoiLienHe}</b></p>
+          <div className="flex items-center gap-3 min-w-0">
+            {dt.avatar && (
+              <img
+                src={dt.avatar}
+                alt={dt.tenDonVi}
+                className="w-12 h-12 rounded-2xl border border-slate-200 object-cover shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="text-xs font-mono text-brand-600">{dt.ma}</div>
+              <h3 className="text-lg font-bold truncate">{dt.tenDonVi}</h3>
+              <p className="text-sm text-slate-500 mt-0.5">Người liên hệ: <b className="text-slate-700">{dt.nguoiLienHe}</b></p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             {onEdit && (
