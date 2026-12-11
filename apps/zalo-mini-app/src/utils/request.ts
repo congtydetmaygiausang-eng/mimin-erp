@@ -11,8 +11,9 @@ export async function request<T>(
   path: string,
   options?: RequestInit
 ): Promise<T> {
+  const normalizedPath = path.endsWith("/") ? path : `${path}/`;
   const url = API_URL
-    ? `${API_URL}${path}`
+    ? `${API_URL.replace(/\/+$/, "")}${normalizedPath}`
     : mockUrls[`../mock${path}.json`]?.default;
 
   if (!API_URL) {
