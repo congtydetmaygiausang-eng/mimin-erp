@@ -17,8 +17,8 @@ import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { congDoanTienQuyet, kiemTraTruocHoanThanh, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage, isMayStage } from "@/lib/production-stage-order";
-import { isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
-import { prepareStageTransfer } from "@/lib/stage-transition";
+import { countStageWaitingQC, isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
+import { isNextStageNotStarted, prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, type ChiTietMauInput } from "@/components/ui";
 import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
 import { LenhCatModal } from "@/components/LenhCatModal";
@@ -60,6 +60,8 @@ export default function UiMayPage() {
   // Lọc LC có công đoạn may CỦA TÔI và các khâu trước (Cắt, In/Thêu) đã hoàn thành, hoặc toàn lệnh đã HoanThanh
   const lcCoMay = dsLenhCat.filter(lc => isOrderStageEligible(lc, getMayPC(lc)));
   const mayKpi = summarizeStageKpiCounts(lcCoMay, getMayPC);
+  const mayChoQCCount = countStageWaitingQC(lcCoMay, getMayPC);
+  const pendingMayCount = Math.max(0, lcCoMay.length - mayKpi.hoanThanh);
 
   function getCatTT(lc: any) {
     const catPC = lc.phanCong?.find((pc: any) => isCuttingStage(pc)) as any;
@@ -104,7 +106,11 @@ export default function UiMayPage() {
         if (!anyTransferred) return false;
         break;
       }
-      capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      const ok = await capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      if (!ok) {
+        if (!anyTransferred) return false;
+        break;
+      }
       toast.success(
         `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
           (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +
@@ -115,34 +121,36 @@ export default function UiMayPage() {
     return anyTransferred;
   }
 
-  function handleNhanHang(lc: any, pc: any) {
-    capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
+  async function handleNhanHang(lc: any, pc: any) {
+    await capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
     toast.success(`👕 Nhận hàng may: ${lc.id} – ${pc.tenCongDoan}`);
   }
 
-  function handleHoanThanh(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
-    // 2026-08-22: Bắt buộc khai báo số lượng đạt/lỗi theo từng size
-    const kiemTra = kiemTraTruocHoanThanh(lc, pc);
-    if (!kiemTra.ok) {
-      toast.error(kiemTra.loi!, { duration: 6000 });
+  async function handleHoanThanh(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
+    const liveLc = dsLenhCat.find((item) => item.id === lc.id) || lc;
+    const livePc = liveLc.phanCong?.find((p: any) => p.id === pc.id) || pc;
+    const plan = prepareStageTransfer({
+      lc: liveLc,
+      pc: livePc,
+      nextStatus: "cho_qc",
+      forceRecordMissingAsDefect: false,
+      userName: user?.name,
+      confirmFn: (msg) => window.confirm(msg),
+    });
+    if (!plan.ok || !plan.patchData) {
+      if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
       return;
     }
-    const tongDat = kiemTra.slDat;
-    const tongLoi = kiemTra.slLoi;
-    const thanhTienDat = tongDat * (pc.donGia || 0);
-    const today = new Date().toISOString().slice(0, 10);
-
-    capNhatCongDoan(lc.id, pc.id, {
-      trangThaiCD: "cho_qc",
-      soLuongHoanThanh: tongDat,
-      soLuongLoi: tongLoi,
-      bangChungURLs: bangChungURLs,
-      chuKy: chuKyUrl,
-      thanhTien: thanhTienDat,
-      conLai: thanhTienDat - (pc.daThanhToan || 0),
-      lichSuNhapSL: [{ ngay: today, nguoiNhap: user?.name, soLuong: tongDat, loai: "hoan_thanh" as const, ghiChu: "May xong → Chuyển QC" }],
-    } as any);
-    toast.success(`✅ Đã giao QC: ${pc.tenCongDoan} – ${tongDat} SP đạt${tongLoi > 0 ? `, ${tongLoi} SP lỗi` : ""}`);
+    const ok = await capNhatCongDoan(liveLc.id, livePc.id, {
+      ...plan.patchData,
+      ...(bangChungURLs !== undefined ? { bangChungURLs } : {}),
+      ...(chuKyUrl !== undefined ? { chuKy: chuKyUrl } : {}),
+    });
+    if (!ok) return;
+    toast.success(
+      `✅ Đã giao QC: ${livePc.tenCongDoan} – ${plan.summary.slDat.toLocaleString("vi-VN")} SP đạt` +
+        (plan.summary.slLoi > 0 ? `, ${plan.summary.slLoi.toLocaleString("vi-VN")} SP lỗi` : "")
+    );
     setUploadModal(null);
   }
 
@@ -173,13 +181,17 @@ export default function UiMayPage() {
           <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
             <Shirt className="w-7 h-7 text-violet-600" /> Tổ May – Công việc
           </h1>
-          <p className="text-sm font-bold text-slate-600 mt-1">{lcCoMay.length} lệnh đang chờ / đang may</p>
+          <p className="text-sm font-bold text-slate-600 mt-1">
+            {pendingMayCount} lệnh đang chờ / đang may
+            {mayChoQCCount > 0 ? ` · ${mayChoQCCount} chờ QC` : ""}
+            {mayKpi.hoanThanh > 0 ? ` (${mayKpi.hoanThanh} đã hoàn thành)` : ""}
+          </p>
         </div>
 
         {/* KPI */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
-            { label: "Đang may", value: mayKpi.dangLam, color: "text-amber-600" },
+            { label: "Đang may", value: mayKpi.dangLam, color: "text-amber-600", sub: mayChoQCCount > 0 ? `${mayChoQCCount} chờ QC` : undefined },
             { label: "Chờ nhận", value: mayKpi.choNhan, color: "text-slate-700" },
             { label: "Hoàn thành", value: mayKpi.hoanThanh, color: "text-emerald-700" },
             { label: "Có lỗi", value: mayKpi.coLoi, color: "text-rose-700" },
@@ -187,6 +199,7 @@ export default function UiMayPage() {
             <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wide">{k.label}</div>
               <div className={`text-2xl font-black mt-1 ${k.color}`}>{k.value}</div>
+              {k.sub && <div className="text-[11px] font-bold text-indigo-600 mt-0.5">{k.sub}</div>}
             </div>
           ))}
         </div>
@@ -209,8 +222,14 @@ export default function UiMayPage() {
         onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
         onReceiveStageClick={(lc) => {
-          const pending = getMayPC(lc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "cho_giao");
-          pending.forEach((p: any) => handleNhanHang(lc, p));
+          const pending = getMayPC(lc).filter(
+            (p: any) => sanSangChoCongDoan(lc, p) && (!p.trangThaiCD || p.trangThaiCD === "cho_giao" || p.trangThaiCD === "chua_bat_dau")
+          );
+          if (pending.length === 0) {
+            toast.info("Các khâu May hiện tại chưa mở khóa từ khâu trước.");
+            return;
+          }
+          pending.forEach((p: any) => { void handleNhanHang(lc, p); });
         }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         emptyMessage="Chưa có việc may nào được giao"
@@ -361,17 +380,16 @@ export default function UiMayPage() {
                               </div>
                             );
                           })()}
-                          {tt === "hoan_thanh" && (() => {
-                            const pcIdx = lc.phanCong?.findIndex((p: any) => p.id === pc.id);
-                            const nextNonMayStage = lc.phanCong?.slice(pcIdx + 1).find((p: any) => !p.tenCongDoan?.toLowerCase().includes("may"));
-                            const nextStageNotStarted = !nextNonMayStage || !nextNonMayStage.trangThaiCD || nextNonMayStage.trangThaiCD === "cho_giao";
+                          {(tt === "cho_qc" || tt === "hoan_thanh") && (() => {
+                            const nextStageNotStarted = isNextStageNotStarted(lc, pc);
+                            const isWaitingQC = tt === "cho_qc";
 
                             return (
                               <div className="flex flex-col gap-1.5 w-full">
-                                <div className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm flex items-center justify-between gap-2 shadow-sm">
-                                  <div className="flex items-center gap-2 font-bold text-emerald-700">
-                                    <CheckCircle2 className="w-4 h-4" />
-                                    Xong {pc.soLuongHoanThanh || pc.soLuong || lc.tongSL} SP
+                                <div className={`flex-1 py-2 px-3 rounded-xl border text-sm flex items-center justify-between gap-2 shadow-sm ${isWaitingQC ? "bg-indigo-50 border-indigo-200" : "bg-emerald-50 border-emerald-200"}`}>
+                                  <div className={`flex items-center gap-2 font-bold ${isWaitingQC ? "text-indigo-700" : "text-emerald-700"}`}>
+                                    {isWaitingQC ? <Clock className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+                                    {isWaitingQC ? "Chờ QC" : "Xong"} {pc.soLuongHoanThanh ?? pc.soLuong ?? lc.tongSL} SP
                                     {pc.soLuongLoi > 0 && <span className="text-rose-500 text-xs ml-2">({pc.soLuongLoi} lỗi)</span>}
                                   </div>
                                   {nextStageNotStarted && (
@@ -387,7 +405,7 @@ export default function UiMayPage() {
                                     </button>
                                   )}
                                 </div>
-                                {!nextStageNotStarted && (
+                                {!isWaitingQC && !nextStageNotStarted && (
                                   <div className="flex items-center justify-center gap-1.5 text-xs font-black text-indigo-600 bg-indigo-50 border border-indigo-200 py-1.5 rounded-lg shadow-sm animate-pulse">
                                     🚀 Đã chuyển sang khâu kế tiếp
                                   </div>

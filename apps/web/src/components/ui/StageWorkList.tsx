@@ -23,6 +23,7 @@ import {
 } from "@/lib/in-theu-logic";
 import { useSession } from "@/components/session-provider";
 import { isOrderStageCompleted } from "@/lib/lenh-cat-complete";
+import { canStageTransferReady } from "@/lib/stage-transition";
 import { toast } from "sonner";
 
 export interface ExtraTabItem {
@@ -196,18 +197,9 @@ export function StageWorkList({
 
   // Helper to evaluate transfer readiness cleanly for both quick filters and buttons
   const canStageTransfer = (lc: LenhCat, pc: any, tt: TrangThaiCongDoan) => {
-    if (!onTransferStageClick || stage === "lenh-cat" || stage === "hoan-thien" || !pc) return false;
-    if (stage === "qc") {
-      if (tt === "hoan_thanh") return false;
-    } else if (tt !== "dang_lam") {
-      return false;
-    }
+    if (!onTransferStageClick || !pc) return false;
     const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [pc];
-    if (!checkPCs || checkPCs.length === 0) return false;
-    return checkPCs.every((p: any) => {
-      const sum = tongHopChuyenKhauTheoMau(lc, p);
-      return sum.ok && sum.daNhapDuMau;
-    });
+    return canStageTransferReady({ lc, stage, tt, checkPCs });
   };
 
   // Lọc và Sắp xếp kết hợp

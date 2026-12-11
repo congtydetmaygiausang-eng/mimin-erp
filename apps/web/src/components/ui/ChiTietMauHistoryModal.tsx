@@ -3,8 +3,9 @@
 import React, { useState, useEffect } from "react";
 import { X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
-import { isInTheuStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
+import { isInTheuStage, isMayStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
 import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
+import { buildMayInitialInputsFromPrereq } from "@/lib/stage-transition";
 import { congDoanKeTiep, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { applyStageColorEntries } from "@/lib/stage-color-input";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
@@ -527,6 +528,29 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                               title="Sao chép lại đúng số lượng theo size từ Tổ Cắt"
                             >
                               ↻ Lấy bằng SL Cắt
+                            </button>
+                          )}
+                          {!isHoanThanh && isMayStage(pc) && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => {
+                                const prefilled = buildMayInitialInputsFromPrereq({
+                                  lc,
+                                  mau,
+                                  mauIdx: resolvedMauIndex,
+                                  pc,
+                                  templateSizes: sizes,
+                                });
+                                if (prefilled.slNhan <= 0) return;
+                                setHasEditedCurrent(true);
+                                setSizeInputs(prev => ({ ...prev, [pc.id]: prefilled.sizes }));
+                                setNhanInputs(prev => ({ ...prev, [pc.id]: prefilled.slNhan }));
+                              }}
+                              className="text-[11px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg transition"
+                              title="Sao chép số lượng từng size từ khâu In/Thêu (hoặc Cắt) chuyển sang Tổ May"
+                            >
+                              ↻ Lấy bằng SL khâu trước
                             </button>
                           )}
                         </div>
