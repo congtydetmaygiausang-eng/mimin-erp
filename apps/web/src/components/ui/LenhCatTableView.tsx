@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   Scissors, Package, Calendar, CheckCircle2, Clock,
-  AlertTriangle, Eye, EyeOff, Users, ChevronDown, ChevronUp,
+  AlertTriangle, AlertCircle, Eye, EyeOff, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
   ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
   Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search, RotateCcw
@@ -30,6 +31,7 @@ import { LenhCatSummaryModal, type LenhCatSummaryView } from "@/app/(main)/lenh-
 import { resolveInTheuCellState } from "@/lib/in-theu-display";
 import { computeToCatMetrics, resolveToCatStageStatus } from "@/lib/to-cat-logic";
 import { computeInTheuMetrics } from "@/lib/in-theu-logic";
+import type { LenhCatMaterialShortageSummary } from "@/lib/lenh-cat-material-alert";
 
 export type StageKey =
   | "lenh-cat"
@@ -65,6 +67,160 @@ interface Props {
   getStagePC?: (lc: LenhCat) => any;
   renderExpandedRow?: (lc: LenhCat) => React.ReactNode;
   hideExpandedColorSummary?: boolean;
+  materialShortagesById?: Record<string, LenhCatMaterialShortageSummary>;
+}
+
+function MaterialShortageAlertBadge({
+  lcId,
+  shortage,
+}: {
+  lcId: string;
+  shortage?: LenhCatMaterialShortageSummary;
+}) {
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; placement: "bottom" | "top" }>({
+    top: 0,
+    left: 0,
+    placement: "bottom",
+  });
+
+  const updatePosition = () => {
+    const el = triggerRef.current;
+    if (!el || typeof window === "undefined") return;
+    const rect = el.getBoundingClientRect();
+    const tooltipWidth = 340;
+    const estimatedHeight = Math.min(260, 72 + (shortage?.items.length || 1) * 34);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const placement: "bottom" | "top" = spaceBelow >= estimatedHeight || spaceBelow >= rect.top ? "bottom" : "top";
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - tooltipWidth - 12));
+    const top = placement === "bottom" ? rect.bottom + 6 : rect.top - 6;
+    setPos({ top, left, placement });
+  };
+
+  useEffect(() => {
+    if (!pinned) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (triggerRef.current && !triggerRef.current.contains(e.target as Node)) {
+        setPinned(false);
+        setOpen(false);
+      }
+    };
+    const onScroll = () => updatePosition();
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [pinned]);
+
+  if (!shortage?.hasShortage) return null;
+
+  const isVisible = open || pinned;
+  const vaiItems = shortage.items.filter((i) => i.nhom === "vai");
+  const boItems = shortage.items.filter((i) => i.nhom === "bo");
+  const nvtItems = shortage.items.filter((i) => i.nhom === "nvt");
+  const groupSummary = [
+    vaiItems.length > 0 ? `${vaiItems.length} vải` : "",
+    boItems.length > 0 ? `${boItems.length} bo` : "",
+    nvtItems.length > 0 ? `${nvtItems.length} phụ liệu` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const tooltipNode =
+    isVisible && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            style={{
+              position: "fixed",
+              top: pos.top,
+              left: pos.left,
+              transform: pos.placement === "top" ? "translateY(-100%)" : undefined,
+              zIndex: 9999,
+            }}
+            className="w-[340px] max-w-[calc(100vw-24px)] rounded-xl border border-amber-200 bg-white/98 backdrop-blur-md shadow-xl p-3 text-left pointer-events-none"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-amber-100">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Thiếu vật tư ({lcId})</span>
+              </div>
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200/80">
+                {groupSummary}
+              </span>
+            </div>
+            <div className="space-y-2 max-h-[240px] overflow-y-auto text-[11px]">
+              {[
+                { label: "Vải", list: vaiItems, badgeClass: "bg-rose-50 text-rose-700 border-rose-200" },
+                { label: "Bo cổ", list: boItems, badgeClass: "bg-amber-50 text-amber-700 border-amber-200" },
+                { label: "Phụ liệu", list: nvtItems, badgeClass: "bg-orange-50 text-orange-700 border-orange-200" },
+              ]
+                .filter((g) => g.list.length > 0)
+                .map((group) => (
+                  <div key={group.label} className="space-y-1">
+                    <span className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded border ${group.badgeClass}`}>
+                      {group.label}
+                    </span>
+                    <ul className="space-y-1 pl-1">
+                      {group.list.map((item, idx) => (
+                        <li key={`${item.sku || item.tenVT}-${idx}`} className="text-slate-700 leading-snug">
+                          • <span className="font-semibold text-slate-900">{item.tenVT}</span>
+                          {item.sku ? <span className="font-mono text-[10px] text-slate-500"> ({item.sku})</span> : null}
+                          <div className="text-[10.5px] text-rose-600 font-medium pl-2.5">
+                            {item.matchedInKho
+                              ? `Thiếu ${item.thieu.toLocaleString("vi-VN")} ${item.dvt} (Cần ${item.conCan.toLocaleString("vi-VN")}, tồn ${item.tonKho.toLocaleString("vi-VN")})`
+                              : `Chưa có trong kho (Cần ${item.conCan.toLocaleString("vi-VN")} ${item.dvt})`}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={`Cảnh báo thiếu ${groupSummary} cho lệnh ${lcId}`}
+        onMouseEnter={() => {
+          updatePosition();
+          setOpen(true);
+        }}
+        onMouseLeave={() => {
+          if (!pinned) setOpen(false);
+        }}
+        onFocus={() => {
+          updatePosition();
+          setOpen(true);
+        }}
+        onBlur={() => {
+          if (!pinned) setOpen(false);
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          updatePosition();
+          setPinned((prev) => {
+            const next = !prev;
+            setOpen(next);
+            return next;
+          });
+        }}
+        className="w-[18px] h-[18px] rounded-full bg-amber-50/90 hover:bg-amber-100 text-amber-600 border border-amber-200/90 inline-flex items-center justify-center shrink-0 transition-colors cursor-help"
+      >
+        <AlertCircle className="w-3 h-3" />
+      </button>
+      {tooltipNode}
+    </>
+  );
 }
 
 export function resolveLenhCatImage(lc: LenhCat): string {
@@ -202,6 +358,7 @@ export function LenhCatListView({
   getStagePC,
   renderExpandedRow,
   hideExpandedColorSummary = false,
+  materialShortagesById,
 }: Props) {
   const selectable = Boolean(selectedIds && onToggleSelect);
   const allSelected = selectable && list.length > 0 && list.every((lc) => selectedIds!.has(lc.id));
@@ -404,21 +561,21 @@ export function LenhCatListView({
         ? 216
         : 162;
     return [
-      ...(selectable ? [32] : []), // Checkbox
-      34,  // # STT
-      56,  // Ảnh
-      88,  // Mã SP
+      ...(selectable ? [34] : []), // Checkbox
+      36,  // # STT
+      58,  // Ảnh
+      98,  // Mã SP
       94,  // Loại SP
-      114, // Thương Hiệu
-      198, // Lệnh Cắt & Sản Phẩm
-      100, // Hạn Giao
-      72,  // Kế Hoạch
-      72,  // SL Đạt / Cắt TT
-      68,  // Lỗi / Hụt
-      122, // Người phụ trách
-      104, // Trạng Thái
-      96,  // Màu Sắc
-      108, // In / Thêu
+      110, // Thương Hiệu
+      216, // Lệnh Cắt & Sản Phẩm
+      104, // Hạn Giao
+      82,  // Kế Hoạch
+      76,  // SL Đạt / Cắt TT
+      76,  // Lỗi / Hụt
+      134, // Người phụ trách
+      110, // Trạng Thái
+      118, // Màu Sắc
+      100, // In / Thêu
       actionColWidth, // Thao Tác
     ];
   }, [selectable, stage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
@@ -476,6 +633,7 @@ export function LenhCatListView({
                       <span className="font-mono font-black text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded text-[11px] border border-teal-200">
                         {lc.id}
                       </span>
+                      <MaterialShortageAlertBadge lcId={lc.id} shortage={materialShortagesById?.[lc.id]} />
                       {lc.maSP && (
                         <span className="font-mono font-black text-[11px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
                           {lc.maSP}
@@ -1070,21 +1228,21 @@ export function LenhCatListView({
                   />
                 </th>
               )}
-              <th className="py-3 px-2 text-center">#</th>
-              <th className="py-3 px-2 text-center">Ảnh</th>
-              <th className="py-3 px-2 text-center">Mã SP</th>
-              <th className="py-3 px-2 text-center">Loại SP</th>
-              <th className="py-3 px-2 text-center">Thương Hiệu</th>
-              <th className="py-3 px-2">Lệnh Cắt & Sản Phẩm</th>
-              <th className="py-3 px-2">Hạn Giao</th>
-              <th className="py-3 px-2 text-right">Kế Hoạch</th>
-              <th className="py-3 px-2 text-right">{stage === "cat" ? "Cắt TT" : "SL Đạt"}</th>
-              <th className="py-3 px-2 text-right">Lỗi / Hụt</th>
-              <th className="py-3 px-2">Người phụ trách</th>
-              <th className="py-3 px-2 text-center">Trạng Thái</th>
-              <th className="py-3 px-2">Màu Sắc</th>
-              <th className="py-3 px-2 text-center">In / Thêu</th>
-              <th className="py-3 px-2 text-right">Thao Tác</th>
+              <th className="py-3 px-2.5 text-center">#</th>
+              <th className="py-3 px-2.5 text-center">Ảnh</th>
+              <th className="py-3 px-2.5 text-center">Mã SP</th>
+              <th className="py-3 px-2.5 text-center">Loại SP</th>
+              <th className="py-3 px-2.5 text-center">Thương Hiệu</th>
+              <th className="py-3 px-2.5 text-left">Lệnh Cắt & Sản Phẩm</th>
+              <th className="py-3 px-2.5 text-center">Hạn Giao</th>
+              <th className="py-3 px-2.5 text-center">Kế Hoạch</th>
+              <th className="py-3 px-2.5 text-center">{stage === "cat" ? "Cắt TT" : "SL Đạt"}</th>
+              <th className="py-3 px-2.5 text-center">Lỗi / Hụt</th>
+              <th className="py-3 px-2.5 text-left">Người phụ trách</th>
+              <th className="py-3 px-2.5 text-center">Trạng Thái</th>
+              <th className="py-3 px-2.5 text-center">Màu Sắc</th>
+              <th className="py-3 px-2.5 text-center">In / Thêu</th>
+              <th className="py-3 px-2.5 text-right">Thao Tác</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -1199,16 +1357,17 @@ export function LenhCatListView({
                       </td>
 
                       {/* Lệnh cắt & Tên sản phẩm */}
-                      <td className="py-2.5 px-2 align-middle">
-                        <div className="min-w-0 pr-1">
+                      <td className="py-2.5 px-2.5 align-middle">
+                        <div className="min-w-0">
                           <div className="flex items-center gap-1.5 mb-1 flex-wrap">
                             <span className="font-mono font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded text-[11px] border border-teal-200/80 whitespace-nowrap inline-block">
                               {lc.id}
                             </span>
+                            <MaterialShortageAlertBadge lcId={lc.id} shortage={materialShortagesById?.[lc.id]} />
                           </div>
                           <div
                             onClick={() => onActionClick?.(lc)}
-                            className="font-bold text-slate-900 text-sm whitespace-normal break-words cursor-pointer hover:text-teal-700 transition-colors leading-snug"
+                            className="font-bold text-slate-900 text-[13px] whitespace-normal break-words cursor-pointer hover:text-teal-700 transition-colors leading-snug"
                             title={`${lc.tenSP} - Nhấp để xem/sửa`}
                           >
                             {lc.tenSP}
@@ -1226,20 +1385,22 @@ export function LenhCatListView({
                       </td>
 
                       {/* Hạn Giao */}
-                      <td className="py-2.5 px-2">
-                        <div className={`font-medium text-xs flex items-center gap-1.5 ${isOverdue ? "text-rose-600 font-bold" : "text-slate-700"}`}>
+                      <td className="py-2.5 px-2.5 text-center align-middle">
+                        <div className={`font-medium text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums ${isOverdue ? "text-rose-600 font-bold" : "text-slate-700"}`}>
                           <Calendar className={`w-3.5 h-3.5 ${isOverdue ? "text-rose-500" : "text-slate-400"} shrink-0`} />
                           <DateDisplay value={lc.hanHoanThanh} format="dd/MM/yyyy" />
                         </div>
                         {isOverdue && (
-                          <span className="inline-block mt-0.5 text-[9px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200">
-                            Quá hạn
-                          </span>
+                          <div>
+                            <span className="inline-block mt-0.5 text-[9px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200">
+                              Quá hạn
+                            </span>
+                          </div>
                         )}
                       </td>
 
                       {/* Kế Hoạch */}
-                      <td className="py-2.5 px-2 text-right">
+                      <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
                         <span className="font-mono font-bold text-slate-800 text-sm">
                           {lc.tongSL?.toLocaleString() || "0"}
                         </span>
@@ -1247,7 +1408,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* SL Đạt */}
-                      <td className="py-2.5 px-2 text-right">
+                      <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
                         {stage === "cat" ? (
                           metrics.hasCatEntered && metrics.slCatThucTe > 0 ? (
                             <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
@@ -1266,18 +1427,18 @@ export function LenhCatListView({
                       </td>
 
                       {/* Lỗi / Hụt */}
-                      <td className="py-2.5 px-2 text-right">
+                      <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
                         {metrics.slLoi > 0 ? (
                           <span className="font-mono font-bold text-rose-700 text-xs bg-rose-50 px-2 py-0.5 rounded border border-rose-200 shadow-2xs inline-block">
                             -{metrics.slLoi} SP
                           </span>
                         ) : (
-                          <span className="text-slate-300 font-normal text-xs">0</span>
+                          <span className="text-slate-300 font-mono font-medium text-xs">0</span>
                         )}
                       </td>
 
                       {/* Người phụ trách */}
-                      <td className="py-2.5 px-2 align-middle">
+                      <td className="py-2.5 px-2.5 align-middle">
                         <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
                           <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
                           <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
@@ -1285,7 +1446,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* Trạng thái */}
-                      <td className="py-2.5 px-1.5 text-center align-middle">
+                      <td className="py-2.5 px-2.5 text-center align-middle">
                         {stage === "lenh-cat" && onChangeStatusClick ? (
                           <select
                             value={lc.trangThai}
@@ -1306,8 +1467,8 @@ export function LenhCatListView({
                       </td>
 
                       {/* Màu sắc (Chỉ swatches màu áo / quần) */}
-                      <td className="py-2.5 px-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
+                      <td className="py-2.5 px-2.5 align-middle">
+                        <div className="flex items-center justify-center gap-1 flex-nowrap">
                           {lc.dsMau?.slice(0, 3).map((mau, mi) => {
                             const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
                             return (
@@ -1315,7 +1476,7 @@ export function LenhCatListView({
                                 key={mi}
                                 onClick={() => onColorClick?.(lc, mau, mi)}
                                 style={{ width: "24px", height: "30px", minWidth: "24px", maxWidth: "24px" }}
-                                className="rounded border border-slate-200 overflow-hidden relative shadow-2xs hover:scale-110 transition-transform cursor-pointer"
+                                className="rounded border border-slate-200 overflow-hidden relative shadow-2xs hover:scale-110 transition-transform cursor-pointer shrink-0"
                                 title={`${mau.ten} - Nhấp để nhập số lượng`}
                               >
                                 {swatchSrc ? (
@@ -1336,7 +1497,7 @@ export function LenhCatListView({
                           {(lc.dsMau?.length || 0) > 3 && (
                             <span
                               onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
-                              className="text-[10px] font-bold text-slate-600 cursor-pointer bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-200"
+                              className="text-[10px] font-bold text-slate-600 cursor-pointer bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-200 shrink-0 whitespace-nowrap"
                             >
                               +{lc.dsMau!.length - 3}
                             </span>
@@ -1345,7 +1506,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* CỘT RIÊNG: LOGO IN / THÊU (Kế cột Màu Sắc) */}
-                      <td className="py-2.5 px-2 text-center">
+                      <td className="py-2.5 px-2.5 text-center align-middle">
                         {logoUrl ? (
                           <div className="flex flex-col items-center justify-center">
                             <button
@@ -1626,13 +1787,13 @@ export function LenhCatListView({
                 <td colSpan={selectable ? 8 : 7} className="py-3 px-3 uppercase tracking-wider font-black text-slate-700">
                   Tổng cộng ({list.length} lệnh sản xuất)
                 </td>
-                <td className="py-3 px-2 text-right font-mono font-black text-slate-800 text-sm">
+                <td className="py-3 px-2.5 text-center font-mono font-black text-slate-800 text-sm whitespace-nowrap tabular-nums">
                   {summary.tongKeHoach.toLocaleString()} <span className="text-[10px] font-normal text-slate-500">SP</span>
                 </td>
-                <td className="py-3 px-2 text-right font-mono font-black text-emerald-800 text-sm">
+                <td className="py-3 px-2.5 text-center font-mono font-black text-emerald-800 text-sm whitespace-nowrap tabular-nums">
                   {summary.tongDat.toLocaleString()} <span className="text-[10px] font-normal text-emerald-600">SP</span>
                 </td>
-                <td className="py-3 px-2 text-right font-mono font-black text-sm">
+                <td className="py-3 px-2.5 text-center font-mono font-black text-sm whitespace-nowrap tabular-nums">
                   {summary.tongLoi > 0 ? (
                     <span className="text-rose-600">-{summary.tongLoi.toLocaleString()} SP</span>
                   ) : (
