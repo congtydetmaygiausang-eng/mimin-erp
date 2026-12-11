@@ -22,6 +22,11 @@ import { MauCDModal, MauCPModal } from "./components/MauModals";
 import { type FilterLenhCatTab } from "./data";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { buildDefaultGiaCongForModal, cloneGiaCongStages, cloneMauCongDoanItem } from "@/lib/mau-cong-doan-defaults";
+import { KHO_VAT_TU, type KhoVai } from "@/lib/data/real-data";
+import { getAllInventory, subscribeInventoryChanges, syncInventoryWithSupabase } from "@/lib/inventory-engine";
+import { KHO_PHU_LIEU_UPDATED_EVENT, loadKhoPhuLieuLightweight, readCachedAccessoryInventory } from "@/lib/kho-phu-lieu-sync";
+import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
+import { evaluateLenhCatMaterialShortage, type LenhCatMaterialShortageSummary } from "@/lib/lenh-cat-material-alert";
 
 export default function LenhCatPage() {
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
@@ -72,6 +77,44 @@ export default function LenhCatPage() {
   const [selectedLoaiSP, setSelectedLoaiSP] = useState("ALL");
   const [selectedGiaCong, setSelectedGiaCong] = useState("ALL");
   const [sortBy, setSortBy] = useState<"id_desc" | "id_asc" | "deadline_asc" | "deadline_desc" | "sl_desc" | "sl_asc">("id_desc");
+  const [khoVaiAlertList, setKhoVaiAlertList] = useState<KhoVai[]>(() =>
+    typeof window !== "undefined" ? getAllInventory() : []
+  );
+  const [khoPhuLieuAlertList, setKhoPhuLieuAlertList] = useState<KhoAccessoryItem[]>(() =>
+    typeof window !== "undefined" ? readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[]) : []
+  );
+
+  useEffect(() => {
+    let active = true;
+    const applyFabric = () => {
+      if (active) setKhoVaiAlertList(getAllInventory());
+    };
+    const refreshAccessory = () => {
+      void loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[])
+        .then((res) => {
+          if (active && res.items.length > 0) setKhoPhuLieuAlertList(res.items);
+        })
+        .catch(() => {});
+    };
+
+    applyFabric();
+    void syncInventoryWithSupabase().then(applyFabric).catch(() => {});
+    refreshAccessory();
+
+    const unsubFabric = subscribeInventoryChanges(applyFabric);
+    if (typeof window !== "undefined") {
+      window.addEventListener(KHO_PHU_LIEU_UPDATED_EVENT, refreshAccessory);
+      window.addEventListener("mimin_auth_changed", refreshAccessory);
+    }
+    return () => {
+      active = false;
+      unsubFabric();
+      if (typeof window !== "undefined") {
+        window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, refreshAccessory);
+        window.removeEventListener("mimin_auth_changed", refreshAccessory);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const editIdToOpen = localStorage.getItem("mimin_edit_lenh_cat_id");
@@ -218,6 +261,17 @@ export default function LenhCatPage() {
 
     return result;
   }, [sourceList, filterTrangThai, searchTerm, selectedLoaiSP, selectedGiaCong, sortBy, dsNhanSu]);
+
+  const materialShortagesById = useMemo<Record<string, LenhCatMaterialShortageSummary>>(() => {
+    const map: Record<string, LenhCatMaterialShortageSummary> = {};
+    for (const lc of filteredLC) {
+      map[lc.id] = evaluateLenhCatMaterialShortage(lc, {
+        khoVaiList: khoVaiAlertList,
+        khoPhuLieuList: khoPhuLieuAlertList,
+      });
+    }
+    return map;
+  }, [filteredLC, khoVaiAlertList, khoPhuLieuAlertList]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -815,6 +869,7 @@ export default function LenhCatPage() {
         <LenhCatTableView
           stage="lenh-cat"
           list={filteredLC}
+          materialShortagesById={materialShortagesById}
           onActionClick={(lc) => handleEdit(lc)}
           onDuplicateClick={(lc) => handleDuplicate(lc)}
           onChangeStatusClick={(lc, tt) => { void handleChangeOrderStatus(lc, tt); }}
