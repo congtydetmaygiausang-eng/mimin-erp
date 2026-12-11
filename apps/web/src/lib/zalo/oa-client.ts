@@ -280,8 +280,16 @@ export async function postProductToZaloOA(
   const coverUrl =
     (await resolvePublicImageUrl(sp.hinhAnhUrl, "cover")) || `${PUBLIC_WEB_ORIGIN}/logo.png`;
 
-  const titleRaw = sp.maSP ? `[${sp.maSP}] ${sp.tenSP}` : sp.tenSP;
-  const title = titleRaw.trim().slice(0, 150);
+  const cleanedTenSP = sp.tenSP.trim();
+  const rawMa = sp.maSP?.trim() || "";
+  const maPrefix = rawMa ? `[${rawMa}]` : "";
+  const alreadyHasCode =
+    Boolean(rawMa) &&
+    (cleanedTenSP.toUpperCase().startsWith(maPrefix.toUpperCase()) ||
+      cleanedTenSP.toUpperCase().startsWith(`${rawMa.toUpperCase()} `) ||
+      cleanedTenSP.toUpperCase() === rawMa.toUpperCase());
+  const titleRaw = rawMa && !alreadyHasCode ? `${maPrefix} ${cleanedTenSP}` : cleanedTenSP;
+  const title = titleRaw.slice(0, 150);
 
   const summaryParts = [
     sp.loaiSP ? `Dòng: ${sp.loaiSP}` : undefined,
@@ -309,8 +317,9 @@ export async function postProductToZaloOA(
   ].filter(Boolean);
 
   bodyBlocks.push({ type: "text", content: infoLines.join("\n") });
-  if (sp.moTa?.trim()) {
-    bodyBlocks.push({ type: "text", content: sp.moTa.trim() });
+  const trimmedMoTa = sp.moTa?.trim() || "";
+  if (trimmedMoTa && trimmedMoTa !== description) {
+    bodyBlocks.push({ type: "text", content: trimmedMoTa });
   }
 
   // Đính kèm tối đa 5 ảnh màu sản phẩm (nếu có URL công khai HTTPS)

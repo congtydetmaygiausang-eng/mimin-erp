@@ -45,12 +45,15 @@ export default function ZaloSyncModal({
   const [submitting, setSubmitting] = useState(false);
   const [publishedId, setPublishedId] = useState<string | null>(null);
 
+  const [copiedApi, setCopiedApi] = useState(false);
+
   const media = useMemo(() => resolveProductDisplayMedia(sp), [sp]);
 
   useEffect(() => {
     if (!sp) return;
     setLoadingStatus(true);
     setPublishedId(null);
+    setCopiedApi(false);
     fetch("/api/zalo/status", { cache: "no-store" })
       .then((r) => r.json())
       .then((d: ZaloStatusResponse) => setStatus(d))
@@ -297,14 +300,36 @@ export default function ZaloSyncModal({
         </div>
 
         {publishedId && (
-          <div className="rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>
-              Đăng bài lên Zalo OA thành công! Mã bài viết / token từ Zalo:{" "}
-              <strong className="font-mono">{publishedId}</strong>
-            </span>
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2 overflow-hidden">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <div>Đăng bài lên Zalo OA thành công! Mã bài viết / token từ Zalo:</div>
+              <div className="font-mono font-bold break-all mt-0.5">{publishedId}</div>
+            </div>
           </div>
         )}
+
+        <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-3 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="font-semibold text-slate-800 dark:text-slate-100">
+              API Đồng Bộ Zalo Mini App Shop (Realtime)
+            </div>
+            <div className="font-mono truncate text-sky-700 dark:text-sky-400">
+              https://mimin.vn/api/mini-app/products/
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText("https://mimin.vn/api/mini-app/products/");
+              setCopiedApi(true);
+              toast.success("Đã copy link API đồng bộ Mini App");
+            }}
+            className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-white/15 bg-white dark:bg-white/5 font-semibold hover:bg-slate-100 shrink-0"
+          >
+            {copiedApi ? "Đã copy" : "Copy API"}
+          </button>
+        </div>
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-white/10">
           <button
