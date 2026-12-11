@@ -1,17 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildSharedTeamGroupKey,
   buildWorkReportsCsv,
   DEFAULT_DINH_MUC_KHAU,
+  detectSuspiciousReportDraft,
   estimateAttendanceHours,
+  extractActiveLenhCatOptions,
   filterReportsByDateOrPrefix,
   formatAttendanceWindow,
   formatWorkDetailsSummary,
+  getEffectiveStageLabel,
+  getEffectiveStageUnit,
   mergeDinhMucKhau,
   normalizeBaoCaoFromDB,
   resolveAdminReportSections,
   sanitizeReportDrafts,
   serializeBaoCaoChiTietToDB,
+  suggestDefaultStageForEmployee,
   summarizeCompanyProduction,
   summarizeEmployeePerformance,
   type BaoCaoCongViecRecord,
@@ -539,4 +545,164 @@ test("resolveAdminReportSections hides redundant daily overview when 1 employee 
   });
   assert.equal(forcedBoth.showOverview, true);
   assert.equal(forcedBoth.showDetail, true);
+});
+
+test("suggestDefaultStageForEmployee maps staff codes & departments accurately", () => {
+  assert.deepEqual(suggestDefaultStageForEmployee({ maNV: "NV-017", boPhan: "Sản xuất" }), {
+    khau: "cat",
+  });
+  assert.deepEqual(suggestDefaultStageForEmployee({ maNV: "NV-019", boPhan: "Nhân sự" }), {
+    khau: "media",
+  });
+  assert.deepEqual(suggestDefaultStageForEmployee({ maNV: "NV-011", boPhan: "Sản xuất" }), {
+    khau: "khac",
+    nhomCongViec: "kiem_hang",
+  });
+  assert.deepEqual(suggestDefaultStageForEmployee({ maNV: "NV-018", boPhan: "Kinh doanh" }), {
+    khau: "khac",
+    nhomCongViec: "kho_van",
+  });
+});
+
+test("role presets (kiem_hang, kho_van) and evidence images round-trip cleanly via chi_tiet JSONB", () => {
+  const { valid, errors } = sanitizeReportDrafts([
+    {
+      khau: "khac",
+      nhomCongViec: "kiem_hang",
+      tenCongViec: "Kiểm đếm hàng gia công áo trụ",
+      maHangList: ["M14"],
+      sanLuong: 450,
+      soGioLam: 8.5,
+      hinhAnh: [
+        { id: "1", name: "a.jpg", type: "image/jpeg", size: 100, dataUrl: "data:image/jpeg;base64,1", category: "Báo cáo", uploadedAt: "" },
+        { id: "2", name: "b.jpg", type: "image/jpeg", size: 100, dataUrl: "data:image/jpeg;base64,2", category: "Báo cáo", uploadedAt: "" },
+        { id: "3", name: "c.jpg", type: "image/jpeg", size: 100, dataUrl: "data:image/jpeg;base64,3", category: "Báo cáo", uploadedAt: "" },
+        { id: "4", name: "d.jpg", type: "image/jpeg", size: 100, dataUrl: "data:image/jpeg;base64,4", category: "Báo cáo", uploadedAt: "" },
+      ],
+    },
+  ]);
+
+  assert.equal(errors.length, 0);
+  assert.equal(valid[0].khau, "khac");
+  assert.equal(valid[0].nhomCongViec, "kiem_hang");
+  assert.equal(valid[0].hinhAnh?.length, 3);
+
+  const restored = normalizeBaoCaoFromDB({
+    id: "BC-PRESET-1",
+    ma_nv: "NV-011",
+    ho_ten: "Lục Thị Kim Chi",
+    bo_phan: "Sản xuất",
+    ngay: "2026-12-11",
+    khau: valid[0].khau,
+    ma_sp: valid[0].maSP,
+    san_luong: valid[0].sanLuong,
+    so_gio_lam: valid[0].soGioLam,
+    chi_tiet: serializeBaoCaoChiTietToDB(valid[0]),
+  });
+
+  assert.equal(restored.nhomCongViec, "kiem_hang");
+  assert.equal(getEffectiveStageLabel(restored), "Kiểm hàng / Gia công");
+  assert.equal(getEffectiveStageUnit(restored), "SP");
+  assert.equal(restored.hinhAnh?.length, 3);
+});
+
+test("shared-team deduplication avoids double-counting company production while keeping individual KPI credit", () => {
+  const groupKey = buildSharedTeamGroupKey({
+    ngay: "2026-12-11",
+    khau: "cat",
+    selfMaNV: "NV-017",
+    peers: ["NV10"],
+    maHangList: ["M14"],
+    lenhCatId: "LC-2026-0010",
+  });
+
+  const reports: BaoCaoCongViecRecord[] = [
+    {
+      id: "BC-TEAM-1",
+      maNV: "NV-017",
+      hoTen: "Phạm Quốc Vĩ",
+      boPhan: "Sản xuất",
+      ngay: "2026-12-11",
+      khau: "cat",
+      lenhCatId: "LC-2026-0010",
+      maSP: "M14",
+      lamChungNhom: true,
+      dongDoiCungLam: ["NV10"],
+      nhomBanId: groupKey,
+      sanLuong: 1000,
+      sanLuongLoi: 2,
+      soGioLam: 8.5,
+      dinhMucNgay: 1000,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+    },
+    {
+      id: "BC-TEAM-2",
+      maNV: "NV10",
+      hoTen: "Trần Hoàng Lâm",
+      boPhan: "Sản xuất",
+      ngay: "2026-12-11",
+      khau: "cat",
+      lenhCatId: "LC-2026-0010",
+      maSP: "M14",
+      lamChungNhom: true,
+      dongDoiCungLam: ["NV-017"],
+      nhomBanId: groupKey,
+      sanLuong: 1000,
+      sanLuongLoi: 2,
+      soGioLam: 8.5,
+      dinhMucNgay: 1000,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+    },
+  ];
+
+  const company = summarizeCompanyProduction({
+    reports,
+    nhanSu: [
+      { maNV: "NV-017", hoTen: "Phạm Quốc Vĩ", boPhan: "Sản xuất" },
+      { maNV: "NV10", hoTen: "Trần Hoàng Lâm", boPhan: "Sản xuất" },
+    ],
+    chamCongRecords: [],
+    dateOrPrefix: "2026-12-11",
+    quotas: { ...DEFAULT_DINH_MUC_KHAU, cat: 1000 },
+  });
+
+  const catStage = company.stages.find((s) => s.khau === "cat");
+  assert.equal(catStage?.tongSanLuong, 1000);
+  assert.equal(catStage?.sharedGroupDedupedSP, 1000);
+  assert.equal(catStage?.soNhanSu, 2);
+
+  const perEmp = summarizeEmployeePerformance({
+    reports,
+    nhanSu: [
+      { maNV: "NV-017", hoTen: "Phạm Quốc Vĩ", boPhan: "Sản xuất" },
+      { maNV: "NV10", hoTen: "Trần Hoàng Lâm", boPhan: "Sản xuất" },
+    ],
+    chamCongRecords: [],
+    dateOrPrefix: "2026-12-11",
+    quotas: { ...DEFAULT_DINH_MUC_KHAU, cat: 1000 },
+  });
+  assert.equal(perEmp.find((e) => e.maNV === "NV-017")?.tongSP, 1000);
+  assert.equal(perEmp.find((e) => e.maNV === "NV10")?.tongSP, 1000);
+});
+
+test("extractActiveLenhCatOptions and detectSuspiciousReportDraft guard data quality", () => {
+  const opts = extractActiveLenhCatOptions([
+    { id: "LC-1", maSP: "M01", tenSP: "Draft", tongSL: 100, trangThai: "Nhap" },
+    { id: "LC-2", maSP: "M14", tenSP: "Bo Tru", tongSL: 500, tongSLThucTe: 520, trangThai: "DangCat" },
+    { id: "LC-3", maSP: "M15", tenSP: "Ao", tongSL: 300, trangThai: "DaTao", daAn: true },
+  ]);
+  assert.equal(opts.length, 1);
+  assert.equal(opts[0].maSP, "M14");
+  assert.equal(opts[0].tongSL, 520);
+
+  const lowWarn = detectSuspiciousReportDraft({
+    khau: "gap_xep",
+    sanLuong: 8,
+    chiTiet: { aoTron: 8 },
+  });
+  assert.ok(lowWarn && lowWarn.includes("8 SP"));
+  assert.equal(detectSuspiciousReportDraft({ khau: "media", sanLuong: 8 }), null);
+  assert.equal(detectSuspiciousReportDraft({ khau: "gap_xep", sanLuong: 800, chiTiet: { aoTron: 800 } }), null);
 });

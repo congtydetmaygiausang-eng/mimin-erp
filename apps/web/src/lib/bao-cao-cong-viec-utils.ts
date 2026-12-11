@@ -130,6 +130,53 @@ export function isBreakdownStage(khau: KhauBaoCao): boolean {
   return khau === "ui" || khau === "gap_xep";
 }
 
+export type NhomCongViecPhu = "kiem_hang" | "kho_van" | "khac";
+
+export interface KhauPhuPreset {
+  key: NhomCongViecPhu;
+  label: string;
+  shortLabel: string;
+  unit: string;
+  defaultTaskTitle: string;
+  quantityLabel: string;
+  description: string;
+}
+
+export const KHAU_PHU_PRESETS: readonly KhauPhuPreset[] = [
+  {
+    key: "kiem_hang",
+    label: "Kiểm hàng / Gia công",
+    shortLabel: "Kiểm hàng",
+    unit: "SP",
+    defaultTaskTitle: "Kiểm hàng / Kiểm đếm gia công",
+    quantityLabel: "Số lượng đã kiểm / nhận (SP)",
+    description: "Kiểm đếm hàng gia công (Áo, Quần, In/Thêu), soi lỗi & chốt đạt",
+  },
+  {
+    key: "kho_van",
+    label: "Kho / Đóng hàng giao",
+    shortLabel: "Kho / Giao",
+    unit: "đơn",
+    defaultTaskTitle: "Kho vận / Soạn & đóng hàng giao",
+    quantityLabel: "Số đơn / cây vải đã xử lý",
+    description: "Nhập xuất kho vải/phụ liệu, soạn đơn & giao hàng",
+  },
+] as const;
+
+export const KHAU_PHU_MAP = new Map<NhomCongViecPhu, KhauPhuPreset>(
+  KHAU_PHU_PRESETS.map((p) => [p.key, p])
+);
+
+export interface BaoCaoImageItem {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  dataUrl: string;
+  category: string;
+  uploadedAt: string;
+}
+
 export interface BaoCaoCongViecRecord {
   id: string;
   maNV: string;
@@ -138,6 +185,7 @@ export interface BaoCaoCongViecRecord {
   ngay: string; // YYYY-MM-DD
   chamCongId?: string;
   khau: KhauBaoCao;
+  nhomCongViec?: NhomCongViecPhu;
   lenhCatId?: string;
   maSP?: string;
   maHangList?: string[];
@@ -146,6 +194,10 @@ export interface BaoCaoCongViecRecord {
   khuyNutDetail?: BaoCaoKhuyNutDetail;
   mauSac?: string;
   chiTiet?: BaoCaoChiTietLoaiSP;
+  lamChungNhom?: boolean;
+  dongDoiCungLam?: string[];
+  nhomBanId?: string;
+  hinhAnh?: BaoCaoImageItem[];
   sanLuong: number;
   sanLuongLoi: number;
   soGioLam: number;
@@ -161,6 +213,7 @@ export interface BaoCaoCongViecRecord {
 export interface BaoCaoDraftItem {
   id?: string;
   khau: KhauBaoCao;
+  nhomCongViec?: NhomCongViecPhu;
   lenhCatId?: string;
   maSP?: string;
   maHangList?: string[];
@@ -177,6 +230,10 @@ export interface BaoCaoDraftItem {
     boTron?: number | string;
     boTru?: number | string;
   };
+  lamChungNhom?: boolean;
+  dongDoiCungLam?: string[];
+  nhomBanId?: string;
+  hinhAnh?: BaoCaoImageItem[];
   sanLuong: number | string;
   sanLuongLoi?: number | string;
   soGioLam: number | string;
@@ -345,14 +402,213 @@ function normalizeKhuyNutDetail(raw: unknown): BaoCaoKhuyNutDetail | undefined {
   return { soMau, tongSoAo };
 }
 
+function normalizeNhomCongViec(raw: unknown): NhomCongViecPhu | undefined {
+  const s = String(raw || "").trim();
+  if (s === "kiem_hang" || s === "kho_van" || s === "khac") return s;
+  return undefined;
+}
+
+function normalizeImageItems(raw: unknown): BaoCaoImageItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw
+    .map((item, idx) => {
+      if (!item || typeof item !== "object") return null;
+      const obj = item as Record<string, unknown>;
+      const dataUrl = String(obj.dataUrl ?? obj.url ?? "").trim();
+      if (!dataUrl) return null;
+      return {
+        id: String(obj.id || `img-${idx + 1}`),
+        name: String(obj.name || `anh-bao-cao-${idx + 1}.jpg`),
+        type: String(obj.type || "image/jpeg"),
+        size: Number(obj.size) || 0,
+        dataUrl,
+        category: String(obj.category || "Báo cáo cuối ca"),
+        uploadedAt: String(obj.uploadedAt || ""),
+      };
+    })
+    .filter((x): x is BaoCaoImageItem => x !== null)
+    .slice(0, 3);
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizePeersList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = String(item ?? "").trim();
+    if (!clean) continue;
+    const key = clean.toUpperCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function buildSharedTeamGroupKey(params: {
+  ngay: string;
+  khau: KhauBaoCao;
+  selfMaNV: string;
+  peers?: string[];
+  maHangList?: string[];
+  lenhCatId?: string;
+}): string {
+  const members = [normalizeEmpCode(params.selfMaNV), ...(params.peers || []).map(normalizeEmpCode)]
+    .filter(Boolean)
+    .sort();
+  const uniqueMembers = Array.from(new Set(members)).join("+") || "TEAM";
+  const orderKey =
+    params.lenhCatId?.trim().toUpperCase() ||
+    (params.maHangList && params.maHangList.length > 0
+      ? params.maHangList.map((m) => m.trim().toUpperCase()).sort().join(",")
+      : "COMMON");
+  return `${params.ngay}__${params.khau}__${orderKey}__${uniqueMembers}`;
+}
+
+export function getEffectiveStageLabel(
+  rec: Pick<BaoCaoCongViecRecord, "khau" | "nhomCongViec">
+): string {
+  if (rec.khau === "khac" && rec.nhomCongViec) {
+    const preset = KHAU_PHU_MAP.get(rec.nhomCongViec);
+    if (preset) return preset.label;
+  }
+  return KHAU_DEF_MAP.get(rec.khau)?.label || rec.khau;
+}
+
+export function getEffectiveStageUnit(
+  rec: Pick<BaoCaoCongViecRecord, "khau" | "nhomCongViec">
+): string {
+  if (rec.khau === "khac" && rec.nhomCongViec) {
+    const preset = KHAU_PHU_MAP.get(rec.nhomCongViec);
+    if (preset) return preset.unit;
+  }
+  return KHAU_DEF_MAP.get(rec.khau)?.unit || "SP";
+}
+
+export function suggestDefaultStageForEmployee(employee?: {
+  maNV?: string;
+  boPhan?: string;
+  chucVu?: string;
+}): { khau: KhauBaoCao; nhomCongViec?: NhomCongViecPhu } | null {
+  if (!employee) return null;
+  const code = normalizeEmpCode(employee.maNV);
+  const meta = `${employee.boPhan || ""} ${employee.chucVu || ""}`.toLowerCase();
+
+  if (code === "NV017" || code === "NV10" || meta.includes("cắt")) {
+    return { khau: "cat" };
+  }
+  if (code === "NV012" || meta.includes("khuy") || meta.includes("nút")) {
+    return { khau: "khuy_nut" };
+  }
+  if (code === "NV02" || meta.includes("ủi")) {
+    return { khau: "ui" };
+  }
+  if (code === "NV014" || meta.includes("gấp") || meta.includes("đóng gói")) {
+    return { khau: "gap_xep" };
+  }
+  if (
+    code === "NV03" ||
+    code === "NV019" ||
+    meta.includes("media") ||
+    meta.includes("content") ||
+    meta.includes("chụp") ||
+    meta.includes("quay")
+  ) {
+    return { khau: "media" };
+  }
+  if (code === "NV011" || meta.includes("kiểm") || meta.includes("qc")) {
+    return { khau: "khac", nhomCongViec: "kiem_hang" };
+  }
+  if (code === "NV018" || code === "NV06" || meta.includes("kho") || meta.includes("bán hàng") || meta.includes("sale")) {
+    return { khau: "khac", nhomCongViec: "kho_van" };
+  }
+  return null;
+}
+
+export interface ActiveLenhCatOption {
+  id: string;
+  maSP: string;
+  tenSP: string;
+  tongSL: number;
+  trangThai: string;
+}
+
+export function extractActiveLenhCatOptions(
+  dsLenhCat?: Array<{
+    id?: string;
+    maSP?: string;
+    tenSP?: string;
+    tongSL?: number;
+    tongSLThucTe?: number;
+    trangThai?: string;
+    daAn?: boolean;
+  }>
+): ActiveLenhCatOption[] {
+  if (!Array.isArray(dsLenhCat)) return [];
+  const priority: Record<string, number> = {
+    DangCat: 1,
+    ChuyenTiep: 2,
+    DaTao: 3,
+    HoanThanh: 4,
+  };
+  return dsLenhCat
+    .filter((lc) => lc && lc.id && lc.maSP && !lc.daAn && lc.trangThai !== "Nhap")
+    .map((lc) => ({
+      id: String(lc.id),
+      maSP: String(lc.maSP).trim(),
+      tenSP: String(lc.tenSP || lc.maSP).trim(),
+      tongSL: Number(lc.tongSLThucTe) > 0 ? Number(lc.tongSLThucTe) : Number(lc.tongSL) || 0,
+      trangThai: String(lc.trangThai || ""),
+    }))
+    .sort((a, b) => (priority[a.trangThai] ?? 9) - (priority[b.trangThai] ?? 9));
+}
+
+export function detectSuspiciousReportDraft(draft: Pick<BaoCaoDraftItem, "khau" | "sanLuong" | "tongSoAo" | "chiTiet">): string | null {
+  const def = KHAU_DEF_MAP.get(draft.khau);
+  if (!def || !def.isGarmentFlow) return null;
+  let qty = parseNonNegativeInt(draft.sanLuong) ?? 0;
+  if (isBreakdownStage(draft.khau)) {
+    const bd = sumBreakdownChiTiet(normalizeBreakdownChiTiet(draft.chiTiet));
+    if (bd > 0) qty = bd;
+  } else if (draft.khau === "khuy_nut") {
+    const ao = parseNonNegativeInt(draft.tongSoAo) ?? 0;
+    if (ao > 0) qty = ao;
+  }
+  if (qty > 0 && qty < 20) {
+    return `Sản lượng khâu ${def.label} đang là ${qty} SP (khá thấp — dễ bị thiếu số 0, VD: ${qty} -> ${qty * 100}). Vui lòng kiểm tra lại.`;
+  }
+  return null;
+}
+
 export function serializeBaoCaoChiTietToDB(
-  rec: Pick<BaoCaoCongViecRecord, "chiTiet" | "tenCongViec" | "maHangList" | "catDetail" | "khuyNutDetail">
+  rec: Pick<
+    BaoCaoCongViecRecord,
+    | "chiTiet"
+    | "tenCongViec"
+    | "maHangList"
+    | "catDetail"
+    | "khuyNutDetail"
+    | "nhomCongViec"
+    | "lamChungNhom"
+    | "dongDoiCungLam"
+    | "nhomBanId"
+    | "hinhAnh"
+  >
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = rec.chiTiet ? { ...rec.chiTiet } : {};
+  if (rec.nhomCongViec) payload.nhom_cong_viec = rec.nhomCongViec;
   if (rec.tenCongViec) payload.ten_cong_viec = rec.tenCongViec;
   if (rec.maHangList && rec.maHangList.length > 0) payload.ma_hang_list = rec.maHangList;
   if (rec.catDetail) payload.cat_detail = rec.catDetail;
   if (rec.khuyNutDetail) payload.khuy_nut_detail = rec.khuyNutDetail;
+  if (rec.lamChungNhom) payload.lam_chung_nhom = true;
+  if (rec.dongDoiCungLam && rec.dongDoiCungLam.length > 0) {
+    payload.dong_doi_cung_lam = rec.dongDoiCungLam;
+  }
+  if (rec.nhomBanId) payload.nhom_ban_id = rec.nhomBanId;
+  if (rec.hinhAnh && rec.hinhAnh.length > 0) payload.hinh_anh = rec.hinhAnh.slice(0, 3);
   return payload;
 }
 
@@ -381,6 +637,21 @@ export function normalizeBaoCaoFromDB(row: Record<string, unknown>): BaoCaoCongV
   const khuyNutDetail = normalizeKhuyNutDetail(
     row.khuyNutDetail ?? row.khuy_nut_detail ?? rawChiTietObj.khuy_nut_detail ?? rawChiTietObj.khuyNutDetail
   );
+  const nhomCongViec = normalizeNhomCongViec(
+    row.nhomCongViec ?? row.nhom_cong_viec ?? rawChiTietObj.nhom_cong_viec ?? rawChiTietObj.nhomCongViec
+  );
+  const lamChungNhom = Boolean(
+    row.lamChungNhom ?? row.lam_chung_nhom ?? rawChiTietObj.lam_chung_nhom ?? rawChiTietObj.lamChungNhom
+  );
+  const dongDoiCungLam = normalizePeersList(
+    row.dongDoiCungLam ?? row.dong_doi_cung_lam ?? rawChiTietObj.dong_doi_cung_lam ?? rawChiTietObj.dongDoiCungLam
+  );
+  const nhomBanIdRaw =
+    row.nhomBanId ?? row.nhom_ban_id ?? rawChiTietObj.nhom_ban_id ?? rawChiTietObj.nhomBanId;
+  const nhomBanId = nhomBanIdRaw ? String(nhomBanIdRaw).trim() : undefined;
+  const hinhAnh = normalizeImageItems(
+    row.hinhAnh ?? row.hinh_anh ?? rawChiTietObj.hinh_anh ?? rawChiTietObj.hinhAnh
+  );
 
   const rawQty = parseNonNegativeInt(row.san_luong ?? row.sanLuong) ?? 0;
   const sanLuong =
@@ -401,6 +672,7 @@ export function normalizeBaoCaoFromDB(row: Record<string, unknown>): BaoCaoCongV
     ngay: String(row.ngay || "").slice(0, 10),
     chamCongId: (row.cham_cong_id ?? row.chamCongId) ? String(row.cham_cong_id ?? row.chamCongId) : undefined,
     khau,
+    nhomCongViec,
     lenhCatId: (row.lenh_cat_id ?? row.lenhCatId) ? String(row.lenh_cat_id ?? row.lenhCatId) : undefined,
     maSP: rawMaSP || (maHangList.length > 0 ? maHangList.join(", ") : undefined),
     maHangList: maHangList.length > 0 ? maHangList : undefined,
@@ -409,6 +681,10 @@ export function normalizeBaoCaoFromDB(row: Record<string, unknown>): BaoCaoCongV
     khuyNutDetail,
     mauSac: (row.mau_sac ?? row.mauSac) ? String(row.mau_sac ?? row.mauSac).trim() : undefined,
     chiTiet: hasChiTiet ? normalizedChiTiet : undefined,
+    lamChungNhom: lamChungNhom || undefined,
+    dongDoiCungLam,
+    nhomBanId,
+    hinhAnh,
     sanLuong,
     sanLuongLoi,
     soGioLam: parseWorkingHours(row.so_gio_lam ?? row.soGioLam),
@@ -426,6 +702,7 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
   valid: Array<{
     id?: string;
     khau: KhauBaoCao;
+    nhomCongViec?: NhomCongViecPhu;
     lenhCatId?: string;
     maSP?: string;
     maHangList?: string[];
@@ -434,6 +711,10 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     khuyNutDetail?: BaoCaoKhuyNutDetail;
     mauSac?: string;
     chiTiet?: BaoCaoChiTietLoaiSP;
+    lamChungNhom?: boolean;
+    dongDoiCungLam?: string[];
+    nhomBanId?: string;
+    hinhAnh?: BaoCaoImageItem[];
     sanLuong: number;
     sanLuongLoi: number;
     soGioLam: number;
@@ -444,6 +725,7 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
   const valid: Array<{
     id?: string;
     khau: KhauBaoCao;
+    nhomCongViec?: NhomCongViecPhu;
     lenhCatId?: string;
     maSP?: string;
     maHangList?: string[];
@@ -452,6 +734,10 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     khuyNutDetail?: BaoCaoKhuyNutDetail;
     mauSac?: string;
     chiTiet?: BaoCaoChiTietLoaiSP;
+    lamChungNhom?: boolean;
+    dongDoiCungLam?: string[];
+    nhomBanId?: string;
+    hinhAnh?: BaoCaoImageItem[];
     sanLuong: number;
     sanLuongLoi: number;
     soGioLam: number;
@@ -480,20 +766,22 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     let khuyNutDetail: BaoCaoKhuyNutDetail | undefined;
 
     if (draft.khau === "khac") {
-      cleanTenCongViec = draft.tenCongViec?.trim() || undefined;
+      const nhom = normalizeNhomCongViec(draft.nhomCongViec);
+      const preset = nhom ? KHAU_PHU_MAP.get(nhom) : undefined;
+      cleanTenCongViec = draft.tenCongViec?.trim() || preset?.defaultTaskTitle || undefined;
       if (draft.tenCongViec !== undefined && !cleanTenCongViec) {
-        errors.push(`Khâu ${label}: Vui lòng nhập tên công việc hỗ trợ bạn đã làm hôm nay.`);
+        errors.push(`Khâu ${preset?.label || label}: Vui lòng nhập tên công việc bạn đã làm hôm nay.`);
         return;
       }
       if (qty === null) {
         qty = String(draft.sanLuong ?? "").trim() === "" ? 0 : null;
       }
       if (qty === null || qty < 0) {
-        errors.push(`Khâu ${label}: Số lượng hoàn thành không hợp lệ.`);
+        errors.push(`Khâu ${preset?.label || label}: Số lượng hoàn thành không hợp lệ.`);
         return;
       }
       if (qty === 0 && !cleanTenCongViec) {
-        errors.push(`Khâu ${label}: Vui lòng nhập tên công việc hoặc số lượng hoàn thành > 0.`);
+        errors.push(`Khâu ${preset?.label || label}: Vui lòng nhập tên công việc hoặc số lượng hoàn thành > 0.`);
         return;
       }
       cleanMaHangList = normalizeMaHangList(draft.maHangList, draft.maSP);
@@ -610,6 +898,9 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     const cleanMaSP =
       cleanMaHangList.length > 0 ? cleanMaHangList.join(", ") : draft.maSP?.trim() || undefined;
     const cleanMauSac = draft.mauSac?.trim() || undefined;
+    const cleanNhom = draft.khau === "khac" ? normalizeNhomCongViec(draft.nhomCongViec) : undefined;
+    const cleanPeers = draft.lamChungNhom ? normalizePeersList(draft.dongDoiCungLam) : undefined;
+    const cleanImages = normalizeImageItems(draft.hinhAnh);
 
     const errQty =
       draft.sanLuongLoi === undefined || draft.sanLuongLoi === ""
@@ -628,6 +919,7 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
     valid.push({
       id: draft.id,
       khau: draft.khau,
+      nhomCongViec: cleanNhom,
       lenhCatId: cleanLenhCatId,
       maSP: cleanMaSP,
       maHangList: cleanMaHangList.length > 0 ? cleanMaHangList : undefined,
@@ -636,6 +928,10 @@ export function sanitizeReportDrafts(drafts: BaoCaoDraftItem[]): {
       khuyNutDetail,
       mauSac: cleanMauSac,
       chiTiet,
+      lamChungNhom: draft.lamChungNhom ? true : undefined,
+      dongDoiCungLam: cleanPeers,
+      nhomBanId: draft.lamChungNhom && draft.nhomBanId ? draft.nhomBanId.trim() : undefined,
+      hinhAnh: cleanImages,
       sanLuong: qty!,
       sanLuongLoi: errQty,
       soGioLam: hours,
@@ -653,6 +949,7 @@ export interface StageProductionStat {
   isGarmentFlow: boolean;
   tongSanLuong: number;
   tongLoi: number;
+  sharedGroupDedupedSP?: number;
   soBaoCao: number;
   soNhanSu: number;
   soCaNhanSu: number;
@@ -719,12 +1016,26 @@ function formatChiTietTags(chiTiet?: BaoCaoChiTietLoaiSP): string[] {
 export function formatWorkDetailsSummary(
   row: Pick<
     BaoCaoCongViecRecord,
-    "khau" | "lenhCatId" | "maSP" | "maHangList" | "tenCongViec" | "catDetail" | "khuyNutDetail" | "mauSac" | "chiTiet"
+    | "khau"
+    | "nhomCongViec"
+    | "lenhCatId"
+    | "maSP"
+    | "maHangList"
+    | "tenCongViec"
+    | "catDetail"
+    | "khuyNutDetail"
+    | "mauSac"
+    | "chiTiet"
+    | "lamChungNhom"
+    | "dongDoiCungLam"
+    | "hinhAnh"
   >
 ): string {
-  const def = KHAU_DEF_MAP.get(row.khau);
-  const label = def?.label || row.khau;
-  const stageHead = row.khau === "khac" && row.tenCongViec ? `${label}: ${row.tenCongViec}` : label;
+  const label = getEffectiveStageLabel(row);
+  const stageHead =
+    row.khau === "khac" && row.tenCongViec && row.tenCongViec !== label
+      ? `${label}: ${row.tenCongViec}`
+      : label;
   const maText =
     row.catDetail && row.catDetail.maList.length > 0
       ? row.catDetail.maList
@@ -746,6 +1057,12 @@ export function formatWorkDetailsSummary(
         .join(" · ")
     : "";
   const breakdown = formatChiTietTags(row.chiTiet).join(" · ");
+  const sharedText = row.lamChungNhom
+    ? row.dongDoiCungLam && row.dongDoiCungLam.length > 0
+      ? `Làm chung: ${row.dongDoiCungLam.join(", ")}`
+      : "Làm chung nhóm"
+    : "";
+  const imgText = row.hinhAnh && row.hinhAnh.length > 0 ? `${row.hinhAnh.length} ảnh` : "";
   return [
     stageHead,
     catSummary,
@@ -753,6 +1070,8 @@ export function formatWorkDetailsSummary(
     row.mauSac ? `Màu: ${row.mauSac}` : "",
     khuyNutSummary,
     breakdown,
+    sharedText,
+    imgText,
   ]
     .filter(Boolean)
     .join(" — ");
@@ -799,7 +1118,6 @@ export function buildWorkReportsCsv(rows: BaoCaoCongViecRecord[]): string {
   ];
   const lines = [header.map(escapeCsvCell).join(",")];
   for (const r of rows) {
-    const def = KHAU_DEF_MAP.get(r.khau);
     lines.push(
       [
         r.ngay,
@@ -808,10 +1126,10 @@ export function buildWorkReportsCsv(rows: BaoCaoCongViecRecord[]): string {
         r.maNV,
         r.hoTen,
         r.boPhan,
-        def?.label || r.khau,
+        getEffectiveStageLabel(r),
         formatWorkDetailsSummary(r),
         r.sanLuong,
-        def?.unit || "SP",
+        getEffectiveStageUnit(r),
         r.sanLuongLoi,
         r.ghiChu || "",
         r.trangThaiDuyet === "da_duyet" ? "Đã xem" : "Mới gửi",
@@ -842,20 +1160,61 @@ export function summarizeCompanyProduction(params: {
     let tongGio = 0;
     const breakdown: BaoCaoChiTietLoaiSP = { ...EMPTY_CHI_TIET_LOAI_SP };
 
+    const sharedGroups = new Map<
+      string,
+      { rawSumSL: number; maxSL: number; maxLoi: number; sampleChiTiet?: BaoCaoChiTietLoaiSP }
+    >();
+
     for (const row of stageRows) {
-      tongSanLuong += Number(row.sanLuong) || 0;
-      tongLoi += Number(row.sanLuongLoi) || 0;
+      const rowSL = Number(row.sanLuong) || 0;
+      const rowLoi = Number(row.sanLuongLoi) || 0;
       tongGio += Number(row.soGioLam) || 0;
-      if (isBreakdownStage(def.key) && row.chiTiet) {
-        breakdown.aoTron += Number(row.chiTiet.aoTron) || 0;
-        breakdown.aoTru += Number(row.chiTiet.aoTru) || 0;
-        breakdown.boTron += Number(row.chiTiet.boTron) || 0;
-        breakdown.boTru += Number(row.chiTiet.boTru) || 0;
+
+      if (row.lamChungNhom) {
+        const groupKey =
+          row.nhomBanId?.trim() ||
+          `${row.ngay}__${row.khau}__${(row.maHangList?.[0] || row.maSP || "COMMON").trim().toUpperCase()}`;
+        const prev = sharedGroups.get(groupKey) || {
+          rawSumSL: 0,
+          maxSL: 0,
+          maxLoi: 0,
+          sampleChiTiet: undefined,
+        };
+        prev.rawSumSL += rowSL;
+        if (rowSL >= prev.maxSL) {
+          prev.maxSL = rowSL;
+          prev.sampleChiTiet = row.chiTiet;
+        }
+        prev.maxLoi = Math.max(prev.maxLoi, rowLoi);
+        sharedGroups.set(groupKey, prev);
+      } else {
+        tongSanLuong += rowSL;
+        tongLoi += rowLoi;
+        if (isBreakdownStage(def.key) && row.chiTiet) {
+          breakdown.aoTron += Number(row.chiTiet.aoTron) || 0;
+          breakdown.aoTru += Number(row.chiTiet.aoTru) || 0;
+          breakdown.boTron += Number(row.chiTiet.boTron) || 0;
+          breakdown.boTru += Number(row.chiTiet.boTru) || 0;
+        }
       }
+
       const empKey = normalizeEmpCode(row.maNV);
       if (empKey) {
         distinctPeople.add(empKey);
         distinctPersonDays.add(`${empKey}__${row.ngay}`);
+      }
+    }
+
+    let sharedGroupDedupedSP = 0;
+    for (const grp of sharedGroups.values()) {
+      tongSanLuong += grp.maxSL;
+      tongLoi += grp.maxLoi;
+      sharedGroupDedupedSP += Math.max(0, grp.rawSumSL - grp.maxSL);
+      if (isBreakdownStage(def.key) && grp.sampleChiTiet) {
+        breakdown.aoTron += Number(grp.sampleChiTiet.aoTron) || 0;
+        breakdown.aoTru += Number(grp.sampleChiTiet.aoTru) || 0;
+        breakdown.boTron += Number(grp.sampleChiTiet.boTron) || 0;
+        breakdown.boTru += Number(grp.sampleChiTiet.boTru) || 0;
       }
     }
 
@@ -877,6 +1236,7 @@ export function summarizeCompanyProduction(params: {
       isGarmentFlow: def.isGarmentFlow,
       tongSanLuong,
       tongLoi,
+      sharedGroupDedupedSP: sharedGroupDedupedSP > 0 ? sharedGroupDedupedSP : undefined,
       soBaoCao: stageRows.length,
       soNhanSu,
       soCaNhanSu,

@@ -316,9 +316,19 @@ export function useBaoCaoCongViec() {
       chamCongId?: string;
       updatedBy?: string;
       authUserId?: string;
+      isAdmin?: boolean;
       replaceForDay?: boolean;
     }): Promise<{ ok: boolean; synced: boolean; savedCount: number; error?: string }> => {
-      const { employee, ngay, drafts, chamCongId, updatedBy, authUserId, replaceForDay = true } = params;
+      const {
+        employee,
+        ngay,
+        drafts,
+        chamCongId,
+        updatedBy,
+        authUserId,
+        isAdmin = false,
+        replaceForDay = false,
+      } = params;
       const { valid, errors } = sanitizeReportDrafts(drafts);
       if (errors.length > 0) {
         return { ok: false, synced: false, savedCount: 0, error: errors[0] };
@@ -330,6 +340,20 @@ export function useBaoCaoCongViec() {
       const nowIso = new Date().toISOString();
       const normEmp = normalizeEmpCode(employee.maNV);
       const existingById = new Map(reports.map((r) => [r.id, r]));
+
+      if (!isAdmin) {
+        const lockedItem = valid.find(
+          (item) => item.id && existingById.get(item.id)?.trangThaiDuyet === "da_duyet"
+        );
+        if (lockedItem) {
+          return {
+            ok: false,
+            synced: false,
+            savedCount: 0,
+            error: "Báo cáo này đã được Admin duyệt chốt, không thể chỉnh sửa.",
+          };
+        }
+      }
 
       const newRecords: BaoCaoCongViecRecord[] = valid.map((item, idx) => {
         const existingRec = item.id ? existingById.get(item.id) : undefined;
@@ -343,6 +367,7 @@ export function useBaoCaoCongViec() {
           ngay,
           chamCongId,
           khau: item.khau,
+          nhomCongViec: item.nhomCongViec,
           lenhCatId: item.lenhCatId,
           maSP: item.maSP,
           maHangList: item.maHangList,
@@ -351,6 +376,10 @@ export function useBaoCaoCongViec() {
           khuyNutDetail: item.khuyNutDetail,
           mauSac: item.mauSac,
           chiTiet: item.chiTiet,
+          lamChungNhom: item.lamChungNhom,
+          dongDoiCungLam: item.dongDoiCungLam,
+          nhomBanId: item.nhomBanId,
+          hinhAnh: item.hinhAnh,
           sanLuong: item.sanLuong,
           sanLuongLoi: item.sanLuongLoi,
           soGioLam: item.soGioLam,
