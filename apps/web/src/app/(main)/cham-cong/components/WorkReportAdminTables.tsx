@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import {
+  AlertTriangle,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -11,15 +13,19 @@ import {
   MessageSquareText,
   Plus,
   Trash2,
+  Users,
 } from "lucide-react";
 import {
   formatAttendanceWindow,
+  getEffectiveStageLabel,
+  getEffectiveStageUnit,
   KHAU_DEF_MAP,
   normalizeEmpCode,
   type BaoCaoCongViecRecord,
   type EmployeePerformanceRow,
   type TrangThaiDuyetBaoCao,
 } from "@/lib/bao-cao-cong-viec-utils";
+import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { ChamCongRecord } from "@/lib/cham-cong";
 import type { BaoCaoEmployeeOption } from "./BaoCaoCongViecModal";
 
@@ -494,6 +500,7 @@ export function BaoCaoChiTietTable({
   onDeleteReport,
   onUpdateApproval,
 }: BaoCaoChiTietTableProps) {
+  const [zoomImage, setZoomImage] = useState<string | null>(null);
   const attendanceByKey = new Map<string, ChamCongRecord>();
   for (const att of chamCongRecords) {
     attendanceByKey.set(`${normalizeEmpCode(att.maNV)}__${att.ngay}`, att);
@@ -554,8 +561,14 @@ export function BaoCaoChiTietTable({
         ) : (
           reports.map((r) => {
             const def = KHAU_DEF_MAP.get(r.khau);
+            const stageLabel = getEffectiveStageLabel(r);
+            const stageUnit = getEffectiveStageUnit(r);
+            const isLowAnomaly = Boolean(def?.isGarmentFlow && r.sanLuong > 0 && r.sanLuong < 20);
             const canModify =
-              isAdmin || (normalizedSelfCode && normalizeEmpCode(r.maNV) === normalizedSelfCode);
+              isAdmin ||
+              (Boolean(normalizedSelfCode) &&
+                normalizeEmpCode(r.maNV) === normalizedSelfCode &&
+                r.trangThaiDuyet !== "da_duyet");
             const breakdownParts = formatChiTietEntries(r);
             const att = attendanceByKey.get(`${normalizeEmpCode(r.maNV)}__${r.ngay}`);
             const attWindow = formatAttendanceWindow(att);
@@ -569,10 +582,14 @@ export function BaoCaoChiTietTable({
                         className={`px-2 py-0.5 rounded-md text-xs font-bold ${
                           r.khau === "media"
                             ? "bg-violet-100 text-violet-700"
-                            : "bg-teal-100 text-teal-800"
+                            : r.nhomCongViec === "kiem_hang"
+                              ? "bg-indigo-100 text-indigo-800"
+                              : r.nhomCongViec === "kho_van"
+                                ? "bg-sky-100 text-sky-800"
+                                : "bg-teal-100 text-teal-800"
                         }`}
                       >
-                        {def?.label || r.khau}
+                        {stageLabel}
                       </span>
                       {isAdmin && (
                         <span className="text-xs font-bold text-slate-900 dark:text-white">
@@ -611,11 +628,24 @@ export function BaoCaoChiTietTable({
 
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <span className="font-black text-slate-900 dark:text-white">
-                    {r.sanLuong.toLocaleString("vi-VN")} {def?.unit || "SP"}
+                    {r.sanLuong.toLocaleString("vi-VN")} {stageUnit}
                   </span>
                   {r.sanLuongLoi > 0 && (
                     <span className="text-rose-600 font-semibold">
                       Lỗi: {r.sanLuongLoi.toLocaleString("vi-VN")}
+                    </span>
+                  )}
+                  {isLowAnomaly && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                      <AlertTriangle className="w-3 h-3" /> SL thấp (&lt;20)
+                    </span>
+                  )}
+                  {r.lamChungNhom && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                      <Users className="w-3 h-3" />
+                      {r.dongDoiCungLam && r.dongDoiCungLam.length > 0
+                        ? `Chung: ${r.dongDoiCungLam.join(", ")}`
+                        : "Làm chung nhóm"}
                     </span>
                   )}
                   <span
@@ -693,6 +723,20 @@ export function BaoCaoChiTietTable({
                     {r.ghiChu}
                   </div>
                 )}
+
+                {r.hinhAnh && r.hinhAnh.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {r.hinhAnh.map((img, iIdx) => (
+                      <img
+                        key={img.id || iIdx}
+                        src={img.dataUrl}
+                        alt={img.name}
+                        onClick={() => setZoomImage(img.dataUrl)}
+                        className="w-12 h-12 rounded-lg object-cover border border-slate-200 cursor-pointer hover:opacity-90"
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })
@@ -727,8 +771,14 @@ export function BaoCaoChiTietTable({
             ) : (
               reports.map((r) => {
                 const def = KHAU_DEF_MAP.get(r.khau);
+                const stageLabel = getEffectiveStageLabel(r);
+                const stageUnit = getEffectiveStageUnit(r);
+                const isLowAnomaly = Boolean(def?.isGarmentFlow && r.sanLuong > 0 && r.sanLuong < 20);
                 const canModify =
-                  isAdmin || (normalizedSelfCode && normalizeEmpCode(r.maNV) === normalizedSelfCode);
+                  isAdmin ||
+                  (Boolean(normalizedSelfCode) &&
+                    normalizeEmpCode(r.maNV) === normalizedSelfCode &&
+                    r.trangThaiDuyet !== "da_duyet");
                 const breakdownParts = formatChiTietEntries(r);
                 const att = attendanceByKey.get(`${normalizeEmpCode(r.maNV)}__${r.ngay}`);
                 const attWindow = formatAttendanceWindow(att);
@@ -771,11 +821,23 @@ export function BaoCaoChiTietTable({
                           className={`px-2 py-0.5 rounded-md text-xs font-bold ${
                             r.khau === "media"
                               ? "bg-violet-100 text-violet-700"
-                              : "bg-teal-100 text-teal-800"
+                              : r.nhomCongViec === "kiem_hang"
+                                ? "bg-indigo-100 text-indigo-800"
+                                : r.nhomCongViec === "kho_van"
+                                  ? "bg-sky-100 text-sky-800"
+                                  : "bg-teal-100 text-teal-800"
                           }`}
                         >
-                          {def?.label || r.khau}
+                          {stageLabel}
                         </span>
+                        {r.lamChungNhom && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-bold">
+                            <Users className="w-3 h-3" />
+                            {r.dongDoiCungLam && r.dongDoiCungLam.length > 0
+                              ? `Làm chung: ${r.dongDoiCungLam.join(", ")}`
+                              : "Làm chung nhóm"}
+                          </span>
+                        )}
                         {r.tenCongViec && (
                           <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 font-bold text-indigo-800 text-[11px]">
                             {r.tenCongViec}
@@ -838,14 +900,33 @@ export function BaoCaoChiTietTable({
                           {breakdownParts.join(" · ")}
                         </div>
                       )}
+                      {r.hinhAnh && r.hinhAnh.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {r.hinhAnh.map((img, iIdx) => (
+                            <img
+                              key={img.id || iIdx}
+                              src={img.dataUrl}
+                              alt={img.name}
+                              onClick={() => setZoomImage(img.dataUrl)}
+                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 cursor-pointer hover:opacity-90"
+                              title="Bấm để phóng to ảnh minh chứng"
+                            />
+                          ))}
+                        </div>
+                      )}
                     </td>
 
                     {/* Cột Sản lượng làm */}
                     <td className="p-3 text-right space-y-1">
                       <div className="font-black text-sm text-slate-900 dark:text-white tabular-nums">
                         {r.sanLuong.toLocaleString("vi-VN")}{" "}
-                        <span className="text-xs font-semibold text-slate-500">{def?.unit || "SP"}</span>
+                        <span className="text-xs font-semibold text-slate-500">{stageUnit}</span>
                       </div>
+                      {isLowAnomaly && (
+                        <div className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                          <AlertTriangle className="w-3 h-3" /> SL thấp (&lt;20)
+                        </div>
+                      )}
                       {r.sanLuongLoi > 0 && (
                         <div className="text-[11px] font-bold text-rose-600">
                           Lỗi: {r.sanLuongLoi.toLocaleString("vi-VN")}
@@ -853,7 +934,7 @@ export function BaoCaoChiTietTable({
                       )}
                       {r.soGioLam > 0 && r.sanLuong > 0 && (
                         <div className="text-[11px] font-mono text-slate-500">
-                          {(Math.round((r.sanLuong / r.soGioLam) * 10) / 10).toLocaleString("vi-VN")} {def?.unit || "SP"}/h
+                          {(Math.round((r.sanLuong / r.soGioLam) * 10) / 10).toLocaleString("vi-VN")} {stageUnit}/h
                         </div>
                       )}
                       {r.dinhMucNgay > 0 ? (
@@ -939,6 +1020,7 @@ export function BaoCaoChiTietTable({
           </tbody>
         </table>
       </div>
+      <ImageLightbox src={zoomImage} onClose={() => setZoomImage(null)} />
     </section>
   );
 }

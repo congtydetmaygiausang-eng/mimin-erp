@@ -709,17 +709,35 @@ export function BaoCaoSanLuongTab({
                 {adminNoteStats.noteCount}{" "}
                 <span className="text-xs font-bold">ghi chú</span>
               </div>
-              <div className="text-[11px] text-slate-600 mt-1 flex items-center justify-between gap-2">
+              <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap items-center justify-between gap-1.5">
                 <span>{adminNoteStats.pendingApprovalCount} phiếu mới gửi</span>
-                {adminNoteStats.noteCount > 0 && statusNoteFilter !== "has_note" && (
-                  <button
-                    type="button"
-                    onClick={() => setStatusNoteFilter("has_note")}
-                    className="text-amber-700 font-bold underline cursor-pointer"
-                  >
-                    Lọc ghi chú
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {adminNoteStats.pendingApprovalCount > 0 && onUpdateApproval && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleUpdateApproval(
+                          filteredReportsScope
+                            .filter((r) => r.trangThaiDuyet !== "da_duyet")
+                            .map((r) => r.id),
+                          "da_duyet"
+                        )
+                      }
+                      className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      Duyệt nhanh ({adminNoteStats.pendingApprovalCount})
+                    </button>
+                  )}
+                  {adminNoteStats.noteCount > 0 && statusNoteFilter !== "has_note" && (
+                    <button
+                      type="button"
+                      onClick={() => setStatusNoteFilter("has_note")}
+                      className="text-amber-700 font-bold underline cursor-pointer"
+                    >
+                      Lọc ghi chú
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -783,6 +801,11 @@ export function BaoCaoSanLuongTab({
                         {st.tongSanLuong.toLocaleString("vi-VN")}{" "}
                         <span className="text-xs font-semibold text-slate-500">{st.unit}</span>
                       </div>
+                      {st.sharedGroupDedupedSP && st.sharedGroupDedupedSP > 0 ? (
+                        <div className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mt-0.5">
+                          Đã gộp nhóm làm chung (-{st.sharedGroupDedupedSP.toLocaleString("vi-VN")} {st.unit} tránh trùng)
+                        </div>
+                      ) : null}
                     </div>
                     <div className="text-right">
                       <div className="text-xs font-bold text-slate-600 dark:text-slate-300">

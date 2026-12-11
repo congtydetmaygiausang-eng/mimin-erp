@@ -39,6 +39,7 @@ import { useSession } from "@/components/session-provider";
 import { USERS } from "@/lib/users";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { AttendanceDashboard } from "./components/AttendanceDashboard";
 import { TangCaModal } from "./components/TangCaModal";
 import { CalendarProxyModal } from "./components/CalendarProxyModal";
@@ -76,7 +77,12 @@ export default function ChamCongPage() {
     refresh: refreshWorkReports,
   } = useBaoCaoCongViec();
   const [tab, setTab] = useState<Tab>("hang-ngay");
-  const [reportModalTarget, setReportModalTarget] = useState<{ employee: BaoCaoEmployeeOption; date: string } | null>(null);
+  const [reportModalTarget, setReportModalTarget] = useState<{
+    employee: BaoCaoEmployeeOption;
+    date: string;
+    pendingCheckoutAfterReport?: boolean;
+  } | null>(null);
+  const [checkoutPromptOpen, setCheckoutPromptOpen] = useState(false);
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [monthKey, setMonthKey] = useState(currentMonth);
   const [selectedDate, setSelectedDate] = useState(() => toIsoDate(new Date()));
@@ -609,7 +615,7 @@ export default function ChamCongPage() {
     }
   };
 
-  const checkOut = async () => {
+  const performCheckout = async () => {
     if (submittingPunch) return;
     if (!todayRecord?.gioVao) {
       toast.error("Cần chấm Vào làm trước.");
@@ -677,6 +683,28 @@ export default function ChamCongPage() {
     } finally {
       setSubmittingPunch(false);
     }
+  };
+
+  const checkOut = () => {
+    if (submittingPunch) return;
+    if (!todayRecord?.gioVao) {
+      toast.error("Cần chấm Vào làm trước.");
+      return;
+    }
+    if (todayRecord.gioRa) {
+      toast.info("Anh/chị đã kết thúc ca hôm nay rồi.");
+      return;
+    }
+    const selfNorm = normalizeEmpCode(currentEmployee?.maNV);
+    const hasTodayReport = Boolean(
+      selfNorm &&
+        workReports.some((r) => r.ngay === today && normalizeEmpCode(r.maNV) === selfNorm)
+    );
+    if (!hasTodayReport && currentEmployee) {
+      setCheckoutPromptOpen(true);
+      return;
+    }
+    void performCheckout();
   };
 
   const handleSaveOvertime = async (hours: number, ghiChu?: string): Promise<boolean> => {
@@ -951,6 +979,60 @@ export default function ChamCongPage() {
         />
       )}
 
+      {/* Modal nhắc báo cáo công việc cuối ca khi bấm Kết thúc mà chưa gửi báo cáo */}
+      {checkoutPromptOpen && currentEmployee && (
+        <ResponsiveModal
+          open={checkoutPromptOpen}
+          onClose={() => setCheckoutPromptOpen(false)}
+          maxWidth="md"
+          title="Chưa gửi Báo cáo công việc cuối ca"
+        >
+          <div className="p-4 sm:p-5 space-y-4 bg-white dark:bg-[#1C2128]">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Hôm nay (<b>{today}</b>) bạn chưa gửi mục <b>Báo cáo công việc cuối ca</b> nào. Bạn muốn gửi báo cáo sản lượng ngay trước khi chốt giờ ra ca không?
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setCheckoutPromptOpen(false)}
+                className="btn-secondary px-3.5 h-10 text-xs font-bold"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCheckoutPromptOpen(false);
+                  void performCheckout();
+                }}
+                className="px-3.5 h-10 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-bold cursor-pointer"
+              >
+                Bỏ qua &amp; Kết thúc ca
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCheckoutPromptOpen(false);
+                  setReportModalTarget({
+                    employee: {
+                      maNV: currentEmployee.maNV,
+                      hoTen: currentEmployee.hoTen,
+                      boPhan: currentEmployee.boPhan,
+                      chucVu: currentEmployee.chucVu,
+                    },
+                    date: today,
+                    pendingCheckoutAfterReport: true,
+                  });
+                }}
+                className="px-4 h-10 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer shadow-xs"
+              >
+                Gửi báo cáo &amp; Kết thúc ca
+              </button>
+            </div>
+          </div>
+        </ResponsiveModal>
+      )}
+
       {/* Modal Báo cáo công việc cuối ca */}
       {reportModalTarget && (
         <BaoCaoCongViecModal
@@ -964,11 +1046,18 @@ export default function ChamCongPage() {
           existingReports={workReports}
           quotas={stageQuotas}
           dsLenhCat={dsLenhCat}
+          onDeleteReport={deleteWorkReport}
+          onSubmittedSuccess={() => {
+            if (reportModalTarget.pendingCheckoutAfterReport) {
+              void performCheckout();
+            }
+          }}
           onSave={(params) =>
             saveEmployeeDayReports({
               ...params,
               updatedBy: user?.name || currentEmployee?.hoTen || "",
               authUserId: user?.id,
+              isAdmin,
             })
           }
         />

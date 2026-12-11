@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   ClipboardCheck,
@@ -11,32 +12,47 @@ import {
   Package,
   Palette,
   Plus,
+  ShieldCheck,
   Sparkles,
-  Tag,
   Trash2,
-  X,
+  Truck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
+import { ImageUploader, type UploadedFile } from "@/components/ui/ImageUploader";
 import {
+  buildSharedTeamGroupKey,
+  detectSuspiciousReportDraft,
   EMPTY_CHI_TIET_LOAI_SP,
   estimateAttendanceHours,
+  extractActiveLenhCatOptions,
   isBreakdownStage,
   KHAU_BAO_CAO_DEFS,
   KHAU_DEF_MAP,
+  KHAU_PHU_MAP,
   normalizeBreakdownChiTiet,
   normalizeEmpCode,
   sanitizeReportDrafts,
+  suggestDefaultStageForEmployee,
   sumBreakdownChiTiet,
+  type ActiveLenhCatOption,
   type BaoCaoCatMaItem,
   type BaoCaoChiTietLoaiSP,
   type BaoCaoCongViecRecord,
   type BaoCaoDraftItem,
+  type BaoCaoImageItem,
   type DinhMucKhauMap,
   type KhauBaoCao,
+  type NhomCongViecPhu,
 } from "@/lib/bao-cao-cong-viec-utils";
 import type { LenhCat } from "@/lib/data/lenh-cat-store";
 import type { ChamCongRecord } from "@/lib/cham-cong";
+import {
+  CatMaListEditor,
+  MaHangListEditor,
+  SharedTeamSelector,
+  TodaySubmittedReportsBox,
+} from "./WorkReportModalEditors";
 
 export interface BaoCaoEmployeeOption {
   maNV: string;
@@ -56,21 +72,30 @@ interface BaoCaoCongViecModalProps {
   existingReports: BaoCaoCongViecRecord[];
   quotas: DinhMucKhauMap;
   dsLenhCat?: LenhCat[];
+  onDeleteReport?: (id: string) => Promise<boolean>;
+  onSubmittedSuccess?: (info: { employeeMaNV: string; ngay: string; savedCount: number }) => void;
   onSave: (params: {
     employee: { maNV: string; hoTen: string; boPhan: string };
     ngay: string;
     drafts: BaoCaoDraftItem[];
     chamCongId?: string;
+    isAdmin?: boolean;
     replaceForDay?: boolean;
   }) => Promise<{ ok: boolean; synced: boolean; savedCount: number; error?: string }>;
 }
 
-function createEmptyRow(khau: KhauBaoCao, hours: number): BaoCaoDraftItem {
+function createEmptyRow(
+  khau: KhauBaoCao,
+  hours: number,
+  nhomCongViec?: NhomCongViecPhu
+): BaoCaoDraftItem {
+  const preset = nhomCongViec ? KHAU_PHU_MAP.get(nhomCongViec) : undefined;
   return {
     khau,
+    nhomCongViec,
     maSP: "",
     maHangList: khau === "cat" ? undefined : [""],
-    tenCongViec: khau === "khac" ? "" : undefined,
+    tenCongViec: khau === "khac" ? preset?.defaultTaskTitle || "" : undefined,
     soBanTrai: khau === "cat" ? "" : undefined,
     soMaCat: khau === "cat" ? "" : undefined,
     catMaList: khau === "cat" ? [{ maHang: "", daTraiXong: false }] : undefined,
@@ -78,12 +103,95 @@ function createEmptyRow(khau: KhauBaoCao, hours: number): BaoCaoDraftItem {
     tongSoAo: khau === "khuy_nut" ? "" : undefined,
     mauSac: "",
     chiTiet: isBreakdownStage(khau) ? { ...EMPTY_CHI_TIET_LOAI_SP } : undefined,
+    lamChungNhom: false,
+    dongDoiCungLam: [],
+    hinhAnh: [],
     sanLuong: "",
     sanLuongLoi: 0,
     soGioLam: hours,
     ghiChu: "",
   };
 }
+
+function recordToDraft(rec: BaoCaoCongViecRecord): BaoCaoDraftItem {
+  return {
+    id: rec.id,
+    khau: rec.khau,
+    nhomCongViec: rec.nhomCongViec,
+    lenhCatId: rec.lenhCatId,
+    maSP: rec.maSP,
+    maHangList:
+      rec.maHangList && rec.maHangList.length > 0
+        ? rec.maHangList
+        : rec.maSP
+          ? rec.maSP.split(",").map((s) => s.trim()).filter(Boolean)
+          : [""],
+    tenCongViec: rec.tenCongViec,
+    soBanTrai: rec.catDetail ? rec.catDetail.soBanTrai : undefined,
+    soMaCat: rec.catDetail ? rec.catDetail.soMa : undefined,
+    catMaList:
+      rec.khau === "cat"
+        ? rec.catDetail?.maList && rec.catDetail.maList.length > 0
+          ? rec.catDetail.maList
+          : [{ maHang: rec.maSP || "", daTraiXong: true }]
+        : undefined,
+    soMauKhuyNut: rec.khuyNutDetail ? rec.khuyNutDetail.soMau : undefined,
+    tongSoAo: rec.khuyNutDetail ? rec.khuyNutDetail.tongSoAo : rec.khau === "khuy_nut" ? rec.sanLuong : undefined,
+    mauSac: rec.mauSac || "",
+    chiTiet: rec.chiTiet
+      ? {
+          aoTron: rec.chiTiet.aoTron || "",
+          aoTru: rec.chiTiet.aoTru || "",
+          boTron: rec.chiTiet.boTron || "",
+          boTru: rec.chiTiet.boTru || "",
+        }
+      : isBreakdownStage(rec.khau)
+        ? { ...EMPTY_CHI_TIET_LOAI_SP }
+        : undefined,
+    lamChungNhom: rec.lamChungNhom,
+    dongDoiCungLam: rec.dongDoiCungLam || [],
+    nhomBanId: rec.nhomBanId,
+    hinhAnh: rec.hinhAnh || [],
+    sanLuong: rec.sanLuong,
+    sanLuongLoi: rec.sanLuongLoi,
+    soGioLam: rec.soGioLam,
+    ghiChu: rec.ghiChu,
+  };
+}
+
+interface StageTileDef {
+  tileId: string;
+  khau: KhauBaoCao;
+  nhomCongViec?: NhomCongViecPhu;
+  label: string;
+  unit: string;
+  tone: "teal" | "violet" | "indigo" | "sky" | "slate";
+}
+
+const STAGE_TILE_ITEMS: readonly StageTileDef[] = [
+  { tileId: "cat", khau: "cat", label: "Cắt", unit: "SP", tone: "teal" },
+  { tileId: "khuy_nut", khau: "khuy_nut", label: "Khuy nút", unit: "SP", tone: "teal" },
+  { tileId: "ui", khau: "ui", label: "Ủi", unit: "SP", tone: "teal" },
+  { tileId: "gap_xep", khau: "gap_xep", label: "Gấp xếp", unit: "SP", tone: "teal" },
+  { tileId: "media", khau: "media", label: "Media", unit: "mã ảnh", tone: "violet" },
+  {
+    tileId: "kiem_hang",
+    khau: "khac",
+    nhomCongViec: "kiem_hang",
+    label: "Kiểm hàng / GC",
+    unit: "SP",
+    tone: "indigo",
+  },
+  {
+    tileId: "kho_van",
+    khau: "khac",
+    nhomCongViec: "kho_van",
+    label: "Kho / Giao hàng",
+    unit: "đơn",
+    tone: "sky",
+  },
+  { tileId: "khac", khau: "khac", nhomCongViec: "khac", label: "Khác", unit: "SP", tone: "slate" },
+];
 
 const GARMENT_BREAKDOWN_FIELDS: ReadonlyArray<{
   key: keyof BaoCaoChiTietLoaiSP;
@@ -105,12 +213,17 @@ export function BaoCaoCongViecModal({
   chamCongRecords,
   existingReports,
   quotas,
+  dsLenhCat,
+  onDeleteReport,
+  onSubmittedSuccess,
   onSave,
 }: BaoCaoCongViecModalProps) {
   const [selectedEmpCode, setSelectedEmpCode] = useState(employee.maNV);
   const [ngay, setNgay] = useState(initialDate);
   const [rows, setRows] = useState<BaoCaoDraftItem[]>([]);
   const [saving, setSaving] = useState(false);
+
+  const activeOrders = useMemo(() => extractActiveLenhCatOptions(dsLenhCat), [dsLenhCat]);
 
   const activeEmployee = useMemo(() => {
     const pool = allEmployees && allEmployees.length > 0 ? allEmployees : [employee];
@@ -130,11 +243,11 @@ export function BaoCaoCongViecModal({
     [activeChamCong]
   );
 
-  const todaySubmittedCount = useMemo(() => {
+  const todayReports = useMemo(() => {
     const norm = normalizeEmpCode(activeEmployee.maNV);
     return existingReports.filter(
       (r) => r.ngay === ngay && normalizeEmpCode(r.maNV) === norm
-    ).length;
+    );
   }, [existingReports, activeEmployee.maNV, ngay]);
 
   useEffect(() => {
@@ -143,31 +256,63 @@ export function BaoCaoCongViecModal({
     setNgay(initialDate);
   }, [open, employee.maNV, initialDate]);
 
-  // Sau khi gửi xong chốt là xong 1 ngày: luôn mở form trống sạch, không nạp lại số liệu cũ vào ô nhập
+  // Nếu nhân sự chưa báo cáo mục nào trong ngày -> gợi ý sẵn đúng khâu theo bộ phận/vị trí;
+  // nếu đã có báo cáo trong ngày -> mở form thêm mới sạch kèm box "Đã gửi trong ngày" để sửa/xem.
   useEffect(() => {
     if (!open) return;
+    if (todayReports.length === 0) {
+      const suggestion = suggestDefaultStageForEmployee(activeEmployee);
+      if (suggestion) {
+        setRows([createEmptyRow(suggestion.khau, suggestedTotalHours, suggestion.nhomCongViec)]);
+        return;
+      }
+    }
     setRows([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, activeEmployee.maNV, ngay]);
 
-  // Chạm lần 1: thêm khâu đã làm; chạm lại lần nữa: hủy chọn khâu đó và ẩn toàn bộ form của khâu đó ở bên dưới
-  const handleToggleStageTile = (khau: KhauBaoCao) => {
+  const getTileKeyForRow = (r: Pick<BaoCaoDraftItem, "khau" | "nhomCongViec">) =>
+    r.khau === "khac" && r.nhomCongViec && r.nhomCongViec !== "khac" ? r.nhomCongViec : r.khau;
+
+  const handleToggleStageTile = (tile: StageTileDef) => {
     setRows((prev) => {
-      const alreadySelected = prev.some((r) => r.khau === khau);
+      const alreadySelected = prev.some((r) => getTileKeyForRow(r) === tile.tileId);
       if (alreadySelected) {
-        return prev.filter((r) => r.khau !== khau);
+        return prev.filter((r) => getTileKeyForRow(r) !== tile.tileId);
       }
       const nextCount = prev.length + 1;
       const evenHours = Math.max(0.5, Math.round((suggestedTotalHours / nextCount) * 10) / 10);
-      return [...prev, createEmptyRow(khau, evenHours)];
+      return [...prev, createEmptyRow(tile.khau, evenHours, tile.nhomCongViec)];
     });
   };
 
-  const handleAddStageRow = (khau: KhauBaoCao) => {
+  const handleAddStageRow = (khau: KhauBaoCao, nhomCongViec?: NhomCongViecPhu) => {
     setRows((prev) => {
       const nextCount = prev.length + 1;
       const evenHours = Math.max(0.5, Math.round((suggestedTotalHours / nextCount) * 10) / 10);
-      return [...prev, createEmptyRow(khau, evenHours)];
+      return [...prev, createEmptyRow(khau, evenHours, nhomCongViec)];
     });
+  };
+
+  const handleEditSubmittedReport = (rec: BaoCaoCongViecRecord) => {
+    setRows((prev) => {
+      if (prev.some((r) => r.id === rec.id)) return prev;
+      return [...prev, recordToDraft(rec)];
+    });
+    toast.info(`Đã nạp báo cáo khâu ${KHAU_DEF_MAP.get(rec.khau)?.label || rec.khau} để chỉnh sửa.`);
+  };
+
+  const handleDeleteSubmittedReport = async (rec: BaoCaoCongViecRecord) => {
+    if (!onDeleteReport) return;
+    const label = rec.tenCongViec || KHAU_DEF_MAP.get(rec.khau)?.label || rec.khau;
+    if (!confirm(`Xóa báo cáo "${label}" (${rec.sanLuong}) ngày ${rec.ngay}?`)) return;
+    const ok = await onDeleteReport(rec.id);
+    if (ok) {
+      setRows((prev) => prev.filter((r) => r.id !== rec.id));
+      toast.success("Đã xóa báo cáo.");
+    } else {
+      toast.error("Không thể xóa báo cáo.");
+    }
   };
 
   const handleUpdateRow = (index: number, patch: Partial<BaoCaoDraftItem>) => {
@@ -263,7 +408,45 @@ export function BaoCaoCongViecModal({
     return { sp, maAnh, count: rows.length };
   }, [rows]);
 
-  const activeStageSet = useMemo(() => new Set(rows.map((r) => r.khau)), [rows]);
+  const activeTileSet = useMemo(
+    () => new Set<string>(rows.map((r) => getTileKeyForRow(r))),
+    [rows]
+  );
+
+  const editingIdsSet = useMemo(
+    () => new Set(rows.map((r) => r.id).filter((id): id is string => Boolean(id))),
+    [rows]
+  );
+
+  const handlePickActiveOrder = (rowIdx: number, order: ActiveLenhCatOption) => {
+    setRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== rowIdx) return r;
+        if (r.khau === "cat") {
+          const existing = (r.catMaList || []).filter((m) => m.maHang.trim().length > 0);
+          const already = existing.some((m) => m.maHang.trim().toUpperCase() === order.maSP.toUpperCase());
+          const nextCatList = already ? existing : [...existing, { maHang: order.maSP, daTraiXong: true }];
+          const filled = nextCatList.filter((m) => m.maHang.trim().length > 0);
+          return {
+            ...r,
+            lenhCatId: order.id,
+            catMaList: nextCatList,
+            maSP: filled.map((m) => m.maHang.trim()).join(", "),
+            soMaCat: filled.length,
+          };
+        }
+        const existing = (r.maHangList || []).map((s) => s.trim()).filter(Boolean);
+        const already = existing.some((s) => s.toUpperCase() === order.maSP.toUpperCase());
+        const nextList = already ? existing : [...existing, order.maSP];
+        return {
+          ...r,
+          lenhCatId: order.id,
+          maHangList: nextList,
+          maSP: nextList.join(", "),
+        };
+      })
+    );
+  };
 
   const handleSubmit = async () => {
     const { errors } = sanitizeReportDrafts(rows);
@@ -271,6 +454,35 @@ export function BaoCaoCongViecModal({
       toast.error(errors[0]);
       return;
     }
+
+    const suspiciousWarnings = rows
+      .map((r) => detectSuspiciousReportDraft(r))
+      .filter((w): w is string => Boolean(w));
+    if (
+      suspiciousWarnings.length > 0 &&
+      !confirm(`${suspiciousWarnings[0]}\n\nBạn có chắc chắn muốn gửi số lượng này không?`)
+    ) {
+      return;
+    }
+
+    const normalizedDrafts = rows.map((r) => {
+      if (!r.lamChungNhom) return r;
+      const maList =
+        r.khau === "cat" && r.catMaList
+          ? r.catMaList.map((m) => m.maHang.trim()).filter(Boolean)
+          : (r.maHangList || []).map((s) => s.trim()).filter(Boolean);
+      return {
+        ...r,
+        nhomBanId: buildSharedTeamGroupKey({
+          ngay,
+          khau: r.khau,
+          selfMaNV: activeEmployee.maNV,
+          peers: r.dongDoiCungLam,
+          maHangList: maList,
+          lenhCatId: r.lenhCatId,
+        }),
+      };
+    });
 
     setSaving(true);
     try {
@@ -281,8 +493,9 @@ export function BaoCaoCongViecModal({
           boPhan: activeEmployee.boPhan,
         },
         ngay,
-        drafts: rows,
+        drafts: normalizedDrafts,
         chamCongId: activeChamCong?.id,
+        isAdmin,
         replaceForDay: false,
       });
 
@@ -300,6 +513,11 @@ export function BaoCaoCongViecModal({
           `Đã lưu tạm ${res.savedCount} khâu trên máy (${res.error || "sẽ tự đồng bộ Supabase"}).`
         );
       }
+      onSubmittedSuccess?.({
+        employeeMaNV: activeEmployee.maNV,
+        ngay,
+        savedCount: res.savedCount,
+      });
       setRows([]);
       onClose();
     } finally {
@@ -398,16 +616,16 @@ export function BaoCaoCongViecModal({
             </div>
           </div>
 
-          {todaySubmittedCount > 0 && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 dark:border-emerald-800/50 dark:bg-emerald-950/20 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>
-                Ngày {ngay} đã chốt xong <b>{todaySubmittedCount} mục</b> báo cáo trước đó. Chọn khâu bên dưới nếu cần gửi bổ sung thêm.
-              </span>
-            </div>
-          )}
+          <TodaySubmittedReportsBox
+            ngay={ngay}
+            reports={todayReports}
+            isAdmin={isAdmin}
+            editingIds={editingIdsSet}
+            onEdit={handleEditSubmittedReport}
+            onDelete={onDeleteReport ? (rec) => void handleDeleteSubmittedReport(rec) : undefined}
+          />
 
-          {/* 2. Lưới 6 khâu chọn nhanh (chạm để chọn, chạm lại lần nữa để hủy chọn) */}
+          {/* 2. Lưới khâu chọn nhanh (chạm để chọn, chạm lại lần nữa để hủy chọn) */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <span>Chọn khâu đã làm hôm nay</span>
@@ -417,34 +635,49 @@ export function BaoCaoCongViecModal({
                   : "Chưa chọn khâu nào"}
               </span>
             </div>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-              {KHAU_BAO_CAO_DEFS.map((def) => {
-                const isSelected = activeStageSet.has(def.key);
-                const isMedia = def.key === "media";
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {STAGE_TILE_ITEMS.map((tile) => {
+                const isSelected = activeTileSet.has(tile.tileId);
+                const selectedClass =
+                  tile.tone === "violet"
+                    ? "bg-violet-600 text-white border-violet-600 shadow-xs ring-2 ring-violet-300 dark:ring-violet-700"
+                    : tile.tone === "indigo"
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs ring-2 ring-indigo-300 dark:ring-indigo-700"
+                      : tile.tone === "sky"
+                        ? "bg-sky-600 text-white border-sky-600 shadow-xs ring-2 ring-sky-300 dark:ring-sky-700"
+                        : tile.tone === "slate"
+                          ? "bg-slate-700 text-white border-slate-700 shadow-xs ring-2 ring-slate-300 dark:ring-slate-600"
+                          : "bg-teal-600 text-white border-teal-600 shadow-xs ring-2 ring-teal-300 dark:ring-teal-700";
+                const idleClass =
+                  tile.tone === "violet"
+                    ? "bg-violet-50/70 text-violet-800 border-violet-200 hover:bg-violet-100"
+                    : tile.tone === "indigo"
+                      ? "bg-indigo-50/70 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+                      : tile.tone === "sky"
+                        ? "bg-sky-50/70 text-sky-800 border-sky-200 hover:bg-sky-100"
+                        : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400 hover:bg-teal-50/50";
                 return (
                   <button
-                    key={def.key}
+                    key={tile.tileId}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => handleToggleStageTile(def.key)}
+                    onClick={() => handleToggleStageTile(tile)}
                     className={`px-2.5 py-2 rounded-xl border text-left transition cursor-pointer flex flex-col gap-0.5 active:scale-95 ${
-                      isMedia
-                        ? isSelected
-                          ? "bg-violet-600 text-white border-violet-600 shadow-xs ring-2 ring-violet-300 dark:ring-violet-700"
-                          : "bg-violet-50/70 text-violet-800 border-violet-200 hover:bg-violet-100"
-                        : isSelected
-                          ? "bg-teal-600 text-white border-teal-600 shadow-xs ring-2 ring-teal-300 dark:ring-teal-700"
-                          : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400 hover:bg-teal-50/50"
+                      isSelected ? selectedClass : idleClass
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-black truncate">{def.label}</span>
+                      <span className="text-xs font-black truncate">{tile.label}</span>
                       {isSelected ? (
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-white" />
-                      ) : isMedia ? (
+                      ) : tile.tileId === "media" ? (
                         <Camera className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                      ) : def.key === "gap_xep" ? (
+                      ) : tile.tileId === "gap_xep" ? (
                         <Package className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : tile.tileId === "kiem_hang" ? (
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : tile.tileId === "kho_van" ? (
+                        <Truck className="w-3.5 h-3.5 shrink-0 opacity-85" />
                       ) : (
                         <Plus className="w-3.5 h-3.5 shrink-0 opacity-85" />
                       )}
@@ -454,7 +687,7 @@ export function BaoCaoCongViecModal({
                         isSelected ? "text-white/90" : "text-slate-400"
                       }`}
                     >
-                      {isSelected ? "Đã chọn · Bấm hủy" : `Đơn vị: ${def.unit}`}
+                      {isSelected ? "Đã chọn · Bấm hủy" : `Đơn vị: ${tile.unit}`}
                     </span>
                   </button>
                 );
@@ -471,10 +704,15 @@ export function BaoCaoCongViecModal({
           <div className="space-y-3">
             {rows.map((row, idx) => {
               const def = KHAU_DEF_MAP.get(row.khau) || KHAU_BAO_CAO_DEFS[0];
+              const subPreset =
+                row.khau === "khac" && row.nhomCongViec ? KHAU_PHU_MAP.get(row.nhomCongViec) : undefined;
+              const displayLabel = subPreset?.label || def.label;
+              const displayUnit = subPreset?.unit || def.unit;
               const isMedia = row.khau === "media";
               const isKhuyNut = row.khau === "khuy_nut";
               const isCat = row.khau === "cat";
               const isKhac = row.khau === "khac";
+              const isGarmentTeamStage = def.isGarmentFlow;
               const hasBreakdown = isBreakdownStage(row.khau);
               const breakdownCt = normalizeBreakdownChiTiet(row.chiTiet);
               const breakdownTotal = sumBreakdownChiTiet(breakdownCt);
@@ -483,6 +721,7 @@ export function BaoCaoCongViecModal({
                 : isKhuyNut
                   ? Number(row.tongSoAo) || Number(row.sanLuong) || 0
                   : Number(row.sanLuong) || 0;
+              const suspiciousWarning = detectSuspiciousReportDraft(row);
 
               const stageQuota = Number(quotas[row.khau]) || 0;
               const quotaPct =
@@ -527,12 +766,17 @@ export function BaoCaoCongViecModal({
                               : "bg-teal-600"
                         }`}
                       >
-                        #{idx + 1} · {def.label}
+                        #{idx + 1} · {displayLabel}{row.id ? " (Đang sửa)" : ""}
                       </span>
 
                       <select
                         value={row.khau}
-                        onChange={(e) => handleUpdateRow(idx, { khau: e.target.value as KhauBaoCao })}
+                        onChange={(e) =>
+                          handleUpdateRow(idx, {
+                            khau: e.target.value as KhauBaoCao,
+                            nhomCongViec: undefined,
+                          })
+                        }
                         className="text-xs font-bold bg-white/90 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-lg px-2 py-1 cursor-pointer"
                         aria-label={`Chọn khâu dòng ${idx + 1}`}
                       >
@@ -545,7 +789,7 @@ export function BaoCaoCongViecModal({
 
                       {stageQuota > 0 ? (
                         <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                          Định mức: <b>{stageQuota.toLocaleString("vi-VN")}</b> {def.unit}
+                          Định mức: <b>{stageQuota.toLocaleString("vi-VN")}</b> {displayUnit}
                           {quotaPct !== null && (
                             <span
                               className={`ml-1.5 px-1.5 py-0.5 rounded font-black ${
@@ -566,9 +810,9 @@ export function BaoCaoCongViecModal({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => handleAddStageRow(row.khau)}
+                        onClick={() => handleAddStageRow(row.khau, row.nhomCongViec)}
                         className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-teal-700 hover:bg-teal-50 cursor-pointer"
-                        title={`Thêm 1 dòng nữa cho khâu ${def.label}`}
+                        title={`Thêm 1 dòng nữa cho khâu ${displayLabel}`}
                       >
                         + Thêm dòng
                       </button>
@@ -577,7 +821,7 @@ export function BaoCaoCongViecModal({
                         onClick={() => handleRemoveRow(idx)}
                         className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100/70 cursor-pointer"
                         title="Hủy chọn / Xóa khâu này"
-                        aria-label={`Hủy khâu ${def.label}`}
+                        aria-label={`Hủy khâu ${displayLabel}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -634,8 +878,11 @@ export function BaoCaoCongViecModal({
                         </div>
 
                         <MaHangListEditor
-                          label="Mã hàng đã làm (tùy chọn — tự nhập, bấm + Thêm mã nếu làm nhiều mã)"
+                          label="Mã hàng đã làm (tùy chọn — chạm chọn nhanh từ lệnh cắt hoặc tự nhập)"
                           entries={maHangEntries}
+                          activeOrders={activeOrders}
+                          selectedOrderId={row.lenhCatId}
+                          onSelectOrder={(o) => handlePickActiveOrder(idx, o)}
                           onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
                         />
                       </div>
@@ -707,9 +954,12 @@ export function BaoCaoCongViecModal({
                         </div>
 
                         <MaHangListEditor
-                          label="Mã hàng đã làm (tự nhập — bấm + Thêm mã nếu làm nhiều mã)"
+                          label="Mã hàng đã làm (chọn từ lệnh cắt hoặc tự nhập)"
                           required
                           entries={maHangEntries}
+                          activeOrders={activeOrders}
+                          selectedOrderId={row.lenhCatId}
+                          onSelectOrder={(o) => handlePickActiveOrder(idx, o)}
                           onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
                         />
                       </div>
@@ -782,22 +1032,32 @@ export function BaoCaoCongViecModal({
 
                         <CatMaListEditor
                           entries={catMaEntries}
+                          activeOrders={activeOrders}
+                          selectedOrderId={row.lenhCatId}
+                          onSelectOrder={(o) => handlePickActiveOrder(idx, o)}
                           onChange={(nextList) => handleUpdateCatMaList(idx, nextList)}
                         />
                       </div>
                     ) : isKhac ? (
-                      /* KHÂU KHÁC: Tự nhập tên công việc hỗ trợ + Sản lượng (nếu có) + Mã hàng tự nhập */
+                      /* KHÂU KHÁC / KIỂM HÀNG / KHO VẬN */
                       <div className="space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                           <div className="sm:col-span-7">
                             <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                              Tên công việc Khác (hỗ trợ khâu khác) <span className="text-rose-500">*</span>
+                              {subPreset
+                                ? `Chi tiết công việc ${subPreset.label}`
+                                : "Tên công việc Khác (hỗ trợ khâu khác)"}{" "}
+                              <span className="text-rose-500">*</span>
                             </label>
                             <input
                               type="text"
                               value={row.tenCongViec || ""}
                               onChange={(e) => handleUpdateRow(idx, { tenCongViec: e.target.value })}
-                              placeholder="VD: Hỗ trợ tổ may, kiểm hàng QC, dọn kho vải..."
+                              placeholder={
+                                subPreset
+                                  ? `VD: ${subPreset.defaultTaskTitle}...`
+                                  : "VD: Hỗ trợ tổ may, kiểm hàng QC, dọn kho vải..."
+                              }
                               aria-label="Tên công việc Khác"
                               className="input h-9 text-xs sm:text-sm font-bold w-full"
                             />
@@ -805,7 +1065,7 @@ export function BaoCaoCongViecModal({
 
                           <div className="sm:col-span-5">
                             <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                              Số lượng hoàn thành (nếu có)
+                              {subPreset ? subPreset.quantityLabel : "Số lượng hoàn thành (nếu có)"}
                             </label>
                             <div className="relative">
                               <input
@@ -814,19 +1074,22 @@ export function BaoCaoCongViecModal({
                                 inputMode="numeric"
                                 value={row.sanLuong}
                                 onChange={(e) => handleUpdateRow(idx, { sanLuong: e.target.value })}
-                                placeholder="0 nếu không đếm SP"
-                                className="input h-9 text-sm font-black w-full pr-10"
+                                placeholder={subPreset ? `0 (${displayUnit})` : "0 nếu không đếm SP"}
+                                className="input h-9 text-sm font-black w-full pr-12"
                               />
                               <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
-                                SP
+                                {displayUnit}
                               </span>
                             </div>
                           </div>
                         </div>
 
                         <MaHangListEditor
-                          label="Mã hàng đã hỗ trợ (tùy chọn — tự nhập nếu có)"
+                          label="Mã hàng đã kiểm / xử lý (chọn lệnh cắt hoặc tự nhập)"
                           entries={maHangEntries}
+                          activeOrders={activeOrders}
+                          selectedOrderId={row.lenhCatId}
+                          onSelectOrder={(o) => handlePickActiveOrder(idx, o)}
                           onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
                         />
                       </div>
@@ -854,12 +1117,54 @@ export function BaoCaoCongViecModal({
                         </div>
 
                         <MaHangListEditor
-                          label="Mã hàng / BST đã chụp (tùy chọn — bấm + Thêm mã nếu chụp nhiều mã)"
+                          label="Mã hàng / BST đã chụp (chọn lệnh cắt hoặc tự nhập)"
                           entries={maHangEntries}
+                          activeOrders={activeOrders}
+                          selectedOrderId={row.lenhCatId}
+                          onSelectOrder={(o) => handlePickActiveOrder(idx, o)}
                           onChange={(nextList) => handleUpdateMaHangList(idx, nextList)}
                         />
                       </div>
                     )}
+
+                    {suspiciousWarning && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-[11px] font-bold text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>{suspiciousWarning}</span>
+                      </div>
+                    )}
+
+                    {isGarmentTeamStage && allEmployees && allEmployees.length > 1 && (
+                      <SharedTeamSelector
+                        enabled={Boolean(row.lamChungNhom)}
+                        peers={row.dongDoiCungLam || []}
+                        selfMaNV={activeEmployee.maNV}
+                        employees={allEmployees}
+                        onToggle={(nextEnabled) =>
+                          handleUpdateRow(idx, {
+                            lamChungNhom: nextEnabled,
+                            dongDoiCungLam: nextEnabled ? row.dongDoiCungLam || [] : [],
+                          })
+                        }
+                        onChangePeers={(nextPeers) =>
+                          handleUpdateRow(idx, { dongDoiCungLam: nextPeers })
+                        }
+                      />
+                    )}
+
+                    {/* Đính kèm ảnh minh chứng (tối đa 3 ảnh) */}
+                    <ImageUploader
+                      files={(row.hinhAnh || []) as UploadedFile[]}
+                      onChange={(files) =>
+                        handleUpdateRow(idx, { hinhAnh: files.slice(0, 3) as BaoCaoImageItem[] })
+                      }
+                      category={`Báo cáo ${displayLabel}`}
+                      maxSize={2 * 1024 * 1024}
+                      accept="image/*"
+                      label="Ảnh minh chứng (tối đa 3 ảnh, không bắt buộc)"
+                      hint="Chụp bàn cắt, sản phẩm, lỗi vải hoặc ảnh thành phẩm"
+                      multiple
+                    />
 
                     {/* Hàng thông số phụ chung (Lỗi + Giờ làm) */}
                     <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
@@ -965,160 +1270,5 @@ export function BaoCaoCongViecModal({
         </div>
       </div>
     </ResponsiveModal>
-  );
-}
-
-function MaHangListEditor({
-  label,
-  required = false,
-  entries,
-  onChange,
-}: {
-  label: string;
-  required?: boolean;
-  entries: string[];
-  onChange: (nextList: string[]) => void;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-          <Tag className="w-3 h-3 text-teal-600 shrink-0" />
-          <span>
-            {label} {required && <span className="text-rose-500">*</span>}
-          </span>
-        </label>
-        <button
-          type="button"
-          onClick={() => onChange([...entries, ""])}
-          className="px-2 py-0.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-        >
-          <Plus className="w-3 h-3" />
-          <span>Thêm mã</span>
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-        {entries.map((code, ci) => (
-          <div key={ci} className="flex items-center gap-1">
-            <input
-              type="text"
-              value={code}
-              onChange={(e) => {
-                const next = entries.map((item, idx) => (idx === ci ? e.target.value : item));
-                onChange(next);
-              }}
-              placeholder={`Mã hàng #${ci + 1} (VD: BPJ-347, TINA-17...)`}
-              aria-label={`Mã hàng #${ci + 1}`}
-              className="input h-9 text-xs font-bold flex-1"
-            />
-            {entries.length > 1 && (
-              <button
-                type="button"
-                onClick={() => onChange(entries.filter((_, idx) => idx !== ci))}
-                className="h-9 w-8 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 flex items-center justify-center cursor-pointer shrink-0"
-                title="Xóa ô mã hàng này"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function CatMaListEditor({
-  entries,
-  onChange,
-}: {
-  entries: BaoCaoCatMaItem[];
-  onChange: (nextList: BaoCaoCatMaItem[]) => void;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-          <Tag className="w-3 h-3 text-teal-600 shrink-0" />
-          <span>Danh sách mã đã cắt &amp; Trạng thái trải *</span>
-        </label>
-        <button
-          type="button"
-          onClick={() => onChange([...entries, { maHang: "", daTraiXong: false }])}
-          className="px-2 py-0.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-        >
-          <Plus className="w-3 h-3" />
-          <span>Thêm mã</span>
-        </button>
-      </div>
-
-      <div className="space-y-1.5">
-        {entries.map((item, ci) => (
-          <div
-            key={ci}
-            className="flex flex-col sm:flex-row sm:items-center gap-1.5 p-2 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700"
-          >
-            <input
-              type="text"
-              value={item.maHang}
-              onChange={(e) => {
-                const next = entries.map((rowItem, idx) =>
-                  idx === ci ? { ...rowItem, maHang: e.target.value } : rowItem
-                );
-                onChange(next);
-              }}
-              placeholder={`Nhập mã #${ci + 1} (VD: BPJ-347...)`}
-              aria-label={`Mã cắt #${ci + 1}`}
-              className="input h-8 text-xs font-bold flex-1 bg-white dark:bg-slate-900"
-            />
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = entries.map((rowItem, idx) =>
-                    idx === ci ? { ...rowItem, daTraiXong: true } : rowItem
-                  );
-                  onChange(next);
-                }}
-                className={`px-2.5 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                  item.daTraiXong
-                    ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
-                    : "bg-white text-slate-600 border-slate-200 hover:border-emerald-400"
-                }`}
-              >
-                Đã trải xong
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = entries.map((rowItem, idx) =>
-                    idx === ci ? { ...rowItem, daTraiXong: false } : rowItem
-                  );
-                  onChange(next);
-                }}
-                className={`px-2.5 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                  !item.daTraiXong
-                    ? "bg-amber-500 text-white border-amber-500 shadow-2xs"
-                    : "bg-white text-slate-600 border-slate-200 hover:border-amber-400"
-                }`}
-              >
-                Chưa xong
-              </button>
-              {entries.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => onChange(entries.filter((_, idx) => idx !== ci))}
-                  className="h-8 w-8 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 flex items-center justify-center cursor-pointer"
-                  title="Xóa dòng mã này"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
   );
 }
