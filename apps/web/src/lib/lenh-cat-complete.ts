@@ -127,6 +127,21 @@ export function summarizeStageKpiCounts<T extends Pick<LenhCat, "trangThai">>(
   return { dangLam, choNhan, hoanThanh, coLoi };
 }
 
+/** Đếm số lệnh đang có nhánh ở trạng thái chờ QC kiểm tra (`cho_qc`) nhưng chưa chốt hoàn thành. */
+export function countStageWaitingQC<T extends Pick<LenhCat, "trangThai">>(
+  orders: T[],
+  getStagePCs: (lc: T) => CongDoanItem[]
+): number {
+  let choQC = 0;
+  for (const lc of orders) {
+    const pcs = getStagePCs(lc);
+    if (isOrderStageCompleted(lc, pcs)) continue;
+    const statuses = pcs.map((pc) => resolveEffectiveStageStatus(lc, pc));
+    if (statuses.some((s) => s === "cho_qc")) choQC += 1;
+  }
+  return choQC;
+}
+
 /**
  * Quy tắc lọc hiển thị tại màn hình Lệnh cắt (`/lenh-cat/`):
  * - `DA_AN`: chỉ hiện lệnh đã ẩn (`daAn === true`).

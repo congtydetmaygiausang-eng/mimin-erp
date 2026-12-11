@@ -19,6 +19,7 @@
     "src/lib/data/lenh-cat-restore.test.ts",
     "src/lib/lenh-cat-complete.test.ts",
     "src/lib/lenh-cat-stock-sync.test.ts",
-    "src/lib/kiem-dem-gia-cong.test.ts"
+    "src/lib/kiem-dem-gia-cong.test.ts",
+    "src/lib/in-theu-to-may-transition.test.ts"
   ]
 }

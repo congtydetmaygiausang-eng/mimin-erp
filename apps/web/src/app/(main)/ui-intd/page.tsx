@@ -15,9 +15,10 @@ import React, { useState } from "react";
 import { Palette, CheckCircle2, Clock, AlertTriangle, Package, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { getInTheuTarget, getInTheuTargetLabel, isCuttingStage, isInTheuStage } from "@/lib/production-stage-order";
-import { prepareStageTransfer } from "@/lib/stage-transition";
+import { summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
+import { isNextStageNotStarted, prepareStageTransfer } from "@/lib/stage-transition";
 import {
   isOrderEligibleForInTheu,
   pickPrimaryInTheuPC,
@@ -68,6 +69,8 @@ export default function UiInTheuPage() {
     if (lc.trangThai === "HoanThanh") return true;
     return intdPCs.some((pc: any) => sanSangChoCongDoan(lc, pc));
   });
+  const intdKpi = summarizeStageKpiCounts(lcCoIntd, getIntdPC);
+  const pendingIntdCount = Math.max(0, lcCoIntd.length - intdKpi.hoanThanh);
 
   function getCatTT(lc: any) {
     const catPC = lc.phanCong?.find((pc: any) => isCuttingStage(pc)) as any;
@@ -90,8 +93,18 @@ export default function UiInTheuPage() {
         });
     if (activePCs.length === 0) return false;
 
-    const plannedList: { pc: any; plan: ReturnType<typeof prepareStageTransfer> }[] = [];
-    for (const pc of activePCs) {
+    // Nếu 1 lệnh có nhiều nhánh In/Thêu song song (vd: In + Thêu), chỉ chuyển các nhánh đã nhập SL khi bấm từ bảng/modal
+    const readyWithData =
+      !pcTarget && activePCs.length > 1
+        ? activePCs.filter((p: any) => {
+            const sum = tongHopChuyenKhauTheoMau(liveLc, p);
+            return sum.ok && (forceRecordDefect || sum.daNhapDuMau);
+          })
+        : [];
+    const targetPCs = readyWithData.length > 0 ? readyWithData : activePCs;
+
+    let anyTransferred = false;
+    for (const pc of targetPCs) {
       const plan = prepareStageTransfer({
         lc: liveLc,
         pc,
@@ -102,25 +115,26 @@ export default function UiInTheuPage() {
       });
       if (!plan.ok || !plan.patchData) {
         if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
-        return false;
+        if (!anyTransferred) return false;
+        break;
       }
-      plannedList.push({ pc, plan });
-    }
-
-    for (const { pc, plan } of plannedList) {
       const ok = await capNhatCongDoan(liveLc.id, pc.id, {
         ...plan.patchData,
         ...(evidence?.bangChungURLs !== undefined ? { bangChungURLs: evidence.bangChungURLs } : {}),
         ...(evidence?.chuKy !== undefined ? { chuKy: evidence.chuKy } : {}),
       });
-      if (!ok) return false;
+      if (!ok) {
+        if (!anyTransferred) return false;
+        break;
+      }
       toast.success(
         `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
           (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +
           ` → Đã chuyển sang ${plan.nextInfo.label}!`
       );
+      anyTransferred = true;
     }
-    return true;
+    return anyTransferred;
   }
 
   async function handleNhanHang(lc: LenhCat, targetPcs?: any[]) {
@@ -162,16 +176,19 @@ export default function UiInTheuPage() {
           <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
             <Palette className="w-7 h-7 text-violet-600" /> Tổ In / Thêu – Công việc
           </h1>
-          <p className="text-sm font-bold text-slate-600 mt-1">{lcCoIntd.length} lệnh đang chờ / đang làm</p>
+          <p className="text-sm font-bold text-slate-600 mt-1">
+            {pendingIntdCount} lệnh đang chờ / đang làm
+            {intdKpi.hoanThanh > 0 ? ` (${intdKpi.hoanThanh} đã hoàn thành)` : ""}
+          </p>
         </div>
 
         {/* KPI */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
-            { label: "Đang làm", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "dang_lam").length, color: "text-amber-600" },
-            { label: "Chờ nhận", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "cho_giao").length, color: "text-sky-600" },
-            { label: "Hoàn thành", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "hoan_thanh").length, color: "text-emerald-700" },
-            { label: "Có lỗi", value: lcCoIntd.filter(lc => resolveOverallInTheuStatus(lc, getIntdPC(lc)) === "co_loi").length, color: "text-rose-700" },
+            { label: "Đang làm", value: intdKpi.dangLam, color: "text-amber-600" },
+            { label: "Chờ nhận", value: intdKpi.choNhan, color: "text-sky-600" },
+            { label: "Hoàn thành", value: intdKpi.hoanThanh, color: "text-emerald-700" },
+            { label: "Có lỗi", value: intdKpi.coLoi, color: "text-rose-700" },
           ].map(k => (
             <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
               <div className="text-xs font-bold text-slate-500 uppercase tracking-wide">{k.label}</div>
@@ -323,7 +340,9 @@ export default function UiInTheuPage() {
                             </button>
                           )}
                           {tt === "dang_lam" && (() => {
-                            const isEditing = editingPC === pc.id || pc.bangChungURLs?.length > 0 || pc.chuKy;
+                            const isEditing = editingPC === pc.id;
+                            const hasEvidence = (pc.bangChungURLs?.length || 0) > 0 || Boolean(pc.chuKy);
+                            const isReSubmitting = isEditing || hasEvidence;
                             return (
                               <div className="flex-1 flex flex-col gap-2">
                                 {isEditing && (
@@ -340,8 +359,8 @@ export default function UiInTheuPage() {
                                     onClick={() => {
                                       const latestLc = dsLenhCat.find(item => item.id === lc.id) || lc;
                                       const latestPc = latestLc.phanCong?.find((p: any) => p.id === pc.id) || pc;
-                                      if (isEditing) {
-                                        setEditingPC(null);
+                                      if (isReSubmitting) {
+                                        if (isEditing) setEditingPC(null);
                                         void handleChuyenKhau(latestLc, latestPc, false, {
                                           bangChungURLs: latestPc.bangChungURLs || [],
                                           chuKy: latestPc.chuKy || "",
@@ -370,9 +389,7 @@ export default function UiInTheuPage() {
                             );
                           })()}
                           {tt === "hoan_thanh" && (() => {
-                            const pcIdx = lc.phanCong?.findIndex((p: any) => p.id === pc.id);
-                            const nextStage = pcIdx !== -1 ? lc.phanCong?.[pcIdx + 1] : undefined;
-                            const nextStageNotStarted = !nextStage || !nextStage.trangThaiCD || nextStage.trangThaiCD === "cho_giao";
+                            const nextStageNotStarted = isNextStageNotStarted(lc, pc);
                             
                             return (
                               <div className="flex-1 flex gap-2">

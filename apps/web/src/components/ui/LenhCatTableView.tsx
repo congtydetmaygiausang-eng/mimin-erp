@@ -17,6 +17,8 @@ import { BrandLogoBadge } from "./BrandLogoBadge";
 import { formatVND } from "@/lib/data/real-data";
 import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isInTheuStage, isMayStage } from "@/lib/production-stage-order";
+import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
+import { canStageTransferReady } from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
@@ -348,17 +350,8 @@ export function LenhCatListView({
       tt = resolveToCatStageStatus(lc, pc);
     } else if (inTheuMetrics) {
       tt = inTheuMetrics.tt;
-    } else if (lc.trangThai === "HoanThanh") {
-      tt = "hoan_thanh";
     } else {
-      const rawTT = pc?.trangThaiCD as any;
-      if (rawTT === "dang_lam" || rawTT === "hoan_thanh" || rawTT === "cho_qc" || rawTT === "co_loi" || rawTT === "cho_giao") {
-        tt = rawTT;
-      } else if (rawTT === "chua_bat_dau") {
-        tt = "cho_giao";
-      } else {
-        tt = lc.trangThai === "DangCat" ? "dang_lam" : "cho_giao";
-      }
+      tt = resolveEffectiveStageStatus(lc, pc);
     }
 
     return {
@@ -376,35 +369,9 @@ export function LenhCatListView({
 
   // Helper kiểm tra lệnh cắt đã nhập đủ SL các màu cho khâu hiện tại chưa
   function canShowTransferButton(lc: LenhCat, metrics: ReturnType<typeof getStageMetrics>) {
-    if (!onTransferStageClick || stage === "lenh-cat" || stage === "hoan-thien" || !metrics.pc) return false;
-    if (stage === "qc") {
-      if (metrics.tt === "hoan_thanh") return false;
-    } else if (metrics.tt !== "dang_lam") {
-      return false;
-    }
+    if (!onTransferStageClick || !metrics.pc) return false;
     const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [metrics.pc];
-    if (!checkPCs || checkPCs.length === 0) return false;
-
-    if (stage === "qc" && (laHangBo(lc) || checkPCs.length > 1)) {
-      if (checkPCs.length < 2) return false;
-      const allDelivered = checkPCs.every(
-        (p: any) => p.trangThaiCD === "cho_qc" || p.trangThaiCD === "hoan_thanh"
-      );
-      if (!allDelivered) return false;
-    }
-
-    if (stage === "may") {
-      return checkPCs.some((p: any) => {
-        if (!sanSangChoCongDoan(lc, p) || p.trangThaiCD !== "dang_lam") return false;
-        const sum = tongHopChuyenKhauTheoMau(lc, p);
-        return sum.ok && sum.daNhapDuMau;
-      });
-    }
-
-    return checkPCs.every((p: any) => {
-      const sum = tongHopChuyenKhauTheoMau(lc, p);
-      return sum.ok && sum.daNhapDuMau;
-    });
+    return canStageTransferReady({ lc, stage, tt: metrics.tt, checkPCs });
   }
 
   // Tổng hợp số liệu toàn danh sách (Footer Summary Row)

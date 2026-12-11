@@ -1,5 +1,14 @@
-import type { CongDoanItem, LenhCat, TrangThaiCongDoan } from "./data/lenh-cat-store";
-import { congDoanKeTiep, tongHopChuyenKhauTheoMau, type CongDoanKeTiepResult, type KetQuaChuyenKhauTheoMau } from "./data/cong-doan-helper";
+import type { CongDoanItem, LenhCat, MauVai, TrangThaiCongDoan } from "./data/lenh-cat-store";
+import {
+  congDoanKeTiep,
+  congDoanTienQuyet,
+  laHangBo,
+  sanSangChoCongDoan,
+  tongHopChuyenKhauTheoMau,
+  type CongDoanKeTiepResult,
+  type KetQuaChuyenKhauTheoMau,
+} from "./data/cong-doan-helper";
+import { findColorEntryByIdxOrName } from "./in-theu-logic";
 import { isCuttingStage } from "./production-stage-order";
 
 export interface StageTransferPlan {
@@ -107,5 +116,141 @@ export function prepareStageTransfer(options: {
         },
       ],
     },
+  };
+}
+
+/**
+ * Kiểm tra toàn bộ khâu kế tiếp thực tế của `pc` (theo thứ tự quy trình, không phụ thuộc vị trí mảng)
+ * đã bắt đầu nhận việc hay chưa, để cho phép Sửa SL an toàn.
+ */
+export function isNextStageNotStarted(lc: LenhCat, pc: CongDoanItem): boolean {
+  const nextStages = congDoanKeTiep(lc, pc).stages;
+  if (!nextStages || nextStages.length === 0) return true;
+  return nextStages.every(
+    (s) => !s.trangThaiCD || s.trangThaiCD === "cho_giao" || s.trangThaiCD === "chua_bat_dau"
+  );
+}
+
+/**
+ * Điều kiện hiển thị nút "Chuyển" trên bảng StageWorkList / LenhCatTableView:
+ * Dùng chung 1 nguồn chân lý, hỗ trợ rẽ nhánh song song ở cả In/Thêu lẫn Tổ May.
+ */
+export function canStageTransferReady(args: {
+  lc: LenhCat;
+  stage: string;
+  tt: TrangThaiCongDoan;
+  checkPCs?: CongDoanItem[] | null;
+}): boolean {
+  const { lc, stage, tt, checkPCs } = args;
+  if (stage === "lenh-cat" || stage === "hoan-thien" || !checkPCs || checkPCs.length === 0) {
+    return false;
+  }
+
+  if (stage === "qc") {
+    if (tt === "hoan_thanh") return false;
+    if (laHangBo(lc) || checkPCs.length > 1) {
+      if (checkPCs.length < 2) return false;
+      const allDelivered = checkPCs.every(
+        (p) => p.trangThaiCD === "cho_qc" || p.trangThaiCD === "hoan_thanh"
+      );
+      if (!allDelivered) return false;
+    }
+    return checkPCs.every((p) => {
+      const sum = tongHopChuyenKhauTheoMau(lc, p);
+      return sum.ok && sum.daNhapDuMau;
+    });
+  }
+
+  if (tt !== "dang_lam") return false;
+
+  if (stage === "may") {
+    return checkPCs.some((p) => {
+      if (!sanSangChoCongDoan(lc, p) || p.trangThaiCD !== "dang_lam") return false;
+      const sum = tongHopChuyenKhauTheoMau(lc, p);
+      return sum.ok && sum.daNhapDuMau;
+    });
+  }
+
+  if (stage === "in-theu" && checkPCs.length > 1) {
+    return checkPCs.some((p) => {
+      if (p.trangThaiCD !== "dang_lam") return false;
+      const sum = tongHopChuyenKhauTheoMau(lc, p);
+      return sum.ok && sum.daNhapDuMau;
+    });
+  }
+
+  return checkPCs.every((p) => {
+    const sum = tongHopChuyenKhauTheoMau(lc, p);
+    return sum.ok && sum.daNhapDuMau;
+  });
+}
+
+/**
+ * Lấy số lượng nhận từng size cho Tổ May từ khâu tiền quyết (In/Thêu tương ứng hoặc Cắt):
+ * Với Set Bộ có `in_theu_ao`, May áo lấy từ In Áo còn May quần lấy thẳng từ Cắt.
+ * Nếu có nhiều khâu tiền quyết song song (vd: In + Thêu), lấy giá trị min từng size.
+ */
+export function buildMayInitialInputsFromPrereq(args: {
+  lc: LenhCat;
+  mau: MauVai;
+  mauIdx: number;
+  pc: CongDoanItem;
+  templateSizes: { size: string; sl?: number }[];
+}): {
+  slNhan: number;
+  sizes: { size: string; sl: number }[];
+} {
+  const { lc, mau, mauIdx, pc, templateSizes } = args;
+  const prereqs = congDoanTienQuyet(lc, pc);
+  const perPrereqSizes: Array<Record<string, number>> = [];
+
+  for (const prev of prereqs) {
+    const prevSizes = mau.tyLeSizeChiTiet?.[prev.id];
+    if (Array.isArray(prevSizes) && prevSizes.length > 0) {
+      const sum = prevSizes.reduce((s, r) => s + (Number(r?.sl) || 0), 0);
+      if (sum > 0) {
+        const map: Record<string, number> = {};
+        for (const r of prevSizes) {
+          map[r.size] = Number(r?.sl) || 0;
+        }
+        perPrereqSizes.push(map);
+      }
+    }
+  }
+
+  if (perPrereqSizes.length === 0) {
+    const catSizes = mau.tyLeSizeChiTiet?.["cat"];
+    if (Array.isArray(catSizes) && catSizes.length > 0) {
+      const sum = catSizes.reduce((s, r) => s + (Number(r?.sl) || 0), 0);
+      if (sum > 0) {
+        const map: Record<string, number> = {};
+        for (const r of catSizes) map[r.size] = Number(r?.sl) || 0;
+        perPrereqSizes.push(map);
+      }
+    }
+  }
+
+  if (perPrereqSizes.length > 0) {
+    const sizes = templateSizes.map((s) => {
+      const vals = perPrereqSizes.map((m) => m[s.size] ?? 0);
+      return { size: s.size, sl: Math.min(...vals) };
+    });
+    const slNhan = sizes.reduce((sum, r) => sum + r.sl, 0);
+    return { slNhan, sizes };
+  }
+
+  for (const prev of prereqs) {
+    const ct = findColorEntryByIdxOrName(prev.chiTietMau, mauIdx, mau.ten);
+    if (ct && Number(ct.soLuongDat) > 0) {
+      return {
+        slNhan: Number(ct.soLuongDat),
+        sizes: templateSizes.map((s) => ({ size: s.size, sl: 0 })),
+      };
+    }
+  }
+
+  return {
+    slNhan: Number(mau.slThucTe) || 0,
+    sizes: templateSizes.map((s) => ({ size: s.size, sl: 0 })),
   };
 }
