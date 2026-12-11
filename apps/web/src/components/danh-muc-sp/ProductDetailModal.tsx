@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
-import { X, Shirt, Flame, Eye, ShoppingCart, Tag, Package, Star, ShieldCheck, MapPin, Maximize2, PlayCircle, Plus, Image as ImageIcon, FileText, ChevronRight } from "lucide-react";
+import { X, Shirt, Flame, Eye, ShoppingCart, Tag, Package, Star, ShieldCheck, MapPin, Maximize2, PlayCircle, Plus, Image as ImageIcon, FileText, ChevronRight, Send } from "lucide-react";
 import type { SanPham } from "@/lib/data/danh-muc-sp-store";
 import { formatVNDShort } from "@/lib/data/real-data";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
@@ -17,6 +17,7 @@ interface ProductDetailModalProps {
   onProduceOrder?: (sp: SanPham) => void;
   onEdit?: (sp: SanPham) => void;
   onDelete?: (sp: SanPham) => void;
+  onShareZalo?: (sp: SanPham) => void;
 }
 
 const TRANG_THAI_LABELS: Record<string, { label: string; className: string }> = {
@@ -26,7 +27,7 @@ const TRANG_THAI_LABELS: Record<string, { label: string; className: string }> = 
   "ngung-kinh-doanh": { label: "Ngừng KD", className: "bg-slate-700/90 text-white border-slate-600" },
 };
 
-export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddToCart, onCreateOrder, onProduceOrder, onEdit, onDelete }: ProductDetailModalProps) {
+export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddToCart, onCreateOrder, onProduceOrder, onEdit, onDelete, onShareZalo }: ProductDetailModalProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -445,6 +446,16 @@ export default function ProductDetailModal({ sp, tonKhoTheoMau, onClose, onAddTo
                   className="flex-1 md:flex-none px-6 py-3 md:py-4 rounded-[14px] md:rounded-[18px] font-bold text-slate-600 hover:text-white bg-slate-100 hover:bg-slate-800 transition-all flex items-center justify-center"
                 >
                   Sửa SP
+                </button>
+              )}
+              {onShareZalo && (
+                <button
+                  onClick={() => onShareZalo(sp)}
+                  className="flex-1 md:flex-none px-4 py-3 md:py-4 rounded-[14px] md:rounded-[18px] font-bold text-sky-700 hover:text-white bg-sky-100 hover:bg-sky-600 transition-all flex items-center justify-center gap-1.5"
+                  title="Đăng bài sản phẩm lên Zalo OA POLOMIMIN"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>Đăng Zalo</span>
                 </button>
               )}
             </div>
