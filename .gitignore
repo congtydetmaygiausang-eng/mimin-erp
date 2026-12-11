@@ -4,6 +4,9 @@ node_modules
 /.pnp
 .pnp.js
 
+# Zalo Mini App build output
+apps/zalo-mini-app/www/
+
 # testing
 /coverage
 

@@ -1,0 +1,20 @@
+{
+  "app": {
+    "title": "POLOMIMIN Shop",
+    "textColor": "black",
+    "headerColor": "#ffffff",
+    "statusBar": "normal",
+    "actionBarHidden": true,
+    "hideAndroidBottomNavigationBar": false,
+    "hideIOSSafeAreaBottom": true,
+    "selfControlLoading": false
+  },
+  "listCSS": [],
+  "listSyncJS": [],
+  "listAsyncJS": [],
+  "template": {
+    "name": "zaui-fashion",
+    "apiUrl": "https://mimin.vn/api/zaui-fashion",
+    "oaIDtoOpenChat": "42662655612853279"
+  }
+}
