@@ -127,3 +127,35 @@ export function normalizeRemoteDummyVisibility(raw: unknown): RemoteDummyVisibil
     : [];
   return { hiddenMap, deletedIds };
 }
+
+/**
+ * Lấy giá trị số hữu hạn đầu tiên trong danh sách (giữ nguyên số `0` thay vì
+ * bị toán tử `||` biến thành `undefined` khi map từ DB hoặc cache).
+ */
+export function pickOptionalFiniteNumber(...values: unknown[]): number | undefined {
+  for (const val of values) {
+    if (val === null || val === undefined || val === "") continue;
+    const num = Number(val);
+    if (Number.isFinite(num)) return num;
+  }
+  return undefined;
+}
+
+/**
+ * Chuẩn hóa cache Lệnh cắt từ localStorage để sửa các bản ghi cũ bị mất `tongSL`
+ * (ví dụ lệnh nháp `tong_sl = 0` từng bị serialize mất trường).
+ */
+export function normalizeCachedLenhCatList(parsed: unknown): LenhCat[] | null {
+  if (!Array.isArray(parsed)) return null;
+  return parsed
+    .filter((item): item is LenhCat => Boolean(item && typeof item === "object"))
+    .map((item) => {
+      const anyItem = item as LenhCat & { tong_sl?: unknown; tongSl?: unknown };
+      return {
+        ...item,
+        tongSL: pickOptionalFiniteNumber(item.tongSL, anyItem.tong_sl, anyItem.tongSl) ?? 0,
+        dsMau: Array.isArray(item.dsMau) ? item.dsMau : [],
+        phanCong: Array.isArray(item.phanCong) ? item.phanCong : [],
+      };
+    });
+}

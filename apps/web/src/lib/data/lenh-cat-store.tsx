@@ -45,7 +45,9 @@ import {
   applyRealtimeInsertOrUpdateLenhCat,
   isInternalConfigDocId,
   LENH_CAT_VISIBILITY_DOC_ID,
+  normalizeCachedLenhCatList,
   normalizeRemoteDummyVisibility,
+  pickOptionalFiniteNumber,
   serializeCompactLenhCatCache,
 } from "./lenh-cat-sync-utils";
 import { prepareRestoredLenhCat } from "./lenh-cat-restore";
@@ -826,10 +828,10 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     loaiSP: item.loai_sp || item.loaiSP,
     maSP: item.ma_sp || item.maSp || item.maSP,
     tenSP: item.ten_sp || item.tenSp || item.tenSP,
-    tongSL: item.tong_sl || item.tongSl || item.tongSL,
-    tongSLThucTe: item.tong_sl_thuc_te || item.tongSlThucTe || item.tongSLThucTe,
-    tongSLThucTeAo: item.tong_sl_thuc_te_ao || item.tongSlThucTeAo || item.tongSLThucTeAo || tl.tongSLThucTeAo,
-    tongSLThucTeQuan: item.tong_sl_thuc_te_quan || item.tongSlThucTeQuan || item.tongSLThucTeQuan || tl.tongSLThucTeQuan,
+    tongSL: pickOptionalFiniteNumber(item.tong_sl, item.tongSl, item.tongSL) ?? 0,
+    tongSLThucTe: pickOptionalFiniteNumber(item.tong_sl_thuc_te, item.tongSlThucTe, item.tongSLThucTe),
+    tongSLThucTeAo: pickOptionalFiniteNumber(item.tong_sl_thuc_te_ao, item.tongSlThucTeAo, item.tongSLThucTeAo, tl.tongSLThucTeAo),
+    tongSLThucTeQuan: pickOptionalFiniteNumber(item.tong_sl_thuc_te_quan, item.tongSlThucTeQuan, item.tongSLThucTeQuan, tl.tongSLThucTeQuan),
     hanHoanThanh: normalizeDateStr(item.han_hoan_thanh || item.hanHoanThanh),
     tiLeSize: item.ti_le_size || item.tiLeSize,
     dsMau: item.ds_mau || item.dsMau || [],
@@ -1023,8 +1025,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem("mimin_lenh_cat");
         const stored = localStorage.getItem(STORAGE_KEY);
         if (stored) {
-          const parsed = JSON.parse(stored) as LenhCat[];
-          if (Array.isArray(parsed)) parsedStored = parsed;
+          parsedStored = normalizeCachedLenhCatList(JSON.parse(stored));
         }
       } catch {}
     }
@@ -1156,8 +1157,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       let parsedStored: LenhCat[] | null = null;
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
-        const parsed = JSON.parse(stored) as LenhCat[];
-        if (Array.isArray(parsed)) parsedStored = parsed;
+        parsedStored = normalizeCachedLenhCatList(JSON.parse(stored));
       }
 
       const fullMerged = mergeLocalOrdersWithDefaults({
