@@ -511,11 +511,15 @@ export function applyFabricStockUpdatesToLocalCache(
     for (const [sku, nextTonKho] of entries) {
       const cleanSku = String(sku || "").trim();
       if (!cleanSku) continue;
-      const existing = current[cleanSku];
-      if (existing) {
+      const matchedKey = current[cleanSku]
+        ? cleanSku
+        : Object.keys(current).find((k) => k.trim().toUpperCase() === cleanSku.toUpperCase());
+      const existing = matchedKey ? current[matchedKey] : undefined;
+      if (matchedKey && existing) {
         const normalized = Math.max(0, Math.round((Number(nextTonKho) || 0) * 10000) / 10000);
-        if (existing.tonKho !== normalized) {
-          current[cleanSku] = { ...existing, tonKho: normalized };
+        const nextTonCay = Math.round((normalized / 20) * 100) / 100;
+        if (existing.tonKho !== normalized || existing.tonCay !== nextTonCay) {
+          current[matchedKey] = { ...existing, tonKho: normalized, tonCay: nextTonCay };
           changed = true;
         }
       }
