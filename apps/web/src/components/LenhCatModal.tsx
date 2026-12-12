@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { KHO_VAT_TU, formatVND, formatVNDShort, type KhoVai } from "@/lib/data/real-data";
 import { supabase, useSupabaseSync } from "@/lib/supabase/client";
 import { useSession, type AppUser } from "@/components/session-provider";
+import { DropImageZone } from "@/components/ui/DropImageZone";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
@@ -1401,6 +1402,23 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const processSoDoFile = async (file: File | undefined, type: "chinh" | "phoi" | "pdf-chinh" | "pdf-phoi" | "ao" | "quan" | "anh-ao" | "anh-quan" | "in-theu-anh" | "in-theu-file") => {
     if (!file) return;
 
+    // Ảnh mẫu In/Thêu & ảnh sơ đồ: KHÔNG giới hạn dung lượng 2MB — upload thẳng lên Storage
+    if (type === "in-theu-anh" || type === "anh-ao" || type === "anh-quan") {
+      const toastId = toast.loading(`Đang tải ảnh ${file.name}...`);
+      try {
+        const folder = type === "in-theu-anh" ? "in-theu-mau" : "so-do-anh";
+        const uploadedUrl = await uploadProductFile(file, folder);
+        const fileData = JSON.stringify({ name: file.name, type: file.type, url: uploadedUrl });
+        if (type === "anh-ao") setHinhAnhSoDoAo(fileData);
+        else if (type === "anh-quan") setHinhAnhSoDoQuan(fileData);
+        else if (type === "in-theu-anh") setHinhMauInTheu(fileData);
+        toast.success(`Đã tải lên ${file.name}`, { id: toastId });
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : `Không tải được ảnh ${file.name}`, { id: toastId });
+      }
+      return;
+    }
+
     if (file.size > 2 * 1024 * 1024) {
       toast.error("File quá lớn, vui lòng chọn file < 2MB (demo giới hạn localStorage)");
       return;
@@ -1426,12 +1444,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         setSoDoAo(fileData);
       } else if (type === "quan") {
         setSoDoQuan(fileData);
-      } else if (type === "anh-ao") {
-        setHinhAnhSoDoAo(fileData);
-      } else if (type === "anh-quan") {
-        setHinhAnhSoDoQuan(fileData);
-      } else if (type === "in-theu-anh") {
-        setHinhMauInTheu(fileData);
       } else if (type === "in-theu-file") {
         setFileGocInTheu(fileData);
       }
@@ -4290,13 +4302,18 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Hình ảnh mẫu In/Thêu */}
               <div>
-                <label className="text-sm font-bold text-slate-700 mb-2 flex items-center gap-1.5">🖼️ Hình ảnh mẫu In/Thêu</label>
-                <input type="file" accept=".jpg,.jpeg,.png,.webp,.svg" className="hidden" ref={fileInTheuAnhRef} onChange={(e) => handleUploadSoDo(e, "in-theu-anh")} />
+                <label className="text-sm font-bold text-slate-700 mb-2 flex items-center gap-1.5">🖼️ Hình ảnh mẫu In/Thêu <span className="text-xs font-normal text-orange-700">(Kéo thả ảnh, không giới hạn dung lượng)</span></label>
+                <input type="file" accept=".jpg,.jpeg,.png,.webp,.svg,image/*" className="hidden" ref={fileInTheuAnhRef} onChange={(e) => { void handleUploadSoDo(e, "in-theu-anh"); e.target.value = ""; }} />
+                <DropImageZone
+                  onFiles={(files) => {
+                    const f = files[0];
+                    if (f) void processSoDoFile(f, "in-theu-anh");
+                  }}
+                  dropLabel="Thả ảnh mẫu In/Thêu vào đây"
+                >
                 <div
                   className="relative w-full min-h-[220px] p-3.5 bg-orange-50/50 border-2 border-dashed border-orange-300 rounded-lg cursor-pointer group hover:border-orange-500 hover:bg-orange-50/80 transition-all flex flex-col items-center justify-center"
                   onClick={(e) => hinhMauInTheu ? handlePreviewImage(e, hinhMauInTheu) : fileInTheuAnhRef.current?.click()}
-                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                  onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void processSoDoFile(e.dataTransfer?.files?.[0], "in-theu-anh"); }}
                 >
                   {hinhMauInTheu ? (
                     (() => {
@@ -4385,10 +4402,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         <UploadCloud className="w-6 h-6 text-orange-600" />
                       </div>
                       <span className="text-sm font-bold text-slate-700">Tải lên hình ảnh mẫu</span>
-                      <span className="text-xs text-slate-500 mt-1">Hỗ trợ JPG, PNG (nhấp để chọn file)</span>
+                      <span className="text-xs text-slate-500 mt-1">Hỗ trợ JPG, PNG, WebP (kéo thả hoặc nhấp chọn · không giới hạn dung lượng)</span>
                     </div>
                   )}
                 </div>
+                </DropImageZone>
               </div>
 
               {/* File gốc In/Thêu */}
