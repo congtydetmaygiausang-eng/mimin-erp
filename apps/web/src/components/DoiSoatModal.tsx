@@ -125,7 +125,7 @@ export function DoiSoatModal({ isOpen, onClose, lc, onGiaCong, onNhapKho }: DoiS
                     </div>
                   </td>
                   <td className="px-4 py-3 text-slate-600">Nội bộ</td>
-                  <td className="px-4 py-3 text-right font-mono text-slate-500">{lc.tongSL.toLocaleString()}</td>
+                  <td className="px-4 py-3 text-right font-mono text-slate-500">{(lc.tongSL || 0).toLocaleString()}</td>
                   <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">{catThucTe.toLocaleString()}</td>
                   <td className="px-4 py-3 text-right font-mono text-slate-400">-</td>
                   <td className="px-4 py-3 text-slate-500 text-xs">-</td>

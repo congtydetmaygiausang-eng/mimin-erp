@@ -533,7 +533,7 @@ export function ReferenceCatalogsPanel({ activeCatalog, onSelectCatalog }: Props
                     </td>
                     <td className="py-3 px-4 text-center font-semibold">{r.donViTinh}</td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {r.donGiaThamKhao.toLocaleString("vi-VN")} đ
+                      {(Number(r.donGiaThamKhao) || 0).toLocaleString("vi-VN")} đ
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-500 max-w-sm">{r.ghiChu || "—"}</td>
                     <td className="py-3 px-4 text-center">{statusBadge(r.trangThai, r.id)}</td>
