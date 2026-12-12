@@ -9,7 +9,7 @@ import {
   ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
   Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search, RotateCcw
 } from "lucide-react";
-import { canRevertForwardToLenhCat } from "@/lib/lenh-cat-stock-sync";
+import { canRevertForwardToLenhCat, hasLenhCatDeductedStock } from "@/lib/lenh-cat-stock-sync";
 import { RowActionMenu, type RowActionMenuItem } from "./RowActionMenu";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
@@ -63,6 +63,8 @@ interface Props {
   onReceiveStageClick?: (lc: LenhCat) => void;
   onTransferStageClick?: (lc: LenhCat) => void;
   onRevertForwardClick?: (lc: LenhCat) => void;
+  onDeductStockClick?: (lc: LenhCat) => void;
+  onRefundStockClick?: (lc: LenhCat) => void;
   extraActionLabel?: string;
   onExtraActionClick?: (lc: LenhCat) => void;
   getTransferCheckPCs?: (lc: LenhCat) => any[];
@@ -443,6 +445,8 @@ export function LenhCatListView({
   onReceiveStageClick,
   onTransferStageClick,
   onRevertForwardClick,
+  onDeductStockClick,
+  onRefundStockClick,
   extraActionLabel,
   onExtraActionClick,
   getTransferCheckPCs,
@@ -500,6 +504,25 @@ export function LenhCatListView({
       icon: <Printer className="w-3.5 h-3.5 text-slate-600" />,
       onClick: () => setPrintModalLC(lc),
     });
+    if (lc.trangThai === "Nhap" || lc.trangThai === "DaTao") {
+      const daTru = hasLenhCatDeductedStock(lc);
+      if (!daTru && onDeductStockClick) {
+        items.push({
+          key: "deduct-stock",
+          label: "Trừ tồn kho vật tư",
+          icon: <Package className="w-3.5 h-3.5 text-emerald-700" />,
+          onClick: () => onDeductStockClick(lc),
+        });
+      } else if (daTru && onRefundStockClick) {
+        items.push({
+          key: "refund-stock",
+          label: "Hoàn kho để sửa vật tư",
+          icon: <RotateCcw className="w-3.5 h-3.5 text-amber-700" />,
+          variant: "warning",
+          onClick: () => onRefundStockClick(lc),
+        });
+      }
+    }
     if (onRevertForwardClick && canRevertForwardToLenhCat(lc).ok) {
       items.push({
         key: "revert",
