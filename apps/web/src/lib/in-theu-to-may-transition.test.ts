@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 import { countStageWaitingQC, summarizeStageKpiCounts } from "./lenh-cat-complete";
 import { previousProductionStages } from "./production-stage-order";
+import { filterMeaningfulStageColorEntries } from "./stage-color-input";
 import {
   buildDownstreamInitialInputsFromPrereq,
   buildMayInitialInputsFromPrereq,
@@ -315,4 +316,41 @@ test("6. previousProductionStages keeps whole-stage completed stages and filters
 
   const historyMau1 = previousProductionStages([cat, mayAo, dongGoi], [dongGoi], mau1, 1);
   assert.deepEqual(historyMau1.map((s) => s.id), ["cat"]);
+});
+
+test("7. filterMeaningfulStageColorEntries skips untouched zero-output sibling (e.g. May ao still sewing) without recording false 100% defect", () => {
+  const mayAo = { id: "may_ao", chiTietMau: [] };
+  const mayQuan = { id: "may_quan", chiTietMau: [] };
+  const entries = [
+    {
+      pcId: "may_ao",
+      mauIdx: 0,
+      data: { mau: "XANH NHỚT 009", mauIdx: 0, soLuongNhan: 150, soLuongDat: 0, soLuongLoi: 150, sizes: [] },
+    },
+    {
+      pcId: "may_quan",
+      mauIdx: 0,
+      data: { mau: "XANH NHỚT 009", mauIdx: 0, soLuongNhan: 150, soLuongDat: 150, soLuongLoi: 0, sizes: [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }] },
+    },
+  ];
+
+  // Chỉ sửa/nhập May quần -> May áo không bị chạm tới phải được bỏ qua, không lưu 150 lỗi vào May áo
+  const filteredOnlyQuan = filterMeaningfulStageColorEntries({
+    entries,
+    currentPCs: [mayAo, mayQuan],
+    editedStageIds: new Set(["may_quan"]),
+    mauIdx: 0,
+    tenMau: "XANH NHỚT 009",
+  });
+  assert.deepEqual(filteredOnlyQuan.map((e) => e.pcId), ["may_quan"]);
+
+  // Nếu người dùng cố tình sửa trực tiếp May áo về 0 -> giữ lại để xác nhận
+  const filteredBothEdited = filterMeaningfulStageColorEntries({
+    entries,
+    currentPCs: [mayAo, mayQuan],
+    editedStageIds: new Set(["may_ao", "may_quan"]),
+    mauIdx: 0,
+    tenMau: "XANH NHỚT 009",
+  });
+  assert.deepEqual(filteredBothEdited.map((e) => e.pcId), ["may_ao", "may_quan"]);
 });

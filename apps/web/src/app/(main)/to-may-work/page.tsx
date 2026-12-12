@@ -80,13 +80,13 @@ export default function UiMayPage() {
       return false;
     }
 
-    // Nếu Set Bộ có cả May áo và May quần chạy song song: chỉ chuyển các vế đã nhập SL,
-    // không ép chuyển hoặc báo lỗi vế gia công kia chưa giao hàng về.
+    // Nếu Set Bộ có cả May áo và May quần chạy song song: chỉ chuyển các vế đã nhập đủ SL,
+    // không ép chuyển hoặc báo lỗi vế gia công kia chưa may xong.
     const readyWithData =
       activePCs.length > 1
         ? activePCs.filter((p: any) => {
             const sum = tongHopChuyenKhauTheoMau(lcTarget, p);
-            return sum.ok && (forceRecordDefect || sum.daNhapDuMau);
+            return sum.ok && sum.daNhapDuMau;
           })
         : [];
     const targetPCs = readyWithData.length > 0 ? readyWithData : activePCs;
