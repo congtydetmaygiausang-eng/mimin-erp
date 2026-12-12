@@ -690,13 +690,13 @@ test("11. summarizeBoMayBranches separates Ao vs Quan assignees and clearly flag
   assert.equal(summaryInitial.ao.ready, false);
   assert.equal(summaryInitial.ao.contractorName, "Xưởng may tròn anh Trai");
   assert.deepEqual(summaryInitial.ao.waitingPrereqLabels, ["Thêu Áo"]);
-  assert.equal(summaryInitial.badgeText, "⏳ Chờ Thêu Áo · Mới mở Quần");
+  assert.equal(summaryInitial.badgeText, "👖 Quần may trước · 👕 Áo đang Thêu Áo");
   assert.equal(summaryInitial.badgeTone, "amber");
 
-  // Khi Quần đã may xong giao QC còn Thêu Áo chưa xong -> vẫn báo Quần đã giao · Chờ Thêu Áo
+  // Khi Quần đã may xong giao QC còn Thêu Áo chưa xong -> vẫn báo Quần đã giao · Áo đang Thêu Áo
   const mayQuanAtQC = makeStage("may_quan", "May quần", { trangThaiCD: "cho_qc", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung" });
   const summaryQuanDone = summarizeBoMayBranches(makeOrder({ loaiSP: "AoCoTron", phanCong: [cat, inTheuAo, mayAo, mayQuanAtQC] }));
-  assert.equal(summaryQuanDone?.badgeText, "👖 Quần đã giao · ⏳ Chờ Thêu Áo");
+  assert.equal(summaryQuanDone?.badgeText, "👖 Quần đã giao · 👕 Áo đang Thêu Áo");
 
   // Khi Thêu Áo đã hoàn thành -> nhánh Áo mở khóa, đồng thời nhắc Chờ Áo nếu Quần đã xong
   const inTheuAoDone = makeStage("in_theu_ao", "Thêu Áo", { trangThaiCD: "hoan_thanh" });
