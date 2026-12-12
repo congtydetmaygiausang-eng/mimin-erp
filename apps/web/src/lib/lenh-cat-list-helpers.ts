@@ -1,4 +1,8 @@
-import type { CongDoanItem, LenhCat, TrangThaiLenhCat } from "./data/lenh-cat-store";
+import type {
+  CongDoanItem,
+  LenhCat,
+  TrangThaiLenhCat,
+} from "./data/lenh-cat-store";
 import { sortPhanCongTheoQuyTrinh } from "./data/cong-doan-helper";
 import {
   isCuttingStage,
@@ -287,4 +291,88 @@ export function isOrderMissingDiagram(
   if (lc.daCoSoDo) return false;
   const fields = [lc.soDoChinh, lc.pdfSoDoChinh, lc.soDoAo, lc.soDoPhoi, lc.pdfSoDoPhoi];
   return !fields.some((val) => typeof val === "string" && val.trim().length > 0);
+}
+
+const LOAI_SP_TEXT_MAP: Record<string, string> = {
+  AoTru: "Áo Trụ",
+  AoCoTron: "Áo Cổ Tròn",
+  BoTru: "Bộ Trụ",
+  BoCoTron: "Bộ Cổ Tròn",
+  AoPolo: "Áo Polo",
+  PhuKien: "Phụ Kiện",
+};
+
+function inferLoaiKeyFromName(text: string): string {
+  const s = (text || "").toLowerCase();
+  if (s.includes("bộ polo") || s.includes("bo polo") || s.includes("bộ trụ") || s.includes("bo tru")) return "BoTru";
+  if (s.includes("bộ tròn") || s.includes("bộ cổ tròn") || s.includes("bo tron") || s.includes("bo co tron")) return "BoCoTron";
+  if (s.includes("bộ") || s.includes("bo")) return "BoTru";
+  if (s.includes("áo polo") || s.includes("ao polo") || s.includes("áo trụ") || s.includes("ao tru") || s.includes("cổ trụ") || s.includes("co tru")) return "AoTru";
+  if (s.includes("áo tròn") || s.includes("áo cổ tròn") || s.includes("cổ tròn") || s.includes("co tron")) return "AoCoTron";
+  if (s.includes("phụ kiện") || s.includes("quần") || s.includes("quan")) return "PhuKien";
+  if (s.includes("áo thun") || s.includes("áo") || s.includes("ao")) return "AoCoTron";
+  return "BoTru";
+}
+
+/**
+ * Chuẩn hóa nhãn hiển thị & màu pill cho Loại SP.
+ * Lưu ý kiểm tra hàng Bộ ("Bộ Trụ", "Bộ Cổ Tròn") TRƯỚC hàng Áo
+ * để "Bộ Cổ Tròn" không bao giờ bị khớp nhầm chuỗi con "Cổ Tròn" thành "Áo Cổ Tròn".
+ */
+export function resolveLoaiSPInfo(
+  lc: Pick<Partial<LenhCat>, "loaiSP" | "tenSP">
+): { label: string; style: string } {
+  const loaiKey = lc.loaiSP || inferLoaiKeyFromName(lc.tenSP || "");
+  const rawLabel = LOAI_SP_TEXT_MAP[loaiKey] || loaiKey || "";
+  const lower = rawLabel.toLowerCase();
+
+  if (
+    rawLabel === "Bộ Trụ" ||
+    rawLabel === "BoTru" ||
+    (lower.includes("bộ") && lower.includes("trụ"))
+  ) {
+    return {
+      label: "Bộ Trụ",
+      style: "bg-purple-50 text-purple-800 border-purple-200/90",
+    };
+  }
+  if (
+    rawLabel === "Bộ Cổ Tròn" ||
+    rawLabel === "Bộ Tròn" ||
+    rawLabel === "BoCoTron" ||
+    (lower.includes("bộ") && lower.includes("tròn"))
+  ) {
+    return {
+      label: "Bộ Cổ Tròn",
+      style: "bg-amber-50 text-amber-800 border-amber-200/90",
+    };
+  }
+  if (
+    !rawLabel ||
+    rawLabel === "Áo Trụ" ||
+    rawLabel === "AoTru" ||
+    rawLabel === "Áo Polo" ||
+    rawLabel === "AoPolo" ||
+    (lower.includes("trụ") && !lower.includes("bộ"))
+  ) {
+    return {
+      label: "Áo Trụ",
+      style: "bg-blue-50 text-blue-800 border-blue-200/90",
+    };
+  }
+  if (
+    rawLabel === "Áo Cổ Tròn" ||
+    rawLabel === "AoCoTron" ||
+    (lower.includes("tròn") && !lower.includes("bộ"))
+  ) {
+    return {
+      label: "Áo Cổ Tròn",
+      style: "bg-teal-50 text-teal-800 border-teal-200/90",
+    };
+  }
+
+  return {
+    label: rawLabel || "---",
+    style: "bg-slate-50 text-slate-700 border-slate-200",
+  };
 }

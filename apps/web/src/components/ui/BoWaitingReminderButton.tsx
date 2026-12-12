@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { TRANG_THAI_CD_LABELS, useLenhCat, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { analyzeBoDeliveryStatus, resolveBoOutsourceReminderOptions } from "@/lib/bo-delivery-status";
+import { BoComponentPill } from "./BoComponentCards";
 import { Portal } from "./Portal";
 import { logWorkflow } from "@/lib/audit-log";
 import { useSession } from "@/components/session-provider";
@@ -201,8 +202,9 @@ export function BoWaitingReminderButton({ lc, compact = false, stage }: Props) {
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1.5 mb-1">
-                              <span className="text-xs font-black text-slate-900">
-                                {opt.component === "ao" ? "👕" : "👖"} {opt.label}
+                              <span className="text-xs font-black text-slate-900 inline-flex items-center gap-1.5">
+                                <BoComponentPill component={opt.component} />
+                                <span>{opt.label}</span>
                               </span>
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                                 {statusText}

@@ -21,7 +21,18 @@ import { isInTheuStage, isMayStage } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
 import { canStageTransferReady } from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
-import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches } from "@/lib/bo-delivery-status";
+import {
+  buildBoComponentTableCards,
+  resolveInTheuScopeSummary,
+  summarizeBoMayBranches,
+  summarizeBoQcBranches,
+  type BoComponentTableCardItem,
+} from "@/lib/bo-delivery-status";
+import {
+  BoBranchMobileCardPair,
+  BoBranchStatusBadge,
+  BoComponentPill,
+} from "./BoComponentCards";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
@@ -36,6 +47,7 @@ import type { LenhCatMaterialShortageSummary } from "@/lib/lenh-cat-material-ale
 import {
   computeLenhCatFabricKg,
   getLenhCatStatusSelectClasses,
+  resolveLoaiSPInfo,
   summarizeLenhCatWorkflowProgress,
 } from "@/lib/lenh-cat-list-helpers";
 
@@ -385,51 +397,7 @@ export function getMauSlCat(mau: MauVai): number {
 }
 
 export function getLoaiSPInfo(lc: Partial<LenhCat>): { label: string; style: string } {
-  const loaiKey = lc.loaiSP || detectLoaiSP(lc.tenSP || "");
-  const rawLabel = (LOAI_SP_LABELS as any)[loaiKey] || loaiKey || "";
-
-  let label = rawLabel;
-  if (!label || label === "AoTru" || (label.toLowerCase().includes("trụ") && !label.toLowerCase().includes("bộ"))) {
-    label = "Áo Trụ";
-  } else if (label === "AoCoTron" || (label.toLowerCase().includes("tròn") && !label.toLowerCase().includes("bộ"))) {
-    label = "Áo Cổ Tròn";
-  } else if (label === "BoTru" || (label.toLowerCase().includes("bộ") && label.toLowerCase().includes("trụ"))) {
-    label = "Bộ Trụ";
-  } else if (label === "BoCoTron" || (label.toLowerCase().includes("bộ") && label.toLowerCase().includes("tròn"))) {
-    label = "Bộ Cổ Tròn";
-  } else if (label === "AoPolo") {
-    label = "Áo Trụ";
-  }
-
-  if (label === "Áo Trụ" || label === "AoTru" || label === "Áo Polo") {
-    return {
-      label: "Áo Trụ",
-      style: "bg-blue-50 text-blue-800 border-blue-200/90",
-    };
-  }
-  if (label === "Áo Cổ Tròn" || label === "AoCoTron" || label.includes("Cổ Tròn")) {
-    return {
-      label: "Áo Cổ Tròn",
-      style: "bg-teal-50 text-teal-800 border-teal-200/90",
-    };
-  }
-  if (label === "Bộ Trụ" || label === "BoTru") {
-    return {
-      label: "Bộ Trụ",
-      style: "bg-purple-50 text-purple-800 border-purple-200/90",
-    };
-  }
-  if (label === "Bộ Cổ Tròn" || label === "Bộ Tròn" || label === "BoCoTron") {
-    return {
-      label: "Bộ Cổ Tròn",
-      style: "bg-amber-50 text-amber-800 border-amber-200/90",
-    };
-  }
-
-  return {
-    label: label || "---",
-    style: "bg-slate-50 text-slate-700 border-slate-200",
-  };
+  return resolveLoaiSPInfo(lc);
 }
 
 export function LenhCatListView({
@@ -732,8 +700,8 @@ export function LenhCatListView({
       64,  // Kế Hoạch
       62,  // SL Đạt / Cắt TT
       60,  // Lỗi / Hụt
-      stage === "may" || stage === "qc" ? 148 : stage === "in-theu" ? 138 : 106, // Người phụ trách
-      stage === "may" ? 126 : stage === "qc" ? 134 : 92,  // Trạng Thái
+      stage === "may" || stage === "qc" ? 156 : stage === "in-theu" ? 138 : 106, // Người phụ trách
+      stage === "may" ? 148 : stage === "qc" ? 158 : 92,  // Trạng Thái
       100, // Màu Sắc
       stage === "may" || stage === "in-theu" ? 106 : 92,  // In / Thêu
       actionColWidth, // Thao Tác
@@ -769,6 +737,7 @@ export function LenhCatListView({
             const isExpanded = expandedRowId === lc.id;
             const currentDone = stage === "cat" ? metrics.slCatThucTe : metrics.slHoanThanh;
             const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
+            const boCards = buildBoComponentTableCards({ lc, stage, nhanSuList: dsNhanSu });
 
             const isSelected = selectable && selectedIds!.has(lc.id);
 
@@ -1088,10 +1057,16 @@ export function LenhCatListView({
                     </span>
                     <BrandLogoBadge thuongHieu={lc.thuongHieu} size="xs" />
                   </div>
-                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-black rounded-md shrink-0 border ${style.bg} ${style.text}`}>
-                    <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
-                    {TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}
-                  </span>
+                  {boCards ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-black rounded-md shrink-0 border bg-amber-50 text-amber-800 border-amber-300">
+                      BỘ · TÁCH ÁO/QUẦN
+                    </span>
+                  ) : (
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-black rounded-md shrink-0 border ${style.bg} ${style.text}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                      {TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}
+                    </span>
+                  )}
                 </div>
 
                 {/* Row 2: Thumbnail kích thước chuẩn + Tên SP + Phân Loại + Hạn Giao + Gia Công */}
@@ -1150,14 +1125,25 @@ export function LenhCatListView({
                         {isOverdue && <span className="text-[9px] bg-rose-50 text-rose-600 px-1 rounded border border-rose-200 font-bold">Trễ</span>}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-500 mt-1 flex items-center gap-1 truncate">
-                      <User className="w-3 h-3 text-indigo-500 shrink-0" />
-                      <span className="truncate">Người phụ trách: <b className="text-slate-700">{metrics.nguoiTen}</b></span>
-                    </div>
+                    {!boCards && (
+                      <div className="text-xs text-slate-500 mt-1 flex items-center gap-1 truncate">
+                        <User className="w-3 h-3 text-indigo-500 shrink-0" />
+                        <span className="truncate">Người phụ trách: <b className="text-slate-700">{metrics.nguoiTen}</b></span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Row 3: Số liệu kế hoạch / đạt / lỗi (3 cột) */}
+                {/* Row 3: Số liệu — Tách 2 thẻ Quần & Áo rõ ràng cho Bộ Trụ / Bộ Tròn */}
+                {boCards ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 bg-slate-50/90 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                      <span className="uppercase tracking-wider text-slate-500">Kế hoạch bộ</span>
+                      <span className="font-mono font-black text-slate-800">{(lc.tongSL || 0).toLocaleString()} SP</span>
+                    </div>
+                    <BoBranchMobileCardPair cards={boCards} />
+                  </div>
+                ) : (
                 <div className="grid grid-cols-3 gap-2 bg-slate-50/80 p-2.5 rounded-lg text-center text-xs border border-slate-100">
                   <div>
                     <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Kế hoạch</div>
@@ -1178,6 +1164,7 @@ export function LenhCatListView({
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* Row 4: Swatches Màu + Thao Tác */}
                 <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -1439,13 +1426,66 @@ export function LenhCatListView({
                   stage === "lenh-cat" ? summarizeLenhCatWorkflowProgress(lc) : null;
                 const isExpanded = expandedRowId === lc.id;
                 const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
+                const boCards = buildBoComponentTableCards({ lc, stage, nhanSuList: dsNhanSu });
+                const sharedRowSpan = boCards ? 2 : undefined;
+
+                const renderBoBranchCells = (card: BoComponentTableCardItem) => (
+                  <>
+                    {/* SL Đạt riêng cho Quần / Áo */}
+                    <td className="py-2 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
+                      {card.slDat > 0 ? (
+                        <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
+                          {card.slDat.toLocaleString("vi-VN")}
+                        </span>
+                      ) : (
+                        <span className="font-mono text-slate-300 text-xs">—</span>
+                      )}
+                    </td>
+
+                    {/* Lỗi / Hụt riêng cho Quần / Áo */}
+                    <td className="py-2 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
+                      {card.slLoi > 0 ? (
+                        <span className="font-mono font-bold text-rose-700 text-xs bg-rose-50 px-2 py-0.5 rounded border border-rose-200 shadow-2xs inline-block">
+                          -{card.slLoi.toLocaleString("vi-VN")} SP
+                        </span>
+                      ) : (
+                        <span className="text-slate-300 font-mono font-medium text-xs">0</span>
+                      )}
+                    </td>
+
+                    {/* Thẻ Người phụ trách (QUẦN / ÁO tách biệt, không dùng icon nhỏ) */}
+                    <td className="py-2 px-2.5 align-middle">
+                      <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium leading-snug" title={`${card.componentLabel}: ${resolveTenNhanSu(card.contractorName, dsNhanSu)}`}>
+                        <BoComponentPill component={card.component} className="mt-0.5" />
+                        <span className={`whitespace-normal break-words ${card.tone === "amber" && card.waitingNote ? "text-slate-500" : "text-slate-800"}`}>
+                          {resolveTenNhanSu(card.contractorName, dsNhanSu)}
+                        </span>
+                      </div>
+                    </td>
+
+                    {/* Trạng thái riêng cho Quần / Áo */}
+                    <td className="py-2 px-2.5 text-center align-middle">
+                      <BoBranchStatusBadge item={card} fullWidth />
+                    </td>
+                  </>
+                );
 
                 const isSelected = selectable && selectedIds!.has(lc.id);
                 return (
                   <React.Fragment key={lc.id}>
-                    <tr className={`hover:bg-teal-50/25 transition-colors ${isSelected ? "bg-teal-50/45" : isExpanded ? "bg-teal-50/20" : ""}`}>
+                    <tr
+                      className={`hover:bg-teal-50/25 transition-colors ${
+                        isSelected
+                          ? "bg-teal-50/45"
+                          : isExpanded
+                          ? "bg-teal-50/20"
+                          : boCards
+                          ? "bg-amber-50/20"
+                          : ""
+                      }`}
+                    >
                       {selectable && (
-                        <td className="py-2.5 px-2 text-center">
+                        <td rowSpan={sharedRowSpan} className="py-2.5 px-2 text-center align-middle">
                           <input
                             type="checkbox"
                             checked={isSelected}
@@ -1456,12 +1496,12 @@ export function LenhCatListView({
                         </td>
                       )}
                       {/* # STT */}
-                      <td className="py-2.5 px-2 text-center font-bold text-slate-400 text-xs font-mono">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2 text-center font-bold text-slate-400 text-xs font-mono align-middle">
                         {index + 1}
                       </td>
 
                       {/* CỘT ẢNH: Khung chữ nhật đứng (tỷ lệ 4:5) chuẩn thời trang, click để xem phóng lớn */}
-                      <td className="py-2 px-2 text-center">
+                      <td rowSpan={sharedRowSpan} className="py-2 px-2 text-center align-middle">
                         <div
                           onClick={() => mainImg && setZoomImg({ url: mainImg, alt: lc.tenSP, badge: isChuyenNhiet ? undefined : spCode })}
                           style={{ width: "48px", height: "60px", minWidth: "48px", maxWidth: "48px", minHeight: "60px", maxHeight: "60px" }}
@@ -1504,7 +1544,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* CỘT RIÊNG: MÃ SẢN PHẨM */}
-                      <td className="py-2.5 px-1.5 text-center align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-1.5 text-center align-middle">
                         {lc.maSP ? (
                           <span className="font-mono font-bold text-xs text-indigo-700 bg-indigo-50/90 px-2 py-0.5 rounded-md border border-indigo-200/80 shadow-2xs inline-block max-w-full whitespace-normal break-words leading-tight text-center tracking-wide">
                             {lc.maSP}
@@ -1515,14 +1555,14 @@ export function LenhCatListView({
                       </td>
 
                       {/* CỘT RIÊNG: LOẠI SẢN PHẨM (Áo trụ, Áo cổ tròn, Bộ trụ, Bộ tròn...) */}
-                      <td className="py-2.5 px-1.5 text-center align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-1.5 text-center align-middle">
                         <span className={`font-bold text-xs px-2 py-1 rounded-md border shadow-2xs inline-block max-w-full whitespace-normal break-words leading-tight text-center tracking-wide ${loaiInfo.style}`}>
                           {loaiInfo.label}
                         </span>
                       </td>
 
                       {/* CỘT RIÊNG: THƯƠNG HIỆU (Man PJ / Polomimin) */}
-                      <td className="py-2.5 px-1.5 text-center align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-1.5 text-center align-middle">
                         {lc.thuongHieu ? (
                           <BrandLogoBadge thuongHieu={lc.thuongHieu} size="sm" />
                         ) : (
@@ -1531,7 +1571,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* Lệnh cắt & Tên sản phẩm */}
-                      <td className="py-2.5 px-2.5 align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2.5 align-middle">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 mb-1 flex-wrap">
                             <span className="font-mono font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded text-[11px] border border-teal-200/80 whitespace-nowrap inline-block">
@@ -1559,7 +1599,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* Hạn Giao */}
-                      <td className="py-2.5 px-2.5 text-center align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2.5 text-center align-middle">
                         <div className={`font-medium text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums ${isOverdue ? "text-rose-600 font-bold" : "text-slate-700"}`}>
                           <Calendar className={`w-3.5 h-3.5 ${isOverdue ? "text-rose-500" : "text-slate-400"} shrink-0`} />
                           <DateDisplay value={lc.hanHoanThanh} format="dd/MM/yyyy" />
@@ -1608,105 +1648,84 @@ export function LenhCatListView({
                       ) : (
                         <>
                           {/* Kế Hoạch */}
-                          <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
+                          <td rowSpan={sharedRowSpan} className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
                             <span className="font-mono font-bold text-slate-800 text-sm">
                               {lc.tongSL?.toLocaleString() || "0"}
                             </span>
                             <span className="text-[10px] text-slate-400 font-normal ml-1">SP</span>
                           </td>
 
-                          {/* SL Đạt */}
-                          <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
-                            {stage === "cat" ? (
-                              metrics.hasCatEntered && metrics.slCatThucTe > 0 ? (
-                                <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
-                                  {(metrics.slCatThucTe || 0).toLocaleString()}
-                                </span>
-                              ) : (
-                                <span className="font-mono text-slate-300 text-xs" title="Chưa nhập số lượng cắt thực tế">—</span>
-                              )
-                            ) : metrics.slHoanThanh > 0 || metrics.slLoi > 0 ? (
-                              <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
-                                {metrics.slHoanThanh?.toLocaleString()}
-                              </span>
-                            ) : (
-                              <span className="font-mono text-slate-300 text-xs">—</span>
-                            )}
-                          </td>
+                          {boCards ? (
+                            renderBoBranchCells(boCards[0])
+                          ) : (
+                            <>
+                              {/* SL Đạt */}
+                              <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
+                                {stage === "cat" ? (
+                                  metrics.hasCatEntered && metrics.slCatThucTe > 0 ? (
+                                    <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
+                                      {(metrics.slCatThucTe || 0).toLocaleString()}
+                                    </span>
+                                  ) : (
+                                    <span className="font-mono text-slate-300 text-xs" title="Chưa nhập số lượng cắt thực tế">—</span>
+                                  )
+                                ) : metrics.slHoanThanh > 0 || metrics.slLoi > 0 ? (
+                                  <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
+                                    {metrics.slHoanThanh?.toLocaleString()}
+                                  </span>
+                                ) : (
+                                  <span className="font-mono text-slate-300 text-xs">—</span>
+                                )}
+                              </td>
 
-                          {/* Lỗi / Hụt */}
-                          <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
-                            {metrics.slLoi > 0 ? (
-                              <span className="font-mono font-bold text-rose-700 text-xs bg-rose-50 px-2 py-0.5 rounded border border-rose-200 shadow-2xs inline-block">
-                                -{metrics.slLoi} SP
-                              </span>
-                            ) : (
-                              <span className="text-slate-300 font-mono font-medium text-xs">0</span>
-                            )}
-                          </td>
+                              {/* Lỗi / Hụt */}
+                              <td className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
+                                {metrics.slLoi > 0 ? (
+                                  <span className="font-mono font-bold text-rose-700 text-xs bg-rose-50 px-2 py-0.5 rounded border border-rose-200 shadow-2xs inline-block">
+                                    -{metrics.slLoi} SP
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-300 font-mono font-medium text-xs">0</span>
+                                )}
+                              </td>
+                            </>
+                          )}
                         </>
                       )}
 
+                      {!boCards && (
+                        <>
                       {/* Người phụ trách */}
                       <td className="py-2.5 px-2.5 align-middle">
-                        {boMaySummary ? (
-                          <div className="space-y-1 text-[11px] leading-snug">
-                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Quần: ${resolveTenNhanSu(boMaySummary.quan.contractorName, dsNhanSu)}`}>
-                              <span className="shrink-0 font-bold text-amber-700">👖 Quần:</span>
-                              <span className="whitespace-normal break-words">
-                                {resolveTenNhanSu(boMaySummary.quan.contractorName, dsNhanSu)}
-                              </span>
-                            </div>
-                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Áo: ${resolveTenNhanSu(boMaySummary.ao.contractorName, dsNhanSu)}`}>
-                              <span className="shrink-0 font-bold text-sky-700">👕 Áo:</span>
-                              <span className={`whitespace-normal break-words ${!boMaySummary.ao.ready ? "text-slate-400" : ""}`}>
-                                {resolveTenNhanSu(boMaySummary.ao.contractorName, dsNhanSu)}
-                              </span>
-                            </div>
+                        <div className="space-y-1">
+                          <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
+                            <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                            <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
                           </div>
-                        ) : boQcSummary ? (
-                          <div className="space-y-1 text-[11px] leading-snug">
-                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Quần: ${resolveTenNhanSu(boQcSummary.quan.contractorName, dsNhanSu)}`}>
-                              <span className="shrink-0 font-bold text-amber-700">👖 Quần:</span>
-                              <span className="whitespace-normal break-words">
-                                {resolveTenNhanSu(boQcSummary.quan.contractorName, dsNhanSu)}
-                              </span>
-                            </div>
-                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Áo: ${resolveTenNhanSu(boQcSummary.ao.contractorName, dsNhanSu)}`}>
-                              <span className="shrink-0 font-bold text-sky-700">👕 Áo:</span>
-                              <span className={`whitespace-normal break-words ${!boQcSummary.ao.arrived ? "text-slate-400" : ""}`}>
-                                {resolveTenNhanSu(boQcSummary.ao.contractorName, dsNhanSu)}
-                              </span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="space-y-1">
-                            <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
-                              <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
-                              <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
-                            </div>
-                            {stage === "in-theu" && inTheuScope && (
-                              <div className="flex flex-col items-start gap-0.5 pl-5" title={inTheuScope.tooltip}>
-                                <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border leading-tight ${
-                                    inTheuScope.scope === "ao"
-                                      ? "bg-sky-50 text-sky-800 border-sky-300"
-                                      : inTheuScope.scope === "quan"
-                                      ? "bg-amber-50 text-amber-800 border-amber-300"
-                                      : "bg-slate-100 text-slate-600 border-slate-200"
-                                  }`}
-                                >
-                                  {inTheuScope.scope === "ao" ? "👕" : inTheuScope.scope === "quan" ? "👖" : "🧥"} {inTheuScope.badgeLabel}
-                                </span>
-                                {inTheuScope.subHint && (
-                                  <span className="text-[10px] font-semibold text-amber-700 leading-tight">
-                                    ↳ {inTheuScope.subHint}
-                                  </span>
+                          {stage === "in-theu" && inTheuScope && (
+                            <div className="flex flex-col items-start gap-0.5 pl-5" title={inTheuScope.tooltip}>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border leading-tight ${
+                                  inTheuScope.scope === "ao"
+                                    ? "bg-sky-50 text-sky-800 border-sky-300"
+                                    : inTheuScope.scope === "quan"
+                                    ? "bg-amber-50 text-amber-800 border-amber-300"
+                                    : "bg-slate-100 text-slate-700 border-slate-200"
+                                }`}
+                              >
+                                {inTheuScope.scope !== "bo" && (
+                                  <BoComponentPill component={inTheuScope.scope} />
                                 )}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                                <span>{inTheuScope.badgeLabel}</span>
+                              </span>
+                              {inTheuScope.subHint && (
+                                <span className="text-[10px] font-semibold text-amber-700 leading-tight">
+                                  ↳ {inTheuScope.subHint}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </td>
 
                       {/* Trạng thái */}
@@ -1771,57 +1790,6 @@ export function LenhCatListView({
                               </div>
                             )}
                           </div>
-                        ) : boMaySummary ? (
-                          <div className="flex flex-col items-stretch gap-1 max-w-full text-left">
-                            {([boMaySummary.quan, boMaySummary.ao] as const).map((branch) => {
-                              const icon = branch.component === "quan" ? "👖" : "👕";
-                              const branchStyle = TRANG_THAI_CD_STYLE[branch.status] || TRANG_THAI_CD_STYLE["cho_giao"];
-                              const prereqLabel = branch.waitingPrereqLabels.join(" / ") || "In/Thêu";
-                              return (
-                                <div key={branch.pc.id} className="flex items-center justify-between gap-1 text-[10.5px] leading-tight">
-                                  <span className="font-bold text-slate-500 shrink-0">{icon}</span>
-                                  {branch.ready ? (
-                                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-bold border shadow-2xs truncate ${branchStyle.bg} ${branchStyle.text}`}>
-                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${branchStyle.dot}`} />
-                                      <span className="truncate">{TRANG_THAI_CD_LABELS[branch.status] || branch.status}</span>
-                                    </span>
-                                  ) : (
-                                    <span
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-bold border bg-amber-50 text-amber-800 border-amber-300 truncate"
-                                      title={`Đang ở ${prereqLabel} — xong mới giao gia công may`}
-                                    >
-                                      <Clock className="w-2.5 h-2.5 shrink-0" />
-                                      <span className="truncate">Đang {prereqLabel}</span>
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : boQcSummary ? (
-                          <div className="flex flex-col items-stretch gap-1 max-w-full text-left">
-                            {([boQcSummary.quan, boQcSummary.ao] as const).map((branch) => {
-                              const icon = branch.component === "quan" ? "👖" : "👕";
-                              const toneCls = branch.checked
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-300"
-                                : branch.status === "co_loi"
-                                ? "bg-rose-50 text-rose-700 border-rose-300"
-                                : branch.arrived
-                                ? "bg-sky-50 text-sky-800 border-sky-300"
-                                : "bg-amber-50 text-amber-800 border-amber-200";
-                              return (
-                                <div key={branch.pc.id} className="flex items-center justify-between gap-1 text-[10.5px] leading-tight">
-                                  <span className="font-bold text-slate-500 shrink-0">{icon}</span>
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-bold border truncate ${toneCls}`}
-                                    title={`${branch.component === "quan" ? "Quần" : "Áo"} (${branch.contractorName}): ${branch.qcLabel}`}
-                                  >
-                                    <span className="truncate">{branch.qcLabel}</span>
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
                         ) : (
                           <span className={`inline-flex items-center justify-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-bold border shadow-2xs max-w-full whitespace-normal leading-tight text-center ${style.bg} ${style.text}`}>
                             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
@@ -1829,9 +1797,11 @@ export function LenhCatListView({
                           </span>
                         )}
                       </td>
+                        </>
+                      )}
 
                       {/* Màu sắc (Chỉ swatches màu áo / quần) */}
-                      <td className="py-2.5 px-2.5 align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2.5 align-middle">
                         <div className="flex items-center justify-center gap-1 flex-nowrap">
                           {lc.dsMau?.slice(0, 3).map((mau, mi) => {
                             const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
@@ -1870,7 +1840,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* CỘT RIÊNG: LOGO IN / THÊU (Kế cột Màu Sắc) */}
-                      <td className="py-2.5 px-2 text-center align-middle overflow-hidden">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2 text-center align-middle overflow-hidden">
                         {logoUrl ? (
                           <div className="flex flex-col items-center justify-center">
                             <button
@@ -1932,7 +1902,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* Thao tác */}
-                      <td className="py-2.5 px-2 text-right align-middle overflow-hidden">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2 text-right align-middle overflow-hidden">
                         <div className="flex items-center justify-end gap-1 flex-wrap">
                           {/* Nhập SL (luôn giữ ngoài ở tất cả các khâu) */}
                           <button
@@ -2063,6 +2033,17 @@ export function LenhCatListView({
                         </div>
                       </td>
                     </tr>
+
+                    {/* HÀNG 2 CHO HÀNG BỘ: Thẻ ÁO tách riêng với Thẻ QUẦN */}
+                    {boCards && (
+                      <tr
+                        className={`hover:bg-sky-50/40 transition-colors border-t border-dashed border-slate-200 ${
+                          isSelected ? "bg-teal-50/35" : isExpanded ? "bg-sky-50/30" : "bg-sky-50/20"
+                        }`}
+                      >
+                        {renderBoBranchCells(boCards[1])}
+                      </tr>
+                    )}
 
                     {/* DÒNG MỞ RỘNG (EXPANDED ROW) */}
                     {isExpanded && (
