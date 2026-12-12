@@ -3,9 +3,9 @@
 import React, { useMemo, useState } from "react";
 import { BellRing, Check, Copy, MessageCircle, Phone, X } from "lucide-react";
 import { toast } from "sonner";
-import { useLenhCat, type LenhCat } from "@/lib/data/lenh-cat-store";
+import { TRANG_THAI_CD_LABELS, useLenhCat, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
-import { analyzeBoDeliveryStatus } from "@/lib/bo-delivery-status";
+import { analyzeBoDeliveryStatus, resolveBoOutsourceReminderOptions } from "@/lib/bo-delivery-status";
 import { Portal } from "./Portal";
 import { logWorkflow } from "@/lib/audit-log";
 import { useSession } from "@/components/session-provider";
@@ -13,9 +13,10 @@ import { useSession } from "@/components/session-provider";
 interface Props {
   lc: LenhCat;
   compact?: boolean;
+  stage?: string;
 }
 
-export function BoWaitingReminderButton({ lc, compact = false }: Props) {
+export function BoWaitingReminderButton({ lc, compact = false, stage }: Props) {
   const { capNhatCongDoan } = useLenhCat();
   const { list: dsNhanSu } = useNhanSu();
   let currentUser: any = null;
@@ -25,15 +26,36 @@ export function BoWaitingReminderButton({ lc, compact = false }: Props) {
   } catch {}
 
   const reminder = useMemo(() => analyzeBoDeliveryStatus(lc, dsNhanSu as any[]), [lc, dsNhanSu]);
+  const mayOptions = useMemo(() => resolveBoOutsourceReminderOptions(lc, dsNhanSu as any[]), [lc, dsNhanSu]);
+  const useMultiSelector = mayOptions.length > 0 && (stage === "may" || stage === "qc" || !reminder);
+  const [selectedComponent, setSelectedComponent] = useState<"ao" | "quan">("ao");
   const [open, setOpen] = useState(false);
   const [messageText, setMessageText] = useState("");
   const [copied, setCopied] = useState(false);
 
-  if (!reminder) return null;
+  if (!useMultiSelector && !reminder) return null;
 
-  const targetText = reminder.waitingComponent === "quan" ? "Quần" : "Áo";
-  const lastRemindedLabel = reminder.lastRemindedAt
-    ? new Date(reminder.lastRemindedAt).toLocaleString("vi-VN", {
+  const activeOption = useMultiSelector
+    ? mayOptions.find((o) => o.component === selectedComponent) || mayOptions[0]
+    : undefined;
+
+  const targetText = activeOption
+    ? activeOption.component === "quan"
+      ? "May Quần"
+      : "May Áo"
+    : reminder!.waitingComponent === "quan"
+    ? "Quần"
+    : "Áo";
+  const activePC = activeOption ? activeOption.pc : reminder!.waitingPC;
+  const activeContractor = activeOption ? activeOption.contractorName : reminder!.contractorName;
+  const activeContactPerson = activeOption ? activeOption.contactPerson : reminder!.contactPerson;
+  const activePhone = activeOption ? activeOption.phone : reminder!.phone;
+  const activeZaloDigits = activeOption ? activeOption.zaloPhoneDigits : reminder!.zaloPhoneDigits;
+  const activeDefaultMessage = activeOption ? activeOption.defaultMessage : reminder!.defaultMessage;
+  const rawLastReminded = activeOption ? activeOption.lastRemindedAt : reminder!.lastRemindedAt;
+
+  const lastRemindedLabel = rawLastReminded
+    ? new Date(rawLastReminded).toLocaleString("vi-VN", {
         hour: "2-digit",
         minute: "2-digit",
         day: "2-digit",
@@ -43,17 +65,37 @@ export function BoWaitingReminderButton({ lc, compact = false }: Props) {
 
   const openModal = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setMessageText(reminder.defaultMessage);
+    if (useMultiSelector) {
+      const defaultOpt =
+        (reminder ? mayOptions.find((o) => o.component === reminder.waitingComponent) : undefined) ||
+        mayOptions.find((o) => o.status !== "hoan_thanh" && o.status !== "cho_qc") ||
+        mayOptions[0];
+      if (defaultOpt) {
+        setSelectedComponent(defaultOpt.component);
+        setMessageText(defaultOpt.defaultMessage);
+      }
+    } else if (reminder) {
+      setMessageText(reminder.defaultMessage);
+    }
     setCopied(false);
     setOpen(true);
   };
 
+  const handleSelectOption = (component: "ao" | "quan") => {
+    setSelectedComponent(component);
+    const nextOpt = mayOptions.find((o) => o.component === component);
+    if (nextOpt) {
+      setMessageText(nextOpt.defaultMessage);
+      setCopied(false);
+    }
+  };
+
   const handleCopyMessage = async () => {
-    const text = messageText || reminder.defaultMessage;
+    const text = messageText || activeDefaultMessage;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      toast.success("Đã sao chép tin nhắn hỏi hàng gia công");
+      toast.success("Đã sao chép tin nhắn hỏi tiến độ");
       setTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("Không sao chép được tự động, anh hãy bôi đen và copy nội dung trên.");
@@ -62,21 +104,26 @@ export function BoWaitingReminderButton({ lc, compact = false }: Props) {
 
   const handleMarkReminded = () => {
     const nowIso = new Date().toISOString();
-    capNhatCongDoan(lc.id, reminder.waitingPC.id, {
+    capNhatCongDoan(lc.id, activePC.id, {
       ngayNhacGiaCong: nowIso,
     } as any);
     if (currentUser) {
       logWorkflow(
         currentUser,
         "update",
-        `Nhắc gia công ${targetText} (${reminder.contractorName}) - ${lc.id}`,
+        `Nhắc gia công ${targetText} (${activeContractor}) - ${lc.id}`,
         lc.id,
-        { module: "gia-cong-ngoai", newValue: { pcId: reminder.waitingPC.id, ngayNhacGiaCong: nowIso } }
+        { module: "gia-cong-ngoai", newValue: { pcId: activePC.id, ngayNhacGiaCong: nowIso } }
       );
     }
-    toast.success(`Đã ghi nhận nhắc gia công ${targetText} (${reminder.contractorName})`);
+    toast.success(`Đã ghi nhận nhắc gia công ${targetText} (${activeContractor})`);
     setOpen(false);
   };
+
+  const buttonLabel = useMultiSelector ? "Nhắc nhở gia công" : `Nhắc gia công ${targetText}`;
+  const buttonTooltip = useMultiSelector
+    ? `Nhắc tiến độ gia công May Áo / May Quần cho lệnh ${lc.id}`
+    : `${reminder!.arrivedLabel}. Bấm để liên hệ gia công ${targetText}: ${activeContractor}`;
 
   return (
     <>
@@ -88,10 +135,10 @@ export function BoWaitingReminderButton({ lc, compact = false }: Props) {
             ? "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
             : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-xs transition-all whitespace-nowrap active:scale-95 shrink-0"
         }
-        title={`${reminder.arrivedLabel}. Bấm để liên hệ gia công ${targetText}: ${reminder.contractorName}`}
+        title={buttonTooltip}
       >
         <BellRing className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-        <span>Nhắc gia công {targetText}</span>
+        <span>{buttonLabel}</span>
         {lastRemindedLabel && !compact && (
           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-200/70 text-amber-900">
             Đã nhắc
@@ -116,7 +163,7 @@ export function BoWaitingReminderButton({ lc, compact = false }: Props) {
                   </div>
                   <div>
                     <h3 className="text-sm font-black text-slate-900">
-                      Nhắc gia công {targetText} — {lc.id}
+                      {useMultiSelector ? `Nhắc nhở gia công (${targetText})` : `Nhắc gia công ${targetText}`} — {lc.id}
                     </h3>
                     <p className="text-xs font-semibold text-amber-800">
                       {lc.maSP} · {lc.tenSP}
@@ -133,30 +180,68 @@ export function BoWaitingReminderButton({ lc, compact = false }: Props) {
               </div>
 
               <div className="p-5 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
-                    ✅ {reminder.arrivedLabel}
+                {useMultiSelector ? (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-700">Chọn xưởng gia công cần hỏi tiến độ:</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {mayOptions.map((opt) => {
+                        const isSelected = activeOption?.component === opt.component;
+                        const statusText = !opt.ready
+                          ? "Đang In/Thêu"
+                          : TRANG_THAI_CD_LABELS[opt.status] || opt.status;
+                        return (
+                          <button
+                            key={opt.component}
+                            type="button"
+                            onClick={() => handleSelectOption(opt.component)}
+                            className={`text-left p-3 rounded-xl border-2 transition-all ${
+                              isSelected
+                                ? "border-amber-500 bg-amber-50/90 shadow-xs"
+                                : "border-slate-200 bg-white hover:border-amber-300"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5 mb-1">
+                              <span className="text-xs font-black text-slate-900">
+                                {opt.component === "ao" ? "👕" : "👖"} {opt.label}
+                              </span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                {statusText}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-semibold text-slate-600 truncate">
+                              {opt.contractorName}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold">
-                    ⏳ {reminder.waitingLabel}
+                ) : reminder ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                      ✅ {reminder.arrivedLabel}
+                    </div>
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                      ⏳ {reminder.waitingLabel}
+                    </div>
                   </div>
-                </div>
+                ) : null}
 
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-500 font-semibold">Đơn vị gia công {targetText}:</span>
-                    <span className="font-black text-slate-900 text-right">{reminder.contractorName}</span>
+                    <span className="font-black text-slate-900 text-right">{activeContractor}</span>
                   </div>
-                  {reminder.contactPerson && (
+                  {activeContactPerson && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-slate-500 font-semibold">Người liên hệ:</span>
-                      <span className="font-bold text-slate-800">{reminder.contactPerson}</span>
+                      <span className="font-bold text-slate-800">{activeContactPerson}</span>
                     </div>
                   )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-500 font-semibold">Số điện thoại:</span>
                     <span className="font-mono font-black text-sky-700">
-                      {reminder.phone || "Chưa cập nhật SĐT"}
+                      {activePhone || "Chưa cập nhật SĐT"}
                     </span>
                   </div>
                   {lastRemindedLabel && (
@@ -167,17 +252,17 @@ export function BoWaitingReminderButton({ lc, compact = false }: Props) {
                   )}
                 </div>
 
-                {reminder.phone && (
+                {activePhone && (
                   <div className="flex flex-wrap gap-2">
                     <a
-                      href={`tel:${reminder.zaloPhoneDigits || reminder.phone}`}
+                      href={`tel:${activeZaloDigits || activePhone}`}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors"
                     >
-                      <Phone className="w-3.5 h-3.5" /> Gọi {reminder.phone}
+                      <Phone className="w-3.5 h-3.5" /> Gọi {activePhone}
                     </a>
-                    {reminder.zaloPhoneDigits && (
+                    {activeZaloDigits && (
                       <a
-                        href={`https://zalo.me/${reminder.zaloPhoneDigits}`}
+                        href={`https://zalo.me/${activeZaloDigits}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs transition-colors"

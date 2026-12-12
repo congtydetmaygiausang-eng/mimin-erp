@@ -306,3 +306,114 @@ export function summarizeBoMayBranches(
 
   return { ao, quan, badgeText, badgeTone };
 }
+
+export interface BoOutsourceReminderOption {
+  component: "ao" | "quan";
+  label: string;
+  pc: CongDoanItem;
+  contractorName: string;
+  contactPerson?: string;
+  phone?: string;
+  zaloPhoneDigits?: string;
+  status: TrangThaiCongDoan;
+  ready: boolean;
+  lastRemindedAt?: string;
+  defaultMessage: string;
+}
+
+/**
+ * Danh sách tùy chọn nhắc nhở tiến độ gia công May Áo & May Quần cho đơn Hàng Bộ.
+ * Hiển thị khi đơn Hàng Bộ còn ít nhất 1 vế chưa hoàn thành tại Tổ May/QC.
+ */
+export function resolveBoOutsourceReminderOptions(
+  lc: LenhCat,
+  nhanSuList: ContactRecord[] = []
+): BoOutsourceReminderOption[] {
+  if (!lc || lc.daAn || lc.trangThai === "HoanThanh" || lc.trangThai === "Nhap") return [];
+  if (!laHangBo(lc)) return [];
+
+  const summary = summarizeBoMayBranches(lc, nhanSuList);
+  if (!summary) return [];
+
+  const branches = [summary.ao, summary.quan];
+  const anyUnfinished = branches.some((b) => b.status !== "hoan_thanh");
+  if (!anyUnfinished) return [];
+
+  return branches.map((branch) => {
+    const contact = resolveContractorContact(branch.pc, nhanSuList);
+    const boPhanText = branch.component === "ao" ? "May Áo" : "May Quần";
+    const slCho = branch.pc.soLuong || lc.tongSLThucTe || lc.tongSL || 0;
+    const hanGiaoText = lc.hanHoanThanh ? `, hạn giao ${lc.hanHoanThanh}` : "";
+    const greetingName = contact.contactPerson || contact.contractorName;
+    return {
+      component: branch.component,
+      label: `Gia công ${boPhanText}`,
+      pc: branch.pc,
+      contractorName: branch.contractorName || contact.contractorName,
+      contactPerson: contact.contactPerson,
+      phone: contact.phone,
+      zaloPhoneDigits: normalizePhoneDigits(contact.phone),
+      status: branch.status,
+      ready: branch.ready,
+      lastRemindedAt: (branch.pc as CongDoanItem & { ngayNhacGiaCong?: string }).ngayNhacGiaCong,
+      defaultMessage: `Chào anh/chị (${greetingName}), bên Mimin ERP hỏi tiến độ lệnh ${lc.id} (${lc.maSP || ""} - ${lc.tenSP || ""}), phần ${boPhanText} (${slCho.toLocaleString("vi-VN")} SP${hanGiaoText}) bên xưởng làm tới đâu rồi ạ?`,
+    };
+  });
+}
+
+export interface BoQcBranchDetail extends BoMayBranchDetail {
+  arrived: boolean;
+  checked: boolean;
+  waitingCheck: boolean;
+  qcLabel: string;
+}
+
+export interface BoQcBranchesSummary {
+  ao: BoQcBranchDetail;
+  quan: BoQcBranchDetail;
+  bothDelivered: boolean;
+  allChecked: boolean;
+}
+
+/**
+ * Tóm tắt tình trạng đã về QC / chưa về QC / đã kiểm Đạt của 2 vế Áo & Quần ở tab QC.
+ * Cho phép QC kiểm tra trước vế đã về (VD: Quần) và báo rõ vế còn lại chưa về QC.
+ */
+export function summarizeBoQcBranches(
+  lc: LenhCat,
+  nhanSuList: ContactRecord[] = []
+): BoQcBranchesSummary | null {
+  const maySummary = summarizeBoMayBranches(lc, nhanSuList);
+  if (!maySummary) return null;
+
+  const toQcDetail = (b: BoMayBranchDetail): BoQcBranchDetail => {
+    const arrived = b.status === "cho_qc" || b.status === "co_loi" || b.status === "hoan_thanh";
+    const checked = b.status === "hoan_thanh";
+    const waitingCheck = b.status === "cho_qc" || b.status === "co_loi";
+    const qcLabel = checked
+      ? "Đã kiểm Đạt"
+      : b.status === "co_loi"
+      ? "Đang sửa lỗi"
+      : b.status === "cho_qc"
+      ? "Đã về QC"
+      : b.ready
+      ? "Chưa về (Đang may)"
+      : `Chưa về (${b.waitingPrereqLabels.join(" / ") || "Đang In/Thêu"})`;
+    return {
+      ...b,
+      arrived,
+      checked,
+      waitingCheck,
+      qcLabel,
+    };
+  };
+
+  const ao = toQcDetail(maySummary.ao);
+  const quan = toQcDetail(maySummary.quan);
+  return {
+    ao,
+    quan,
+    bothDelivered: ao.arrived && quan.arrived,
+    allChecked: ao.checked && quan.checked,
+  };
+}

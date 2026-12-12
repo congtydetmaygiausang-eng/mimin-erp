@@ -153,7 +153,18 @@ export function canStageTransferReady(args: {
       const allDelivered = checkPCs.every(
         (p) => p.trangThaiCD === "cho_qc" || p.trangThaiCD === "hoan_thanh"
       );
-      if (!allDelivered) return false;
+      if (allDelivered) {
+        return checkPCs.every((p) => {
+          const sum = tongHopChuyenKhauTheoMau(lc, p);
+          return sum.ok && sum.daNhapDuMau;
+        });
+      }
+      // Hàng Bộ về 1 vế trước (VD: Quần cho_qc, Áo đang may): cho QC kiểm xong vế đã về
+      return checkPCs.some((p) => {
+        if (p.trangThaiCD !== "cho_qc" && p.trangThaiCD !== "co_loi") return false;
+        const sum = tongHopChuyenKhauTheoMau(lc, p);
+        return sum.ok && sum.daNhapDuMau;
+      });
     }
     return checkPCs.every((p) => {
       const sum = tongHopChuyenKhauTheoMau(lc, p);
