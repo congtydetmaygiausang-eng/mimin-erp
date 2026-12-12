@@ -777,6 +777,7 @@ export default function LenhCatPage() {
           throw saveErr;
         }
       }
+      await syncInventoryWithSupabase().catch(() => {});
 
       const exportedList = [...stockResult.daXuatVai, ...stockResult.daXuatPhuLieu];
       if (exportedList.length > 0) {
@@ -809,6 +810,7 @@ export default function LenhCatPage() {
         await refundRes.rollback();
         throw saveErr;
       }
+      await syncInventoryWithSupabase().catch(() => {});
       const refundedList = [...refundRes.daHoanVai, ...refundRes.daHoanPhuLieu];
       toast.success(
         refundedList.length > 0
