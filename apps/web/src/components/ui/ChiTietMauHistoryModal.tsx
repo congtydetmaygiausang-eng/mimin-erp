@@ -9,7 +9,7 @@ import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/li
 import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches } from "@/lib/bo-delivery-status";
-import { applyStageColorEntries } from "@/lib/stage-color-input";
+import { applyStageColorEntries, filterMeaningfulStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
 
 interface Props {
@@ -40,7 +40,16 @@ function tongSizes(sizes: { size: string; sl: number }[] | undefined) {
 
 export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, currentPCs, onSave, onSaveBatch, historyStage, onNextColor, transferTargetStagePC, onCompleteStage }: Props) {
   const [saving, setSaving] = useState(false);
-  const [hasEditedCurrent, setHasEditedCurrent] = useState(false);
+  const [editedStageIds, setEditedStageIds] = useState<Set<string>>(() => new Set());
+  const hasEditedCurrent = editedStageIds.size > 0;
+  const markStageEdited = (pcId: string) => {
+    setEditedStageIds(prev => {
+      if (prev.has(pcId)) return prev;
+      const next = new Set(prev);
+      next.add(pcId);
+      return next;
+    });
+  };
   // Chi tiết theo size cho các khâu hiện tại (editable)
   const [sizeInputs, setSizeInputs] = useState<Record<string, { size: string; sl: number }[]>>({});
   // SL Nhận (tổng, editable) cho các khâu hiện tại
@@ -137,7 +146,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
 
       setSizeInputs(newSizeInputs);
       setNhanInputs(newNhanInputs);
-      setHasEditedCurrent(false);
+      setEditedStageIds(new Set());
     }
   }, [isOpen, lc.id, mau?.ten, resolvedMauIndex, currentPCKey]);
 
@@ -148,7 +157,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     .filter(pc => !currentPCs.some(current => current.id === pc.id));
 
   const handleSizeChange = (pcId: string, sizeIdx: number, sl: number) => {
-    setHasEditedCurrent(true);
+    markStageEdited(pcId);
     setSizeInputs(prev => {
       const next = { ...prev, [pcId]: [...(prev[pcId] || [])] };
       if (next[pcId][sizeIdx]) next[pcId][sizeIdx] = { ...next[pcId][sizeIdx], sl };
@@ -183,8 +192,14 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
 
   // Chỉ hiện nút Chuyển khâu khi người dùng ĐÃ nhập xong đủ SL cho tất cả các màu của khâu hiện tại
   // (Riêng Hàng Bộ có nhánh song song May Áo/May Quần hoặc In+Thêu hoặc QC về 1 vế trước: cho phép xác nhận từng vế đã nhập đủ màu)
-  const draftEntriesPreview = buildDraftEntries();
-  const draftLcPreview = currentPCs.length > 0 ? applyStageColorEntries(lc, draftEntriesPreview).lc : lc;
+  const draftEntriesPreview = filterMeaningfulStageColorEntries({
+    entries: buildDraftEntries(),
+    currentPCs,
+    editedStageIds,
+    mauIdx: currentMauIndex,
+    tenMau: mau.ten,
+  });
+  const draftLcPreview = draftEntriesPreview.length > 0 ? applyStageColorEntries(lc, draftEntriesPreview).lc : lc;
   const isParallelBranchStage = historyStage === "may" || historyStage === "in_theu" || historyStage === "in-theu";
   const pendingQcPCs =
     historyStage === "qc"
@@ -225,14 +240,30 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     allColorsComplete &&
     (historyStage !== "qc" || !nextMau || !onNextColor || isPartialQcMode);
 
+  const hasInvalidDraftEntries = (entries: StageColorEntry[]) =>
+    entries.some(
+      ({ data }) =>
+        data.soLuongNhan < 0 ||
+        (data.sizes || []).some(size => size.sl < 0) ||
+        data.soLuongDat > data.soLuongNhan
+    );
+
   const handleSaveAll = async (options?: { background?: boolean }): Promise<boolean> => {
-    const entries = buildDraftEntries();
-    if (entries.some(({ data }) => data.soLuongNhan < 0 || data.sizes.some(size => size.sl < 0)
-      || data.soLuongDat > data.soLuongNhan)) {
+    const entries = filterMeaningfulStageColorEntries({
+      entries: buildDraftEntries(),
+      currentPCs,
+      editedStageIds,
+      mauIdx: currentMauIndex,
+      tenMau: mau.ten,
+    });
+    if (entries.length === 0) return true;
+    if (hasInvalidDraftEntries(entries)) {
       window.alert("Số lượng phải không âm và tổng Đạt không được lớn hơn SL Nhận.");
       return false;
     }
-    const zeroStages = entries.filter(({ data }) => data.soLuongNhan > 0 && data.soLuongDat === 0);
+    const zeroStages = entries.filter(
+      ({ pcId, data }) => editedStageIds.has(pcId) && data.soLuongNhan > 0 && data.soLuongDat === 0
+    );
     if (zeroStages.length > 0) {
       const stageNames = zeroStages.map(e => currentPCs.find(p => p.id === e.pcId)?.tenCongDoan || "Khâu này").join(", ");
       const msg = `Khâu [${stageNames}] có Tổng Đạt bằng 0. Toàn bộ SL Nhận của khâu này sẽ bị ghi là LỖI. Anh có chắc muốn lưu không?`;
@@ -263,9 +294,18 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     if (saving || !onCompleteStage || !transferPC) return;
     setSaving(true);
     try {
-      const entries = buildDraftEntries();
-      if (entries.some(({ data }) => data.soLuongNhan < 0 || data.sizes.some(size => size.sl < 0)
-        || data.soLuongDat > data.soLuongNhan)) {
+      const entries = filterMeaningfulStageColorEntries({
+        entries: buildDraftEntries(),
+        currentPCs,
+        editedStageIds,
+        mauIdx: currentMauIndex,
+        tenMau: mau.ten,
+      });
+      if (entries.length === 0) {
+        window.alert("Chưa có số lượng nhập cho khâu hiện tại.");
+        return;
+      }
+      if (hasInvalidDraftEntries(entries)) {
         window.alert("Số lượng phải không âm và tổng Đạt không được lớn hơn SL Nhận.");
         return;
       }
@@ -644,7 +684,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                                   templateSizes: sizes,
                                 });
                                 if (cascaded.slNhan <= 0) return;
-                                setHasEditedCurrent(true);
+                                markStageEdited(pc.id);
                                 setSizeInputs(prev => ({ ...prev, [pc.id]: cascaded.sizes }));
                                 setNhanInputs(prev => ({ ...prev, [pc.id]: cascaded.slNhan }));
                               }}
@@ -667,7 +707,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                                   templateSizes: sizes,
                                 });
                                 if (prefilled.slNhan <= 0) return;
-                                setHasEditedCurrent(true);
+                                markStageEdited(pc.id);
                                 setSizeInputs(prev => ({ ...prev, [pc.id]: prefilled.sizes }));
                                 setNhanInputs(prev => ({ ...prev, [pc.id]: prefilled.slNhan }));
                               }}
@@ -724,19 +764,39 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                             className="w-full bg-white border border-sky-200 rounded-xl px-4 py-2 text-sky-900 font-black text-2xl focus:ring-2 focus:ring-sky-500/30 outline-none transition-shadow shadow-sm"
                             value={soLuongNhan || ""}
                             onChange={e => {
-                              setHasEditedCurrent(true);
+                              markStageEdited(pc.id);
                               setNhanInputs(prev => ({ ...prev, [pc.id]: parseInt(e.target.value) || 0 }));
                             }}
                           />
                         </div>
-                        <div className="flex-1 bg-rose-50/50 border border-rose-100 rounded-2xl p-4 flex flex-col justify-center">
-                          <label className="block text-[10px] uppercase font-black tracking-widest text-rose-500/80 mb-2 flex items-center gap-1.5">
-                            <AlertTriangle className="w-3.5 h-3.5" /> SL Lỗi (Tự tính)
-                          </label>
-                          <div className="w-full bg-white border border-rose-200 rounded-xl px-4 py-2.5 text-rose-700 font-black text-2xl shadow-sm flex items-center">
-                            {soLuongLoi.toLocaleString()}
-                          </div>
-                        </div>
+                        {(() => {
+                          const wasSavedCard = Boolean(findColorEntryByIdxOrName(pc.chiTietMau, currentMauIndex, mau.ten));
+                          const isUntouchedBlank =
+                            productionStageRank(pc) > 0 &&
+                            tongDat === 0 &&
+                            !wasSavedCard &&
+                            !editedStageIds.has(pc.id);
+                          return (
+                            <div className={`flex-1 rounded-2xl p-4 flex flex-col justify-center border ${
+                              isUntouchedBlank
+                                ? "bg-slate-50/70 border-slate-200"
+                                : "bg-rose-50/50 border-rose-100"
+                            }`}>
+                              <label className={`block text-[10px] uppercase font-black tracking-widest mb-2 flex items-center gap-1.5 ${
+                                isUntouchedBlank ? "text-slate-500" : "text-rose-500/80"
+                              }`}>
+                                <AlertTriangle className="w-3.5 h-3.5" /> SL Lỗi (Tự tính)
+                              </label>
+                              <div className={`w-full bg-white rounded-xl px-4 py-2.5 font-black shadow-sm flex items-center border ${
+                                isUntouchedBlank
+                                  ? "border-slate-200 text-slate-400 text-sm"
+                                  : "border-rose-200 text-rose-700 text-2xl"
+                              }`}>
+                                {isUntouchedBlank ? "Chưa nhập SL (chưa tính lỗi)" : soLuongLoi.toLocaleString()}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                       </>
                     )}

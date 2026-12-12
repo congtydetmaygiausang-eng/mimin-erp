@@ -2004,6 +2004,20 @@ export function LenhCatListView({
                                 ? "✓ Kiểm xong (Quần)"
                                 : "✓ Kiểm xong (Áo)"
                               : null;
+                            const partialMayText = (() => {
+                              if (stage !== "may" || !boMaySummary) return null;
+                              const qSum = boMaySummary.quan.ready && boMaySummary.quan.status === "dang_lam"
+                                ? tongHopChuyenKhauTheoMau(lc, boMaySummary.quan.pc)
+                                : null;
+                              const aSum = boMaySummary.ao.ready && boMaySummary.ao.status === "dang_lam"
+                                ? tongHopChuyenKhauTheoMau(lc, boMaySummary.ao.pc)
+                                : null;
+                              const qReady = Boolean(qSum && qSum.ok && qSum.daNhapDuMau);
+                              const aReady = Boolean(aSum && aSum.ok && aSum.daNhapDuMau);
+                              if (qReady && !aReady) return "→ QC (Quần)";
+                              if (aReady && !qReady) return "→ QC (Áo)";
+                              return null;
+                            })();
                             return (
                               <button
                                 onClick={() => onTransferStageClick!(lc)}
@@ -2015,12 +2029,14 @@ export function LenhCatListView({
                                 title={
                                   isPartialQc
                                     ? "Chốt kiểm Đạt cho phần đã về QC, đợi phần còn lại về kiểm tiếp"
+                                    : partialMayText
+                                    ? `Chuyển riêng ${partialMayText.includes("Quần") ? "Quần" : "Áo"} sang QC`
                                     : `Chuyển sang khâu kế tiếp: ${nextInfo?.label || "Khâu sau"}`
                                 }
                               >
                                 <ArrowRight className="w-3 h-3 shrink-0" />
                                 <span className="truncate">
-                                  {partialQcText || (nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu")}
+                                  {partialQcText || partialMayText || (nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu")}
                                 </span>
                               </button>
                             );

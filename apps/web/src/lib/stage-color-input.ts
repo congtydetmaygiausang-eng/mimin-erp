@@ -1,4 +1,5 @@
 import type { LenhCat } from "./data/lenh-cat-store";
+import { findColorEntryByIdxOrName } from "./in-theu-logic";
 
 export interface StageColorEntry {
   pcId: string;
@@ -11,6 +12,28 @@ export interface StageColorEntry {
     soLuongLoi: number;
     sizes?: { size: string; sl: number }[];
   };
+}
+
+/**
+ * Lọc các entry thực sự có số liệu hoặc được người dùng chỉnh sửa trực tiếp.
+ * Với Hàng Bộ (VD: May Quần đã xong 150 còn May Áo đang may chưa giao), bỏ qua
+ * card chưa chạm tới có Tổng Đạt = 0 để không báo lỗi oan hay ghi nhầm 150 lỗi vào May Áo.
+ */
+export function filterMeaningfulStageColorEntries(args: {
+  entries: StageColorEntry[];
+  currentPCs: Array<{ id: string; chiTietMau?: Array<{ mau?: string; mauIdx?: number }> }>;
+  editedStageIds: ReadonlySet<string>;
+  mauIdx: number;
+  tenMau: string;
+}): StageColorEntry[] {
+  const { entries, currentPCs, editedStageIds, mauIdx, tenMau } = args;
+  return entries.filter((entry) => {
+    if (entry.data.soLuongDat > 0) return true;
+    if (editedStageIds.has(entry.pcId)) return true;
+    const pc = currentPCs.find((p) => p.id === entry.pcId);
+    const wasSavedBefore = Boolean(findColorEntryByIdxOrName(pc?.chiTietMau, mauIdx, tenMau));
+    return wasSavedBefore;
+  });
 }
 
 // Replace the saved color, then total each stage independently.
