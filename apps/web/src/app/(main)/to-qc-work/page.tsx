@@ -16,6 +16,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import { applyStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
 import { useSession } from "@/components/session-provider";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
+import { findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 
 const LOAI_LOI_OPTIONS = [
   "Lỗi rập / kích thước", "Lỗi đường may", "Lỗi vải (lủng, rách)",
@@ -184,14 +185,14 @@ export default function UiQCPage() {
     const ds = (lc.dsMau || []) as MauVai[];
     let hasAnySizeInput = false;
 
-    const perMau = ds.map((mau) => {
+    const perMau = ds.map((mau, mauIdx) => {
       let aoSizes = mau.tyLeSizeChiTiet?.[idAo];
       let quanSizes = mau.tyLeSizeChiTiet?.[idQuan];
       const catSizes = mau.tyLeSizeChiTiet?.["cat"] || [];
 
       if (!aoSizes || aoSizes.length === 0) {
         if (kbAo.daKhaiBao) {
-          const mauDecl = mayAoPC?.chiTietMau?.find((c: any) => c.mau === mau.ten);
+          const mauDecl = findColorEntryByIdxOrName<any>(mayAoPC?.chiTietMau, mauIdx, mau.ten);
           aoSizes = scaleCatSizesToQty(catSizes, mauDecl ? (Number(mauDecl.soLuongDat) || 0) : kbAo.slDat);
         } else {
           aoSizes = catSizes;
@@ -199,7 +200,7 @@ export default function UiQCPage() {
       }
       if (!quanSizes || quanSizes.length === 0) {
         if (kbQuan.daKhaiBao) {
-          const mauDecl = mayQuanPC?.chiTietMau?.find((c: any) => c.mau === mau.ten);
+          const mauDecl = findColorEntryByIdxOrName<any>(mayQuanPC?.chiTietMau, mauIdx, mau.ten);
           quanSizes = scaleCatSizesToQty(catSizes, mauDecl ? (Number(mauDecl.soLuongDat) || 0) : kbQuan.slDat);
         } else {
           quanSizes = catSizes;
@@ -212,6 +213,7 @@ export default function UiQCPage() {
 
       return {
         mau,
+        mauIdx,
         ket: ghepAoQuanTheoSize(aoSizes, quanSizes),
       };
     });
@@ -264,20 +266,36 @@ export default function UiQCPage() {
           tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [qcPC.id]: maySizes }
         };
       });
-      await suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
-
-      const chiTietMauQC = scaleChiTietMauByTarget(mayPC?.chiTietMau, slQC, slQCLoi, lc.dsMau);
-
-      capNhatCongDoan(lc.id, qcPC.id, {
-        trangThaiCD: "hoan_thanh",
-        soLuongHoanThanh: slQC,
-        soLuongDatCuoi: slQC,
-        soLuongLoi: slQCLoi,
-        chiTietMau: chiTietMauQC,
-        bangChungURLs: bangChungURLs || [],
-        chuKy: chuKy || "",
-        lichSuNhapSL: [{ ngay: today, loai: "qc_dat", soLuong: slQC, nguoiNhap: user?.name, ghiChu: "QC hoàn tất toàn bộ" }],
-      } as any);
+      const chiTietMauQC = scaleChiTietMauByTarget(mayPC?.chiTietMau, slQC, slQCLoi, newDsMau);
+      const nextPhanCong = (lc.phanCong || []).map((p: any) =>
+        p.id === qcPC.id
+          ? {
+              ...p,
+              trangThaiCD: "hoan_thanh" as const,
+              soLuongHoanThanh: slQC,
+              soLuongDatCuoi: slQC,
+              soLuongLoi: slQCLoi,
+              chiTietMau: chiTietMauQC,
+              ngayHoanThanh: today,
+              bangChungURLs: bangChungURLs || [],
+              chuKy: chuKy || "",
+              lichSuNhapSL: [...(p.lichSuNhapSL || []), { ngay: today, loai: "qc_dat" as const, soLuong: slQC, nguoiNhap: user?.name, ghiChu: "QC hoàn tất toàn bộ" }],
+            }
+          : p
+      );
+      await suaLenhCat(lc.id, { dsMau: newDsMau, phanCong: nextPhanCong }, user as any);
+      if (qcPC.nguoiMa) {
+        upsertTuLenhCat({
+          lenhCatId: lc.id,
+          congDoan: qcPC.tenCongDoan || "Gia công",
+          nguoiMa: qcPC.nguoiMa,
+          nguoiTen: qcPC.nguoiTen || "Chưa rõ",
+          donGia: qcPC.donGia || 0,
+          soLuongGiao: slQC,
+          ngayGiao: qcPC.ngayNhanViec,
+          daThanhToan: qcPC.daThanhToan || 0,
+        });
+      }
       toast.success(`🎉 Lệnh cắt ${lc.id} đã hoàn tất QC. Chuyển sang Hoàn Thiện!`);
       return;
     }
@@ -290,8 +308,8 @@ export default function UiQCPage() {
       return;
     }
 
-    const newDsMau: MauVai[] = (lc.dsMau || []).map((mau) => {
-      const found = perMau.find((x) => x.mau.ten === mau.ten);
+    const newDsMau: MauVai[] = (lc.dsMau || []).map((mau, idx) => {
+      const found = perMau.find((x) => x.mauIdx === idx);
       if (!found) return mau;
       return {
         ...mau,
@@ -300,24 +318,43 @@ export default function UiQCPage() {
         quanDuTheoSize: found.ket.quanDuSizes,
       };
     });
-    await suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
 
     const chiTietMauQC = perMau.map((x) => ({
       mau: x.mau.ten,
+      mauIdx: x.mauIdx,
       soLuongNhan: x.ket.tongGhep,
       soLuongDat: x.ket.tongGhep,
       soLuongLoi: 0,
     }));
 
-    capNhatCongDoan(lc.id, qcPC.id, {
-      trangThaiCD: "hoan_thanh",
-      soLuongHoanThanh: tongGhep,
-      soLuongDatCuoi: tongGhep,
-      chiTietMau: chiTietMauQC,
-      bangChungURLs: bangChungURLs || [],
-      chuKy: chuKy || "",
-      lichSuNhapSL: [{ ngay: today, loai: "qc_dat", soLuong: tongGhep, nguoiNhap: user?.name, ghiChu: "QC xác nhận Ghép Bộ theo size thành công" }],
-    } as any);
+    const nextPhanCong = (lc.phanCong || []).map((p: any) =>
+      p.id === qcPC.id
+        ? {
+            ...p,
+            trangThaiCD: "hoan_thanh" as const,
+            soLuongHoanThanh: tongGhep,
+            soLuongDatCuoi: tongGhep,
+            chiTietMau: chiTietMauQC,
+            ngayHoanThanh: today,
+            bangChungURLs: bangChungURLs || [],
+            chuKy: chuKy || "",
+            lichSuNhapSL: [...(p.lichSuNhapSL || []), { ngay: today, loai: "qc_dat" as const, soLuong: tongGhep, nguoiNhap: user?.name, ghiChu: "QC xác nhận Ghép Bộ theo size thành công" }],
+          }
+        : p
+    );
+    await suaLenhCat(lc.id, { dsMau: newDsMau, phanCong: nextPhanCong }, user as any);
+    if (qcPC.nguoiMa) {
+      upsertTuLenhCat({
+        lenhCatId: lc.id,
+        congDoan: qcPC.tenCongDoan || "Gia công",
+        nguoiMa: qcPC.nguoiMa,
+        nguoiTen: qcPC.nguoiTen || "Chưa rõ",
+        donGia: qcPC.donGia || 0,
+        soLuongGiao: tongGhep,
+        ngayGiao: qcPC.ngayNhanViec,
+        daThanhToan: qcPC.daThanhToan || 0,
+      });
+    }
     const nextInfo = congDoanKeTiep(lc, qcPC);
     toast.success(`🎉 Lệnh cắt ${lc.id} đã ghép Bộ xong (${tongGhep} bộ). Chuyển sang ${nextInfo.label}!`);
   }
@@ -421,8 +458,8 @@ export default function UiQCPage() {
           toast.error(`Chưa thể Ghép Bộ: màu ${chuaSanSang.join(", ")} chưa đủ dữ liệu Áo & Quần.`);
           return false;
         }
-        nextDsMau = nextDsMau.map((mau) => {
-          const found = perMau.find((x) => x.mau.ten === mau.ten);
+        nextDsMau = nextDsMau.map((mau, idx) => {
+          const found = perMau.find((x) => x.mauIdx === idx);
           if (!found) return mau;
           return {
             ...mau,
@@ -439,6 +476,7 @@ export default function UiQCPage() {
           const nhanMau = x.ket.tongGhep;
           return {
             mau: x.mau.ten,
+            mauIdx: x.mauIdx,
             soLuongNhan: nhanMau,
             soLuongDat: x.ket.tongGhep,
             soLuongLoi: 0,
@@ -548,41 +586,80 @@ export default function UiQCPage() {
       ghiChu: ghiChu[key] || undefined,
     }];
 
-    // soLuongDatCuoi = đạt tạm cũ + đạt lần này → trigger upsertTuLenhCat → Công Nợ
-    capNhatCongDoan(lc.id, pc.id, {
-      trangThaiCD: "hoan_thanh",
-      soLuongHoanThanh: slDatTichLuy,
-      soLuongDatCuoi: slDatTichLuy,
-      soLuongLoi: slLoi,
-      soLuongPhePham: slLoi,
-      lichSuQC: newLichSuQC,
-      lichSuNhapSL: [{ ngay: today, nguoiNhap: user?.name, soLuong: slDat, loai: "qc_dat", ghiChu: `QC lần ${lanKiem} – Hoàn tất (tích lũy ${slDatTichLuy} SP → Cộng CN)` }],
-    } as any);
-
     const mayPCs = lc.phanCong?.filter((p: any) => isMayStage(p)) || [];
     const isBo = laHangBo(lc) || mayPCs.length > 1;
     const qcPC = lc.phanCong?.find((p: any) => isQCStage(p));
-    
-    // Nếu không phải hàng bộ, copy bảng size & scale đúng chiTietMau theo slDatTichLuy / slLoi sang QC
+
+    let nextDsMau: MauVai[] | undefined;
+    let chiTietMauQC: any[] | undefined;
     if (!isBo && qcPC) {
-      const newDsMau = (lc.dsMau || []).map((mau: any) => {
+      nextDsMau = (lc.dsMau || []).map((mau: any) => {
         const maySizes = pc ? mau.tyLeSizeChiTiet?.[pc.id] || [] : [];
         return {
           ...mau,
           tyLeSizeChiTiet: { ...(mau.tyLeSizeChiTiet || {}), [qcPC.id]: maySizes }
         };
       });
-      await suaLenhCat(lc.id, { dsMau: newDsMau }, user as any);
-      
-      const chiTietMauQC = scaleChiTietMauByTarget(pc?.chiTietMau, slDatTichLuy, slLoi, lc.dsMau);
-      
-      capNhatCongDoan(lc.id, qcPC.id, {
-        trangThaiCD: "hoan_thanh",
-        soLuongHoanThanh: slDatTichLuy,
-        soLuongDatCuoi: slDatTichLuy,
-        soLuongLoi: slLoi,
-        chiTietMau: chiTietMauQC
-      } as any);
+      chiTietMauQC = scaleChiTietMauByTarget(pc?.chiTietMau, slDatTichLuy, slLoi, nextDsMau);
+    }
+
+    const donGiaMay = Number(pc.donGia) || 0;
+    const thanhTienMay = donGiaMay > 0 ? slDatTichLuy * donGiaMay : pc.thanhTien;
+    const conLaiMay = donGiaMay > 0 ? (thanhTienMay || 0) - (Number(pc.daThanhToan) || 0) : pc.conLai;
+
+    const nextPhanCong = (lc.phanCong || []).map((p: any) => {
+      if (p.id === pc.id) {
+        return {
+          ...p,
+          trangThaiCD: "hoan_thanh" as const,
+          soLuongHoanThanh: slDatTichLuy,
+          soLuongDatCuoi: slDatTichLuy,
+          soLuongLoi: slLoi,
+          soLuongPhePham: slLoi,
+          thanhTien: thanhTienMay,
+          conLai: conLaiMay,
+          lichSuQC: newLichSuQC,
+          ngayHoanThanh: today,
+          lichSuNhapSL: [
+            ...(p.lichSuNhapSL || []),
+            { ngay: today, nguoiNhap: user?.name, soLuong: slDat, loai: "qc_dat" as const, ghiChu: `QC lần ${lanKiem} – Hoàn tất (tích lũy ${slDatTichLuy} SP → Cộng CN)` },
+          ],
+        };
+      }
+      if (!isBo && qcPC && p.id === qcPC.id) {
+        return {
+          ...p,
+          trangThaiCD: "hoan_thanh" as const,
+          soLuongHoanThanh: slDatTichLuy,
+          soLuongDatCuoi: slDatTichLuy,
+          soLuongLoi: slLoi,
+          chiTietMau: chiTietMauQC,
+          ngayHoanThanh: today,
+        };
+      }
+      return p;
+    });
+
+    await suaLenhCat(
+      lc.id,
+      {
+        ...(nextDsMau ? { dsMau: nextDsMau } : {}),
+        phanCong: nextPhanCong,
+      },
+      user as any
+    );
+
+    if (pc.nguoiMa) {
+      upsertTuLenhCat({
+        lenhCatId: lc.id,
+        congDoan: pc.tenCongDoan || "Gia công",
+        nguoiMa: pc.nguoiMa,
+        nguoiTen: pc.nguoiTen || "Chưa rõ",
+        donGia: pc.donGia || 0,
+        soLuongGiao: slDatTichLuy,
+        ngayGiao: pc.ngayNhanViec,
+        daThanhToan: pc.daThanhToan || 0,
+      });
     }
 
     toast.success(`✅ QC Hoàn Tất: ${pc.tenCongDoan} – ${slDatTichLuy} SP đạt → Cộng vào Công Nợ${slLoi > 0 ? ` · ${slLoi} SP phế phẩm` : ""}`);

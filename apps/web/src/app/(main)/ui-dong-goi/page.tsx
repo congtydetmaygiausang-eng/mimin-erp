@@ -14,8 +14,9 @@ import { useState } from "react";
 import { CheckCircle2, Package, Box } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
-import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isUiStage } from "@/lib/production-stage-order";
+import { kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
+import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isQCStage, isUiStage } from "@/lib/production-stage-order";
 import { buildCompletedPhanCong, isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
 import { prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
@@ -78,7 +79,12 @@ export default function UiDongGoiPage() {
   async function handleChuyenKhau(lcTarget: LenhCat, forceRecordDefect = false): Promise<boolean> {
     const activePCs = getHTPC(lcTarget).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
     if (activePCs.length === 0) return false;
-    for (const pc of activePCs) {
+    const readyPCs = activePCs.filter((p: any) => sanSangChoCongDoan(lcTarget, p));
+    if (readyPCs.length === 0) {
+      toast.error("Khâu liền trước chưa hoàn thành xong nên chưa thể chuyển khâu Đóng gói.");
+      return false;
+    }
+    for (const pc of readyPCs) {
       const plan = prepareStageTransfer({
         lc: lcTarget,
         pc,
@@ -163,6 +169,7 @@ export default function UiDongGoiPage() {
     const dongGoiPCToUpdate = dongGoiPCs[0];
     const uiPCForSize = (lc.phanCong || []).find((p: any) => isUiStage(p));
     const khuyNutPCForSize = (lc.phanCong || []).find((p: any) => isKhuyNutStage(p));
+    const qcPCForSize = (lc.phanCong || []).find((p: any) => isQCStage(p));
 
     const newDsMau = dongGoiPCToUpdate
       ? [...dsMauLC].map((mau) => {
@@ -176,6 +183,8 @@ export default function UiDongGoiPage() {
               mau.tyLeSizeChiTiet?.["ui"] ||
               (khuyNutPCForSize ? mau.tyLeSizeChiTiet?.[khuyNutPCForSize.id] : undefined) ||
               mau.tyLeSizeChiTiet?.["khuy_nut"] ||
+              (qcPCForSize ? mau.tyLeSizeChiTiet?.[qcPCForSize.id] : undefined) ||
+              mau.tyLeSizeChiTiet?.["qc"] ||
               [];
           }
           return {
@@ -217,9 +226,17 @@ export default function UiDongGoiPage() {
 
     const maSPChuan = lc.maSP || lc.id;
     const newSPs: SanPhamTP[] = dsMauLC.map((m: any, idx: number) => {
-      const ct = chiTietMauAll.find((c: any) => c.mau === m.ten);
-      const sl = ct?.soLuongDat ?? Math.round((lc.tongSL || 0) / dsMauLC.length);
-      const chiTietSz = (ct?.sizes || m.phanBoSize || []) as Array<{ size: string; sl: number }>;
+      const ct = findColorEntryByIdxOrName(chiTietMauAll, idx, m.ten);
+      const resolvedMauSizes = dongGoiPCToUpdate
+        ? newDsMau?.[idx]?.tyLeSizeChiTiet?.[dongGoiPCToUpdate.id]
+        : undefined;
+      const chiTietSz = (
+        resolvedMauSizes && resolvedMauSizes.length > 0
+          ? resolvedMauSizes
+          : (ct?.sizes && ct.sizes.length > 0 ? ct.sizes : (m.phanBoSize || []))
+      ) as Array<{ size: string; sl: number }>;
+      const sumPackedSizes = chiTietSz.reduce((s, x) => s + (Number(x?.sl) || 0), 0);
+      const sl = ct?.soLuongDat ?? (sumPackedSizes > 0 ? sumPackedSizes : Math.round((lc.tongSL || 0) / dsMauLC.length));
       const strTiLeSize = chiTietSz.filter((x: any) => x.sl > 0).map((x: any) => `${x.size}:${x.sl}`).join(", ");
       const variantKey = String(m.maSKU || m.ten || idx).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]/g, "-").toUpperCase();
       const anhMau = m.img || (lc.hinhMauInTheu ? lc.hinhMauInTheu : "") || (lc.hinhAnh ? lc.hinhAnh : "") || (maSPChuan && /^M\d{2}$/i.test(maSPChuan) ? `/product-models/${maSPChuan}.png` : "");
@@ -669,7 +686,7 @@ export default function UiDongGoiPage() {
               >
                 <option value="">-- Chọn khu vực lưu trữ --</option>
                 {(() => {
-                  const isBo = nhapKhoModalLc.loaiSP?.toLowerCase().startsWith("bo");
+                  const isBo = laHangBo(nhapKhoModalLc);
                   const prefix = isBo ? "Bộ" : "Áo";
                   return ["A", "B", "C", "D", "E", "F"].map((khu) => (
                     <option key={khu} value={`${prefix} - Khu ${khu}`}>

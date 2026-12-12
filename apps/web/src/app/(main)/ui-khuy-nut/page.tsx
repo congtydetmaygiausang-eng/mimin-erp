@@ -100,7 +100,12 @@ export default function UiKhuyNutPage() {
   async function handleChuyenKhau(lcTarget: LenhCat, forceRecordDefect = false): Promise<boolean> {
     const activePCs = getHTPC(lcTarget).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
     if (activePCs.length === 0) return false;
-    for (const pc of activePCs) {
+    const readyPCs = activePCs.filter((p: any) => sanSangChoCongDoan(lcTarget, p));
+    if (readyPCs.length === 0) {
+      toast.error("Khâu liền trước chưa hoàn thành xong nên chưa thể chuyển khâu Khuy nút.");
+      return false;
+    }
+    for (const pc of readyPCs) {
       const plan = prepareStageTransfer({
         lc: lcTarget,
         pc,

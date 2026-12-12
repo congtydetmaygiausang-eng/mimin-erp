@@ -683,12 +683,22 @@ export function LenhCatListView({
     const hasStagePrimaryActions = Boolean(
       onTransferStageClick || onReceiveStageClick || extraActionLabel
     );
+    const hasExtraAction = Boolean(extraActionLabel);
+    const hasReceiveOrTransfer = Boolean(onReceiveStageClick || onTransferStageClick);
+    const hasBoBadge = stage === "in-theu" || stage === "may" || stage === "qc";
+
     const actionColWidth =
       stage === "lenh-cat"
-        ? 150
+        ? 154
+        : hasExtraAction && hasReceiveOrTransfer
+        ? 336
+        : hasExtraAction
+        ? 240
+        : hasBoBadge && hasStagePrimaryActions
+        ? 268
         : hasStagePrimaryActions
-        ? 198
-        : 152;
+        ? 236
+        : 154;
 
     if (stage === "lenh-cat") {
       return [
@@ -711,20 +721,20 @@ export function LenhCatListView({
 
     return [
       ...(selectable ? [34] : []), // Checkbox
-      34,  // # STT
-      52,  // Ảnh
-      88,  // Mã SP
-      82,  // Loại SP
-      96,  // Thương Hiệu
-      192, // Lệnh Cắt & Sản Phẩm
-      94,  // Hạn Giao
-      70,  // Kế Hoạch
-      68,  // SL Đạt / Cắt TT
-      66,  // Lỗi / Hụt
-      114, // Người phụ trách
-      98,  // Trạng Thái
-      106, // Màu Sắc
-      98,  // In / Thêu
+      32,  // # STT
+      50,  // Ảnh
+      84,  // Mã SP
+      76,  // Loại SP
+      90,  // Thương Hiệu
+      180, // Lệnh Cắt & Sản Phẩm
+      88,  // Hạn Giao
+      64,  // Kế Hoạch
+      62,  // SL Đạt / Cắt TT
+      60,  // Lỗi / Hụt
+      106, // Người phụ trách
+      92,  // Trạng Thái
+      100, // Màu Sắc
+      92,  // In / Thêu
       actionColWidth, // Thao Tác
     ];
   }, [selectable, stage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
@@ -1751,7 +1761,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* CỘT RIÊNG: LOGO IN / THÊU (Kế cột Màu Sắc) */}
-                      <td className="py-2.5 px-2.5 text-center align-middle">
+                      <td className="py-2.5 px-2 text-center align-middle overflow-hidden">
                         {logoUrl ? (
                           <div className="flex flex-col items-center justify-center">
                             <button

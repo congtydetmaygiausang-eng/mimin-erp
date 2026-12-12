@@ -123,7 +123,11 @@ export function previousProductionStages(
       }
       return cleanMauTen !== "" && (color.mau || "").trim() === cleanMauTen;
     });
+    const completedWholeStage =
+      stage.trangThaiCD === "hoan_thanh" &&
+      Number(stage.soLuongHoanThanh) > 0 &&
+      (!stage.chiTietMau || stage.chiTietMau.length === 0);
     return productionStageRank(stage) < boundary && !current.some(pc => pc.id === stage.id)
-      && (saved || sizes?.some(size => size.sl > 0));
+      && (saved || sizes?.some(size => size.sl > 0) || completedWholeStage);
   }).sort((a, b) => productionStageRank(a) - productionStageRank(b));
 }

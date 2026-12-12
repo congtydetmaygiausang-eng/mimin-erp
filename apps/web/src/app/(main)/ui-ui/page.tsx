@@ -62,7 +62,7 @@ export default function UiUiPage() {
     toast.success(`💨 Nhận hàng ủi: ${lc.id} – ${pc.tenCongDoan}`);
   }
 
-  function handleXong(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
+  async function handleXong(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
     // Bắt buộc khai báo đạt/lỗi theo màu + chặn số vượt khâu trước.
     const kiemTra = kiemTraTruocHoanThanh(lc, pc);
     if (!kiemTra.ok) {
@@ -73,7 +73,7 @@ export default function UiUiPage() {
 
     const thanhTienDat = slDat * (pc.donGia || 0);
 
-    capNhatCongDoan(lc.id, pc.id, {
+    const saved = await capNhatCongDoan(lc.id, pc.id, {
       trangThaiCD: "hoan_thanh",
       soLuongHoanThanh: slDat,
       soLuongLoi: slLoi,
@@ -82,6 +82,7 @@ export default function UiUiPage() {
       thanhTien: thanhTienDat, // Cập nhật lại công nợ theo SP đạt
       conLai: thanhTienDat - (pc.daThanhToan || 0)
     });
+    if (!saved) return;
 
     // Nếu tất cả công đoạn HT đã xong → cập nhật LC HoanThanh
     const allPCs = getHTPC(lc);
@@ -99,7 +100,12 @@ export default function UiUiPage() {
   async function handleChuyenKhau(lcTarget: LenhCat, forceRecordDefect = false): Promise<boolean> {
     const activePCs = getHTPC(lcTarget).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
     if (activePCs.length === 0) return false;
-    for (const pc of activePCs) {
+    const readyPCs = activePCs.filter((p: any) => sanSangChoCongDoan(lcTarget, p));
+    if (readyPCs.length === 0) {
+      toast.error("Khâu liền trước chưa hoàn thành xong nên chưa thể chuyển khâu Tổ Ủi.");
+      return false;
+    }
+    for (const pc of readyPCs) {
       const plan = prepareStageTransfer({
         lc: lcTarget,
         pc,
@@ -112,7 +118,8 @@ export default function UiUiPage() {
         if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
         return false;
       }
-      capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      const saved = await capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
+      if (!saved) return false;
       toast.success(
         `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
           (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +

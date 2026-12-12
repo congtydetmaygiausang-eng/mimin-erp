@@ -3,10 +3,10 @@
 import React, { useState, useEffect } from "react";
 import { X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
-import { isInTheuStage, isMayStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
+import { isInTheuStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
 import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
-import { buildMayInitialInputsFromPrereq } from "@/lib/stage-transition";
-import { congDoanKeTiep, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
+import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
+import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { applyStageColorEntries } from "@/lib/stage-color-input";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
 
@@ -45,6 +45,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const [nhanInputs, setNhanInputs] = useState<Record<string, number>>({});
   // Cinema mode image zoom
   const [zoomedImg, setZoomedImg] = useState<{ src1: string; src2?: string } | null>(null);
+  const isBoOrder = laHangBo(lc);
   // Realtime can replace lc/mau/currentPCs while the user is typing. Only a
   // different color or editable stage selection should initialize the draft.
   const currentPCKey = currentPCs.map(pc => pc.id).join("|");
@@ -71,14 +72,15 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
         const existingSizes = mau.tyLeSizeChiTiet?.[pc.id];
         const savedColorEntry = findColorEntryByIdxOrName(pc.chiTietMau, resolvedMauIndex, mau.ten);
         const existingSum = tongSizes(existingSizes);
-        if (existingSizes && existingSizes.length > 0 && (existingSum > 0 || savedColorEntry || !isInTheuStage(pc))) {
+        const stageRank = productionStageRank(pc);
+        if (existingSizes && existingSizes.length > 0 && (existingSum > 0 || savedColorEntry || stageRank === 0)) {
           newSizeInputs[pc.id] = existingSizes.map(s => ({ ...s }));
           newNhanInputs[pc.id] = savedColorEntry?.soLuongNhan ?? existingSum;
           return;
         }
 
         const myIdx = sortedPCs.findIndex(p => p.id === pc.id);
-        const isQuan = pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần");
+        const isQuan = stageRank <= 3 && (pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần"));
         let template = (isQuan ? mau.phanBoSizeQuan : mau.phanBoSize);
         if (!template || template.length === 0) template = mau.phanBoSize || [];
         if (template.length === 0 && myIdx > 0) {
@@ -109,23 +111,23 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
           return;
         }
 
-        // SL Nhận (số nhận vào khâu này) = số ĐẠT thật của khâu liền TRƯỚC
-        let slNhan = 0;
-        if (myIdx > 0) {
-          for (let i = myIdx - 1; i >= 0; i--) {
-            if (productionStageRank(sortedPCs[i]) >= productionStageRank(pc)) continue;
-            const prevStage = sortedPCs[i];
-            const prevSizes = mau.tyLeSizeChiTiet?.[prevStage.id];
-            if (prevSizes && prevSizes.length > 0) { slNhan = tongSizes(prevSizes); break; }
-            const prevEntry = findColorEntryByIdxOrName(prevStage.chiTietMau, resolvedMauIndex, mau.ten);
-            if (prevEntry && prevEntry.soLuongDat > 0) { slNhan = prevEntry.soLuongDat; break; }
-          }
-        } else {
-          slNhan = tongSizes(mau.phanBoSize);
+        // Khâu Tổ Cắt: giữ mặc định phân bổ kế hoạch
+        if (stageRank === 0) {
+          newSizeInputs[pc.id] = template.map(s => ({ size: s.size, sl: s.sl || 0 }));
+          newNhanInputs[pc.id] = tongSizes(mau.phanBoSize);
+          return;
         }
 
-        newSizeInputs[pc.id] = template.map(s => ({ size: s.size, sl: myIdx === 0 ? (s.sl || 0) : 0 }));
-        newNhanInputs[pc.id] = slNhan;
+        // Các khâu sau In/Thêu (Tổ May, Khuy nút, Tổ Ủi, Đóng gói): SL Nhận lấy từ khâu tiền quyết thật
+        const prefilled = buildDownstreamInitialInputsFromPrereq({
+          lc,
+          mau,
+          mauIdx: resolvedMauIndex,
+          pc,
+          templateSizes: existingSizes && existingSizes.length > 0 ? existingSizes : template,
+        });
+        newSizeInputs[pc.id] = template.map(s => ({ size: s.size, sl: 0 }));
+        newNhanInputs[pc.id] = prefilled.slNhan;
       });
 
       setSizeInputs(newSizeInputs);
@@ -281,7 +283,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
               className="w-16 h-16 rounded-2xl overflow-hidden border border-slate-200 shrink-0 bg-slate-50 flex cursor-pointer group relative shadow-sm"
               onClick={() => {
                 const src1 = mau.img || "";
-                const src2 = lc.loaiSP?.includes("Bo") && (mau as any).imgQuan ? (mau as any).imgQuan : undefined;
+                const src2 = isBoOrder && (mau as any).imgQuan ? (mau as any).imgQuan : undefined;
                 if (src1 || src2) setZoomedImg({ src1, src2 });
               }}
               title="Bấm để xem ảnh lớn"
@@ -289,14 +291,14 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
               <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-10">
                 <span className="text-white text-[10px] font-bold tracking-widest">ZOOM</span>
               </div>
-              <div className={`relative h-full ${lc.loaiSP?.includes("Bo") ? "w-1/2 border-r border-slate-200" : "w-full"}`}>
+              <div className={`relative h-full ${isBoOrder ? "w-1/2 border-r border-slate-200" : "w-full"}`}>
                 {mau.img ? (
                   <img src={mau.img} alt={mau.ten} className="w-full h-full object-cover" />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center text-[8px] font-bold text-slate-300 text-center bg-slate-50">NO IMG{lc.loaiSP?.includes("Bo") ? <br/> : ""} {lc.loaiSP?.includes("Bo") ? "ÁO" : ""}</div>
+                  <div className="w-full h-full flex items-center justify-center text-[8px] font-bold text-slate-300 text-center bg-slate-50">NO IMG{isBoOrder ? <br/> : ""} {isBoOrder ? "ÁO" : ""}</div>
                 )}
               </div>
-              {lc.loaiSP?.includes("Bo") && (
+              {isBoOrder && (
                 <div className="relative h-full w-1/2">
                   {(mau as any).imgQuan ? (
                     <img src={(mau as any).imgQuan} alt={mau.ten} className="w-full h-full object-cover" />
@@ -464,7 +466,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         <div 
                           className="w-16 h-16 rounded-2xl overflow-hidden bg-slate-50 shrink-0 border border-slate-200 shadow-sm relative cursor-pointer group"
                           onClick={() => {
-                            const imgSrc = pc.id.includes("quan") && lc.loaiSP?.includes("Bo") ? (mau as any).imgQuan : mau.img;
+                            const imgSrc = pc.id.includes("quan") && isBoOrder ? (mau as any).imgQuan : mau.img;
                             if (imgSrc) setZoomedImg({ src1: imgSrc });
                           }}
                           title="Bấm để xem ảnh lớn"
@@ -472,7 +474,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-10">
                             <span className="text-white text-[10px] font-bold tracking-widest">ZOOM</span>
                           </div>
-                          {pc.id.includes("quan") && lc.loaiSP?.includes("Bo") ? (
+                          {pc.id.includes("quan") && isBoOrder ? (
                             (mau as any).imgQuan ? (
                               <img src={(mau as any).imgQuan} alt="quần" className="w-full h-full object-cover" />
                             ) : (
@@ -533,12 +535,12 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                               ↻ Lấy bằng SL Cắt
                             </button>
                           )}
-                          {!isHoanThanh && isMayStage(pc) && (
+                          {!isHoanThanh && !isInTheuStage(pc) && productionStageRank(pc) > 0 && (
                             <button
                               type="button"
                               disabled={saving}
                               onClick={() => {
-                                const prefilled = buildMayInitialInputsFromPrereq({
+                                const prefilled = buildDownstreamInitialInputsFromPrereq({
                                   lc,
                                   mau,
                                   mauIdx: resolvedMauIndex,
@@ -551,7 +553,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                                 setNhanInputs(prev => ({ ...prev, [pc.id]: prefilled.slNhan }));
                               }}
                               className="text-[11px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg transition"
-                              title="Sao chép số lượng từng size từ khâu In/Thêu (hoặc Cắt) chuyển sang Tổ May"
+                              title="Sao chép số lượng từng size từ khâu tiền quyết liền trước"
                             >
                               ↻ Lấy bằng SL khâu trước
                             </button>

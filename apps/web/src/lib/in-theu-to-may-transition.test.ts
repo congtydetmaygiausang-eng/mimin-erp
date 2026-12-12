@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { CongDoanItem, LenhCat } from "./data/lenh-cat-store";
+import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 import { countStageWaitingQC, summarizeStageKpiCounts } from "./lenh-cat-complete";
+import { previousProductionStages } from "./production-stage-order";
 import {
+  buildDownstreamInitialInputsFromPrereq,
   buildMayInitialInputsFromPrereq,
   canStageTransferReady,
   isNextStageNotStarted,
@@ -211,4 +213,106 @@ test("4. buildMayInitialInputsFromPrereq inherits In/Theu passed sizes for May a
   assert.equal(plan.patchData?.soLuongHoanThanh, 190);
   assert.equal(plan.patchData?.soLuongDatCuoi, 190);
   assert.equal(plan.patchData?.soLuongLoi, 4);
+});
+
+function makeMau(overrides: Record<string, unknown> = {}): MauVai {
+  return {
+    ten: "Màu test",
+    maVai: "VAI-01",
+    dinhMuc: 0.25,
+    slDuKien: 150,
+    ghiChu: "",
+    img: "",
+    phanBoSize: [
+      { size: "XL", sl: 50 },
+      { size: "2XL", sl: 50 },
+      { size: "3XL", sl: 50 },
+    ],
+    ...overrides,
+  } as unknown as MauVai;
+}
+
+test("5. buildDownstreamInitialInputsFromPrereq pulls real Set Bo min or QC/Ui sizes and never uses planned phanBoSize", () => {
+  const qc = makeStage("qc", "QC (Kiểm hàng)", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 142,
+    chiTietMau: [{ mau: "Đen", mauIdx: 0, soLuongNhan: 142, soLuongDat: 142, soLuongLoi: 0 }],
+  });
+  const ui = makeStage("ui", "Tổ Ủi", { trangThaiCD: "cho_giao" });
+  const dongGoi = makeStage("dong_goi", "Tổ Đóng Gói", { trangThaiCD: "dang_lam" });
+
+  const order: LenhCat = {
+    ...makeOrder(),
+    dsMau: [
+      makeMau({
+        ten: "Đen",
+        slThucTe: 0,
+        tyLeSizeChiTiet: {
+          qc: [
+            { size: "XL", sl: 48 },
+            { size: "2XL", sl: 47 },
+            { size: "3XL", sl: 47 },
+          ],
+        },
+      }),
+      makeMau({
+        ten: "Trắng chưa cắt",
+        slThucTe: 0,
+      }),
+    ],
+    phanCong: [qc, ui, dongGoi],
+  };
+
+  const templateSizes = [
+    { size: "XL", sl: 0 },
+    { size: "2XL", sl: 0 },
+    { size: "3XL", sl: 0 },
+  ];
+
+  // Màu "Đen" chưa nhập Tổ Ủi -> lùi về QC (142), không lấy kế hoạch 150
+  const denPrefill = buildDownstreamInitialInputsFromPrereq({
+    lc: order,
+    mau: order.dsMau[0]!,
+    mauIdx: 0,
+    pc: dongGoi,
+    templateSizes,
+  });
+  assert.equal(denPrefill.slNhan, 142);
+  assert.deepEqual(denPrefill.sizes, [
+    { size: "XL", sl: 48 },
+    { size: "2XL", sl: 47 },
+    { size: "3XL", sl: 47 },
+  ]);
+
+  // Màu "Trắng chưa cắt" chưa có khâu trước -> SL Nhận = 0, không nhảy về kế hoạch 150
+  const trangPrefill = buildDownstreamInitialInputsFromPrereq({
+    lc: order,
+    mau: order.dsMau[1]!,
+    mauIdx: 1,
+    pc: dongGoi,
+    templateSizes,
+  });
+  assert.equal(trangPrefill.slNhan, 0);
+  assert.deepEqual(trangPrefill.sizes, templateSizes);
+});
+
+test("6. previousProductionStages keeps whole-stage completed stages and filters duplicate mauIdx accurately", () => {
+  const cat = makeStage("cat", "Cắt bộ", {
+    trangThaiCD: "hoan_thanh",
+    soLuongHoanThanh: 145,
+    chiTietMau: [],
+  });
+  const mayAo = makeStage("may_ao", "May áo", {
+    trangThaiCD: "hoan_thanh",
+    chiTietMau: [{ mau: "Trắng", mauIdx: 0, soLuongNhan: 150, soLuongDat: 145, soLuongLoi: 5 }],
+  });
+  const dongGoi = makeStage("dong_goi", "Đóng gói");
+  const mau0 = makeMau({ ten: "Trắng", phanBoSize: [{ size: "M", sl: 150 }] });
+  const mau1 = makeMau({ ten: "Trắng", phanBoSize: [{ size: "M", sl: 150 }] });
+
+  const historyMau0 = previousProductionStages([cat, mayAo, dongGoi], [dongGoi], mau0, 0);
+  assert.deepEqual(historyMau0.map((s) => s.id), ["cat", "may_ao"]);
+
+  const historyMau1 = previousProductionStages([cat, mayAo, dongGoi], [dongGoi], mau1, 1);
+  assert.deepEqual(historyMau1.map((s) => s.id), ["cat"]);
 });

@@ -451,7 +451,7 @@ export default function UiMayPage() {
           lc={selectedMau.lc}
           mau={selectedMau.mau}
           mauIndex={selectedMau.mauIdx}
-          currentPCs={getMayPC(selectedMau.lc).filter((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam")}
+          currentPCs={getMayPC(selectedMau.lc).filter((pc: any) => (!pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam") && sanSangChoCongDoan(selectedMau.lc, pc))}
           onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}
           historyStage="may"

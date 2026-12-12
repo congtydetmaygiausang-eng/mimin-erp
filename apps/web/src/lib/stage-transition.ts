@@ -9,7 +9,7 @@ import {
   type KetQuaChuyenKhauTheoMau,
 } from "./data/cong-doan-helper";
 import { findColorEntryByIdxOrName } from "./in-theu-logic";
-import { isCuttingStage } from "./production-stage-order";
+import { isCuttingStage, productionStageRank } from "./production-stage-order";
 
 export interface StageTransferPlan {
   ok: boolean;
@@ -185,6 +185,114 @@ export function canStageTransferReady(args: {
   });
 }
 
+function collectSizeMapsFromStages(
+  stages: CongDoanItem[],
+  mau: MauVai,
+): Array<Record<string, number>> {
+  const maps: Array<Record<string, number>> = [];
+  for (const st of stages) {
+    const prevSizes = mau.tyLeSizeChiTiet?.[st.id];
+    if (Array.isArray(prevSizes) && prevSizes.length > 0) {
+      const sum = prevSizes.reduce((s, r) => s + (Number(r?.sl) || 0), 0);
+      if (sum > 0) {
+        const map: Record<string, number> = {};
+        for (const r of prevSizes) {
+          map[r.size] = Number(r?.sl) || 0;
+        }
+        maps.push(map);
+      }
+    }
+  }
+  return maps;
+}
+
+function collectDatCountsFromStages(
+  stages: CongDoanItem[],
+  mau: MauVai,
+  mauIdx: number,
+): number[] {
+  const counts: number[] = [];
+  for (const st of stages) {
+    const ct = findColorEntryByIdxOrName(st.chiTietMau, mauIdx, mau.ten);
+    if (ct && Number(ct.soLuongDat) > 0) {
+      counts.push(Number(ct.soLuongDat));
+    }
+  }
+  return counts;
+}
+
+/**
+ * Lấy số lượng nhận và tỷ lệ size gợi ý cho mọi công đoạn sau Cắt
+ * (In/Thêu, Tổ May, Khuy nút, Tổ Ủi, Đóng gói nhập kho):
+ * - Ưu tiên khâu tiền quyết trực tiếp qua `congDoanTienQuyet` (ghép min theo size nếu có nhánh song song như May Áo + May Quần).
+ * - Nếu khâu tiền quyết chỉ có tổng Đạt theo màu (`chiTietMau`), lấy `slNhan` theo số đó.
+ * - Nếu khâu liền trước chưa nhập liệu, lùi về các khâu rank thấp hơn gần nhất có số liệu thật; KHÔNG fallback về `phanBoSize` kế hoạch.
+ */
+export function buildDownstreamInitialInputsFromPrereq(args: {
+  lc: LenhCat;
+  mau: MauVai;
+  mauIdx: number;
+  pc: CongDoanItem;
+  templateSizes: { size: string; sl?: number }[];
+}): {
+  slNhan: number;
+  sizes: { size: string; sl: number }[];
+} {
+  const { lc, mau, mauIdx, pc, templateSizes } = args;
+  const zeroSizes = () => templateSizes.map((s) => ({ size: s.size, sl: 0 }));
+
+  const prereqs = congDoanTienQuyet(lc, pc);
+  const directSizeMaps = collectSizeMapsFromStages(prereqs, mau);
+  if (directSizeMaps.length > 0) {
+    const sizes = templateSizes.map((s) => ({
+      size: s.size,
+      sl: Math.min(...directSizeMaps.map((m) => m[s.size] ?? 0)),
+    }));
+    const slNhan = sizes.reduce((sum, r) => sum + r.sl, 0);
+    return { slNhan, sizes };
+  }
+
+  const directCounts = collectDatCountsFromStages(prereqs, mau, mauIdx);
+  if (directCounts.length > 0) {
+    return {
+      slNhan: Math.min(...directCounts),
+      sizes: zeroSizes(),
+    };
+  }
+
+  const targetRank = productionStageRank(pc);
+  const earlierStages = (lc.phanCong || [])
+    .filter((s) => s.id !== pc.id && productionStageRank(s) < targetRank);
+  const ranksDesc = Array.from(new Set(earlierStages.map(productionStageRank))).sort((a, b) => b - a);
+
+  for (const r of ranksDesc) {
+    const atRank = earlierStages.filter((s) => productionStageRank(s) === r);
+    const rankSizeMaps = collectSizeMapsFromStages(atRank, mau);
+    if (rankSizeMaps.length > 0) {
+      const sizes = templateSizes.map((s) => ({
+        size: s.size,
+        sl: Math.min(...rankSizeMaps.map((m) => m[s.size] ?? 0)),
+      }));
+      return {
+        slNhan: sizes.reduce((sum, row) => sum + row.sl, 0),
+        sizes,
+      };
+    }
+    const rankCounts = collectDatCountsFromStages(atRank, mau, mauIdx);
+    if (rankCounts.length > 0) {
+      return {
+        slNhan: Math.min(...rankCounts),
+        sizes: zeroSizes(),
+      };
+    }
+  }
+
+  return {
+    slNhan: Number(mau.slThucTe) || 0,
+    sizes: zeroSizes(),
+  };
+}
+
 /**
  * Lấy số lượng nhận từng size cho Tổ May từ khâu tiền quyết (In/Thêu tương ứng hoặc Cắt):
  * Với Set Bộ có `in_theu_ao`, May áo lấy từ In Áo còn May quần lấy thẳng từ Cắt.
@@ -200,57 +308,5 @@ export function buildMayInitialInputsFromPrereq(args: {
   slNhan: number;
   sizes: { size: string; sl: number }[];
 } {
-  const { lc, mau, mauIdx, pc, templateSizes } = args;
-  const prereqs = congDoanTienQuyet(lc, pc);
-  const perPrereqSizes: Array<Record<string, number>> = [];
-
-  for (const prev of prereqs) {
-    const prevSizes = mau.tyLeSizeChiTiet?.[prev.id];
-    if (Array.isArray(prevSizes) && prevSizes.length > 0) {
-      const sum = prevSizes.reduce((s, r) => s + (Number(r?.sl) || 0), 0);
-      if (sum > 0) {
-        const map: Record<string, number> = {};
-        for (const r of prevSizes) {
-          map[r.size] = Number(r?.sl) || 0;
-        }
-        perPrereqSizes.push(map);
-      }
-    }
-  }
-
-  if (perPrereqSizes.length === 0) {
-    const catSizes = mau.tyLeSizeChiTiet?.["cat"];
-    if (Array.isArray(catSizes) && catSizes.length > 0) {
-      const sum = catSizes.reduce((s, r) => s + (Number(r?.sl) || 0), 0);
-      if (sum > 0) {
-        const map: Record<string, number> = {};
-        for (const r of catSizes) map[r.size] = Number(r?.sl) || 0;
-        perPrereqSizes.push(map);
-      }
-    }
-  }
-
-  if (perPrereqSizes.length > 0) {
-    const sizes = templateSizes.map((s) => {
-      const vals = perPrereqSizes.map((m) => m[s.size] ?? 0);
-      return { size: s.size, sl: Math.min(...vals) };
-    });
-    const slNhan = sizes.reduce((sum, r) => sum + r.sl, 0);
-    return { slNhan, sizes };
-  }
-
-  for (const prev of prereqs) {
-    const ct = findColorEntryByIdxOrName(prev.chiTietMau, mauIdx, mau.ten);
-    if (ct && Number(ct.soLuongDat) > 0) {
-      return {
-        slNhan: Number(ct.soLuongDat),
-        sizes: templateSizes.map((s) => ({ size: s.size, sl: 0 })),
-      };
-    }
-  }
-
-  return {
-    slNhan: Number(mau.slThucTe) || 0,
-    sizes: templateSizes.map((s) => ({ size: s.size, sl: 0 })),
-  };
+  return buildDownstreamInitialInputsFromPrereq(args);
 }
