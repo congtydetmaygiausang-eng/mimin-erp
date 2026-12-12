@@ -3,10 +3,12 @@
 import React, { useState, useEffect } from "react";
 import { X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
+import { TRANG_THAI_CD_LABELS } from "@/lib/data/lenh-cat-store";
 import { isInTheuStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
 import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
+import { summarizeBoMayBranches } from "@/lib/bo-delivery-status";
 import { applyStageColorEntries } from "@/lib/stage-color-input";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
 
@@ -46,6 +48,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   // Cinema mode image zoom
   const [zoomedImg, setZoomedImg] = useState<{ src1: string; src2?: string } | null>(null);
   const isBoOrder = laHangBo(lc);
+  const boMaySummary = historyStage === "may" ? summarizeBoMayBranches(lc) : null;
   // Realtime can replace lc/mau/currentPCs while the user is typing. Only a
   // different color or editable stage selection should initialize the draft.
   const currentPCKey = currentPCs.map(pc => pc.id).join("|");
@@ -156,7 +159,6 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const nextMauIndex = (!isLastMau && currentMauIndex >= 0) ? currentMauIndex + 1 : -1;
   const nextMau = nextMauIndex >= 0 ? lc.dsMau?.[nextMauIndex] : null;
   const primaryPC = transferTargetStagePC || currentPCs[0];
-  const nextStageInfo = primaryPC ? congDoanKeTiep(lc, primaryPC) : null;
 
   const buildDraftEntries = () =>
     currentPCs.map(pc => {
@@ -178,27 +180,31 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     });
 
   // Chỉ hiện nút Chuyển khâu khi người dùng ĐÃ nhập xong đủ SL cho tất cả các màu của khâu hiện tại
-  // và khâu đích chưa ở trạng thái hoàn thành
+  // (Riêng Hàng Bộ có nhánh song song May Áo/May Quần hoặc In+Thêu: cho phép chuyển từng vế đã nhập đủ màu)
   const draftEntriesPreview = buildDraftEntries();
   const draftLcPreview = currentPCs.length > 0 ? applyStageColorEntries(lc, draftEntriesPreview).lc : lc;
-  const stageAlreadyDone = primaryPC?.trangThaiCD === "hoan_thanh";
+  const isParallelBranchStage = historyStage === "may" || historyStage === "in_theu" || historyStage === "in-theu";
+  const readyTransferPCs = currentPCs.filter(pc => {
+    const entry = draftEntriesPreview.find(e => e.pcId === pc.id);
+    const wasSavedBefore = Boolean(pc.chiTietMau?.some((c: any) =>
+      typeof c.mauIdx === "number" && currentMauIndex >= 0 ? c.mauIdx === currentMauIndex : c.mau === mau.ten
+    ));
+    const isDownstream = productionStageRank(pc) > 0;
+    const currentColorValid = entry
+      ? (entry.data.soLuongDat > 0 || (isDownstream ? (wasSavedBefore || hasEditedCurrent) : wasSavedBefore))
+      : false;
+    if (!currentColorValid) return false;
+    const updatedPc = (draftLcPreview.phanCong || []).find(p => p.id === pc.id) || pc;
+    const sum = tongHopChuyenKhauTheoMau(draftLcPreview, updatedPc);
+    return sum.ok && sum.daNhapDuMau;
+  });
+  const transferPC = transferTargetStagePC || (isParallelBranchStage && readyTransferPCs.length > 0 ? readyTransferPCs[0] : primaryPC);
+  const nextStageInfo = transferPC ? congDoanKeTiep(lc, transferPC) : null;
+  const stageAlreadyDone = transferPC?.trangThaiCD === "hoan_thanh";
   const allColorsComplete =
     !stageAlreadyDone &&
     currentPCs.length > 0 &&
-    currentPCs.every(pc => {
-      const entry = draftEntriesPreview.find(e => e.pcId === pc.id);
-      const wasSavedBefore = Boolean(pc.chiTietMau?.some((c: any) =>
-        typeof c.mauIdx === "number" && currentMauIndex >= 0 ? c.mauIdx === currentMauIndex : c.mau === mau.ten
-      ));
-      const isDownstream = productionStageRank(pc) > 0;
-      const currentColorValid = entry
-        ? (entry.data.soLuongDat > 0 || (isDownstream ? (wasSavedBefore || hasEditedCurrent) : wasSavedBefore))
-        : false;
-      if (!currentColorValid) return false;
-      const updatedPc = (draftLcPreview.phanCong || []).find(p => p.id === pc.id) || pc;
-      const sum = tongHopChuyenKhauTheoMau(draftLcPreview, updatedPc);
-      return sum.ok && sum.daNhapDuMau;
-    });
+    (isParallelBranchStage ? readyTransferPCs.length > 0 : readyTransferPCs.length === currentPCs.length);
   const canTransferInModal =
     allColorsComplete &&
     (historyStage !== "qc" || !nextMau || !onNextColor);
@@ -238,7 +244,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const handleSaveAndNext = () => saveAndNavigate(true);
 
   const handleSaveAndTransfer = async () => {
-    if (saving || !onCompleteStage || !primaryPC) return;
+    if (saving || !onCompleteStage || !transferPC) return;
     setSaving(true);
     try {
       const entries = buildDraftEntries();
@@ -248,7 +254,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
         return;
       }
       const { lc: draftLc } = applyStageColorEntries(lc, entries);
-      const draftPc = (draftLc.phanCong || []).find(p => p.id === primaryPC.id) || primaryPC;
+      const draftPc = (draftLc.phanCong || []).find(p => p.id === transferPC.id) || transferPC;
       const summary = tongHopChuyenKhauTheoMau(draftLc, draftPc);
 
       if (!summary.ok) {
@@ -415,13 +421,52 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
           <hr className="border-slate-100" />
 
           {/* Form Nhập Liệu cho Khâu Hiện Tại - theo từng size */}
-          {currentPCs.length > 0 && (
+          {(currentPCs.length > 0 || boMaySummary) && (
             <div>
               <div className="flex items-center gap-2 mb-4 mt-2">
                 <span className="w-1.5 h-4 bg-teal-500 rounded-full"></span>
                 <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">Khâu hiện tại</span>
               </div>
 
+              {boMaySummary && (
+                <div className="mb-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {([boMaySummary.quan, boMaySummary.ao] as const).map((branch) => {
+                    const isQuanBranch = branch.component === "quan";
+                    const waitingText = !branch.ready
+                      ? `⏳ Chờ ${branch.waitingPrereqLabels.join(" / ") || "khâu trước"} xong (chưa mở nhập SL)`
+                      : branch.status === "cho_qc" || branch.status === "hoan_thanh"
+                      ? `✅ ${TRANG_THAI_CD_LABELS[branch.status] || branch.status}`
+                      : `🔓 Đang mở nhập SL (${TRANG_THAI_CD_LABELS[branch.status] || branch.status})`;
+                    return (
+                      <div
+                        key={branch.pc.id}
+                        className={`rounded-2xl border px-4 py-3 flex flex-col gap-1 ${
+                          !branch.ready
+                            ? "bg-amber-50/70 border-amber-200/80 text-amber-900"
+                            : isQuanBranch
+                            ? "bg-amber-50/30 border-amber-200 text-slate-800"
+                            : "bg-sky-50/40 border-sky-200 text-slate-800"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black uppercase tracking-wider">
+                            {isQuanBranch ? "👖 Phần Quần" : "👕 Phần Áo"} · {branch.pc.tenCongDoan}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-500 truncate max-w-[160px]" title={branch.contractorName}>
+                            {branch.contractorName}
+                          </span>
+                        </div>
+                        <div className={`text-xs font-bold ${!branch.ready ? "text-amber-700" : "text-teal-700"}`}>
+                          {waitingText}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {currentPCs.length > 0 && (
+              <>
               {/* Hướng dẫn nhập liệu */}
               <div className="mb-6 bg-gradient-to-r from-blue-50 to-indigo-50/50 border border-blue-100/60 rounded-2xl p-4 shadow-[0_2px_10px_rgb(59,130,246,0.05)] relative overflow-hidden">
                 <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-blue-400 to-indigo-500"></div>
@@ -490,9 +535,19 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         </div>
                         
                         <div className="flex-1">
-                          <div className="text-xl font-black text-slate-800 leading-none mb-1.5 flex items-center gap-2">
+                          <div className="text-xl font-black text-slate-800 leading-none mb-1.5 flex items-center gap-2 flex-wrap">
                             {headerIcon && <span>{headerIcon}</span>}
-                            {pc.tenCongDoan}
+                            <span>{pc.tenCongDoan}</span>
+                            {isBoOrder && productionStageRank(pc) <= 3 && isQuan && (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black uppercase tracking-wider">
+                                Phần Quần
+                              </span>
+                            )}
+                            {isBoOrder && productionStageRank(pc) <= 3 && isAo && !isQuan && (
+                              <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-300 text-[10px] font-black uppercase tracking-wider">
+                                Phần Áo
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">{pc.nguoiTen || "Chưa giao"}</div>
                           <div className="mt-2 flex items-center gap-2">
@@ -625,6 +680,8 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                   );
                 })}
               </div>
+              </>
+              )}
             </div>
           )}
 
@@ -675,7 +732,11 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                   title={`Lưu và chuyển ngay sang khâu kế tiếp: ${nextStageInfo.label}`}
                 >
                   <ArrowRight className="w-4 h-4" />
-                  <span>Chuyển → {nextStageInfo.label}</span>
+                  <span>
+                    {isParallelBranchStage && currentPCs.length > 1 && readyTransferPCs.length === 1
+                      ? `Chuyển (${readyTransferPCs[0].tenCongDoan}) → ${nextStageInfo.label}`
+                      : `Chuyển → ${nextStageInfo.label}`}
+                  </span>
                 </button>
               )}
             </div>

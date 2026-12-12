@@ -21,6 +21,7 @@ import { isInTheuStage, isMayStage } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
 import { canStageTransferReady } from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
+import { summarizeBoMayBranches } from "@/lib/bo-delivery-status";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
@@ -731,8 +732,8 @@ export function LenhCatListView({
       64,  // Kế Hoạch
       62,  // SL Đạt / Cắt TT
       60,  // Lỗi / Hụt
-      106, // Người phụ trách
-      92,  // Trạng Thái
+      stage === "may" ? 148 : 106, // Người phụ trách
+      stage === "may" ? 126 : 92,  // Trạng Thái
       100, // Màu Sắc
       92,  // In / Thêu
       actionColWidth, // Thao Tác
@@ -1430,6 +1431,7 @@ export function LenhCatListView({
                 const logoUrl = inTheuState.logoUrl;
                 const metrics = getStageMetrics(lc);
                 const style = TRANG_THAI_CD_STYLE[metrics.tt] || TRANG_THAI_CD_STYLE["cho_giao"];
+                const boMaySummary = stage === "may" ? summarizeBoMayBranches(lc, dsNhanSu) : null;
                 const fabricKg = stage === "lenh-cat" ? computeLenhCatFabricKg(lc) : 0;
                 const workflowProgress =
                   stage === "lenh-cat" ? summarizeLenhCatWorkflowProgress(lc) : null;
@@ -1645,10 +1647,27 @@ export function LenhCatListView({
 
                       {/* Người phụ trách */}
                       <td className="py-2.5 px-2.5 align-middle">
-                        <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
-                          <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
-                          <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
-                        </div>
+                        {boMaySummary ? (
+                          <div className="space-y-1 text-[11px] leading-snug">
+                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Quần: ${resolveTenNhanSu(boMaySummary.quan.contractorName, dsNhanSu)}`}>
+                              <span className="shrink-0 font-bold text-amber-700">👖 Quần:</span>
+                              <span className="whitespace-normal break-words">
+                                {resolveTenNhanSu(boMaySummary.quan.contractorName, dsNhanSu)}
+                              </span>
+                            </div>
+                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Áo: ${resolveTenNhanSu(boMaySummary.ao.contractorName, dsNhanSu)}`}>
+                              <span className="shrink-0 font-bold text-sky-700">👕 Áo:</span>
+                              <span className={`whitespace-normal break-words ${!boMaySummary.ao.ready ? "text-slate-400" : ""}`}>
+                                {resolveTenNhanSu(boMaySummary.ao.contractorName, dsNhanSu)}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
+                            <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                            <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
+                          </div>
+                        )}
                       </td>
 
                       {/* Trạng thái */}
@@ -1714,10 +1733,31 @@ export function LenhCatListView({
                             )}
                           </div>
                         ) : (
-                          <span className={`inline-flex items-center justify-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-bold border shadow-2xs max-w-full whitespace-normal leading-tight text-center ${style.bg} ${style.text}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
-                            <span>{TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}</span>
-                          </span>
+                          <div className="flex flex-col items-center gap-1 max-w-full">
+                            <span className={`inline-flex items-center justify-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-bold border shadow-2xs max-w-full whitespace-normal leading-tight text-center ${style.bg} ${style.text}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
+                              <span>{TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}</span>
+                            </span>
+                            {boMaySummary?.badgeText && (
+                              <span
+                                className={`inline-flex items-center justify-center text-[10px] px-1.5 py-0.5 rounded-md font-bold border leading-tight text-center whitespace-normal ${
+                                  boMaySummary.badgeTone === "amber"
+                                    ? "bg-amber-50 text-amber-800 border-amber-300"
+                                    : boMaySummary.badgeTone === "sky"
+                                    ? "bg-sky-50 text-sky-800 border-sky-200"
+                                    : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                }`}
+                              >
+                                {boMaySummary.badgeText}
+                              </span>
+                            )}
+                            {boMaySummary && !boMaySummary.badgeText && (
+                              <div className="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-600 leading-tight">
+                                <span>👖 {TRANG_THAI_CD_LABELS[boMaySummary.quan.status] || boMaySummary.quan.status}</span>
+                                <span>👕 {TRANG_THAI_CD_LABELS[boMaySummary.ao.status] || boMaySummary.ao.status}</span>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 

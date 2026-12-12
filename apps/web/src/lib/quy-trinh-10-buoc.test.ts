@@ -12,7 +12,7 @@ import {
   isNhapKhoStage,
   getInTheuTarget,
 } from "./production-stage-order";
-import { analyzeBoDeliveryStatus } from "./bo-delivery-status";
+import { analyzeBoDeliveryStatus, summarizeBoMayBranches } from "./bo-delivery-status";
 import {
   buildChiTietMauFromSizes,
   congDoanKeTiep,
@@ -673,4 +673,35 @@ test("10. Set Bo with In/Theu Chi Quan unlocks May ao immediately after Cat whil
   assert.equal(sanSangChoCongDoan(lc, mayAo), true);
   assert.equal(sanSangChoCongDoan(lc, mayQuan), false);
   assert.deepEqual(congDoanKeTiep(lc, inTheuQuan).stages.map((s) => s.id), ["may_quan"]);
+});
+
+test("11. summarizeBoMayBranches separates Ao vs Quan assignees and clearly flags waiting on Theu Ao", () => {
+  const cat = makeStage("cat", "Cắt bộ", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750 });
+  const inTheuAo = makeStage("in_theu_ao", "Thêu Áo", { trangThaiCD: "cho_giao", nguoiTen: "Xưởng thêu chị Hạnh" });
+  const mayAo = makeStage("may_ao", "May áo", { trangThaiCD: "cho_giao", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai" });
+  const mayQuan = makeStage("may_quan", "May quần", { trangThaiCD: "cho_giao", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung" });
+
+  // Ngay cả khi loại SP bị chọn là AoCoTron trên BỘ, laHangBo vẫn tách rõ Áo & Quần và báo chờ Thêu Áo
+  const lc = makeOrder({ loaiSP: "AoCoTron", tenSP: "BỘ TRÒN CHẠY DÂY PHỐI ĐỎ", phanCong: [cat, inTheuAo, mayAo, mayQuan] });
+  const summaryInitial = summarizeBoMayBranches(lc);
+  assert.ok(summaryInitial);
+  assert.equal(summaryInitial.quan.ready, true);
+  assert.equal(summaryInitial.quan.contractorName, "Xưởng may quần chị Dung");
+  assert.equal(summaryInitial.ao.ready, false);
+  assert.equal(summaryInitial.ao.contractorName, "Xưởng may tròn anh Trai");
+  assert.deepEqual(summaryInitial.ao.waitingPrereqLabels, ["Thêu Áo"]);
+  assert.equal(summaryInitial.badgeText, "⏳ Chờ Thêu Áo · Mới mở Quần");
+  assert.equal(summaryInitial.badgeTone, "amber");
+
+  // Khi Quần đã may xong giao QC còn Thêu Áo chưa xong -> vẫn báo Quần đã giao · Chờ Thêu Áo
+  const mayQuanAtQC = makeStage("may_quan", "May quần", { trangThaiCD: "cho_qc", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung" });
+  const summaryQuanDone = summarizeBoMayBranches(makeOrder({ loaiSP: "AoCoTron", phanCong: [cat, inTheuAo, mayAo, mayQuanAtQC] }));
+  assert.equal(summaryQuanDone?.badgeText, "👖 Quần đã giao · ⏳ Chờ Thêu Áo");
+
+  // Khi Thêu Áo đã hoàn thành -> nhánh Áo mở khóa, đồng thời nhắc Chờ Áo nếu Quần đã xong
+  const inTheuAoDone = makeStage("in_theu_ao", "Thêu Áo", { trangThaiCD: "hoan_thanh" });
+  const summaryAoUnlocked = summarizeBoMayBranches(makeOrder({ loaiSP: "AoCoTron", phanCong: [cat, inTheuAoDone, mayAo, mayQuanAtQC] }));
+  assert.equal(summaryAoUnlocked?.ao.ready, true);
+  assert.equal(summaryAoUnlocked?.badgeText, "👖 Quần đã giao · Chờ 👕 Áo");
+  assert.equal(summaryAoUnlocked?.badgeTone, "sky");
 });
