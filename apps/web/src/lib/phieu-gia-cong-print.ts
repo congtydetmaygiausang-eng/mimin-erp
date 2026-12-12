@@ -506,13 +506,42 @@ function renderSingleSlipSheet(
     })
     .join("");
 
+  const extractMediaUrl = (raw?: string): string => {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as { url?: string };
+        return String(parsed?.url || "").trim();
+      } catch {
+        return "";
+      }
+    }
+    return trimmed;
+  };
+  const extractMediaName = (raw?: string): string => {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as { name?: string };
+        return String(parsed?.name || "").trim();
+      } catch {
+        return "";
+      }
+    }
+    return trimmed;
+  };
+  const resolvedInTheuImg = extractMediaUrl(lc.hinhMauInTheu);
+  const resolvedInTheuFileName = extractMediaName(lc.fileGocInTheu);
+
   const rightPreviewImage = isInTheu
-    ? lc.hinhMauInTheu || productImg
+    ? resolvedInTheuImg || productImg
     : slip.componentScope === "quan" && pantsImg
       ? pantsImg
       : productImg;
   const secondaryInTheuImage =
-    isInTheu && lc.hinhMauInTheu && productImg && lc.hinhMauInTheu !== productImg
+    isInTheu && resolvedInTheuImg && productImg && resolvedInTheuImg !== productImg
       ? productImg
       : "";
 
@@ -610,7 +639,7 @@ function renderSingleSlipSheet(
           <td class="lbl" style="width:130px;">Phạm vi In/Thêu</td>
           <td class="font-bold" style="color:#b45309;background:#fffbeb;">${escapeHtml(slip.scopeLabel)}</td>
           <td class="lbl" style="width:120px;">File thiết kế gốc</td>
-          <td class="font-mono font-bold" style="color:#1e3a8a;">${escapeHtml(lc.fileGocInTheu || "Theo mẫu đính kèm")}</td>
+          <td class="font-mono font-bold" style="color:#1e3a8a;">${escapeHtml(resolvedInTheuFileName || "Theo mẫu đính kèm")}</td>
         </tr>
         <tr>
           <td class="lbl">Ghi chú In / Thêu</td>
@@ -663,11 +692,38 @@ function renderSingleSlipSheet(
                 <td class="lbl">Hạn trả hàng</td>
                 <td class="font-mono font-bold" style="color:#b91c1c;">${hanTraText}</td>
               </tr>
+              ${(() => {
+                const rawPC = Array.isArray(lc.phanCong) ? lc.phanCong : [];
+                const contacts = rawPC
+                  .map((p: any) => {
+                    const partner = findPartnerInfo(p?.nguoiMa, p?.nguoiTen);
+                    const sdt = String(p?.nguoiSDT || p?.sdt || p?.soDienThoai || partner?.sdt || "").trim();
+                    const ten = String(p?.nguoiTen || partner?.tenDonVi || "").trim();
+                    const cd = String(p?.tenCongDoan || "").trim();
+                    if (!ten || !sdt) return null;
+                    return { cd, ten, sdt };
+                  })
+                  .filter((x): x is { cd: string; ten: string; sdt: string } => Boolean(x))
+                  .filter((item, idx, arr) => arr.findIndex((o) => o.ten === item.ten && o.sdt === item.sdt) === idx);
+                if (contacts.length === 0) return "";
+                return `
+              <tr>
+                <td class="lbl">Liên hệ GC</td>
+                <td colspan="3" style="font-size:11px;line-height:1.45;background:#f8fafc;">
+                  ${contacts
+                    .map(
+                      (c) =>
+                        `<span style="display:inline-block;margin-right:12px;">${c.cd ? `<b style="color:#1b365d;">${escapeHtml(c.cd)}:</b> ` : ""}<b>${escapeHtml(c.ten)}</b> · <span class="font-mono font-bold">${escapeHtml(c.sdt)}</span></span>`
+                    )
+                    .join("")}
+                </td>
+              </tr>`;
+              })()}
             </table>
           </div>
           <div style="flex:0 0 36%;width:36%;display:flex;flex-direction:column;background:#ffffff;">
             <div style="background:#1b365d;color:#ffffff;text-align:center;font-weight:800;font-size:10.5px;padding:3.5px 6px;letter-spacing:0.3px;text-transform:uppercase;">
-              ${isInTheu && lc.hinhMauInTheu ? `MẪU IN / THÊU [${escapeHtml(lc.maSP || "SP")}]` : `HÌNH ẢNH MẪU SẢN PHẨM [${escapeHtml(lc.maSP || "SP")}]`}
+              ${isInTheu && resolvedInTheuImg ? `MẪU IN / THÊU [${escapeHtml(lc.maSP || "SP")}]` : `HÌNH ẢNH MẪU SẢN PHẨM [${escapeHtml(lc.maSP || "SP")}]`}
             </div>
             <div class="preview-img-box" style="height:${previewBoxMinH}px;min-height:${previewBoxMinH}px;max-height:${previewBoxMaxH}px;">
               ${
