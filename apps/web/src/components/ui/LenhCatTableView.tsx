@@ -21,7 +21,7 @@ import { isInTheuStage, isMayStage } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
 import { canStageTransferReady } from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
-import { resolveInTheuScopeSummary, summarizeBoMayBranches } from "@/lib/bo-delivery-status";
+import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches } from "@/lib/bo-delivery-status";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
@@ -696,9 +696,9 @@ export function LenhCatListView({
         : hasExtraAction
         ? 240
         : hasBoBadge && hasStagePrimaryActions
-        ? 268
+        ? 296
         : hasStagePrimaryActions
-        ? 236
+        ? 244
         : 154;
 
     if (stage === "lenh-cat") {
@@ -732,10 +732,10 @@ export function LenhCatListView({
       64,  // Kế Hoạch
       62,  // SL Đạt / Cắt TT
       60,  // Lỗi / Hụt
-      stage === "may" ? 148 : stage === "in-theu" ? 138 : 106, // Người phụ trách
-      stage === "may" ? 126 : 92,  // Trạng Thái
+      stage === "may" || stage === "qc" ? 148 : stage === "in-theu" ? 138 : 106, // Người phụ trách
+      stage === "may" ? 126 : stage === "qc" ? 134 : 92,  // Trạng Thái
       100, // Màu Sắc
-      stage === "in-theu" ? 106 : 92,  // In / Thêu
+      stage === "may" || stage === "in-theu" ? 106 : 92,  // In / Thêu
       actionColWidth, // Thao Tác
     ];
   }, [selectable, stage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
@@ -1432,6 +1432,7 @@ export function LenhCatListView({
                 const metrics = getStageMetrics(lc);
                 const style = TRANG_THAI_CD_STYLE[metrics.tt] || TRANG_THAI_CD_STYLE["cho_giao"];
                 const boMaySummary = stage === "may" ? summarizeBoMayBranches(lc, dsNhanSu) : null;
+                const boQcSummary = stage === "qc" ? summarizeBoQcBranches(lc, dsNhanSu) : null;
                 const inTheuScope = resolveInTheuScopeSummary(lc);
                 const fabricKg = stage === "lenh-cat" ? computeLenhCatFabricKg(lc) : 0;
                 const workflowProgress =
@@ -1663,6 +1664,21 @@ export function LenhCatListView({
                               </span>
                             </div>
                           </div>
+                        ) : boQcSummary ? (
+                          <div className="space-y-1 text-[11px] leading-snug">
+                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Quần: ${resolveTenNhanSu(boQcSummary.quan.contractorName, dsNhanSu)}`}>
+                              <span className="shrink-0 font-bold text-amber-700">👖 Quần:</span>
+                              <span className="whitespace-normal break-words">
+                                {resolveTenNhanSu(boQcSummary.quan.contractorName, dsNhanSu)}
+                              </span>
+                            </div>
+                            <div className="flex items-start gap-1 text-slate-700 font-medium" title={`Áo: ${resolveTenNhanSu(boQcSummary.ao.contractorName, dsNhanSu)}`}>
+                              <span className="shrink-0 font-bold text-sky-700">👕 Áo:</span>
+                              <span className={`whitespace-normal break-words ${!boQcSummary.ao.arrived ? "text-slate-400" : ""}`}>
+                                {resolveTenNhanSu(boQcSummary.ao.contractorName, dsNhanSu)}
+                              </span>
+                            </div>
+                          </div>
                         ) : (
                           <div className="space-y-1">
                             <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
@@ -1782,6 +1798,30 @@ export function LenhCatListView({
                               );
                             })}
                           </div>
+                        ) : boQcSummary ? (
+                          <div className="flex flex-col items-stretch gap-1 max-w-full text-left">
+                            {([boQcSummary.quan, boQcSummary.ao] as const).map((branch) => {
+                              const icon = branch.component === "quan" ? "👖" : "👕";
+                              const toneCls = branch.checked
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-300"
+                                : branch.status === "co_loi"
+                                ? "bg-rose-50 text-rose-700 border-rose-300"
+                                : branch.arrived
+                                ? "bg-sky-50 text-sky-800 border-sky-300"
+                                : "bg-amber-50 text-amber-800 border-amber-200";
+                              return (
+                                <div key={branch.pc.id} className="flex items-center justify-between gap-1 text-[10.5px] leading-tight">
+                                  <span className="font-bold text-slate-500 shrink-0">{icon}</span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-bold border truncate ${toneCls}`}
+                                    title={`${branch.component === "quan" ? "Quần" : "Áo"} (${branch.contractorName}): ${branch.qcLabel}`}
+                                  >
+                                    <span className="truncate">{branch.qcLabel}</span>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         ) : (
                           <span className={`inline-flex items-center justify-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-bold border shadow-2xs max-w-full whitespace-normal leading-tight text-center ${style.bg} ${style.text}`}>
                             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
@@ -1892,8 +1932,8 @@ export function LenhCatListView({
                       </td>
 
                       {/* Thao tác */}
-                      <td className="py-2.5 px-2 text-right align-middle">
-                        <div className="flex items-center justify-end gap-1 flex-nowrap">
+                      <td className="py-2.5 px-2 text-right align-middle overflow-hidden">
+                        <div className="flex items-center justify-end gap-1 flex-wrap">
                           {/* Nhập SL (luôn giữ ngoài ở tất cả các khâu) */}
                           <button
                             onClick={() => {
@@ -1954,18 +1994,34 @@ export function LenhCatListView({
                             );
                           })()}
                           {(stage === "in-theu" || stage === "may" || stage === "qc") && (
-                            <BoWaitingReminderButton lc={lc} compact />
+                            <BoWaitingReminderButton lc={lc} stage={stage} compact />
                           )}
                           {canShowTransferButton(lc, metrics) && (() => {
                             const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
+                            const isPartialQc = stage === "qc" && boQcSummary && !boQcSummary.bothDelivered;
+                            const partialQcText = isPartialQc
+                              ? boQcSummary.quan.waitingCheck
+                                ? "✓ Kiểm xong (Quần)"
+                                : "✓ Kiểm xong (Áo)"
+                              : null;
                             return (
                               <button
                                 onClick={() => onTransferStageClick!(lc)}
-                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-[11.5px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[118px]"
-                                title={`Chuyển sang khâu kế tiếp: ${nextInfo?.label || "Khâu sau"}`}
+                                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-white font-bold text-[11.5px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[132px] ${
+                                  isPartialQc
+                                    ? "bg-emerald-600 hover:bg-emerald-700"
+                                    : "bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700"
+                                }`}
+                                title={
+                                  isPartialQc
+                                    ? "Chốt kiểm Đạt cho phần đã về QC, đợi phần còn lại về kiểm tiếp"
+                                    : `Chuyển sang khâu kế tiếp: ${nextInfo?.label || "Khâu sau"}`
+                                }
                               >
                                 <ArrowRight className="w-3 h-3 shrink-0" />
-                                <span className="truncate">{nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu"}</span>
+                                <span className="truncate">
+                                  {partialQcText || (nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu")}
+                                </span>
                               </button>
                             );
                           })()}

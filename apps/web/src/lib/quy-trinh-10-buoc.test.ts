@@ -12,7 +12,13 @@ import {
   isNhapKhoStage,
   getInTheuTarget,
 } from "./production-stage-order";
-import { analyzeBoDeliveryStatus, resolveInTheuScopeSummary, summarizeBoMayBranches } from "./bo-delivery-status";
+import {
+  analyzeBoDeliveryStatus,
+  resolveBoOutsourceReminderOptions,
+  resolveInTheuScopeSummary,
+  summarizeBoMayBranches,
+  summarizeBoQcBranches,
+} from "./bo-delivery-status";
 import {
   buildChiTietMauFromSizes,
   congDoanKeTiep,
@@ -30,7 +36,7 @@ import {
   tongHopChuyenKhauTheoMau,
   tranSoLuong,
 } from "./data/cong-doan-helper";
-import { prepareStageTransfer } from "./stage-transition";
+import { canStageTransferReady, prepareStageTransfer } from "./stage-transition";
 import { applyStageColorEntries } from "./stage-color-input";
 import type { LenhCat, CongDoanItem } from "./data/lenh-cat-store";
 
@@ -742,4 +748,73 @@ test("12. resolveInTheuScopeSummary flags Chi theu Ao / Chi in Quan on Bo orders
     phanCong: [makeStage("in_theu", "Thêu"), mayAo],
   });
   assert.equal(resolveInTheuScopeSummary(aoLe), null);
+});
+
+test("13. resolveBoOutsourceReminderOptions returns selectable May Ao & May Quan options for Bo progress reminders", () => {
+  const mayAo = makeStage("may_ao", "May áo", { trangThaiCD: "dang_lam", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may anh Lang" });
+  const mayQuan = makeStage("may_quan", "May quần", { trangThaiCD: "dang_lam", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung" });
+
+  const lc = makeOrder({ loaiSP: "AoCoTron", tenSP: "BỘ TRÒN CHẠY DÂY PHỐI ĐỎ", phanCong: [mayAo, mayQuan] });
+  const options = resolveBoOutsourceReminderOptions(lc);
+  assert.equal(options.length, 2);
+  assert.deepEqual(options.map((o) => o.component), ["ao", "quan"]);
+  assert.equal(options[0].label, "Gia công May Áo");
+  assert.equal(options[1].label, "Gia công May Quần");
+  assert.equal(options[0].contractorName, "Xưởng may anh Lang");
+  assert.equal(options[1].contractorName, "Xưởng may quần chị Dung");
+  assert.ok(options[1].defaultMessage.includes("May Quần"));
+
+  // Khi cả 2 đều hoàn thành thì ẩn nút nhắc
+  const lcDone = makeOrder({
+    loaiSP: "BoTru",
+    phanCong: [
+      makeStage("may_ao", "May áo", { trangThaiCD: "hoan_thanh" }),
+      makeStage("may_quan", "May quần", { trangThaiCD: "hoan_thanh" }),
+    ],
+  });
+  assert.equal(resolveBoOutsourceReminderOptions(lcDone).length, 0);
+});
+
+test("14. summarizeBoQcBranches and QC transfer readiness support early QC check of Quan before Ao arrives", () => {
+  const mayAoDoing = makeStage("may_ao", "May áo", { trangThaiCD: "dang_lam", nguoiTen: "Xưởng may anh Lang" });
+  const mayQuanAtQc = makeStage("may_quan", "May quần", {
+    trangThaiCD: "cho_qc",
+    nguoiTen: "Xưởng may quần chị Dung",
+    chiTietMau: [
+      { mau: "Đen", soLuongNhan: 250, soLuongDat: 245, soLuongLoi: 5 },
+      { mau: "Trắng", soLuongNhan: 250, soLuongDat: 250, soLuongLoi: 0 },
+    ],
+  });
+  const qc = makeStage("qc", "QC", { trangThaiCD: "cho_giao" });
+
+  const lcQuanFirst = makeOrder({
+    loaiSP: "AoCoTron",
+    dsMau: [
+      { ten: "Đen", maVai: "VAI-01", dinhMuc: 0.25, slDuKien: 250, phanBoSize: [], ghiChu: "", img: "" },
+      { ten: "Trắng", maVai: "VAI-02", dinhMuc: 0.25, slDuKien: 250, phanBoSize: [], ghiChu: "", img: "" },
+    ],
+    phanCong: [mayAoDoing, mayQuanAtQc, qc],
+  });
+
+  const qcSummary1 = summarizeBoQcBranches(lcQuanFirst);
+  assert.ok(qcSummary1);
+  assert.equal(qcSummary1.quan.arrived, true);
+  assert.equal(qcSummary1.quan.qcLabel, "Đã về QC");
+  assert.equal(qcSummary1.ao.arrived, false);
+  assert.equal(qcSummary1.ao.qcLabel, "Chưa về (Đang may)");
+  assert.equal(qcSummary1.bothDelivered, false);
+  assert.equal(canStageTransferReady({ lc: lcQuanFirst, stage: "qc", tt: "cho_giao", checkPCs: [mayAoDoing, mayQuanAtQc] }), true);
+
+  // Sau khi QC đã chốt Đạt Quần (hoan_thanh), và Áo mới chuyển về cho_qc nhưng chưa nhập SL kiểm -> chờ nhập Áo
+  const mayQuanDone = makeStage("may_quan", "May quần", {
+    trangThaiCD: "hoan_thanh",
+    chiTietMau: mayQuanAtQc.chiTietMau,
+  });
+  const mayAoAtQcNoData = makeStage("may_ao", "May áo", { trangThaiCD: "cho_qc", nguoiTen: "Xưởng may anh Lang" });
+  const lcAoJustArrived = { ...lcQuanFirst, phanCong: [mayAoAtQcNoData, mayQuanDone, { ...qc, trangThaiCD: "dang_lam" as const }] };
+  const qcSummary2 = summarizeBoQcBranches(lcAoJustArrived);
+  assert.equal(qcSummary2?.quan.qcLabel, "Đã kiểm Đạt");
+  assert.equal(qcSummary2?.ao.qcLabel, "Đã về QC");
+  assert.equal(qcSummary2?.bothDelivered, true);
+  assert.equal(canStageTransferReady({ lc: lcAoJustArrived, stage: "qc", tt: "dang_lam", checkPCs: [mayAoAtQcNoData, mayQuanDone] }), false);
 });

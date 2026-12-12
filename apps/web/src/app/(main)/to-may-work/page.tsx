@@ -260,7 +260,7 @@ export default function UiMayPage() {
                         <Clock className="w-3 h-3" /> Chờ Tổ Cắt ({TRANG_THAI_CD_LABELS[catTT as TrangThaiCongDoan] || "Chờ giao"})
                       </div>
                     )}
-                    <BoWaitingReminderButton lc={lc} />
+                    <BoWaitingReminderButton lc={lc} stage="may" />
                   </div>
                 }
                 bangChungSlot={

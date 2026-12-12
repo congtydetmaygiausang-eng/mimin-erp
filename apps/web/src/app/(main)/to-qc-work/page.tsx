@@ -382,12 +382,99 @@ export default function UiQCPage() {
         (p: any) => p.trangThaiCD !== "cho_qc" && p.trangThaiCD !== "hoan_thanh"
       );
       if (undelivered.length > 0) {
-        const missingNames = undelivered.map((p: any) => p.tenCongDoan || p.id).join(", ");
-        toast.error(
-          `Chưa thể chuyển sang Khuy nút: [${missingNames}] chưa giao hàng đủ về công ty để QC kiểm tra.`,
+        // Cho phép QC kiểm tra và chốt Đạt trước cho vế đã giao về QC (VD: Quần xong trước), đợi vế kia về kiểm tiếp
+        const arrivedPendingPCs = mayPCs.filter(
+          (p: any) => p.trangThaiCD === "cho_qc" || p.trangThaiCD === "co_loi"
+        );
+        if (arrivedPendingPCs.length === 0) {
+          const waitingNames = undelivered.map((p: any) => p.tenCongDoan || p.id).join(", ");
+          toast.info(`Phần đã về đã kiểm xong Đạt. Đang chờ [${waitingNames}] về QC để kiểm tiếp & ghép Bộ.`);
+          return false;
+        }
+
+        const partialPlans = arrivedPendingPCs.map((pc: any) => ({
+          pc,
+          summary: tongHopChuyenKhauTheoMau(lcTarget, pc),
+        }));
+        const invalidPartial = partialPlans.find((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => !x.summary.ok);
+        if (invalidPartial) {
+          toast.error(invalidPartial.summary.loi || `Chưa đủ dữ liệu kiểm QC cho phần đã về.`, { duration: 6000 });
+          return false;
+        }
+        if (!forceRecordDefect) {
+          const missingPartial = partialPlans.filter((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => !x.summary.daNhapDuMau);
+          if (missingPartial.length > 0) {
+            const names = missingPartial.map((x: { pc: any; summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => `${x.pc.tenCongDoan} (${x.summary.mauChuaNhap.join(", ")})`).join("; ");
+            const okConfirm = window.confirm(`Còn màu chưa nhập ở: ${names}. Nếu chốt kiểm ngay, phần chưa nhập sẽ tính là LỖI. Anh có chắc không?`);
+            if (!okConfirm) return false;
+          }
+        }
+
+        const today = new Date().toISOString().slice(0, 10);
+        const partialPlanMap = new Map(partialPlans.map((x: { pc: any; summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => [x.pc.id, x.summary]));
+        const partialPhanCong = (lcTarget.phanCong || []).map((p: any) => {
+          const sum = partialPlanMap.get(p.id) as ReturnType<typeof tongHopChuyenKhauTheoMau> | undefined;
+          if (sum) {
+            const lichSuCu: LichSuQCItem[] = p.lichSuQC || [];
+            const donGia = Number(p.donGia) || 0;
+            const thanhTien = sum.slDat * donGia;
+            return {
+              ...p,
+              trangThaiCD: "hoan_thanh" as const,
+              soLuongHoanThanh: sum.slDat,
+              soLuongDatCuoi: sum.slDat,
+              soLuongLoi: sum.slLoi,
+              soLuongPhePham: sum.slLoi,
+              chiTietMau: sum.chiTietMauDayDu,
+              lichSuQC: [
+                ...lichSuCu,
+                {
+                  lan: lichSuCu.length + 1,
+                  ngay: today,
+                  slDat: sum.slDat,
+                  slLoi: sum.slLoi,
+                  nguoiKiem: user?.name || user?.email || undefined,
+                  ketQua: "hoan_tat" as const,
+                  ghiChu: "QC kiểm trước phần đã giao về",
+                },
+              ],
+              thanhTien,
+              conLai: thanhTien - (Number(p.daThanhToan) || 0),
+              ngayHoanThanh: p.ngayHoanThanh || today,
+            };
+          }
+          if (isQCStage(p) && p.trangThaiCD !== "hoan_thanh") {
+            return { ...p, trangThaiCD: "dang_lam" as const };
+          }
+          return p;
+        });
+
+        await suaLenhCat(lcTarget.id, { phanCong: partialPhanCong }, user as any);
+        for (const p of partialPhanCong) {
+          if (partialPlanMap.has(p.id) && p.nguoiMa && (Number(p.donGia) || 0) > 0) {
+            upsertTuLenhCat({
+              lenhCatId: lcTarget.id,
+              congDoan: p.tenCongDoan || "Gia công",
+              nguoiMa: p.nguoiMa,
+              nguoiTen: p.nguoiTen || "Chưa rõ",
+              donGia: p.donGia,
+              soLuongGiao: p.soLuongDatCuoi ?? p.soLuongHoanThanh ?? p.soLuong ?? 0,
+              ngayGiao: p.ngayNhanViec,
+              daThanhToan: p.daThanhToan || 0,
+            });
+          }
+        }
+        const checkedNames = arrivedPendingPCs.map((p: any) => p.tenCongDoan || p.id).join(", ");
+        const waitingNames = undelivered
+          .filter((p: any) => !partialPlanMap.has(p.id))
+          .map((p: any) => p.tenCongDoan || p.id)
+          .join(", ");
+        const totalPartialDat = partialPlans.reduce((s: number, x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => s + x.summary.slDat, 0);
+        toast.success(
+          `✅ QC đã kiểm xong [${checkedNames}] (${totalPartialDat.toLocaleString("vi-VN")} SP đạt). Đang chờ [${waitingNames}] về để kiểm tiếp & ghép Bộ!`,
           { duration: 6000 }
         );
-        return false;
+        return true;
       }
     }
 
@@ -809,7 +896,7 @@ export default function UiQCPage() {
                 lc={lc}
                 onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
                 onXemChiTiet={() => setViewDetailId(lc.id)}
-                renderStatus={<BoWaitingReminderButton lc={lc} />}
+                renderStatus={<BoWaitingReminderButton lc={lc} stage="qc" />}
                 bangChungSlot={
                   (() => {
                     if (!qcPC || (!qcPC.bangChungURLs?.length && !qcPC.chuKy)) return null;
@@ -1147,7 +1234,7 @@ export default function UiQCPage() {
                             <br />Chưa thể chuyển tiếp sang <b>Khuy nút</b> cho tới khi đủ cả Áo lẫn Quần và ghép bộ xong!
                           </p>
                           <div className="flex justify-center pt-1">
-                            <BoWaitingReminderButton lc={lc} />
+                            <BoWaitingReminderButton lc={lc} stage="qc" />
                           </div>
                         </div>
                       );
