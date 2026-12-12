@@ -141,7 +141,7 @@ function roundQty(value: number, decimals = 2): number {
   return Math.round(num * factor) / factor;
 }
 
-function isBoAccessory(maPL: string, tenPL: string, matchedKho?: KhoVatTuInput): boolean {
+export function isBoAccessory(maPL: string, tenPL: string, matchedKho?: Pick<KhoVatTuInput, "loai">): boolean {
   const skuUpper = maPL.trim().toUpperCase();
   if (skuUpper.startsWith("BO-")) return true;
   if (matchedKho && normalizeMaterialText(matchedKho.loai) === "bo co") return true;
@@ -151,7 +151,7 @@ function isBoAccessory(maPL: string, tenPL: string, matchedKho?: KhoVatTuInput):
   return false;
 }
 
-function inferBrand(lenhCat: LenhCat): "manpj" | "polomimin" {
+export function inferBrand(lenhCat: Pick<LenhCat, "tenSP" | "maSP" | "thuongHieu">): "manpj" | "polomimin" {
   const hay = normalizeMaterialText(`${lenhCat.tenSP} ${lenhCat.maSP} ${lenhCat.thuongHieu || ""}`);
   if (hay.includes("manpj") || hay.includes("man pj") || hay.includes("tina") || hay.includes("bpj")) {
     return "manpj";
@@ -189,7 +189,7 @@ function findKhoVaiMatch(
   khoVaiList: KhoVatTuInput[]
 ): KhoVatTuInput | undefined {
   const cleanSku = sku.trim().toUpperCase();
-  if (cleanSku && khoVaiBySku.has(cleanSku)) {
+  if (cleanSku) {
     return khoVaiBySku.get(cleanSku);
   }
   const normColor = normalizeMaterialText(colorHint);
@@ -208,7 +208,15 @@ function extractColorFromBoName(name: string): string {
   return normalizeMaterialText(clean.replace(/^bo\s+/i, ""));
 }
 
-function findKhoPhuLieuMatch(
+function hasNeckTypeConflict(nameA: string, nameB: string): boolean {
+  const lowerA = String(nameA || "").toLowerCase();
+  const lowerB = String(nameB || "").toLowerCase();
+  const isTron = (s: string) => s.includes("cổ trơn") || s.includes("co trơn");
+  const isTronRound = (s: string) => s.includes("cổ tròn") || s.includes("co tròn");
+  return (isTron(lowerA) && isTronRound(lowerB)) || (isTronRound(lowerA) && isTron(lowerB));
+}
+
+export function findKhoPhuLieuMatch(
   rawSku: string,
   rawName: string,
   brand: "manpj" | "polomimin",
@@ -231,12 +239,17 @@ function findKhoPhuLieuMatch(
 
   const normName = normalizeMaterialText(rawName);
   if (normName) {
-    const exactByName = khoList.find((item) => normalizeMaterialText(item.tenVT) === normName);
+    const exactByName = khoList.find(
+      (item) =>
+        normalizeMaterialText(item.tenVT) === normName &&
+        !hasNeckTypeConflict(rawName, item.tenVT)
+    );
     if (exactByName) {
       const alternate = findAlternateBoWithStock(exactByName, khoList);
       return { matched: exactByName, resolvedSku: exactByName.maVT, alternate };
     }
     const partialByName = khoList.find((item) => {
+      if (hasNeckTypeConflict(rawName, item.tenVT)) return false;
       const normItem = normalizeMaterialText(item.tenVT);
       return normItem.length > 2 && (normItem.includes(normName) || normName.includes(normItem));
     });
@@ -268,7 +281,7 @@ function findAlternateBoWithStock(
   );
 }
 
-function matchBoByColor(colorName: string, khoList: KhoVatTuInput[]): KhoVatTuInput | undefined {
+export function matchBoByColor(colorName: string, khoList: KhoVatTuInput[]): KhoVatTuInput | undefined {
   const normColor = normalizeMaterialText(colorName);
   if (!normColor) return undefined;
   const boItems = khoList.filter(
@@ -470,7 +483,9 @@ function resolveColorQty(mau: MauVai): number {
   return Number(mau.slDuKien) || 0;
 }
 
-function resolveBoColorForMau(mau: MauVai): string {
+export function resolveBoColorForMau(
+  mau: Pick<MauVai, "ten" | "boCoTheoMau" | "mauPhoi" | "mauPhoiQuan">
+): string {
   if (mau.boCoTheoMau === "phoiAo" && mau.mauPhoi?.[0]) return mau.mauPhoi[0];
   if (mau.boCoTheoMau === "phoiQuan" && mau.mauPhoiQuan?.[0]) return mau.mauPhoiQuan[0];
   return mau.ten || "";
@@ -593,14 +608,15 @@ export function phanTichVatTuLenhCat(
     // 1a. Vải chính (Áo)
     const maVaiAo = (mau.maVai || "").trim();
     const dinhMucAo = Number(mau.dinhMuc) || 0;
-    const kgAo = roundQty(qty * dinhMucAo * haoHutMultiplier, 2);
+    const rawKgAo = qty * dinhMucAo * haoHutMultiplier;
+    const kgAo = roundQty(rawKgAo, 3);
     if (maVaiAo || kgAo > 0) {
       const matched = findKhoVaiMatch(maVaiAo, mau.ten, khoVaiBySku, khoVaiList);
       const skuKey = (matched?.maVT || maVaiAo || `CHUA_MA_${normalizeMaterialText(mau.ten)}`).toUpperCase();
       const existing = vaiMap.get(skuKey);
       const detail = `${mau.ten}: ${kgAo}kg (${qty} SP × ${dinhMucAo})`;
       if (existing) {
-        existing.canDung = roundQty(existing.canDung + kgAo, 2);
+        existing.canDung += rawKgAo;
         appendMauAoToEntry(existing, mau, qty, "ao", matched?.mauSac || matched?.tenVT);
         existing.phanBoDetail.push(detail);
       } else {
@@ -610,7 +626,7 @@ export function phanTichVatTuLenhCat(
           mauSac: matched?.mauSac || mau.ten || "",
           dvt: matched?.dvt || "kg",
           donGia: Number(matched?.donGia ?? mau.donGiaVai) || 0,
-          canDung: kgAo,
+          canDung: rawKgAo,
           matched,
           nguon: "bang_mau_ao" as const,
           dsMau: new Set<string>(),
@@ -626,13 +642,14 @@ export function phanTichVatTuLenhCat(
     const maVaiQuan = (mau.maVaiQuan || "").trim();
     const dinhMucQuan = Number(mau.dinhMucQuan) || 0;
     if ((isBoProduct || maVaiQuan) && maVaiQuan && dinhMucQuan > 0) {
-      const kgQuan = roundQty(qty * dinhMucQuan * haoHutMultiplier, 2);
+      const rawKgQuan = qty * dinhMucQuan * haoHutMultiplier;
+      const kgQuan = roundQty(rawKgQuan, 3);
       const matchedQ = findKhoVaiMatch(maVaiQuan, mau.tenVaiQuan || mau.ten, khoVaiBySku, khoVaiList);
       const skuKeyQ = (matchedQ?.maVT || maVaiQuan).toUpperCase();
       const existingQ = vaiMap.get(skuKeyQ);
       const detailQ = `Quần (${mau.ten}): ${kgQuan}kg (${qty} × ${dinhMucQuan})`;
       if (existingQ) {
-        existingQ.canDung = roundQty(existingQ.canDung + kgQuan, 2);
+        existingQ.canDung += rawKgQuan;
         appendMauAoToEntry(existingQ, mau, qty, "quan", matchedQ?.mauSac || matchedQ?.tenVT || mau.tenVaiQuan);
         existingQ.phanBoDetail.push(detailQ);
       } else {
@@ -642,7 +659,7 @@ export function phanTichVatTuLenhCat(
           mauSac: matchedQ?.mauSac || mau.ten || "",
           dvt: matchedQ?.dvt || "kg",
           donGia: Number(matchedQ?.donGia ?? mau.donGiaVaiQuan) || 0,
-          canDung: kgQuan,
+          canDung: rawKgQuan,
           matched: matchedQ,
           nguon: "bang_mau_quan" as const,
           dsMau: new Set<string>(),
@@ -656,8 +673,9 @@ export function phanTichVatTuLenhCat(
   }
 
   const vaiItems: VatTuKhoLine[] = Array.from(vaiMap.entries()).map(([skuKey, entry]) => {
-    const tonKho = roundQty(Number(entry.matched?.tonKho) || 0, 2);
-    const thieu = roundQty(Math.max(0, entry.canDung - tonKho), 2);
+    const canDung = roundQty(entry.canDung, 3);
+    const tonKho = roundQty(Number(entry.matched?.tonKho) || 0, 3);
+    const thieu = roundQty(Math.max(0, canDung - tonKho), 3);
     const matchedInKho = Boolean(entry.matched);
     const poInfo = findOpenPurchaseOrders(entry.sku, entry.tenVT, phieuDatNccList, lenhCat.id);
     return {
@@ -668,11 +686,11 @@ export function phanTichVatTuLenhCat(
       mauSac: entry.mauSac,
       dvt: entry.dvt,
       donGia: entry.donGia,
-      canDung: entry.canDung,
+      canDung,
       tonKho,
       thieu,
-      tonSauKhiTru: roundQty(tonKho - entry.canDung, 2),
-      trangThai: computeLineStatus(entry.canDung, tonKho, matchedInKho, true),
+      tonSauKhiTru: roundQty(tonKho - canDung, 3),
+      trangThai: computeLineStatus(canDung, tonKho, matchedInKho, true),
       matchedInKho,
       nguonTrichXuat: entry.nguon,
       dsMauLienQuan: Array.from(entry.dsMau),
@@ -998,8 +1016,8 @@ export function phanTichVatTuLenhCat(
     };
   });
 
-  const tongVaiCanKg = roundQty(vaiItems.reduce((s, x) => s + x.canDung, 0), 2);
-  const tongVaiThieuKg = roundQty(vaiItems.reduce((s, x) => s + x.thieu, 0), 2);
+  const tongVaiCanKg = roundQty(vaiItems.reduce((s, x) => s + x.canDung, 0), 3);
+  const tongVaiThieuKg = roundQty(vaiItems.reduce((s, x) => s + x.thieu, 0), 3);
   const tongBoCan = roundQty(boItems.reduce((s, x) => s + x.canDung, 0), 2);
   const tongBoThieu = roundQty(boItems.reduce((s, x) => s + x.thieu, 0), 2);
   const tongNvtThieuItems = nvtItems.filter((x) => x.thieu > 0 || !x.matchedInKho).length;

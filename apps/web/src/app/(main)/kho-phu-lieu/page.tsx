@@ -7,7 +7,7 @@ import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
 import { useKho } from "@/lib/data/kho-store";
 import { KHO_VAT_TU, type KhoVai } from "@/lib/data/real-data";
-import { KHO_PHU_LIEU_UPDATED_EVENT } from "@/lib/kho-phu-lieu-deduct";
+import { subscribeAccessoryChanges } from "@/lib/kho-phu-lieu-sync";
 import { getInventory } from "@/lib/inventory-engine";
 import type { Tab, LoaiKho } from "./data";
 import { Header } from "./components/Header";
@@ -600,14 +600,14 @@ export default function KhoPhuLieuPage() {
     };
     if (typeof window !== "undefined") {
       window.addEventListener("mimin_auth_changed", handleAuthChanged);
-      window.addEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleKhoUpdated);
     }
+    const unsubAccessory = subscribeAccessoryChanges(handleKhoUpdated);
     if (!isSupabaseEnabled || !supabase) {
       return () => {
         mounted = false;
+        unsubAccessory();
         if (typeof window !== "undefined") {
           window.removeEventListener("mimin_auth_changed", handleAuthChanged);
-          window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleKhoUpdated);
         }
       };
     }
@@ -616,22 +616,13 @@ export default function KhoPhuLieuPage() {
         void loadRemote(false);
       }
     });
-    const channel = supabase
-      .channel(`kho-phu-lieu-${Math.random().toString(36).slice(2)}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "kho", filter: "loai=eq.Phu lieu" },
-        () => { void loadRemote(true); }
-      )
-      .subscribe();
     return () => {
       mounted = false;
       subscription.unsubscribe();
+      unsubAccessory();
       if (typeof window !== "undefined") {
         window.removeEventListener("mimin_auth_changed", handleAuthChanged);
-        window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleKhoUpdated);
       }
-      void supabase?.removeChannel(channel);
     };
   }, []);
 

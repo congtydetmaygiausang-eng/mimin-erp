@@ -118,6 +118,8 @@ import {
   shouldAutoApplyDefaultChiPhi,
 } from "@/lib/mau-chi-phi-defaults";
 import { AddSizeRatioModal } from "@/app/(main)/kho-thanh-pham/components/AddSizeRatioModal";
+import { computeLenhCatFabricBreakdown } from "@/lib/lenh-cat-list-helpers";
+import { phanTichVatTuLenhCat } from "@/lib/dieu-phoi-vat-tu";
 
 type NhanVienOption = { ma: string; ten: string; boPhan?: string; ghiChu?: string; sdt?: string };
 
@@ -2680,6 +2682,44 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     khoVaiList: khoVaiReals,
   });
 
+  const modalMaterialOverview = useMemo(() => {
+    const breakdown = computeLenhCatFabricBreakdown({ loaiSP, dsMau });
+    const draftOrder = {
+      id: editId || "DRAFT",
+      loaiLenh: loaiLenh || "HangNha",
+      loaiSP,
+      maSP,
+      tenSP,
+      thuongHieu: (thuongHieu || undefined) as ThuongHieuLenhCat | undefined,
+      tongSL: Number(tongSL) || 0,
+      hanHoanThanh: "",
+      ngayTao: "",
+      trangThai: "DaTao" as const,
+      tiLeSize: "",
+      dsMau,
+      dsPhuLieu,
+      phanCong: [],
+      chiPhiCoDinh: {},
+      phuTrachCat: "",
+      phienBanDinhMuc: 1,
+    } as LenhCat;
+    const analysis = phanTichVatTuLenhCat(draftOrder, {
+      khoVaiList: khoVaiReals,
+      khoPhuLieuList: khoPhuLieuReals,
+      nhaCungCapList: [],
+    });
+    const boShort = analysis.boItems.filter((x) => !x.matchedInKho || x.thieu > 0).length;
+    const nvtShort = analysis.nvtItems.filter((x) => !x.matchedInKho || x.thieu > 0).length;
+    return {
+      ...breakdown,
+      vaiItems: analysis.vaiItems,
+      boCount: analysis.boItems.length,
+      nvtCount: analysis.nvtItems.length,
+      boShort,
+      nvtShort,
+    };
+  }, [loaiSP, dsMau, editId, loaiLenh, maSP, tenSP, thuongHieu, tongSL, dsPhuLieu, khoVaiReals, khoPhuLieuReals]);
+
   // ============ IN PHIẾU LỆNH CẮT & KIỂM ĐẾM CHUẨN A4 ============
   const currentPrintData = useMemo(() => ({
     id: editing?.id || `LC-${new Date().getFullYear()}-0001`,
@@ -3157,6 +3197,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           khoPhuLieuList: khoPhuLieuReals,
           standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
           nguoiThucHien: user?.email || user?.name || "system",
+          orderCtx: { loaiSP, tenSP, maSP, thuongHieu, dsMau: finalDsMau },
         });
         nextPhuLieuDaTru = kqPL.phuLieuDaTruMoi;
 
@@ -5643,9 +5684,43 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
                     {formatVND(tongTienVai / validTongSL_Colors)}
                   </div>
-                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex flex-wrap justify-between items-center gap-2 relative z-10">
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs font-bold relative z-10">
+                    <span className="px-2.5 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 font-mono">
+                      Tổng vải: {formatTonKhoVai(modalMaterialOverview.tongKg)} kg
+                    </span>
+                    {isBo && modalMaterialOverview.tongKgAo > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-200 font-mono text-[11px]">
+                        Áo {formatTonKhoVai(modalMaterialOverview.tongKgAo)} + Quần {formatTonKhoVai(modalMaterialOverview.tongKgQuan)} kg
+                      </span>
+                    )}
+                  </div>
+                  {modalMaterialOverview.vaiItems.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap justify-center gap-1.5 relative z-10">
+                      {modalMaterialOverview.vaiItems.map((vItem) => {
+                        const isWarn = !vItem.matchedInKho || vItem.thieu > 0;
+                        return (
+                          <span
+                            key={vItem.key}
+                            className={`px-2 py-0.5 rounded text-[10.5px] font-mono border ${
+                              isWarn
+                                ? "bg-rose-500/20 border-rose-300/50 text-rose-100"
+                                : "bg-white/10 border-white/15 text-slate-100"
+                            }`}
+                            title={
+                              vItem.matchedInKho
+                                ? `Tồn kho: ${formatTonKhoVai(vItem.tonKho)} kg · Cần: ${formatTonKhoVai(vItem.canDung)} kg`
+                                : `Chưa khớp mã kho · Cần: ${formatTonKhoVai(vItem.canDung)} kg`
+                            }
+                          >
+                            {vItem.sku || vItem.tenVT}: <b>{formatTonKhoVai(vItem.canDung)} kg</b>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="mt-4 pt-3 border-t border-white/10 text-xs font-medium text-slate-300 flex flex-wrap justify-between items-center gap-2 relative z-10">
                      <div><span className="opacity-70">Tổng tiền vải:</span> <span className="text-slate-100 ml-1">{formatVND(tongTienVai)}</span></div>
-                     <div><span className="opacity-70">Số màu:</span> <span className="text-slate-100 ml-1 font-bold">{dsMau.length}</span></div>
+                     <div><span className="opacity-70">Số màu:</span> <span className="text-slate-100 ml-1 font-bold">{dsMau.length} ({modalMaterialOverview.vaiItems.length} mã vải)</span></div>
                   </div>
                 </div>
 
@@ -5655,7 +5730,25 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <div className="text-3xl font-black text-center text-white drop-shadow-md">
                     {formatVND(binhQuanPhuLieu)}
                   </div>
-                  <div className="mt-5 pt-4 border-t border-white/10 text-xs font-medium text-slate-300 flex flex-wrap justify-between items-center gap-2 relative z-10">
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs font-bold relative z-10">
+                    {modalMaterialOverview.boCount > 0 && (
+                      <span className={`px-2 py-0.5 rounded-full border font-mono text-[11px] ${
+                        modalMaterialOverview.boShort > 0
+                          ? "bg-amber-400/20 border-amber-300/40 text-amber-100"
+                          : "bg-emerald-400/20 border-emerald-300/40 text-emerald-100"
+                      }`}>
+                        Bo cổ: {modalMaterialOverview.boCount} mục{modalMaterialOverview.boShort > 0 ? ` (${modalMaterialOverview.boShort} thiếu)` : ""}
+                      </span>
+                    )}
+                    <span className={`px-2 py-0.5 rounded-full border font-mono text-[11px] ${
+                      modalMaterialOverview.nvtShort > 0
+                        ? "bg-rose-400/20 border-rose-300/40 text-rose-100"
+                        : "bg-white/10 border-white/20 text-slate-100"
+                    }`}>
+                      Phụ liệu / NVT: {modalMaterialOverview.nvtCount} mục{modalMaterialOverview.nvtShort > 0 ? ` (${modalMaterialOverview.nvtShort} thiếu)` : ""}
+                    </span>
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-white/10 text-xs font-medium text-slate-300 flex flex-wrap justify-between items-center gap-2 relative z-10">
                      <div><span className="opacity-70">Tổng phụ liệu:</span> <span className="text-slate-100 ml-1">{formatVND(tongTienPhuLieu)}</span></div>
                      <div><span className="opacity-70">Số khoản mục:</span> <span className="text-slate-100 ml-1 font-bold">{activePhuLieuCount}</span></div>
                   </div>

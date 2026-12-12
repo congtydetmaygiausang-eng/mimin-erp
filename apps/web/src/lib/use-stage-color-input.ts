@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { useLenhCat, type LenhCat, type MauVai } from "./data/lenh-cat-store";
@@ -26,6 +26,7 @@ function resolveMauIdx(lc: LenhCat, mau: MauVai, mauIdx?: number): number | unde
 
 export function useStageColorInput() {
   const [selection, setSelectionState] = useState<StageColorSelection | null>(null);
+  const pendingSaveChainRef = useRef<Map<string, Promise<boolean>>>(new Map());
   const { dsLenhCat, suaLenhCat } = useLenhCat();
   const { user } = useSession();
 
@@ -56,7 +57,10 @@ export function useStageColorInput() {
     })(),
   } : null;
 
-  const handleSaveColorBatch = async (entries: StageColorEntry[]): Promise<boolean> => {
+  const handleSaveColorBatch = async (
+    entries: StageColorEntry[],
+    options?: { background?: boolean }
+  ): Promise<boolean> => {
     if (!selectedMau || !user) return false;
     const normalizedEntries = entries.map(entry => ({
       ...entry,
@@ -83,25 +87,52 @@ export function useStageColorInput() {
       tongSLThucTe = updatedMetrics.slCatThucTe;
     }
     const nextLc = { ...lc, dsMau: nextDsMau };
-    try {
-      // The existing store updates local state immediately and persists the same payload.
-      await suaLenhCat(lc.id, {
-        dsMau: nextDsMau, phanCong: lc.phanCong,
-        ...(updatesCutting ? { tongSLThucTe } : {}),
-      }, user);
-      setSelectedMau(prev => prev ? {
-        lc: nextLc,
-        mauIdx: prev.mauIdx,
-        mau: (typeof prev.mauIdx === "number" ? nextLc.dsMau?.[prev.mauIdx] : undefined) ||
-          nextLc.dsMau?.find(mau => mau.ten === prev.mau.ten) ||
-          prev.mau,
-      } : null);
-      toast.success(`Đã lưu thông tin màu ${selectedMau.mau.ten || `#${(selectedMau.mauIdx ?? 0) + 1}`}`);
+    const colorLabel = selectedMau.mau.ten || `#${(selectedMau.mauIdx ?? 0) + 1}`;
+    const orderId = lc.id;
+
+    // Cập nhật state cục bộ ngay lập tức (trong suaLenhCat) để UI chuyển màu tức thì (<16ms).
+    const writePromise = suaLenhCat(orderId, {
+      dsMau: nextDsMau,
+      phanCong: lc.phanCong,
+      ...(updatesCutting ? { tongSLThucTe } : {}),
+    }, user);
+
+    setSelectedMau(prev => prev ? {
+      lc: nextLc,
+      mauIdx: prev.mauIdx,
+      mau: (typeof prev.mauIdx === "number" ? nextLc.dsMau?.[prev.mauIdx] : undefined) ||
+        nextLc.dsMau?.find(mau => mau.ten === prev.mau.ten) ||
+        prev.mau,
+    } : null);
+
+    const prevSave = pendingSaveChainRef.current.get(orderId) || Promise.resolve(true);
+    const savePromise = prevSave
+      .catch(() => false)
+      .then(async () => {
+        await writePromise;
+        return true;
+      })
+      .catch((error: unknown) => {
+        toast.error(error instanceof Error ? error.message : "Không thể lưu số lượng công đoạn");
+        return false;
+      });
+    const trackedPromise = savePromise.finally(() => {
+      if (pendingSaveChainRef.current.get(orderId) === trackedPromise) {
+        pendingSaveChainRef.current.delete(orderId);
+      }
+    });
+    pendingSaveChainRef.current.set(orderId, trackedPromise);
+
+    if (options?.background) {
+      toast.success(`Đã lưu thông tin màu ${colorLabel}`, { duration: 1500 });
       return true;
-    } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : "Không thể lưu số lượng công đoạn");
-      return false;
     }
+
+    const ok = await trackedPromise;
+    if (ok) {
+      toast.success(`Đã lưu thông tin màu ${colorLabel}`);
+    }
+    return ok;
   };
 
   return { selectedMau, setSelectedMau, handleSaveColorBatch };

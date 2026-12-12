@@ -1,11 +1,17 @@
 import type { LenhCat, MauVai } from "./data/lenh-cat-store";
 import { KHO_VAT_TU } from "./data/real-data";
 import type { KhoAccessoryItem } from "../app/(main)/kho-phu-lieu/accessory-utils";
+import { isLenhCatCoBoCo } from "./dieu-phoi-vat-tu";
 import {
   loadKhoPhuLieuLightweight,
+  readCachedAccessoryInventory,
   truTonKhoPhuLieuTheoLenhCat,
 } from "./kho-phu-lieu-sync";
-import { syncInventoryWithSupabase } from "./inventory-engine";
+import {
+  applyFabricStockUpdatesToLocalCache,
+  broadcastKhoGlobalChange,
+  syncInventoryWithSupabase,
+} from "./inventory-engine";
 import { isCuttingStage, isNhapKhoStage } from "./production-stage-order";
 
 const formatTonKhoVai = (tonKho: number) =>
@@ -51,24 +57,33 @@ export type AtomicFabricPlan = {
   shortageMessages: string[];
 };
 
+export type FabricStockTransactionRow = {
+  id: string;
+  ngay: string;
+  loai: "XUAT" | "NHAP";
+  loai_kho: "Vai";
+  ma_vt: string;
+  ten_vt: string;
+  so_luong: number;
+  don_vi: "kg";
+  don_gia: number;
+  thanh_tien: number;
+  nguoi_thuc_hien: string;
+  ghi_chu: string;
+};
+
 export type FabricStorageAdapter = {
   fetchBySkus: (skus: string[]) => Promise<Record<string, { tonKho: number; tenVT?: string; donGia?: number }>>;
-  updateStock: (sku: string, nextTonKho: number, expectedMinDeduct?: number) => Promise<{ ok: boolean; error?: string }>;
-  insertTransaction: (tx: {
-    id: string;
-    ngay: string;
-    loai: "XUAT" | "NHAP";
-    loai_kho: "Vai";
-    ma_vt: string;
-    ten_vt: string;
-    so_luong: number;
-    don_vi: "kg";
-    don_gia: number;
-    thanh_tien: number;
-    nguoi_thuc_hien: string;
-    ghi_chu: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  updateStock: (
+    sku: string,
+    nextTonKho: number,
+    expectedMinDeduct?: number,
+    expectedTonCu?: number
+  ) => Promise<{ ok: boolean; error?: string }>;
+  insertTransaction: (tx: FabricStockTransactionRow) => Promise<{ ok: boolean; error?: string }>;
+  insertTransactionsBatch?: (txs: FabricStockTransactionRow[]) => Promise<{ ok: boolean; error?: string }>;
   deleteTransaction?: (id: string) => Promise<void>;
+  deleteTransactionsBatch?: (ids: string[]) => Promise<void>;
 };
 
 /** Số kg vải cần cho lệnh cắt, gộp theo từng mã vải: SL dự kiến × định mức (áo + quần nếu là Hàng Bộ). */
@@ -296,11 +311,19 @@ async function createSupabaseFabricAdapter(): Promise<FabricStorageAdapter | nul
       }
       return map;
     },
-    async updateStock(sku: string, nextTonKho: number, expectedMinDeduct?: number) {
+    async updateStock(
+      sku: string,
+      nextTonKho: number,
+      expectedMinDeduct?: number,
+      expectedTonCu?: number
+    ) {
       let query = supabase
         .from("kho")
-        .update({ ton_kho: nextTonKho })
+        .update({ ton_kho: nextTonKho, updated_at: new Date().toISOString() })
         .eq("sku", sku);
+      if (expectedTonCu !== undefined && Number.isFinite(expectedTonCu)) {
+        query = query.eq("ton_kho", expectedTonCu);
+      }
       if (expectedMinDeduct && expectedMinDeduct > 0) {
         const minRequired = Math.max(0, roundKg(expectedMinDeduct - 0.001));
         query = query.gte("ton_kho", minRequired);
@@ -308,7 +331,7 @@ async function createSupabaseFabricAdapter(): Promise<FabricStorageAdapter | nul
       const { data, error } = await query.select("sku");
       if (error) return { ok: false, error: error.message };
       if (!Array.isArray(data) || data.length === 0) {
-        return { ok: false, error: `Tồn kho mã ${sku} vừa thay đổi hoặc không còn đủ để trừ` };
+        return { ok: false, error: `Tồn kho mã ${sku} vừa thay đổi đồng thời hoặc không còn đủ` };
       }
       return { ok: true };
     },
@@ -317,14 +340,24 @@ async function createSupabaseFabricAdapter(): Promise<FabricStorageAdapter | nul
       if (error) return { ok: false, error: error.message };
       return { ok: true };
     },
+    async insertTransactionsBatch(txs) {
+      if (txs.length === 0) return { ok: true };
+      const { error } = await supabase.from("giao_dich_kho").insert(txs);
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    },
     async deleteTransaction(id: string) {
       await supabase.from("giao_dich_kho").delete().eq("id", id);
+    },
+    async deleteTransactionsBatch(ids: string[]) {
+      if (ids.length === 0) return;
+      await supabase.from("giao_dich_kho").delete().in("id", ids);
     },
   };
 }
 
 /**
- * Thực thi trừ kho All-or-Nothing trên adapter (tách riêng để dễ kiểm thử cả rollback).
+ * Thực thi trừ kho All-or-Nothing trên adapter (song song hóa theo từng mã SKU + rollback an toàn).
  */
 export async function executeAtomicFabricDeduction(args: {
   lenhId: string;
@@ -342,6 +375,7 @@ export async function executeAtomicFabricDeduction(args: {
   daXuat: string[];
   daHoan: string[];
   loi: string[];
+  tonKhoSauTru: Record<string, number>;
   rollback: () => Promise<void>;
 }> {
   const { lenhId, dsMau, isBo, khoDaTruCu, nguoiThucHien, adapter, refundGhiChu } = args;
@@ -360,6 +394,7 @@ export async function executeAtomicFabricDeduction(args: {
       daXuat: [],
       daHoan: [],
       loi: [],
+      tonKhoSauTru: {},
       rollback: noopRollback,
     };
   }
@@ -376,6 +411,7 @@ export async function executeAtomicFabricDeduction(args: {
       daXuat: [],
       daHoan: [],
       loi: [err?.message || "Không đọc được tồn kho vải từ Supabase."],
+      tonKhoSauTru: {},
       rollback: noopRollback,
     };
   }
@@ -396,6 +432,7 @@ export async function executeAtomicFabricDeduction(args: {
       daXuat: [],
       daHoan: [],
       loi: plan.shortageMessages,
+      tonKhoSauTru: {},
       rollback: noopRollback,
     };
   }
@@ -403,57 +440,128 @@ export async function executeAtomicFabricDeduction(args: {
   const applied: Array<{ step: AtomicFabricStep; gdId?: string }> = [];
   const daXuat: string[] = [];
   const daHoan: string[] = [];
+  const tonKhoSauTru: Record<string, number> = {};
 
-  const rollback = async () => {
-    for (let i = applied.length - 1; i >= 0; i--) {
-      const entry = applied[i]!;
-      try {
-        await adapter.updateStock(entry.step.sku, entry.step.tonCu);
-        if (entry.gdId && adapter.deleteTransaction) {
-          await adapter.deleteTransaction(entry.gdId);
+  const updateOutcomes = await Promise.all(
+    plan.updates.map(async (initialStep) => {
+      let step = initialStep;
+      let lastRes = await adapter.updateStock(
+        step.sku,
+        step.tonMoi,
+        step.thayDoi > 0 ? step.thayDoi : undefined,
+        step.tonCu
+      );
+
+      // Chỉ thử lại nếu tồn kho trên DB thật sự vừa bị máy khác thay đổi khác với `step.tonCu`
+      if (!lastRes.ok) {
+        try {
+          const freshMap = await adapter.fetchBySkus([step.sku]);
+          const fresh = freshMap[step.sku];
+          if (fresh) {
+            const freshTon = roundKg(Number(fresh.tonKho) || 0);
+            if (Math.abs(freshTon - step.tonCu) >= 0.0001) {
+              if (step.thayDoi > 0 && freshTon + 0.001 < step.thayDoi) {
+                return {
+                  ok: false as const,
+                  step: { ...step, tonCu: freshTon },
+                  error: `${step.tenVT}: kho chỉ còn ${formatTonKhoVai(freshTon)} kg, cần ${formatTonKhoVai(step.thayDoi)} kg`,
+                };
+              }
+              const recomputedTonMoi = Math.max(0, roundKg(freshTon - step.thayDoi));
+              step = {
+                ...step,
+                tonCu: freshTon,
+                tonMoi: recomputedTonMoi,
+              };
+              lastRes = await adapter.updateStock(
+                step.sku,
+                step.tonMoi,
+                step.thayDoi > 0 ? step.thayDoi : undefined,
+                step.tonCu
+              );
+            }
+          }
+        } catch {}
+      }
+
+      if (!lastRes.ok) {
+        return {
+          ok: false as const,
+          step,
+          error: lastRes.error || `${step.tenVT}: cập nhật tồn kho thất bại`,
+        };
+      }
+      return { ok: true as const, step };
+    })
+  );
+
+  const succeededSteps = updateOutcomes.filter((o): o is { ok: true; step: AtomicFabricStep } => o.ok);
+  const failedOutcome = updateOutcomes.find((o): o is { ok: false; step: AtomicFabricStep; error: string } => !o.ok);
+
+  const rollbackStepsOnly = async (stepsToUndo: Array<{ step: AtomicFabricStep; gdId?: string }>) => {
+    await Promise.all(
+      stepsToUndo.map(async (entry) => {
+        try {
+          const freshMap = await adapter.fetchBySkus([entry.step.sku]);
+          const currentTon = freshMap[entry.step.sku]?.tonKho ?? entry.step.tonMoi;
+          const restoredTon = Math.max(0, roundKg(currentTon + entry.step.thayDoi));
+          await adapter.updateStock(entry.step.sku, restoredTon);
+        } catch (e) {
+          console.warn(`[lenh-cat] Rollback tồn kho ${entry.step.sku} gặp lỗi:`, e);
         }
-      } catch (e) {
-        console.warn(`[lenh-cat] Rollback tồn kho ${entry.step.sku} gặp lỗi:`, e);
+      })
+    );
+    const txIds = stepsToUndo.map((e) => e.gdId).filter((id): id is string => Boolean(id));
+    if (txIds.length > 0) {
+      if (adapter.deleteTransactionsBatch) {
+        await adapter.deleteTransactionsBatch(txIds).catch(() => {});
+      } else if (adapter.deleteTransaction) {
+        await Promise.all(txIds.map((id) => adapter.deleteTransaction!(id).catch(() => {})));
       }
     }
   };
 
-  for (const step of plan.updates) {
-    const updRes = await adapter.updateStock(
-      step.sku,
-      step.tonMoi,
-      step.thayDoi > 0 ? step.thayDoi : undefined
-    );
-    if (!updRes.ok) {
-      await rollback();
-      return {
-        ok: false,
-        blockedByShortage: true,
-        shortages: [
-          {
-            maVT: step.sku,
-            tenVT: step.tenVT,
-            canKg: canBySku[step.sku] || 0,
-            daTruKg: khoDaTruCu[step.sku] || 0,
-            delta: step.thayDoi,
-            tonKho: step.tonCu,
-            thieu: Math.max(0, roundKg(step.thayDoi - step.tonCu)),
-            colorLabels: buildColorLabelsBySku(dsMau, isBo)[step.sku] || [],
-            missingInKho: false,
-          },
-        ],
-        khoDaTruMoi: { ...(khoDaTruCu || {}) },
-        daXuat: [],
-        daHoan: [],
-        loi: [updRes.error || `${step.tenVT}: cập nhật tồn kho thất bại`],
-        rollback: noopRollback,
-      };
-    }
+  if (failedOutcome) {
+    await rollbackStepsOnly(succeededSteps.map((o) => ({ step: o.step })));
+    const step = failedOutcome.step;
+    return {
+      ok: false,
+      blockedByShortage: true,
+      shortages: [
+        {
+          maVT: step.sku,
+          tenVT: step.tenVT,
+          canKg: canBySku[step.sku] || 0,
+          daTruKg: khoDaTruCu[step.sku] || 0,
+          delta: step.thayDoi,
+          tonKho: step.tonCu,
+          thieu: Math.max(0, roundKg(step.thayDoi - step.tonCu)),
+          colorLabels: buildColorLabelsBySku(dsMau, isBo)[step.sku] || [],
+          missingInKho: false,
+        },
+      ],
+      khoDaTruMoi: { ...(khoDaTruCu || {}) },
+      daXuat: [],
+      daHoan: [],
+      loi: [failedOutcome.error],
+      tonKhoSauTru: {},
+      rollback: noopRollback,
+    };
+  }
 
+  const nowIso = new Date().toISOString();
+  const txRows: FabricStockTransactionRow[] = succeededSteps.map(({ step }) => {
     const gdId = `GD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-    const txRes = await adapter.insertTransaction({
+    applied.push({ step, gdId });
+    tonKhoSauTru[step.sku] = step.tonMoi;
+    if (step.thayDoi > 0) {
+      daXuat.push(`${step.tenVT}: -${formatTonKhoVai(step.thayDoi)} kg (còn ${formatTonKhoVai(step.tonMoi)} kg)`);
+    } else {
+      daHoan.push(`${step.tenVT}: +${formatTonKhoVai(-step.thayDoi)} kg (còn ${formatTonKhoVai(step.tonMoi)} kg)`);
+    }
+    return {
       id: gdId,
-      ngay: new Date().toISOString(),
+      ngay: nowIso,
       loai: step.thayDoi > 0 ? "XUAT" : "NHAP",
       loai_kho: "Vai",
       ma_vt: step.sku,
@@ -467,17 +575,23 @@ export async function executeAtomicFabricDeduction(args: {
         step.thayDoi > 0
           ? `Xuất vải cắt lệnh ${lenhId}`
           : (refundGhiChu || `Hoàn vải về kho do điều chỉnh lệnh ${lenhId}`),
-    });
+    };
+  });
 
-    applied.push({ step, gdId: txRes.ok ? gdId : undefined });
-    if (!txRes.ok) {
-      console.warn(`[lenh-cat] Không ghi được giao dịch kho cho ${step.sku}:`, txRes.error);
-    }
-
-    if (step.thayDoi > 0) {
-      daXuat.push(`${step.tenVT}: -${formatTonKhoVai(step.thayDoi)} kg (còn ${formatTonKhoVai(step.tonMoi)} kg)`);
+  if (txRows.length > 0) {
+    if (adapter.insertTransactionsBatch) {
+      const batchRes = await adapter.insertTransactionsBatch(txRows);
+      if (!batchRes.ok) {
+        console.warn(`[lenh-cat] Không ghi được giao dịch kho vải (${lenhId}):`, batchRes.error);
+      }
     } else {
-      daHoan.push(`${step.tenVT}: +${formatTonKhoVai(-step.thayDoi)} kg (còn ${formatTonKhoVai(step.tonMoi)} kg)`);
+      await Promise.all(
+        txRows.map((tx) =>
+          adapter.insertTransaction(tx).then((r) => {
+            if (!r.ok) console.warn(`[lenh-cat] Không ghi được giao dịch kho cho ${tx.ma_vt}:`, r.error);
+          })
+        )
+      );
     }
   }
 
@@ -489,7 +603,8 @@ export async function executeAtomicFabricDeduction(args: {
     daXuat,
     daHoan,
     loi: [],
-    rollback,
+    tonKhoSauTru,
+    rollback: () => rollbackStepsOnly(applied),
   };
 }
 
@@ -564,6 +679,7 @@ export async function truTonKhoVaiTheoLenhCat(args: {
   daXuat: string[];
   daHoan: string[];
   loi: string[];
+  tonKhoSauTru: Record<string, number>;
   rollback: () => Promise<void>;
 }> {
   const adapter = await createSupabaseFabricAdapter();
@@ -576,14 +692,22 @@ export async function truTonKhoVaiTheoLenhCat(args: {
       daXuat: [],
       daHoan: [],
       loi: ["Chưa kết nối được Supabase nên chưa trừ được kho vải."],
+      tonKhoSauTru: {},
       rollback: async () => {},
     };
   }
 
-  return executeAtomicFabricDeduction({
+  const res = await executeAtomicFabricDeduction({
     ...args,
     adapter,
   });
+
+  if (res.ok && Object.keys(res.tonKhoSauTru).length > 0) {
+    applyFabricStockUpdatesToLocalCache(res.tonKhoSauTru);
+    broadcastKhoGlobalChange("vai", Object.keys(res.tonKhoSauTru));
+  }
+
+  return res;
 }
 
 function stableJsonEqual(
@@ -634,69 +758,75 @@ export async function reconcileLenhCatStockOnTransition(args: {
   let daHoanPhuLieu: string[] = [];
   let fabricRollback = async () => {};
 
-  if ((lc.dsMau || []).length > 0 || Object.keys(khoDaTruCu).length > 0) {
-    const kqVai = await truTonKhoVaiTheoLenhCat({
-      lenhId: lc.id,
-      dsMau: lc.dsMau || [],
-      isBo,
-      khoDaTruCu,
-      nguoiThucHien,
-    });
-    if (!kqVai.ok) {
-      try {
-        await syncInventoryWithSupabase();
-      } catch {
-        /* giữ nguyên thông báo lỗi thiếu kho */
-      }
-      return {
-        ok: false,
-        blockedByShortage: kqVai.blockedByShortage,
-        nextKhoDaTru: undefined,
-        nextPhuLieuDaTru: undefined,
-        daXuatVai: [],
-        daHoanVai: [],
-        daXuatPhuLieu: [],
-        daHoanPhuLieu: [],
-        loi: kqVai.loi,
-        hasChanges: false,
-        rollback: async () => {},
-      };
-    }
+  const coBoCo = isLenhCatCoBoCo(lc);
+  const hasFabricWork = (lc.dsMau || []).length > 0 || Object.keys(khoDaTruCu).length > 0;
+  const hasAccessoryWork =
+    (lc.dsPhuLieu || []).length > 0 ||
+    (coBoCo && (lc.dsMau || []).length > 0) ||
+    Object.keys(phuLieuDaTruCu).length > 0;
 
+  const [kqVai, kqPL] = await Promise.all([
+    hasFabricWork
+      ? truTonKhoVaiTheoLenhCat({
+          lenhId: lc.id,
+          dsMau: lc.dsMau || [],
+          isBo,
+          khoDaTruCu,
+          nguoiThucHien,
+        })
+      : Promise.resolve(null),
+    // Tải danh mục Kho Phụ liệu + Bo cổ live song song với trừ Vải để nhận diện chính xác mọi mã BO-* / PL-*
+    hasAccessoryWork
+      ? loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[])
+      : Promise.resolve(null),
+  ]);
+
+  if (kqVai && !kqVai.ok) {
+    void syncInventoryWithSupabase();
+    return {
+      ok: false,
+      blockedByShortage: kqVai.blockedByShortage,
+      nextKhoDaTru: undefined,
+      nextPhuLieuDaTru: undefined,
+      daXuatVai: [],
+      daHoanVai: [],
+      daXuatPhuLieu: [],
+      daHoanPhuLieu: [],
+      loi: kqVai.loi,
+      hasChanges: false,
+      rollback: async () => {},
+    };
+  }
+
+  if (kqVai) {
     nextKhoDaTru = kqVai.khoDaTruMoi;
     daXuatVai = kqVai.daXuat;
     daHoanVai = kqVai.daHoan;
     fabricRollback = kqVai.rollback;
     loi.push(...kqVai.loi);
-    if (daXuatVai.length > 0 || daHoanVai.length > 0) {
-      try {
-        await syncInventoryWithSupabase();
-      } catch {
-        /* giữ nguyên kết quả đã trừ trên Supabase */
-      }
-    }
   }
 
-  if (
-    (lc.dsPhuLieu || []).length > 0 ||
-    Object.keys(phuLieuDaTruCu).length > 0
-  ) {
-    const loadedKhoPL = await loadKhoPhuLieuLightweight(
-      KHO_VAT_TU as KhoAccessoryItem[]
-    );
-    const kqPL = await truTonKhoPhuLieuTheoLenhCat({
+  let accessoriesRollback = async () => {};
+  if (hasAccessoryWork) {
+    const liveKhoPL =
+      kqPL?.items && kqPL.items.length > 0
+        ? kqPL.items
+        : readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[]);
+    const plRes = await truTonKhoPhuLieuTheoLenhCat({
       lenhId: lc.id,
       dsPhuLieu: lc.dsPhuLieu || [],
       isBo,
       phuLieuDaTruCu,
-      khoPhuLieuList: loadedKhoPL.items,
+      khoPhuLieuList: liveKhoPL,
       standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
       nguoiThucHien,
+      orderCtx: lc,
     });
-    nextPhuLieuDaTru = kqPL.phuLieuDaTruMoi;
-    daXuatPhuLieu = kqPL.daXuat;
-    daHoanPhuLieu = kqPL.daHoan;
-    loi.push(...kqPL.loi);
+    nextPhuLieuDaTru = plRes.phuLieuDaTruMoi;
+    daXuatPhuLieu = plRes.daXuat;
+    daHoanPhuLieu = plRes.daHoan;
+    accessoriesRollback = plRes.rollback;
+    loi.push(...plRes.loi);
   }
 
   const hasChanges =
@@ -714,7 +844,9 @@ export async function reconcileLenhCatStockOnTransition(args: {
     daHoanPhuLieu,
     loi,
     hasChanges,
-    rollback: fabricRollback,
+    rollback: async () => {
+      await Promise.all([fabricRollback(), accessoriesRollback()]);
+    },
   };
 }
 
@@ -807,7 +939,8 @@ export function buildRevertedLenhCatPatch(
 }
 
 /**
- * Hoàn trả toàn bộ tồn kho vải (và phụ liệu nếu hạ về Bản nháp `Nhap`) khi Hoàn chuyển tiếp lệnh cắt.
+ * Hoàn trả toàn bộ tồn kho Vải VÀ Phụ liệu đã trừ (`khoDaTru` + `phuLieuDaTru`) khi Hoàn chuyển tiếp lệnh cắt.
+ * Thực thi song song 2 kho trên dữ liệu LIVE của Supabase và trả về `rollback` đồng bộ cả 2 kho.
  */
 export async function hoanTonKhoKhiHoanChuyenTiep(args: {
   lc: LenhCat;
@@ -821,7 +954,7 @@ export async function hoanTonKhoKhiHoanChuyenTiep(args: {
   nextBangCOGS: LenhCat["bangCOGS"];
   rollback: () => Promise<void>;
 }> {
-  const { lc, targetStatus = "DaTao", nguoiThucHien } = args;
+  const { lc, nguoiThucHien } = args;
   const check = canRevertForwardToLenhCat(lc);
   if (!check.ok) {
     return {
@@ -836,62 +969,58 @@ export async function hoanTonKhoKhiHoanChuyenTiep(args: {
 
   const khoDaTruCu = (lc.bangCOGS?.khoDaTru || {}) as Record<string, number>;
   const hasFabricToRefund = Object.values(khoDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
-  let daHoanVai: string[] = [];
-  let fabricRollback = async () => {};
-
-  if (hasFabricToRefund) {
-    const kqVai = await truTonKhoVaiTheoLenhCat({
-      lenhId: lc.id,
-      dsMau: [],
-      isBo: false,
-      khoDaTruCu,
-      nguoiThucHien,
-      refundGhiChu: `Hoàn vải về kho do hoàn chuyển tiếp lệnh ${lc.id}`,
-    });
-    if (!kqVai.ok) {
-      return {
-        ok: false,
-        daHoanVai: [],
-        daHoanPhuLieu: [],
-        loi: kqVai.loi,
-        nextBangCOGS: lc.bangCOGS,
-        rollback: async () => {},
-      };
-    }
-    daHoanVai = kqVai.daHoan;
-    fabricRollback = kqVai.rollback;
-    if (daHoanVai.length > 0) {
-      try {
-        await syncInventoryWithSupabase();
-      } catch {
-        /* giữ nguyên kết quả đã hoàn trên Supabase */
-      }
-    }
-  }
 
   const phuLieuDaTruCu = (lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>;
-  const shouldRefundAccessories =
-    targetStatus === "Nhap" &&
-    Object.values(phuLieuDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
+  const hasAccessoriesToRefund = Object.values(phuLieuDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
 
-  let daHoanPhuLieu: string[] = [];
-  const nextPhuLieuDaTru: Record<string, number> | undefined = shouldRefundAccessories
-    ? {}
-    : lc.bangCOGS?.phuLieuDaTru;
+  const cachedKhoPL = hasAccessoriesToRefund
+    ? readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[])
+    : [];
 
-  if (shouldRefundAccessories) {
-    const loadedKhoPL = await loadKhoPhuLieuLightweight(KHO_VAT_TU as KhoAccessoryItem[]);
-    const kqPL = await truTonKhoPhuLieuTheoLenhCat({
-      lenhId: lc.id,
-      dsPhuLieu: [],
-      isBo: Boolean(lc.loaiSP?.toLowerCase().includes("bo")),
-      phuLieuDaTruCu,
-      khoPhuLieuList: loadedKhoPL.items,
-      standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
-      nguoiThucHien,
-    });
-    daHoanPhuLieu = kqPL.daHoan;
+  const [kqVai, kqPL] = await Promise.all([
+    hasFabricToRefund
+      ? truTonKhoVaiTheoLenhCat({
+          lenhId: lc.id,
+          dsMau: [],
+          isBo: false,
+          khoDaTruCu,
+          nguoiThucHien,
+          refundGhiChu: `Hoàn vải về kho do hoàn chuyển tiếp lệnh ${lc.id}`,
+        })
+      : Promise.resolve(null),
+    hasAccessoriesToRefund
+      ? truTonKhoPhuLieuTheoLenhCat({
+          lenhId: lc.id,
+          dsPhuLieu: [],
+          isBo: Boolean(lc.loaiSP?.toLowerCase().includes("bo")),
+          phuLieuDaTruCu,
+          khoPhuLieuList: cachedKhoPL,
+          standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
+          nguoiThucHien,
+          orderCtx: lc,
+        })
+      : Promise.resolve(null),
+  ]);
+
+  if (kqVai && !kqVai.ok) {
+    if (kqPL) {
+      await kqPL.rollback().catch(() => {});
+    }
+    return {
+      ok: false,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      loi: kqVai.loi,
+      nextBangCOGS: lc.bangCOGS,
+      rollback: async () => {},
+    };
   }
+
+  const daHoanVai = kqVai?.daHoan || [];
+  const daHoanPhuLieu = kqPL?.daHoan || [];
+  const nextPhuLieuDaTru = kqPL ? kqPL.phuLieuDaTruMoi : {};
+  const fabricRollback = kqVai?.rollback || (async () => {});
+  const accessoriesRollback = kqPL?.rollback || (async () => {});
 
   const nextBangCOGS: LenhCat["bangCOGS"] = {
     ...(lc.bangCOGS || {
@@ -901,8 +1030,8 @@ export async function hoanTonKhoKhiHoanChuyenTiep(args: {
       tongChiPhiCoDinh: 0,
       giaVonBinhQuan: 0,
     }),
-    khoDaTru: {},
-    ...(nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: nextPhuLieuDaTru } : {}),
+    khoDaTru: kqVai ? kqVai.khoDaTruMoi : {},
+    phuLieuDaTru: nextPhuLieuDaTru,
   };
 
   return {
@@ -911,7 +1040,9 @@ export async function hoanTonKhoKhiHoanChuyenTiep(args: {
     daHoanPhuLieu,
     loi: [],
     nextBangCOGS,
-    rollback: fabricRollback,
+    rollback: async () => {
+      await Promise.all([fabricRollback(), accessoriesRollback()]);
+    },
   };
 }
 
@@ -926,6 +1057,9 @@ export function describeRevertForwardAction(
   const khoDaTru = Object.entries((lc.bangCOGS?.khoDaTru || {}) as Record<string, number>)
     .filter(([, kg]) => (Number(kg) || 0) > 0.0001);
   const fabricLines = khoDaTru.map(([sku, kg]) => `${sku}: +${formatTonKhoVai(Number(kg))} kg`);
+  const phuLieuDaTru = Object.entries((lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>)
+    .filter(([, sl]) => (Number(sl) || 0) > 0.0001);
+  const plLines = phuLieuDaTru.map(([sku, sl]) => `${sku}: +${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(Number(sl))}`);
   const catPc = (lc.phanCong || []).find((pc) => isCuttingStage(pc));
   const hasCuttingProgress =
     catPc?.trangThaiCD === "dang_lam" ||
@@ -938,12 +1072,8 @@ export function describeRevertForwardAction(
   if (fabricLines.length > 0) {
     lines.push(`• Tự động hoàn lại về Kho vải thành phẩm: ${fabricLines.join(", ")}.`);
   }
-  if (targetStatus === "Nhap") {
-    const hasPL = Object.values((lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>)
-      .some((v) => (Number(v) || 0) > 0.0001);
-    if (hasPL) {
-      lines.push("• Tự động hoàn lại phụ liệu đã trừ do chuyển về Bản nháp.");
-    }
+  if (plLines.length > 0) {
+    lines.push(`• Tự động hoàn lại về Kho phụ liệu: ${plLines.slice(0, 6).join(", ")}${plLines.length > 6 ? ` (+${plLines.length - 6} mục)` : ""}.`);
   }
   if (hasCuttingProgress) {
     lines.push("• Lưu ý: Khâu Cắt sẽ đặt lại trạng thái Chờ nhận (số lượng cắt thực tế trên bảng sẽ về 0).");

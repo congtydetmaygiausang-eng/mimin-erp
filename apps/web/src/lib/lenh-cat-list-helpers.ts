@@ -1,0 +1,290 @@
+import type { CongDoanItem, LenhCat, TrangThaiLenhCat } from "./data/lenh-cat-store";
+import { sortPhanCongTheoQuyTrinh } from "./data/cong-doan-helper";
+import {
+  isCuttingStage,
+  isDongGoiStage,
+  isInTheuStage,
+  isKhuyNutStage,
+  isMayStage,
+  isNhapKhoStage,
+  isQCStage,
+  isUiStage,
+} from "./production-stage-order";
+
+export type LenhCatQuickFilterKey = "ALL" | "THIEU_VAT_TU" | "GAP_QUA_HAN" | "CHUA_SO_DO";
+
+export type LenhCatWorkflowStatusKind =
+  | "hoan_tat"
+  | "co_loi"
+  | "dang_lam"
+  | "cho_qc"
+  | "cho_giao"
+  | "chua_phan_cong";
+
+export type LenhCatWorkflowProgressSummary = {
+  doneCount: number;
+  totalCount: number;
+  percent: number;
+  currentLabel: string;
+  currentStageName: string;
+  statusKind: LenhCatWorkflowStatusKind;
+};
+
+const roundTo3Decimals = (value: number): number =>
+  Math.round((Number(value) || 0) * 1000) / 1000;
+
+export function isBoLenhCat(loaiSP?: string | null): boolean {
+  const normalized = (loaiSP || "").trim().toLowerCase();
+  return (
+    loaiSP === "BoTru" ||
+    loaiSP === "BoCoTron" ||
+    normalized.startsWith("bo") ||
+    normalized.includes("bộ")
+  );
+}
+
+/**
+ * Bóc tách tổng khối lượng vải chính xác (tới 3 chữ số thập phân = 1g)
+ * cho cả phần Áo và phần Quần, tính theo SL thực cắt nếu đã cắt hoặc SL dự kiến,
+ * cộng thêm % hao hụt nếu có. Khớp 100% với `phanTichVatTuLenhCat`.
+ */
+export function computeLenhCatFabricBreakdown(
+  lc: Pick<LenhCat, "loaiSP" | "dsMau">
+): { tongKg: number; tongKgAo: number; tongKgQuan: number } {
+  const isBo = isBoLenhCat(lc.loaiSP);
+  let rawAo = 0;
+  let rawQuan = 0;
+  for (const mau of lc.dsMau || []) {
+    const slThucTe = Number(mau?.slThucTe) || 0;
+    const slDuKien = Number(mau?.slDuKien) || 0;
+    const sl = slThucTe > 0 ? slThucTe : slDuKien;
+    if (sl <= 0) continue;
+    const haoHutMultiplier = 1 + (Number(mau?.haoHut) || 0) / 100;
+    const dmAo = Number(mau?.dinhMuc) || 0;
+    if (dmAo > 0) {
+      rawAo += sl * dmAo * haoHutMultiplier;
+    }
+    const dmQuan = Number(mau?.dinhMucQuan) || 0;
+    if ((isBo || Boolean(mau?.maVaiQuan?.trim())) && dmQuan > 0) {
+      rawQuan += sl * dmQuan * haoHutMultiplier;
+    }
+  }
+  return {
+    tongKg: roundTo3Decimals(rawAo + rawQuan),
+    tongKgAo: roundTo3Decimals(rawAo),
+    tongKgQuan: roundTo3Decimals(rawQuan),
+  };
+}
+
+/**
+ * Tổng số kg vải của lệnh cắt (giữ chính xác tới 3 chữ số thập phân).
+ */
+export function computeLenhCatFabricKg(
+  lc: Pick<LenhCat, "loaiSP" | "dsMau">
+): number {
+  return computeLenhCatFabricBreakdown(lc).tongKg;
+}
+
+export function formatShortStageLabel(stage: Pick<CongDoanItem, "id" | "tenCongDoan">): string {
+  if (isCuttingStage(stage)) return "Cắt";
+  if (isInTheuStage(stage)) return "In/Thêu";
+  if (isMayStage(stage)) {
+    const raw = (stage.tenCongDoan || "").toLowerCase();
+    const id = (stage.id || "").toLowerCase();
+    if (raw.includes("áo") || raw.includes("ao") || id.includes("may_ao") || id.endsWith("_ao")) {
+      return "May Áo";
+    }
+    if (raw.includes("quần") || raw.includes("quan") || id.includes("may_quan") || id.endsWith("_quan")) {
+      return "May Quần";
+    }
+    return "Tổ May";
+  }
+  if (isQCStage(stage)) return "QC";
+  if (isKhuyNutStage(stage)) return "Khuy nút";
+  if (isUiStage(stage)) return "Ủi";
+  if (isDongGoiStage(stage)) return "Đóng gói";
+  return (stage.tenCongDoan || stage.id || "Khác").trim();
+}
+
+/**
+ * Tóm tắt tiến độ qua các công đoạn thực tế (bỏ qua placeholder `nhap_kho`),
+ * sắp xếp đúng theo thứ tự quy trình 10 bước.
+ */
+export function summarizeLenhCatWorkflowProgress(
+  lc: Pick<LenhCat, "trangThai" | "phanCong">
+): LenhCatWorkflowProgressSummary {
+  const stages = sortPhanCongTheoQuyTrinh(
+    (lc.phanCong || []).filter((pc) => !isNhapKhoStage(pc))
+  );
+  const totalCount = stages.length;
+  const doneCount = stages.filter((pc) => pc.trangThaiCD === "hoan_thanh").length;
+
+  if (lc.trangThai === "HoanThanh" || (totalCount > 0 && doneCount === totalCount)) {
+    return {
+      doneCount: totalCount > 0 ? totalCount : doneCount,
+      totalCount,
+      percent: 100,
+      currentLabel: "Hoàn tất",
+      currentStageName: "Hoàn tất",
+      statusKind: "hoan_tat",
+    };
+  }
+
+  if (totalCount === 0) {
+    return {
+      doneCount: 0,
+      totalCount: 0,
+      percent: 0,
+      currentLabel: lc.trangThai === "Nhap" ? "Chờ phân công" : "Chưa chia khâu",
+      currentStageName: "",
+      statusKind: "chua_phan_cong",
+    };
+  }
+
+  const percent = Math.max(0, Math.min(100, Math.round((doneCount / totalCount) * 100)));
+
+  if (lc.trangThai === "Nhap") {
+    const firstLabel = formatShortStageLabel(stages[0]);
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: `Chưa chuyển (${firstLabel})`,
+      currentStageName: firstLabel,
+      statusKind: "chua_phan_cong",
+    };
+  }
+
+  const errorStage = stages.find((pc) => pc.trangThaiCD === "co_loi");
+  if (errorStage) {
+    const stageName = formatShortStageLabel(errorStage);
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: `Lỗi: ${stageName}`,
+      currentStageName: stageName,
+      statusKind: "co_loi",
+    };
+  }
+
+  const activeStage = stages.find((pc) => pc.trangThaiCD === "dang_lam");
+  if (activeStage) {
+    const stageName = formatShortStageLabel(activeStage);
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: `Đang ở: ${stageName}`,
+      currentStageName: stageName,
+      statusKind: "dang_lam",
+    };
+  }
+
+  const choQcStage = stages.find((pc) => pc.trangThaiCD === "cho_qc");
+  if (choQcStage) {
+    const stageName = formatShortStageLabel(choQcStage);
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: `Chờ QC: ${stageName}`,
+      currentStageName: stageName,
+      statusKind: "cho_qc",
+    };
+  }
+
+  const pendingStage = stages.find((pc) => pc.trangThaiCD !== "hoan_thanh") || stages[0];
+  const stageName = formatShortStageLabel(pendingStage);
+  return {
+    doneCount,
+    totalCount,
+    percent,
+    currentLabel: `Chờ: ${stageName}`,
+    currentStageName: stageName,
+    statusKind: "cho_giao",
+  };
+}
+
+export function getLenhCatStatusSelectClasses(trangThai: TrangThaiLenhCat): string {
+  switch (trangThai) {
+    case "Nhap":
+      return "border-slate-300 bg-slate-100/90 text-slate-700";
+    case "DaTao":
+      return "border-sky-300 bg-sky-50 text-sky-800";
+    case "ChuyenTiep":
+      return "border-violet-300 bg-violet-50 text-violet-800";
+    case "DangCat":
+      return "border-amber-300 bg-amber-50 text-amber-800";
+    case "HoanThanh":
+      return "border-emerald-300 bg-emerald-50 text-emerald-800";
+    default:
+      return "border-slate-200 bg-white text-slate-700";
+  }
+}
+
+function parseDateToUtcDay(raw?: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(trimmed);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return Date.UTC(y, m - 1, d);
+    }
+  }
+  const vnMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+  if (vnMatch) {
+    const d = Number(vnMatch[1]);
+    const m = Number(vnMatch[2]);
+    const y = Number(vnMatch[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return Date.UTC(y, m - 1, d);
+    }
+  }
+  return null;
+}
+
+export function getLocalTodayIsoDate(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Lệnh cắt được coi là Gấp / Quá hạn khi:
+ * - Chưa hoàn thành (`trangThai !== "HoanThanh"`) và chưa bị ẩn (`!daAn`)
+ * - Có `hanHoanThanh` hợp lệ và còn <= `thresholdDays` ngày (mặc định 3 ngày, bao gồm quá hạn < 0)
+ */
+export function isOrderUrgentOrOverdue(
+  lc: Pick<LenhCat, "trangThai" | "daAn" | "hanHoanThanh">,
+  todayIso: string,
+  thresholdDays = 3
+): boolean {
+  if (lc.daAn || lc.trangThai === "HoanThanh") return false;
+  const todayUtc = parseDateToUtcDay(todayIso);
+  const dueUtc = parseDateToUtcDay(lc.hanHoanThanh);
+  if (todayUtc === null || dueUtc === null) return false;
+  const diffDays = Math.floor((dueUtc - todayUtc) / 86_400_000);
+  return diffDays <= thresholdDays;
+}
+
+/**
+ * Lệnh cắt được coi là Chưa có sơ đồ khi:
+ * - Chưa hoàn thành (`trangThai !== "HoanThanh"`) và chưa bị ẩn (`!daAn`)
+ * - Chưa tick `daCoSoDo` và không có đường dẫn ảnh/PDF sơ đồ nào
+ */
+export function isOrderMissingDiagram(
+  lc: Pick<
+    LenhCat,
+    "trangThai" | "daAn" | "daCoSoDo" | "soDoChinh" | "pdfSoDoChinh" | "soDoAo" | "soDoPhoi" | "pdfSoDoPhoi"
+  >
+): boolean {
+  if (lc.daAn || lc.trangThai === "HoanThanh") return false;
+  if (lc.daCoSoDo) return false;
+  const fields = [lc.soDoChinh, lc.pdfSoDoChinh, lc.soDoAo, lc.soDoPhoi, lc.pdfSoDoPhoi];
+  return !fields.some((val) => typeof val === "string" && val.trim().length > 0);
+}

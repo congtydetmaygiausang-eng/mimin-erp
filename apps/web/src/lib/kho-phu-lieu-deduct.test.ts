@@ -129,3 +129,69 @@ test("shouldDeductAccessoryStockOnSave protects drafts and untouched legacy orde
     true
   );
 });
+
+test("tinhPhuLieuCanTheoMaPL resolves PL-MOI aliases, BOCO-AUTO, name matches, and auto Bo from dsMau for AoTru/BoTru while skipping Bo for CoTron", () => {
+  const kho = [
+    { maVT: "PL-110", tenVT: "Dây thun quần", loai: "Phụ liệu khác", tonKho: 1000 },
+    { maVT: "PL-114", tenVT: "Thẻ bài Polo Mimin", loai: "Thẻ bài", tonKho: 1000 },
+    { maVT: "PL-117", tenVT: "Thẻ bài ManPJ", loai: "Thẻ bài", tonKho: 1000 },
+    { maVT: "BAOBI_GIAY", tenVT: "Bao bì + Giấy", loai: "Bao bì", tonKho: 1000 },
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - ĐEN CM", loai: "Bo cổ", mauSac: "Đen", tonKho: 500 },
+    { maVT: "BO-02", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "Trắng", tonKho: 500 },
+  ];
+
+  // 1. Dynamic PL-MOI-*-ALIAS + BOCO-AUTO-* resolves cleanly to warehouse SKUs
+  const resolvedBoTru = tinhPhuLieuCanTheoMaPL(
+    [
+      { maPL: "PL-MOI-1796293672334-THUNQUAN", tenPL: "THUNQUAN", soLuong: 300, apDungCho: "quan" },
+      { maPL: "PL-MOI-1796293672334-THEBAI", tenPL: "THEBAI", soLuong: 300, apDungCho: "chung" },
+      { maPL: "PL-MOI-1796293672334-BAOBI_GIAY", tenPL: "BAOBI_GIAY", soLuong: 300, apDungCho: "chung" },
+      { maPL: "BOCO-AUTO-0", tenPL: "Bo cổ - ĐEN CM", soLuong: 150, apDungCho: "ao" },
+      { maPL: "BOCO-AUTO-1", tenPL: "Bo cổ - TRẮNG", soLuong: 150, apDungCho: "ao" },
+    ],
+    true,
+    kho,
+    { loaiSP: "BoTru", tenSP: "Bộ trụ phối vai", maSP: "M35" }
+  );
+  assert.deepEqual(resolvedBoTru, {
+    "PL-110": 300,
+    "PL-114": 300,
+    "BAOBI_GIAY": 300,
+    "BO-01": 150,
+    "BO-02": 150,
+  });
+
+  // 2. AoTru without explicit Bo in dsPhuLieu still auto-matches Bo cổ per dsMau color
+  const autoBoAoTru = tinhPhuLieuCanTheoMaPL(
+    [{ maPL: "PL-MOI-999-THEBAI", tenPL: "Thẻ bài ManPJ", soLuong: 400, apDungCho: "chung" }],
+    false,
+    kho,
+    {
+      loaiSP: "AoTru",
+      tenSP: "Áo trụ ManPJ",
+      maSP: "TINA-01",
+      thuongHieu: "ManPJ",
+      dsMau: [
+        { ten: "Đen", slDuKien: 250 },
+        { ten: "Trắng", slDuKien: 150 },
+      ],
+    }
+  );
+  assert.deepEqual(autoBoAoTru, {
+    "PL-117": 400,
+    "BO-01": 250,
+    "BO-02": 150,
+  });
+
+  // 3. BoCoTron ignores Bo cổ rows even if present in dsPhuLieu
+  const boTron = tinhPhuLieuCanTheoMaPL(
+    [
+      { maPL: "PL-110", tenPL: "Dây thun quần", soLuong: 300, apDungCho: "quan" },
+      { maPL: "BO-01", tenPL: "Bo Cổ Trơn - ĐEN CM", soLuong: 300, apDungCho: "ao" },
+    ],
+    true,
+    kho,
+    { loaiSP: "BoCoTron", tenSP: "Bộ tròn trơn", maSP: "M10", dsMau: [{ ten: "Đen", slDuKien: 300 }] }
+  );
+  assert.deepEqual(boTron, { "PL-110": 300 });
+});

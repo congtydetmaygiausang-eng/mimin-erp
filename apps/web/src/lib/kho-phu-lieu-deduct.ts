@@ -1,9 +1,20 @@
 import {
+  findKhoPhuLieuMatch,
+  inferBrand,
+  isBoAccessory,
+  isLenhCatCoBoCo,
+  matchBoByColor,
+  resolveBoColorForMau,
+  type KhoVatTuInput,
+} from "./dieu-phoi-vat-tu";
+
+import {
   compactAccessoryForCache,
   hasLegacyReplacedAccessory,
   mergeAccessoryInventory,
   type KhoAccessoryItem,
 } from "../app/(main)/kho-phu-lieu/accessory-utils";
+import type { LenhCat, MauVai } from "./data/lenh-cat-store";
 
 export const PL_IMAGES_KEY = "mimin_kho_phuLieu_images";
 export const PL_INVENTORY_KEY = "mimin_kho_phuLieu_custom";
@@ -156,34 +167,133 @@ export function applyStockUpdatesToAccessoryCache<T extends KhoAccessoryItem>(
   return nextList;
 }
 
+export interface AccessoryOrderContext {
+  loaiSP?: string;
+  tenSP?: string;
+  maSP?: string;
+  thuongHieu?: string;
+  dsMau?: Array<
+    Pick<MauVai, "ten" | "slDuKien" | "slThucTe" | "boCoTheoMau" | "mauPhoi" | "mauPhoiQuan">
+  >;
+}
+
 /**
- * Aggregates required accessory quantities per warehouse SKU for a cutting order.
- * Excludes pants-only accessories on shirt-only orders and excludes free-text (`PL-MOI-*`) items.
+ * Aggregates required accessory AND woven collar (Bo cổ) quantities per warehouse SKU
+ * for a cutting order:
+ * - Resolves case-insensitive SKUs, `PL-MOI-<ts>-<ALIAS>` codes, and exact/safe name matches.
+ * - Matches `BOCO-AUTO-*` / color-based Bo items and auto-extracts Bo cổ from `dsMau` on `AoTru`/`BoTru` orders when omitted from `dsPhuLieu`.
+ * - Excludes pants-only accessories on shirt-only orders, excludes Bo cổ on Cổ Tròn orders, and ignores unmatched free-text (`PL-MOI-*`) items.
  */
 export function tinhPhuLieuCanTheoMaPL(
   dsPhuLieu: LenhCatPhuLieuDeductionInput[],
   isBo: boolean,
-  khoPhuLieuList: Array<{ maVT?: string }> = []
+  khoPhuLieuList: Array<{ maVT?: string; tenVT?: string; loai?: string; mauSac?: string; tonKho?: number }> = [],
+  orderCtx?: AccessoryOrderContext
 ): Record<string, number> {
-  const canonicalByUpper = new Map<string, string>();
+  const normalizedKho: KhoVatTuInput[] = [];
+  const khoBySku = new Map<string, KhoVatTuInput>();
   for (const item of khoPhuLieuList) {
     const sku = (item.maVT || "").trim();
-    if (sku) canonicalByUpper.set(sku.toUpperCase(), sku);
+    if (!sku) continue;
+    const normItem: KhoVatTuInput = {
+      maVT: sku,
+      tenVT: item.tenVT || "",
+      loai: item.loai || "",
+      mauSac: item.mauSac,
+      tonKho: item.tonKho,
+    };
+    normalizedKho.push(normItem);
+    khoBySku.set(sku.toUpperCase(), normItem);
   }
 
+  const coBoCo = orderCtx ? isLenhCatCoBoCo(orderCtx as Pick<LenhCat, "loaiSP" | "tenSP">) : true;
+  const brand = orderCtx
+    ? inferBrand({
+        tenSP: orderCtx.tenSP || "",
+        maSP: orderCtx.maSP || "",
+        thuongHieu: orderCtx.thuongHieu as LenhCat["thuongHieu"],
+      })
+    : "polomimin";
+
   const result: Record<string, number> = {};
+  let hasResolvedBo = false;
+
   for (const row of dsPhuLieu || []) {
     if (!isBo && row.apDungCho === "quan") continue;
     const rawCode = (row.maPL || "").trim();
-    if (!rawCode) continue;
-    const upperCode = rawCode.toUpperCase();
-    if (upperCode.startsWith("PL-MOI-")) continue;
+    const rawName = (row.tenPL || "").trim();
+    if (!rawCode && !rawName) continue;
 
     const qty = roundAccessoryQty(Number(row.soLuong) || 0);
     if (qty <= 0) continue;
 
-    const canonicalSku = canonicalByUpper.get(upperCode) || rawCode;
+    const upperCode = rawCode.toUpperCase();
+    const isDynamicFreeCode = upperCode.startsWith("PL-MOI-");
+    const isAutoBoCode = upperCode.startsWith("BOCO-AUTO-");
+
+    const { matched, resolvedSku } = findKhoPhuLieuMatch(
+      rawCode,
+      rawName,
+      brand,
+      khoBySku,
+      normalizedKho
+    );
+
+    const isBoRow =
+      isAutoBoCode ||
+      isBoAccessory(rawCode || resolvedSku, rawName || matched?.tenVT || "", matched);
+
+    if (isBoRow && !coBoCo) continue;
+
+    let canonicalSku = matched?.maVT || "";
+    if (!canonicalSku && isBoRow) {
+      const boColorHint = rawName.replace(/^bo\s*(c[oổ]\s*)?[-–:]?\s*/i, "").trim() || rawName;
+      const boMatched = matchBoByColor(boColorHint, normalizedKho);
+      if (boMatched?.maVT) {
+        canonicalSku = boMatched.maVT;
+      }
+    }
+
+    if (!canonicalSku) {
+      if (isDynamicFreeCode) {
+        // Giữ lại nếu đã giải được alias thực (VD: PL-MOI-...-THEBAI -> PL-114/PL-117),
+        // còn chuỗi tự do không khớp kho (VD: PL-MOI-123456) thì bỏ qua.
+        if (resolvedSku && resolvedSku !== upperCode) {
+          canonicalSku = resolvedSku;
+        } else {
+          continue;
+        }
+      } else if (isAutoBoCode || !rawCode) {
+        continue;
+      } else {
+        canonicalSku = khoBySku.get(upperCode)?.maVT || rawCode;
+      }
+    }
+
+    if (isBoRow) {
+      hasResolvedBo = true;
+    }
     result[canonicalSku] = roundAccessoryQty((result[canonicalSku] || 0) + qty);
+  }
+
+  // Nếu đơn Áo trụ / Bộ trụ chưa có dòng Bo cổ rõ ràng trong dsPhuLieu,
+  // tự khớp Bo cổ theo từng màu trong dsMau giống logic của dieu-phoi-vat-tu.
+  if (!hasResolvedBo && coBoCo && orderCtx?.dsMau && orderCtx.dsMau.length > 0 && normalizedKho.length > 0) {
+    for (const mau of orderCtx.dsMau) {
+      const thucTe = Number(mau.slThucTe) || 0;
+      const qty = roundAccessoryQty(thucTe > 0 ? thucTe : Number(mau.slDuKien) || 0);
+      if (qty <= 0) continue;
+      const colorName = resolveBoColorForMau({
+        ten: mau.ten || "",
+        boCoTheoMau: mau.boCoTheoMau as MauVai["boCoTheoMau"],
+        mauPhoi: mau.mauPhoi,
+        mauPhoiQuan: mau.mauPhoiQuan,
+      });
+      const matchedBo = matchBoByColor(colorName, normalizedKho);
+      if (matchedBo?.maVT) {
+        result[matchedBo.maVT] = roundAccessoryQty((result[matchedBo.maVT] || 0) + qty);
+      }
+    }
   }
 
   return result;

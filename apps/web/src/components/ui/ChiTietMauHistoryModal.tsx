@@ -18,7 +18,10 @@ interface Props {
   mauIndex?: number;
   currentPCs: CongDoanItem[]; // The PCs that the user is currently working on (can edit)
   onSave: (pcId: string, data: ChiTietMauInput) => void;
-  onSaveBatch?: (entries: { pcId: string; mauIdx?: number; data: ChiTietMauInput }[]) => Promise<boolean>;
+  onSaveBatch?: (
+    entries: { pcId: string; mauIdx?: number; data: ChiTietMauInput }[],
+    options?: { background?: boolean }
+  ) => Promise<boolean>;
   historyStage?: string;
   onNextColor?: (nextMau: MauVai, nextIndex?: number) => void;
   transferTargetStagePC?: CongDoanItem;
@@ -198,7 +201,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     allColorsComplete &&
     (historyStage !== "qc" || !nextMau || !onNextColor);
 
-  const handleSaveAll = async (): Promise<boolean> => {
+  const handleSaveAll = async (options?: { background?: boolean }): Promise<boolean> => {
     const entries = buildDraftEntries();
     if (entries.some(({ data }) => data.soLuongNhan < 0 || data.sizes.some(size => size.sl < 0)
       || data.soLuongDat > data.soLuongNhan)) {
@@ -213,7 +216,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
         return false;
       }
     }
-    if (onSaveBatch) return onSaveBatch(entries);
+    if (onSaveBatch) return onSaveBatch(entries, options);
     entries.forEach(({ pcId, data }) => onSave(pcId, data));
     return true;
   };
@@ -222,7 +225,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     if (saving) return;
     setSaving(true);
     try {
-      if (!await handleSaveAll()) return;
+      if (!await handleSaveAll({ background: next })) return;
       if (next && nextMau && nextMauIndex >= 0 && onNextColor) onNextColor(nextMau, nextMauIndex);
       else onClose();
     } finally {

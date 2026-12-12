@@ -433,6 +433,140 @@ export function saveInventory(inv: Record<string, KhoVai>) {
   }
 }
 
+export const KHO_VAI_LOCAL_UPDATED_EVENT = "mimin_kho_vai_local_updated";
+export const KHO_GLOBAL_SYNC_CHANNEL = "mimin_kho_global_sync";
+
+type KhoBroadcastPayload = {
+  kind?: "vai" | "phu-lieu" | "all";
+  skus?: string[];
+  senderId?: string;
+  ts?: number;
+};
+
+let sharedKhoBroadcastChannel: any = null;
+const khoBroadcastListeners = new Set<(payload: KhoBroadcastPayload) => void>();
+const khoBroadcastSenderId =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `kho_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+
+function ensureSharedKhoRealtimeChannel() {
+  if (!isSupabaseEnabled || !supabase || LOCAL_ACCOUNT_MODE) return null;
+  if (sharedKhoBroadcastChannel) return sharedKhoBroadcastChannel;
+  const ch = supabase
+    .channel(KHO_GLOBAL_SYNC_CHANNEL)
+    .on("broadcast", { event: "kho_updated" }, (msg: any) => {
+      const payload = (msg?.payload || {}) as KhoBroadcastPayload;
+      if (payload.senderId === khoBroadcastSenderId) return;
+      for (const listener of khoBroadcastListeners) {
+        try {
+          listener(payload);
+        } catch {}
+      }
+    })
+    .subscribe();
+  sharedKhoBroadcastChannel = ch;
+  return ch;
+}
+
+export function subscribeKhoGlobalBroadcast(
+  onMessage: (payload: KhoBroadcastPayload) => void
+): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  khoBroadcastListeners.add(onMessage);
+  ensureSharedKhoRealtimeChannel();
+
+  let bc: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      bc = new BroadcastChannel(KHO_GLOBAL_SYNC_CHANNEL);
+      bc.onmessage = (ev: MessageEvent) => {
+        const data = (ev?.data || {}) as KhoBroadcastPayload;
+        if (data.senderId === khoBroadcastSenderId) return;
+        onMessage(data);
+      };
+    }
+  } catch {}
+
+  return () => {
+    khoBroadcastListeners.delete(onMessage);
+    try { bc?.close(); } catch {}
+  };
+}
+
+/**
+ * Cập nhật ngay tồn kho vải mới vào cache localStorage của máy hiện tại (0ms UI update)
+ * và phát sự kiện cục bộ cho các component đang mở cùng tab/trình duyệt.
+ */
+export function applyFabricStockUpdatesToLocalCache(
+  stockBySku: Record<string, number>
+): void {
+  if (typeof window === "undefined") return;
+  const entries = Object.entries(stockBySku || {});
+  if (entries.length === 0) return;
+
+  try {
+    const current = getInventory();
+    let changed = false;
+    for (const [sku, nextTonKho] of entries) {
+      const cleanSku = String(sku || "").trim();
+      if (!cleanSku) continue;
+      const existing = current[cleanSku];
+      if (existing) {
+        const normalized = Math.max(0, Math.round((Number(nextTonKho) || 0) * 10000) / 10000);
+        if (existing.tonKho !== normalized) {
+          current[cleanSku] = { ...existing, tonKho: normalized };
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      localStorage.setItem(TON_KHO_KEY, JSON.stringify(current));
+      window.dispatchEvent(new CustomEvent(KHO_VAI_LOCAL_UPDATED_EVENT));
+    }
+  } catch {
+    /* bỏ qua lỗi storage */
+  }
+}
+
+/**
+ * Phát tín hiệu đồng bộ kho (Vải / Phụ liệu) tức thì sang các tab cùng máy (BroadcastChannel)
+ * và các máy tính khác đang mở qua Supabase Realtime Broadcast.
+ */
+export function broadcastKhoGlobalChange(
+  kind: "vai" | "phu-lieu" | "all",
+  skus: string[] = []
+): void {
+  if (typeof window === "undefined") return;
+
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const bc = new BroadcastChannel(KHO_GLOBAL_SYNC_CHANNEL);
+      bc.postMessage({ kind, skus, senderId: khoBroadcastSenderId, ts: Date.now() });
+      bc.close();
+    }
+  } catch {}
+
+  const ch = ensureSharedKhoRealtimeChannel();
+  if (!ch) return;
+  try {
+    const sendMsg = () => {
+      void ch.send({
+        type: "broadcast",
+        event: "kho_updated",
+        payload: { kind, skus, senderId: khoBroadcastSenderId, ts: Date.now() },
+      });
+    };
+    if ((ch as any).state === "joined") {
+      sendMsg();
+    } else {
+      setTimeout(() => {
+        if ((ch as any).state === "joined") sendMsg();
+      }, 350);
+    }
+  } catch {}
+}
+
 export async function syncInventoryWithSupabase(): Promise<void> {
   if (!isSupabaseEnabled || !supabase) return;
   try {
@@ -470,21 +604,71 @@ export async function syncInventoryWithSupabase(): Promise<void> {
 }
 
 export function subscribeInventoryChanges(onChange: () => void): () => void {
-  if (!isSupabaseEnabled || !supabase) return () => undefined;
-  const channel = supabase
-    .channel(`kho-vai-realtime-${Math.random().toString(36).slice(2)}`)
-    .on(
-      "postgres_changes",
-      { event: "*", schema: "public", table: "kho", filter: `loai=eq.${KHO_VAI_LOAI}` },
-      async () => {
-        await syncInventoryWithSupabase();
-        onChange();
-      }
-    )
-    .subscribe();
+  if (typeof window === "undefined") return () => undefined;
+
+  let active = true;
+  let lastSyncAt = 0;
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const triggerSync = async (force = false) => {
+    if (!active) return;
+    const now = Date.now();
+    if (!force && now - lastSyncAt < 3_500) return;
+    lastSyncAt = now;
+    await syncInventoryWithSupabase();
+    if (active) onChange();
+  };
+
+  const scheduleSync = () => {
+    if (!active) return;
+    if (pendingTimer) clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      void triggerSync(true);
+    }, 120);
+  };
+
+  const handleLocalEvent = () => {
+    if (active) onChange();
+  };
+  window.addEventListener(KHO_VAI_LOCAL_UPDATED_EVENT, handleLocalEvent);
+
+  const handleFocusOrVisible = () => {
+    if (document.visibilityState === "visible") {
+      void triggerSync(false);
+    }
+  };
+  window.addEventListener("focus", handleFocusOrVisible);
+  document.addEventListener("visibilitychange", handleFocusOrVisible);
+
+  const unsubBroadcast = subscribeKhoGlobalBroadcast((payload) => {
+    if (!payload.kind || payload.kind === "vai" || payload.kind === "all") {
+      scheduleSync();
+    }
+  });
+
+  let channel: any = null;
+  if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
+    channel = supabase
+      .channel(`kho-vai-realtime-${Math.random().toString(36).slice(2)}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "kho", filter: `loai=eq.${KHO_VAI_LOAI}` },
+        () => {
+          scheduleSync();
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    void supabase?.removeChannel(channel);
+    active = false;
+    if (pendingTimer) clearTimeout(pendingTimer);
+    window.removeEventListener(KHO_VAI_LOCAL_UPDATED_EVENT, handleLocalEvent);
+    window.removeEventListener("focus", handleFocusOrVisible);
+    document.removeEventListener("visibilitychange", handleFocusOrVisible);
+    unsubBroadcast();
+    if (channel) void supabase?.removeChannel(channel);
   };
 }
 

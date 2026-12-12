@@ -12,6 +12,10 @@ import {
   type FabricStorageAdapter,
 } from "./lenh-cat-stock-sync";
 import type { LenhCat, MauVai } from "./data/lenh-cat-store";
+import {
+  computeAccessoryDeductionPlan,
+  tinhPhuLieuCanTheoMaPL,
+} from "./kho-phu-lieu-deduct";
 
 function makeMau(overrides: Partial<MauVai> = {}): MauVai {
   return {
@@ -314,7 +318,7 @@ test("4. Hoàn chuyển tiếp (canRevertForwardToLenhCat, buildRevertedLenhCatP
   // Patch reset trạng thái về DaTao & reset khâu Cắt về cho_giao
   const patch = buildRevertedLenhCatPatch(baseOrder, {
     targetStatus: "DaTao",
-    nextBangCOGS: { ...baseOrder.bangCOGS!, khoDaTru: {} },
+    nextBangCOGS: { ...baseOrder.bangCOGS!, khoDaTru: {}, phuLieuDaTru: {} },
   });
   assert.equal(patch.trangThai, "DaTao");
   assert.equal(patch.tongSLThucTe, 0);
@@ -322,4 +326,106 @@ test("4. Hoàn chuyển tiếp (canRevertForwardToLenhCat, buildRevertedLenhCatP
   assert.equal(patch.phanCong?.[0]?.catChiTiet?.nhanLieu, "cho_lam");
   assert.equal(patch.phanCong?.[0]?.catChiTiet?.epNhan, "khong_can");
   assert.deepEqual(patch.bangCOGS?.khoDaTru, {});
+  assert.deepEqual(patch.bangCOGS?.phuLieuDaTru, {});
+
+  // Mô tả Hoàn chuyển tiếp phải hiển thị cả vải và phụ liệu đã trừ (kể cả khi về DaTao)
+  const withPL = {
+    ...baseOrder,
+    bangCOGS: {
+      ...baseOrder.bangCOGS!,
+      phuLieuDaTru: { "BO-01": 152, "PL-110": 608 },
+    },
+  } as LenhCat;
+  const descWithPL = describeRevertForwardAction(withPL, "DaTao");
+  assert.ok(descWithPL.includes("Kho vải thành phẩm"));
+  assert.ok(descWithPL.includes("Kho phụ liệu"));
+  assert.ok(descWithPL.includes("BO-01: +152"));
+});
+
+test("5. Concurrency retry khi máy khác vừa cập nhật tồn kho đồng thời (không ghi đè lệch kho)", async () => {
+  let remoteVai02 = 60; // Đọc lần 1 là 60kg, nhưng máy khác vừa nhập thêm +10kg -> thực tế 70kg
+  let firstAttempt = true;
+  const batchTxs: Array<{ loai: string; so_luong: number }> = [];
+
+  const res = await executeAtomicFabricDeduction({
+    lenhId: "LC-CONCURRENT",
+    dsMau: [makeMau({ ten: "Xám trắng", maVai: "VAI-02", slDuKien: 100, dinhMuc: 0.4 })], // Cần trừ 40kg
+    isBo: false,
+    khoDaTruCu: {},
+    nguoiThucHien: "concurrent@mimin.vn",
+    adapter: {
+      async fetchBySkus() {
+        return { "VAI-02": { tonKho: remoteVai02, tenVT: "VAI-02 XÁM TRẮNG", donGia: 74000 } };
+      },
+      async updateStock(_sku, nextTonKho, _min, expectedTonCu) {
+        if (firstAttempt) {
+          firstAttempt = false;
+          remoteVai02 = 70; // Giả lập máy khác vừa nhập +10kg ngay trước khi mình ghi
+          return { ok: false, error: "Tồn kho mã VAI-02 vừa thay đổi đồng thời" };
+        }
+        assert.equal(expectedTonCu, 70);
+        remoteVai02 = nextTonKho;
+        return { ok: true };
+      },
+      async insertTransaction() {
+        return { ok: true };
+      },
+      async insertTransactionsBatch(txs) {
+        txs.forEach((t) => batchTxs.push({ loai: t.loai, so_luong: t.so_luong }));
+        return { ok: true };
+      },
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(remoteVai02, 30); // 70 - 40 = 30 (bảo toàn +10kg của máy kia!)
+  assert.equal(batchTxs.length, 1);
+  assert.equal(batchTxs[0]?.so_luong, 40);
+});
+
+test("6. Chuyển tiếp lệnh Áo/Bộ trụ trừ cả Bo cổ và Phụ liệu (kể cả PL-MOI-* và BOCO-AUTO-*) & không trừ Bo cổ ở Áo tròn", () => {
+  const khoPL = [
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - Đen", loai: "Bo cổ", mauSac: "Đen", tonKho: 400 },
+    { maVT: "PL-110", tenVT: "Thun quần", loai: "Phụ liệu khác", tonKho: 1000 },
+    { maVT: "PL-114", tenVT: "Thẻ bài Polo Mimin", loai: "Thẻ bài", tonKho: 1000 },
+    { maVT: "DAYKEO", tenVT: "Dây kéo", loai: "Phụ liệu khác", tonKho: 600 },
+  ];
+
+  const needMap = tinhPhuLieuCanTheoMaPL(
+    [
+      { maPL: "PL-MOI-1796293672334-THUNQUAN", tenPL: "THUNQUAN", soLuong: 300, apDungCho: "quan" },
+      { maPL: "PL-MOI-1796293672334-THEBAI", tenPL: "THEBAI", soLuong: 300, apDungCho: "chung" },
+      { maPL: "PL-MOI-1796293672334-DAYKEO", tenPL: "Dây kéo", soLuong: 300, apDungCho: "quan" },
+    ],
+    true,
+    khoPL,
+    {
+      loaiSP: "BoTru",
+      tenSP: "Bộ trụ phối",
+      maSP: "M35",
+      dsMau: [{ ten: "Đen", slDuKien: 300 }],
+    }
+  );
+  assert.deepEqual(needMap, {
+    "PL-110": 300,
+    "PL-114": 300,
+    "DAYKEO": 300,
+    "BO-01": 300,
+  });
+
+  const plan = computeAccessoryDeductionPlan(needMap, {}, {
+    "BO-01": 400,
+    "PL-110": 1000,
+    "PL-114": 1000,
+    "DAYKEO": 600,
+  });
+  assert.equal(plan.updates.find((u) => u.sku === "BO-01")?.tonMoi, 100);
+  assert.equal(plan.updates.find((u) => u.sku === "PL-110")?.tonMoi, 700);
+  assert.equal(plan.updates.find((u) => u.sku === "DAYKEO")?.tonMoi, 300);
+  assert.deepEqual(plan.nextPhuLieuDaTru, {
+    "PL-110": 300,
+    "PL-114": 300,
+    "DAYKEO": 300,
+    "BO-01": 300,
+  });
 });

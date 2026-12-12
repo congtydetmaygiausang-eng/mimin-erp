@@ -10,6 +10,7 @@ import {
   applyStockUpdatesToAccessoryCache,
   computeAccessoryDeductionPlan,
   formatTonKhoPhuLieu,
+  KHO_PHU_LIEU_UPDATED_EVENT,
   KHO_VAI_TX_STORAGE_KEY,
   readCachedAccessoryInventory,
   readDeletedAccessorySkus,
@@ -18,8 +19,10 @@ import {
   shouldDeductAccessoryStockOnSave,
   tinhPhuLieuCanTheoMaPL,
   writeCachedAccessoryInventory,
+  type AccessoryOrderContext,
   type LenhCatPhuLieuDeductionInput,
 } from "./kho-phu-lieu-deduct";
+import { broadcastKhoGlobalChange, subscribeKhoGlobalBroadcast } from "./inventory-engine";
 
 export * from "./kho-phu-lieu-deduct";
 
@@ -132,12 +135,14 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
   khoPhuLieuList?: KhoAccessoryItem[];
   standardCatalog?: KhoAccessoryItem[];
   nguoiThucHien: string;
+  orderCtx?: AccessoryOrderContext;
 }): Promise<{
   phuLieuDaTruMoi: Record<string, number>;
   daXuat: string[];
   daHoan: string[];
   loi: string[];
   tonKhoSauTru: Record<string, number>;
+  rollback: () => Promise<void>;
 }> {
   const {
     lenhId,
@@ -147,6 +152,7 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
     khoPhuLieuList = [],
     standardCatalog = [],
     nguoiThucHien,
+    orderCtx,
   } = args;
 
   const daXuat: string[] = [];
@@ -154,7 +160,23 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
   const loi: string[] = [];
   const tonKhoSauTru: Record<string, number> = {};
 
-  const canBySku = tinhPhuLieuCanTheoMaPL(dsPhuLieu, isBo, khoPhuLieuList);
+  const hasLiveSession = isSupabaseEnabled && Boolean(supabase) && !LOCAL_ACCOUNT_MODE;
+  let effectiveKhoPhuLieuList = khoPhuLieuList;
+  if (hasLiveSession && effectiveKhoPhuLieuList.length === 0) {
+    try {
+      const liveLoaded = await loadKhoPhuLieuLightweight(standardCatalog);
+      if (liveLoaded.items.length > 0) {
+        effectiveKhoPhuLieuList = liveLoaded.items;
+      }
+    } catch { /* fallback cache bên dưới */ }
+  }
+
+  const canBySku = tinhPhuLieuCanTheoMaPL(
+    dsPhuLieu,
+    isBo,
+    effectiveKhoPhuLieuList,
+    orderCtx
+  );
   const allSkus = Array.from(
     new Set([...Object.keys(canBySku), ...Object.keys(phuLieuDaTruCu || {})])
   );
@@ -166,21 +188,12 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
       daHoan,
       loi,
       tonKhoSauTru,
+      rollback: async () => {},
     };
   }
 
-  let hasLiveSession = false;
-  if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      hasLiveSession = Boolean(sessionData?.session);
-    } catch {
-      hasLiveSession = false;
-    }
-  }
-
   const localItemBySku = new Map<string, KhoAccessoryItem>();
-  for (const item of [...readCachedAccessoryInventory(standardCatalog), ...khoPhuLieuList]) {
+  for (const item of [...readCachedAccessoryInventory(standardCatalog), ...effectiveKhoPhuLieuList]) {
     if (item?.maVT) localItemBySku.set(item.maVT.trim(), item);
   }
 
@@ -204,6 +217,7 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
         daHoan,
         loi,
         tonKhoSauTru,
+        rollback: async () => {},
       };
     }
 
@@ -237,104 +251,257 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
   const nowIso = new Date().toISOString();
   const todayYmd = nowIso.slice(0, 10);
   const localTxToAppend: Parameters<typeof appendLocalAccessoryTransactions>[0] = [];
+  const supabaseTxToInsert: Array<{
+    id: string;
+    ngay: string;
+    loai: "XUAT" | "NHAP";
+    loai_kho: "phu-lieu";
+    ma_vt: string;
+    ten_vt: string;
+    so_luong: number;
+    don_vi: string;
+    don_gia: number;
+    thanh_tien: number;
+    nguoi_thuc_hien: string;
+    ghi_chu: string;
+  }> = [];
+  const appliedRollbackSteps: Array<{ sku: string; delta: number; prevTonCu: number; gdId: string }> = [];
 
-  for (const step of plan.updates) {
-    const rowFallback = dsPhuLieu.find((r) => (r.maPL || "").trim() === step.sku);
-    const localMeta = localItemBySku.get(step.sku);
-    const remoteMeta = remoteMetaBySku.get(step.sku);
-    const ten = remoteMeta?.tenVT || localMeta?.tenVT || rowFallback?.tenPL || step.sku;
-    const dvt = remoteMeta?.dvt || localMeta?.dvt || rowFallback?.dvt || "cái";
-    const donGia = remoteMeta?.donGia ?? localMeta?.donGia ?? Number(rowFallback?.donGia || 0);
+  type StepOutcome = {
+    sku: string;
+    ten: string;
+    dvt: string;
+    donGia: number;
+    thayDoi: number;
+    tonCu: number;
+    tonMoi: number;
+    thieu: number;
+    missingInKho: boolean;
+    daTruCu: number;
+    errorMsg?: string;
+    gdId?: string;
+  };
 
-    if (step.missingInKho) {
-      if (step.delta > 0) {
-        loi.push(`${ten} (${step.sku}): chưa có mã này trong Kho phụ liệu`);
+  const outcomes = await Promise.all(
+    plan.updates.map(async (step): Promise<StepOutcome> => {
+      const rowFallback = dsPhuLieu.find((r) => (r.maPL || "").trim() === step.sku);
+      const localMeta = localItemBySku.get(step.sku);
+      const remoteMeta = remoteMetaBySku.get(step.sku);
+      const ten = remoteMeta?.tenVT || localMeta?.tenVT || rowFallback?.tenPL || step.sku;
+      const dvt = remoteMeta?.dvt || localMeta?.dvt || rowFallback?.dvt || "cái";
+      const donGia = remoteMeta?.donGia ?? localMeta?.donGia ?? Number(rowFallback?.donGia || 0);
+
+      if (step.missingInKho) {
+        return {
+          sku: step.sku,
+          ten,
+          dvt,
+          donGia,
+          thayDoi: 0,
+          tonCu: 0,
+          tonMoi: 0,
+          thieu: step.delta > 0 ? step.delta : 0,
+          missingInKho: true,
+          daTruCu: step.daTruCu,
+          errorMsg: step.delta > 0 ? `${ten} (${step.sku}): chưa có mã này trong Kho phụ liệu` : undefined,
+        };
       }
+
+      if (Math.abs(step.thayDoi) < 0.0001) {
+        return {
+          sku: step.sku,
+          ten,
+          dvt,
+          donGia,
+          thayDoi: 0,
+          tonCu: step.tonCu ?? 0,
+          tonMoi: step.tonCu ?? 0,
+          thieu: step.thieu,
+          missingInKho: false,
+          daTruCu: step.daTruCu,
+          errorMsg:
+            step.thieu > 0
+              ? `${ten}: kho phụ liệu chỉ còn ${formatTonKhoPhuLieu(step.tonCu ?? 0)} ${dvt}, thiếu ${formatTonKhoPhuLieu(step.thieu)} ${dvt}`
+              : undefined,
+        };
+      }
+
+      let finalTonCu = step.tonCu ?? 0;
+      let finalThayDoi = step.thayDoi;
+      let finalTonMoi = step.tonMoi;
+      let finalThieu = step.thieu;
+
+      if (hasLiveSession && supabase) {
+        let updated = false;
+        let lastErrMsg = "";
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const { data: updRows, error: updErr } = await supabase
+            .from("kho")
+            .update({ ton_kho: finalTonMoi, updated_at: nowIso })
+            .eq("sku", step.sku)
+            .eq("ton_kho", finalTonCu)
+            .select("sku");
+
+          if (updErr) {
+            lastErrMsg = updErr.message;
+            break;
+          }
+          if (Array.isArray(updRows) && updRows.length > 0) {
+            updated = true;
+            break;
+          }
+
+          // Tồn kho vừa bị máy khác thay đổi đồng thời -> đọc lại tồn mới nhất và tính lại chênh lệch
+          const { data: freshRow, error: freshErr } = await supabase
+            .from("kho")
+            .select("ton_kho")
+            .eq("sku", step.sku)
+            .maybeSingle();
+          if (freshErr || !freshRow) {
+            lastErrMsg = freshErr?.message || "Tồn kho vừa thay đổi đồng thời";
+            break;
+          }
+          const latestTon = roundAccessoryQty(Math.max(0, Number(freshRow.ton_kho) || 0));
+          if (Math.abs(latestTon - finalTonCu) < 0.0001) {
+            lastErrMsg = "Không cập nhật được tồn kho (có thể thiếu quyền cập nhật hoặc dòng chưa tồn tại)";
+            break;
+          }
+          finalTonCu = latestTon;
+          finalThayDoi = step.delta > 0 ? roundAccessoryQty(Math.min(step.delta, finalTonCu)) : step.delta;
+          finalTonMoi = roundAccessoryQty(Math.max(0, finalTonCu - finalThayDoi));
+          finalThieu = step.delta > 0 ? roundAccessoryQty(Math.max(0, step.delta - finalThayDoi)) : 0;
+        }
+
+        if (!updated) {
+          return {
+            sku: step.sku,
+            ten,
+            dvt,
+            donGia,
+            thayDoi: 0,
+            tonCu: finalTonCu,
+            tonMoi: finalTonCu,
+            thieu: finalThieu,
+            missingInKho: false,
+            daTruCu: step.daTruCu,
+            errorMsg: `${ten}: lỗi cập nhật tồn kho (${lastErrMsg || "xung đột dữ liệu"})`,
+          };
+        }
+
+        const gdId = `GD-PL-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+        return {
+          sku: step.sku,
+          ten,
+          dvt,
+          donGia,
+          thayDoi: finalThayDoi,
+          tonCu: finalTonCu,
+          tonMoi: finalTonMoi,
+          thieu: finalThieu,
+          missingInKho: false,
+          daTruCu: step.daTruCu,
+          gdId,
+        };
+      }
+
+      return {
+        sku: step.sku,
+        ten,
+        dvt,
+        donGia,
+        thayDoi: finalThayDoi,
+        tonCu: finalTonCu,
+        tonMoi: finalTonMoi,
+        thieu: finalThieu,
+        missingInKho: false,
+        daTruCu: step.daTruCu,
+      };
+    })
+  );
+
+  for (const out of outcomes) {
+    if (out.errorMsg) {
+      if (out.thayDoi === 0 && !out.missingInKho) {
+        if (out.daTruCu > 0) nextPhuLieuDaTru[out.sku] = out.daTruCu;
+        else delete nextPhuLieuDaTru[out.sku];
+      }
+      loi.push(out.errorMsg);
+      continue;
+    }
+    if (out.missingInKho || Math.abs(out.thayDoi) < 0.0001) {
       continue;
     }
 
-    if (Math.abs(step.thayDoi) < 0.0001) {
-      if (step.thieu > 0) {
-        loi.push(
-          `${ten}: kho phụ liệu chỉ còn ${formatTonKhoPhuLieu(step.tonCu ?? 0)} ${dvt}, thiếu ${formatTonKhoPhuLieu(step.thieu)} ${dvt}`
-        );
-      }
-      continue;
-    }
+    const daTruMoi = roundAccessoryQty(Math.max(0, out.daTruCu + out.thayDoi));
+    if (daTruMoi > 0) nextPhuLieuDaTru[out.sku] = daTruMoi;
+    else delete nextPhuLieuDaTru[out.sku];
 
-    if (hasLiveSession && supabase) {
-      const { error: updErr } = await supabase
-        .from("kho")
-        .update({ ton_kho: step.tonMoi, updated_at: nowIso })
-        .eq("sku", step.sku);
-
-      if (updErr) {
-        if (step.daTruCu > 0) nextPhuLieuDaTru[step.sku] = step.daTruCu;
-        else delete nextPhuLieuDaTru[step.sku];
-        loi.push(`${ten}: lỗi cập nhật tồn kho (${updErr.message})`);
-        continue;
-      }
-
-      const txPayload = {
-        id: `GD-PL-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+    if (hasLiveSession && supabase && out.gdId) {
+      appliedRollbackSteps.push({
+        sku: out.sku,
+        delta: out.thayDoi,
+        prevTonCu: out.tonCu,
+        gdId: out.gdId,
+      });
+      supabaseTxToInsert.push({
+        id: out.gdId,
         ngay: todayYmd,
-        loai: step.thayDoi > 0 ? "XUAT" : "NHAP",
+        loai: out.thayDoi > 0 ? "XUAT" : "NHAP",
         loai_kho: "phu-lieu",
-        ma_vt: step.sku,
-        ten_vt: ten,
-        so_luong: Math.abs(step.thayDoi),
-        don_vi: dvt,
-        don_gia: donGia,
-        thanh_tien: Math.round(Math.abs(step.thayDoi) * donGia),
+        ma_vt: out.sku,
+        ten_vt: out.ten,
+        so_luong: Math.abs(out.thayDoi),
+        don_vi: out.dvt,
+        don_gia: out.donGia,
+        thanh_tien: Math.round(Math.abs(out.thayDoi) * out.donGia),
         nguoi_thuc_hien: nguoiThucHien,
         ghi_chu:
-          step.thayDoi > 0
+          out.thayDoi > 0
             ? `Xuất phụ liệu theo lệnh cắt ${lenhId}`
-            : `Hoàn phụ liệu về kho do điều chỉnh lệnh ${lenhId}`,
-      };
-      await supabase
-        .from("giao_dich_kho")
-        .insert(txPayload)
-        .then(({ error }) => {
-          if (error) {
-            console.warn(`[lenh-cat] Không ghi được giao dịch kho phụ liệu ${step.sku}:`, error.message);
-          }
-        });
+            : `Hoàn phụ liệu về kho do hoàn chuyển tiếp / điều chỉnh lệnh ${lenhId}`,
+      });
     } else {
       localTxToAppend.push({
         id: `GD-PL-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
         ngay: todayYmd,
-        loai: step.thayDoi > 0 ? "XUAT" : "NHAP",
+        loai: out.thayDoi > 0 ? "XUAT" : "NHAP",
         loaiKho: "phu-lieu",
-        maVT: step.sku,
-        tenVT: ten,
-        soLuong: Math.abs(step.thayDoi),
-        donVi: dvt,
-        donGia,
-        thanhTien: Math.round(Math.abs(step.thayDoi) * donGia),
+        maVT: out.sku,
+        tenVT: out.ten,
+        soLuong: Math.abs(out.thayDoi),
+        donVi: out.dvt,
+        donGia: out.donGia,
+        thanhTien: Math.round(Math.abs(out.thayDoi) * out.donGia),
         nguoiThucHien,
         ghiChu:
-          step.thayDoi > 0
+          out.thayDoi > 0
             ? `Xuất phụ liệu theo lệnh cắt ${lenhId}`
-            : `Hoàn phụ liệu về kho do điều chỉnh lệnh ${lenhId}`,
+            : `Hoàn phụ liệu về kho do hoàn chuyển tiếp / điều chỉnh lệnh ${lenhId}`,
       });
     }
 
-    tonKhoSauTru[step.sku] = step.tonMoi;
+    tonKhoSauTru[out.sku] = out.tonMoi;
 
-    if (step.thayDoi > 0) {
+    if (out.thayDoi > 0) {
       daXuat.push(
-        `${ten}: -${formatTonKhoPhuLieu(step.thayDoi)} ${dvt} (còn ${formatTonKhoPhuLieu(step.tonMoi)} ${dvt})`
+        `${out.ten}: -${formatTonKhoPhuLieu(out.thayDoi)} ${out.dvt} (còn ${formatTonKhoPhuLieu(out.tonMoi)} ${out.dvt})`
       );
-      if (step.thieu > 0) {
+      if (out.thieu > 0) {
         loi.push(
-          `${ten}: kho chỉ còn ${formatTonKhoPhuLieu(step.tonCu ?? 0)} ${dvt}, thiếu ${formatTonKhoPhuLieu(step.thieu)} ${dvt}`
+          `${out.ten}: kho chỉ còn ${formatTonKhoPhuLieu(out.tonCu)} ${out.dvt}, thiếu ${formatTonKhoPhuLieu(out.thieu)} ${out.dvt}`
         );
       }
     } else {
       daHoan.push(
-        `${ten}: +${formatTonKhoPhuLieu(-step.thayDoi)} ${dvt} (còn ${formatTonKhoPhuLieu(step.tonMoi)} ${dvt})`
+        `${out.ten}: +${formatTonKhoPhuLieu(-out.thayDoi)} ${out.dvt} (còn ${formatTonKhoPhuLieu(out.tonMoi)} ${out.dvt})`
       );
+    }
+  }
+
+  if (hasLiveSession && supabase && supabaseTxToInsert.length > 0) {
+    const { error: batchTxErr } = await supabase.from("giao_dich_kho").insert(supabaseTxToInsert);
+    if (batchTxErr) {
+      console.warn(`[lenh-cat] Không ghi được giao dịch kho phụ liệu (${lenhId}):`, batchTxErr.message);
     }
   }
 
@@ -344,7 +511,39 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
 
   if (Object.keys(tonKhoSauTru).length > 0) {
     applyStockUpdatesToAccessoryCache(tonKhoSauTru, standardCatalog);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(KHO_PHU_LIEU_UPDATED_EVENT));
+      broadcastKhoGlobalChange("phu-lieu", Object.keys(tonKhoSauTru));
+    }
   }
+
+  const rollback = async () => {
+    if (!hasLiveSession || !supabase || appliedRollbackSteps.length === 0) return;
+    await Promise.all(
+      appliedRollbackSteps.map(async (entry) => {
+        try {
+          const { data: curRow } = await supabase!
+            .from("kho")
+            .select("ton_kho")
+            .eq("sku", entry.sku)
+            .maybeSingle();
+          const currentTon = curRow ? Number(curRow.ton_kho) || 0 : entry.prevTonCu;
+          const restored = roundAccessoryQty(Math.max(0, currentTon + entry.delta));
+          await supabase!
+            .from("kho")
+            .update({ ton_kho: restored, updated_at: new Date().toISOString() })
+            .eq("sku", entry.sku);
+        } catch {}
+      })
+    );
+    const txIds = appliedRollbackSteps.map((s) => s.gdId).filter(Boolean);
+    if (txIds.length > 0) {
+      await supabase.from("giao_dich_kho").delete().in("id", txIds);
+    }
+    if (typeof window !== "undefined") {
+      broadcastKhoGlobalChange("phu-lieu", appliedRollbackSteps.map((s) => s.sku));
+    }
+  };
 
   return {
     phuLieuDaTruMoi: nextPhuLieuDaTru,
@@ -352,6 +551,79 @@ export async function truTonKhoPhuLieuTheoLenhCat(args: {
     daHoan,
     loi,
     tonKhoSauTru,
+    rollback,
+  };
+}
+
+/**
+ * Lắng nghe thay đổi Kho Phụ Liệu real-time trên toàn bộ máy tính & tab trình duyệt:
+ * - Supabase `postgres_changes` trên bảng `kho` (không lọc cứng `loai=eq.Phu lieu` để không bỏ sót "Phụ liệu" có dấu)
+ * - Kênh Broadcast liên máy `mimin_kho_global_sync` + cùng máy `KHO_PHU_LIEU_UPDATED_EVENT`
+ * - Tự đồng bộ khi tab quay lại trạng thái `visible` / `focus`.
+ */
+export function subscribeAccessoryChanges(onChange: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+
+  let active = true;
+  let lastTriggerAt = 0;
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const trigger = (force = false) => {
+    if (!active) return;
+    const now = Date.now();
+    if (!force && now - lastTriggerAt < 3_500) return;
+    lastTriggerAt = now;
+    onChange();
+  };
+
+  const schedule = () => {
+    if (!active) return;
+    if (pendingTimer) clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      trigger(true);
+    }, 150);
+  };
+
+  const handleLocal = () => trigger(true);
+  window.addEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleLocal);
+
+  const handleFocus = () => {
+    if (document.visibilityState === "visible") trigger(false);
+  };
+  window.addEventListener("focus", handleFocus);
+  document.addEventListener("visibilitychange", handleFocus);
+
+  const unsubBroadcast = subscribeKhoGlobalBroadcast((payload) => {
+    if (!payload.kind || payload.kind === "phu-lieu" || payload.kind === "all") {
+      schedule();
+    }
+  });
+
+  let channel: any = null;
+  if (isSupabaseEnabled && supabase && !LOCAL_ACCOUNT_MODE) {
+    channel = supabase
+      .channel(`kho-phu-lieu-realtime-${Math.random().toString(36).slice(2)}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "kho" },
+        (payload: any) => {
+          const loai = String((payload?.new as any)?.loai || (payload?.old as any)?.loai || "").trim();
+          if (loai === "Vai") return;
+          schedule();
+        }
+      )
+      .subscribe();
+  }
+
+  return () => {
+    active = false;
+    if (pendingTimer) clearTimeout(pendingTimer);
+    window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, handleLocal);
+    window.removeEventListener("focus", handleFocus);
+    document.removeEventListener("visibilitychange", handleFocus);
+    unsubBroadcast();
+    if (channel) void supabase?.removeChannel(channel);
   };
 }
 
