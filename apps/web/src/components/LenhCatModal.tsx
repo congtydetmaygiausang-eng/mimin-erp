@@ -1488,8 +1488,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       const next = [...prev];
       const index = next.findIndex(stage => isInTheuStage(stage.tenCongDoan));
       if (!value) return next.filter(stage => !isInTheuStage(stage.tenCongDoan));
-      const suffix = loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? " Áo" : loaiInTheu === "quan" ? " Quần" : "") : "";
-      const targetId = loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? "in_theu_ao" : loaiInTheu === "quan" ? "in_theu_quan" : "in_theu") : "in_theu";
+      const isBoScope = Boolean(loaiSP?.toLowerCase().includes("bo")) || (next.some(isMayAoStageEntry) && next.some(isMayQuanStageEntry));
+      const suffix = isBoScope ? (loaiInTheu === "ao" ? " Áo" : loaiInTheu === "quan" ? " Quần" : "") : "";
+      const targetId = isBoScope ? (loaiInTheu === "ao" ? "in_theu_ao" : loaiInTheu === "quan" ? "in_theu_quan" : "in_theu") : "in_theu";
       const existing = index >= 0 ? next[index] : {
         id: targetId,
         loaiNguoi: "xuong_ngoai",
@@ -4491,8 +4492,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
             {/* THÔNG TIN GIA CÔNG IN/THÊU */}
             <div className="mt-4 pt-4 border-t border-orange-200/50">
+              {(() => {
+                const pcList = (Array.isArray(phanCong) ? phanCong : []) as any[];
+                const isBoScope =
+                  Boolean(loaiSP?.toLowerCase().includes("bo")) ||
+                  (pcList.some(isMayAoStageEntry) && pcList.some(isMayQuanStageEntry));
+                const loaiSPForOutsource = isBoScope && !loaiSP?.toLowerCase().includes("bo") ? "BoCoTron" : loaiSP;
+                return (
               <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center">
-                {loaiSP?.toLowerCase().includes("bo") && (
+                {isBoScope && (
                   <div className="flex items-center gap-4 bg-white px-3 py-1.5 rounded-md border border-orange-200 shrink-0">
                     <span className="text-sm font-bold text-orange-800">In/Thêu cho:</span>
                     {(
@@ -4534,13 +4542,13 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 
                 <div className="flex-1 bg-orange-50 border-2 border-orange-300 p-3 rounded-lg grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-start md:items-center gap-3 shadow-sm w-full min-w-0">
                   <span className="text-sm font-black text-orange-800 whitespace-nowrap shrink-0">
-                    GIA CÔNG IN/THÊU{loaiSP?.toLowerCase().includes("bo") ? (loaiInTheu === "ao" ? " ÁO:" : loaiInTheu === "quan" ? " QUẦN:" : ":") : ":"}
+                    GIA CÔNG IN/THÊU{isBoScope ? (loaiInTheu === "ao" ? " ÁO:" : loaiInTheu === "quan" ? " QUẦN:" : ":") : ":"}
                   </span>
                   {(() => {
                     const inTheuCurrent =
                       visiblePhanCong.find(k => isInTheuStageEntry(k)) ||
                       ((Array.isArray(phanCong) ? phanCong : []) as any[]).find(k => isInTheuStageEntry(k));
-                    const inTheuOpts = getDoiTuongOptions(congDoanInTheu || "In/Thêu", loaiSP, nhanVienOptions, mergedDoiTacList, partnerQuotaByCode, quotaMonthLabel);
+                    const inTheuOpts = getDoiTuongOptions(congDoanInTheu || "In/Thêu", loaiSPForOutsource, nhanVienOptions, mergedDoiTacList, partnerQuotaByCode, quotaMonthLabel);
                     return (
                       <SearchableAssigneeSelect
                         tone="orange"
@@ -4569,7 +4577,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 inTheuType: activeType || "In",
                                 loaiInTheu,
                               },
-                              loaiSP
+                              loaiSPForOutsource
                             )
                           );
                         }}
@@ -4604,7 +4612,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                               inTheuType: activeType || "In",
                               loaiInTheu,
                             },
-                            loaiSP
+                            loaiSPForOutsource
                           )
                         );
                       }}
@@ -4613,6 +4621,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   </div>
                 </div>
               </div>
+                );
+              })()}
             </div>
           </div>
 

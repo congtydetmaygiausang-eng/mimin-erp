@@ -1,5 +1,6 @@
-import type { CongDoanItem, LenhCat } from "./data/lenh-cat-store";
-import { laHangBo } from "./data/cong-doan-helper";
+import type { CongDoanItem, LenhCat, TrangThaiCongDoan } from "./data/lenh-cat-store";
+import { congDoanTienQuyet, laHangBo, sanSangChoCongDoan } from "./data/cong-doan-helper";
+import { resolveEffectiveStageStatus } from "./lenh-cat-complete";
 import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
 import {
   getInTheuTarget,
@@ -20,6 +21,22 @@ export interface BoDeliveryReminderInfo {
   zaloPhoneDigits?: string;
   lastRemindedAt?: string;
   defaultMessage: string;
+}
+
+export interface BoMayBranchDetail {
+  component: "ao" | "quan";
+  pc: CongDoanItem;
+  contractorName: string;
+  ready: boolean;
+  waitingPrereqLabels: string[];
+  status: TrangThaiCongDoan;
+}
+
+export interface BoMayBranchesSummary {
+  ao: BoMayBranchDetail;
+  quan: BoMayBranchDetail;
+  badgeText?: string;
+  badgeTone?: "amber" | "sky" | "emerald";
 }
 
 type ContactRecord = {
@@ -168,4 +185,68 @@ export function analyzeBoDeliveryStatus(
     lastRemindedAt: (waitingPC as CongDoanItem & { ngayNhacGiaCong?: string }).ngayNhacGiaCong,
     defaultMessage,
   };
+}
+
+/**
+ * Tách trạng thái rõ ràng 2 nhánh May Áo & May Quần cho đơn Hàng Bộ ở Tổ May.
+ * Giúp hiển thị chính xác vì sao mới mở nhánh Quần (hoặc Áo) khi khâu In/Thêu Áo/Quần chưa xong.
+ */
+export function summarizeBoMayBranches(
+  lc: LenhCat,
+  nhanSuList: ContactRecord[] = []
+): BoMayBranchesSummary | null {
+  if (!lc || !laHangBo(lc)) return null;
+  const mayPCs = (lc.phanCong || []).filter(isMayStage);
+  const mayAoPC = mayPCs.find((p) => getMayComponent(p) === "ao");
+  const mayQuanPC = mayPCs.find((p) => getMayComponent(p) === "quan");
+  if (!mayAoPC || !mayQuanPC) return null;
+
+  const buildBranch = (component: "ao" | "quan", pc: CongDoanItem): BoMayBranchDetail => {
+    const ready = lc.trangThai === "HoanThanh" || sanSangChoCongDoan(lc, pc);
+    const waitingPrereqLabels = ready
+      ? []
+      : congDoanTienQuyet(lc, pc)
+          .filter((req) => req?.trangThaiCD !== "hoan_thanh")
+          .map((req) => (req.tenCongDoan || req.id || "Khâu trước").trim());
+    const contact = resolveContractorContact(pc, nhanSuList);
+    return {
+      component,
+      pc,
+      contractorName: pc.nguoiTen?.trim() || contact.contractorName,
+      ready,
+      waitingPrereqLabels,
+      status: resolveEffectiveStageStatus(lc, pc),
+    };
+  };
+
+  const ao = buildBranch("ao", mayAoPC);
+  const quan = buildBranch("quan", mayQuanPC);
+
+  let badgeText: string | undefined;
+  let badgeTone: "amber" | "sky" | "emerald" | undefined;
+
+  const aoDelivered = ao.status === "cho_qc" || ao.status === "hoan_thanh";
+  const quanDelivered = quan.status === "cho_qc" || quan.status === "hoan_thanh";
+
+  if (!ao.ready && quan.ready) {
+    const prereqText = ao.waitingPrereqLabels.join(" / ") || "In/Thêu Áo";
+    badgeText = quanDelivered
+      ? `👖 Quần đã giao · ⏳ Chờ ${prereqText}`
+      : `⏳ Chờ ${prereqText} · Mới mở Quần`;
+    badgeTone = "amber";
+  } else if (!quan.ready && ao.ready) {
+    const prereqText = quan.waitingPrereqLabels.join(" / ") || "In/Thêu Quần";
+    badgeText = aoDelivered
+      ? `👕 Áo đã giao · ⏳ Chờ ${prereqText}`
+      : `⏳ Chờ ${prereqText} · Mới mở Áo`;
+    badgeTone = "amber";
+  } else if (quanDelivered && !aoDelivered) {
+    badgeText = "👖 Quần đã giao · Chờ 👕 Áo";
+    badgeTone = "sky";
+  } else if (aoDelivered && !quanDelivered) {
+    badgeText = "👕 Áo đã giao · Chờ 👖 Quần";
+    badgeTone = "sky";
+  }
+
+  return { ao, quan, badgeText, badgeTone };
 }
