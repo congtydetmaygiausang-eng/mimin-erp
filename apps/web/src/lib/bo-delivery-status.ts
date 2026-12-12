@@ -23,6 +23,62 @@ export interface BoDeliveryReminderInfo {
   defaultMessage: string;
 }
 
+export interface InTheuScopeSummary {
+  scope: "ao" | "quan" | "bo";
+  badgeLabel: string;
+  subHint?: string;
+  tooltip: string;
+}
+
+/**
+ * Tóm tắt phạm vi In/Thêu cho sản phẩm Bộ (Chỉ thêu/in Áo, Chỉ thêu/in Quần, hoặc Nguyên bộ)
+ * để ở khâu In/Thêu nhận biết rõ bộ phận nào làm trước ở Tổ May (vd: Quần chuyển May quần).
+ */
+export function resolveInTheuScopeSummary(lc: LenhCat): InTheuScopeSummary | null {
+  if (!lc || !laHangBo(lc)) return null;
+  const inTheuPCs = (lc.phanCong || []).filter(isInTheuStage);
+  if (inTheuPCs.length === 0) return null;
+
+  const normalizeName = (raw?: string) =>
+    (raw || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+  const names = inTheuPCs.map((p) => normalizeName(p.tenCongDoan || p.id));
+  const hasTheu = names.some((n) => n.includes("theu"));
+  const hasIn = names.some((n) => /\bin\b|intd/.test(n));
+  const hasDap = names.some((n) => n.includes("dap"));
+
+  const verb =
+    hasTheu && !hasIn
+      ? "thêu"
+      : hasIn && !hasTheu
+      ? "in"
+      : hasDap && !hasIn && !hasTheu
+      ? "dập"
+      : "in/thêu";
+
+  const targets = inTheuPCs.map((p) => getInTheuTarget(p));
+  if (targets.every((t) => t === "ao")) {
+    return {
+      scope: "ao",
+      badgeLabel: `Chỉ ${verb} Áo`,
+      subHint: "Quần chuyển May quần",
+      tooltip: `Mã Bộ này chỉ ${verb} phần Áo — phần Quần không ${verb} nên chuyển đi gia công May quần trước.`,
+    };
+  }
+  if (targets.every((t) => t === "quan")) {
+    return {
+      scope: "quan",
+      badgeLabel: `Chỉ ${verb} Quần`,
+      subHint: "Áo chuyển May áo",
+      tooltip: `Mã Bộ này chỉ ${verb} phần Quần — phần Áo không ${verb} nên chuyển đi gia công May áo trước.`,
+    };
+  }
+  return {
+    scope: "bo",
+    badgeLabel: "Nguyên bộ",
+    tooltip: `Mã Bộ này ${verb} cả Áo và Quần trước khi qua Tổ May.`,
+  };
+}
+
 export interface BoMayBranchDetail {
   component: "ao" | "quan";
   pc: CongDoanItem;

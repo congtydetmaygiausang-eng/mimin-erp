@@ -8,7 +8,7 @@ import { isInTheuStage, productionStageRank, previousProductionStages } from "@/
 import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
-import { summarizeBoMayBranches } from "@/lib/bo-delivery-status";
+import { resolveInTheuScopeSummary, summarizeBoMayBranches } from "@/lib/bo-delivery-status";
 import { applyStageColorEntries } from "@/lib/stage-color-input";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
 
@@ -49,6 +49,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const [zoomedImg, setZoomedImg] = useState<{ src1: string; src2?: string } | null>(null);
   const isBoOrder = laHangBo(lc);
   const boMaySummary = historyStage === "may" ? summarizeBoMayBranches(lc) : null;
+  const inTheuScope = resolveInTheuScopeSummary(lc);
   // Realtime can replace lc/mau/currentPCs while the user is typing. Only a
   // different color or editable stage selection should initialize the draft.
   const currentPCKey = currentPCs.map(pc => pc.id).join("|");
@@ -546,6 +547,21 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                             {isBoOrder && productionStageRank(pc) <= 3 && isAo && !isQuan && (
                               <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-300 text-[10px] font-black uppercase tracking-wider">
                                 Phần Áo
+                              </span>
+                            )}
+                            {isInTheuStage(pc) && inTheuScope && (
+                              <span
+                                title={inTheuScope.tooltip}
+                                className={`px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider ${
+                                  inTheuScope.scope === "ao"
+                                    ? "bg-sky-100 text-sky-800 border-sky-300"
+                                    : inTheuScope.scope === "quan"
+                                    ? "bg-amber-100 text-amber-800 border-amber-300"
+                                    : "bg-slate-100 text-slate-700 border-slate-300"
+                                }`}
+                              >
+                                {inTheuScope.badgeLabel}
+                                {inTheuScope.subHint ? ` · ${inTheuScope.subHint}` : ""}
                               </span>
                             )}
                           </div>

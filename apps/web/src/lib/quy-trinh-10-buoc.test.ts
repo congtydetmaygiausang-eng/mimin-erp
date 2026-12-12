@@ -12,7 +12,7 @@ import {
   isNhapKhoStage,
   getInTheuTarget,
 } from "./production-stage-order";
-import { analyzeBoDeliveryStatus, summarizeBoMayBranches } from "./bo-delivery-status";
+import { analyzeBoDeliveryStatus, resolveInTheuScopeSummary, summarizeBoMayBranches } from "./bo-delivery-status";
 import {
   buildChiTietMauFromSizes,
   congDoanKeTiep,
@@ -704,4 +704,42 @@ test("11. summarizeBoMayBranches separates Ao vs Quan assignees and clearly flag
   assert.equal(summaryAoUnlocked?.ao.ready, true);
   assert.equal(summaryAoUnlocked?.badgeText, "👖 Quần đã giao · Chờ 👕 Áo");
   assert.equal(summaryAoUnlocked?.badgeTone, "sky");
+});
+
+test("12. resolveInTheuScopeSummary flags Chi theu Ao / Chi in Quan on Bo orders and hides for single Ao orders", () => {
+  const mayAo = makeStage("may_ao", "May áo");
+  const mayQuan = makeStage("may_quan", "May quần");
+
+  const boTheuAo = makeOrder({
+    loaiSP: "AoCoTron",
+    tenSP: "BỘ TRÒN CHẠY DÂY PHỐI ĐỎ",
+    phanCong: [makeStage("in_theu_ao", "Thêu Áo"), mayAo, mayQuan],
+  });
+  const scopeAo = resolveInTheuScopeSummary(boTheuAo);
+  assert.ok(scopeAo);
+  assert.equal(scopeAo.scope, "ao");
+  assert.equal(scopeAo.badgeLabel, "Chỉ thêu Áo");
+  assert.equal(scopeAo.subHint, "Quần chuyển May quần");
+
+  const boInQuan = makeOrder({
+    loaiSP: "BoTru",
+    phanCong: [makeStage("in_theu_quan", "In Quần"), mayAo, mayQuan],
+  });
+  const scopeQuan = resolveInTheuScopeSummary(boInQuan);
+  assert.equal(scopeQuan?.scope, "quan");
+  assert.equal(scopeQuan?.badgeLabel, "Chỉ in Quần");
+  assert.equal(scopeQuan?.subHint, "Áo chuyển May áo");
+
+  const boFull = makeOrder({
+    loaiSP: "BoCoTron",
+    phanCong: [makeStage("in_theu", "Thêu"), mayAo, mayQuan],
+  });
+  assert.equal(resolveInTheuScopeSummary(boFull)?.scope, "bo");
+  assert.equal(resolveInTheuScopeSummary(boFull)?.badgeLabel, "Nguyên bộ");
+
+  const aoLe = makeOrder({
+    loaiSP: "AoTru",
+    phanCong: [makeStage("in_theu", "Thêu"), mayAo],
+  });
+  assert.equal(resolveInTheuScopeSummary(aoLe), null);
 });

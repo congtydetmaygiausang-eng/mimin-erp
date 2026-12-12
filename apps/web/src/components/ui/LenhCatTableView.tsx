@@ -21,7 +21,7 @@ import { isInTheuStage, isMayStage } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
 import { canStageTransferReady } from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
-import { summarizeBoMayBranches } from "@/lib/bo-delivery-status";
+import { resolveInTheuScopeSummary, summarizeBoMayBranches } from "@/lib/bo-delivery-status";
 import { useSession } from "@/components/session-provider";
 import { toast } from "sonner";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
@@ -732,10 +732,10 @@ export function LenhCatListView({
       64,  // Kế Hoạch
       62,  // SL Đạt / Cắt TT
       60,  // Lỗi / Hụt
-      stage === "may" ? 148 : 106, // Người phụ trách
+      stage === "may" ? 148 : stage === "in-theu" ? 138 : 106, // Người phụ trách
       stage === "may" ? 126 : 92,  // Trạng Thái
       100, // Màu Sắc
-      92,  // In / Thêu
+      stage === "in-theu" ? 106 : 92,  // In / Thêu
       actionColWidth, // Thao Tác
     ];
   }, [selectable, stage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
@@ -1432,6 +1432,7 @@ export function LenhCatListView({
                 const metrics = getStageMetrics(lc);
                 const style = TRANG_THAI_CD_STYLE[metrics.tt] || TRANG_THAI_CD_STYLE["cho_giao"];
                 const boMaySummary = stage === "may" ? summarizeBoMayBranches(lc, dsNhanSu) : null;
+                const inTheuScope = resolveInTheuScopeSummary(lc);
                 const fabricKg = stage === "lenh-cat" ? computeLenhCatFabricKg(lc) : 0;
                 const workflowProgress =
                   stage === "lenh-cat" ? summarizeLenhCatWorkflowProgress(lc) : null;
@@ -1663,9 +1664,31 @@ export function LenhCatListView({
                             </div>
                           </div>
                         ) : (
-                          <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
-                            <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
-                            <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
+                          <div className="space-y-1">
+                            <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium" title={metrics.nguoiTen}>
+                              <User className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                              <span className="whitespace-normal break-words leading-snug">{metrics.nguoiTen}</span>
+                            </div>
+                            {stage === "in-theu" && inTheuScope && (
+                              <div className="flex flex-col items-start gap-0.5 pl-5" title={inTheuScope.tooltip}>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border leading-tight ${
+                                    inTheuScope.scope === "ao"
+                                      ? "bg-sky-50 text-sky-800 border-sky-300"
+                                      : inTheuScope.scope === "quan"
+                                      ? "bg-amber-50 text-amber-800 border-amber-300"
+                                      : "bg-slate-100 text-slate-600 border-slate-200"
+                                  }`}
+                                >
+                                  {inTheuScope.scope === "ao" ? "👕" : inTheuScope.scope === "quan" ? "👖" : "🧥"} {inTheuScope.badgeLabel}
+                                </span>
+                                {inTheuScope.subHint && (
+                                  <span className="text-[10px] font-semibold text-amber-700 leading-tight">
+                                    ↳ {inTheuScope.subHint}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -1833,14 +1856,33 @@ export function LenhCatListView({
                                 <Maximize2 className="w-2.5 h-2.5 drop-shadow" />
                               </div>
                             </button>
+                            {inTheuScope && (
+                              <span
+                                title={inTheuScope.tooltip}
+                                className={`mt-1 inline-flex items-center px-1.5 py-0.2 rounded text-[9.5px] font-bold border whitespace-nowrap ${
+                                  inTheuScope.scope === "ao"
+                                    ? "bg-sky-50 text-sky-800 border-sky-200"
+                                    : inTheuScope.scope === "quan"
+                                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                                    : "bg-slate-50 text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {inTheuScope.badgeLabel}
+                              </span>
+                            )}
                           </div>
                         ) : inTheuState.status === "missing_logo" ? (
                           <span
                             className="inline-flex flex-col items-center justify-center max-w-full px-2 py-1 rounded-md bg-orange-50 text-orange-700 border border-orange-200 leading-tight text-center"
-                            title={`${inTheuState.stageLabel} — Chưa tải hình mẫu In/Thêu`}
+                            title={inTheuScope?.tooltip || `${inTheuState.stageLabel} — Chưa tải hình mẫu In/Thêu`}
                           >
                             <span className="text-[11px] font-bold whitespace-nowrap">{inTheuState.stageLabel}</span>
                             <span className="text-[10px] font-medium text-orange-600 whitespace-nowrap">Chưa có mẫu</span>
+                            {inTheuScope && inTheuScope.scope !== "bo" && (
+                              <span className="text-[9.5px] font-bold text-sky-800 mt-0.5 whitespace-nowrap">
+                                {inTheuScope.badgeLabel}
+                              </span>
+                            )}
                           </span>
                         ) : (
                           <span className="inline-flex items-center justify-center max-w-full px-2 py-1 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[10.5px] font-semibold leading-tight text-center">
