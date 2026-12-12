@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { getActivePhuLieuGroupOptions } from "@/lib/data/reference-master-store";
 import {
   AlertCircle,
   Boxes,
@@ -419,7 +420,12 @@ export function AccessoryFormModal({
                           {opt.label}
                         </option>
                       ))}
-                      {form.loai && !ACCESSORY_CATEGORY_OPTIONS.some((opt) => opt.value === form.loai) && (
+                      {getActivePhuLieuGroupOptions()
+                        .filter((g) => !ACCESSORY_CATEGORY_OPTIONS.some((opt) => opt.value === g || opt.label === g))
+                        .map((g) => (
+                          <option key={g} value={g}>{g}</option>
+                        ))}
+                      {form.loai && !ACCESSORY_CATEGORY_OPTIONS.some((opt) => opt.value === form.loai) && !getActivePhuLieuGroupOptions().includes(form.loai) && (
                         <option value={form.loai}>{form.loai}</option>
                       )}
                     </select>

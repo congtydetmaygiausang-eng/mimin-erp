@@ -1330,7 +1330,20 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                                   </div>
                                 </>
                               ) : (
-                                <label className="flex flex-col items-center justify-center w-full h-full cursor-pointer p-1.5 text-center">
+                                <label
+                                  className="flex flex-col items-center justify-center w-full h-full cursor-pointer p-1.5 text-center"
+                                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    const file = e.dataTransfer?.files?.[0];
+                                    if (file && file.type.startsWith("image/")) {
+                                      const reader = new FileReader();
+                                      reader.onload = (ev) => onUpdateItem(item.id, { mauImg: ev.target?.result as string });
+                                      reader.readAsDataURL(file);
+                                    }
+                                  }}
+                                >
                                   <ImagePlus className="w-5 h-5 mb-0.5 text-cyan-500/80" />
                                   <span className="text-[10px] font-semibold text-slate-500 leading-tight">Tải ảnh</span>
                                   <input
@@ -2267,7 +2280,20 @@ function PaymentTab({ order, tongThanhToan, daThanhToan, conLai, onAddPayment, o
                       </div>
                     </>
                   ) : (
-                    <label className="flex flex-col items-center justify-center w-full h-full cursor-pointer p-1 text-center">
+                    <label
+                      className="flex flex-col items-center justify-center w-full h-full cursor-pointer p-1 text-center"
+                      onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const file = e.dataTransfer?.files?.[0];
+                        if (file && file.type.startsWith("image/")) {
+                          const reader = new FileReader();
+                          reader.onload = (ev) => onUpdatePayment(p.id, { hinhAnh: ev.target?.result as string });
+                          reader.readAsDataURL(file);
+                        }
+                      }}
+                    >
                       <ImagePlus className="w-5 h-5 mb-0.5 text-cyan-500/80" />
                       <span className="text-[9px] font-semibold text-slate-500 leading-tight">Biên lai /<br/>Chứng từ</span>
                       <input

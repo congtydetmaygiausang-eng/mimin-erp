@@ -204,15 +204,19 @@ export function KeHoachSXModal({
     return null;
   }, [matchedLC, maSP, editing, matchedSP]);
 
-  const handleAddImages = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+  const addImageFiles = (files: File[]) => {
     files.forEach((file) => {
+      if (!file.type.startsWith("image/")) return;
       const reader = new FileReader();
       reader.onload = (ev) => {
         setHinhAnhSP((prev) => [...prev, ev.target?.result as string]);
       };
       reader.readAsDataURL(file);
     });
+  };
+
+  const handleAddImages = (e: React.ChangeEvent<HTMLInputElement>) => {
+    addImageFiles(Array.from(e.target.files || []));
     e.target.value = "";
   };
 
@@ -625,13 +629,19 @@ export function KeHoachSXModal({
                 <button
                   type="button"
                   onClick={() => imgInputRef.current?.click()}
+                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                  onDrop={(e) => { e.preventDefault(); e.stopPropagation(); addImageFiles(Array.from(e.dataTransfer?.files || [])); }}
                   className="flex-1 min-h-[120px] border-2 border-dashed border-slate-200 hover:border-teal-300 rounded-xl flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-teal-500 transition-colors"
                 >
                   <ImagePlus className="w-8 h-8 opacity-30" />
-                  <p className="text-xs font-medium text-center px-4">Nhấn để tải ảnh<br/>Hỗ trợ nhiều ảnh cùng lúc</p>
+                  <p className="text-xs font-medium text-center px-4">Kéo thả hoặc nhấn để tải ảnh<br/>Hỗ trợ nhiều ảnh cùng lúc</p>
                 </button>
               ) : (
-                <div className="grid grid-cols-3 gap-2">
+                <div
+                  className="grid grid-cols-3 gap-2"
+                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                  onDrop={(e) => { e.preventDefault(); e.stopPropagation(); addImageFiles(Array.from(e.dataTransfer?.files || [])); }}
+                >
                   {hinhAnhSP.map((img, idx) => (
                     <div key={idx} className="relative group aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shadow-2xs">
                       <img src={img} alt={`Ảnh ${idx + 1}`} className="w-full h-full object-cover object-top" />

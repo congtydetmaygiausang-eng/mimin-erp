@@ -4,10 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Upload, X, Save, Image as ImageIcon, Loader2, Palette, Package, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Portal } from "@/components/ui/Portal";
+import { DropImageZone } from "@/components/ui/DropImageZone";
 import {
   coQuan,
+  inferThuongHieuFromRow,
   type KeHoach30NgayItem,
   type SelectOption,
+  type ThuongHieuKHSX,
 } from "@/lib/data/ke-hoach-30-ngay-store";
 import { uploadProductFile } from "@/lib/product-upload";
 import { getAllInventory } from "@/lib/inventory-engine";
@@ -15,8 +18,22 @@ import { KHO_VAT_TU } from "@/lib/data/real-data";
 import { readCachedAccessoryInventory } from "@/lib/kho-phu-lieu-deduct";
 import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
 import { getFabricSwatchImage } from "@/lib/fabric-swatches";
+import {
+  getActiveLoaiSanPhamOptions,
+  getLoaiSanPhamRule,
+  REF_CATALOG_CHANGED_EVENT,
+} from "@/lib/data/reference-master-store";
+import {
+  buildKhoPhuLieuSelectOptions,
+  buildKhoVaiSelectOptions,
+  isAoTruOrBoTru,
+  normalizeKhoText,
+  resolveKhoPhuLieuTenVT,
+  resolveKhoVaiCanonical,
+  resolveStandardMaterialsByBrandAndProduct,
+} from "@/lib/khsx30-warehouse-sync";
 
-const LOAI_SP_OPTIONS = ["Bộ Trụ", "Áo Trụ lẻ", "Áo Trụ M", "Áo Trụ", "Bộ Tròn", "Áo Tròn lẻ", "Quần", "Phụ kiện"];
+const DEFAULT_LOAI_SP_FALLBACK = ["Bộ Trụ", "Áo Trụ lẻ", "Áo Trụ M", "Áo Trụ", "Bộ Tròn", "Áo Tròn lẻ", "Quần", "Phụ kiện"];
 
 export interface ColorSlotRow {
   existingId?: string;
@@ -108,6 +125,17 @@ export function KeHoach30NgayEditModal({
   // Thông tin chung của 1 mã hàng (4 màu dùng chung)
   const [maSP, setMaSP] = useState("");
   const [loaiSP, setLoaiSP] = useState("Bộ Trụ");
+  const [loaiSPOptions, setLoaiSPOptions] = useState<string[]>(DEFAULT_LOAI_SP_FALLBACK);
+  useEffect(() => {
+    const syncLoai = () => {
+      const opts = getActiveLoaiSanPhamOptions();
+      if (opts.length > 0) setLoaiSPOptions(opts);
+    };
+    syncLoai();
+    window.addEventListener(REF_CATALOG_CHANGED_EVENT, syncLoai);
+    return () => window.removeEventListener(REF_CATALOG_CHANGED_EVENT, syncLoai);
+  }, [open]);
+  const [thuongHieu, setThuongHieu] = useState<ThuongHieuKHSX>("polomimin");
   const [giaiDoan, setGiaiDoan] = useState<1 | 2 | 3>(1);
   const [trangThai, setTrangThai] = useState<"du_kien" | "chinh_thuc">(defaultTrangThai);
   const [dmVaiChinh, setDmVaiChinh] = useState("0.35");
@@ -142,17 +170,22 @@ export function KeHoach30NgayEditModal({
 
       setMaSP(base.maSP || "");
       setLoaiSP(base.loaiSP || "Bộ Trụ");
+      const brand = inferThuongHieuFromRow(base);
+      setThuongHieu(brand);
       setGiaiDoan((base.giaiDoan || 1) as 1 | 2 | 3);
       setTrangThai(base.trangThai);
       setDmVaiChinh(String(base.dmVaiChinh ?? 0));
       setDmBoCo(String(base.dmBoCo ?? 0));
       setHoaHutCat(String(base.hoaHutCat ?? 5));
       setHoaHutNhuom(String(base.hoaHutNhuom ?? 8));
-      setLungThun(base.lungThun || "");
-      setDayKeo(base.dayKeo || "");
-      setBaoBi(base.baoBi || "");
-      setNhan(base.nhan || "");
-      setTheBai(base.theBai || "");
+      const khoVai = getAllInventory();
+      const khoPhuLieu = readCachedAccessoryInventory(KHO_VAT_TU as unknown as KhoAccessoryItem[]);
+
+      setLungThun(resolveKhoPhuLieuTenVT(base.lungThun, "thun", khoPhuLieu));
+      setDayKeo(resolveKhoPhuLieuTenVT(base.dayKeo, "day keo", khoPhuLieu));
+      setBaoBi(resolveKhoPhuLieuTenVT(base.baoBi, "bao bi", khoPhuLieu));
+      setNhan(resolveKhoPhuLieuTenVT(base.nhan, "nhan", khoPhuLieu));
+      setTheBai(resolveKhoPhuLieuTenVT(base.theBai, "the bai", khoPhuLieu));
       setGiaCongAo(base.giaCongAo !== undefined ? String(base.giaCongAo) : "");
       setGiaCongQuan(base.giaCongQuan !== undefined ? String(base.giaCongQuan) : "");
       setNgayBatDau(base.ngayBatDau || "");
@@ -160,20 +193,25 @@ export function KeHoach30NgayEditModal({
       setGhiChu(base.ghiChu || "");
 
       const mappedSlots: ColorSlotRow[] = sourceRows.map((r) => {
+        const resolvedAo = resolveKhoVaiCanonical(r.mauAo, khoVai);
+        const resolvedQuan = resolveKhoVaiCanonical(r.mauQuan, khoVai);
         const isTheo =
           Boolean(r.mauBoCo) &&
           (r.mauBoCo === r.mauAo ||
             r.mauBoCo === r.mauQuan ||
-            r.mauBoCo === `Bo cổ ${r.mauAo}`);
+            r.mauBoCo === `Bo cổ ${r.mauAo}` ||
+            normalizeKhoText(r.mauBoCo) === normalizeKhoText(resolvedAo));
+        const resolvedBo = resolveKhoPhuLieuTenVT(r.mauBoCo, "bo", khoPhuLieu, isTheo ? resolvedAo : undefined);
+        const resolvedNut = resolveKhoPhuLieuTenVT(r.nut, "nut", khoPhuLieu, resolvedAo);
         return {
           existingId: r.id,
           thuTu: r.thuTu,
           hinhAnh: r.hinhAnh || "",
-          mauAo: r.mauAo || "",
-          mauQuan: r.mauQuan || "",
+          mauAo: resolvedAo,
+          mauQuan: resolvedQuan,
           kieuBoCo: isTheo ? "theo" : "phoi",
-          mauBoCo: r.mauBoCo || "",
-          nut: r.nut || "",
+          mauBoCo: resolvedBo,
+          nut: resolvedNut,
           slKeHoach: String(r.slKeHoach ?? 0),
           slBoCo: String(r.slBoCo ?? 0),
         };
@@ -187,19 +225,26 @@ export function KeHoach30NgayEditModal({
       const clickedIdx = mappedSlots.findIndex((s) => s.existingId === editing.id);
       setActiveSlotIdx(clickedIdx >= 0 ? clickedIdx : 0);
     } else {
+      const khoPLInit = readCachedAccessoryInventory(KHO_VAT_TU as unknown as KhoAccessoryItem[]);
+      const stdInit = resolveStandardMaterialsByBrandAndProduct({
+        thuongHieu: "polomimin",
+        loaiSP: "Bộ Trụ",
+        khoPhuLieuList: khoPLInit,
+      });
       setMaSP("");
       setLoaiSP("Bộ Trụ");
+      setThuongHieu("polomimin");
       setGiaiDoan(1);
       setTrangThai(defaultTrangThai);
       setDmVaiChinh("0.35");
       setDmBoCo("0");
       setHoaHutCat("5");
       setHoaHutNhuom("8");
-      setLungThun("");
-      setDayKeo("");
-      setBaoBi("");
-      setNhan("");
-      setTheBai("");
+      setLungThun(stdInit.lungThun);
+      setDayKeo(stdInit.dayKeo);
+      setBaoBi(stdInit.baoBi);
+      setNhan(stdInit.nhan);
+      setTheBai(stdInit.theBai);
       setGiaCongAo("");
       setGiaCongQuan("");
       setNgayBatDau("");
@@ -212,53 +257,24 @@ export function KeHoach30NgayEditModal({
   }, [open, editing, siblingRows, defaultTrangThai]);
 
   const liveKhoVaiOptions = useMemo(() => {
-    const khoVai = getAllInventory();
-    const map = new Map<string, SelectOption>();
-    for (const v of khoVai) {
-      const displayVal = v.tenChuan || v.tenVT || v.mauSac;
-      const code = v.maMoi || v.maVT;
-      const tonKg = Number(v.tonKho) || 0;
-      map.set(displayVal, {
-        value: displayVal,
-        label: `${code} · ${displayVal} (${tonKg.toLocaleString("vi-VN")} kg)`,
-      });
-    }
-    for (const o of mauVaiOptions) {
-      if (!map.has(o.value)) map.set(o.value, o);
-    }
-    return Array.from(map.values());
-  }, [mauVaiOptions, open]);
+    return buildKhoVaiSelectOptions(getAllInventory());
+  }, [open]);
 
   const liveKhoPhuLieu = useMemo(() => {
     return readCachedAccessoryInventory(KHO_VAT_TU as unknown as KhoAccessoryItem[]);
   }, [open]);
 
-  const buildAccessoryOptions = (keyword: string, fallbackOpts: SelectOption[]): SelectOption[] => {
-    const kw = normalizeStr(keyword);
-    const matched = liveKhoPhuLieu
-      .filter((p) => {
-        const hay = normalizeStr(`${p.loai} ${p.tenVT}`);
-        return hay.includes(kw);
-      })
-      .map((p) => ({
-        value: p.tenVT,
-        label: `${p.tenVT} (Tồn: ${(Number(p.tonKho) || 0).toLocaleString("vi-VN")} ${p.dvt || ""})`,
-      }));
-    const merged = new Map<string, SelectOption>();
-    for (const m of matched) merged.set(m.value, m);
-    for (const f of fallbackOpts) {
-      if (!merged.has(f.value)) merged.set(f.value, f);
-    }
-    return Array.from(merged.values());
+  const buildAccessoryOptions = (keyword: string): SelectOption[] => {
+    return buildKhoPhuLieuSelectOptions(liveKhoPhuLieu, keyword);
   };
 
-  const boCoKhoOpts = useMemo(() => buildAccessoryOptions("bo", liveKhoVaiOptions), [liveKhoPhuLieu, liveKhoVaiOptions]);
-  const nutBaseOpts = useMemo(() => buildAccessoryOptions("nut", nutOptions), [liveKhoPhuLieu, nutOptions]);
-  const dayKeoOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("day keo", dayKeoOptions), dayKeo), [liveKhoPhuLieu, dayKeoOptions, dayKeo]);
-  const lungThunOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("thun", lungThunOptions), lungThun), [liveKhoPhuLieu, lungThunOptions, lungThun]);
-  const baoBiOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("bao bi", baoBiOptions), baoBi), [liveKhoPhuLieu, baoBiOptions, baoBi]);
-  const nhanOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("nhan", nhanOptions), nhan), [liveKhoPhuLieu, nhanOptions, nhan]);
-  const theBaiOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("the bai", theBaiOptions), theBai), [liveKhoPhuLieu, theBaiOptions, theBai]);
+  const boCoKhoOpts = useMemo(() => buildAccessoryOptions("bo"), [liveKhoPhuLieu]);
+  const nutBaseOpts = useMemo(() => buildAccessoryOptions("nut"), [liveKhoPhuLieu]);
+  const dayKeoOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("day keo"), dayKeo), [liveKhoPhuLieu, dayKeo]);
+  const lungThunOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("thun"), lungThun), [liveKhoPhuLieu, lungThun]);
+  const baoBiOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("bao bi"), baoBi), [liveKhoPhuLieu, baoBi]);
+  const nhanOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("nhan"), nhan), [liveKhoPhuLieu, nhan]);
+  const theBaiOpts = useMemo(() => ensureOptionPresent(buildAccessoryOptions("the bai"), theBai), [liveKhoPhuLieu, theBai]);
 
   const previewStats = useMemo(() => {
     const activeRows = colorSlots.filter((s) => s.existingId || s.mauAo || s.mauQuan || Number(s.slKeHoach) > 0);
@@ -323,6 +339,7 @@ export function KeHoach30NgayEditModal({
           thuTu: slot.thuTu ?? runningThuTu++,
           maSP: maSP.trim(),
           loaiSP: loaiSP.trim(),
+          thuongHieu,
           mauChinh: slot.mauAo || "",
           hinhAnh: slot.hinhAnh || anhChinh || "",
           mauAo: slot.mauAo || "",
@@ -411,26 +428,39 @@ export function KeHoach30NgayEditModal({
                 <div className="grid grid-cols-12 gap-2.5 items-start">
                   {/* Ảnh chính vuông lớn bên trái (9/12) */}
                   <div className="col-span-9 flex flex-col gap-2">
-                    <div className="relative aspect-square w-full rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center">
-                      {anhChinh ? (
-                        <>
-                          <img src={anhChinh} alt={maSP || "Ảnh chính"} className="w-full h-full object-cover" />
-                          <button
-                            type="button"
-                            onClick={() => setAnhChinh("")}
-                            className="absolute top-2 right-2 p-1 rounded-full bg-black/60 text-white hover:bg-rose-600 cursor-pointer"
-                            title="Xóa ảnh chính"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      ) : (
-                        <div className="text-center p-3 text-slate-400">
-                          <ImageIcon className="w-9 h-9 mx-auto mb-1 opacity-60" />
-                          <div className="text-[11px] font-semibold">Ảnh chính mã {maSP || "SP"}</div>
-                        </div>
-                      )}
-                    </div>
+                    <DropImageZone
+                      onFiles={(files) => void handleImagePickForSlot("main", files[0])}
+                      disabled={uploadingSlot !== null}
+                      dropLabel="Thả ảnh chính vào đây"
+                    >
+                      <div
+                        onClick={() => mainImgInputRef.current?.click()}
+                        className="relative aspect-square w-full rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-emerald-500 bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center cursor-pointer transition"
+                      >
+                        {anhChinh ? (
+                          <>
+                            <img src={anhChinh} alt={maSP || "Ảnh chính"} className="w-full h-full object-cover" />
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setAnhChinh("");
+                              }}
+                              className="absolute top-2 right-2 p-1 rounded-full bg-black/60 text-white hover:bg-rose-600 cursor-pointer"
+                              title="Xóa ảnh chính"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <div className="text-center p-3 text-slate-400">
+                            <ImageIcon className="w-9 h-9 mx-auto mb-1 opacity-60" />
+                            <div className="text-[11px] font-semibold">Ảnh chính mã {maSP || "SP"}</div>
+                            <div className="text-[10px] opacity-75 mt-0.5">Kéo thả hoặc bấm chọn</div>
+                          </div>
+                        )}
+                      </div>
+                    </DropImageZone>
                     <input
                       ref={mainImgInputRef}
                       type="file"
@@ -460,37 +490,43 @@ export function KeHoach30NgayEditModal({
                       if (!slot) return null;
                       const swatch = getFabricSwatchImage(slot.mauAo);
                       return (
-                        <label
+                        <DropImageZone
                           key={idx}
-                          onClick={() => setActiveSlotIdx(idx)}
-                          className={`relative aspect-square w-full rounded-xl border-2 overflow-hidden flex items-center justify-center cursor-pointer transition ${
-                            activeSlotIdx === idx
-                              ? "border-emerald-600 ring-2 ring-emerald-500/25 bg-emerald-50"
-                              : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-400"
-                          }`}
-                          title={`Up ảnh riêng cho Màu #${idx + 1} (${slot.mauAo || "chưa chọn"})`}
+                          onFiles={(files) => void handleImagePickForSlot(idx, files[0])}
+                          disabled={uploadingSlot !== null}
+                          dropLabel={`#${idx + 1}`}
                         >
-                          {slot.hinhAnh ? (
-                            <img src={slot.hinhAnh} alt={`Màu ${idx + 1}`} className="w-full h-full object-cover" />
-                          ) : swatch ? (
-                            <img src={swatch} alt={`Màu ${idx + 1}`} className="w-full h-full object-cover opacity-55" />
-                          ) : (
-                            <Upload className="w-3.5 h-3.5 text-slate-400" />
-                          )}
-                          <span className="absolute left-1 top-1 px-1 rounded bg-black/60 text-white text-[9px] font-bold">
-                            #{idx + 1}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              e.target.value = "";
-                              void handleImagePickForSlot(idx, f);
-                            }}
-                          />
-                        </label>
+                          <label
+                            onClick={() => setActiveSlotIdx(idx)}
+                            className={`relative aspect-square w-full rounded-xl border-2 overflow-hidden flex items-center justify-center cursor-pointer transition ${
+                              activeSlotIdx === idx
+                                ? "border-emerald-600 ring-2 ring-emerald-500/25 bg-emerald-50"
+                                : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-400"
+                            }`}
+                            title={`Kéo thả hoặc bấm để up ảnh riêng cho Màu #${idx + 1} (${slot.mauAo || "chưa chọn"})`}
+                          >
+                            {slot.hinhAnh ? (
+                              <img src={slot.hinhAnh} alt={`Màu ${idx + 1}`} className="w-full h-full object-cover" />
+                            ) : swatch ? (
+                              <img src={swatch} alt={`Màu ${idx + 1}`} className="w-full h-full object-cover opacity-55" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5 text-slate-400" />
+                            )}
+                            <span className="absolute left-1 top-1 px-1 rounded bg-black/60 text-white text-[9px] font-bold">
+                              #{idx + 1}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = "";
+                                void handleImagePickForSlot(idx, f);
+                              }}
+                            />
+                          </label>
+                        </DropImageZone>
                       );
                     })}
                   </div>
@@ -547,25 +583,32 @@ export function KeHoach30NgayEditModal({
                           >
                             <td className="py-2 px-1.5 text-center font-extrabold text-emerald-700">#{idx + 1}</td>
                             <td className="py-2 px-1.5 text-center">
-                              <label className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 bg-white overflow-hidden cursor-pointer hover:border-emerald-500" title="Up ảnh cho màu này">
-                                {slot.hinhAnh ? (
-                                  <img src={slot.hinhAnh} alt="" className="w-full h-full object-cover" />
-                                ) : swatch ? (
-                                  <img src={swatch} alt="" className="w-full h-full object-cover opacity-70" />
-                                ) : (
-                                  <Upload className="w-3.5 h-3.5 text-slate-400" />
-                                )}
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    e.target.value = "";
-                                    void handleImagePickForSlot(idx, f);
-                                  }}
-                                />
-                              </label>
+                              <DropImageZone
+                                onFiles={(files) => void handleImagePickForSlot(idx, files[0])}
+                                disabled={uploadingSlot !== null}
+                                dropLabel="Thả"
+                                className="inline-block"
+                              >
+                                <label className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 bg-white overflow-hidden cursor-pointer hover:border-emerald-500" title="Kéo thả hoặc bấm để up ảnh cho màu này">
+                                  {slot.hinhAnh ? (
+                                    <img src={slot.hinhAnh} alt="" className="w-full h-full object-cover" />
+                                  ) : swatch ? (
+                                    <img src={swatch} alt="" className="w-full h-full object-cover opacity-70" />
+                                  ) : (
+                                    <Upload className="w-3.5 h-3.5 text-slate-400" />
+                                  )}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = "";
+                                      void handleImagePickForSlot(idx, f);
+                                    }}
+                                  />
+                                </label>
+                              </DropImageZone>
                             </td>
                             <td className="py-2 px-1.5 min-w-[165px]">
                               <select
@@ -672,10 +715,54 @@ export function KeHoach30NgayEditModal({
                 </label>
                 <label className={labelCls}>
                   Loại SP <span className="text-rose-500">*</span>
-                  <select value={loaiSP} onChange={(e) => setLoaiSP(e.target.value)} className={inputCls}>
-                    {LOAI_SP_OPTIONS.map((v) => (
+                  <select
+                    value={loaiSP}
+                    onChange={(e) => {
+                      const nextLoai = e.target.value;
+                      setLoaiSP(nextLoai);
+                      const rule = getLoaiSanPhamRule(nextLoai);
+                      if (!editing && rule?.dmVaiMacDinh) {
+                        setDmVaiChinh(String(rule.dmVaiMacDinh));
+                      }
+                      const std = resolveStandardMaterialsByBrandAndProduct({
+                        thuongHieu,
+                        loaiSP: nextLoai,
+                        khoPhuLieuList: liveKhoPhuLieu,
+                      });
+                      setLungThun(std.lungThun);
+                      setDayKeo(std.dayKeo);
+                      if (!isAoTruOrBoTru(nextLoai)) {
+                        setColorSlots((prev) => prev.map((s) => ({ ...s, nut: "" })));
+                      }
+                    }}
+                    className={inputCls}
+                  >
+                    {(loaiSPOptions.includes(loaiSP) ? loaiSPOptions : [loaiSP, ...loaiSPOptions]).map((v) => (
                       <option key={v} value={v}>{v}</option>
                     ))}
+                  </select>
+                </label>
+                <label className={labelCls}>
+                  Thương Hiệu <span className="text-emerald-600 font-semibold">(Chuẩn PL)</span>
+                  <select
+                    value={thuongHieu}
+                    onChange={(e) => {
+                      const nextBrand = e.target.value as ThuongHieuKHSX;
+                      setThuongHieu(nextBrand);
+                      const std = resolveStandardMaterialsByBrandAndProduct({
+                        thuongHieu: nextBrand,
+                        loaiSP,
+                        khoPhuLieuList: liveKhoPhuLieu,
+                      });
+                      setBaoBi(std.baoBi);
+                      setNhan(std.nhan);
+                      setTheBai(std.theBai);
+                      toast.success(`Đã chuẩn hóa Bao bì · Nhãn · Thẻ bài theo ${nextBrand === "manpj" ? "ManPJ" : "Polomimin"}`);
+                    }}
+                    className={`${inputCls} font-bold text-emerald-700 dark:text-emerald-300`}
+                  >
+                    <option value="polomimin">Polomimin</option>
+                    <option value="manpj">ManPJ</option>
                   </select>
                 </label>
                 <div className="grid grid-cols-2 gap-2">

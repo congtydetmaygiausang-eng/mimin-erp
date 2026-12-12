@@ -7,11 +7,14 @@ import {
 } from "lucide-react";
 import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { NCC_FULL, KH_SI_FULL, XUONG_GIA_CONG, MASTER_DATA_SUMMARY } from "@/lib/master-data-full";
+import { ReferenceCatalogsPanel, type CatalogKey } from "./components/ReferenceCatalogsPanel";
+import { Layers } from "lucide-react";
 
-type Tab = "ncc" | "kh" | "xuong";
+type Tab = "ncc" | "kh" | "xuong" | "danh-muc-chuan";
 
 export default function MasterDataPage() {
-  const [tab, setTab] = useState<Tab>("ncc");
+  const [tab, setTab] = useState<Tab>("danh-muc-chuan");
+  const [catalogKey, setCatalogKey] = useState<CatalogKey>("loaiSanPham");
   const [search, setSearch] = useState("");
   const [filterLoai, setFilterLoai] = useState("");
 
@@ -200,8 +203,9 @@ export default function MasterDataPage() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {[
+          { id: "danh-muc-chuan" as Tab, label: "4 Bảng Tham Chiếu", sub: "Loại SP · Loại NCC · Phụ liệu · Gia công", count: 4, icon: Layers, color: "text-emerald-600", activeBg: "bg-emerald-700 text-white" },
           { id: "ncc" as Tab, label: "Nhà Cung Cấp", sub: "Vải chính, bo cổ, phụ liệu", count: MASTER_DATA_SUMMARY.tongNCC, icon: Building2, color: "text-blue-600", activeBg: "bg-teal-700 text-white" },
           { id: "kh" as Tab, label: "Khách Hàng Sỉ", sub: "Đại lý, chuỗi thời trang", count: MASTER_DATA_SUMMARY.tongKHSi, icon: Users, color: "text-emerald-600", activeBg: "bg-teal-700 text-white" },
           { id: "xuong" as Tab, label: "Xưởng Sản Xuất", sub: "Xưởng may & liên kết", count: MASTER_DATA_SUMMARY.tongXuong, icon: Factory, color: "text-amber-600", activeBg: "bg-teal-700 text-white" },
@@ -232,38 +236,43 @@ export default function MasterDataPage() {
       </div>
 
       {/* Search + Filter */}
-      <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm flex flex-col md:flex-row items-center gap-3">
-        <div className="flex-1 relative w-full">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-600 dark:text-teal-400" />
-          <input
-            type="text"
-            placeholder={`Tìm theo tên, mã, người liên hệ của ${tab === "ncc" ? "NCC" : tab === "kh" ? "khách hàng" : "xưởng"}...`}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-11 pr-10 py-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
-          />
-          {search && (
-            <button
-              onClick={() => setSearch("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+      {tab !== "danh-muc-chuan" && (
+        <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm flex flex-col md:flex-row items-center gap-3">
+          <div className="flex-1 relative w-full">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-600 dark:text-teal-400" />
+            <input
+              type="text"
+              placeholder={`Tìm theo tên, mã, người liên hệ của ${tab === "ncc" ? "NCC" : tab === "kh" ? "khách hàng" : "xưởng"}...`}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-11 pr-10 py-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
+            />
+            {search && (
+              <button
+                onClick={() => setSearch("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <select
+            value={filterLoai}
+            onChange={(e) => setFilterLoai(e.target.value)}
+            className="px-3.5 py-2.5 text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-700 dark:text-slate-300 w-full md:w-auto"
+          >
+            <option value="">-- Tất cả phân loại --</option>
+            {tab === "ncc" && loaiNCCSet.map((l) => <option key={l} value={l}>{l}</option>)}
+            {tab === "kh" && loaiKHSet.map((l) => <option key={l} value={l}>{l}</option>)}
+            {tab === "xuong" && loaiXuongSet.map((l) => <option key={l} value={l}>{l}</option>)}
+          </select>
         </div>
-        <select
-          value={filterLoai}
-          onChange={(e) => setFilterLoai(e.target.value)}
-          className="px-3.5 py-2.5 text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-700 dark:text-slate-300 w-full md:w-auto"
-        >
-          <option value="">-- Tất cả phân loại --</option>
-          {tab === "ncc" && loaiNCCSet.map((l) => <option key={l} value={l}>{l}</option>)}
-          {tab === "kh" && loaiKHSet.map((l) => <option key={l} value={l}>{l}</option>)}
-          {tab === "xuong" && loaiXuongSet.map((l) => <option key={l} value={l}>{l}</option>)}
-        </select>
-      </div>
+      )}
 
       {/* Content */}
+      {tab === "danh-muc-chuan" && (
+        <ReferenceCatalogsPanel activeCatalog={catalogKey} onSelectCatalog={setCatalogKey} />
+      )}
       {tab === "ncc" && <NCCTab data={filteredNCC} fmtVND={fmtVND} fmtFull={fmtFull} />}
       {tab === "kh" && <KHTab data={filteredKH} fmtVND={fmtVND} fmtFull={fmtFull} />}
       {tab === "xuong" && <XuongTab data={filteredXuong} fmtVND={fmtVND} fmtFull={fmtFull} />}

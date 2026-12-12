@@ -1393,6 +1393,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const handleUploadSoDo = async (e: React.ChangeEvent<HTMLInputElement>, type: "chinh" | "phoi" | "pdf-chinh" | "pdf-phoi" | "ao" | "quan" | "anh-ao" | "anh-quan" | "in-theu-anh" | "in-theu-file") => {
     const file = e.target.files?.[0];
     if (!file) return;
+    await processSoDoFile(file, type);
+  };
+
+  const processSoDoFile = async (file: File | undefined, type: "chinh" | "phoi" | "pdf-chinh" | "pdf-phoi" | "ao" | "quan" | "anh-ao" | "anh-quan" | "in-theu-anh" | "in-theu-file") => {
+    if (!file) return;
 
     if (file.size > 2 * 1024 * 1024) {
       toast.error("File quá lớn, vui lòng chọn file < 2MB (demo giới hạn localStorage)");
@@ -2538,43 +2543,46 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const [uploadingColor, setUploadingColor] = useState<{ idx: number; phan: "ao" | "quan" } | null>(null);
 
   // Tải ảnh mẫu cho 1 màu. Hàng Bộ có 2 ảnh riêng: ÁO (img) và QUẦN (imgQuan).
+  const uploadColorImageFile = async (idx: number, phan: "ao" | "quan", file: File) => {
+    // 1. Hiển thị ngay ảnh preview tạm thời (0ms delay) để người dùng thấy ảnh lập tức
+    const localPreviewUrl = URL.createObjectURL(file);
+    setDsMau(prev => {
+      const next = [...prev];
+      next[idx] = phan === "quan"
+        ? { ...next[idx], imgQuan: localPreviewUrl }
+        : { ...next[idx], img: localPreviewUrl };
+      return next;
+    });
+
+    // 2. Báo trạng thái upload
+    setUploadingColor({ idx, phan });
+    const toastId = toast.loading(`Đang tải ảnh ${phan === "quan" ? "quần" : "áo"} ${dsMau[idx]?.ten || ""}...`);
+
+    try {
+      const permanentUrl = await uploadProductFile(file, phan === "quan" ? "mau-quan" : "mau-ao");
+      setDsMau(prev => {
+        const next = [...prev];
+        next[idx] = phan === "quan"
+          ? { ...next[idx], imgQuan: permanentUrl }
+          : { ...next[idx], img: permanentUrl };
+        return next;
+      });
+      toast.success(`Đã tải xong ảnh ${phan === "quan" ? "quần" : "áo"}!`, { id: toastId });
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không upload được ảnh", { id: toastId });
+    } finally {
+      setUploadingColor(null);
+    }
+  };
+
   const handleColorImageUpload = (idx: number, phan: "ao" | "quan" = "ao") => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*";
-    input.onchange = async (e: any) => {
-      const file = e.target.files?.[0];
+    input.onchange = async (e: Event) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
-
-      // 1. Hiển thị ngay ảnh preview tạm thời (0ms delay) để người dùng thấy ảnh lập tức
-      const localPreviewUrl = URL.createObjectURL(file);
-      setDsMau(prev => {
-        const next = [...prev];
-        next[idx] = phan === "quan"
-          ? { ...next[idx], imgQuan: localPreviewUrl }
-          : { ...next[idx], img: localPreviewUrl };
-        return next;
-      });
-
-      // 2. Báo trạng thái upload
-      setUploadingColor({ idx, phan });
-      const toastId = toast.loading(`Đang tải ảnh ${phan === "quan" ? "quần" : "áo"} ${dsMau[idx]?.ten || ""}...`);
-
-      try {
-        const permanentUrl = await uploadProductFile(file, phan === "quan" ? "mau-quan" : "mau-ao");
-        setDsMau(prev => {
-          const next = [...prev];
-          next[idx] = phan === "quan"
-            ? { ...next[idx], imgQuan: permanentUrl }
-            : { ...next[idx], img: permanentUrl };
-          return next;
-        });
-        toast.success(`Đã tải xong ảnh ${phan === "quan" ? "quần" : "áo"}!`, { id: toastId });
-      } catch (err: any) {
-        toast.error(err instanceof Error ? err.message : "Không upload được ảnh", { id: toastId });
-      } finally {
-        setUploadingColor(null);
-      }
+      await uploadColorImageFile(idx, phan, file);
     };
     input.click();
   };
@@ -3940,7 +3948,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input type="file" accept="image/*" className="hidden" ref={imageAoRef} onChange={(e) => handleUploadSoDo(e, "anh-ao")} />
-                <div className="relative w-full h-40 bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer overflow-hidden group hover:border-teal-500 transition-colors flex items-center justify-center" onClick={(e) => hinhAnhSoDoAo ? handlePreviewImage(e, hinhAnhSoDoAo) : imageAoRef.current?.click()}>
+                <div
+                  className="relative w-full h-40 bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer overflow-hidden group hover:border-teal-500 transition-colors flex items-center justify-center"
+                  onClick={(e) => hinhAnhSoDoAo ? handlePreviewImage(e, hinhAnhSoDoAo) : imageAoRef.current?.click()}
+                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                  onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void processSoDoFile(e.dataTransfer?.files?.[0], "anh-ao"); }}
+                >
                   {hinhAnhSoDoAo ? <div className="relative w-full h-full flex items-center justify-center p-3"><img src={(() => { try { return JSON.parse(hinhAnhSoDoAo).url || hinhAnhSoDoAo; } catch { return hinhAnhSoDoAo; } })()} alt="Ảnh sơ đồ áo" className="w-full h-full object-contain" /><div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1"><button type="button" onClick={(e) => handlePreviewImage(e, hinhAnhSoDoAo)} className="px-2 py-1 text-xs font-bold text-blue-700 bg-blue-50 rounded">Xem</button><button type="button" onClick={(e) => handleDownloadSoDo(e, hinhAnhSoDoAo)} className="px-2 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 rounded">Tải về</button></div><button type="button" onClick={(e) => { e.stopPropagation(); setHinhAnhSoDoAo(""); if (imageAoRef.current) imageAoRef.current.value = ""; }} className="absolute top-2 right-2 px-2 py-1 text-xs font-bold text-red-600 bg-red-50 rounded">Xóa</button></div> : <div className="flex flex-col items-center opacity-60 group-hover:opacity-100"><UploadCloud className="w-8 h-8 mb-1 text-teal-600" /><span className="text-xs font-medium">Tải ảnh sơ đồ áo</span></div>}
                 </div>
                 <input type="file" accept=".plt,.zip" className="hidden" ref={fileAoRef} onChange={(e) => handleUploadSoDo(e, "ao")} />
@@ -3989,7 +4002,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input type="file" accept="image/*" className="hidden" ref={imageQuanRef} onChange={(e) => handleUploadSoDo(e, "anh-quan")} />
-                  <div className="relative w-full h-40 bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer overflow-hidden group hover:border-teal-500 transition-colors flex items-center justify-center" onClick={(e) => hinhAnhSoDoQuan ? handlePreviewImage(e, hinhAnhSoDoQuan) : imageQuanRef.current?.click()}>
+                  <div
+                    className="relative w-full h-40 bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer overflow-hidden group hover:border-teal-500 transition-colors flex items-center justify-center"
+                    onClick={(e) => hinhAnhSoDoQuan ? handlePreviewImage(e, hinhAnhSoDoQuan) : imageQuanRef.current?.click()}
+                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void processSoDoFile(e.dataTransfer?.files?.[0], "anh-quan"); }}
+                  >
                     {hinhAnhSoDoQuan ? <div className="relative w-full h-full flex items-center justify-center p-3"><img src={(() => { try { return JSON.parse(hinhAnhSoDoQuan).url || hinhAnhSoDoQuan; } catch { return hinhAnhSoDoQuan; } })()} alt="Ảnh sơ đồ quần" className="w-full h-full object-contain" /><div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1"><button type="button" onClick={(e) => handlePreviewImage(e, hinhAnhSoDoQuan)} className="px-2 py-1 text-xs font-bold text-blue-700 bg-blue-50 rounded">Xem</button><button type="button" onClick={(e) => handleDownloadSoDo(e, hinhAnhSoDoQuan)} className="px-2 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 rounded">Tải về</button></div><button type="button" onClick={(e) => { e.stopPropagation(); setHinhAnhSoDoQuan(""); if (imageQuanRef.current) imageQuanRef.current.value = ""; }} className="absolute top-2 right-2 px-2 py-1 text-xs font-bold text-red-600 bg-red-50 rounded">Xóa</button></div> : <div className="flex flex-col items-center opacity-60 group-hover:opacity-100"><UploadCloud className="w-8 h-8 mb-1 text-teal-600" /><span className="text-xs font-medium">Tải ảnh sơ đồ quần</span></div>}
                   </div>
                   <input type="file" accept=".plt,.zip" className="hidden" ref={fileQuanRef} onChange={(e) => handleUploadSoDo(e, "quan")} />
@@ -4236,6 +4254,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                 <div
                   className="relative w-full min-h-[220px] p-3.5 bg-orange-50/50 border-2 border-dashed border-orange-300 rounded-lg cursor-pointer group hover:border-orange-500 hover:bg-orange-50/80 transition-all flex flex-col items-center justify-center"
                   onClick={(e) => hinhMauInTheu ? handlePreviewImage(e, hinhMauInTheu) : fileInTheuAnhRef.current?.click()}
+                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                  onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void processSoDoFile(e.dataTransfer?.files?.[0], "in-theu-anh"); }}
                 >
                   {hinhMauInTheu ? (
                     (() => {
@@ -4716,6 +4736,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       <div
                         className="relative w-full aspect-[3/4] md:w-[240px] md:h-[320px] max-w-full mx-auto bg-white border-2 border-dashed border-blue-300 rounded-lg cursor-pointer group hover:border-blue-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
                         onClick={() => handleColorImageUpload(idx, "ao")}
+                        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const f = e.dataTransfer?.files?.[0];
+                          if (f && f.type.startsWith("image/")) void uploadColorImageFile(idx, "ao", f);
+                        }}
+                        title="Kéo thả hoặc bấm để tải ảnh màu áo"
                       >
                         {uploadingColor?.idx === idx && uploadingColor?.phan === "ao" && (
                           <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-2xs flex flex-col items-center justify-center rounded-lg z-30 pointer-events-none">
@@ -5169,6 +5197,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                               <div
                                 className="relative w-full aspect-[3/4] md:max-w-[210px] mx-auto bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer group hover:border-teal-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
                                 onClick={() => handleColorImageUpload(idx, "quan")}
+                                onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                onDrop={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const f = e.dataTransfer?.files?.[0];
+                                  if (f && f.type.startsWith("image/")) void uploadColorImageFile(idx, "quan", f);
+                                }}
+                                title="Kéo thả hoặc bấm để tải ảnh màu quần"
                               >
                                 {uploadingColor?.idx === idx && uploadingColor?.phan === "quan" && (
                                   <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-2xs flex flex-col items-center justify-center rounded-lg z-30 pointer-events-none">

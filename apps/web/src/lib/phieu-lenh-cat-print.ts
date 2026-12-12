@@ -9,6 +9,7 @@
 // =================================================================
 
 import { LOAI_SP_LABELS, type LenhCat, type LoaiSP, type MauVai } from "./data/lenh-cat-store";
+import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
 
 export interface PhieuLenhCatPrintOptions {
   tenCongTy?: string;
@@ -223,6 +224,33 @@ export function generatePhieuLenhCatA4HTML(
     { stt: isBo ? 8 : 7, tenCongDoan: "Đóng gói", nguoiTen: "Tổ Đóng Gói", hinhThuc: "Nội bộ" },
     { stt: isBo ? 9 : 8, tenCongDoan: "Nhập kho", nguoiTen: "Kho thành phẩm", hinhThuc: "Nội bộ" },
   ];
+
+  // Luôn lấy Tên + SĐT của tất cả người phụ trách / gia công trong lệnh (chỉ hiển thị Tên & SĐT)
+  const normalizeLookup = (s?: string) =>
+    String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .toLowerCase()
+      .trim();
+  const lienHePhuTrachList = rawPhanCong
+    .map((p: any) => {
+      const ma = String(p?.nguoiMa || "").trim();
+      const ten = String(p?.nguoiTen || "").trim();
+      const partner = DOI_TAC_GIA_CONG.find((d) => {
+        if (ma && d.ma.toUpperCase() === ma.toUpperCase()) return true;
+        const nt = normalizeLookup(ten);
+        if (!nt) return false;
+        const nd = normalizeLookup(d.tenDonVi);
+        return nd === nt || nd.includes(nt) || nt.includes(nd);
+      });
+      const sdt = String(p?.nguoiSDT || p?.sdt || p?.soDienThoai || partner?.sdt || "").trim();
+      const displayTen = ten || partner?.tenDonVi || "";
+      if (!displayTen || !sdt) return null;
+      return { ten: displayTen, sdt };
+    })
+    .filter((x): x is { ten: string; sdt: string } => Boolean(x))
+    .filter((item, index, arr) => arr.findIndex((o) => o.ten === item.ten && o.sdt === item.sdt) === index);
 
   // Kích thước swatch / ảnh màu lớn (76px cho <=4 màu, 64px cho 5 màu, 52px cho >=6 màu để vừa khít 1 trang A4)
   const swatchSize = dsMau.length <= 4 ? 76 : (dsMau.length === 5 ? 64 : 52);
@@ -824,6 +852,14 @@ export function generatePhieuLenhCatA4HTML(
         <div class="notes-hand-line"></div>
         ${!ghiChuTongHop ? `<div class="notes-hand-line"></div>` : ""}
       </div>
+      ${lienHePhuTrachList.length > 0 ? `
+      <div style="margin-top: 6px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; background: #f8fafc; font-size: 11px; line-height: 1.5;">
+        <div style="font-weight: 800; color: #1b365d; margin-bottom: 2px; font-size: 10.5px;">LIÊN HỆ PHỤ TRÁCH / GIA CÔNG:</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 4px 16px;">
+          ${lienHePhuTrachList.map((lh) => `<span><b>${escapeHtml(lh.ten)}</b> — <span style="font-family: monospace; font-weight: 700;">${escapeHtml(lh.sdt)}</span></span>`).join("")}
+        </div>
+      </div>
+      ` : ""}
     </div>
 
     <!-- 7. Footer: Chữ ký 4 bên ghim sát đáy bảng A4 -->

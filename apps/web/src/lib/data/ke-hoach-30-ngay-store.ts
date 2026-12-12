@@ -8,11 +8,14 @@ function taoIdAnToan(): string {
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+export type ThuongHieuKHSX = "polomimin" | "manpj";
+
 export interface KeHoach30NgayItem {
   id: string;
   thuTu: number;
   maSP: string;
   loaiSP: string;
+  thuongHieu?: ThuongHieuKHSX;
   mauChinh?: string;
   hinhAnh?: string;
   mauAo?: string;
@@ -43,7 +46,43 @@ export interface KeHoach30NgayItem {
 }
 
 const LOCAL_KEY = "mimin_ke_hoach_30_ngay";
+const BRAND_MAP_KEY = "mimin_khsx30_thuong_hieu_map";
 export const KE_HOACH_30_NGAY_CHANGED_EVENT = "mimin:ke-hoach-30-ngay-changed";
+
+function readBrandMap(): Record<string, ThuongHieuKHSX> {
+  if (typeof window === "undefined") return {};
+  try {
+    return JSON.parse(localStorage.getItem(BRAND_MAP_KEY) || "{}") as Record<string, ThuongHieuKHSX>;
+  } catch {
+    return {};
+  }
+}
+
+function saveBrandForRow(id: string, maSP: string, brand?: ThuongHieuKHSX): void {
+  if (typeof window === "undefined" || !brand) return;
+  const map = readBrandMap();
+  map[id] = brand;
+  if (maSP) map[`ma:${maSP.trim().toUpperCase()}`] = brand;
+  localStorage.setItem(BRAND_MAP_KEY, JSON.stringify(map));
+}
+
+export function inferThuongHieuFromRow(row: {
+  id?: string;
+  maSP?: string;
+  thuongHieu?: ThuongHieuKHSX;
+  baoBi?: string | null;
+  nhan?: string | null;
+  theBai?: string | null;
+}): ThuongHieuKHSX {
+  if (row.thuongHieu === "manpj" || row.thuongHieu === "polomimin") return row.thuongHieu;
+  const map = readBrandMap();
+  if (row.id && map[row.id]) return map[row.id];
+  const maKey = row.maSP ? `ma:${row.maSP.trim().toUpperCase()}` : "";
+  if (maKey && map[maKey]) return map[maKey];
+  const combined = `${row.baoBi || ""} ${row.nhan || ""} ${row.theBai || ""}`.toLowerCase();
+  if (combined.includes("manpj") || combined.includes("man pj")) return "manpj";
+  return "polomimin";
+}
 
 type Row = {
   id: string; thu_tu: number; ma_sp: string; loai_sp: string;
@@ -60,7 +99,7 @@ type Row = {
 };
 
 function fromRow(row: Row): KeHoach30NgayItem {
-  return {
+  const item: KeHoach30NgayItem = {
     id: row.id, thuTu: row.thu_tu, maSP: row.ma_sp, loaiSP: row.loai_sp,
     mauChinh: row.mau_chinh || "", hinhAnh: row.hinh_anh || "",
     mauAo: row.mau_ao || "", mauQuan: row.mau_quan || "", mauBoCo: row.mau_bo_co || "",
@@ -78,6 +117,8 @@ function fromRow(row: Row): KeHoach30NgayItem {
     ghiChu: row.ghi_chu || "",
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
+  item.thuongHieu = inferThuongHieuFromRow(item);
+  return item;
 }
 
 function toRow(item: Omit<KeHoach30NgayItem, "id" | "createdAt" | "updatedAt">) {
@@ -140,11 +181,18 @@ export async function createKeHoach30Ngay(
     if (error) throw new Error(error.message);
     if (data) {
       const saved = fromRow(data as Row);
+      if (input.thuongHieu) {
+        saved.thuongHieu = input.thuongHieu;
+        saveBrandForRow(saved.id, saved.maSP, input.thuongHieu);
+      }
       saveLocal([...getLocal(), saved]);
       return saved;
     }
   }
-  const localItem: KeHoach30NgayItem = { ...input, id: taoIdAnToan(), createdAt: now, updatedAt: now };
+  const newId = taoIdAnToan();
+  const brand = input.thuongHieu || inferThuongHieuFromRow(input);
+  saveBrandForRow(newId, input.maSP, brand);
+  const localItem: KeHoach30NgayItem = { ...input, thuongHieu: brand, id: newId, createdAt: now, updatedAt: now };
   saveLocal([...getLocal(), localItem]);
   return localItem;
 }
@@ -153,8 +201,11 @@ export async function updateKeHoach30Ngay(
   id: string,
   patch: Partial<Omit<KeHoach30NgayItem, "id" | "createdAt" | "updatedAt">>
 ): Promise<void> {
+  const current = getLocal().find((i) => i.id === id);
+  if (patch.thuongHieu) {
+    saveBrandForRow(id, patch.maSP || current?.maSP || "", patch.thuongHieu);
+  }
   if (isSupabaseEnabled && supabase) {
-    const current = getLocal().find((i) => i.id === id);
     const merged = { ...current, ...patch } as KeHoach30NgayItem;
     const { error } = await supabase
       .from("ke_hoach_san_xuat_30_ngay")
