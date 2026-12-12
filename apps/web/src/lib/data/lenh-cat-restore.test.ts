@@ -5,6 +5,10 @@ import {
   normalizeDateForLenhCat,
   prepareRestoredLenhCat,
 } from "./lenh-cat-restore";
+import {
+  normalizeCachedLenhCatList,
+  pickOptionalFiniteNumber,
+} from "./lenh-cat-sync-utils";
 
 test("1. prepareRestoredLenhCat giữ nguyên ID gốc và bảo toàn đầy đủ màu, phân công, tài liệu SX từ snapshot camelCase", () => {
   const snapshot = {
@@ -98,4 +102,22 @@ test("3. prepareRestoredLenhCat chặn snapshot lỗi (thiếu id hoặc chỉ l
   assert.throws(() => prepareRestoredLenhCat({ tenSP: "Thiếu ID" }), /Thiếu mã lệnh cắt/);
   assert.equal(normalizeDateForLenhCat(""), "");
   assert.equal(normalizeDateForLenhCat("09/12/2026"), "2026-12-09");
+});
+
+test("4. pickOptionalFiniteNumber & normalizeCachedLenhCatList giữ nguyên số 0 và vá lệnh mất tongSL", () => {
+  assert.equal(pickOptionalFiniteNumber(0, undefined, 100), 0);
+  assert.equal(pickOptionalFiniteNumber(null, undefined, 250), 250);
+  assert.equal(pickOptionalFiniteNumber(null, undefined, ""), undefined);
+
+  const normalized = normalizeCachedLenhCatList([
+    { id: "LC-2026-0404", maSP: "M-222", tenSP: "bộ trụ", trangThai: "Nhap" },
+    { id: "LC-2026-0405", tong_sl: 0, dsMau: null, phanCong: undefined },
+  ]);
+  assert.ok(normalized);
+  assert.equal(normalized!.length, 2);
+  assert.equal(normalized![0].tongSL, 0);
+  assert.equal(normalized![0].tongSL.toLocaleString(), "0");
+  assert.deepEqual(normalized![0].dsMau, []);
+  assert.deepEqual(normalized![0].phanCong, []);
+  assert.equal(normalized![1].tongSL, 0);
 });

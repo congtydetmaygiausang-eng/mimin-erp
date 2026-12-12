@@ -164,13 +164,13 @@ export default function LenhCatPage() {
     dangCat: activeLenhCat.filter((l) => l.trangThai === "DangCat").length,
     hoanThanh: activeLenhCat.filter((l) => l.trangThai === "HoanThanh").length,
     chuyenTiep: activeLenhCat.filter((l) => l.trangThai === "ChuyenTiep").length,
-    tongSL: activeLenhCat.reduce((s, l) => s + l.tongSL, 0),
-    tongGiaVon: activeLenhCat.reduce((s, l) => s + ((l.bangCOGS as any)?.tongGiaVon ?? (l.bangCOGS as any)?.giaVonBinhQuan ?? 0) * l.tongSL, 0),
+    tongSL: activeLenhCat.reduce((s, l) => s + (Number(l.tongSL) || 0), 0),
+    tongGiaVon: activeLenhCat.reduce((s, l) => s + ((l.bangCOGS as any)?.tongGiaVon ?? (l.bangCOGS as any)?.giaVonBinhQuan ?? 0) * (Number(l.tongSL) || 0), 0),
     giaVonTBSP: (() => {
-      const valid = activeLenhCat.filter((l) => l.tongSL > 0 && l.bangCOGS);
+      const valid = activeLenhCat.filter((l) => (Number(l.tongSL) || 0) > 0 && l.bangCOGS);
       if (valid.length === 0) return 0;
-      return valid.reduce((s, l) => s + l.tongSL * ((l.bangCOGS as any)?.giaVon1SP ?? (l.bangCOGS as any)?.giaVonBinhQuan ?? 0), 0) /
-        valid.reduce((s, l) => s + l.tongSL, 0);
+      return valid.reduce((s, l) => s + (Number(l.tongSL) || 0) * ((l.bangCOGS as any)?.giaVon1SP ?? (l.bangCOGS as any)?.giaVonBinhQuan ?? 0), 0) /
+        valid.reduce((s, l) => s + (Number(l.tongSL) || 0), 0);
     })(),
   };
 

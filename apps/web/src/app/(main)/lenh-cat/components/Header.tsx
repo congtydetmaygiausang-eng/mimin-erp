@@ -41,7 +41,7 @@ export function PremiumHeader({ stats, onCreate }: HeaderProps) {
           icon={<Package className="w-3.5 h-3.5" />}
           label="Tổng Lệnh Đang Chạy"
           value={stats.tongLC.toString()}
-          sub={`${stats.tongSL.toLocaleString()} sản phẩm`}
+          sub={`${(stats.tongSL ?? 0).toLocaleString()} sản phẩm`}
           colorClass="text-sky-600"
         />
         <DashboardStat
