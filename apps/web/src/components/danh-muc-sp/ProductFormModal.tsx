@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
+import { DropImageZone } from "@/components/ui/DropImageZone";
 import { X, Save, Plus, Trash2, Package } from "lucide-react";
 import { toast } from "sonner";
 import { useDanhMucSP, type SanPham } from "@/lib/data/danh-muc-sp-store";
@@ -513,7 +514,21 @@ export default function ProductFormModal({ onClose, onSave, initialData }: Produ
                   <div className="w-full md:w-auto flex flex-row gap-3">
                     <div className="flex flex-col gap-1 w-24">
                       <span className="text-[10px] font-bold text-slate-400 uppercase text-center">Ảnh Chính</span>
-                      <div className="w-24 aspect-square flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-fuchsia-400 rounded-xl bg-white relative overflow-hidden group/img shadow-sm transition-colors cursor-pointer">
+                      <DropImageZone
+                        onFiles={(files) => {
+                          const file = files[0];
+                          if (!file) return;
+                          uploadProductFile(file, "mau-anh").then((url) => {
+                            const prevImg = dsMau[i]?.img;
+                            const n = [...dsMau]; n[i].img = url; setDsMau(n);
+                            if (!selectedCoverImg || (prevImg && selectedCoverImg === prevImg)) {
+                              setSelectedCoverImg(url);
+                            }
+                          }).catch((err) => toast.error(err instanceof Error ? err.message : "Không upload được ảnh"));
+                        }}
+                        dropLabel="Thả ảnh"
+                      >
+                        <div className="w-24 aspect-square flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-fuchsia-400 rounded-xl bg-white relative overflow-hidden group/img shadow-sm transition-colors cursor-pointer">
                         {m.img ? (
                           <img src={m.img} alt={m.ten} className="w-full h-full object-cover group-hover/img:opacity-50 transition-opacity" />
                         ) : (
@@ -538,6 +553,7 @@ export default function ProductFormModal({ onClose, onSave, initialData }: Produ
                           }}
                         />
                       </div>
+                      </DropImageZone>
                       {m.img && (
                         <button
                           type="button"
@@ -627,6 +643,17 @@ export default function ProductFormModal({ onClose, onSave, initialData }: Produ
                     </div>
 
                     {/* Ảnh chi tiết */}
+                    <DropImageZone
+                      onFiles={(fileList) => {
+                        const files = Array.from(fileList);
+                        Promise.all(files.map((file) => uploadProductFile(file, "mau-chi-tiet")))
+                          .then((urls) => {
+                            const n = [...dsMau]; n[i].hinhAnhChiTiet = [...(n[i].hinhAnhChiTiet || []), ...urls]; setDsMau(n);
+                          })
+                          .catch((err) => toast.error(err instanceof Error ? err.message : "Không upload được ảnh"));
+                      }}
+                      dropLabel="Thả nhiều ảnh vào Gallery"
+                    >
                     <div className="flex flex-col gap-2 w-full bg-white p-3 rounded-xl border border-slate-200">
                       <div className="flex items-center justify-between">
                          <span className="text-xs font-bold text-slate-600">Bộ ảnh chi tiết (Gallery)</span>
@@ -664,11 +691,12 @@ export default function ProductFormModal({ onClose, onSave, initialData }: Produ
                            ))
                         ) : (
                            <div className="text-xs text-slate-400 italic flex items-center w-full h-full justify-center bg-slate-50 rounded-lg border border-dashed border-slate-200 py-3">
-                             Khu vực upload ảnh phụ, ảnh mẫu mặc...
+                             Kéo thả hoặc bấm Thêm ảnh để upload ảnh phụ, ảnh mẫu mặc...
                            </div>
                         )}
                       </div>
                     </div>
+                    </DropImageZone>
                   </div>
                   
                   {/* Nút xóa biến thể */}

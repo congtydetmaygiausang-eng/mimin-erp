@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong, type LoaiDoiTac } from "@/lib/doi-tac-gia-cong";
 import { buildDoiTacA4PrintHtml } from "@/lib/doi-tac-a4-print";
+import { getActiveLoaiGiaCongOptions } from "@/lib/data/reference-master-store";
 import { formatVNDShort } from "@/lib/data/real-data";
 import { usePermission } from "@/components/PermissionGuard";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
@@ -1018,6 +1019,11 @@ function DoiTacFormModal({
                 <option value="In-Thêu-May">In + Thêu + May</option>
                 <option value="Wash-May">Wash + May</option>
                 <option value="Khác">Khác</option>
+                {getActiveLoaiGiaCongOptions()
+                  .filter((g) => !["May áo tròn", "May áo trụ", "May quần", "In – Dập", "Đa công đoạn", "In", "Thêu", "Wash", "May", "In-Thêu", "In-Thêu-May", "Wash-May", "Khác"].includes(g.ten))
+                  .map((g) => (
+                    <option key={g.id} value={g.ten}>{g.ten}</option>
+                  ))}
               </select>
             </div>
           </div>

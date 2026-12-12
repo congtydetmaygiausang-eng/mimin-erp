@@ -99,6 +99,7 @@ export function ImageUploader({
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const filesOfCategory = files.filter((f) => f.category === category);
 
@@ -166,12 +167,18 @@ export function ImageUploader({
       {/* Drop area */}
       <div
         onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
-        onDrop={(e) => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}
+        onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
+        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
+        onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(false); }}
+        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(false); handleFiles(e.dataTransfer.files); }}
         onPaste={handlePaste}
         tabIndex={0} // Để có thể focus và bắt sự kiện paste
-        className="border-2 border-dashed rounded-lg p-4 text-center cursor-pointer hover:border-brand-500 hover:bg-brand-500/5 transition focus:outline-none focus:border-brand-500 focus:bg-brand-500/5"
-        style={{ borderColor: "var(--border)" }}
+        className={`border-2 border-dashed rounded-lg p-4 text-center cursor-pointer transition focus:outline-none focus:border-brand-500 focus:bg-brand-500/5 ${
+          isDragging
+            ? "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 ring-2 ring-emerald-400/40"
+            : "hover:border-brand-500 hover:bg-brand-500/5"
+        }`}
+        style={isDragging ? undefined : { borderColor: "var(--border)" }}
       >
         <Upload className="w-6 h-6 mx-auto mb-1 opacity-50" />
         <div className="text-xs opacity-70">

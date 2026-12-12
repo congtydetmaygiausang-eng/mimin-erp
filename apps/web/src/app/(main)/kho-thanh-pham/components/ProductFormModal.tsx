@@ -837,7 +837,9 @@ function ThemNhieuBienTheForm({ onClose, onSave }: { onClose: () => void; onSave
                             <div 
                               className="w-24 h-24 bg-white rounded-2xl border-2 border-dashed border-slate-300 shrink-0 flex items-center justify-center cursor-pointer overflow-hidden relative shadow-2xs hover:border-[#2B4C3E] transition-all group/img" 
                               onClick={() => fileInputs.current[idx]?.click()}
-                              title="Nhấn để tải ảnh màu"
+                              onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                              onDrop={(e) => { e.preventDefault(); e.stopPropagation(); const f = e.dataTransfer?.files?.[0]; if (f) handleUploadAnh(idx, f); }}
+                              title="Kéo thả hoặc nhấn để tải ảnh màu"
                             >
                               <input 
                                 ref={(el) => { fileInputs.current[idx] = el; }} 
@@ -1156,8 +1158,7 @@ function SuaBienTheForm({ sp, initialImage, onClose, onSave }: { sp: SanPhamTP; 
     }));
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const processSingleFile = async (file?: File) => {
     if (!file) return;
     setUploading(true);
     try {
@@ -1168,6 +1169,12 @@ function SuaBienTheForm({ sp, initialImage, onClose, onSave }: { sp: SanPhamTP; 
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    await processSingleFile(file);
   };
 
   return (
@@ -1314,7 +1321,13 @@ function SuaBienTheForm({ sp, initialImage, onClose, onSave }: { sp: SanPhamTP; 
             </div>
 
             <div className="flex gap-4 items-center">
-              <div className="w-24 h-24 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex-shrink-0 flex items-center justify-center cursor-pointer overflow-hidden group hover:border-blue-400 transition-colors" onClick={() => fileInputRef.current?.click()}>
+              <div
+                className="w-24 h-24 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex-shrink-0 flex items-center justify-center cursor-pointer overflow-hidden group hover:border-blue-400 transition-colors"
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void processSingleFile(e.dataTransfer?.files?.[0]); }}
+                title="Kéo thả hoặc bấm để tải ảnh"
+              >
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*,video/*" onChange={handleFileChange} />
                 {uploading ? (
                   <div className="text-[9px] text-blue-600 font-bold text-center px-1">Đang tải...</div>

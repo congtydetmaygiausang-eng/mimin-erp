@@ -214,7 +214,7 @@ const NAV: NavItem[] = [
       { href: "/nha-cung-cap/lich-su", label: "Lịch sử hoạt động", icon: History, iconColor: "text-slate-300", permModule: "nha-cung-cap" },
       { href: "/doi-tac-gia-cong", label: "Đối tác gia công", icon: Users, iconColor: "text-cyan-400", permModule: "nha-cung-cap" },
       { href: "/cong-nhan-gia-cong", label: "Công nhân gia công dự phòng", icon: Hammer, iconColor: "text-orange-400", permModule: "nha-cung-cap" },
-      { href: "/master-data", label: "Master Data", icon: Database, iconColor: "text-slate-400", permModule: "nha-cung-cap" },
+      { href: "/master-data", label: "Master Data · 4 Danh Mục", icon: Database, iconColor: "text-emerald-400", permModule: "nha-cung-cap" },
     ]
   },
   {

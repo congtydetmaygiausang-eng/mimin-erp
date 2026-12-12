@@ -9,6 +9,7 @@ import { useLenhCat, generateLenhCatId, detectLoaiSP, type LenhCat, type MauVai 
 import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 import { cloneChiPhiMap, DEFAULT_CHI_PHI_CO_DINH_FALLBACK, pickDefaultMauChiPhi } from "@/lib/mau-chi-phi-defaults";
 import { Portal } from "@/components/ui/Portal";
+import { DropImageZone } from "@/components/ui/DropImageZone";
 import { KeHoach30NgayEditModal } from "./KeHoach30NgayEditModal";
 import { getFabricSwatchImage } from "@/lib/fabric-swatches";
 import { buildLenhCatFromKeHoach30Rows, buildWizardPrefillFromLenhCat } from "@/lib/khsx30-to-lenh-cat";
@@ -19,28 +20,37 @@ import { KHO_PHU_LIEU_UPDATED_EVENT, readCachedAccessoryInventory } from "@/lib/
 import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
 import { isFabricMatchingTerm } from "@/lib/ai-chia-cum-vai";
 import {
+  buildKhoPhuLieuSelectOptions,
+  buildKhoVaiSelectOptions,
+  isAoTruOrBoTru,
+  resolveKhoPhuLieuTenVT,
+  resolveKhoVaiCanonical,
+  resolveStandardMaterialsByBrandAndProduct,
+} from "@/lib/khsx30-warehouse-sync";
+import {
   chuyenMaSangChinhThuc,
   coQuan,
   createKeHoach30Ngay,
   deleteKeHoach30Ngay,
   DINH_MUC_PHU_LIEU,
   fetchKeHoach30Ngay,
-  fetchMauVaiOptions,
-  fetchPhuLieuOptions,
   gomTheoGiaiDoan,
   gomTheoMau,
+  inferThuongHieuFromRow,
   KE_HOACH_30_NGAY_CHANGED_EVENT,
   QUY_DOI_KG_PHU_LIEU,
   tinhVaiTP,
   updateKeHoach30Ngay,
   type KeHoach30NgayItem,
   type SelectOption,
+  type ThuongHieuKHSX,
 } from "@/lib/data/ke-hoach-30-ngay-store";
 import { inPhieuDatVatTu } from "@/lib/phieu-dat-vat-tu-print";
 import { uploadProductFile } from "@/lib/product-upload";
 import { TachVatTuPanel } from "./TachVatTuPanel";
+import { getActiveLoaiSanPhamOptions, REF_CATALOG_CHANGED_EVENT } from "@/lib/data/reference-master-store";
 
-const LOAI_SP_OPTIONS = ["Bộ Trụ", "Áo Trụ lẻ", "Bộ Tròn", "Áo Tròn lẻ", "Quần", "Phụ kiện"];
+const DEFAULT_LOAI_SP_OPTIONS = ["Bộ Trụ", "Áo Trụ lẻ", "Bộ Tròn", "Áo Tròn lẻ", "Quần", "Phụ kiện"];
 let isAutoSeedingT01T15 = false;
 
 function getColorHex(mau?: string): string {
@@ -206,13 +216,24 @@ export function KeHoach30NgayView() {
   }, []);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<KeHoach30NgayItem | null>(null);
-  const [mauVaiOptions, setMauVaiOptions] = useState<SelectOption[]>([]);
-  const [nutOptions, setNutOptions] = useState<SelectOption[]>([]);
-  const [dayKeoOptions, setDayKeoOptions] = useState<SelectOption[]>([]);
-  const [lungThunOptions, setLungThunOptions] = useState<SelectOption[]>([]);
-  const [baoBiOptions, setBaoBiOptions] = useState<SelectOption[]>([]);
-  const [nhanOptions, setNhanOptions] = useState<SelectOption[]>([]);
-  const [theBaiOptions, setTheBaiOptions] = useState<SelectOption[]>([]);
+  const [loaiSPOptions, setLoaiSPOptions] = useState<string[]>(DEFAULT_LOAI_SP_OPTIONS);
+  useEffect(() => {
+    const syncLoai = () => {
+      const opts = getActiveLoaiSanPhamOptions();
+      if (opts.length > 0) setLoaiSPOptions(opts);
+    };
+    syncLoai();
+    window.addEventListener(REF_CATALOG_CHANGED_EVENT, syncLoai);
+    return () => window.removeEventListener(REF_CATALOG_CHANGED_EVENT, syncLoai);
+  }, []);
+  const mauVaiOptions = useMemo(() => buildKhoVaiSelectOptions(khoVaiList), [khoVaiList]);
+  const boCoOptions = useMemo(() => buildKhoPhuLieuSelectOptions(khoPhuLieuList, "bo"), [khoPhuLieuList]);
+  const nutOptions = useMemo(() => buildKhoPhuLieuSelectOptions(khoPhuLieuList, "nut"), [khoPhuLieuList]);
+  const dayKeoOptions = useMemo(() => buildKhoPhuLieuSelectOptions(khoPhuLieuList, "day keo"), [khoPhuLieuList]);
+  const lungThunOptions = useMemo(() => buildKhoPhuLieuSelectOptions(khoPhuLieuList, "thun"), [khoPhuLieuList]);
+  const baoBiOptions = useMemo(() => buildKhoPhuLieuSelectOptions(khoPhuLieuList, "bao bi"), [khoPhuLieuList]);
+  const nhanOptions = useMemo(() => buildKhoPhuLieuSelectOptions(khoPhuLieuList, "nhan"), [khoPhuLieuList]);
+  const theBaiOptions = useMemo(() => buildKhoPhuLieuSelectOptions(khoPhuLieuList, "the bai"), [khoPhuLieuList]);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
   const [locTrangThai, setLocTrangThai] = useState<"tat_ca" | "du_kien" | "chinh_thuc">("tat_ca");
   const [viewMode, setViewModeState] = useState<"table" | "card">("table");
@@ -246,16 +267,6 @@ export function KeHoach30NgayView() {
     const handler = () => { void refresh(); };
     window.addEventListener(KE_HOACH_30_NGAY_CHANGED_EVENT, handler);
     return () => window.removeEventListener(KE_HOACH_30_NGAY_CHANGED_EVENT, handler);
-  }, []);
-
-  useEffect(() => {
-    fetchMauVaiOptions().then(setMauVaiOptions);
-    fetchPhuLieuOptions({ loaiChiTiet: "Nút" }).then(setNutOptions);
-    fetchPhuLieuOptions({ tenChua: "Dây kéo" }).then(setDayKeoOptions);
-    fetchPhuLieuOptions({ tenChua: "Thun" }).then(setLungThunOptions);
-    fetchPhuLieuOptions({ loaiChiTiet: "Phụ liệu" }).then(setBaoBiOptions);
-    fetchPhuLieuOptions({ tenChua: "Nhãn" }).then(setNhanOptions);
-    fetchPhuLieuOptions({ tenChua: "Thẻ bài" }).then(setTheBaiOptions);
   }, []);
 
   // 1 bảng duy nhất: Dự Kiến + Chính Thức chung, phân biệt bằng cột Trạng Thái.
@@ -505,86 +516,49 @@ export function KeHoach30NgayView() {
     if (normalizingKho || items.length === 0) return;
     setNormalizingKho(true);
     try {
-      const norm = (s?: string) =>
-        String(s || "")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .replace(/đ/gi, "d")
-          .toLowerCase()
-          .trim();
-
-      const findBo = (term?: string) => {
-        const clean = norm(term)
-          .replace(/^bo\s*co\s*(tron\s*-\s*)?/i, "")
-          .replace(/^vai[-\s]*\d+\s+/i, "")
-          .replace(/\bx\s*\.\s*den\b/g, "xanh den")
-          .replace(/\bx\s*\.\s*nhot\b/g, "xanh nhot")
-          .trim();
-        if (!clean) return undefined;
-        return khoPhuLieuList.find(
-          (p) =>
-            norm(p.loai).includes("bo") &&
-            (norm(`${p.tenVT} ${p.mauSac || ""}`).includes(clean) || clean.includes(norm(p.mauSac || "___")))
-        );
-      };
-
-      const findNut = (term?: string) => {
-        const clean = norm(term)
-          .replace(/^nut\s*-\s*/i, "")
-          .replace(/^vai[-\s]*\d+\s+/i, "")
-          .replace(/\bx\s*\.\s*den\b/g, "xanh den")
-          .replace(/\bx\s*\.\s*nhot\b/g, "xanh nhot")
-          .trim();
-        if (!clean) return undefined;
-        return khoPhuLieuList.find(
-          (p) =>
-            norm(`${p.loai} ${p.tenVT}`).includes("nut") &&
-            (norm(`${p.tenVT} ${p.mauSac || ""}`).includes(clean) || clean.includes(norm(p.mauSac || "___")))
-        );
-      };
-
       let updatedCount = 0;
       for (const item of items) {
         const patch: Partial<KeHoach30NgayItem> = {};
         if (item.mauAo) {
-          const vaiAo = khoVaiList.find((v) =>
-            isFabricMatchingTerm(
-              { maVT: v.maVT, maMoi: v.maMoi, tenVT: v.tenChuan || v.tenVT, mauSac: v.mauChuan || v.mauSac },
-              item.mauAo!
-            )
-          );
-          if (vaiAo) {
-            const tenChuan = vaiAo.tenChuan || vaiAo.tenVT;
-            if (item.mauAo !== tenChuan) patch.mauAo = tenChuan;
-            if (item.mauChinh !== tenChuan) patch.mauChinh = tenChuan;
-          }
+          const tenChuanAo = resolveKhoVaiCanonical(item.mauAo, khoVaiList);
+          if (tenChuanAo && item.mauAo !== tenChuanAo) patch.mauAo = tenChuanAo;
+          if (tenChuanAo && item.mauChinh !== tenChuanAo) patch.mauChinh = tenChuanAo;
         }
         if (coQuan(item.loaiSP) && item.mauQuan) {
-          const vaiQuan = khoVaiList.find((v) =>
-            isFabricMatchingTerm(
-              { maVT: v.maVT, maMoi: v.maMoi, tenVT: v.tenChuan || v.tenVT, mauSac: v.mauChuan || v.mauSac },
-              item.mauQuan!
-            )
-          );
-          if (vaiQuan) {
-            const tenChuanQ = vaiQuan.tenChuan || vaiQuan.tenVT;
-            if (item.mauQuan !== tenChuanQ) patch.mauQuan = tenChuanQ;
-          }
+          const tenChuanQuan = resolveKhoVaiCanonical(item.mauQuan, khoVaiList);
+          if (tenChuanQuan && item.mauQuan !== tenChuanQuan) patch.mauQuan = tenChuanQuan;
         }
-        const matchedBo = findBo(item.mauBoCo || item.mauAo);
-        if (matchedBo && item.mauBoCo !== matchedBo.tenVT) {
-          patch.mauBoCo = matchedBo.tenVT;
+        const aoHint = patch.mauAo || item.mauAo;
+        const brand = inferThuongHieuFromRow(item);
+        const std = resolveStandardMaterialsByBrandAndProduct({
+          thuongHieu: brand,
+          loaiSP: item.loaiSP,
+          mauAo: aoHint,
+          khoPhuLieuList,
+        });
+
+        const boChuan = resolveKhoPhuLieuTenVT(item.mauBoCo, "bo", khoPhuLieuList, aoHint);
+        if (boChuan && item.mauBoCo !== boChuan) patch.mauBoCo = boChuan;
+
+        if (isAoTruOrBoTru(item.loaiSP)) {
+          const nutChuan = resolveKhoPhuLieuTenVT(item.nut, "nut", khoPhuLieuList, aoHint) || std.nut;
+          if (nutChuan && item.nut !== nutChuan) patch.nut = nutChuan;
+        } else if (item.nut) {
+          patch.nut = "";
         }
-        const matchedNut = findNut(item.nut || item.mauAo);
-        if (matchedNut && item.nut !== matchedNut.tenVT) {
-          patch.nut = matchedNut.tenVT;
-        }
-        if (!item.baoBi) patch.baoBi = "Bao bì + Giấy";
-        if (!item.theBai) patch.theBai = "Thẻ bài";
+
+        if (std.baoBi && item.baoBi !== std.baoBi) patch.baoBi = std.baoBi;
+        if (std.nhan && item.nhan !== std.nhan) patch.nhan = std.nhan;
+        if (std.theBai && item.theBai !== std.theBai) patch.theBai = std.theBai;
+
         if (coQuan(item.loaiSP)) {
-          if (!item.lungThun) patch.lungThun = "Thun quần";
-          if (!item.dayKeo) patch.dayKeo = "Dây kéo";
+          if (std.lungThun && item.lungThun !== std.lungThun) patch.lungThun = std.lungThun;
+          if (std.dayKeo && item.dayKeo !== std.dayKeo) patch.dayKeo = std.dayKeo;
+        } else {
+          if (item.lungThun) patch.lungThun = "";
+          if (item.dayKeo) patch.dayKeo = "";
         }
+
         if (Object.keys(patch).length > 0) {
           await updateKeHoach30Ngay(item.id, patch);
           updatedCount++;
@@ -594,7 +568,7 @@ export function KeHoach30NgayView() {
       toast.success(
         updatedCount > 0
           ? `Đã chuẩn hóa ${updatedCount} dòng KHSX theo đúng dữ liệu Kho Vải & Kho Phụ Liệu!`
-          : "Tất cả dòng KHSX đã chuẩn khớp với Kho Vải & Kho Phụ Liệu."
+          : "Tất cả dòng KHSX đã chuẩn khớp 1-1 với Kho Vải & Kho Phụ Liệu."
       );
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Không chuẩn hóa được theo kho");
@@ -1115,7 +1089,23 @@ export function KeHoach30NgayView() {
                   >
                     {/* Card Header với Ảnh Bìa TO (w-44 h-44 / w-48 h-48) + Tên SP + Mã SKU + Nút Up ảnh */}
                     <div className="flex flex-col sm:flex-row items-start gap-4">
-                      <div className="relative w-full sm:w-44 sm:h-44 md:w-48 md:h-48 aspect-square rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden shrink-0 group shadow-xs">
+                      <DropImageZone
+                        onFiles={async (files) => {
+                          const file = files[0];
+                          if (!file) return;
+                          try {
+                            const url = await uploadProductFile(file, "ke-hoach-30-ngay");
+                            await updateKeHoach30Ngay(item.id, { hinhAnh: url });
+                            await refresh();
+                            toast.success(`Đã cập nhật ảnh cho ${item.maSP} (${item.mauAo || ""})`);
+                          } catch (err: unknown) {
+                            toast.error(err instanceof Error ? err.message : "Không tải được ảnh");
+                          }
+                        }}
+                        dropLabel="Thả ảnh bìa"
+                        className="w-full sm:w-44 sm:h-44 md:w-48 md:h-48 shrink-0"
+                      >
+                        <div className="relative w-full sm:w-44 sm:h-44 md:w-48 md:h-48 aspect-square rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden group shadow-xs">
                         {item.hinhAnh ? (
                           <img
                             src={item.hinhAnh}
@@ -1167,6 +1157,7 @@ export function KeHoach30NgayView() {
                           />
                         </label>
                       </div>
+                      </DropImageZone>
 
                       <div className="min-w-0 flex-1 w-full flex flex-col justify-between gap-2.5">
                         <div className="flex items-start justify-between gap-2">
@@ -1178,6 +1169,15 @@ export function KeHoach30NgayView() {
                               </span>
                               <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
                                 {item.loaiSP}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-xs font-bold ${
+                                  inferThuongHieuFromRow(item) === "manpj"
+                                    ? "bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300"
+                                    : "bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300"
+                                }`}
+                              >
+                                {inferThuongHieuFromRow(item) === "manpj" ? "ManPJ" : "Polomimin"}
                               </span>
                               <span className="px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/40 text-xs font-bold text-teal-700 dark:text-teal-300">
                                 GĐ {item.giaiDoan || "1"}
@@ -1425,6 +1425,7 @@ export function KeHoach30NgayView() {
                 <th className="py-3.5 px-3.5 min-w-[300px] whitespace-nowrap">Đối Soát Kho (Vải · Bo · PL)</th>
                 <th className="py-3.5 px-3.5 text-center min-w-[120px] whitespace-nowrap">Trạng Thái</th>
                 <th className="py-3.5 px-3.5 min-w-[140px] whitespace-nowrap">Loại SP</th>
+                <th className="py-3.5 px-3.5 text-center min-w-[130px] whitespace-nowrap">Thương Hiệu</th>
                 <th className="py-3.5 px-3.5 text-center min-w-[95px] whitespace-nowrap">Giai Đoạn</th>
                 <th className="py-3.5 px-3.5 min-w-[180px] whitespace-nowrap">Màu Áo</th>
                 <th className="py-3.5 px-3.5 min-w-[170px] whitespace-nowrap">Màu Quần</th>
@@ -1452,7 +1453,7 @@ export function KeHoach30NgayView() {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {hienThi.length === 0 ? (
                 <tr>
-                  <td colSpan={29} className="py-12 text-center text-slate-400 text-sm">
+                  <td colSpan={30} className="py-12 text-center text-slate-400 text-sm">
                     Chưa có dòng kế hoạch nào. Bấm "Thêm dòng" để bắt đầu.
                   </td>
                 </tr>
@@ -1548,9 +1549,49 @@ export function KeHoach30NgayView() {
                     <td className="py-2.5 px-2.5">
                       <OSelect
                         value={item.loaiSP}
-                        options={(LOAI_SP_OPTIONS.includes(item.loaiSP) ? LOAI_SP_OPTIONS : [item.loaiSP, ...LOAI_SP_OPTIONS]).map((v) => ({ value: v, label: v }))}
-                        onChange={(v) => luuTruong(item.id, { loaiSP: v })}
+                        options={(loaiSPOptions.includes(item.loaiSP) ? loaiSPOptions : [item.loaiSP, ...loaiSPOptions]).map((v) => ({ value: v, label: v }))}
+                        onChange={(v) => {
+                          const brand = inferThuongHieuFromRow(item);
+                          const std = resolveStandardMaterialsByBrandAndProduct({
+                            thuongHieu: brand,
+                            loaiSP: v,
+                            mauAo: item.mauAo,
+                            khoPhuLieuList,
+                          });
+                          void luuTruong(item.id, {
+                            loaiSP: v,
+                            lungThun: std.lungThun,
+                            dayKeo: std.dayKeo,
+                            nut: std.nut,
+                          });
+                        }}
                         emptyLabel="— Chọn —"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 text-center">
+                      <OSelect
+                        value={inferThuongHieuFromRow(item)}
+                        options={[
+                          { value: "polomimin", label: "Polomimin" },
+                          { value: "manpj", label: "ManPJ" },
+                        ]}
+                        onChange={(v) => {
+                          const nextBrand = (v === "manpj" ? "manpj" : "polomimin") as ThuongHieuKHSX;
+                          const std = resolveStandardMaterialsByBrandAndProduct({
+                            thuongHieu: nextBrand,
+                            loaiSP: item.loaiSP,
+                            mauAo: item.mauAo,
+                            khoPhuLieuList,
+                          });
+                          void luuTruong(item.id, {
+                            thuongHieu: nextBrand,
+                            baoBi: std.baoBi,
+                            nhan: std.nhan,
+                            theBai: std.theBai,
+                          });
+                        }}
+                        emptyLabel=""
+                        className="text-center font-bold text-emerald-700 dark:text-emerald-300 min-w-[110px]"
                       />
                     </td>
                     <td className="py-2.5 px-2.5 text-center">
@@ -1579,7 +1620,7 @@ export function KeHoach30NgayView() {
                       <OSelect value={item.mauQuan} options={mauVaiOptions} onChange={(v) => luuTruong(item.id, { mauQuan: v })} />
                     </td>
                     <td className="py-2.5 px-2.5">
-                      <OSelect value={item.mauBoCo} options={mauVaiOptions} onChange={(v) => luuTruong(item.id, { mauBoCo: v })} />
+                      <OSelect value={item.mauBoCo} options={boCoOptions} onChange={(v) => luuTruong(item.id, { mauBoCo: v })} />
                     </td>
                     <td className="py-2.5 px-2.5">
                       <OInput
@@ -1745,7 +1786,7 @@ export function KeHoach30NgayView() {
             {hienThi.length > 0 && (
               <tfoot className="bg-emerald-50 dark:bg-emerald-950/40 font-black text-sm border-t-2 border-emerald-200 dark:border-emerald-900">
                 <tr>
-                  <td colSpan={11} className="py-3.5 px-4 text-emerald-900 dark:text-emerald-300">TỔNG</td>
+                  <td colSpan={12} className="py-3.5 px-4 text-emerald-900 dark:text-emerald-300">TỔNG</td>
                   <td className="py-3.5 px-3.5 text-right tabular-nums text-emerald-800 dark:text-emerald-300">{fmtSo(tongSP)}</td>
                   <td className="py-3.5 px-3.5 text-right text-slate-400">–</td>
                   <td className="py-3.5 px-3.5 text-right tabular-nums text-emerald-800 dark:text-emerald-300">{fmtSo(tongVai, 1)}</td>

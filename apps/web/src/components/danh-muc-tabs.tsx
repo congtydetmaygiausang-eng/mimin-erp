@@ -30,7 +30,7 @@ const tabs: ReadonlyArray<TabItem> = [
   { href: "/nha-cung-cap", label: "Nhà cung cấp", icon: Building2, permModule: "nha-cung-cap" },
   { href: "/doi-tac-gia-cong", label: "Đối tác gia công", icon: Scissors, permModule: "nha-cung-cap" },
   { href: "/cong-nhan-gia-cong", label: "Công nhân dự phòng", icon: Hammer, permModule: "nha-cung-cap" },
-  { href: "/master-data", label: "Master Data", icon: Database, permModule: "nha-cung-cap" },
+  { href: "/master-data", label: "Master Data · 4 Danh Mục", icon: Database, permModule: "nha-cung-cap" },
 ];
 
 export function DanhMucDuLieuTabs() {

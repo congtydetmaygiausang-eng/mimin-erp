@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
+import { getActiveLoaiHangNccOptions } from "@/lib/data/reference-master-store";
 import {
   Building2,
   Phone,
@@ -1124,6 +1125,11 @@ function NCCFormModal({
                 <option value="Bao bì">Bao bì / Túi zip</option>
                 <option value="Chỉ">Chỉ may</option>
                 <option value="Khác">Khác</option>
+                {getActiveLoaiHangNccOptions()
+                  .filter((o) => !["Dệt", "Nhuộm", "Bo cổ", "Bán sợi", "Phụ liệu", "Dây kéo", "Nhãn mác", "Bao bì", "Chỉ", "Khác"].includes(o))
+                  .map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
               </select>
             </div>
             <div>

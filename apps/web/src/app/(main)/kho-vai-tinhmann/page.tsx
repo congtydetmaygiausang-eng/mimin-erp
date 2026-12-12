@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
+import { DropImageZone } from "@/components/ui/DropImageZone";
 import { logAudit } from "@/lib/audit-log";
 import {
   getAllInventory, truTonKho, nhapKho, updateVaiInfo,
@@ -1611,18 +1612,33 @@ export default function KhoVaiPage() {
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">Ảnh màu vải</label>
-                  <button
-                    type="button"
-                    onClick={() => newVaiImgRef.current?.click()}
-                    className="w-full min-h-24 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center gap-3 cursor-pointer hover:border-blue-500 hover:bg-blue-50/40 dark:hover:bg-slate-800 transition-colors overflow-hidden"
+                  <DropImageZone
+                    onFiles={async (files) => {
+                      const file = files[0];
+                      if (!file) return;
+                      try {
+                        const sharedUrl = await uploadProductFile(file, "kho-vai-moi");
+                        setNewVaiForm(f => ({ ...f, previewImg: sharedUrl }));
+                        toast.success("Đã tải ảnh lên Supabase Storage");
+                      } catch (error) {
+                        toast.error(`Không tải được ảnh: ${getErrorMessage(error)}`);
+                      }
+                    }}
+                    dropLabel="Thả ảnh màu vải"
                   >
-                    {newVaiForm.previewImg ? (
-                      <img src={newVaiForm.previewImg} className="w-24 h-20 rounded-lg object-cover" alt="Ảnh màu vải" />
-                    ) : (
-                      <Plus className="w-4 h-4 text-slate-400" />
-                    )}
-                    <span className="text-sm text-slate-500">{newVaiForm.previewImg ? "Đổi ảnh" : "Chọn ảnh tải lên"}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => newVaiImgRef.current?.click()}
+                      className="w-full min-h-24 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center gap-3 cursor-pointer hover:border-blue-500 hover:bg-blue-50/40 dark:hover:bg-slate-800 transition-colors overflow-hidden"
+                    >
+                      {newVaiForm.previewImg ? (
+                        <img src={newVaiForm.previewImg} className="w-24 h-20 rounded-lg object-cover" alt="Ảnh màu vải" />
+                      ) : (
+                        <Plus className="w-4 h-4 text-slate-400" />
+                      )}
+                      <span className="text-sm text-slate-500">{newVaiForm.previewImg ? "Đổi ảnh" : "Kéo thả hoặc chọn ảnh tải lên"}</span>
+                    </button>
+                  </DropImageZone>
                 </div>
               </div>
 
@@ -3155,8 +3171,7 @@ function ModalTaoMaVai({
     onClose();
   };
 
-  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const processFabricImageFile = async (file?: File) => {
     if (!file) return;
     try {
       toast.loading("Đang tải ảnh mẫu vải...");
@@ -3168,8 +3183,14 @@ function ModalTaoMaVai({
       }
     } catch (err) {
       toast.dismiss();
-      toast.error("Lỗi tải ảnh lên máy chủ");
+      toast.error(err instanceof Error ? err.message : "Không tải được ảnh");
     }
+  };
+
+  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    await processFabricImageFile(file);
   };
 
   return (
@@ -3208,7 +3229,11 @@ function ModalTaoMaVai({
 
           <form onSubmit={handleSubmit} className="space-y-3.5 pt-4">
             {/* Ảnh đại diện mẫu vải */}
-            <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
+            <DropImageZone
+              onFiles={(files) => void processFabricImageFile(files[0])}
+              dropLabel="Thả ảnh vải"
+            >
+              <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700/80">
               <div
                 className="w-16 h-16 rounded-xl border border-slate-300 dark:border-slate-600 overflow-hidden shrink-0 cursor-pointer relative group flex items-center justify-center shadow-inner"
                 style={{ backgroundColor: previewImg ? "transparent" : (mauSac ? getColorHex(mauSac) : "#e2e8f0") }}
@@ -3235,10 +3260,11 @@ function ModalTaoMaVai({
                   Hình ảnh đại diện vải
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Bấm ô bên cạnh để tải ảnh chụp thớ vải thực tế (hoặc hệ thống tự tạo swatch màu theo tên màu).
+                  Kéo thả hoặc bấm ô bên cạnh để tải ảnh chụp thớ vải thực tế (hoặc hệ thống tự tạo swatch màu theo tên màu).
                 </p>
               </div>
-            </div>
+              </div>
+            </DropImageZone>
 
             {/* Phân loại thương hiệu */}
             <div>
