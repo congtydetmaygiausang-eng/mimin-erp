@@ -11,7 +11,7 @@ import { useSession } from "@/components/session-provider";
 import { ConfirmDialog, EmptyState, LenhCatTableView } from "@/components/ui";
 import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import { syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
-import { canRevertForwardToLenhCat, describeRevertForwardAction, executeRevertForwardOrder, hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
+import { canRevertForwardToLenhCat, describeRevertForwardAction, executeRevertForwardOrder, hasPendingFabricDeduction, hoanTonKhoVatTuTheoLenhCat, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import { isCuttingStage } from "@/lib/production-stage-order";
 import { shouldShowLenhCatInTab } from "@/lib/lenh-cat-complete";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
@@ -749,6 +749,78 @@ export default function LenhCatPage() {
   const activeTyLeLC = modalTyLeMau ? dsLenhCat.find((l) => l.id === modalTyLeMau.lcId) : undefined;
   const activeGiaCongLC = modalGiaCong ? dsLenhCat.find((l) => l.id === modalGiaCong.lcId) : undefined;
 
+  const handleManualDeductStock = async (lc: LenhCat) => {
+    try {
+      const stockResult = await reconcileLenhCatStockOnTransition({
+        lc,
+        nguoiThucHien: user?.email || user?.name || "system",
+      });
+
+      if (!stockResult.ok) {
+        toast.error(
+          `Chưa thể trừ kho cho ${lc.id} vì vật tư không đủ (không trừ tồn kho, không chuyển khâu được):\n• ${stockResult.loi.join("\n• ")}`,
+          { duration: 10000 }
+        );
+        return;
+      }
+
+      if (stockResult.hasChanges) {
+        const nextBangCOGS = {
+          ...(lc.bangCOGS || {}),
+          ...(stockResult.nextKhoDaTru !== undefined ? { khoDaTru: stockResult.nextKhoDaTru } : {}),
+          ...(stockResult.nextPhuLieuDaTru !== undefined ? { phuLieuDaTru: stockResult.nextPhuLieuDaTru } : {}),
+        } as LenhCat["bangCOGS"];
+        try {
+          if (user) await suaLenhCat(lc.id, { bangCOGS: nextBangCOGS }, user);
+        } catch (saveErr) {
+          await stockResult.rollback();
+          throw saveErr;
+        }
+      }
+
+      const exportedList = [...stockResult.daXuatVai, ...stockResult.daXuatPhuLieu];
+      if (exportedList.length > 0) {
+        toast.success(`Đã trừ tồn kho vật tư cho ${lc.id}:\n• ${exportedList.join("\n• ")}`, { duration: 8000 });
+      } else {
+        toast.success(`Tồn kho vật tư của ${lc.id} đã khớp đủ!`);
+      }
+      if (stockResult.loi.length > 0) {
+        toast.warning(`Lưu ý tồn kho ${lc.id}:\n• ${stockResult.loi.join("\n• ")}`, { duration: 9000 });
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không thể trừ tồn kho vật tư");
+    }
+  };
+
+  const handleManualRefundStock = async (lc: LenhCat) => {
+    if (!confirm(`Hoàn lại toàn bộ vải & phụ liệu đã trừ của ${lc.id} về tồn kho để chỉnh sửa vật tư?`)) return;
+    try {
+      const refundRes = await hoanTonKhoVatTuTheoLenhCat({
+        lc,
+        nguoiThucHien: user?.email || user?.name || "system",
+      });
+      if (!refundRes.ok) {
+        toast.error(`Chưa thể hoàn kho cho ${lc.id}:\n• ${refundRes.loi.join("\n• ")}`, { duration: 9000 });
+        return;
+      }
+      try {
+        if (user) await suaLenhCat(lc.id, { bangCOGS: refundRes.nextBangCOGS }, user);
+      } catch (saveErr) {
+        await refundRes.rollback();
+        throw saveErr;
+      }
+      const refundedList = [...refundRes.daHoanVai, ...refundRes.daHoanPhuLieu];
+      toast.success(
+        refundedList.length > 0
+          ? `Đã hoàn kho cho ${lc.id} — anh có thể chỉnh sửa lại vật tư:\n• ${refundedList.join("\n• ")}`
+          : `Đã gỡ trạng thái trừ kho của ${lc.id} — anh có thể chỉnh sửa lại vật tư.`,
+        { duration: 8000 }
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không thể hoàn kho vật tư");
+    }
+  };
+
   return (
     <div className="space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden">
       <PremiumHeader stats={stats} onCreate={handleCreate} />
@@ -1023,6 +1095,8 @@ export default function LenhCatPage() {
           }}
           onDeleteClick={(lc) => handleDelete(lc.id)}
           onRevertForwardClick={(lc) => setPendingRevertAction({ lc, targetStatus: "DaTao" })}
+          onDeductStockClick={(lc) => { void handleManualDeductStock(lc); }}
+          onRefundStockClick={(lc) => { void handleManualRefundStock(lc); }}
           onToggleHideClick={(lc) => handleToggleHideOne(lc)}
           selectedIds={selectedIdSet}
           onToggleSelect={handleToggleSelect}

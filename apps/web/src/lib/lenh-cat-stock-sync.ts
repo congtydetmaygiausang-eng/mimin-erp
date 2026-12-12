@@ -1136,3 +1136,106 @@ export async function executeRevertForwardOrder(args: {
     };
   }
 }
+
+/** Kiểm tra lệnh cắt hiện đang có số lượng vải / phụ liệu đã trừ vào kho hay chưa. */
+export function hasLenhCatDeductedStock(lc?: Pick<LenhCat, "bangCOGS"> | null): boolean {
+  if (!lc?.bangCOGS) return false;
+  const khoDaTru = (lc.bangCOGS.khoDaTru || {}) as Record<string, number>;
+  const phuLieuDaTru = (lc.bangCOGS.phuLieuDaTru || {}) as Record<string, number>;
+  return (
+    Object.values(khoDaTru).some((v) => (Number(v) || 0) > 0.0001) ||
+    Object.values(phuLieuDaTru).some((v) => (Number(v) || 0) > 0.0001)
+  );
+}
+
+/**
+ * Hoàn toàn bộ vải & phụ liệu đã trừ của lệnh cắt đang ở trạng thái Nháp / Đã tạo
+ * để người dùng chỉnh sửa lại vật tư hoặc giữ nhiều lệnh nháp song song.
+ */
+export async function hoanTonKhoVatTuTheoLenhCat(args: {
+  lc: LenhCat;
+  nguoiThucHien: string;
+}): Promise<{
+  ok: boolean;
+  daHoanVai: string[];
+  daHoanPhuLieu: string[];
+  loi: string[];
+  nextBangCOGS: LenhCat["bangCOGS"];
+  rollback: () => Promise<void>;
+}> {
+  const { lc, nguoiThucHien } = args;
+  const khoDaTruCu = (lc.bangCOGS?.khoDaTru || {}) as Record<string, number>;
+  const hasFabricToRefund = Object.values(khoDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
+  const phuLieuDaTruCu = (lc.bangCOGS?.phuLieuDaTru || {}) as Record<string, number>;
+  const hasAccessoriesToRefund = Object.values(phuLieuDaTruCu).some((v) => (Number(v) || 0) > 0.0001);
+
+  if (!hasFabricToRefund && !hasAccessoriesToRefund) {
+    return {
+      ok: true,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      loi: [],
+      nextBangCOGS: lc.bangCOGS,
+      rollback: async () => {},
+    };
+  }
+
+  const cachedKhoPL = hasAccessoriesToRefund
+    ? readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[])
+    : [];
+
+  const [kqVai, kqPL] = await Promise.all([
+    hasFabricToRefund
+      ? truTonKhoVaiTheoLenhCat({
+          lenhId: lc.id,
+          dsMau: [],
+          isBo: false,
+          khoDaTruCu,
+          nguoiThucHien,
+          refundGhiChu: `Hoàn vải về kho để chỉnh sửa vật tư lệnh ${lc.id}`,
+        })
+      : Promise.resolve(null),
+    hasAccessoriesToRefund
+      ? truTonKhoPhuLieuTheoLenhCat({
+          lenhId: lc.id,
+          dsPhuLieu: [],
+          isBo: Boolean(lc.loaiSP?.toLowerCase().includes("bo")),
+          phuLieuDaTruCu,
+          khoPhuLieuList: cachedKhoPL,
+          standardCatalog: KHO_VAT_TU as KhoAccessoryItem[],
+          nguoiThucHien,
+          orderCtx: lc,
+        })
+      : Promise.resolve(null),
+  ]);
+
+  if (kqVai && !kqVai.ok) {
+    if (kqPL) await kqPL.rollback().catch(() => {});
+    return {
+      ok: false,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      loi: kqVai.loi,
+      nextBangCOGS: lc.bangCOGS,
+      rollback: async () => {},
+    };
+  }
+
+  const nextBangCOGS = {
+    ...(lc.bangCOGS || {}),
+    khoDaTru: {},
+    phuLieuDaTru: {},
+  } as LenhCat["bangCOGS"];
+
+  return {
+    ok: true,
+    daHoanVai: kqVai?.daHoan || [],
+    daHoanPhuLieu: kqPL?.daHoan || [],
+    loi: [...(kqVai?.loi || []), ...(kqPL?.loi || [])],
+    nextBangCOGS,
+    rollback: async () => {
+      if (kqVai) await kqVai.rollback().catch(() => {});
+      if (kqPL) await kqPL.rollback().catch(() => {});
+    },
+  };
+}
