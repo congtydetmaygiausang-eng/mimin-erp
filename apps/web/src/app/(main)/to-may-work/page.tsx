@@ -20,6 +20,7 @@ import { isCuttingStage, isMayStage } from "@/lib/production-stage-order";
 import { countStageWaitingQC, isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
 import { isNextStageNotStarted, prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, type ChiTietMauInput } from "@/components/ui";
+import { BoComponentPill } from "@/components/ui/BoComponentCards";
 import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
@@ -323,12 +324,25 @@ export default function UiMayPage() {
                           .map((req: any) => req.tenCongDoan || req.id)
                       : [];
 
+                    const isQuanBranch = pc.id?.toLowerCase().includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần");
+                    const isAoBranch = pc.id?.toLowerCase().includes("ao") || pc.tenCongDoan?.toLowerCase().includes("áo");
+                    const branchCardTone = isQuanBranch
+                      ? "border-amber-200 bg-amber-50/35"
+                      : isAoBranch
+                      ? "border-sky-200 bg-sky-50/35"
+                      : "";
+
                     return (
-                      <div key={pc.id} className={`rounded-2xl border p-5 ${bgStyle} border-current/20 transition-all duration-300 hover:shadow-md`}>
+                      <div key={pc.id} className={`rounded-2xl border p-5 ${branchCardTone || `${bgStyle} border-current/20`} transition-all duration-300 hover:shadow-md`}>
                         <div className="flex items-start justify-between mb-3">
                           <div>
-                            <div className="font-black text-slate-800">{pc.tenCongDoan}</div>
-                            <div className="text-xs text-slate-500">{pc.nguoiTen || "Chưa giao"} · {(pc.soLuong || lc.tongSL)?.toLocaleString()} SP</div>
+                            <div className="font-black text-slate-800 flex items-center gap-2 flex-wrap">
+                              {(isQuanBranch || isAoBranch) && (
+                                <BoComponentPill component={isQuanBranch ? "quan" : "ao"} />
+                              )}
+                              <span>{pc.tenCongDoan}</span>
+                            </div>
+                            <div className="text-xs text-slate-500 mt-0.5">{pc.nguoiTen || "Chưa giao"} · {(pc.soLuong || lc.tongSL)?.toLocaleString()} SP</div>
                           </div>
                           <span className={`text-xs px-2.5 py-1 rounded-full font-bold ${style.text} bg-white/70 border`}>
                             {TRANG_THAI_CD_LABELS[tt]}

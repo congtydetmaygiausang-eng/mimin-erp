@@ -10,6 +10,7 @@ import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches } from "@/lib/bo-delivery-status";
 import { applyStageColorEntries, filterMeaningfulStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
+import { BoComponentPill } from "./BoComponentCards";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
 
 interface Props {
@@ -501,8 +502,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-black uppercase tracking-wider">
-                            {isQuanBranch ? "👖 Phần Quần" : "👕 Phần Áo"} · {branch.pc.tenCongDoan}
+                          <span className="text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5">
+                            <BoComponentPill component={branch.component} />
+                            <span>{branch.pc.tenCongDoan}</span>
                           </span>
                           <span className="text-[11px] font-bold text-slate-500 truncate max-w-[160px]" title={branch.contractorName}>
                             {branch.contractorName}
@@ -538,8 +540,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-black uppercase tracking-wider">
-                            {isQuanBranch ? "👖 Phần Quần" : "👕 Phần Áo"} · {branch.pc.tenCongDoan}
+                          <span className="text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5">
+                            <BoComponentPill component={branch.component} />
+                            <span>{branch.pc.tenCongDoan}</span>
                           </span>
                           <span className="text-[11px] font-bold text-slate-500 truncate max-w-[160px]" title={branch.contractorName}>
                             {branch.contractorName}
@@ -583,14 +586,11 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                   const isAo = pc.id.includes("ao") || pc.tenCongDoan?.toLowerCase().includes("áo");
                   
                   let themeClasses = "border-slate-200 bg-white";
-                  let headerIcon = null;
                   
                   if (isQuan) {
                     themeClasses = "border-amber-200 bg-amber-50/20";
-                    headerIcon = "👖";
                   } else if (isAo) {
                     themeClasses = "border-sky-200 bg-sky-50/20";
-                    headerIcon = "👕";
                   }
 
                   return (
@@ -625,17 +625,12 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         
                         <div className="flex-1">
                           <div className="text-xl font-black text-slate-800 leading-none mb-1.5 flex items-center gap-2 flex-wrap">
-                            {headerIcon && <span>{headerIcon}</span>}
                             <span>{pc.tenCongDoan}</span>
                             {isBoOrder && productionStageRank(pc) <= 3 && isQuan && (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black uppercase tracking-wider">
-                                Phần Quần
-                              </span>
+                              <BoComponentPill component="quan" label="Thẻ Quần" />
                             )}
                             {isBoOrder && productionStageRank(pc) <= 3 && isAo && !isQuan && (
-                              <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-300 text-[10px] font-black uppercase tracking-wider">
-                                Phần Áo
-                              </span>
+                              <BoComponentPill component="ao" label="Thẻ Áo" />
                             )}
                             {isInTheuStage(pc) && inTheuScope && (
                               <span

@@ -7,6 +7,7 @@ import {
   getMayComponent,
   isInTheuStage,
   isMayStage,
+  isQCStage,
 } from "./production-stage-order";
 
 export interface BoDeliveryReminderInfo {
@@ -287,20 +288,20 @@ export function summarizeBoMayBranches(
   if (!ao.ready && quan.ready) {
     const prereqText = ao.waitingPrereqLabels.join(" / ") || "In/Thêu Áo";
     badgeText = quanDelivered
-      ? `👖 Quần đã giao · 👕 Áo đang ${prereqText}`
-      : `👖 Quần may trước · 👕 Áo đang ${prereqText}`;
+      ? `Quần đã giao · Áo đang ${prereqText}`
+      : `Quần may trước · Áo đang ${prereqText}`;
     badgeTone = "amber";
   } else if (!quan.ready && ao.ready) {
     const prereqText = quan.waitingPrereqLabels.join(" / ") || "In/Thêu Quần";
     badgeText = aoDelivered
-      ? `👕 Áo đã giao · 👖 Quần đang ${prereqText}`
-      : `👕 Áo may trước · 👖 Quần đang ${prereqText}`;
+      ? `Áo đã giao · Quần đang ${prereqText}`
+      : `Áo may trước · Quần đang ${prereqText}`;
     badgeTone = "amber";
   } else if (quanDelivered && !aoDelivered) {
-    badgeText = "👖 Quần đã giao · Chờ 👕 Áo";
+    badgeText = "Quần đã giao · Chờ Áo";
     badgeTone = "sky";
   } else if (aoDelivered && !quanDelivered) {
-    badgeText = "👕 Áo đã giao · Chờ 👖 Quần";
+    badgeText = "Áo đã giao · Chờ Quần";
     badgeTone = "sky";
   }
 
@@ -416,4 +417,109 @@ export function summarizeBoQcBranches(
     bothDelivered: ao.arrived && quan.arrived,
     allChecked: ao.checked && quan.checked,
   };
+}
+
+export interface BoComponentTableCardItem {
+  component: "quan" | "ao";
+  componentLabel: "QUẦN" | "ÁO";
+  stageTitle: string;
+  contractorName: string;
+  slDat: number;
+  slLoi: number;
+  statusText: string;
+  tone: "emerald" | "sky" | "amber" | "rose" | "slate";
+  waitingNote?: string;
+}
+
+const MAY_STATUS_LABELS: Record<TrangThaiCongDoan, string> = {
+  cho_giao: "Chờ giao",
+  dang_lam: "Đang làm",
+  cho_qc: "Chờ QC duyệt",
+  hoan_thanh: "Hoàn thành",
+  co_loi: "Có lỗi",
+  chua_bat_dau: "Chờ giao",
+};
+
+/**
+ * Tách dữ liệu hiển thị 2 thẻ card độc lập (Thẻ QUẦN & Thẻ ÁO) cho đơn Bộ Trụ / Bộ Tròn
+ * tại Tổ May và QC — mỗi thẻ có SL Đạt, Lỗi/Hụt, Xưởng phụ trách và Trạng thái riêng,
+ * giúp nhận biết rõ ràng mà không phụ thuộc icon quần/áo nhỏ.
+ */
+export function buildBoComponentTableCards(params: {
+  lc: LenhCat;
+  stage: string;
+  nhanSuList?: ContactRecord[];
+}): [BoComponentTableCardItem, BoComponentTableCardItem] | null {
+  const { lc, stage, nhanSuList = [] } = params;
+  if (!lc || (stage !== "may" && stage !== "qc")) return null;
+
+  if (stage === "qc") {
+    const qcSummary = summarizeBoQcBranches(lc, nhanSuList);
+    if (!qcSummary) return null;
+    const qcPC = (lc.phanCong || []).find((p) => isQCStage(p));
+    const qcDoneAll = lc.trangThai === "HoanThanh" || qcPC?.trangThaiCD === "hoan_thanh";
+
+    const mapQcBranch = (b: BoQcBranchDetail): BoComponentTableCardItem => {
+      const mayDat = Number(b.pc.soLuongHoanThanh) || 0;
+      const mayLoi = Number(b.pc.soLuongLoi) || 0;
+      const slDat = b.arrived || qcDoneAll ? (mayDat > 0 ? mayDat : Number(b.pc.soLuong) || 0) : 0;
+      const slLoi = b.arrived || qcDoneAll ? mayLoi : 0;
+      const tone: BoComponentTableCardItem["tone"] = b.checked
+        ? "emerald"
+        : b.status === "co_loi"
+        ? "rose"
+        : b.arrived
+        ? "sky"
+        : "amber";
+
+      return {
+        component: b.component,
+        componentLabel: b.component === "quan" ? "QUẦN" : "ÁO",
+        stageTitle: b.pc.tenCongDoan || (b.component === "quan" ? "May quần" : "May áo"),
+        contractorName: b.contractorName,
+        slDat,
+        slLoi,
+        statusText: b.qcLabel,
+        tone,
+        waitingNote: b.waitingCheck && !qcSummary.bothDelivered ? "Có thể kiểm trước" : undefined,
+      };
+    };
+
+    return [mapQcBranch(qcSummary.quan), mapQcBranch(qcSummary.ao)];
+  }
+
+  const maySummary = summarizeBoMayBranches(lc, nhanSuList);
+  if (!maySummary) return null;
+
+  const mapMayBranch = (b: BoMayBranchDetail): BoComponentTableCardItem => {
+    const prereqLabel = b.waitingPrereqLabels.join(" / ") || "In/Thêu";
+    const statusText = !b.ready
+      ? `Đang ${prereqLabel}`
+      : MAY_STATUS_LABELS[b.status] || String(b.status);
+    const tone: BoComponentTableCardItem["tone"] = !b.ready
+      ? "amber"
+      : b.status === "hoan_thanh"
+      ? "emerald"
+      : b.status === "co_loi"
+      ? "rose"
+      : b.status === "cho_qc"
+      ? "sky"
+      : b.status === "dang_lam"
+      ? "amber"
+      : "slate";
+
+    return {
+      component: b.component,
+      componentLabel: b.component === "quan" ? "QUẦN" : "ÁO",
+      stageTitle: b.pc.tenCongDoan || (b.component === "quan" ? "May quần" : "May áo"),
+      contractorName: b.contractorName,
+      slDat: Number(b.pc.soLuongHoanThanh) || 0,
+      slLoi: Number(b.pc.soLuongLoi) || 0,
+      statusText,
+      tone,
+      waitingNote: !b.ready ? `Chờ xong ${prereqLabel} mới giao may` : undefined,
+    };
+  };
+
+  return [mapMayBranch(maySummary.quan), mapMayBranch(maySummary.ao)];
 }

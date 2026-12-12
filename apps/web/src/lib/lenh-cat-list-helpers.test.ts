@@ -7,6 +7,7 @@ import {
   getLenhCatStatusSelectClasses,
   isOrderMissingDiagram,
   isOrderUrgentOrOverdue,
+  resolveLoaiSPInfo,
   summarizeLenhCatWorkflowProgress,
 } from "./lenh-cat-list-helpers";
 
@@ -194,4 +195,11 @@ test("isOrderMissingDiagram kiem tra dung tinh trang thieu so do", () => {
   assert.equal(isOrderMissingDiagram(makeOrder({ soDoAo: "https://example.com/ao.jpg" })), false);
   assert.equal(isOrderMissingDiagram(makeOrder({ trangThai: "HoanThanh" })), false);
   assert.equal(isOrderMissingDiagram(makeOrder({ daAn: true })), false);
+});
+
+test("resolveLoaiSPInfo phan biet chinh xac Bo Co Tron / Bo Tru voi Ao Co Tron / Ao Tru", () => {
+  assert.equal(resolveLoaiSPInfo({ loaiSP: "BoCoTron", tenSP: "BỘ TRÒN CHẠY DÂY" }).label, "Bộ Cổ Tròn");
+  assert.equal(resolveLoaiSPInfo({ loaiSP: "BoTru", tenSP: "BỘ TRỤ PHỐI VAI" }).label, "Bộ Trụ");
+  assert.equal(resolveLoaiSPInfo({ loaiSP: "AoCoTron", tenSP: "ÁO TRÒN TRƠN" }).label, "Áo Cổ Tròn");
+  assert.equal(resolveLoaiSPInfo({ loaiSP: "AoTru", tenSP: "ÁO TRỤ PHỐI" }).label, "Áo Trụ");
 });

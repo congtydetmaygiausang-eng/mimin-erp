@@ -14,6 +14,7 @@ import {
 } from "./production-stage-order";
 import {
   analyzeBoDeliveryStatus,
+  buildBoComponentTableCards,
   resolveBoOutsourceReminderOptions,
   resolveInTheuScopeSummary,
   summarizeBoMayBranches,
@@ -696,19 +697,19 @@ test("11. summarizeBoMayBranches separates Ao vs Quan assignees and clearly flag
   assert.equal(summaryInitial.ao.ready, false);
   assert.equal(summaryInitial.ao.contractorName, "Xưởng may tròn anh Trai");
   assert.deepEqual(summaryInitial.ao.waitingPrereqLabels, ["Thêu Áo"]);
-  assert.equal(summaryInitial.badgeText, "👖 Quần may trước · 👕 Áo đang Thêu Áo");
+  assert.equal(summaryInitial.badgeText, "Quần may trước · Áo đang Thêu Áo");
   assert.equal(summaryInitial.badgeTone, "amber");
 
   // Khi Quần đã may xong giao QC còn Thêu Áo chưa xong -> vẫn báo Quần đã giao · Áo đang Thêu Áo
   const mayQuanAtQC = makeStage("may_quan", "May quần", { trangThaiCD: "cho_qc", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung" });
   const summaryQuanDone = summarizeBoMayBranches(makeOrder({ loaiSP: "AoCoTron", phanCong: [cat, inTheuAo, mayAo, mayQuanAtQC] }));
-  assert.equal(summaryQuanDone?.badgeText, "👖 Quần đã giao · 👕 Áo đang Thêu Áo");
+  assert.equal(summaryQuanDone?.badgeText, "Quần đã giao · Áo đang Thêu Áo");
 
   // Khi Thêu Áo đã hoàn thành -> nhánh Áo mở khóa, đồng thời nhắc Chờ Áo nếu Quần đã xong
   const inTheuAoDone = makeStage("in_theu_ao", "Thêu Áo", { trangThaiCD: "hoan_thanh" });
   const summaryAoUnlocked = summarizeBoMayBranches(makeOrder({ loaiSP: "AoCoTron", phanCong: [cat, inTheuAoDone, mayAo, mayQuanAtQC] }));
   assert.equal(summaryAoUnlocked?.ao.ready, true);
-  assert.equal(summaryAoUnlocked?.badgeText, "👖 Quần đã giao · Chờ 👕 Áo");
+  assert.equal(summaryAoUnlocked?.badgeText, "Quần đã giao · Chờ Áo");
   assert.equal(summaryAoUnlocked?.badgeTone, "sky");
 });
 
@@ -817,4 +818,52 @@ test("14. summarizeBoQcBranches and QC transfer readiness support early QC check
   assert.equal(qcSummary2?.ao.qcLabel, "Đã về QC");
   assert.equal(qcSummary2?.bothDelivered, true);
   assert.equal(canStageTransferReady({ lc: lcAoJustArrived, stage: "qc", tt: "dang_lam", checkPCs: [mayAoAtQcNoData, mayQuanDone] }), false);
+});
+
+test("15. buildBoComponentTableCards tach 2 the QUAN va AO doc lap cho Bo Tru / Bo Tron o To May va QC", () => {
+  const lc = makeOrder({
+    loaiSP: "BoCoTron",
+    tenSP: "BỘ TRÒN CHẠY DÂY PHỐI ĐỎ",
+    phanCong: [
+      makeStage("cat", "Cắt bộ", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750 }),
+      makeStage("in_theu_ao", "In Áo", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750 }),
+      makeStage("may_ao", "May áo", {
+        trangThaiCD: "dang_lam",
+        nguoiTen: "Xưởng may anh Long",
+        soLuongHoanThanh: 0,
+        soLuongLoi: 0,
+      }),
+      makeStage("may_quan", "May quần", {
+        trangThaiCD: "hoan_thanh",
+        nguoiTen: "Xưởng may quần chị Dung",
+        soLuongHoanThanh: 750,
+        soLuongLoi: 0,
+      }),
+      makeStage("qc", "QC (Kiểm hàng)", { trangThaiCD: "dang_lam" }),
+    ],
+  });
+
+  const mayCards = buildBoComponentTableCards({ lc, stage: "may" });
+  assert.ok(mayCards);
+  assert.equal(mayCards[0].componentLabel, "QUẦN");
+  assert.equal(mayCards[0].slDat, 750);
+  assert.equal(mayCards[0].slLoi, 0);
+  assert.equal(mayCards[0].statusText, "Hoàn thành");
+  assert.equal(mayCards[0].contractorName, "Xưởng may quần chị Dung");
+
+  assert.equal(mayCards[1].componentLabel, "ÁO");
+  assert.equal(mayCards[1].slDat, 0);
+  assert.equal(mayCards[1].slLoi, 0);
+  assert.equal(mayCards[1].statusText, "Đang làm");
+  assert.equal(mayCards[1].contractorName, "Xưởng may anh Long");
+
+  const qcCards = buildBoComponentTableCards({ lc, stage: "qc" });
+  assert.ok(qcCards);
+  assert.equal(qcCards[0].componentLabel, "QUẦN");
+  assert.equal(qcCards[0].slDat, 750);
+  assert.equal(qcCards[0].statusText, "Đã kiểm Đạt");
+  assert.equal(qcCards[1].componentLabel, "ÁO");
+  assert.equal(qcCards[1].slDat, 0);
+  assert.equal(qcCards[1].statusText, "Chưa về (Đang may)");
+  assert.equal(buildBoComponentTableCards({ lc, stage: "lenh-cat" }), null);
 });
