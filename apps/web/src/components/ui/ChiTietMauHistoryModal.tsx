@@ -433,10 +433,10 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                   {([boMaySummary.quan, boMaySummary.ao] as const).map((branch) => {
                     const isQuanBranch = branch.component === "quan";
                     const waitingText = !branch.ready
-                      ? `⏳ Chờ ${branch.waitingPrereqLabels.join(" / ") || "khâu trước"} xong (chưa mở nhập SL)`
+                      ? `⏳ Đang ở ${branch.waitingPrereqLabels.join(" / ") || "In/Thêu"} · Xong về mới giao gia công may`
                       : branch.status === "cho_qc" || branch.status === "hoan_thanh"
                       ? `✅ ${TRANG_THAI_CD_LABELS[branch.status] || branch.status}`
-                      : `🔓 Đang mở nhập SL (${TRANG_THAI_CD_LABELS[branch.status] || branch.status})`;
+                      : `🔓 Đang ở Tổ May (${TRANG_THAI_CD_LABELS[branch.status] || branch.status})`;
                     return (
                       <div
                         key={branch.pc.id}

@@ -231,14 +231,14 @@ export function summarizeBoMayBranches(
   if (!ao.ready && quan.ready) {
     const prereqText = ao.waitingPrereqLabels.join(" / ") || "In/Thêu Áo";
     badgeText = quanDelivered
-      ? `👖 Quần đã giao · ⏳ Chờ ${prereqText}`
-      : `⏳ Chờ ${prereqText} · Mới mở Quần`;
+      ? `👖 Quần đã giao · 👕 Áo đang ${prereqText}`
+      : `👖 Quần may trước · 👕 Áo đang ${prereqText}`;
     badgeTone = "amber";
   } else if (!quan.ready && ao.ready) {
     const prereqText = quan.waitingPrereqLabels.join(" / ") || "In/Thêu Quần";
     badgeText = aoDelivered
-      ? `👕 Áo đã giao · ⏳ Chờ ${prereqText}`
-      : `⏳ Chờ ${prereqText} · Mới mở Áo`;
+      ? `👕 Áo đã giao · 👖 Quần đang ${prereqText}`
+      : `👕 Áo may trước · 👖 Quần đang ${prereqText}`;
     badgeTone = "amber";
   } else if (quanDelivered && !aoDelivered) {
     badgeText = "👖 Quần đã giao · Chờ 👕 Áo";

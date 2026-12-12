@@ -1732,32 +1732,38 @@ export function LenhCatListView({
                               </div>
                             )}
                           </div>
-                        ) : (
-                          <div className="flex flex-col items-center gap-1 max-w-full">
-                            <span className={`inline-flex items-center justify-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-bold border shadow-2xs max-w-full whitespace-normal leading-tight text-center ${style.bg} ${style.text}`}>
-                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
-                              <span>{TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}</span>
-                            </span>
-                            {boMaySummary?.badgeText && (
-                              <span
-                                className={`inline-flex items-center justify-center text-[10px] px-1.5 py-0.5 rounded-md font-bold border leading-tight text-center whitespace-normal ${
-                                  boMaySummary.badgeTone === "amber"
-                                    ? "bg-amber-50 text-amber-800 border-amber-300"
-                                    : boMaySummary.badgeTone === "sky"
-                                    ? "bg-sky-50 text-sky-800 border-sky-200"
-                                    : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                }`}
-                              >
-                                {boMaySummary.badgeText}
-                              </span>
-                            )}
-                            {boMaySummary && !boMaySummary.badgeText && (
-                              <div className="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-600 leading-tight">
-                                <span>👖 {TRANG_THAI_CD_LABELS[boMaySummary.quan.status] || boMaySummary.quan.status}</span>
-                                <span>👕 {TRANG_THAI_CD_LABELS[boMaySummary.ao.status] || boMaySummary.ao.status}</span>
-                              </div>
-                            )}
+                        ) : boMaySummary ? (
+                          <div className="flex flex-col items-stretch gap-1 max-w-full text-left">
+                            {([boMaySummary.quan, boMaySummary.ao] as const).map((branch) => {
+                              const icon = branch.component === "quan" ? "👖" : "👕";
+                              const branchStyle = TRANG_THAI_CD_STYLE[branch.status] || TRANG_THAI_CD_STYLE["cho_giao"];
+                              const prereqLabel = branch.waitingPrereqLabels.join(" / ") || "In/Thêu";
+                              return (
+                                <div key={branch.pc.id} className="flex items-center justify-between gap-1 text-[10.5px] leading-tight">
+                                  <span className="font-bold text-slate-500 shrink-0">{icon}</span>
+                                  {branch.ready ? (
+                                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-bold border shadow-2xs truncate ${branchStyle.bg} ${branchStyle.text}`}>
+                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${branchStyle.dot}`} />
+                                      <span className="truncate">{TRANG_THAI_CD_LABELS[branch.status] || branch.status}</span>
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-bold border bg-amber-50 text-amber-800 border-amber-300 truncate"
+                                      title={`Đang ở ${prereqLabel} — xong mới giao gia công may`}
+                                    >
+                                      <Clock className="w-2.5 h-2.5 shrink-0" />
+                                      <span className="truncate">Đang {prereqLabel}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
+                        ) : (
+                          <span className={`inline-flex items-center justify-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-bold border shadow-2xs max-w-full whitespace-normal leading-tight text-center ${style.bg} ${style.text}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
+                            <span>{TRANG_THAI_CD_LABELS[metrics.tt] || metrics.tt}</span>
+                          </span>
                         )}
                       </td>
 
@@ -1872,16 +1878,39 @@ export function LenhCatListView({
                           )}
 
                           {/* Nhận việc / Chuyển sang khâu kế tiếp */}
-                          {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
-                            <button
-                              onClick={() => onReceiveStageClick(lc)}
-                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
-                              title="Nhận việc bắt đầu khâu này"
-                            >
-                              <Play className="w-3 h-3" />
-                              <span>Nhận việc</span>
-                            </button>
-                          )}
+                          {stage !== "hoan-thien" && stage !== "qc" && onReceiveStageClick && (() => {
+                            if (stage === "may" && boMaySummary) {
+                              const waitingToReceive = [boMaySummary.quan, boMaySummary.ao].filter(
+                                (b) => b.ready && b.status === "cho_giao"
+                              );
+                              if (waitingToReceive.length === 0) return null;
+                              const label =
+                                waitingToReceive.length === 1
+                                  ? `Nhận (${waitingToReceive[0].component === "quan" ? "Quần" : "Áo"})`
+                                  : "Nhận việc";
+                              return (
+                                <button
+                                  onClick={() => onReceiveStageClick(lc)}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                                  title="Nhận việc bắt đầu khâu này"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>{label}</span>
+                                </button>
+                              );
+                            }
+                            if (metrics.tt !== "cho_giao") return null;
+                            return (
+                              <button
+                                onClick={() => onReceiveStageClick(lc)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                                title="Nhận việc bắt đầu khâu này"
+                              >
+                                <Play className="w-3 h-3" />
+                                <span>Nhận việc</span>
+                              </button>
+                            );
+                          })()}
                           {(stage === "in-theu" || stage === "may" || stage === "qc") && (
                             <BoWaitingReminderButton lc={lc} compact />
                           )}
