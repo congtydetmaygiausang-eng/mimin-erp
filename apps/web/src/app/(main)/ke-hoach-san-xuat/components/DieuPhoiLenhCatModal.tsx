@@ -141,7 +141,7 @@ export function DieuPhoiLenhCatModal({
               <div>
                 <span className="text-slate-400 block text-[11px]">SL kế hoạch / thực tế</span>
                 <b className="text-teal-600 dark:text-teal-400 font-black font-mono text-sm">
-                  {lenhCat.tongSL.toLocaleString("vi-VN")}
+                  {(lenhCat.tongSL || 0).toLocaleString("vi-VN")}
                   {lenhCat.tongSLThucTe ? ` / ${lenhCat.tongSLThucTe.toLocaleString("vi-VN")}` : ""} SP
                 </b>
               </div>
@@ -208,7 +208,7 @@ export function DieuPhoiLenhCatModal({
                           {line.canDung.toLocaleString("vi-VN")} {line.dvt}
                         </td>
                         <td className="px-3 py-1.5 text-right font-mono">
-                          {line.tonKho.toLocaleString("vi-VN")} {line.dvt}
+                          {(line.tonKho || 0).toLocaleString("vi-VN")} {line.dvt}
                         </td>
                         <td
                           className={`px-3 py-1.5 text-right font-mono font-bold ${

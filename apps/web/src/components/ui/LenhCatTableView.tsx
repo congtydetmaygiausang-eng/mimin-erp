@@ -913,19 +913,19 @@ export function LenhCatListView({
                     <div>
                       <div className="text-[9.5px] text-slate-500 font-bold uppercase">Kế hoạch</div>
                       <div className="font-mono font-bold text-slate-800 text-xs mt-0.5 tabular-nums">
-                        {lc.tongSL.toLocaleString()}
+                        {(lc.tongSL || 0).toLocaleString()}
                       </div>
                     </div>
                     <div>
                       <div className="text-[9.5px] text-teal-700 font-bold uppercase">Cắt TT</div>
                       <div className={`font-mono font-black text-xs mt-0.5 tabular-nums ${metrics.hasCatEntered ? "text-teal-700" : "text-slate-400"}`}>
-                        {metrics.hasCatEntered ? metrics.slCatThucTe.toLocaleString() : "—"}
+                        {metrics.hasCatEntered ? (metrics.slCatThucTe || 0).toLocaleString() : "—"}
                       </div>
                     </div>
                     <div>
                       <div className="text-[9.5px] text-emerald-700 font-bold uppercase">SL Đạt</div>
                       <div className={`font-mono font-black text-xs mt-0.5 tabular-nums ${metrics.slHoanThanh > 0 ? "text-emerald-700" : "text-slate-400"}`}>
-                        {metrics.slHoanThanh > 0 ? metrics.slHoanThanh.toLocaleString() : "—"}
+                        {metrics.slHoanThanh > 0 ? (metrics.slHoanThanh || 0).toLocaleString() : "—"}
                       </div>
                     </div>
                     <div>
@@ -1161,14 +1161,14 @@ export function LenhCatListView({
                 <div className="grid grid-cols-3 gap-2 bg-slate-50/80 p-2.5 rounded-lg text-center text-xs border border-slate-100">
                   <div>
                     <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Kế hoạch</div>
-                    <div className="font-mono font-bold text-slate-800 text-sm mt-0.5">{lc.tongSL.toLocaleString()}</div>
+                    <div className="font-mono font-bold text-slate-800 text-sm mt-0.5">{(lc.tongSL || 0).toLocaleString()}</div>
                   </div>
                   <div>
                     <div className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider">
                       {stage === "cat" ? "Cắt TT" : "SL Đạt"}
                     </div>
                     <div className="font-mono font-black text-emerald-700 text-sm mt-0.5">
-                      {currentDone > 0 ? currentDone.toLocaleString() : "-"}
+                      {currentDone > 0 ? (currentDone || 0).toLocaleString() : "-"}
                     </div>
                   </div>
                   <div>
@@ -1585,7 +1585,7 @@ export function LenhCatListView({
                                 className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 font-mono text-[10px] font-bold"
                                 title="Tổng khối lượng vải chính xác của lệnh cắt"
                               >
-                                {fabricKg.toLocaleString("vi-VN", { maximumFractionDigits: 3 })} kg
+                                {(fabricKg || 0).toLocaleString("vi-VN", { maximumFractionDigits: 3 })} kg
                               </span>
                             )}
                           </div>
@@ -1593,14 +1593,14 @@ export function LenhCatListView({
                             <span className="text-slate-500 font-medium">
                               Cắt:{" "}
                               <b className={`font-mono ${metrics.hasCatEntered && metrics.slCatThucTe > 0 ? "text-emerald-700" : "text-slate-600"}`}>
-                                {metrics.slCatThucTe.toLocaleString()}
+                                {(metrics.slCatThucTe || 0).toLocaleString()}
                               </b>
                             </span>
                             <span className="text-slate-300">·</span>
                             <span className={metrics.slLoi > 0 ? "text-rose-700 font-bold" : "text-slate-500 font-medium"}>
                               Lỗi:{" "}
                               <b className="font-mono">
-                                {metrics.slLoi > 0 ? metrics.slLoi.toLocaleString() : "0"}
+                                {metrics.slLoi > 0 ? (metrics.slLoi || 0).toLocaleString() : "0"}
                               </b>
                             </span>
                           </div>
@@ -1620,7 +1620,7 @@ export function LenhCatListView({
                             {stage === "cat" ? (
                               metrics.hasCatEntered && metrics.slCatThucTe > 0 ? (
                                 <span className="font-mono font-bold text-emerald-800 text-sm bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200/90 shadow-2xs">
-                                  {metrics.slCatThucTe.toLocaleString()}
+                                  {(metrics.slCatThucTe || 0).toLocaleString()}
                                 </span>
                               ) : (
                                 <span className="font-mono text-slate-300 text-xs" title="Chưa nhập số lượng cắt thực tế">—</span>
