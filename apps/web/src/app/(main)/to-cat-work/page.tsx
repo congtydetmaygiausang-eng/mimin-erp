@@ -327,11 +327,12 @@ export default function CongViecCatPage() {
         toast.error(`Chưa thể hoàn chuyển tiếp ${lc.id}:\n• ${res.error}`, { duration: 9000 });
         return;
       }
-      if (res.daHoanVai.length > 0) {
-        toast.info(`↩️ Đã hoàn vải về kho cho ${lc.id}:\n• ${res.daHoanVai.join("\n• ")}`, { duration: 7000 });
+      const refundedAll = [...res.daHoanVai, ...res.daHoanPhuLieu];
+      if (refundedAll.length > 0) {
+        toast.info(`↩️ Đã hoàn kho vật tư cho ${lc.id}:\n• ${refundedAll.join("\n• ")}`, { duration: 7000 });
       }
       toast.success(`↩️ Đã hoàn chuyển tiếp ${lc.id} về Lệnh cắt (Đã tạo)`, {
-        description: "Lệnh cắt không bị xóa và đã được trả lại tab Lệnh cắt để chỉnh sửa hoặc chuyển lại.",
+        description: "Lệnh cắt không bị xóa và toàn bộ vải/phụ liệu đã hoàn lại về kho real-time.",
         duration: 6000,
       });
       setPendingRevertLC(null);

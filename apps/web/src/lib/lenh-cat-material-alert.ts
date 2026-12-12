@@ -15,6 +15,9 @@ export type MaterialShortageEntry = {
   tonKho: number;
   thieu: number;
   matchedInKho: boolean;
+  isShortage: boolean;
+  trangThai: "du" | "thieu" | "chua_co_ma";
+  ghiChuChiTiet?: string;
   summaryText: string;
 };
 
@@ -24,7 +27,13 @@ export type LenhCatMaterialShortageSummary = {
   boCount: number;
   nvtCount: number;
   totalCount: number;
+  tongVaiCanKg: number;
+  tongVaiConCanKg: number;
+  totalVaiSkus: number;
+  totalBoItems: number;
+  totalNvtItems: number;
   items: MaterialShortageEntry[];
+  allItems: MaterialShortageEntry[];
 };
 
 const EMPTY_SUMMARY: LenhCatMaterialShortageSummary = {
@@ -33,7 +42,13 @@ const EMPTY_SUMMARY: LenhCatMaterialShortageSummary = {
   boCount: 0,
   nvtCount: 0,
   totalCount: 0,
+  tongVaiCanKg: 0,
+  tongVaiConCanKg: 0,
+  totalVaiSkus: 0,
+  totalBoItems: 0,
+  totalNvtItems: 0,
   items: [],
+  allItems: [],
 };
 
 const roundAlertQty = (value: number, precision = 3): number => {
@@ -42,7 +57,7 @@ const roundAlertQty = (value: number, precision = 3): number => {
 };
 
 const formatAlertQty = (value: number): string =>
-  new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(value);
+  new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 3 }).format(value);
 
 function lookupDeductedQty(map: Record<string, number> | undefined, sku: string): number {
   if (!map || !sku) return 0;
@@ -54,29 +69,42 @@ function lookupDeductedQty(map: Record<string, number> | undefined, sku: string)
   return 0;
 }
 
-function toShortageEntry(
+function toMaterialEntry(
   line: VatTuKhoLine,
   nhomLabel: "Vải" | "Bo" | "Phụ liệu",
   deductedMap?: Record<string, number>
 ): MaterialShortageEntry | null {
-  const canDung = roundAlertQty(line.canDung, 2);
+  const precision = line.nhom === "vai" ? 3 : 2;
+  const canDung = roundAlertQty(line.canDung, precision);
   if (canDung <= 0) return null;
 
-  const daTru = roundAlertQty(lookupDeductedQty(deductedMap, line.sku), 2);
-  const conCan = roundAlertQty(Math.max(0, canDung - daTru), 2);
-  if (conCan <= 0) return null;
-
-  const tonKho = roundAlertQty(line.tonKho, 2);
+  const daTru = roundAlertQty(lookupDeductedQty(deductedMap, line.sku), precision);
+  const conCan = roundAlertQty(Math.max(0, canDung - daTru), precision);
+  const tonKho = roundAlertQty(line.tonKho, precision);
   const matchedInKho = line.matchedInKho;
 
-  // Đủ tồn kho cho phần còn cần xuất -> không thiếu
-  if (matchedInKho && tonKho + 0.001 >= conCan) return null;
+  const isShortage = conCan > 0 && (!matchedInKho || tonKho + 0.0005 < conCan);
+  const trangThai: "du" | "thieu" | "chua_co_ma" = !isShortage
+    ? "du"
+    : matchedInKho
+    ? "thieu"
+    : "chua_co_ma";
 
-  const thieu = matchedInKho ? roundAlertQty(Math.max(0, conCan - tonKho), 2) : conCan;
+  const thieu = isShortage
+    ? matchedInKho
+      ? roundAlertQty(Math.max(0, conCan - tonKho), precision)
+      : conCan
+    : 0;
+
   const labelName = line.sku ? `${line.tenVT} (${line.sku})` : line.tenVT;
-  const summaryText = matchedInKho
-    ? `${labelName}: Thiếu ${formatAlertQty(thieu)} ${line.dvt} (Cần ${formatAlertQty(conCan)}, tồn ${formatAlertQty(tonKho)})`
-    : `${labelName}: Chưa có trong kho (Cần ${formatAlertQty(conCan)} ${line.dvt})`;
+  const summaryText =
+    conCan <= 0
+      ? `${labelName}: Đã xuất đủ ${formatAlertQty(canDung)} ${line.dvt}`
+      : !isShortage
+      ? `${labelName}: Đủ ${formatAlertQty(conCan)} ${line.dvt} (Tồn ${formatAlertQty(tonKho)})`
+      : matchedInKho
+      ? `${labelName}: Thiếu ${formatAlertQty(thieu)} ${line.dvt} (Cần ${formatAlertQty(conCan)}, tồn ${formatAlertQty(tonKho)})`
+      : `${labelName}: Chưa có trong kho (Cần ${formatAlertQty(conCan)} ${line.dvt})`;
 
   return {
     nhom: line.nhom,
@@ -90,15 +118,18 @@ function toShortageEntry(
     tonKho,
     thieu,
     matchedInKho,
+    isShortage,
+    trangThai,
+    ghiChuChiTiet: line.ghiChuChiTiet,
     summaryText,
   };
 }
 
 /**
- * Đánh giá thiếu Vải, Bo cổ và Phụ liệu cho một Lệnh cắt so với tồn kho hiện tại:
+ * Đánh giá đầy đủ Vải (tới 3 chữ số thập phân kg), Bo cổ và Phụ liệu cho một Lệnh cắt so với tồn kho hiện tại:
  * - Bỏ qua lệnh đã `HoanThanh` hoặc đã ẩn (`daAn`).
- * - Tự động trừ phần đã xuất kho (`khoDaTru` cho Vải, `phuLieuDaTru` cho Bo/Phụ liệu) để
- *   không báo thiếu giả cho lệnh đang ở Tổ Cắt đã xuất đủ vật tư.
+ * - `allItems` chứa toàn bộ vật tư của lệnh cắt (cả Đủ lẫn Thiếu, sắp xếp món Thiếu lên đầu).
+ * - `items` và `hasShortage` chỉ phản ánh các mục còn thiếu sau khi đã trừ `khoDaTru` / `phuLieuDaTru`.
  */
 export type LenhCatWithDeductedStock = LenhCat & {
   khoDaTru?: Record<string, number>;
@@ -127,32 +158,53 @@ export function evaluateLenhCatMaterialShortage(
     nhaCungCapList: [],
   });
 
-  const items: MaterialShortageEntry[] = [];
+  const rawAll: MaterialShortageEntry[] = [];
   for (const line of analysis.vaiItems) {
-    const entry = toShortageEntry(line, "Vải", lenhCat.khoDaTru);
-    if (entry) items.push(entry);
+    const entry = toMaterialEntry(line, "Vải", lenhCat.khoDaTru);
+    if (entry) rawAll.push(entry);
   }
   for (const line of analysis.boItems) {
-    const entry = toShortageEntry(line, "Bo", lenhCat.phuLieuDaTru);
-    if (entry) items.push(entry);
+    const entry = toMaterialEntry(line, "Bo", lenhCat.phuLieuDaTru);
+    if (entry) rawAll.push(entry);
   }
   for (const line of analysis.nvtItems) {
-    const entry = toShortageEntry(line, "Phụ liệu", lenhCat.phuLieuDaTru);
-    if (entry) items.push(entry);
+    const entry = toMaterialEntry(line, "Phụ liệu", lenhCat.phuLieuDaTru);
+    if (entry) rawAll.push(entry);
   }
 
-  if (items.length === 0) return EMPTY_SUMMARY;
+  // Sắp xếp trong từng nhóm: Thiếu / Chưa có trong kho lên đầu, Đủ ở dưới
+  const allItems = [...rawAll].sort((a, b) => Number(b.isShortage) - Number(a.isShortage));
+  const items = allItems.filter((item) => item.isShortage);
+
+  const vaiAll = allItems.filter((i) => i.nhom === "vai");
+  const boAll = allItems.filter((i) => i.nhom === "bo");
+  const nvtAll = allItems.filter((i) => i.nhom === "nvt");
 
   const vaiCount = items.filter((i) => i.nhom === "vai").length;
   const boCount = items.filter((i) => i.nhom === "bo").length;
   const nvtCount = items.filter((i) => i.nhom === "nvt").length;
 
+  const tongVaiCanKg = roundAlertQty(
+    vaiAll.reduce((sum, item) => sum + item.canDung, 0),
+    3
+  );
+  const tongVaiConCanKg = roundAlertQty(
+    vaiAll.reduce((sum, item) => sum + item.conCan, 0),
+    3
+  );
+
   return {
-    hasShortage: true,
+    hasShortage: items.length > 0,
     vaiCount,
     boCount,
     nvtCount,
     totalCount: items.length,
+    tongVaiCanKg,
+    tongVaiConCanKg,
+    totalVaiSkus: vaiAll.length,
+    totalBoItems: boAll.length,
+    totalNvtItems: nvtAll.length,
     items,
+    allItems,
   };
 }

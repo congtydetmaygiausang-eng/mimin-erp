@@ -10,6 +10,7 @@ import {
   isLenhCatVisibleInToCat,
   shouldConfirmForwardToToCat,
 } from "./to-cat-visibility";
+import { applyStageColorEntries } from "./stage-color-input";
 import type { LenhCat, CongDoanItem } from "./data/lenh-cat-store";
 
 function makeOrder(overrides: Partial<LenhCat> = {}): LenhCat {
@@ -171,4 +172,48 @@ test("6. matchesToCatQuickFilter classifies cho_nhan, dang_cat, san_sang_chuyen,
   assert.equal(matchesToCatQuickFilter("dang_cat", { tt: "dang_lam", canTransfer: true, emptyColorNamesCount: 0 }), false);
   assert.equal(matchesToCatQuickFilter("san_sang_chuyen", { tt: "dang_lam", canTransfer: true, emptyColorNamesCount: 0 }), true);
   assert.equal(matchesToCatQuickFilter("thieu_ten_mau", { tt: "dang_lam", canTransfer: true, emptyColorNamesCount: 2 }), true);
+});
+
+test("7. sequential applyStageColorEntries preserves all colors including duplicate names via mauIdx and computes accurate cut metrics", () => {
+  const order = makeOrder({
+    trangThai: "ChuyenTiep",
+    dsMau: [
+      { ten: "TRẮNG", maVai: "VAI-01", dinhMuc: 0.25, slDuKien: 150, ghiChu: "", img: "", phanBoSize: [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }] },
+      { ten: "GỪNG 040", maVai: "VAI-02", dinhMuc: 0.25, slDuKien: 150, ghiChu: "", img: "", phanBoSize: [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }] },
+      { ten: "TRẮNG", maVai: "VAI-03", dinhMuc: 0.25, slDuKien: 150, ghiChu: "", img: "", phanBoSize: [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }] },
+    ],
+    phanCong: [{ id: "cat", tenCongDoan: "Cắt", trangThaiCD: "cho_giao", soLuong: 450 } as unknown as CongDoanItem],
+  });
+
+  const step1 = applyStageColorEntries(order, [{
+    pcId: "cat",
+    mauIdx: 0,
+    data: { mau: "TRẮNG", soLuongNhan: 150, sizes: [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }], soLuongDat: 150, soLuongLoi: 0 },
+  }]).lc;
+  const step2 = applyStageColorEntries(step1, [{
+    pcId: "cat",
+    mauIdx: 1,
+    data: { mau: "GỪNG 040", soLuongNhan: 150, sizes: [{ size: "XL", sl: 48 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }], soLuongDat: 148, soLuongLoi: 2 },
+  }]).lc;
+  const step3 = applyStageColorEntries(step2, [{
+    pcId: "cat",
+    mauIdx: 2,
+    data: { mau: "TRẮNG", soLuongNhan: 150, sizes: [{ size: "XL", sl: 49 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }], soLuongDat: 149, soLuongLoi: 1 },
+  }]).lc;
+
+  const catPc = step3.phanCong.find((p) => p.id === "cat")!;
+  assert.equal(catPc.trangThaiCD, "dang_lam");
+  assert.equal(catPc.chiTietMau?.length, 3);
+  assert.deepEqual(
+    catPc.chiTietMau?.map((c: any) => ({ mauIdx: c.mauIdx, mau: c.mau, dat: c.soLuongDat })),
+    [
+      { mauIdx: 0, mau: "TRẮNG", dat: 150 },
+      { mauIdx: 1, mau: "GỪNG 040", dat: 148 },
+      { mauIdx: 2, mau: "TRẮNG", dat: 149 },
+    ]
+  );
+
+  const metrics = computeToCatMetrics(step3, catPc);
+  assert.equal(metrics.hasCatEntered, true);
+  assert.equal(metrics.slCatThucTe, 447);
 });

@@ -131,17 +131,28 @@ test("3. summarizeStageKpiCounts chỉ tính lệnh HoanThanh vào Hoàn thành,
   });
 });
 
-test("4. shouldShowLenhCatInTab ẩn lệnh HoanThanh khỏi tab Tất cả nhưng hiện ở tab Hoàn thành", () => {
+test("4. shouldShowLenhCatInTab ẩn lệnh HoanThanh và ChuyenTiep khỏi tab Tất cả nhưng hiện ở tab riêng", () => {
   const dangCat = makeOrder({ trangThai: "DangCat" });
   const nhap = makeOrder({ trangThai: "Nhap" });
+  const daTao = makeOrder({ trangThai: "DaTao" });
+  const chuyenTiep = makeOrder({ trangThai: "ChuyenTiep" });
   const hoanThanh = makeOrder({ trangThai: "HoanThanh" });
   const daAnHoanThanh = makeOrder({ trangThai: "HoanThanh", daAn: true });
+  const daAnChuyenTiep = makeOrder({ trangThai: "ChuyenTiep", daAn: true });
 
-  // Tab mặc định Tất cả ("ALL") ở Lệnh cắt chỉ giữ lệnh đang chạy, không hiển thị lệnh đã Hoàn thành
+  // Tab mặc định Tất cả ("ALL") ở Lệnh cắt chỉ giữ lệnh đang ở khâu Lệnh cắt, ẩn lệnh Chuyển tiếp & Hoàn thành
   assert.equal(shouldShowLenhCatInTab(dangCat, "ALL"), true);
   assert.equal(shouldShowLenhCatInTab(nhap, "ALL"), true);
+  assert.equal(shouldShowLenhCatInTab(daTao, "ALL"), true);
+  assert.equal(shouldShowLenhCatInTab(chuyenTiep, "ALL"), false);
   assert.equal(shouldShowLenhCatInTab(hoanThanh, "ALL"), false);
   assert.equal(shouldShowLenhCatInTab(daAnHoanThanh, "ALL"), false);
+  assert.equal(shouldShowLenhCatInTab(daAnChuyenTiep, "ALL"), false);
+
+  // Tab "ChuyenTiep" hiển thị đúng các lệnh đã chuyển tiếp chưa bị ẩn
+  assert.equal(shouldShowLenhCatInTab(chuyenTiep, "ChuyenTiep"), true);
+  assert.equal(shouldShowLenhCatInTab(nhap, "ChuyenTiep"), false);
+  assert.equal(shouldShowLenhCatInTab(daAnChuyenTiep, "ChuyenTiep"), false);
 
   // Tab "HoanThanh" hiển thị các lệnh đã hoàn thành chưa bị ẩn
   assert.equal(shouldShowLenhCatInTab(hoanThanh, "HoanThanh"), true);
@@ -150,5 +161,6 @@ test("4. shouldShowLenhCatInTab ẩn lệnh HoanThanh khỏi tab Tất cả như
 
   // Tab "DA_AN" giữ nguyên hành vi hiển thị lệnh đã ẩn
   assert.equal(shouldShowLenhCatInTab(daAnHoanThanh, "DA_AN"), true);
+  assert.equal(shouldShowLenhCatInTab(daAnChuyenTiep, "DA_AN"), true);
   assert.equal(shouldShowLenhCatInTab(hoanThanh, "DA_AN"), false);
 });

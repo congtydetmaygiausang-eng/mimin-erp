@@ -24,9 +24,19 @@ import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { buildDefaultGiaCongForModal, cloneGiaCongStages, cloneMauCongDoanItem } from "@/lib/mau-cong-doan-defaults";
 import { KHO_VAT_TU, type KhoVai } from "@/lib/data/real-data";
 import { getAllInventory, subscribeInventoryChanges, syncInventoryWithSupabase } from "@/lib/inventory-engine";
-import { KHO_PHU_LIEU_UPDATED_EVENT, loadKhoPhuLieuLightweight, readCachedAccessoryInventory } from "@/lib/kho-phu-lieu-sync";
+import {
+  loadKhoPhuLieuLightweight,
+  readCachedAccessoryInventory,
+  subscribeAccessoryChanges,
+} from "@/lib/kho-phu-lieu-sync";
 import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
 import { evaluateLenhCatMaterialShortage, type LenhCatMaterialShortageSummary } from "@/lib/lenh-cat-material-alert";
+import {
+  getLocalTodayIsoDate,
+  isOrderMissingDiagram,
+  isOrderUrgentOrOverdue,
+  type LenhCatQuickFilterKey,
+} from "@/lib/lenh-cat-list-helpers";
 
 export default function LenhCatPage() {
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
@@ -77,6 +87,7 @@ export default function LenhCatPage() {
   const [selectedLoaiSP, setSelectedLoaiSP] = useState("ALL");
   const [selectedGiaCong, setSelectedGiaCong] = useState("ALL");
   const [sortBy, setSortBy] = useState<"id_desc" | "id_asc" | "deadline_asc" | "deadline_desc" | "sl_desc" | "sl_asc">("id_desc");
+  const [quickChipFilter, setQuickChipFilter] = useState<LenhCatQuickFilterKey>("ALL");
   const [khoVaiAlertList, setKhoVaiAlertList] = useState<KhoVai[]>(() =>
     typeof window !== "undefined" ? getAllInventory() : []
   );
@@ -102,15 +113,15 @@ export default function LenhCatPage() {
     refreshAccessory();
 
     const unsubFabric = subscribeInventoryChanges(applyFabric);
+    const unsubAccessory = subscribeAccessoryChanges(refreshAccessory);
     if (typeof window !== "undefined") {
-      window.addEventListener(KHO_PHU_LIEU_UPDATED_EVENT, refreshAccessory);
       window.addEventListener("mimin_auth_changed", refreshAccessory);
     }
     return () => {
       active = false;
       unsubFabric();
+      unsubAccessory();
       if (typeof window !== "undefined") {
-        window.removeEventListener(KHO_PHU_LIEU_UPDATED_EVENT, refreshAccessory);
         window.removeEventListener("mimin_auth_changed", refreshAccessory);
       }
     };
@@ -168,7 +179,10 @@ export default function LenhCatPage() {
     HoanThanh: stats.hoanThanh, ChuyenTiep: stats.chuyenTiep,
     DA_AN: hiddenLenhCat.length,
   };
-  const activeRunningCount = Math.max(0, stats.tongLC - stats.hoanThanh);
+  const activeRunningCount = useMemo(
+    () => activeLenhCat.filter((l) => shouldShowLenhCatInTab(l, "ALL")).length,
+    [activeLenhCat]
+  );
 
   const sourceList = filterTrangThai === "DA_AN" ? hiddenLenhCat : activeLenhCat;
 
@@ -196,9 +210,9 @@ export default function LenhCatPage() {
     return Array.from(set).filter(Boolean).sort((a, b) => a.localeCompare(b, "vi"));
   }, [sourceList, dsNhanSu]);
 
-  const filteredLC = useMemo(() => {
+  const baseFilteredLC = useMemo(() => {
     let result = sourceList.filter((l) => {
-      // 1. Filter Trạng thái (tab Tất cả mặc định ẩn các lệnh đã Hoàn thành — chúng chuyển sang mục Hoàn thành)
+      // 1. Filter Trạng thái (tab Tất cả mặc định ẩn các lệnh Hoàn thành và Chuyển tiếp — chúng chuyển sang tab riêng)
       if (!shouldShowLenhCatInTab(l, filterTrangThai)) return false;
 
       // 2. Filter Từ khóa (Mã LC, Mã SP, Tên SP, Tên gia công, Tên màu)
@@ -264,14 +278,41 @@ export default function LenhCatPage() {
 
   const materialShortagesById = useMemo<Record<string, LenhCatMaterialShortageSummary>>(() => {
     const map: Record<string, LenhCatMaterialShortageSummary> = {};
-    for (const lc of filteredLC) {
+    for (const lc of baseFilteredLC) {
       map[lc.id] = evaluateLenhCatMaterialShortage(lc, {
         khoVaiList: khoVaiAlertList,
         khoPhuLieuList: khoPhuLieuAlertList,
       });
     }
     return map;
-  }, [filteredLC, khoVaiAlertList, khoPhuLieuAlertList]);
+  }, [baseFilteredLC, khoVaiAlertList, khoPhuLieuAlertList]);
+
+  const todayLocalIso = getLocalTodayIsoDate();
+
+  const quickChipCounts = useMemo(() => {
+    let thieuVatTu = 0;
+    let gapQuaHan = 0;
+    let chuaSoDo = 0;
+    for (const lc of baseFilteredLC) {
+      if (materialShortagesById[lc.id]?.hasShortage) thieuVatTu += 1;
+      if (isOrderUrgentOrOverdue(lc, todayLocalIso)) gapQuaHan += 1;
+      if (isOrderMissingDiagram(lc)) chuaSoDo += 1;
+    }
+    return { thieuVatTu, gapQuaHan, chuaSoDo };
+  }, [baseFilteredLC, materialShortagesById, todayLocalIso]);
+
+  const filteredLC = useMemo(() => {
+    if (quickChipFilter === "THIEU_VAT_TU") {
+      return baseFilteredLC.filter((lc) => Boolean(materialShortagesById[lc.id]?.hasShortage));
+    }
+    if (quickChipFilter === "GAP_QUA_HAN") {
+      return baseFilteredLC.filter((lc) => isOrderUrgentOrOverdue(lc, todayLocalIso));
+    }
+    if (quickChipFilter === "CHUA_SO_DO") {
+      return baseFilteredLC.filter((lc) => isOrderMissingDiagram(lc));
+    }
+    return baseFilteredLC;
+  }, [baseFilteredLC, quickChipFilter, materialShortagesById, todayLocalIso]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -625,7 +666,7 @@ export default function LenhCatPage() {
         {
           description: isDirectStart
             ? "Khâu Cắt đã kích hoạt Đang làm và đối soát trừ kho vật tư."
-            : "Lệnh cắt đã hiển thị tại Tổ Cắt – Việc của tôi để tổ cắt bấm Nhận việc.",
+            : "Lệnh đã chuyển sang mục Chuyển tiếp và hiển thị tại Tổ Cắt – Việc của tôi để tổ cắt bấm Nhận việc.",
           duration: 5000,
         }
       );
@@ -769,6 +810,101 @@ export default function LenhCatPage() {
               {allVisibleSelected ? "Bỏ chọn" : `Chọn tất cả (${filteredLC.length})`}
             </button>
           )}
+
+          {/* 3 chip lọc 1 chạm: Thiếu vật tư / Gấp & Quá hạn / Chưa có sơ đồ */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setQuickChipFilter((prev) => (prev === "THIEU_VAT_TU" ? "ALL" : "THIEU_VAT_TU"))}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold border transition-all cursor-pointer whitespace-nowrap ${
+                quickChipFilter === "THIEU_VAT_TU"
+                  ? "bg-amber-600 text-white border-amber-700 shadow-xs"
+                  : quickChipCounts.thieuVatTu > 0
+                  ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300"
+                  : "bg-white hover:bg-slate-50 text-slate-500 border-slate-200"
+              }`}
+              title="Lọc nhanh các lệnh cắt đang thiếu vải, bo cổ hoặc phụ liệu"
+            >
+              <span aria-hidden="true">⚠️</span>
+              <span>Thiếu vật tư</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] ${
+                  quickChipFilter === "THIEU_VAT_TU"
+                    ? "bg-white/20 text-white"
+                    : quickChipCounts.thieuVatTu > 0
+                    ? "bg-amber-200/80 text-amber-900"
+                    : "bg-slate-100 text-slate-500"
+                }`}
+              >
+                {quickChipCounts.thieuVatTu}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQuickChipFilter((prev) => (prev === "GAP_QUA_HAN" ? "ALL" : "GAP_QUA_HAN"))}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold border transition-all cursor-pointer whitespace-nowrap ${
+                quickChipFilter === "GAP_QUA_HAN"
+                  ? "bg-rose-600 text-white border-rose-700 shadow-xs"
+                  : quickChipCounts.gapQuaHan > 0
+                  ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
+                  : "bg-white hover:bg-slate-50 text-slate-500 border-slate-200"
+              }`}
+              title="Lọc các lệnh chưa hoàn thành còn ≤ 3 ngày hoặc đã quá hạn giao"
+            >
+              <span aria-hidden="true">🔥</span>
+              <span>Gấp / Quá hạn</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] ${
+                  quickChipFilter === "GAP_QUA_HAN"
+                    ? "bg-white/20 text-white"
+                    : quickChipCounts.gapQuaHan > 0
+                    ? "bg-rose-200/80 text-rose-900"
+                    : "bg-slate-100 text-slate-500"
+                }`}
+              >
+                {quickChipCounts.gapQuaHan}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQuickChipFilter((prev) => (prev === "CHUA_SO_DO" ? "ALL" : "CHUA_SO_DO"))}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold border transition-all cursor-pointer whitespace-nowrap ${
+                quickChipFilter === "CHUA_SO_DO"
+                  ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
+                  : quickChipCounts.chuaSoDo > 0
+                  ? "bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300"
+                  : "bg-white hover:bg-slate-50 text-slate-500 border-slate-200"
+              }`}
+              title="Lọc các lệnh chưa hoàn thành nhưng chưa tải sơ đồ cắt"
+            >
+              <span aria-hidden="true">📐</span>
+              <span>Chưa có sơ đồ</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] ${
+                  quickChipFilter === "CHUA_SO_DO"
+                    ? "bg-white/20 text-white"
+                    : quickChipCounts.chuaSoDo > 0
+                    ? "bg-indigo-200/80 text-indigo-900"
+                    : "bg-slate-100 text-slate-500"
+                }`}
+              >
+                {quickChipCounts.chuaSoDo}
+              </span>
+            </button>
+
+            {quickChipFilter !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setQuickChipFilter("ALL")}
+                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                title="Bỏ lọc chip nhanh"
+              >
+                <X className="w-3 h-3" /> Bỏ lọc
+              </button>
+            )}
+          </div>
 
           {visibleSelectedIds.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-xl bg-teal-50/90 border border-teal-200 shadow-xs">
