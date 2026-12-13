@@ -34,7 +34,7 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
   accountant: "Kế toán - Bảng lương, công nợ, NCC, báo cáo",
   content: "Content / Media - CRUD danh mục SP, xem marketing",
   partner: "Đối tác gia công - CHỈ thấy phiếu giao cho mình (20 NCC)",
-  supplier: "Nhà cung cấp - Xem đơn được giao và cập nhật tiến độ sản xuất",
+  supplier: "Nhà cung cấp - Chỉ xem & thao tác phân hệ Sản xuất Sợi · Dệt · Nhuộm (màn chính Dệt mộc)",
   workshop_customer: "Khách hàng xưởng - Quản lý đơn hàng thuộc xưởng của mình",
   buyer_customer: "Khách mua hàng - Đặt hàng và theo dõi giao hàng của mình",
   cutting: "Tổ trưởng cắt - Quản lý tổ cắt",

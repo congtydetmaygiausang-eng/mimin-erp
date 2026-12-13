@@ -546,12 +546,9 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
   },
-  // Nhà cung cấp: xem đơn được giao, xác nhận và cập nhật tiến độ sản xuất.
+  // Nhà cung cấp (dệt / nhuộm gia công): CHỈ xem & thao tác phân hệ Sản xuất Sợi · Dệt · Nhuộm.
   supplier: {
-    "dashboard": "r",
-    "nha-cung-cap": "r",
-    "cong-no-tong": "r",
-    "dat-ncc-phu-lieu": "ru",
+    "soi-det-nhuom": "rcud",
   },
   // Khách hàng xưởng: tạo và chỉnh sửa đơn của chính xưởng mình.
   workshop_customer: {
@@ -600,7 +597,6 @@ const ADDITIONAL_PERMISSIONS: Partial<Record<Role, Partial<Record<Module, string
     "dashboard": "r", "dat-ncc-phu-lieu": "ru", "cong-no-cong-doan": "r", "cham-cong": "ru",
     "bang-luong": "r", "hoa-don": "r", "tin-nhan": "ru", "workspace": "r",
   },
-  supplier: { "hoa-don": "r", "tin-nhan": "ru", "workspace": "r" },
   workshop_customer: { "hoa-don": "r", "tin-nhan": "r", "workspace": "r" },
   buyer_customer: { "hoa-don": "r", "tin-nhan": "r", "workspace": "r" },
   cutting: { "tin-nhan": "r", "workspace": "r" },
@@ -728,21 +724,25 @@ function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
   // Auto-heal ma trận cũ trong DB khi mới tách phân hệ Sản xuất Sợi · Dệt · Nhuộm (/san-xuat-erp)
   if (matrix.admin?.["soi-det-nhuom"] === undefined) {
     (Object.keys(base) as Role[]).forEach((role) => {
-      if (role === "admin" || role === "admin_restricted") return;
+      if (role === "admin" || role === "admin_restricted" || role === "supplier") return;
       if (matrix[role]?.["soi-det-nhuom"] === undefined) {
         base[role]["soi-det-nhuom"] = base[role]["bang-dieu-hanh-sx"] || "";
       }
     });
   }
 
-  // Khóa role admin_restricted (ctyhaiduong@mimin.vn) CHỈ xem tab Sản xuất Sợi · Dệt · Nhuộm
-  if (
-    matrix.admin_restricted?.["soi-det-nhuom"] === undefined ||
-    Boolean(matrix.admin_restricted?.["dashboard"] || matrix.admin_restricted?.["lenh-cat"] || matrix.admin_restricted?.["nha-cung-cap"])
-  ) {
-    (Object.keys(MODULE_LABELS) as Module[]).forEach((module) => {
-      base.admin_restricted[module] = module === "soi-det-nhuom" ? "rcud" : "";
-    });
+  // Khóa role admin_restricted và supplier (ctyhaiduong@mimin.vn) CHỈ xem & thao tác Sản xuất Sợi · Dệt · Nhuộm
+  for (const lockedRole of ["admin_restricted", "supplier"] as const) {
+    if (
+      matrix[lockedRole]?.["soi-det-nhuom"] === undefined ||
+      (Object.keys(MODULE_LABELS) as Module[]).some(
+        (module) => module !== "soi-det-nhuom" && Boolean(matrix[lockedRole]?.[module]),
+      )
+    ) {
+      (Object.keys(MODULE_LABELS) as Module[]).forEach((module) => {
+        base[lockedRole][module] = module === "soi-det-nhuom" ? "rcud" : "";
+      });
+    }
   }
 
   return base;
@@ -895,6 +895,7 @@ export const ALL_ROLES: Role[] = [
 export function getDefaultLandingRoute(role?: string | null): string {
   if (!role) return "/login/";
   if (role === "partner") return "/trang-chu-gia-cong/";
+  if (role === "supplier" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/?tab=flow&step=detmoc";
   if (role === "admin_restricted" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/";
   if (role === "outsource_checker" && canView(role, "kiem-dem-gia-cong")) return "/kiem-dem-gia-cong/";
   if (canView(role, "dashboard")) return "/dashboard/";

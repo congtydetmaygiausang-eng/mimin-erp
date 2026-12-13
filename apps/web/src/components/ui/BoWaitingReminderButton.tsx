@@ -10,6 +10,12 @@ import { BoComponentPill } from "./BoComponentCards";
 import { Portal } from "./Portal";
 import { logWorkflow } from "@/lib/audit-log";
 import { useSession } from "@/components/session-provider";
+import {
+  getZaloOpenMode,
+  openZaloTarget,
+  setZaloOpenMode,
+  type ZaloOpenMode,
+} from "@/lib/zalo-open";
 
 interface Props {
   lc: LenhCat;
@@ -33,6 +39,7 @@ export function BoWaitingReminderButton({ lc, compact = false, stage }: Props) {
   const [open, setOpen] = useState(false);
   const [messageText, setMessageText] = useState("");
   const [copied, setCopied] = useState(false);
+  const [zaloMode, setZaloMode] = useState<ZaloOpenMode>(() => getZaloOpenMode());
 
   if (!useMultiSelector && !reminder) return null;
 
@@ -259,22 +266,62 @@ export function BoWaitingReminderButton({ lc, compact = false, stage }: Props) {
                 </div>
 
                 {activePhone && (
-                  <div className="flex flex-wrap gap-2">
-                    <a
-                      href={`tel:${activeZaloDigits || activePhone}`}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors"
-                    >
-                      <Phone className="w-3.5 h-3.5" /> Gọi {activePhone}
-                    </a>
-                    {activeZaloDigits && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
                       <a
-                        href={`https://zalo.me/${activeZaloDigits}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs transition-colors"
+                        href={`tel:${activeZaloDigits || activePhone}`}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors"
                       >
-                        <MessageCircle className="w-3.5 h-3.5" /> Nhắn qua Zalo
+                        <Phone className="w-3.5 h-3.5" /> Gọi {activePhone}
                       </a>
+                      {activeZaloDigits && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openZaloTarget({
+                              phone: activeZaloDigits,
+                              copyText: messageText || activeDefaultMessage,
+                              label: activeContractor,
+                              mode: zaloMode,
+                            })
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />{" "}
+                          {zaloMode === "desktop" ? "Mở Zalo Desktop" : "Mở Zalo Web"}
+                        </button>
+                      )}
+                    </div>
+                    {activeZaloDigits && (
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span>Mở bằng:</span>
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setZaloMode("desktop");
+                              setZaloOpenMode("desktop");
+                            }}
+                            className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                              zaloMode === "desktop" ? "bg-sky-600 text-white" : "text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            Zalo Desktop
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setZaloMode("web");
+                              setZaloOpenMode("web");
+                            }}
+                            className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                              zaloMode === "web" ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            Zalo Web
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}

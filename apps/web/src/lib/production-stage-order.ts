@@ -39,7 +39,7 @@ export const isKhuyNutStage = (stage: StageIdentity) => {
 export const isUiStage = (stage: StageIdentity) => {
   const name = normalize(stage.tenCongDoan || "");
   const id = compactId(stage.id);
-  return /\bui\b/.test(name) || id === "ui";
+  return /\bui\b/.test(name) || id === "ui" || id.startsWith("uiao") || id.startsWith("uiquan");
 };
 
 export const isDongGoiStage = (stage: StageIdentity) => {
@@ -88,6 +88,20 @@ export function getMayComponent(stage?: StageIdentity | null): BoComponentTarget
     return "ao";
   }
   if (id.includes("mayquan") || id.endsWith("quan") || (/\bquan\b/.test(name) && !/\bao\b/.test(name))) {
+    return "quan";
+  }
+  return "bo";
+}
+
+/** Xác định công đoạn Tổ Ủi thuộc vế Áo, Quần, hay chung cả Bộ. */
+export function getUiComponent(stage?: StageIdentity | null): BoComponentTarget {
+  if (!stage || !isUiStage(stage)) return "bo";
+  const id = compactId(stage.id);
+  const name = normalize(stage.tenCongDoan || "");
+  if (id.includes("uiao") || id.endsWith("ao") || (/\bao\b/.test(name) && !/\bquan\b/.test(name))) {
+    return "ao";
+  }
+  if (id.includes("uiquan") || id.endsWith("quan") || (/\bquan\b/.test(name) && !/\bao\b/.test(name))) {
     return "quan";
   }
   return "bo";

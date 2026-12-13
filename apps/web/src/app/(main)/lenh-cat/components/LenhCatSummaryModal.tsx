@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
+import { handleZaloAnchorClick } from "@/lib/zalo-open";
 import { CO_CHE_MAN_PJ_LABELS, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
@@ -201,7 +202,13 @@ function OwnersSummary({ lc }: { lc: LenhCat }) {
               <a href={`tel:${summary.leadPhone}`} className="rounded-xl bg-white border border-teal-200 px-2.5 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100 inline-flex items-center gap-1">
                 <Phone className="h-3.5 w-3.5" /> Gọi
               </a>
-              <a href={`https://zalo.me/${summary.leadPhone}`} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-teal-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-teal-800 inline-flex items-center gap-1">
+              <a
+                href={`https://zalo.me/${summary.leadPhone}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => handleZaloAnchorClick(e, { phone: summary.leadPhone })}
+                className="rounded-xl bg-teal-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-teal-800 inline-flex items-center gap-1"
+              >
                 <Send className="h-3.5 w-3.5" /> Zalo
               </a>
             </div>
@@ -284,7 +291,13 @@ function OwnersSummary({ lc }: { lc: LenhCat }) {
                   <a href={`sms:${item.phone}`} className="flex items-center justify-center gap-1.5 rounded-xl bg-sky-50 border border-sky-200 px-2 py-2 text-xs font-bold text-sky-700 hover:bg-sky-100 transition">
                     <MessageCircle className="h-3.5 w-3.5" /> SMS
                   </a>
-                  <a href={`https://zalo.me/${item.phone}`} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-teal-50 border border-teal-200 px-2 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 transition">
+                  <a
+                    href={`https://zalo.me/${item.phone}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => handleZaloAnchorClick(e, { phone: item.phone, label: item.displayName })}
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-teal-50 border border-teal-200 px-2 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 transition"
+                  >
                     <Send className="h-3.5 w-3.5" /> Zalo
                   </a>
                 </div>

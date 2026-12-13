@@ -44,16 +44,33 @@ function SanXuatERPContent() {
   const router = useRouter();
 
   const tabParam = searchParams.get("tab") as Tab | null;
+  const stepParam = searchParams.get("step");
+  const isSupplierUser = user?.role === "supplier";
   const validTabs: Tab[] = ["dashboard", "master", "flow", "congno", "baocao"];
-  const initialTab = tabParam && validTabs.includes(tabParam) ? tabParam : "dashboard";
+  const validSteps = ["soi", "detmoc", "nhuom", "khotp"] as const;
+  type StepKey = (typeof validSteps)[number];
+  const resolvedStep: StepKey =
+    stepParam && (validSteps as readonly string[]).includes(stepParam)
+      ? (stepParam as StepKey)
+      : isSupplierUser
+        ? "detmoc"
+        : "soi";
+  const initialTab: Tab =
+    tabParam && validTabs.includes(tabParam)
+      ? tabParam
+      : isSupplierUser
+        ? "flow"
+        : "dashboard";
 
   const [tab, setTab] = useState<Tab>(initialTab);
 
   useEffect(() => {
     if (tabParam && validTabs.includes(tabParam)) {
       setTab(tabParam);
+    } else if (isSupplierUser) {
+      setTab("flow");
     }
-  }, [tabParam]);
+  }, [tabParam, isSupplierUser]);
 
   const handleSelectTab = (selectedTab: Tab) => {
     setTab(selectedTab);
@@ -116,7 +133,7 @@ function SanXuatERPContent() {
         <div>
           {tab === "dashboard" && <Dashboard />}
           {tab === "master" && <MasterData />}
-          {tab === "flow" && <FlowSimple user={user} />}
+          {tab === "flow" && <FlowSimple user={user} initialStep={resolvedStep} />}
           {tab === "congno" && <CongNoView />}
           {tab === "baocao" && <BaoCaoView />}
         </div>

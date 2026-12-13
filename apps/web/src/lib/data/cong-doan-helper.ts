@@ -21,11 +21,13 @@ import type { LenhCat, CongDoanItem } from "./lenh-cat-store";
 import {
   getInTheuTarget,
   getMayComponent,
+  getUiComponent,
   isCuttingStage,
   isInTheuStage,
   isMayStage,
   isNhapKhoStage,
   isQCStage,
+  isUiStage,
   productionStageRank,
 } from "../production-stage-order";
 
@@ -114,6 +116,29 @@ export function congDoanTienQuyet(lc: LenhCat, pc: any): CongDoanItem[] {
         if (beforeInTheu.length === 0) return [];
         const fallbackRank = Math.max(...beforeInTheu.map((item) => productionStageRank(item)));
         return beforeInTheu.filter((item) => productionStageRank(item) === fallbackRank);
+      }
+    }
+
+    // Với Hàng Bộ ở khâu Ủi (rank 5) tách riêng Ủi áo & Ủi quần:
+    // Sau khi QC hoàn tất (hoặc không qua Khuy nút), Ủi áo nhận đúng số liệu Áo (từ May áo nếu có)
+    // và Ủi quần nhận đúng số liệu Quần (từ May quần nếu có), fallback về QC.
+    if (currentRank === 5 && prevRank === 3 && isUiStage(pc) && laHangBo(lc)) {
+      const uiComp = getUiComponent(pc);
+      if (uiComp === "ao" || uiComp === "quan") {
+        const qcStages = lowerStages.filter((item) => productionStageRank(item) === 3);
+        const qcDone = qcStages.every((q) => q.trangThaiCD === "hoan_thanh");
+        const matchingMay = lowerStages.find(
+          (item) => isMayStage(item) && getMayComponent(item) === uiComp
+        );
+        const hasMayData = Boolean(
+          matchingMay &&
+            ((Array.isArray(matchingMay.chiTietMau) && matchingMay.chiTietMau.length > 0) ||
+              (lc?.dsMau || []).some((m) => (m?.tyLeSizeChiTiet?.[matchingMay.id]?.length || 0) > 0))
+        );
+        if (qcDone && matchingMay && hasMayData) {
+          return [matchingMay];
+        }
+        if (qcStages.length > 0) return qcStages;
       }
     }
 

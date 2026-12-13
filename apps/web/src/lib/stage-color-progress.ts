@@ -1,7 +1,8 @@
 import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 import { sanSangChoCongDoan } from "./data/cong-doan-helper";
+import { expandBoUiStages } from "./bo-delivery-status";
 import { findColorEntryByIdxOrName } from "./in-theu-logic";
-import { isInTheuStage, isMayStage, productionStageRank } from "./production-stage-order";
+import { isInTheuStage, isMayStage, isUiStage, productionStageRank } from "./production-stage-order";
 
 export type StageColorProgressStatus = "none" | "partial" | "complete";
 
@@ -133,7 +134,14 @@ function resolveTargetPCs(lc: LenhCat, stage: string, checkPCs?: CongDoanItem[])
     return list.filter((p) => p.id === "khuy_nut" || p.tenCongDoan?.toLowerCase().includes("khuy"));
   }
   if (stage === "ui") {
-    return list.filter((p) => p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi"));
+    const expandedUi = expandBoUiStages(lc);
+    if (expandedUi) {
+      const uiStages = list.filter((p) => isUiStage(p));
+      if (!expandedUi.usedVirtualSplit || !uiStages.every((p) => p.trangThaiCD === "hoan_thanh")) {
+        return [expandedUi.uiAo, expandedUi.uiQuan];
+      }
+    }
+    return list.filter((p) => isUiStage(p));
   }
   if (stage === "dong-goi") {
     return list.filter((p) => p.id === "dong_goi" || p.tenCongDoan?.toLowerCase().includes("đóng gói"));

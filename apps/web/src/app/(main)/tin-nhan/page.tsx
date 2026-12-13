@@ -7,6 +7,7 @@ import { useSession } from "@/components/session-provider";
 import { Avatar } from "@/components/Avatar";
 import { supabase } from "@/lib/supabase/client";
 import { USERS } from "@/lib/users";
+import { handleZaloAnchorClick } from "@/lib/zalo-open";
 
 type TinNhan = {
   id: string;
@@ -254,7 +255,7 @@ export default function TinNhanPage() {
                         href={`https://zalo.me/${u.sdt.replace(/[^\d]/g, "")}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
+                        onClick={(e) => handleZaloAnchorClick(e, { phone: u.sdt, label: u.name, stopPropagation: true })}
                         className="w-7 h-7 flex items-center justify-center rounded-full text-white text-[10px] font-bold shrink-0 transition"
                         style={{ backgroundColor: "#0068FF" }}
                         title="Mở Zalo"
@@ -300,6 +301,7 @@ export default function TinNhanPage() {
                         href={`https://zalo.me/${sdtDangChon.replace(/[^\d]/g, "")}`}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => handleZaloAnchorClick(e, { phone: sdtDangChon, label: dangChonVoi })}
                         className="w-7 h-7 flex items-center justify-center rounded-full text-white text-[10px] font-bold shrink-0 transition"
                         style={{ backgroundColor: "#0068FF" }}
                         title="Mở Zalo"

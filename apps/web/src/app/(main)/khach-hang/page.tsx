@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
+import { handleZaloAnchorClick } from "@/lib/zalo-open";
 import {
   Users,
   Plus,
@@ -638,7 +639,7 @@ export default function KhachHangPage() {
                     href={`https://zalo.me/${k.sdt?.replace(/\D/g, "")}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
+                    onClick={(e) => handleZaloAnchorClick(e, { phone: k.sdt, label: k.ten, stopPropagation: true })}
                     className="flex-1 py-1.5 px-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 font-bold text-xs text-center border border-teal-200 dark:border-teal-800 transition"
                   >
                     Nhắn Zalo

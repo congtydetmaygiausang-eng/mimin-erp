@@ -9,7 +9,7 @@ import { isInTheuStage, productionStageRank, previousProductionStages } from "@/
 import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
-import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches } from "@/lib/bo-delivery-status";
+import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches, summarizeBoUiBranches } from "@/lib/bo-delivery-status";
 import { applyStageColorEntries, filterMeaningfulStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
 import { computeStageColorEntryProgress, getStageCardSavedState } from "@/lib/stage-color-progress";
 import { BoComponentPill } from "./BoComponentCards";
@@ -62,6 +62,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const isBoOrder = laHangBo(lc);
   const boMaySummary = historyStage === "may" ? summarizeBoMayBranches(lc) : null;
   const boQcSummary = historyStage === "qc" ? summarizeBoQcBranches(lc) : null;
+  const boUiSummary = historyStage === "ui" ? summarizeBoUiBranches(lc) : null;
   const inTheuScope = resolveInTheuScopeSummary(lc);
   // Realtime can replace lc/mau/currentPCs while the user is typing. Only a
   // different color or editable stage selection should initialize the draft.
@@ -97,7 +98,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
         }
 
         const myIdx = sortedPCs.findIndex(p => p.id === pc.id);
-        const isQuan = stageRank <= 3 && (pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần"));
+        const isQuan = stageRank <= 5 && (pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần"));
         let template = (isQuan ? mau.phanBoSizeQuan : mau.phanBoSize);
         if (!template || template.length === 0) template = mau.phanBoSize || [];
         if (template.length === 0 && myIdx > 0) {
@@ -607,7 +608,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
           <hr className="border-slate-100" />
 
           {/* Form Nhập Liệu cho Khâu Hiện Tại - theo từng size */}
-          {(currentPCs.length > 0 || boMaySummary || boQcSummary) && (
+          {(currentPCs.length > 0 || boMaySummary || boQcSummary || boUiSummary) && (
             <div>
               <div className="flex items-center gap-2 mb-4 mt-2">
                 <span className="w-1.5 h-4 bg-teal-500 rounded-full"></span>
@@ -640,6 +641,44 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         </div>
                         <div className={`text-xs font-bold ${branch.checked ? "text-emerald-700" : branch.arrived ? "text-sky-700" : "text-amber-700"}`}>
                           {branch.checked ? `✅ ${branch.qcLabel}` : branch.arrived ? `✓ ${branch.qcLabel} (Có thể kiểm trước)` : `⏳ ${branch.qcLabel}`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {boUiSummary && (
+                <div className="mb-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {([boUiSummary.quan, boUiSummary.ao] as const).map((branch) => {
+                    const isQuanBranch = branch.component === "quan";
+                    const statusLabel = !branch.ready
+                      ? `⏳ Chờ ${branch.waitingPrereqLabels.join(" / ") || "QC"}`
+                      : branch.status === "hoan_thanh"
+                      ? `✅ Hoàn thành (${(Number(branch.pc.soLuongHoanThanh) || 0).toLocaleString("vi-VN")} Đạt)`
+                      : `💨 ${TRANG_THAI_CD_LABELS[branch.status] || branch.status}`;
+                    return (
+                      <div
+                        key={branch.pc.id}
+                        className={`rounded-2xl border px-4 py-3 flex flex-col gap-1 ${
+                          branch.status === "hoan_thanh"
+                            ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
+                            : isQuanBranch
+                            ? "bg-amber-50/40 border-amber-200 text-slate-800"
+                            : "bg-sky-50/50 border-sky-200 text-slate-800"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5">
+                            <BoComponentPill component={branch.component} />
+                            <span>{branch.pc.tenCongDoan}</span>
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-500 truncate max-w-[160px]" title={branch.contractorName}>
+                            {branch.contractorName}
+                          </span>
+                        </div>
+                        <div className={`text-xs font-bold ${branch.status === "hoan_thanh" ? "text-emerald-700" : !branch.ready ? "text-amber-700" : "text-teal-700"}`}>
+                          {statusLabel}
                         </div>
                       </div>
                     );
@@ -754,10 +793,10 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         <div className="flex-1">
                           <div className="text-xl font-black text-slate-800 leading-none mb-1.5 flex items-center gap-2 flex-wrap">
                             <span>{pc.tenCongDoan}</span>
-                            {isBoOrder && productionStageRank(pc) <= 3 && isQuan && (
+                            {isBoOrder && isQuan && (
                               <BoComponentPill component="quan" label="Thẻ Quần" />
                             )}
-                            {isBoOrder && productionStageRank(pc) <= 3 && isAo && !isQuan && (
+                            {isBoOrder && isAo && !isQuan && (
                               <BoComponentPill component="ao" label="Thẻ Áo" />
                             )}
                             {isInTheuStage(pc) && inTheuScope && (

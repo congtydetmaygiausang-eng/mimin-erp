@@ -182,7 +182,7 @@ export function canStageTransferReady(args: {
     });
   }
 
-  if (stage === "in-theu" && checkPCs.length > 1) {
+  if ((stage === "in-theu" || stage === "ui") && checkPCs.length > 1) {
     return checkPCs.some((p) => {
       if (p.trangThaiCD !== "dang_lam") return false;
       const sum = tongHopChuyenKhauTheoMau(lc, p);
