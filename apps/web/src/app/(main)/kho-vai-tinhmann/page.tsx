@@ -45,6 +45,8 @@ type KhoVaiWithImage = KhoVai & { imageUrl?: string };
 type NewVaiForm = {
   tenVT: string;
   mauSac: string;
+  maMau: string;
+  maMauPtn: string;
   donGia: number;
   ghiChu: string;
   previewImg: string;
@@ -126,11 +128,15 @@ export default function KhoVaiPage() {
   const [newVaiForm, setNewVaiForm] = useState<NewVaiForm>({
     tenVT: LOAI_VAI_OPTIONS[0],
     mauSac: "",
+    maMau: "",
+    maMauPtn: "",
     donGia: 0,
     ghiChu: "",
     previewImg: "",
     thuongHieu: "polomimin",
   });
+  const [draftMauCodes, setDraftMauCodes] = useState<Record<string, { maMau: string; maMauPtn: string }>>({});
+  const [savingMauCodeSkus, setSavingMauCodeSkus] = useState<Record<string, boolean>>({});
   const newVaiImgRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -406,6 +412,60 @@ export default function KhoVaiPage() {
       const msg = error instanceof Error ? error.message : String(error || "Không xác định");
       console.error("Lỗi sync supabase:", error);
       toast.error(`Chưa chuyển được phân loại ${v.maVT} lên Supabase: ${msg}`);
+    }
+  };
+
+  // Lưu nhanh Mã Màu & Mã Màu (Ptn) từ bảng Danh mục vải lên Supabase (`public.kho.ghi_chu`)
+  const handleSaveMauCode = async (
+    v: KhoVai,
+    override?: { maMau: string; maMauPtn: string }
+  ) => {
+    if (savingMauCodeSkus[v.maVT]) return;
+    const draft = override ?? draftMauCodes[v.maVT];
+    if (!draft) return;
+
+    const nextMaMau = draft.maMau.trim();
+    const nextMaMauPtn = draft.maMauPtn.trim();
+    const prevMaMau = (v.maMau || "").trim();
+    const prevMaMauPtn = (v.maMauPtn || "").trim();
+
+    if (nextMaMau === prevMaMau && nextMaMauPtn === prevMaMauPtn) {
+      setDraftMauCodes((prev) => {
+        if (!(v.maVT in prev)) return prev;
+        const next = { ...prev };
+        delete next[v.maVT];
+        return next;
+      });
+      return;
+    }
+
+    setSavingMauCodeSkus((prev) => ({ ...prev, [v.maVT]: true }));
+    const updated: KhoVai = { ...v, maMau: nextMaMau, maMauPtn: nextMaMauPtn };
+
+    try {
+      await upsertInventoryItem(updated);
+      updateVaiInfo(
+        v.maVT,
+        { maMau: nextMaMau, maMauPtn: nextMaMauPtn },
+        { skipRemoteSync: true }
+      );
+      setInventory((prev) => prev.map((row) => (row.maVT === v.maVT ? updated : row)));
+      setDraftMauCodes((prev) => {
+        const next = { ...prev };
+        delete next[v.maVT];
+        return next;
+      });
+      toast.success(`Đã lưu mã màu cho ${v.maVT} lên Supabase`);
+    } catch (error) {
+      const msg = getErrorMessage(error);
+      console.error("Lỗi lưu mã màu Supabase:", error);
+      toast.error(`Chưa lưu được mã màu ${v.maVT} lên Supabase: ${msg}`);
+    } finally {
+      setSavingMauCodeSkus((prev) => {
+        const next = { ...prev };
+        delete next[v.maVT];
+        return next;
+      });
     }
   };
 
@@ -1499,31 +1559,107 @@ export default function KhoVaiPage() {
               <Package className="w-4 h-4 text-teal-600" /> Danh sách mã vải ({inventory.length} loại)
             </h3>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[800px] text-sm">
+              <table className="w-full min-w-[1060px] text-sm">
                 <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
                   <tr>
                     <th className="py-2 px-3 text-left">Mã Vải</th>
                     <th className="py-2 px-3 text-left">Tên Vải</th>
                     <th className="py-2 px-3 text-left">Màu</th>
+                    <th className="py-2 px-3 text-left">Mã Màu</th>
+                    <th className="py-2 px-3 text-left">Mã Màu (Ptn)</th>
                     <th className="py-2 px-3 text-right">Tồn (kg)</th>
                     <th className="py-2 px-3 text-right">Đơn giá</th>
                     <th className="py-2 px-3 text-center">Phân loại</th>
                     <th className="py-2 px-3 text-center">Ảnh</th>
+                    <th className="py-2 px-3 text-center">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {inventory.map(v => (
+                  {inventory.map(v => {
+                    const draftCode = draftMauCodes[v.maVT];
+                    const maMauVal = draftCode ? draftCode.maMau : (v.maMau || "");
+                    const maMauPtnVal = draftCode ? draftCode.maMauPtn : (v.maMauPtn || "");
+                    const isCodeDirty =
+                      !!draftCode &&
+                      (draftCode.maMau.trim() !== (v.maMau || "").trim() ||
+                        draftCode.maMauPtn.trim() !== (v.maMauPtn || "").trim());
+                    const isSavingCode = !!savingMauCodeSkus[v.maVT];
+                    const imgSrc = (v as KhoVaiWithImage).imageUrl || vaiImages[v.maVT];
+
+                    return (
                     <tr key={v.maVT} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
-                      <td className="py-2 px-3 font-mono text-xs text-teal-700 dark:text-teal-400 font-bold">{v.maVT}</td>
+                      <td className="py-2 px-3 font-mono text-xs text-teal-700 dark:text-teal-400 font-bold whitespace-nowrap">{v.maVT}</td>
                       <td className="py-2 px-3 font-medium">{v.tenVT}</td>
                       <td className="py-2 px-3 text-xs">
                         <span className="flex items-center gap-1.5">
-                          <span className="w-3 h-3 rounded-full border" style={{ backgroundColor: getColorHex(v.mauSac) }} />
+                          <span className="w-3 h-3 rounded-full border shrink-0" style={{ backgroundColor: getColorHex(v.mauSac) }} />
                           {v.mauSac}
                         </span>
                       </td>
+                      <td className="py-1.5 px-2.5 min-w-[120px]">
+                        <input
+                          type="text"
+                          value={maMauVal}
+                          disabled={isSavingCode}
+                          placeholder="Nhập mã màu..."
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraftMauCodes((prev) => ({
+                              ...prev,
+                              [v.maVT]: {
+                                maMau: val,
+                                maMauPtn: prev[v.maVT]?.maMauPtn ?? (v.maMauPtn || ""),
+                              },
+                            }));
+                          }}
+                          onBlur={() => {
+                            void handleSaveMauCode(v);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleSaveMauCode(v, {
+                                maMau: (e.currentTarget as HTMLInputElement).value,
+                                maMauPtn: maMauPtnVal,
+                              });
+                            }
+                          }}
+                          className="w-full px-2 py-1 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:opacity-60"
+                        />
+                      </td>
+                      <td className="py-1.5 px-2.5 min-w-[140px]">
+                        <input
+                          type="text"
+                          value={maMauPtnVal}
+                          disabled={isSavingCode}
+                          placeholder="VD: 19-4024 TCX"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraftMauCodes((prev) => ({
+                              ...prev,
+                              [v.maVT]: {
+                                maMau: prev[v.maVT]?.maMau ?? (v.maMau || ""),
+                                maMauPtn: val,
+                              },
+                            }));
+                          }}
+                          onBlur={() => {
+                            void handleSaveMauCode(v);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleSaveMauCode(v, {
+                                maMau: maMauVal,
+                                maMauPtn: (e.currentTarget as HTMLInputElement).value,
+                              });
+                            }
+                          }}
+                          className="w-full px-2 py-1 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:opacity-60"
+                        />
+                      </td>
                       <td className="py-2 px-3 text-right font-bold">{v.tonKho.toFixed(0)}</td>
-                      <td className="py-2 px-3 text-right text-xs">{v.donGia.toLocaleString()}đ</td>
+                      <td className="py-2 px-3 text-right text-xs whitespace-nowrap">{v.donGia.toLocaleString()}đ</td>
                       <td className="py-2 px-3 text-center">
                         {(() => {
                           const isManPJ = detectThuongHieuVai(v) === "manpj";
@@ -1544,14 +1680,54 @@ export default function KhoVaiPage() {
                         })()}
                       </td>
                       <td className="py-2 px-3 text-center">
-                        {vaiImages[v.maVT] ? (
-                          <img src={vaiImages[v.maVT]} className="w-8 h-8 rounded object-cover mx-auto" alt={v.tenVT} />
+                        {imgSrc ? (
+                          <img src={imgSrc} className="w-8 h-8 rounded object-cover mx-auto" alt={v.tenVT} />
                         ) : (
                           <span className="text-slate-300 text-xs">—</span>
                         )}
                       </td>
+                      <td className="py-2 px-3 text-center">
+                        <div className="inline-flex items-center justify-center gap-1.5">
+                          {(isCodeDirty || isSavingCode) && (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => void handleSaveMauCode(v)}
+                              disabled={isSavingCode}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-60"
+                              title="Lưu mã màu lên Supabase"
+                            >
+                              {isSavingCode ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3 h-3" />
+                              )}
+                              <span>Lưu</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setEditingVT(v.maVT)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 dark:bg-teal-950/40 dark:hover:bg-teal-900/50 dark:text-teal-300 dark:border-teal-800 text-[11px] font-bold transition cursor-pointer"
+                            title={`Sửa thông tin mã vải ${v.maVT}`}
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Sửa</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingVai(v)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:text-rose-300 dark:border-rose-800 text-[11px] font-bold transition cursor-pointer"
+                            title={`Xóa mã vải ${v.maVT} khỏi Supabase`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Xóa</span>
+                          </button>
+                        </div>
+                      </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1644,6 +1820,29 @@ export default function KhoVaiPage() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
+                  <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">Mã Màu</label>
+                  <input
+                    type="text"
+                    className="input-field font-mono"
+                    placeholder="VD: 029, 036, M-01..."
+                    value={newVaiForm.maMau}
+                    onChange={(e) => setNewVaiForm(f => ({ ...f, maMau: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">Mã Màu (Ptn)</label>
+                  <input
+                    type="text"
+                    className="input-field font-mono"
+                    placeholder="VD: 19-4024 TCX..."
+                    value={newVaiForm.maMauPtn}
+                    onChange={(e) => setNewVaiForm(f => ({ ...f, maMauPtn: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
                   <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">Đơn giá (đ/kg)</label>
                   <input
                     type="number"
@@ -1696,7 +1895,7 @@ export default function KhoVaiPage() {
               <div className="flex justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" })}
+                  onClick={() => setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", maMau: "", maMauPtn: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" })}
                   className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
                 >
                   Xóa form
@@ -1712,6 +1911,8 @@ export default function KhoVaiPage() {
                       maVT,
                       tenVT: newVaiForm.tenVT.trim(),
                       mauSac: newVaiForm.mauSac.trim(),
+                      maMau: newVaiForm.maMau.trim(),
+                      maMauPtn: newVaiForm.maMauPtn.trim(),
                       donGia: newVaiForm.donGia || 0,
                       tonToiThieu: 0,
                       loai: "Vải",
@@ -1738,7 +1939,7 @@ export default function KhoVaiPage() {
                     }
                     toast.success(`✅ Đã lưu ${maVT} và đồng bộ cho toàn hệ thống`);
 
-                    setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" });
+                    setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", maMau: "", maMauPtn: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" });
                     refresh();
                   }}
                   className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2"
@@ -3108,6 +3309,8 @@ function ModalTaoMaVai({
 }) {
   const [tenVT, setTenVT] = useState(LOAI_VAI_OPTIONS[0]);
   const [mauSac, setMauSac] = useState("");
+  const [maMau, setMaMau] = useState("");
+  const [maMauPtn, setMaMauPtn] = useState("");
   const [donGia, setDonGia] = useState<number>(74000);
   const [thuongHieu, setThuongHieu] = useState<"polomimin" | "manpj">("polomimin");
   const [ghiChu, setGhiChu] = useState("");
@@ -3135,6 +3338,8 @@ function ModalTaoMaVai({
       maVT: maVTDukien,
       tenVT: tenVT.trim(),
       mauSac: mauSac.trim(),
+      maMau: maMau.trim(),
+      maMauPtn: maMauPtn.trim(),
       donGia: donGia || 74000,
       tonToiThieu: 0,
       loai: "Vải",
@@ -3327,6 +3532,34 @@ function ModalTaoMaVai({
                   value={mauSac}
                   onChange={(e) => setMauSac(e.target.value)}
                   className="w-full text-xs font-medium p-2.5 border rounded-xl bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* Mã Màu & Mã Màu (Ptn) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Mã Màu
+                </label>
+                <input
+                  type="text"
+                  placeholder="VD: 029, 036, M-01..."
+                  value={maMau}
+                  onChange={(e) => setMaMau(e.target.value)}
+                  className="w-full text-xs font-mono font-medium p-2.5 border rounded-xl bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Mã Màu (Ptn)
+                </label>
+                <input
+                  type="text"
+                  placeholder="VD: 19-4024 TCX..."
+                  value={maMauPtn}
+                  onChange={(e) => setMaMauPtn(e.target.value)}
+                  className="w-full text-xs font-mono font-medium p-2.5 border rounded-xl bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
             </div>

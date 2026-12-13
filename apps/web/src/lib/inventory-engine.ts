@@ -204,39 +204,61 @@ export function detectThuongHieuVai(vai: Partial<KhoVai>): ThuongHieuVai {
 
 type KhoVaiWithImage = KhoVai & { imageUrl?: string };
 
-type KhoVaiMetadata = { note: string; imageUrl: string; thuongHieu?: ThuongHieuVai };
+type KhoVaiMetadata = {
+  note: string;
+  imageUrl: string;
+  thuongHieu?: ThuongHieuVai;
+  maMau?: string;
+  maMauPtn?: string;
+};
 
 function parseKhoVaiMetadata(value: string | null): KhoVaiMetadata {
-  if (!value) return { note: "", imageUrl: "", thuongHieu: undefined };
+  if (!value) return { note: "", imageUrl: "", thuongHieu: undefined, maMau: "", maMauPtn: "" };
   try {
     const parsed = JSON.parse(value) as Partial<KhoVaiMetadata>;
-    if (typeof parsed === "object" && parsed !== null && ("note" in parsed || "imageUrl" in parsed || "thuongHieu" in parsed)) {
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      ("note" in parsed ||
+        "imageUrl" in parsed ||
+        "thuongHieu" in parsed ||
+        "maMau" in parsed ||
+        "maMauPtn" in parsed)
+    ) {
       return {
         note: typeof parsed.note === "string" ? parsed.note : "",
         imageUrl: typeof parsed.imageUrl === "string" ? parsed.imageUrl : "",
         thuongHieu: parsed.thuongHieu === "manpj" || parsed.thuongHieu === "polomimin" ? parsed.thuongHieu : undefined,
+        maMau: typeof parsed.maMau === "string" ? parsed.maMau : "",
+        maMauPtn: typeof parsed.maMauPtn === "string" ? parsed.maMauPtn : "",
       };
     }
   } catch {
     // Dữ liệu cũ là ghi chú thuần văn bản.
   }
-  return { note: value, imageUrl: "", thuongHieu: undefined };
+  return { note: value, imageUrl: "", thuongHieu: undefined, maMau: "", maMauPtn: "" };
 }
 
 function serializeKhoVaiMetadata(
   note: string | undefined,
   imageUrl: string | undefined,
-  thuongHieu?: ThuongHieuVai
+  thuongHieu?: ThuongHieuVai,
+  maMau?: string,
+  maMauPtn?: string
 ): string | null {
-  if (!imageUrl && !thuongHieu) return note || null;
+  const cleanMaMau = (maMau || "").trim();
+  const cleanMaMauPtn = (maMauPtn || "").trim();
+  if (!imageUrl && !thuongHieu && !cleanMaMau && !cleanMaMauPtn) return note || null;
   return JSON.stringify({
     note: note || "",
     imageUrl: imageUrl || "",
     thuongHieu: thuongHieu || "polomimin",
+    maMau: cleanMaMau,
+    maMauPtn: cleanMaMauPtn,
   } satisfies KhoVaiMetadata);
 }
 
-function toSupabaseKhoRow(v: KhoVai) {
+export function toSupabaseKhoRow(v: KhoVai) {
   const vaiWithImage = v as KhoVaiWithImage;
   const thuongHieu = v.thuongHieu || detectThuongHieuVai(v);
   return {
@@ -253,12 +275,12 @@ function toSupabaseKhoRow(v: KhoVai) {
     ton_cay: v.tonCay || 0,
     ty_le_hao_hut: v.tyLeHaoHut || 0,
     kho: v.kho || "Kho vải",
-    ghi_chu: serializeKhoVaiMetadata(v.ghiChu, vaiWithImage.imageUrl, thuongHieu),
+    ghi_chu: serializeKhoVaiMetadata(v.ghiChu, vaiWithImage.imageUrl, thuongHieu, v.maMau, v.maMauPtn),
     updated_at: new Date().toISOString(),
   };
 }
 
-function fromSupabaseKhoRow(row: KhoSupabaseRow, current?: KhoVai): KhoVai {
+export function fromSupabaseKhoRow(row: KhoSupabaseRow, current?: KhoVai): KhoVai {
   const metadata = parseKhoVaiMetadata(row.ghi_chu);
   const thuongHieu =
     metadata.thuongHieu ||
@@ -294,6 +316,8 @@ function fromSupabaseKhoRow(row: KhoSupabaseRow, current?: KhoVai): KhoVai {
     ghiChu: metadata.note,
     imageUrl: resolvedImageUrl,
     thuongHieu,
+    maMau: metadata.maMau ?? "",
+    maMauPtn: metadata.maMauPtn ?? "",
   } as KhoVaiWithImage;
 }
 
@@ -325,6 +349,9 @@ export async function upsertInventoryItem(
     throw new Error(`Supabase không xác nhận lưu mã vải ${v.maVT} (vui lòng kiểm tra đăng nhập / quyền RLS).`);
   }
   removeDeletedVaiSku(v.maVT);
+  if (!options?.client) {
+    broadcastKhoGlobalChange("vai", [v.maVT]);
+  }
 }
 
 /**
@@ -396,6 +423,9 @@ export async function deleteInventoryItem(
     removeChiTietGia3Khau(cleanSku);
   }
   addDeletedVaiSku(cleanSku);
+  if (!options?.client) {
+    broadcastKhoGlobalChange("vai", [cleanSku]);
+  }
 }
 
 export function getInventory(): Record<string, KhoVai> {

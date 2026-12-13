@@ -39,6 +39,8 @@ export function VaiChinhSuaModal({
   // Thông tin cơ bản của loại vải
   const [tenVT, setTenVT] = useState(vt?.tenVT || "");
   const [mauSac, setMauSac] = useState(vt?.mauSac || "");
+  const [maMau, setMaMau] = useState(vt?.maMau || "");
+  const [maMauPtn, setMaMauPtn] = useState(vt?.maMauPtn || "");
   const [thuongHieu, setThuongHieu] = useState<ThuongHieuVai>(vt?.thuongHieu || "polomimin");
   const [tonKho, setTonKho] = useState<number>(vt?.tonKho ?? 0);
   const [donGia, setDonGia] = useState<number>(vt?.donGia ?? 74000);
@@ -214,6 +216,8 @@ export function VaiChinhSuaModal({
         ...vt,
         tenVT: tenVT.trim(),
         mauSac: mauSac.trim(),
+        maMau: maMau.trim(),
+        maMauPtn: maMauPtn.trim(),
         thuongHieu,
         donGia,
         tonKho: cleanTonKho,
@@ -308,6 +312,8 @@ export function VaiChinhSuaModal({
                         if (nextVt) {
                           setTenVT(nextVt.tenVT);
                           setMauSac(nextVt.mauSac);
+                          setMaMau(nextVt.maMau || "");
+                          setMaMauPtn(nextVt.maMauPtn || "");
                           setThuongHieu(nextVt.thuongHieu || "polomimin");
                           setTonKho(nextVt.tonKho || 0);
                           setDonGia(nextVt.donGia || 74000);
@@ -466,6 +472,33 @@ export function VaiChinhSuaModal({
                       🧵 ManPJ
                     </button>
                   </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    Mã Màu
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-teal-500"
+                    value={maMau}
+                    onChange={(e) => setMaMau(e.target.value)}
+                    placeholder="VD: 029, 036, M-01..."
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    Mã Màu (Ptn)
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-teal-500"
+                    value={maMauPtn}
+                    onChange={(e) => setMaMauPtn(e.target.value)}
+                    placeholder="VD: 19-4024 TCX..."
+                  />
                 </div>
               </div>
             </div>

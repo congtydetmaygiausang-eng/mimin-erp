@@ -131,7 +131,7 @@ test("3. summarizeStageKpiCounts chỉ tính lệnh HoanThanh vào Hoàn thành,
   });
 });
 
-test("4. shouldShowLenhCatInTab ẩn lệnh HoanThanh và ChuyenTiep khỏi tab Tất cả nhưng hiện ở tab riêng", () => {
+test("4. shouldShowLenhCatInTab hiển thị đủ mọi trạng thái active ở Tất cả và lọc chuẩn từng tab riêng", () => {
   const dangCat = makeOrder({ trangThai: "DangCat" });
   const nhap = makeOrder({ trangThai: "Nhap" });
   const daTao = makeOrder({ trangThai: "DaTao" });
@@ -140,12 +140,12 @@ test("4. shouldShowLenhCatInTab ẩn lệnh HoanThanh và ChuyenTiep khỏi tab 
   const daAnHoanThanh = makeOrder({ trangThai: "HoanThanh", daAn: true });
   const daAnChuyenTiep = makeOrder({ trangThai: "ChuyenTiep", daAn: true });
 
-  // Tab mặc định Tất cả ("ALL") ở Lệnh cắt chỉ giữ lệnh đang ở khâu Lệnh cắt, ẩn lệnh Chuyển tiếp & Hoàn thành
+  // Tab Tất cả ("ALL") khớp tổng các tab trạng thái (chỉ ẩn lệnh đã cho vào Đã ẩn)
   assert.equal(shouldShowLenhCatInTab(dangCat, "ALL"), true);
   assert.equal(shouldShowLenhCatInTab(nhap, "ALL"), true);
   assert.equal(shouldShowLenhCatInTab(daTao, "ALL"), true);
-  assert.equal(shouldShowLenhCatInTab(chuyenTiep, "ALL"), false);
-  assert.equal(shouldShowLenhCatInTab(hoanThanh, "ALL"), false);
+  assert.equal(shouldShowLenhCatInTab(chuyenTiep, "ALL"), true);
+  assert.equal(shouldShowLenhCatInTab(hoanThanh, "ALL"), true);
   assert.equal(shouldShowLenhCatInTab(daAnHoanThanh, "ALL"), false);
   assert.equal(shouldShowLenhCatInTab(daAnChuyenTiep, "ALL"), false);
 

@@ -35,6 +35,7 @@ import {
   getLocalTodayIsoDate,
   isOrderMissingDiagram,
   isOrderUrgentOrOverdue,
+  resolveConsistentLenhCatStatus,
   type LenhCatQuickFilterKey,
 } from "@/lib/lenh-cat-list-helpers";
 
@@ -701,6 +702,13 @@ export default function LenhCatPage() {
       fixedPhanCong && fixedPhanCong.length > 0 ? fixedPhanCong : undefined
     );
 
+    const nextTrangThai = resolveConsistentLenhCatStatus({
+      ...lc,
+      phanCong: synced.phanCong,
+      tongSLThucTe: synced.tongSLThucTe,
+      dsMau: synced.dsMau,
+    });
+
     Promise.resolve(
       suaLenhCat(
         lc.id,
@@ -708,6 +716,7 @@ export default function LenhCatPage() {
           dsMau: synced.dsMau,
           phanCong: synced.phanCong,
           tongSLThucTe: synced.tongSLThucTe,
+          ...(nextTrangThai !== lc.trangThai ? { trangThai: nextTrangThai } : {}),
         },
         user!
       )

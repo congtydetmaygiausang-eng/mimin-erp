@@ -145,8 +145,8 @@ export function countStageWaitingQC<T extends Pick<LenhCat, "trangThai">>(
 /**
  * Quy tắc lọc hiển thị tại màn hình Lệnh cắt (`/lenh-cat/`):
  * - `DA_AN`: chỉ hiện lệnh đã ẩn (`daAn === true`).
- * - `ALL`: danh sách lệnh cắt đang xử lý tại mục Lệnh cắt — tự động ẩn lệnh
- *   `HoanThanh` (đã sang tab `Hoàn thành`) và lệnh `ChuyenTiep` (đã sang tab `Chuyển tiếp`).
+ * - `ALL` (`Tất cả`): hiển thị toàn bộ các lệnh chưa ẩn (`Nhap`, `DaTao`, `ChuyenTiep`,
+ *   `DangCat`, `HoanThanh`) để số lượng ở tab `Tất cả` khớp 100% với tổng các tab trạng thái.
  * - Các tab trạng thái cụ thể (`HoanThanh`, `Nhap`, `DaTao`, `DangCat`, `ChuyenTiep`):
  *   hiển thị đúng các lệnh chưa ẩn có trạng thái tương ứng.
  */
@@ -156,8 +156,6 @@ export function shouldShowLenhCatInTab(
 ): boolean {
   if (filterTab === "DA_AN") return !!lc.daAn;
   if (lc.daAn) return false;
-  if (filterTab === "ALL") {
-    return lc.trangThai !== "HoanThanh" && lc.trangThai !== "ChuyenTiep";
-  }
+  if (filterTab === "ALL") return true;
   return lc.trangThai === filterTab;
 }

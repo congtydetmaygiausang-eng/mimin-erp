@@ -82,18 +82,16 @@ export function getStageCardSavedState(args: {
     const pcId = pc?.id || "cat";
     const sizeSum = sumSizes(mau?.tyLeSizeChiTiet?.[pcId]);
     const slThucTe = Number(mau?.slThucTe) || 0;
-    if (entry) {
+    const entryQty = Number(entry?.soLuongDat) || 0;
+    const realQty = entryQty || sizeSum || slThucTe;
+    if (realQty > 0) {
       return {
         saved: true,
         fromPrevStageOnly: false,
-        soLuongDat: Number(entry.soLuongDat) || sizeSum || slThucTe,
-        soLuongNhan: Number(entry.soLuongNhan) || sizeSum || slThucTe,
-        soLuongLoi: Number(entry.soLuongLoi) || 0,
+        soLuongDat: realQty,
+        soLuongNhan: Number(entry?.soLuongNhan) || realQty,
+        soLuongLoi: Number(entry?.soLuongLoi) || 0,
       };
-    }
-    if (sizeSum > 0 || slThucTe > 0) {
-      const qty = sizeSum || slThucTe;
-      return { saved: true, fromPrevStageOnly: false, soLuongDat: qty, soLuongNhan: qty, soLuongLoi: 0 };
     }
     return { saved: false, fromPrevStageOnly: false, soLuongDat: 0, soLuongNhan: 0, soLuongLoi: 0 };
   }

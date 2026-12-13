@@ -7,6 +7,7 @@ import {
   getLenhCatStatusSelectClasses,
   isOrderMissingDiagram,
   isOrderUrgentOrOverdue,
+  resolveConsistentLenhCatStatus,
   resolveLoaiSPInfo,
   summarizeLenhCatWorkflowProgress,
 } from "./lenh-cat-list-helpers";
@@ -141,7 +142,48 @@ test("summarizeLenhCatWorkflowProgress loai bo nhap_kho, sap xep dung quy trinh 
   const doneSummary = summarizeLenhCatWorkflowProgress(doneOrder);
   assert.equal(doneSummary.percent, 100);
   assert.equal(doneSummary.statusKind, "hoan_tat");
-  assert.equal(doneSummary.currentLabel, "Hoàn tất");
+  assert.equal(doneSummary.currentLabel, "Hoàn tất toàn bộ");
+});
+
+test("resolveConsistentLenhCatStatus va summarizeLenhCatWorkflowProgress phan biet ro Ban nhap / Chuyen tiep / Dang lam / Hoan thanh", () => {
+  const draftOrder = makeOrder({
+    trangThai: "Nhap",
+    phanCong: [
+      makeStage({ id: "cat", tenCongDoan: "Tổ Cắt", trangThaiCD: "cho_giao" }),
+      makeStage({ id: "in_theu", tenCongDoan: "In / Thêu", trangThaiCD: "cho_giao" }),
+    ],
+  });
+  assert.equal(resolveConsistentLenhCatStatus(draftOrder), "Nhap");
+  assert.equal(summarizeLenhCatWorkflowProgress(draftOrder).currentLabel, "Chưa chuyển (Cắt)");
+
+  const forwardedWaitingCut = makeOrder({
+    trangThai: "ChuyenTiep",
+    phanCong: draftOrder.phanCong,
+  });
+  assert.equal(resolveConsistentLenhCatStatus(forwardedWaitingCut), "ChuyenTiep");
+  assert.equal(summarizeLenhCatWorkflowProgress(forwardedWaitingCut).currentLabel, "Đã chuyển Cắt · Chờ nhận");
+
+  const stuckDraftWithProgress = makeOrder({
+    trangThai: "Nhap",
+    tongSLThucTe: 750,
+    phanCong: [
+      makeStage({ id: "cat", tenCongDoan: "Tổ Cắt", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750 }),
+      makeStage({ id: "in_theu", tenCongDoan: "In / Thêu", trangThaiCD: "cho_giao" }),
+    ],
+  });
+  assert.equal(resolveConsistentLenhCatStatus(stuckDraftWithProgress), "DangCat");
+  assert.equal(summarizeLenhCatWorkflowProgress(stuckDraftWithProgress).currentLabel, "Xong Cắt → Chờ In/Thêu");
+
+  const allDoneStillDangCat = makeOrder({
+    trangThai: "DangCat",
+    phanCong: [
+      makeStage({ id: "cat", tenCongDoan: "Tổ Cắt", trangThaiCD: "hoan_thanh" }),
+      makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", trangThaiCD: "hoan_thanh" }),
+      makeStage({ id: "nhap_kho", tenCongDoan: "Nhập kho", trangThaiCD: "cho_giao" }),
+    ],
+  });
+  assert.equal(resolveConsistentLenhCatStatus(allDoneStillDangCat), "HoanThanh");
+  assert.equal(summarizeLenhCatWorkflowProgress(allDoneStillDangCat).currentLabel, "Hoàn tất toàn bộ");
 });
 
 test("summarizeLenhCatWorkflowProgress uu tien bao loi co_loi va cho_qc", () => {
