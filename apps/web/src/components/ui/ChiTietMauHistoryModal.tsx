@@ -10,6 +10,7 @@ import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches } from "@/lib/bo-delivery-status";
 import { applyStageColorEntries, filterMeaningfulStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
+import { computeStageColorEntryProgress, getStageCardSavedState } from "@/lib/stage-color-progress";
 import { BoComponentPill } from "./BoComponentCards";
 import type { ChiTietMauInput } from "./KhaiBaoSoLuongTheoMau";
 
@@ -171,6 +172,20 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const nextMauIndex = (!isLastMau && currentMauIndex >= 0) ? currentMauIndex + 1 : -1;
   const nextMau = nextMauIndex >= 0 ? lc.dsMau?.[nextMauIndex] : null;
   const primaryPC = transferTargetStagePC || currentPCs[0];
+  const isQcMode = historyStage === "qc";
+  const resolvedProgressStage =
+    historyStage ||
+    (currentPCs[0] && productionStageRank(currentPCs[0]) === 0
+      ? "cat"
+      : currentPCs[0] && isInTheuStage(currentPCs[0])
+      ? "in-theu"
+      : "may");
+  const colorProgress = computeStageColorEntryProgress({
+    lc,
+    stage: resolvedProgressStage,
+    checkPCs: currentPCs,
+  });
+  const currentColorProgress = currentMauIndex >= 0 ? colorProgress.perColor[currentMauIndex] : undefined;
 
   const buildDraftEntries = () =>
     currentPCs.map(pc => {
@@ -187,6 +202,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
           soLuongDat,
           soLuongLoi: Math.max(0, soLuongNhan - soLuongDat),
           sizes,
+          ...(isQcMode ? { qcSaved: true } : {}),
         },
       };
     });
@@ -290,6 +306,18 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   };
   const handleSaveAndClose = () => saveAndNavigate(false);
   const handleSaveAndNext = () => saveAndNavigate(true);
+  const handleJumpToColor = async (targetMau: MauVai, targetIdx: number) => {
+    if (!onNextColor || targetIdx === currentMauIndex || saving) return;
+    if (hasEditedCurrent) {
+      setSaving(true);
+      try {
+        if (!await handleSaveAll({ background: true })) return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    onNextColor(targetMau, targetIdx);
+  };
 
   const handleSaveAndTransfer = async () => {
     if (saving || !onCompleteStage || !transferPC) return;
@@ -373,9 +401,29 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
               )}
             </div>
             <div className="flex flex-col">
-              <span className="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-0.5">
-                Chi tiết màu{currentMauIndex >= 0 && (lc.dsMau?.length || 0) > 1 ? ` (${currentMauIndex + 1}/${lc.dsMau?.length})` : ""}
-              </span>
+              <div className="flex items-center flex-wrap gap-2 mb-0.5">
+                <span className="text-[10px] uppercase font-black tracking-widest text-slate-400">
+                  Chi tiết màu{currentMauIndex >= 0 && (lc.dsMau?.length || 0) > 1 ? ` (${currentMauIndex + 1}/${lc.dsMau?.length})` : ""}
+                </span>
+                {colorProgress.totalColors > 0 && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                      colorProgress.status === "complete"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : colorProgress.status === "partial"
+                        ? "bg-amber-50 text-amber-700 border-amber-200"
+                        : "bg-slate-100 text-slate-600 border-slate-200"
+                    }`}
+                  >
+                    {colorProgress.status === "complete" && <CheckCircle2 className="w-3 h-3" />}
+                    {colorProgress.status === "complete"
+                      ? `Đã nhập đủ ${colorProgress.enteredColorsCount}/${colorProgress.totalColors} màu`
+                      : colorProgress.enteredColorsCount > 0
+                      ? `Đã nhập ${colorProgress.enteredColorsCount}/${colorProgress.totalColors} màu`
+                      : `Chưa nhập SL (0/${colorProgress.totalColors} màu)`}
+                  </span>
+                )}
+              </div>
               <h2 className="text-[22px] md:text-2xl font-black text-slate-800 leading-none mb-2">
                 <span className="bg-gradient-to-r from-teal-600 to-sky-600 bg-clip-text text-transparent drop-shadow-sm">
                   {(mau.ten || "").trim() || `Màu #${resolvedMauIndex + 1} (chưa đặt tên)`}
@@ -384,6 +432,24 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
               <div className="flex items-center flex-wrap gap-2 text-[10px] md:text-sm font-bold tracking-wide">
                 <span className="bg-slate-50 text-slate-600 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-slate-200 shadow-sm">Mã vải: <span className="text-slate-800">{mau.maVai || "---"}</span></span>
                 <span className="bg-sky-50 text-sky-700 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-sky-100 shadow-sm">Lệnh: {lc.id}</span>
+                {currentColorProgress?.entered ? (
+                  <span
+                    className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-emerald-200 shadow-sm"
+                    title="Số lượng của màu này đã được lưu trước đó. Anh có thể xem lại hoặc sửa nếu cần."
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    Đã nhập SL màu này ({currentColorProgress.totalDat.toLocaleString()} Đạt)
+                  </span>
+                ) : currentColorProgress?.partial ? (
+                  <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-700 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-amber-200 shadow-sm">
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    Đã nhập {currentColorProgress.savedStageCount}/{currentColorProgress.expectedStageCount} khâu của màu này
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 bg-amber-50/70 text-amber-700 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-amber-200/80 shadow-sm">
+                    Chưa lưu SL màu này
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -391,6 +457,67 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Thanh tiến độ các màu (nhận biết ngay màu nào đã nhập / chưa nhập) */}
+        {(lc.dsMau?.length || 0) > 1 && (
+          <div className="px-6 py-2.5 bg-slate-50/90 border-b border-slate-100 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0">
+              Các màu:
+            </span>
+            {lc.dsMau!.map((colorItem, cIdx) => {
+              const itemProgress = colorProgress.perColor[cIdx];
+              const isActive = cIdx === currentMauIndex;
+              const isEntered = Boolean(itemProgress?.entered);
+              const isPartial = Boolean(itemProgress?.partial);
+              const label = (colorItem.ten || "").trim() || `Màu #${cIdx + 1}`;
+              return (
+                <button
+                  key={`${label}-${cIdx}`}
+                  type="button"
+                  disabled={saving || !onNextColor}
+                  onClick={() => void handleJumpToColor(colorItem, cIdx)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold border transition shrink-0 ${
+                    isActive
+                      ? isEntered
+                        ? "bg-emerald-600 text-white border-emerald-600 shadow-sm ring-2 ring-emerald-200"
+                        : "bg-teal-600 text-white border-teal-600 shadow-sm ring-2 ring-teal-200"
+                      : isEntered
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
+                      : isPartial
+                      ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
+                      : "bg-white text-slate-600 border-slate-200 hover:border-teal-300"
+                  } ${onNextColor ? "cursor-pointer" : "cursor-default"}`}
+                  title={
+                    isEntered
+                      ? `${label}: Đã nhập SL (${itemProgress.totalDat.toLocaleString()} Đạt)`
+                      : isPartial
+                      ? `${label}: Mới nhập ${itemProgress.savedStageCount}/${itemProgress.expectedStageCount} vế`
+                      : `${label}: Chưa nhập SL`
+                  }
+                >
+                  {isEntered ? (
+                    <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-white" : "text-emerald-600"}`} />
+                  ) : (
+                    <span className={`text-[10px] font-mono ${isActive ? "text-white/90" : "text-slate-400"}`}>
+                      {cIdx + 1}.
+                    </span>
+                  )}
+                  <span className="max-w-[120px] truncate">{label}</span>
+                  {isEntered && (
+                    <span className={`text-[10px] font-mono ${isActive ? "text-emerald-100" : "text-emerald-700"}`}>
+                      ({itemProgress.totalDat.toLocaleString()})
+                    </span>
+                  )}
+                  {isPartial && !isActive && (
+                    <span className="text-[10px] font-mono text-amber-700">
+                      ({itemProgress.savedStageCount}/{itemProgress.expectedStageCount})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -649,7 +776,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                             )}
                           </div>
                           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">{pc.nguoiTen || "Chưa giao"}</div>
-                          <div className="mt-2 flex items-center gap-2">
+                          <div className="mt-2 flex items-center flex-wrap gap-2">
                             <span className="px-2.5 py-0.5 rounded border border-teal-200/60 bg-teal-50 text-teal-700 text-[10px] font-black uppercase tracking-widest shadow-sm">
                               Màu: {(mau.ten || "").trim() || `#${resolvedMauIndex + 1}`}
                             </span>
@@ -658,6 +785,44 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                                 <CheckCircle2 className="w-3 h-3" /> HOÀN THÀNH
                               </span>
                             )}
+                            {(() => {
+                              const cardSaved = getStageCardSavedState({
+                                pc,
+                                mau,
+                                mauIdx: resolvedMauIndex,
+                                tenMau: mau.ten || "",
+                                isQcMode,
+                              });
+                              if (cardSaved.saved && !isHoanThanh) {
+                                return (
+                                  <span className="px-2.5 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase tracking-widest flex items-center gap-1">
+                                    <CheckCircle2 className="w-3 h-3" /> Đã nhập SL ({cardSaved.soLuongDat.toLocaleString()} Đạt)
+                                  </span>
+                                );
+                              }
+                              if (!cardSaved.saved && cardSaved.fromPrevStageOnly) {
+                                return (
+                                  <span className="px-2.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-black uppercase tracking-widest">
+                                    Tổ May giao {cardSaved.soLuongDat.toLocaleString()} · QC chưa lưu
+                                  </span>
+                                );
+                              }
+                              if (!cardSaved.saved && isInTheuStage(pc)) {
+                                return (
+                                  <span className="px-2.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-700 text-[10px] font-black uppercase tracking-widest">
+                                    Tự điền từ Cắt · Chưa lưu
+                                  </span>
+                                );
+                              }
+                              if (!cardSaved.saved) {
+                                return (
+                                  <span className="px-2.5 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-600 text-[10px] font-black uppercase tracking-widest">
+                                    Chưa nhập SL
+                                  </span>
+                                );
+                              }
+                              return null;
+                            })()}
                           </div>
                         </div>
                         
