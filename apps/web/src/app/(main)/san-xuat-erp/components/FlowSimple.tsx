@@ -747,6 +747,19 @@ function SoiNhapKho({ user }: { user: any }) {
   const nccs = useMemo(() => danhBa.filter((n) => thuocNhomSanXuatVai(n, "soi")), [danhBa]);
 
   const [kho, setKho] = useState<KhoItem[]>([]);
+  const [lichSuSoi, setLichSuSoi] = useState<Array<{
+    id: string;
+    ngay: string;
+    loai: string;
+    ma_vt: string;
+    ten_vt: string;
+    so_luong: number;
+    don_vi: string;
+    don_gia: number;
+    thanh_tien: number;
+    nguoi_thuc_hien?: string;
+    ghi_chu?: string;
+  }>>([]);
   const [nccId, setNccId] = useState("");
   const [danhSachSoi, setDanhSachSoi] = useState<SoiRow[]>([newSoiRow()]);
   const [anhChungTu, setAnhChungTu] = useState<UploadedFile[]>([]);
@@ -756,8 +769,12 @@ function SoiNhapKho({ user }: { user: any }) {
 
   const load = useCallback(async () => {
     if (!sb) return;
-    const { data } = await sb.from("kho").select("*").eq("loai", "Soi").order("ten_vt");
-    setKho(data || []);
+    const [khoRes, gdRes] = await Promise.all([
+      sb.from("kho").select("*").eq("loai", "Soi").order("ten_vt"),
+      sb.from("giao_dich_kho").select("*").eq("loai_kho", "Soi").order("ngay", { ascending: false }).limit(200),
+    ]);
+    setKho(khoRes.data || []);
+    setLichSuSoi(gdRes.data || []);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
@@ -801,13 +818,18 @@ function SoiNhapKho({ user }: { user: any }) {
     const ncc = nccs.find((n) => n.id === nccId);
     for (const soi of danhSachSoi) {
       const donGiaCoVat = soi.donGia * (1 + soi.vat / 100);
+      const noteParts = [
+        ncc ? `NCC: ${ncc.ten_ncc}` : "",
+        soi.soThung > 0 && soi.kgMoiThung > 0 ? `${soi.soThung} thùng × ${soi.kgMoiThung}kg` : "",
+        soi.vat > 0 ? `VAT ${soi.vat}%` : "",
+      ].filter(Boolean);
       const { error } = await sb.from("giao_dich_kho").insert({
         id: `GD-${uid()}`, ngay: new Date().toISOString(), loai: "NHAP", loai_kho: "Soi",
         ma_vt: soi.maLoSoi, ten_vt: `Sợi ${soi.loaiSoi}`,
         so_luong: soi.soKg, don_vi: "kg",
         don_gia: donGiaCoVat, thanh_tien: donGiaCoVat * soi.soKg,
         nguoi_thuc_hien: user?.email || "system",
-        ghi_chu: ncc ? `NCC: ${ncc.ten_ncc}` : "",
+        ghi_chu: noteParts.join(" | "),
       });
       if (error) { toast.error(error.message); setLoading(false); return; }
       const { data: existing, error: selErr } = await sb.from("kho").select("ton_kho,don_gia").eq("sku", soi.maLoSoi).maybeSingle();
@@ -944,60 +966,213 @@ function SoiNhapKho({ user }: { user: any }) {
             <DataViewToggle onChange={setViewMode} />
           </div>
         </div>
-        {kho.length === 0 ? <p className="py-3 text-center text-xs opacity-60">Chưa có sợi trong kho.</p> : viewMode === "card" ? (
-          <EntityCardGrid cols={4}>
-            {kho.map((item) => (
-              <div key={item.sku} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:shadow-md hover:border-teal-400 transition-all">
-                <div className="flex items-start justify-between gap-1">
-                  <div className="tabular-nums font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{item.sku}</div>
-                  <div className="flex shrink-0 gap-1">
-                    <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
-                      className="rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100">✏️</button>
-                    <button onClick={() => deleteKho(item.sku)}
-                      className="rounded px-1.5 py-0.5 text-[11px] text-rose-500 hover:bg-rose-50">🗑️</button>
-                  </div>
-                </div>
-                <div className="mt-2 text-sm font-bold text-slate-800">{item.ten_vt}</div>
-                <div className="mt-2 flex items-center justify-between text-xs">
-                  <span className="text-slate-400">Giá bình quân</span>
-                  <span className="tabular-nums font-semibold text-slate-700">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString()}đ/kg` : "—"}</span>
-                </div>
-                <div className="mt-3 rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 text-right">
-                  <span className="text-lg font-extrabold tabular-nums text-teal-800">{item.ton_kho.toLocaleString()}</span>
-                  <span className="ml-1 text-xs font-semibold text-teal-600">{item.dvt}</span>
-                </div>
-              </div>
-            ))}
-          </EntityCardGrid>
+        {(() => {
+          const statsBySku = new Map<string, {
+            tongNhapKg: number;
+            tongXuatKg: number;
+            tongTienNhap: number;
+            soDon: number;
+            ncc: string;
+            ngayGanNhat: string;
+            nguoiNhap: string;
+            ghiChuGanNhat: string;
+          }>();
+          for (const tx of lichSuSoi) {
+            const key = String(tx.ma_vt || "").trim().toUpperCase();
+            if (!key) continue;
+            const prev = statsBySku.get(key) || {
+              tongNhapKg: 0,
+              tongXuatKg: 0,
+              tongTienNhap: 0,
+              soDon: 0,
+              ncc: "",
+              ngayGanNhat: "",
+              nguoiNhap: "",
+              ghiChuGanNhat: "",
+            };
+            const sl = Number(tx.so_luong) || 0;
+            const tt = Number(tx.thanh_tien) || 0;
+            if (String(tx.loai).toUpperCase() === "NHAP") {
+              prev.tongNhapKg += sl;
+              prev.tongTienNhap += tt;
+              prev.soDon += 1;
+            } else {
+              prev.tongXuatKg += sl;
+            }
+            if (!prev.ngayGanNhat || (tx.ngay && tx.ngay > prev.ngayGanNhat)) {
+              prev.ngayGanNhat = tx.ngay || "";
+              prev.nguoiNhap = tx.nguoi_thuc_hien || "";
+              prev.ghiChuGanNhat = tx.ghi_chu || "";
+              const m = String(tx.ghi_chu || "").match(/NCC:\s*([^|]+)/i);
+              if (m?.[1]) prev.ncc = m[1].trim();
+            }
+            statsBySku.set(key, prev);
+          }
+
+          if (kho.length === 0) {
+            return <p className="py-3 text-center text-xs opacity-60">Chưa có sợi trong kho.</p>;
+          }
+
+          if (viewMode === "card") {
+            return (
+              <EntityCardGrid cols={4}>
+                {kho.map((item) => {
+                  const st = statsBySku.get(String(item.sku || "").trim().toUpperCase());
+                  return (
+                    <div key={item.sku} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm hover:shadow-md hover:border-teal-400 transition-all">
+                      <div className="flex items-start justify-between gap-1">
+                        <div className="tabular-nums font-bold text-xs bg-slate-100 px-2 py-0.5 rounded-md text-slate-700 border border-slate-200">{item.sku}</div>
+                        <div className="flex shrink-0 gap-1">
+                          <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100">✏️</button>
+                          <button onClick={() => deleteKho(item.sku)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-rose-500 hover:bg-rose-50">🗑️</button>
+                        </div>
+                      </div>
+                      <div className="mt-2 text-sm font-bold text-slate-800">{item.ten_vt}</div>
+                      <div className="mt-2 space-y-1 text-xs text-slate-600 border-t border-slate-100 pt-2">
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">NCC gần nhất</span>
+                          <span className="font-semibold text-right truncate max-w-[150px]">{st?.ncc || "—"}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Giá bình quân</span>
+                          <span className="tabular-nums font-semibold text-slate-700">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString("vi-VN")}đ/kg` : "—"}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Đã nhập / Xuất</span>
+                          <span className="tabular-nums font-semibold">
+                            <span className="text-emerald-700">{(st?.tongNhapKg || 0).toLocaleString("vi-VN")}</span>
+                            {" / "}
+                            <span className="text-amber-700">{(st?.tongXuatKg || 0).toLocaleString("vi-VN")}</span> kg
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Tổng tiền nhập</span>
+                          <span className="tabular-nums font-bold text-slate-800">{st?.tongTienNhap ? `${Math.round(st.tongTienNhap).toLocaleString("vi-VN")}đ` : "—"}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Cập nhật gần nhất</span>
+                          <span className="tabular-nums">{st?.ngayGanNhat ? new Date(st.ngayGanNhat).toLocaleDateString("vi-VN") : "—"}</span>
+                        </div>
+                        {st?.soDon ? (
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-400">Số phiếu nhập</span>
+                            <span className="font-bold text-teal-700">{st.soDon} phiếu</span>
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="mt-3 rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 flex items-center justify-between">
+                        <span className="text-xs font-bold text-teal-700">Tồn kho</span>
+                        <div>
+                          <span className="text-lg font-extrabold tabular-nums text-teal-800">{(item.ton_kho || 0).toLocaleString("vi-VN")}</span>
+                          <span className="ml-1 text-xs font-semibold text-teal-600">{item.dvt}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </EntityCardGrid>
+            );
+          }
+
+          return (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm min-w-[920px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-500 whitespace-nowrap">
+                    <th className="px-3 py-2.5">Mã SKU</th>
+                    <th className="px-3 py-2.5">Tên sợi</th>
+                    <th className="px-3 py-2.5">NCC gần nhất</th>
+                    <th className="px-3 py-2.5 text-center">Số phiếu</th>
+                    <th className="px-3 py-2.5 text-right">Đã nhập</th>
+                    <th className="px-3 py-2.5 text-right">Đã xuất</th>
+                    <th className="px-3 py-2.5 text-right">Giá bình quân</th>
+                    <th className="px-3 py-2.5 text-right">Tổng tiền nhập</th>
+                    <th className="px-3 py-2.5 text-center">Ngày gần nhất</th>
+                    <th className="px-3 py-2.5 text-right">Tồn kho</th>
+                    <th className="px-3 py-2.5 w-16"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {kho.map((item) => {
+                    const st = statsBySku.get(String(item.sku || "").trim().toUpperCase());
+                    return (
+                      <tr key={item.sku} className="border-b border-slate-50 last:border-0 hover:bg-blue-50/40 whitespace-nowrap">
+                        <td className="px-3 py-2.5 font-mono font-bold text-blue-700">{item.sku}</td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-700">{item.ten_vt}</td>
+                        <td className="px-3 py-2.5 text-xs text-slate-600">{st?.ncc || "—"}</td>
+                        <td className="px-3 py-2.5 text-center font-bold text-teal-700">{st?.soDon || 0}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700 font-semibold">{(st?.tongNhapKg || 0).toLocaleString("vi-VN")} kg</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-amber-700 font-semibold">{(st?.tongXuatKg || 0).toLocaleString("vi-VN")} kg</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString("vi-VN")}đ/kg` : "—"}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums font-bold text-slate-800">{st?.tongTienNhap ? `${Math.round(st.tongTienNhap).toLocaleString("vi-VN")}đ` : "—"}</td>
+                        <td className="px-3 py-2.5 text-center text-xs tabular-nums text-slate-500">{st?.ngayGanNhat ? new Date(st.ngayGanNhat).toLocaleDateString("vi-VN") : "—"}</td>
+                        <td className="px-3 py-2.5 text-right font-extrabold tabular-nums text-blue-800">{(item.ton_kho || 0).toLocaleString("vi-VN")} {item.dvt}</td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex justify-end gap-1">
+                            <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
+                              className="rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100">✏️</button>
+                            <button onClick={() => deleteKho(item.sku)}
+                              className="rounded px-1.5 py-0.5 text-xs text-rose-500 hover:bg-rose-50">🗑️</button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* Lịch sử chi tiết từng đơn sợi đã nhập / xuất */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="font-bold text-slate-800">📋 Lịch sử đơn sợi chi tiết ({lichSuSoi.length} phiếu)</h3>
+        </div>
+        {lichSuSoi.length === 0 ? (
+          <p className="py-4 text-center text-xs text-slate-400">Chưa có giao dịch nhập/xuất sợi nào.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-xs sm:text-sm min-w-[1000px]">
               <thead>
-                <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-500">
-                  <th className="px-3 py-2">Mã SKU</th>
-                  <th className="px-3 py-2">Tên sợi</th>
-                  <th className="px-3 py-2 text-right">Giá bình quân</th>
-                  <th className="px-3 py-2 text-right">Tồn kho</th>
-                  <th className="px-3 py-2 w-16"></th>
+                <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-bold text-slate-600 whitespace-nowrap">
+                  <th className="px-3 py-2.5">Mã phiếu</th>
+                  <th className="px-3 py-2.5">Ngày</th>
+                  <th className="px-3 py-2.5 text-center">Loại</th>
+                  <th className="px-3 py-2.5">Mã lô / SKU</th>
+                  <th className="px-3 py-2.5">Tên sợi</th>
+                  <th className="px-3 py-2.5 text-right">Số lượng</th>
+                  <th className="px-3 py-2.5 text-right">Đơn giá (có VAT)</th>
+                  <th className="px-3 py-2.5 text-right">Thành tiền</th>
+                  <th className="px-3 py-2.5">Người thực hiện</th>
+                  <th className="px-3 py-2.5">NCC &amp; Quy cách</th>
                 </tr>
               </thead>
               <tbody>
-                {kho.map((item) => (
-                  <tr key={item.sku} className="border-b border-slate-50 last:border-0 hover:bg-blue-50/40">
-                    <td className="px-3 py-2.5 font-mono font-bold text-blue-700">{item.sku}</td>
-                    <td className="px-3 py-2.5 text-slate-600">{item.ten_vt}</td>
-                    <td className="px-3 py-2.5 text-right text-slate-500">{item.don_gia ? `${Math.round(item.don_gia).toLocaleString()}đ/kg` : "—"}</td>
-                    <td className="px-3 py-2.5 text-right font-bold text-blue-800">{item.ton_kho.toLocaleString()} {item.dvt}</td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex justify-end gap-1">
-                        <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
-                          className="rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100">✏️</button>
-                        <button onClick={() => deleteKho(item.sku)}
-                          className="rounded px-1.5 py-0.5 text-xs text-rose-500 hover:bg-rose-50">🗑️</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {lichSuSoi.map((tx) => {
+                  const isNhap = String(tx.loai).toUpperCase() === "NHAP";
+                  return (
+                    <tr key={tx.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/80 whitespace-nowrap">
+                      <td className="px-3 py-2 font-mono text-xs font-bold text-slate-600">{tx.id}</td>
+                      <td className="px-3 py-2 text-xs tabular-nums text-slate-500">{tx.ngay ? new Date(tx.ngay).toLocaleString("vi-VN") : "—"}</td>
+                      <td className="px-3 py-2 text-center">
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${isNhap ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`}>
+                          {isNhap ? "NHẬP" : "XUẤT"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 font-mono font-bold text-blue-700">{tx.ma_vt}</td>
+                      <td className="px-3 py-2 font-semibold text-slate-800">{tx.ten_vt}</td>
+                      <td className="px-3 py-2 text-right font-bold tabular-nums">{(Number(tx.so_luong) || 0).toLocaleString("vi-VN")} {tx.don_vi || "kg"}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-slate-600">{tx.don_gia ? `${Math.round(Number(tx.don_gia)).toLocaleString("vi-VN")}đ` : "—"}</td>
+                      <td className="px-3 py-2 text-right font-bold tabular-nums text-teal-800">{tx.thanh_tien ? `${Math.round(Number(tx.thanh_tien)).toLocaleString("vi-VN")}đ` : "—"}</td>
+                      <td className="px-3 py-2 text-xs text-slate-500">{tx.nguoi_thuc_hien || "—"}</td>
+                      <td className="px-3 py-2 text-xs text-slate-600 max-w-xs truncate">{tx.ghi_chu || "—"}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1068,35 +1243,87 @@ function SoiKeHoach({ user }: { user: any }) {
   const [form, setForm] = useState({ tenSoi: "", loaiSoi: "", soKgDuKien: "", nccDuKien: "", ngayDuKien: "", ghiChu: "" });
   const f = (k: keyof typeof form) => (v: string) => setForm((p) => ({ ...p, [k]: v }));
 
+  const LOCAL_KHS_KEY = "mimin_ke_hoach_soi_local_v1";
+  const readLocalKHS = (): KeHoachSoi[] => {
+    if (typeof window === "undefined") return [];
+    try { return JSON.parse(localStorage.getItem(LOCAL_KHS_KEY) || "[]") as KeHoachSoi[]; } catch { return []; }
+  };
+  const writeLocalKHS = (rows: KeHoachSoi[]) => {
+    if (typeof window === "undefined") return;
+    localStorage.setItem(LOCAL_KHS_KEY, JSON.stringify(rows));
+  };
+  const isMissingTableErr = (err?: { code?: string; message?: string } | null) =>
+    Boolean(err && (err.code === "PGRST205" || /could not find the table|does not exist/i.test(err.message || "")));
+
   const load = useCallback(async () => {
-    if (!sb) return;
+    if (!sb) { setPlans(readLocalKHS()); return; }
     const { data, error } = await sb.from("ke_hoach_soi").select("*").order("ngay_tao", { ascending: false });
-    if (!error) setPlans(data || []);
+    if (error) {
+      if (isMissingTableErr(error)) setPlans(readLocalKHS());
+      return;
+    }
+    setPlans(data || []);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
 
   const tao = async () => {
-    if (!sb) return;
     if (!form.tenSoi || !form.soKgDuKien) { toast.error("Nhập tên sợi và số kg dự kiến"); return; }
-    const { error } = await sb.from("ke_hoach_soi").insert({
+    const newRow = {
       id: `KHS-${Date.now().toString(36).toUpperCase()}`,
       ten_soi: form.tenSoi, loai_soi: form.loaiSoi,
       so_kg_du_kien: parseFloat(form.soKgDuKien),
       ncc_du_kien: form.nccDuKien, ngay_du_kien: form.ngayDuKien || null,
       ghi_chu: form.ghiChu, trang_thai: "Cho", nguoi_tao: user?.email || "system",
-    });
-    if (error) { toast.error(error.message); return; }
+      ngay_tao: new Date().toISOString(),
+    };
+    if (!sb) {
+      const next = [newRow as unknown as KeHoachSoi, ...readLocalKHS()];
+      writeLocalKHS(next); setPlans(next);
+    } else {
+      const { error } = await sb.from("ke_hoach_soi").insert({
+        id: newRow.id, ten_soi: newRow.ten_soi, loai_soi: newRow.loai_soi,
+        so_kg_du_kien: newRow.so_kg_du_kien, ncc_du_kien: newRow.ncc_du_kien,
+        ngay_du_kien: newRow.ngay_du_kien, ghi_chu: newRow.ghi_chu,
+        trang_thai: newRow.trang_thai, nguoi_tao: newRow.nguoi_tao,
+      });
+      if (error) {
+        if (isMissingTableErr(error)) {
+          const next = [newRow as unknown as KeHoachSoi, ...readLocalKHS()];
+          writeLocalKHS(next); setPlans(next);
+          toast.success("Đã lưu tạm kế hoạch sợi (chạy SQL tạo bảng ke_hoach_soi trên Supabase để đồng bộ online)");
+          setForm({ tenSoi: "", loaiSoi: "", soKgDuKien: "", nccDuKien: "", ngayDuKien: "", ghiChu: "" });
+          setShowForm(false);
+          return;
+        }
+        toast.error(error.message);
+        return;
+      }
+      await load();
+    }
     toast.success("Đã tạo kế hoạch sợi");
     setForm({ tenSoi: "", loaiSoi: "", soKgDuKien: "", nccDuKien: "", ngayDuKien: "", ghiChu: "" });
-    setShowForm(false); await load();
+    setShowForm(false);
   };
 
   const capNhatTT = async (id: string, tt: string) => {
-    if (!sb) return;
-    await sb.from("ke_hoach_soi").update({ trang_thai: tt }).eq("id", id);
+    if (!sb) {
+      const next = readLocalKHS().map((p) => (p.id === id ? { ...p, trang_thai: tt } : p));
+      writeLocalKHS(next); setPlans(next);
+      toast.success(tt === "DangMua" ? "Đã đặt mua sợi" : "Đã xác nhận nhận sợi");
+      return;
+    }
+    const { error } = await sb.from("ke_hoach_soi").update({ trang_thai: tt }).eq("id", id);
+    if (error && isMissingTableErr(error)) {
+      const next = readLocalKHS().map((p) => (p.id === id ? { ...p, trang_thai: tt } : p));
+      writeLocalKHS(next); setPlans(next);
+    } else if (error) {
+      toast.error(error.message);
+      return;
+    } else {
+      await load();
+    }
     toast.success(tt === "DangMua" ? "Đã đặt mua sợi" : "Đã xác nhận nhận sợi");
-    await load();
   };
 
   const TT_LABEL: Record<string, string> = { Cho: "Chờ", DangMua: "Đang mua", DaMua: "Đã mua" };
