@@ -2,29 +2,35 @@
 import { useState, useEffect, useRef } from "react";
 import { Search, X, FileText, Users, Package, ShoppingCart, Scissors } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useSession } from "@/components/session-provider";
+import { canView, type Module } from "@/lib/permissions";
+import { usePermissionRevision } from "@/lib/use-permission-revision";
 
-const SEARCHABLE = [
-  { type: "page", label: "Dashboard",       href: "/dashboard/",     keywords: ["dashboard", "tổng quan", "trang chủ"], icon: FileText },
-  { type: "page", label: "Lệnh cắt",       href: "/lenh-cat/",      keywords: ["lệnh cắt", "cutting", "lsx", "m758"], icon: Scissors },
-  { type: "page", label: "Khách hàng",      href: "/khach-hang/",    keywords: ["khách hàng", "kh", "customer"], icon: Users },
-  { type: "page", label: "Nhân sự",         href: "/nhan-su/",       keywords: ["nhân sự", "nv", "employee"], icon: Users },
-  { type: "page", label: "Bảng lương",      href: "/bang-luong-auto/", keywords: ["bảng lương", "lương", "salary"], icon: FileText },
-  { type: "page", label: "Cảnh báo",        href: "/canh-bao/",      keywords: ["cảnh báo", "alert", "warning"], icon: FileText },
-  { type: "page", label: "Kho vải",         href: "/kho-vai-tinhmann/", keywords: ["kho vải", "vải", "kho"], icon: Package },
-  { type: "page", label: "Kho phụ liệu",    href: "/kho-phu-lieu/",  keywords: ["kho phụ liệu", "phụ liệu"], icon: Package },
-  { type: "page", label: "Kho thành phẩm",  href: "/kho-thanh-pham/", keywords: ["kho thành phẩm", "thành phẩm"], icon: Package },
-  { type: "page", label: "Master Data",     href: "/master-data/",   keywords: ["master data", "ncc", "kh sỉ"], icon: FileText },
-  { type: "page", label: "Gia công ngoài",  href: "/doi-tac-gia-cong/", keywords: ["gia công", "đối tác"], icon: Users },
-  { type: "page", label: "Đơn hàng",        href: "/don-hang/",      keywords: ["đơn hàng", "order"], icon: ShoppingCart },
-  { type: "page", label: "Báo cáo",         href: "/bao-cao/",       keywords: ["báo cáo", "report"], icon: FileText },
-  { type: "page", label: "Công nợ",         href: "/cong-no/",       keywords: ["công nợ", "debt"], icon: FileText },
+const SEARCHABLE: Array<{ type: string; label: string; href: string; permModule: Module; keywords: string[]; icon: typeof FileText }> = [
+  { type: "page", label: "Dashboard",       href: "/dashboard/",     permModule: "dashboard", keywords: ["dashboard", "tổng quan", "trang chủ"], icon: FileText },
+  { type: "page", label: "Lệnh cắt",       href: "/lenh-cat/",      permModule: "lenh-cat", keywords: ["lệnh cắt", "cutting", "lsx", "m758"], icon: Scissors },
+  { type: "page", label: "Khách hàng",      href: "/khach-hang/",    permModule: "khach-hang", keywords: ["khách hàng", "kh", "customer"], icon: Users },
+  { type: "page", label: "Nhân sự",         href: "/nhan-su/",       permModule: "nhan-su", keywords: ["nhân sự", "nv", "employee"], icon: Users },
+  { type: "page", label: "Bảng lương",      href: "/bang-luong-auto/", permModule: "bang-luong", keywords: ["bảng lương", "lương", "salary"], icon: FileText },
+  { type: "page", label: "Cảnh báo",        href: "/canh-bao/",      permModule: "bao-cao", keywords: ["cảnh báo", "alert", "warning"], icon: FileText },
+  { type: "page", label: "Kho vải",         href: "/kho-vai-tinhmann/", permModule: "kho-vai", keywords: ["kho vải", "vải", "kho"], icon: Package },
+  { type: "page", label: "Kho phụ liệu",    href: "/kho-phu-lieu/",  permModule: "kho-phu-lieu", keywords: ["kho phụ liệu", "phụ liệu"], icon: Package },
+  { type: "page", label: "Kho thành phẩm",  href: "/kho-thanh-pham/", permModule: "kho-thanh-pham", keywords: ["kho thành phẩm", "thành phẩm"], icon: Package },
+  { type: "page", label: "Master Data",     href: "/master-data/",   permModule: "nha-cung-cap", keywords: ["master data", "ncc", "kh sỉ"], icon: FileText },
+  { type: "page", label: "Gia công ngoài",  href: "/doi-tac-gia-cong/", permModule: "nha-cung-cap", keywords: ["gia công", "đối tác"], icon: Users },
+  { type: "page", label: "Đơn hàng",        href: "/don-hang/",      permModule: "don-hang", keywords: ["đơn hàng", "order"], icon: ShoppingCart },
+  { type: "page", label: "Báo cáo",         href: "/bao-cao/",       permModule: "bao-cao", keywords: ["báo cáo", "report"], icon: FileText },
+  { type: "page", label: "Công nợ",         href: "/cong-no/",       permModule: "cong-no-cong-doan", keywords: ["công nợ", "debt"], icon: FileText },
 ];
 
 export default function GlobalSearch() {
+  const { user } = useSession();
+  usePermissionRevision();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
+  const visibleSearchable = SEARCHABLE.filter((s) => canView(user?.role, s.permModule));
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -51,7 +57,7 @@ export default function GlobalSearch() {
   const normalizedQ = q.trim().toLowerCase();
   
   // Trọng số kết quả: Khớp tên (cao), Khớp từ khóa (vừa)
-  const scoredResults = SEARCHABLE.map(s => {
+  const scoredResults = visibleSearchable.map(s => {
     let score = 0;
     const labelLower = s.label.toLowerCase();
     
@@ -77,7 +83,7 @@ export default function GlobalSearch() {
   }).filter(s => s.score > 0)
     .sort((a, b) => b.score - a.score);
 
-  const results = normalizedQ === "" ? SEARCHABLE.slice(0, 6) : scoredResults.slice(0, 8);
+  const results = normalizedQ === "" ? visibleSearchable.slice(0, 6) : scoredResults.slice(0, 8);
 
   const handleSelect = (href: string) => {
     router.push(href);

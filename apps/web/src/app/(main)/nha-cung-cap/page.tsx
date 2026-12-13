@@ -44,6 +44,9 @@ import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { useNhaCungCap, type NhaCungCapModel } from "@/lib/data/nha-cung-cap-store";
 import { useKho } from "@/lib/data/kho-store";
+import { useSession } from "@/components/session-provider";
+import { canView } from "@/lib/permissions";
+import { usePermissionRevision } from "@/lib/use-permission-revision";
 
 // Extended UI model for NCC
 type NCC = {
@@ -161,6 +164,9 @@ const NGAN_HANG_POPULAR = [
 ];
 
 export default function NhaCungCapPage() {
+  const { user } = useSession();
+  usePermissionRevision();
+  const canViewCongNoTong = canView(user?.role, "cong-no-tong");
   const { list: rawList, themNCC, suaNCC, xoaNCC, loading } = useNhaCungCap();
   const { giaoDich } = useKho();
 
@@ -361,14 +367,16 @@ export default function NhaCungCapPage() {
                 <FileText className="w-4 h-4 text-teal-200" />
                 Xuất CSV
               </button>
-              <Link
-                href="/nha-cung-cap/cong-no-tong"
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs md:text-sm backdrop-blur-md transition-all active:scale-95 shadow-sm"
-              >
-                <Wallet className="w-4 h-4 text-teal-200" />
-                Sổ Công Nợ
-                <ArrowUpRight className="w-3.5 h-3.5 text-teal-300" />
-              </Link>
+              {canViewCongNoTong && (
+                <Link
+                  href="/nha-cung-cap/cong-no-tong"
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs md:text-sm backdrop-blur-md transition-all active:scale-95 shadow-sm"
+                >
+                  <Wallet className="w-4 h-4 text-teal-200" />
+                  Sổ Công Nợ
+                  <ArrowUpRight className="w-3.5 h-3.5 text-teal-300" />
+                </Link>
+              )}
               <button
                 onClick={() => setShowForm({ mode: "add" })}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-teal-50 text-teal-800 font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer"

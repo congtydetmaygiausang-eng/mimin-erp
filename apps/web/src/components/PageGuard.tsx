@@ -53,6 +53,7 @@ const ROUTE_TO_MODULE: { match: string; module: Module }[] = [
   { match: "/khach-hang",      module: "khach-hang" },
   // Kho + giao
   { match: "/giao-hang",       module: "giao-hang" },
+  { match: "/nha-cung-cap/cong-no-tong", module: "cong-no-tong" },
   { match: "/nha-cung-cap",    module: "nha-cung-cap" },
   { match: "/mau-da-thich",    module: "so-do-chien-luoc" },
   { match: "/master-data",     module: "nha-cung-cap" },
@@ -68,6 +69,7 @@ const ROUTE_TO_MODULE: { match: string; module: Module }[] = [
   { match: "/bao-cao",         module: "bao-cao" },
   { match: "/realtime",        module: "realtime" },
   { match: "/audit-log",       module: "cai-dat" },
+  { match: "/phan-quyen-tuy-chinh", module: "phan-quyen-tuy-chinh" },
   { match: "/phan-quen-cua-toi", module: "cai-dat" },
   { match: "/quan-ly-tai-khoan", module: "cai-dat" },
   { match: "/mohinh-phan-quyen-chuan", module: "cai-dat" },

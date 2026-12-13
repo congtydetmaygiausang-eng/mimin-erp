@@ -660,13 +660,13 @@ export function LenhCatListView({
       stage === "lenh-cat"
         ? 154
         : hasExtraAction && hasReceiveOrTransfer
-        ? 336
+        ? 290
         : hasExtraAction
-        ? 240
+        ? 220
         : hasBoBadge && hasStagePrimaryActions
-        ? 296
+        ? 214
         : hasStagePrimaryActions
-        ? 244
+        ? 214
         : 154;
 
     if (stage === "lenh-cat") {
@@ -689,21 +689,21 @@ export function LenhCatListView({
     }
 
     return [
-      ...(selectable ? [34] : []), // Checkbox
-      32,  // # STT
-      50,  // Ảnh
-      84,  // Mã SP
-      76,  // Loại SP
-      90,  // Thương Hiệu
-      180, // Lệnh Cắt & Sản Phẩm
-      88,  // Hạn Giao
-      64,  // Kế Hoạch
-      62,  // SL Đạt / Cắt TT
-      60,  // Lỗi / Hụt
-      stage === "may" || stage === "qc" ? 156 : stage === "in-theu" ? 138 : 106, // Người phụ trách
-      stage === "may" ? 148 : stage === "qc" ? 158 : 92,  // Trạng Thái
-      100, // Màu Sắc
-      stage === "may" || stage === "in-theu" ? 106 : 92,  // In / Thêu
+      ...(selectable ? [32] : []), // Checkbox
+      28,  // # STT
+      48,  // Ảnh
+      72,  // Mã SP
+      68,  // Loại SP
+      76,  // Thương Hiệu
+      150, // Lệnh Cắt & Sản Phẩm
+      82,  // Hạn Giao
+      60,  // Kế Hoạch
+      56,  // SL Đạt / Cắt TT
+      66,  // Lỗi / Hụt
+      stage === "may" || stage === "qc" ? 124 : stage === "in-theu" ? 128 : 106, // Người phụ trách
+      stage === "may" ? 118 : stage === "qc" ? 130 : 92,  // Trạng Thái
+      90,  // Màu Sắc
+      stage === "may" || stage === "in-theu" ? 80 : 78,  // In / Thêu
       actionColWidth, // Thao Tác
     ];
   }, [selectable, stage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
@@ -1377,27 +1377,27 @@ export function LenhCatListView({
                   />
                 </th>
               )}
-              <th className="py-3 px-2 text-center whitespace-nowrap">#</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">Ảnh</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">Mã SP</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">Loại SP</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">Thương Hiệu</th>
-              <th className="py-3 px-2.5 text-left whitespace-nowrap">Lệnh Cắt &amp; Sản Phẩm</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">Hạn Giao</th>
+              <th className="py-3 px-1.5 text-center whitespace-nowrap">#</th>
+              <th className="py-3 px-1.5 text-center whitespace-nowrap">Ảnh</th>
+              <th className="py-3 px-1.5 text-center leading-tight">Mã SP</th>
+              <th className="py-3 px-1.5 text-center leading-tight">Loại SP</th>
+              <th className="py-3 px-1.5 text-center leading-tight">Thương Hiệu</th>
+              <th className="py-3 px-2 text-left leading-tight">Lệnh Cắt &amp; Sản Phẩm</th>
+              <th className="py-3 px-1.5 text-center leading-tight">Hạn Giao</th>
               {stage === "lenh-cat" ? (
                 <th className="py-3 px-2.5 text-left whitespace-nowrap">SL &amp; Tiến độ</th>
               ) : (
                 <>
-                  <th className="py-3 px-1.5 text-center whitespace-nowrap">Kế Hoạch</th>
-                  <th className="py-3 px-1.5 text-center whitespace-nowrap">{stage === "cat" ? "Cắt TT" : "SL Đạt"}</th>
-                  <th className="py-3 px-1.5 text-center whitespace-nowrap">Lỗi / Hụt</th>
+                  <th className="py-3 px-1.5 text-center leading-tight">Kế Hoạch</th>
+                  <th className="py-3 px-1.5 text-center leading-tight">{stage === "cat" ? "Cắt TT" : "SL Đạt"}</th>
+                  <th className="py-3 px-1.5 text-center leading-tight">Lỗi / Hụt</th>
                 </>
               )}
-              <th className="py-3 px-2 text-left whitespace-nowrap">Người phụ trách</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">Trạng Thái</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">Màu Sắc</th>
-              <th className="py-3 px-2 text-center whitespace-nowrap">In / Thêu</th>
-              <th className="py-3 px-2.5 text-right whitespace-nowrap">Thao Tác</th>
+              <th className="py-3 px-2 text-left leading-tight">Người phụ trách</th>
+              <th className="py-3 px-2 text-center leading-tight">Trạng Thái</th>
+              <th className="py-3 px-1.5 text-center leading-tight">Màu Sắc</th>
+              <th className="py-3 px-1.5 text-center leading-tight">In / Thêu</th>
+              <th className="py-3 px-2 text-right whitespace-nowrap">Thao Tác</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -1453,18 +1453,21 @@ export function LenhCatListView({
                       )}
                     </td>
 
-                    {/* Thẻ Người phụ trách (QUẦN / ÁO tách biệt, không dùng icon nhỏ) */}
-                    <td className="py-2 px-2.5 align-middle">
-                      <div className="flex items-start gap-1.5 text-xs text-slate-700 font-medium leading-snug" title={`${card.componentLabel}: ${resolveTenNhanSu(card.contractorName, dsNhanSu)}`}>
-                        <BoComponentPill component={card.component} className="mt-0.5" />
-                        <span className={`whitespace-normal break-words ${card.tone === "amber" && card.waitingNote ? "text-slate-500" : "text-slate-800"}`}>
+                    {/* Thẻ Người phụ trách (QUẦN / ÁO tách biệt, badge nằm gọn phía trên để không ép ngang) */}
+                    <td className="py-2 px-2 align-middle overflow-hidden">
+                      <div
+                        className="flex flex-col items-start gap-1 text-[11.5px] text-slate-700 font-medium leading-snug min-w-0"
+                        title={`${card.componentLabel}: ${resolveTenNhanSu(card.contractorName, dsNhanSu)}`}
+                      >
+                        <BoComponentPill component={card.component} />
+                        <span className={`w-full whitespace-normal break-words ${card.tone === "amber" && card.waitingNote ? "text-slate-500" : "text-slate-800 font-semibold"}`}>
                           {resolveTenNhanSu(card.contractorName, dsNhanSu)}
                         </span>
                       </div>
                     </td>
 
                     {/* Trạng thái riêng cho Quần / Áo */}
-                    <td className="py-2 px-2.5 text-center align-middle">
+                    <td className="py-2 px-1.5 text-center align-middle overflow-hidden">
                       <BoBranchStatusBadge item={card} fullWidth />
                     </td>
                   </>

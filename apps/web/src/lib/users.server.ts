@@ -182,6 +182,19 @@ export const USERS_FULL: UserAccountFull[] = [
     sdt: "123456789",
     isActive: true,
   },
+  {
+    id: "ctyhaiduong",
+    maNV: "NV-020",
+    email: "ctyhaiduong@mimin.vn",
+    password: "haiduong123",
+    name: "Công ty Hải Dương",
+    role: "admin_restricted",
+    chucVu: "Quản trị (Giới hạn)",
+    phongBan: "ban-giam-doc",
+    nhom: "quan-tri",
+    laCongNhan: false,
+    isActive: true,
+  },
 ];
 
 export function findUserByEmailFull(email: string): UserAccountFull | undefined {

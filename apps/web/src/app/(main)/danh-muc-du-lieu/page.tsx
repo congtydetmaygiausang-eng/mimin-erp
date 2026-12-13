@@ -28,8 +28,16 @@ import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { useCongNhanGiaCong } from "@/lib/data/cong-nhan-gia-cong";
 import { formatVNDShort } from "@/lib/data/real-data";
+import { useSession } from "@/components/session-provider";
+import { canView, type Module } from "@/lib/permissions";
+import { usePermissionRevision } from "@/lib/use-permission-revision";
 
 export default function DanhMucDuLieuPage() {
+  const { user } = useSession();
+  usePermissionRevision();
+  const canViewNhanSu = canView(user?.role, "nhan-su");
+  const canViewKhachHang = canView(user?.role, "khach-hang");
+  const canViewNcc = canView(user?.role, "nha-cung-cap");
   const { list: dsNhanSu } = useNhanSu();
   const { list: dsKhachHang } = useKhachHang();
   const { list: dsNCC } = useNhaCungCap();
@@ -66,9 +74,21 @@ export default function DanhMucDuLieuPage() {
 
   // Danh sách các phân hệ trong Danh mục dữ liệu
   const modules = useMemo(() => {
-    return [
+    const items: Array<{
+      id: string;
+      permModule: Module;
+      title: string;
+      href: string;
+      icon: typeof Users;
+      badge: string;
+      color: string;
+      count: string;
+      subtext: string;
+      details: Array<{ label: string; value: string }>;
+    }> = [
       {
         id: "nhan-su",
+        permModule: "nhan-su",
         title: "Nhân Sự & Quản Lý Lao Động",
         href: "/nhan-su",
         icon: Users,
@@ -83,6 +103,7 @@ export default function DanhMucDuLieuPage() {
       },
       {
         id: "khach-hang",
+        permModule: "khach-hang",
         title: "Khách Hàng & Hệ Thống Đại Lý Sỉ",
         href: "/khach-hang",
         icon: Users,
@@ -97,6 +118,7 @@ export default function DanhMucDuLieuPage() {
       },
       {
         id: "nha-cung-cap",
+        permModule: "nha-cung-cap",
         title: "Nhà Cung Cấp & Chuỗi Cung Ứng",
         href: "/nha-cung-cap",
         icon: Building2,
@@ -111,6 +133,7 @@ export default function DanhMucDuLieuPage() {
       },
       {
         id: "doi-tac-gia-cong",
+        permModule: "nha-cung-cap",
         title: "Đối Tác Gia Công Outside",
         href: "/doi-tac-gia-cong",
         icon: Scissors,
@@ -125,6 +148,7 @@ export default function DanhMucDuLieuPage() {
       },
       {
         id: "cong-nhan-gia-cong",
+        permModule: "nha-cung-cap",
         title: "Công Nhân Gia Công Dự Phòng",
         href: "/cong-nhan-gia-cong",
         icon: Hammer,
@@ -139,6 +163,7 @@ export default function DanhMucDuLieuPage() {
       },
       {
         id: "master-data",
+        permModule: "nha-cung-cap",
         title: "Master Data Toàn Diện",
         href: "/master-data",
         icon: Database,
@@ -152,7 +177,8 @@ export default function DanhMucDuLieuPage() {
         ],
       },
     ];
-  }, [stats, dsNhanSu, dsKhachHang, dsNCC, dsDoiTac, dsCongNhan]);
+    return items.filter((item) => canView(user?.role, item.permModule));
+  }, [stats, dsNhanSu, dsKhachHang, dsNCC, dsDoiTac, dsCongNhan, user?.role]);
 
   // Lọc theo search
   const filteredModules = useMemo(() => {
@@ -208,6 +234,7 @@ export default function DanhMucDuLieuPage() {
         {/* Bottom row: 4 Thẻ KPI Glassmorphism chuẩn tab Nhân Sự */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 pt-5 relative z-10">
           {/* Card 1: Nhân sự */}
+          {canViewNhanSu && (
           <Link href="/nhan-su" className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm group">
             <div className="flex items-center justify-between text-teal-200 text-xs">
               <span className="font-semibold flex items-center gap-1.5">
@@ -225,8 +252,10 @@ export default function DanhMucDuLieuPage() {
               <ArrowRight className="w-3.5 h-3.5 text-teal-300 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
             </div>
           </Link>
+          )}
 
           {/* Card 2: Khách hàng */}
+          {canViewKhachHang && (
           <Link href="/khach-hang" className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm group">
             <div className="flex items-center justify-between text-teal-200 text-xs">
               <span className="font-semibold flex items-center gap-1.5">
@@ -244,8 +273,10 @@ export default function DanhMucDuLieuPage() {
               <ArrowRight className="w-3.5 h-3.5 text-teal-300 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
             </div>
           </Link>
+          )}
 
           {/* Card 3: Nhà cung cấp */}
+          {canViewNcc && (
           <Link href="/nha-cung-cap" className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm group">
             <div className="flex items-center justify-between text-teal-200 text-xs">
               <span className="font-semibold flex items-center gap-1.5">
@@ -263,8 +294,10 @@ export default function DanhMucDuLieuPage() {
               <ArrowRight className="w-3.5 h-3.5 text-teal-300 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
             </div>
           </Link>
+          )}
 
           {/* Card 4: Gia công Outside */}
+          {canViewNcc && (
           <Link href="/doi-tac-gia-cong" className="p-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md transition-all shadow-sm group">
             <div className="flex items-center justify-between text-teal-200 text-xs">
               <span className="font-semibold flex items-center gap-1.5">
@@ -282,6 +315,7 @@ export default function DanhMucDuLieuPage() {
               <ArrowRight className="w-3.5 h-3.5 text-teal-300 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
             </div>
           </Link>
+          )}
         </div>
       </div>
 
