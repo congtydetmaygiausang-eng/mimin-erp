@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
+import { toast } from "sonner";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
 import { TRANG_THAI_CD_LABELS } from "@/lib/data/lenh-cat-store";
 import { isInTheuStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
@@ -831,6 +832,31 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                             <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-1">Tổng đạt</span>
                             <span className="text-emerald-600 text-3xl font-black leading-none">{tongDat.toLocaleString()}</span>
                           </div>
+                          {!isHoanThanh && productionStageRank(pc) === 0 && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => {
+                                const planList = (isQuan && mau.phanBoSizeQuan?.length ? mau.phanBoSizeQuan : mau.phanBoSize) || [];
+                                const planSum = tongSizes(planList);
+                                if (planSum <= 0) {
+                                  toast.warning("Màu này trong Lệnh cắt chưa có số lượng theo size.");
+                                  return;
+                                }
+                                markStageEdited(pc.id);
+                                setSizeInputs(prev => ({
+                                  ...prev,
+                                  [pc.id]: planList.map(s => ({ size: s.size, sl: Number(s.sl) || 0 })),
+                                }));
+                                setNhanInputs(prev => ({ ...prev, [pc.id]: planSum }));
+                                toast.success(`Đã lấy SL từ Lệnh cắt (${planSum.toLocaleString()} SP).`);
+                              }}
+                              className="text-[11px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg transition"
+                              title="Sao chép số lượng theo size vừa cập nhật trong Lệnh cắt"
+                            >
+                              ↻ Lấy bằng SL Lệnh cắt
+                            </button>
+                          )}
                           {!isHoanThanh && isInTheuStage(pc) && (
                             <button
                               type="button"
@@ -842,14 +868,25 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                                   mauIdx: resolvedMauIndex,
                                   pc,
                                   templateSizes: sizes,
+                                  allowPlanFallback: true,
                                 });
-                                if (cascaded.slNhan <= 0) return;
+                                if (cascaded.slNhan <= 0) {
+                                  toast.warning("Màu này chưa có SL ở Tổ Cắt và Lệnh cắt (đang bằng 0).");
+                                  return;
+                                }
                                 markStageEdited(pc.id);
                                 setSizeInputs(prev => ({ ...prev, [pc.id]: cascaded.sizes }));
                                 setNhanInputs(prev => ({ ...prev, [pc.id]: cascaded.slNhan }));
+                                if (cascaded.source === "planned") {
+                                  toast.info(
+                                    `Màu ${(mau.ten || "").trim() || `#${resolvedMauIndex + 1}`} chưa nhập cắt thực tế ở Tổ Cắt — đã lấy tạm theo SL kế hoạch Lệnh cắt (${cascaded.slNhan.toLocaleString()} SP). Nhớ bấm Lưu!`
+                                  );
+                                } else {
+                                  toast.success(`Đã lấy bằng SL Cắt (${cascaded.slNhan.toLocaleString()} SP).`);
+                                }
                               }}
                               className="text-[11px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-lg transition"
-                              title="Sao chép lại đúng số lượng theo size từ Tổ Cắt"
+                              title="Sao chép lại đúng số lượng theo size từ Tổ Cắt (hoặc kế hoạch Lệnh cắt nếu Tổ Cắt chưa nhập màu này)"
                             >
                               ↻ Lấy bằng SL Cắt
                             </button>
@@ -866,10 +903,14 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                                   pc,
                                   templateSizes: sizes,
                                 });
-                                if (prefilled.slNhan <= 0) return;
+                                if (prefilled.slNhan <= 0) {
+                                  toast.warning("Khâu trước chưa có số lượng cho màu này.");
+                                  return;
+                                }
                                 markStageEdited(pc.id);
                                 setSizeInputs(prev => ({ ...prev, [pc.id]: prefilled.sizes }));
                                 setNhanInputs(prev => ({ ...prev, [pc.id]: prefilled.slNhan }));
+                                toast.success(`Đã lấy bằng SL khâu trước (${prefilled.slNhan.toLocaleString()} SP).`);
                               }}
                               className="text-[11px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg transition"
                               title="Sao chép số lượng từng size từ khâu tiền quyết liền trước"

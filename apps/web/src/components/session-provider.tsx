@@ -95,7 +95,7 @@ function LocalSessionProvider({ children }: { children: React.ReactNode }) {
 
 const ROLE_TITLES: Record<string, string> = {
   admin: "Quản trị viên",
-  admin_restricted: "Quản trị (Giới hạn)",
+  admin_restricted: "Sản xuất Sợi · Dệt · Nhuộm",
   planner: "Chuyên viên kế hoạch",
   warehouse: "Quản lý kho",
   sewing: "Tổ trưởng may",

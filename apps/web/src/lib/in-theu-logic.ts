@@ -105,11 +105,35 @@ export function findColorEntryByIdxOrName<
   return undefined;
 }
 
+function scalePlanSizesToTarget(
+  planSizes: Array<{ size: string; sl?: number }>,
+  targetQty: number
+): { size: string; sl: number }[] {
+  const clean = planSizes.map((s) => ({ size: s.size, sl: Number(s.sl) || 0 }));
+  const total = clean.reduce((sum, s) => sum + s.sl, 0);
+  if (clean.length === 0 || total <= 0) return clean.map((s) => ({ size: s.size, sl: 0 }));
+  if (total === targetQty) return clean;
+  const exact = clean.map((s) => (s.sl / total) * targetQty);
+  const floored = exact.map((v) => Math.floor(v));
+  let remainder = targetQty - floored.reduce((a, b) => a + b, 0);
+  const byFraction = exact
+    .map((v, idx) => ({ idx, frac: v - floored[idx] }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < byFraction.length && remainder > 0; i++) {
+    floored[byFraction[i].idx] += 1;
+    remainder -= 1;
+  }
+  return clean.map((s, idx) => ({ size: s.size, sl: floored[idx] }));
+}
+
+export type InTheuCutCascadeSource = "cut_sizes" | "cut_total" | "planned" | "none";
+
 /**
  * Auto-Cascade từ Tổ Cắt sang Tổ In/Thêu ("Lấy bằng số lượng cắt"):
- * - Nếu màu chưa có dữ liệu `tyLeSizeChiTiet` của In/Thêu: tự sao chép từng size từ khâu Cắt sang
- *   và đặt `slNhan = tổng SL Cắt` để nhân sự In/Thêu chỉ việc kiểm tra hoặc giảm ở size bị lỗi.
- * - Nếu Cắt chỉ lưu theo màu (`chiTietMau`) chưa có bảng size chi tiết: lấy `slNhan` từ `chiTietMau` / `slThucTe`.
+ * - Mặc định (`allowPlanFallback = false`): chỉ lấy từ số liệu Tổ Cắt thật (`tyLeSizeChiTiet` / `chiTietMau` / `slThucTe`),
+ *   tuyệt đối không tự điền `phanBoSize` khi mở màu mới để giữ nguyên quy trình Single Source of Truth.
+ * - Khi bấm nút "Lấy bằng SL Cắt" (`allowPlanFallback = true`): nếu màu mới chỉnh/thêm trong Lệnh cắt chưa có SL Tổ Cắt thật,
+ *   cho phép lấy theo `phanBoSize` / `slDuKien` từ Lệnh cắt.
  */
 export function buildInTheuInitialInputsFromCut(args: {
   lc: Pick<LenhCat, "phanCong">;
@@ -117,16 +141,18 @@ export function buildInTheuInitialInputsFromCut(args: {
   mauIdx: number;
   pc: CongDoanItem;
   templateSizes: { size: string; sl?: number }[];
+  allowPlanFallback?: boolean;
 }): {
   slNhan: number;
   sizes: { size: string; sl: number }[];
   cascadedFromCut: boolean;
+  source: InTheuCutCascadeSource;
 } {
-  const { lc, mau, mauIdx, pc, templateSizes } = args;
+  const { lc, mau, mauIdx, pc, templateSizes, allowPlanFallback = false } = args;
   const zeroSizes = templateSizes.map((s) => ({ size: s.size, sl: 0 }));
 
   if (!isInTheuStage(pc)) {
-    return { slNhan: 0, sizes: zeroSizes, cascadedFromCut: false };
+    return { slNhan: 0, sizes: zeroSizes, cascadedFromCut: false, source: "none" };
   }
 
   const cutStages = (lc.phanCong || []).filter((s) => isCuttingStage(s));
@@ -148,10 +174,19 @@ export function buildInTheuInitialInputsFromCut(args: {
           slNhan: sum,
           sizes: catSizes.map((r) => ({ size: r.size, sl: Number(r?.sl) || 0 })),
           cascadedFromCut: true,
+          source: "cut_sizes",
         };
       }
     }
   }
+
+  const isQuan = pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần");
+  const planSizes =
+    isQuan && Array.isArray(mau.phanBoSizeQuan) && mau.phanBoSizeQuan.length > 0
+      ? mau.phanBoSizeQuan
+      : Array.isArray(mau.phanBoSize) && mau.phanBoSize.length > 0
+      ? mau.phanBoSize
+      : templateSizes;
 
   for (const cutStage of cutStages) {
     const ct = findColorEntryByIdxOrName(
@@ -161,12 +196,49 @@ export function buildInTheuInitialInputsFromCut(args: {
     );
     const dat = Number(ct?.soLuongDat) || 0;
     if (dat > 0) {
-      return { slNhan: dat, sizes: zeroSizes, cascadedFromCut: false };
+      const scaled = scalePlanSizesToTarget(planSizes, dat);
+      return {
+        slNhan: dat,
+        sizes: scaled.some((s) => s.sl > 0) ? scaled : zeroSizes,
+        cascadedFromCut: false,
+        source: "cut_total",
+      };
     }
   }
 
   const fallbackMauTT = Number(mau.slThucTe) || 0;
-  return { slNhan: fallbackMauTT, sizes: zeroSizes, cascadedFromCut: false };
+  if (fallbackMauTT > 0) {
+    const scaled = scalePlanSizesToTarget(planSizes, fallbackMauTT);
+    return {
+      slNhan: fallbackMauTT,
+      sizes: scaled.some((s) => s.sl > 0) ? scaled : zeroSizes,
+      cascadedFromCut: false,
+      source: "cut_total",
+    };
+  }
+
+  if (allowPlanFallback) {
+    const planSum = planSizes.reduce((s, r) => s + (Number(r?.sl) || 0), 0);
+    if (planSum > 0) {
+      return {
+        slNhan: planSum,
+        sizes: planSizes.map((r) => ({ size: r.size, sl: Number(r?.sl) || 0 })),
+        cascadedFromCut: false,
+        source: "planned",
+      };
+    }
+    const slDuKien = Number(mau.slDuKien) || 0;
+    if (slDuKien > 0) {
+      return {
+        slNhan: slDuKien,
+        sizes: zeroSizes,
+        cascadedFromCut: false,
+        source: "planned",
+      };
+    }
+  }
+
+  return { slNhan: 0, sizes: zeroSizes, cascadedFromCut: false, source: "none" };
 }
 
 /**

@@ -36,6 +36,7 @@ export type Module =
   | "cai-dat"
   | "trang-chu-gia-cong"
   | "bang-dieu-hanh-sx"
+  | "soi-det-nhuom"
   | "doi-soat-tien-cong"
   | "audit-log"
   | "phan-quyen-tuy-chinh"
@@ -61,7 +62,7 @@ export type Module =
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "Quản trị viên",
-  admin_restricted: "Quản trị (Giới hạn)",
+  admin_restricted: "Sản xuất Sợi · Dệt · Nhuộm",
   planner: "Chuyên viên kế hoạch",
   warehouse: "Quản lý kho",
   sewing: "Tổ trưởng may",
@@ -135,6 +136,7 @@ export const MODULE_LABELS: Record<Module, string> = {
   "cai-dat": "Cài đặt",
   "trang-chu-gia-cong": "Trang chủ gia công",
   "bang-dieu-hanh-sx": "Bảng điều hành SX",
+  "soi-det-nhuom": "Sản xuất Sợi · Dệt · Nhuộm",
   "doi-soat-tien-cong": "Đối soát tiền công",
   "audit-log": "Audit log (lịch sử thao tác)",
   "phan-quyen-tuy-chinh": "Phân quyền tùy chỉnh",
@@ -190,6 +192,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cai-dat": "rcud",
     "trang-chu-gia-cong": "rcud",
     "bang-dieu-hanh-sx": "rcud",
+    "soi-det-nhuom": "rcud",
     "doi-soat-tien-cong": "rcud",
     "audit-log": "rcud",
     "phan-quyen-tuy-chinh": "rcud",
@@ -207,56 +210,9 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "thu-chi": "rcud",
     "kiem-dem-gia-cong": "rcud",
   },
-  // Admin giới hạn (Công ty Hải Dương - ctyhaiduong@mimin.vn):
-  // Toàn quyền quản trị TRỪ: Nhân sự, Khách hàng, Công nợ tổng, Chấm công, Bảng lương (và Phân quyền tùy chỉnh).
+  // Công ty Hải Dương (ctyhaiduong@mimin.vn): CHỈ được xem & thao tác tab Sản xuất Sợi · Dệt · Nhuộm (/san-xuat-erp).
   admin_restricted: {
-    "dashboard": "rcud",
-    "lenh-cat": "rcud",
-    "khach-hang": "",
-    "ke-hoach-sx": "rcud",
-    "nhan-su": "",
-    "kho-vai": "rcud",
-    "kho-phu-lieu": "rcud",
-    "kho-thanh-pham": "rcud",
-    "don-hang": "rcud",
-    "cong-no-cong-doan": "rcud",
-    "kiem-tra-chat-luong": "rcud",
-    "to-may": "rcud",
-    "hoan-thien": "rcud",
-    "giao-hang": "rcud",
-    "cham-cong": "",
-    "bang-luong": "",
-    "nha-cung-cap": "rcud",
-    "cong-no-tong": "",
-    "gia-cong-ngoai": "rcud",
-    "bao-cao": "rcud",
-    "ai-tinh-gia": "rcud",
-    "khach-hang-tiem-nang": "",
-    "so-do-chien-luoc": "rcud",
-    "realtime": "rcud",
-    "cai-dat": "rcud",
-    "trang-chu-gia-cong": "rcud",
-    "bang-dieu-hanh-sx": "rcud",
-    "doi-soat-tien-cong": "rcud",
-    "audit-log": "rcud",
-    "phan-quyen-tuy-chinh": "",
-    "danh-muc-sp": "rcud",
-    "dat-ncc-phu-lieu": "rcud",
-    "hoa-don": "rcud",
-    "van-chuyen": "rcud",
-    "tin-nhan": "rcud",
-    "workspace": "rcud",
-    "cong-viec-gia-cong": "rcud",
-    "ban-giao-gia-cong": "rcud",
-    "san-luong-gia-cong": "rcud",
-    "tien-cong-gia-cong": "rcud",
-    "to-cat": "rcud",
-    "to-in-theu": "rcud",
-    "to-khuy-nut": "rcud",
-    "to-ui": "rcud",
-    "to-dong-goi": "rcud",
-    "thu-chi": "rcud",
-    "kiem-dem-gia-cong": "rcud",
+    "soi-det-nhuom": "rcud",
   },
   // Planner (chuyên viên kế hoạch): tạo lệnh cắt, KH, đơn hàng, KHSX. Xem các phần liên quan
   planner: {
@@ -286,6 +242,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cai-dat": "",
     "trang-chu-gia-cong": "r",
     "bang-dieu-hanh-sx": "rcu",
+    "soi-det-nhuom": "rcu",
     "doi-soat-tien-cong": "r",
     "audit-log": "",
     "phan-quyen-tuy-chinh": "",
@@ -324,6 +281,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cai-dat": "",
     "trang-chu-gia-cong": "r",
     "bang-dieu-hanh-sx": "r",
+    "soi-det-nhuom": "r",
     "doi-soat-tien-cong": "",
     "audit-log": "",
     "phan-quyen-tuy-chinh": "",
@@ -355,6 +313,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cai-dat": "",
     "trang-chu-gia-cong": "rcu",
     "bang-dieu-hanh-sx": "r",
+    "soi-det-nhuom": "r",
     "doi-soat-tien-cong": "r",
     "audit-log": "",
     "phan-quyen-tuy-chinh": "",
@@ -390,6 +349,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cai-dat": "",
     "trang-chu-gia-cong": "r",
     "bang-dieu-hanh-sx": "r",
+    "soi-det-nhuom": "r",
     "doi-soat-tien-cong": "",
     "audit-log": "",
     "phan-quyen-tuy-chinh": "",
@@ -426,6 +386,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cai-dat": "",
     "trang-chu-gia-cong": "rcu",
     "bang-dieu-hanh-sx": "r",
+    "soi-det-nhuom": "r",
     "doi-soat-tien-cong": "r",
     "audit-log": "",
     "phan-quyen-tuy-chinh": "",
@@ -500,6 +461,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cai-dat": "",
     "trang-chu-gia-cong": "r",
     "bang-dieu-hanh-sx": "r",
+    "soi-det-nhuom": "r",
     "doi-soat-tien-cong": "rcu",
     "audit-log": "",
     "phan-quyen-tuy-chinh": "",
@@ -627,7 +589,6 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
 /** Quyền cho các phân hệ dùng chung và tài khoản ngoài hệ thống. */
 const ADDITIONAL_PERMISSIONS: Partial<Record<Role, Partial<Record<Module, string>>>> = {
   admin: { "hoa-don": "rcud", "van-chuyen": "rcud", "tin-nhan": "rcud", "workspace": "rcud" },
-  admin_restricted: { "hoa-don": "rcud", "van-chuyen": "rcud", "tin-nhan": "rcud", "workspace": "rcud" },
   planner: { "hoa-don": "r", "van-chuyen": "r", "tin-nhan": "rcu", "workspace": "r" },
   warehouse: { "van-chuyen": "rcu", "tin-nhan": "r", "workspace": "r" },
   sewing: { "tin-nhan": "r", "workspace": "r" },
@@ -761,6 +722,26 @@ function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
       if (matrix[role]?.["cong-no-tong"] === undefined) {
         base[role]["cong-no-tong"] = base[role]["nha-cung-cap"] || "";
       }
+    });
+  }
+
+  // Auto-heal ma trận cũ trong DB khi mới tách phân hệ Sản xuất Sợi · Dệt · Nhuộm (/san-xuat-erp)
+  if (matrix.admin?.["soi-det-nhuom"] === undefined) {
+    (Object.keys(base) as Role[]).forEach((role) => {
+      if (role === "admin" || role === "admin_restricted") return;
+      if (matrix[role]?.["soi-det-nhuom"] === undefined) {
+        base[role]["soi-det-nhuom"] = base[role]["bang-dieu-hanh-sx"] || "";
+      }
+    });
+  }
+
+  // Khóa role admin_restricted (ctyhaiduong@mimin.vn) CHỈ xem tab Sản xuất Sợi · Dệt · Nhuộm
+  if (
+    matrix.admin_restricted?.["soi-det-nhuom"] === undefined ||
+    Boolean(matrix.admin_restricted?.["dashboard"] || matrix.admin_restricted?.["lenh-cat"] || matrix.admin_restricted?.["nha-cung-cap"])
+  ) {
+    (Object.keys(MODULE_LABELS) as Module[]).forEach((module) => {
+      base.admin_restricted[module] = module === "soi-det-nhuom" ? "rcud" : "";
     });
   }
 
@@ -914,10 +895,12 @@ export const ALL_ROLES: Role[] = [
 export function getDefaultLandingRoute(role?: string | null): string {
   if (!role) return "/login/";
   if (role === "partner") return "/trang-chu-gia-cong/";
+  if (role === "admin_restricted" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/";
   if (role === "outsource_checker" && canView(role, "kiem-dem-gia-cong")) return "/kiem-dem-gia-cong/";
   if (canView(role, "dashboard")) return "/dashboard/";
   if (canView(role, "cham-cong")) return "/cham-cong/";
   const fallbackRoutes: ReadonlyArray<readonly [Module, string]> = [
+    ["soi-det-nhuom", "/san-xuat-erp/"],
     ["to-cat", "/to-cat-work/"],
     ["to-may", "/to-may-work/"],
     ["to-in-theu", "/ui-intd/"],
@@ -941,7 +924,7 @@ export const ALL_MODULES: Module[] = [
   "giao-hang", "cham-cong", "bang-luong", "nha-cung-cap", "cong-no-tong",
   "gia-cong-ngoai", "bao-cao", "ai-tinh-gia", "khach-hang-tiem-nang",
   "so-do-chien-luoc", "realtime", "cai-dat",
-  "trang-chu-gia-cong", "bang-dieu-hanh-sx", "doi-soat-tien-cong",
+  "trang-chu-gia-cong", "bang-dieu-hanh-sx", "soi-det-nhuom", "doi-soat-tien-cong",
   "audit-log", "phan-quyen-tuy-chinh", "danh-muc-sp", "dat-ncc-phu-lieu",
   "hoa-don", "van-chuyen", "tin-nhan", "workspace",
   "cong-viec-gia-cong", "ban-giao-gia-cong", "san-luong-gia-cong", "tien-cong-gia-cong",

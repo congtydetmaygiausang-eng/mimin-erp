@@ -38,7 +38,7 @@ const ROUTE_TO_MODULE: { match: string; module: Module }[] = [
   { match: "/to-may-work",    module: "to-may" },
   { match: "/tong-hop-cong-doan", module: "bao-cao" },
   { match: "/lenh-tong",       module: "ke-hoach-sx" },
-  { match: "/san-xuat-erp",    module: "ke-hoach-sx" },
+  { match: "/san-xuat-erp",    module: "soi-det-nhuom" },
   { match: "/so-det-nhuom",    module: "kho-vai" },
   { match: "/soi-det-nhuom-erp", module: "kho-vai" },
   { match: "/mini-soi-det",    module: "kho-vai" },
@@ -184,9 +184,11 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
   const landingLabel =
     landingRoute === "/cham-cong"
       ? "Về Chấm công"
-      : landingRoute === "/trang-chu-gia-cong"
-        ? "Về Trang gia công"
-        : "Về Dashboard";
+      : landingRoute.startsWith("/san-xuat-erp")
+        ? "Về Sợi · Dệt · Nhuộm"
+        : landingRoute === "/trang-chu-gia-cong"
+          ? "Về Trang gia công"
+          : "Về Dashboard";
 
   const handleSwitchAccount = async () => {
     await signOut();
