@@ -34,6 +34,17 @@ import {
 } from "./helpers";
 import { generateVariants, mauToCode, type ProductVariant } from "@/lib/data/product-variants";
 import { formatVND, formatVNDShort } from "@/lib/data/real-data";
+import { VatSplitAndCreditBox } from "./VatSplitAndCreditBox";
+import {
+  calcOrderCompanyVatSupportAmount,
+  calcVatCreditShirtEquivalent,
+  getCustomerVatCreditSummary,
+  getOrderVatCreditDiscount,
+  isSameOrderCustomer,
+  resolveOrderAverageUnitPrice,
+  upsertOrderVatAutoNote,
+  type CustomerVatCreditSummary,
+} from "./vat-credit-utils";
 
 interface Props {
   open: boolean;
@@ -90,9 +101,28 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
   const daThanhToan = calcPaidTotal(order.payments);
   const phiVC = order.shipping?.phiVanChuyen || 0;
   const thueVAT = order.thueVAT || 0;
-  const tienVAT = (tongTien * thueVAT) / 100;
-  const tongThanhToan = tongTien + tienVAT + phiVC;
+  const tienVAT = thueVAT > 0 ? Math.round((tongTien * thueVAT) / 100) : 0;
+  const giamGia = Math.max(0, Number(order.giamGia) || 0);
+  const vatCreditGiamTru = getOrderVatCreditDiscount(order);
+  const tongThanhToan = Math.max(0, tongTien + tienVAT + phiVC - giamGia - vatCreditGiamTru);
   const conLai = tongThanhToan - daThanhToan;
+
+  const vatSummary = useMemo(
+    () =>
+      getCustomerVatCreditSummary(
+        dsOrder,
+        { khachHang: order.khachHang, sdt: order.sdt },
+        initial && !isNewOrder ? order.id : undefined
+      ),
+    [dsOrder, order.khachHang, order.sdt, order.id, initial, isNewOrder]
+  );
+
+  const vatCongTyChiu = Math.max(0, Number(order.vatCongTyChiu) || 0);
+  const vatKhachChiu =
+    order.vatKhachChiu !== undefined
+      ? Math.max(0, Number(order.vatKhachChiu) || 0)
+      : Math.max(0, thueVAT - vatCongTyChiu);
+  const tienVatCongTy = calcOrderCompanyVatSupportAmount(order);
 
   // ============================================
   // HANDLERS
@@ -269,6 +299,20 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       commitOrderSeq(seq);
     }
 
+    const cleanVatCongTy = Math.max(0, Number(order.vatCongTyChiu) || 0);
+    const cleanVatKhach =
+      order.vatKhachChiu !== undefined
+        ? Math.max(0, Number(order.vatKhachChiu) || 0)
+        : Math.max(0, thueVAT - cleanVatCongTy);
+    const cleanTienVatCongTy = calcOrderCompanyVatSupportAmount(order);
+    const finalGhiChu = upsertOrderVatAutoNote(order.ghiChu, {
+      ...order,
+      thueVAT,
+      vatKhachChiu: cleanVatKhach,
+      vatCongTyChiu: cleanVatCongTy,
+      tienVatCongTyChiu: cleanTienVatCongTy,
+    });
+
     const finalOrder: Order = {
       ...order,
       maDH,
@@ -277,6 +321,12 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       thanhTien: tongTien,
       tongTien: tongThanhToan,
       thueVAT,
+      vatKhachChiu: cleanVatCongTy > 0 ? cleanVatKhach : order.vatKhachChiu,
+      vatCongTyChiu: cleanVatCongTy > 0 ? cleanVatCongTy : 0,
+      tienVatCongTyChiu: cleanVatCongTy > 0 ? cleanTienVatCongTy : 0,
+      vatCreditGiamTru: vatCreditGiamTru > 0 ? vatCreditGiamTru : 0,
+      vatCreditQuyDoi: vatCreditGiamTru > 0 ? order.vatCreditQuyDoi : undefined,
+      ghiChu: finalGhiChu,
       soLuong: tongSL,
       trangThaiThanhToan: conLai <= 0 ? "thanh-toan-du" : daThanhToan > 0 ? "thanh-toan-mot-phan" : "chua-thanh-toan",
       tienCoc: daThanhToan, // backward compat
@@ -320,6 +370,27 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
                   <span className="font-semibold text-slate-500 dark:text-slate-400">Tiền hàng{thueVAT > 0 ? ` + VAT (${thueVAT}%)` : ""}</span>
                   <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">{formatVND(tongTien + tienVAT)}</span>
                 </div>
+                {vatCongTyChiu > 0 && (
+                  <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5 text-xs">
+                    <span className="font-semibold text-violet-600 dark:text-violet-300">
+                      VAT Cty hỗ trợ ({vatCongTyChiu}% → trừ đơn sau)
+                    </span>
+                    <span className="font-bold text-violet-700 dark:text-violet-300 whitespace-nowrap">
+                      {formatVND(tienVatCongTy)}
+                    </span>
+                  </div>
+                )}
+                {vatCreditGiamTru > 0 && (
+                  <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5 text-xs">
+                    <span className="font-semibold text-emerald-600 dark:text-emerald-300">
+                      Trừ quỹ VAT đơn trước
+                      {order.vatCreditQuyDoi?.soLuongAo ? ` (~${order.vatCreditQuyDoi.soLuongAo} áo)` : ""}
+                    </span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                      -{formatVND(vatCreditGiamTru)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2.5">
                   <span className="font-semibold text-slate-500 dark:text-slate-400">Phí vận chuyển</span>
                   <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">{formatVND(phiVC)}</span>
@@ -407,13 +478,22 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
             {/* LEFT MAIN TAB CONTENT (8 cols) */}
             <div className="lg:col-span-8 min-w-0">
               {activeTab === "info" && (
-                <InfoTab order={order} onChange={updateOrder} dsKhachHang={dsKhachHang} dsSanPham={dsSanPham} dsNhanSu={dsNhanSu} />
+                <InfoTab
+                  order={order}
+                  onChange={updateOrder}
+                  dsKhachHang={dsKhachHang}
+                  dsSanPham={dsSanPham}
+                  dsNhanSu={dsNhanSu}
+                  vatSummary={vatSummary}
+                  onJumpToItems={() => setActiveTab("items")}
+                />
               )}
 
               {activeTab === "items" && (
                 <ItemsTab
                   order={order}
                   dsSanPham={dsSanPham}
+                  vatSummary={vatSummary}
                   onUpdateItem={updateItem}
                   onRemoveItem={removeItem}
                   onAddFromCatalog={addItemFromCatalog}
@@ -517,21 +597,79 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
                     <span className="text-slate-500">Tiền hàng ({tongSL.toLocaleString("vi-VN")} SP)</span>
                     <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">{formatVND(tongTien)}</span>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-500">VAT (%)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={order.thueVAT || ""}
-                        placeholder="0"
-                        onChange={(e) => updateOrder({ thueVAT: Math.max(0, +e.target.value || 0) })}
-                        className="w-14 px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center outline-none focus:border-teal-500"
-                      />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-500">VAT (%)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={order.thueVAT || ""}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const nextTotal = Math.max(0, +e.target.value || 0);
+                            const nextCty = vatCongTyChiu > 0 ? Math.min(vatCongTyChiu, nextTotal) : 0;
+                            const nextKhach = Math.round((nextTotal - nextCty) * 100) / 100;
+                            updateOrder({
+                              thueVAT: nextTotal,
+                              vatKhachChiu: nextKhach,
+                              vatCongTyChiu: nextCty,
+                              tienVatCongTyChiu: nextCty > 0 ? Math.round((tongTien * nextCty) / 100) : 0,
+                            });
+                          }}
+                          className="w-14 px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center outline-none focus:border-teal-500"
+                        />
+                      </div>
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">{formatVND(tienVAT)}</span>
                     </div>
-                    <span className="font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">{formatVND(tienVAT)}</span>
+                    {vatCongTyChiu > 0 && (
+                      <div className="text-[10px] font-semibold text-violet-600 dark:text-violet-300 flex items-center justify-between gap-1">
+                        <span>Khách {vatKhachChiu}% · Cty {vatCongTyChiu}% (trừ đơn sau)</span>
+                        <span>{formatVND(tienVatCongTy)}</span>
+                      </div>
+                    )}
                   </div>
+                  {(vatSummary.availableBalance > 0 || vatCreditGiamTru > 0) && (
+                    <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>Trừ VAT đơn trước</span>
+                        {vatCreditGiamTru > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => updateOrder({ vatCreditGiamTru: 0, vatCreditQuyDoi: undefined })}
+                            className="text-[10px] underline text-rose-500 hover:text-rose-600"
+                          >
+                            Bỏ
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const maxApply = Math.min(vatSummary.availableBalance, tongTien + tienVAT + phiVC - giamGia);
+                              const avg = resolveOrderAverageUnitPrice(order);
+                              const eq = calcVatCreditShirtEquivalent(maxApply, avg);
+                              updateOrder({
+                                vatCreditGiamTru: maxApply,
+                                vatCreditQuyDoi: {
+                                  soLuongAo: eq.exactShirts,
+                                  donGiaQuyDoi: avg,
+                                  nguonMaDH: vatSummary.sourceOrders.map((s) => s.maDH),
+                                },
+                              });
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 text-[10px] font-bold hover:bg-emerald-200 transition"
+                          >
+                            Trừ {formatVND(Math.min(vatSummary.availableBalance, tongTien + tienVAT + phiVC - giamGia))}
+                          </button>
+                        )}
+                      </div>
+                      <span className="font-bold whitespace-nowrap">
+                        {vatCreditGiamTru > 0 ? `-${formatVND(vatCreditGiamTru)}` : formatVND(0)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">Phí vận chuyển</span>
                     <span className="font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">{formatVND(phiVC)}</span>
@@ -644,7 +782,23 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
 // TAB 1: THONG TIN KHACH HANG + LOAI DON
 // ============================================
 
-function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order: Order; onChange: (p: Partial<Order>) => void; dsKhachHang: any[]; dsSanPham: SanPham[]; dsNhanSu: any[] }) {
+function InfoTab({
+  order,
+  onChange,
+  dsKhachHang,
+  dsSanPham,
+  dsNhanSu,
+  vatSummary,
+  onJumpToItems,
+}: {
+  order: Order;
+  onChange: (p: Partial<Order>) => void;
+  dsKhachHang: any[];
+  dsSanPham: SanPham[];
+  dsNhanSu: any[];
+  vatSummary: CustomerVatCreditSummary;
+  onJumpToItems: () => void;
+}) {
   const orderTypes: LoaiDonHang[] = ["ban-le", "ban-si", "ban-lo", "tiktok", "shopee", "dat-may"];
   const currentBrand = order.thuongHieu || detectThuongHieuOrder(order, dsKhachHang, dsSanPham);
   const currentTep = order.tepKhachHang || detectTepKhachHang(order, dsKhachHang);
@@ -927,6 +1081,10 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
                   if (loai.includes("xưởng")) patch.tepKhachHang = "don-san-xuat";
                   else if (loai.includes("công ty")) patch.tepKhachHang = "don-hang-dat";
                 }
+                if (!isSameOrderCustomer({ khachHang: order.khachHang, sdt: order.sdt }, { khachHang: val, sdt: nextSdt })) {
+                  patch.vatCreditGiamTru = 0;
+                  patch.vatCreditQuyDoi = undefined;
+                }
                 onChange(patch);
               }}
               customers={dsKhachHang}
@@ -962,6 +1120,27 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
               className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none"
             />
           </div>
+
+          {vatSummary.availableBalance > 0 && (
+            <div className="sm:col-span-12 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/75 dark:bg-emerald-950/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-emerald-900 dark:text-emerald-200">
+                <b>Quỹ VAT công ty cần trừ cho khách:</b>{" "}
+                <span className="font-extrabold text-emerald-700 dark:text-emerald-300">
+                  {formatVND(vatSummary.availableBalance)}
+                </span>{" "}
+                <span className="text-emerald-800/85 dark:text-emerald-300/80">
+                  (từ {vatSummary.sourceOrders.map((s) => `${s.maDH} · ${s.vatCongTyChiu}%`).join(", ")})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onJumpToItems}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition cursor-pointer"
+              >
+                Quy đổi &amp; trừ ở bước Sản phẩm →
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1114,6 +1293,7 @@ function InfoTab({ order, onChange, dsKhachHang, dsSanPham, dsNhanSu }: { order:
 interface ItemsTabProps {
   order: Order;
   dsSanPham: SanPham[];
+  vatSummary: CustomerVatCreditSummary;
   onUpdateItem: (id: string, p: Partial<OrderItem>) => void;
   onRemoveItem: (id: string) => void;
   onAddFromCatalog: (sp: SanPham) => void;
@@ -1123,7 +1303,7 @@ interface ItemsTabProps {
   onChange: (p: Partial<Order>) => void;
 }
 
-function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatalog, onUpdateSiCell, onClearProduct, onAddCustomItem, onChange }: ItemsTabProps) {
+function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, onAddFromCatalog, onUpdateSiCell, onClearProduct, onAddCustomItem, onChange }: ItemsTabProps) {
   const [showPicker, setShowPicker] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
   const [pickerSP, setPickerSP] = useState<SanPham | null>(null); // bán sỉ mode
@@ -1581,63 +1761,21 @@ function ItemsTab({ order, dsSanPham, onUpdateItem, onRemoveItem, onAddFromCatal
                   );
                 })}
 
-                {/* Card tổng kết & Thuế VAT & Ghi chú */}
-                <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-cyan-200 dark:border-cyan-800/70 shadow-sm space-y-2.5">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="font-semibold text-slate-600 dark:text-slate-400">Tạm tính hàng hóa:</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap tabular-nums">
-                      {formatVND(calcOrderTotal(order.items))}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap justify-between items-center gap-2 text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-slate-600 dark:text-slate-400">Thuế VAT (%):</span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={order.thueVAT || ""}
-                        placeholder="0"
-                        onChange={(e) => onChange({ thueVAT: Math.max(0, +e.target.value || 0) })}
-                        className="w-16 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-center font-semibold focus:ring-2 focus:ring-cyan-500 outline-none transition"
-                      />
-                      <div className="flex items-center gap-1">
-                        {[0, 8, 10].map((v) => (
-                          <button
-                            key={v}
-                            type="button"
-                            onClick={() => onChange({ thueVAT: v })}
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition ${
-                              (order.thueVAT || 0) === v
-                                ? "border-cyan-500 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300"
-                                : "border-slate-200 dark:border-slate-700 text-slate-500 hover:border-slate-300"
-                            }`}
-                          >
-                            {v}%
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <span className="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap tabular-nums">
-                      {formatVND((calcOrderTotal(order.items) * (order.thueVAT || 0)) / 100)}
-                    </span>
-                  </div>
-                  <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 flex justify-between items-center">
-                    <span className="font-bold text-slate-800 dark:text-slate-100">Tổng giá trị hàng + VAT:</span>
-                    <span className="font-extrabold text-lg text-cyan-700 dark:text-cyan-300 whitespace-nowrap tabular-nums">
-                      {formatVND(calcOrderTotal(order.items) * (1 + (order.thueVAT || 0) / 100))}
-                    </span>
-                  </div>
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-1.5">
-                    <span className="font-semibold text-xs text-slate-600 dark:text-slate-400">Ghi chú đơn hàng:</span>
-                    <textarea
-                      value={order.ghiChu || ""}
-                      onChange={(e) => onChange({ ghiChu: e.target.value })}
-                      rows={2}
-                      placeholder="Nhập ghi chú dành cho đơn hàng này..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y transition"
-                    />
-                  </div>
+                {/* Card tổng kết & Thuế VAT (Chia Khách/Cty + Cấn trừ quỹ VAT) & Ghi chú */}
+                <VatSplitAndCreditBox
+                  order={order}
+                  vatSummary={vatSummary}
+                  onChange={onChange}
+                />
+                <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-1.5">
+                  <span className="font-semibold text-xs text-slate-600 dark:text-slate-400">Ghi chú đơn hàng:</span>
+                  <textarea
+                    value={order.ghiChu || ""}
+                    onChange={(e) => onChange({ ghiChu: e.target.value })}
+                    rows={2}
+                    placeholder="Nhập ghi chú dành cho đơn hàng này..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-cyan-500 outline-none resize-y transition"
+                  />
                 </div>
               </div>
             </div>

@@ -228,3 +228,28 @@ test("4. QC phan biet so lieu To May giao (cho QC) vs da duoc QC luu/hoan thanh"
   const qcProgressAfter = computeStageColorEntryProgress({ lc: afterQcSaveLc, stage: "qc" });
   assert.equal(qcProgressAfter.perColor[0].entered, true);
 });
+
+test("5. Khau Cat voi chiTietMau = 0 (Ban nhap chua cat) khong bao ao Da nhap (x/x)", () => {
+  const base = makeBaseLc();
+  const zeroCutDraft: LenhCat = {
+    ...base,
+    trangThai: "Nhap",
+    tongSLThucTe: 0,
+    dsMau: base.dsMau.map((m) => ({ ...m, slThucTe: 0, tyLeSizeChiTiet: undefined })),
+    phanCong: [
+      {
+        id: "cat",
+        tenCongDoan: "Cắt",
+        trangThaiCD: "cho_giao",
+        chiTietMau: [
+          { mau: "CÀ PHÊ", mauIdx: 0, soLuongNhan: 0, soLuongDat: 0, soLuongLoi: 0 },
+          { mau: "XANH ĐEN CM", mauIdx: 1, soLuongNhan: 0, soLuongDat: 0, soLuongLoi: 0 },
+        ],
+      } as any,
+    ],
+  };
+
+  const catProgress = computeStageColorEntryProgress({ lc: zeroCutDraft, stage: "lenh-cat" });
+  assert.equal(catProgress.status, "none");
+  assert.equal(catProgress.enteredColorsCount, 0);
+});

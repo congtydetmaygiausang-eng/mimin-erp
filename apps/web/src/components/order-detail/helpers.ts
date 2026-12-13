@@ -17,6 +17,7 @@ import type {
   TrangThaiThanhToan,
 } from "./types";
 import type { KhachHangUI } from "@/lib/data/khach-hang-store";
+import { getOrderTotalDiscount } from "./vat-credit-utils";
 
 /** Tạo ID ngẫu nhiên cho item/payment (dùng crypto.randomUUID nếu có) */
 function uuid(): string {
@@ -280,7 +281,7 @@ export function calcOrderRevenueTotal(order: Partial<Order>): number {
     0;
   const tienVAT = vatPercent > 0 ? Math.round((subtotal * vatPercent) / 100) : 0;
   const ship = Number(order.shipping?.phiVanChuyen) || 0;
-  const giam = Number(order.giamGia) || 0;
+  const giam = getOrderTotalDiscount(order);
   const computed = Math.max(0, subtotal + tienVAT + ship - giam);
 
   if (order.tongTien && typeof order.tongTien === "number" && order.tongTien > 0) {
@@ -497,7 +498,7 @@ export function calcOrderRemain(order: Order): number {
   const vatPercent = Number(order.thueVAT) || Number((order.shipping as any)?.xthuevat) || 0;
   const tienVAT = vatPercent > 0 ? Math.round((tongTien * vatPercent) / 100) : 0;
   const phiVC = Number(order.shipping?.phiVanChuyen) || 0;
-  const giam = Number(order.giamGia) || 0;
+  const giam = getOrderTotalDiscount(order);
   const total = Math.max(0, tongTien + tienVAT + phiVC - giam);
   const paid = calcPaidTotal(order.payments || []);
   return Math.max(0, total - paid);
@@ -511,7 +512,7 @@ export function determinePaymentStatus(order: Order): TrangThaiThanhToan {
   const vatPercent = Number(order.thueVAT) || Number((order.shipping as any)?.xthuevat) || 0;
   const tienVAT = vatPercent > 0 ? Math.round((tongTien * vatPercent) / 100) : 0;
   const phiVC = Number(order.shipping?.phiVanChuyen) || 0;
-  const giam = Number(order.giamGia) || 0;
+  const giam = getOrderTotalDiscount(order);
   const total = Math.max(0, tongTien + tienVAT + phiVC - giam);
   const paid = calcPaidTotal(order.payments || []);
   if (paid <= 0) return "chua-thanh-toan";

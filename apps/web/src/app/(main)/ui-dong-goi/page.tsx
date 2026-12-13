@@ -14,7 +14,8 @@ import { useState } from "react";
 import { CheckCircle2, Package, Box } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
-import { kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { ghepAoQuanTheoSize, kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { getUiComponent } from "@/lib/production-stage-order";
 import { findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isQCStage, isUiStage } from "@/lib/production-stage-order";
 import { buildCompletedPhanCong, isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
@@ -167,7 +168,10 @@ export default function UiDongGoiPage() {
     const dsMauLC = lc.dsMau && lc.dsMau.length > 0 ? lc.dsMau : [{ ten: "Mặc định", img: "" } as any];
 
     const dongGoiPCToUpdate = dongGoiPCs[0];
-    const uiPCForSize = (lc.phanCong || []).find((p: any) => isUiStage(p));
+    const uiPCsForSize = (lc.phanCong || []).filter((p: any) => isUiStage(p));
+    const uiPCForSize = uiPCsForSize[0];
+    const uiAoPCForSize = uiPCsForSize.find((p: any) => getUiComponent(p) === "ao");
+    const uiQuanPCForSize = uiPCsForSize.find((p: any) => getUiComponent(p) === "quan");
     const khuyNutPCForSize = (lc.phanCong || []).find((p: any) => isKhuyNutStage(p));
     const qcPCForSize = (lc.phanCong || []).find((p: any) => isQCStage(p));
 
@@ -176,6 +180,13 @@ export default function UiDongGoiPage() {
           let dongGoiSizes = mau.tyLeSizeChiTiet?.["dongGoi"] || mau.tyLeSizeChiTiet?.["dong_goi"] || [];
           if (dongGoiSizes.length === 0 && mau.tyLeSizeChiTiet?.[dongGoiPCToUpdate.id]) {
             dongGoiSizes = mau.tyLeSizeChiTiet[dongGoiPCToUpdate.id];
+          }
+          if (dongGoiSizes.length === 0 && uiAoPCForSize && uiQuanPCForSize) {
+            const paired = ghepAoQuanTheoSize(
+              mau.tyLeSizeChiTiet?.[uiAoPCForSize.id],
+              mau.tyLeSizeChiTiet?.[uiQuanPCForSize.id]
+            );
+            if (paired.ghepSizes.length > 0) dongGoiSizes = paired.ghepSizes;
           }
           if (dongGoiSizes.length === 0) {
             dongGoiSizes =

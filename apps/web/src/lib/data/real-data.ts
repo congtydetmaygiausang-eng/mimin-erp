@@ -295,6 +295,10 @@ export type KhoVai = {
   metTrenKg?: number;  // Định lượng vải (Ví dụ: 1kg = 4m)
   /** Phân loại thương hiệu/chủ sở hữu: Vải ManPJ hoặc Vải của Polomimin */
   thuongHieu?: ThuongHieuVai;
+  /** Mã màu nội bộ / NCC (VD: M-01, 029...) */
+  maMau?: string;
+  /** Mã màu Pantone (Ptn) (VD: 19-4024 TCX...) */
+  maMauPtn?: string;
 };
 export const KHO_VAI: KhoVai[] = [
   { maVT: "V-XAMCHI035", tenVT: "XÁM CHÌ 035", loai: "Vải", dvt: "kg", donGia: 74000.0, tonKho: 0.0, tonToiThieu: 0.0, kho: "Kho vải", mauSac: "Xám chì", ghiChu: "Vải chính", soCayNhap: 0.0, tonCay: 0.0, maMoi: "VAI09", tenChuan: "XÁM CHÌ 035", mauChuan: "Xám chì" },

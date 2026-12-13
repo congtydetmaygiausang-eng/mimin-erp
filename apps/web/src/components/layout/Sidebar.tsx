@@ -293,7 +293,17 @@ function NavContent({
 
   const isMatchHref = (targetHref: string) => {
     if (targetHref.includes("?")) {
-      const full = currentSearch ? `${pathname}?${currentSearch}` : pathname;
+      const [targetPath, targetQuery] = targetHref.split("?");
+      const normPath = pathname?.replace(/\/+$/, "") || "/";
+      if (normPath !== targetPath) return false;
+      const targetTab = new URLSearchParams(targetQuery).get("tab");
+      const currentTab = new URLSearchParams(currentSearch).get("tab");
+      if (targetTab) {
+        if (currentTab) return currentTab === targetTab;
+        const defaultTab = role === "supplier" ? "flow" : "dashboard";
+        return targetTab === defaultTab;
+      }
+      const full = currentSearch ? `${normPath}?${currentSearch}` : normPath;
       return full === targetHref;
     }
     return pathname === targetHref || pathname?.startsWith(targetHref + "/");
@@ -306,8 +316,9 @@ function NavContent({
         if (group.isGroup && group.subItems) {
           const shouldOpen = group.subItems.some((sub) => {
             if (sub.href.includes("?")) {
-              const full = currentSearch ? `${pathname}?${currentSearch}` : pathname;
-              return full === sub.href;
+              const [subPath] = sub.href.split("?");
+              const normPath = pathname?.replace(/\/+$/, "") || "/";
+              return normPath === subPath;
             }
             return pathname?.startsWith(sub.href);
           });

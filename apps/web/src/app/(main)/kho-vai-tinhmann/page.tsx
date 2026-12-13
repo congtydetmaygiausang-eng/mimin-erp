@@ -45,6 +45,8 @@ type KhoVaiWithImage = KhoVai & { imageUrl?: string };
 type NewVaiForm = {
   tenVT: string;
   mauSac: string;
+  maMau: string;
+  maMauPtn: string;
   donGia: number;
   ghiChu: string;
   previewImg: string;
@@ -132,11 +134,15 @@ export default function KhoVaiPage() {
   const [newVaiForm, setNewVaiForm] = useState<NewVaiForm>({
     tenVT: LOAI_VAI_OPTIONS[0],
     mauSac: "",
+    maMau: "",
+    maMauPtn: "",
     donGia: 0,
     ghiChu: "",
     previewImg: "",
     thuongHieu: "polomimin",
   });
+  const [draftMauCodes, setDraftMauCodes] = useState<Record<string, { maMau: string; maMauPtn: string }>>({});
+  const [savingMauCodeSkus, setSavingMauCodeSkus] = useState<Record<string, boolean>>({});
   const newVaiImgRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -445,6 +451,60 @@ export default function KhoVaiPage() {
       const msg = error instanceof Error ? error.message : String(error || "Không xác định");
       console.error("Lỗi sync supabase:", error);
       toast.error(`Chưa chuyển được phân loại ${v.maVT} lên Supabase: ${msg}`);
+    }
+  };
+
+  // Lưu nhanh Mã Màu & Mã Màu (Ptn) từ bảng Danh mục vải lên Supabase (`public.kho.ghi_chu`)
+  const handleSaveMauCode = async (
+    v: KhoVai,
+    override?: { maMau: string; maMauPtn: string }
+  ) => {
+    if (savingMauCodeSkus[v.maVT]) return;
+    const draft = override ?? draftMauCodes[v.maVT];
+    if (!draft) return;
+
+    const nextMaMau = draft.maMau.trim();
+    const nextMaMauPtn = draft.maMauPtn.trim();
+    const prevMaMau = (v.maMau || "").trim();
+    const prevMaMauPtn = (v.maMauPtn || "").trim();
+
+    if (nextMaMau === prevMaMau && nextMaMauPtn === prevMaMauPtn) {
+      setDraftMauCodes((prev) => {
+        if (!(v.maVT in prev)) return prev;
+        const next = { ...prev };
+        delete next[v.maVT];
+        return next;
+      });
+      return;
+    }
+
+    setSavingMauCodeSkus((prev) => ({ ...prev, [v.maVT]: true }));
+    const updated: KhoVai = { ...v, maMau: nextMaMau, maMauPtn: nextMaMauPtn };
+
+    try {
+      await upsertInventoryItem(updated);
+      updateVaiInfo(
+        v.maVT,
+        { maMau: nextMaMau, maMauPtn: nextMaMauPtn },
+        { skipRemoteSync: true }
+      );
+      setInventory((prev) => prev.map((row) => (row.maVT === v.maVT ? updated : row)));
+      setDraftMauCodes((prev) => {
+        const next = { ...prev };
+        delete next[v.maVT];
+        return next;
+      });
+      toast.success(`Đã lưu mã màu cho ${v.maVT} lên Supabase`);
+    } catch (error) {
+      const msg = getErrorMessage(error);
+      console.error("Lỗi lưu mã màu Supabase:", error);
+      toast.error(`Chưa lưu được mã màu ${v.maVT} lên Supabase: ${msg}`);
+    } finally {
+      setSavingMauCodeSkus((prev) => {
+        const next = { ...prev };
+        delete next[v.maVT];
+        return next;
+      });
     }
   };
 
@@ -1838,7 +1898,7 @@ export default function KhoVaiPage() {
                 <div className="flex justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
-                    onClick={() => setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" })}
+                    onClick={() => setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", maMau: "", maMauPtn: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" })}
                     className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
                   >
                     Xóa form
@@ -1880,7 +1940,7 @@ export default function KhoVaiPage() {
                       }
                       toast.success(`✅ Đã lưu ${maVT} và đồng bộ cho toàn hệ thống`);
 
-                      setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" });
+                      setNewVaiForm({ tenVT: LOAI_VAI_OPTIONS[0], mauSac: "", maMau: "", maMauPtn: "", donGia: 0, ghiChu: "", previewImg: "", thuongHieu: "polomimin" });
                       refresh();
                     }}
                     className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2"
@@ -2850,6 +2910,8 @@ function ModalTaoMaVai({
 }) {
   const [tenVT, setTenVT] = useState(LOAI_VAI_OPTIONS[0]);
   const [mauSac, setMauSac] = useState("");
+  const [maMau, setMaMau] = useState("");
+  const [maMauPtn, setMaMauPtn] = useState("");
   const [donGia, setDonGia] = useState<number>(74000);
   const [thuongHieu, setThuongHieu] = useState<"polomimin" | "manpj">("polomimin");
   const [ghiChu, setGhiChu] = useState("");
@@ -2877,6 +2939,8 @@ function ModalTaoMaVai({
       maVT: maVTDukien,
       tenVT: tenVT.trim(),
       mauSac: mauSac.trim(),
+      maMau: maMau.trim(),
+      maMauPtn: maMauPtn.trim(),
       donGia: donGia || 74000,
       tonToiThieu: 0,
       loai: "Vải",
@@ -3067,6 +3131,34 @@ function ModalTaoMaVai({
                   value={mauSac}
                   onChange={(e) => setMauSac(e.target.value)}
                   className="w-full text-xs font-medium p-2.5 border rounded-xl bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* Mã Màu & Mã Màu (Ptn) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Mã Màu
+                </label>
+                <input
+                  type="text"
+                  placeholder="VD: 029, 036, M-01..."
+                  value={maMau}
+                  onChange={(e) => setMaMau(e.target.value)}
+                  className="w-full text-xs font-mono font-medium p-2.5 border rounded-xl bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Mã Màu (Ptn)
+                </label>
+                <input
+                  type="text"
+                  placeholder="VD: 19-4024 TCX..."
+                  value={maMauPtn}
+                  onChange={(e) => setMaMauPtn(e.target.value)}
+                  className="w-full text-xs font-mono font-medium p-2.5 border rounded-xl bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
             </div>

@@ -1,7 +1,8 @@
 import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 import { sanSangChoCongDoan } from "./data/cong-doan-helper";
+import { expandBoUiStages } from "./bo-delivery-status";
 import { findColorEntryByIdxOrName } from "./in-theu-logic";
-import { isInTheuStage, isMayStage, productionStageRank } from "./production-stage-order";
+import { isInTheuStage, isMayStage, isUiStage, productionStageRank } from "./production-stage-order";
 
 export type StageColorProgressStatus = "none" | "partial" | "complete";
 
@@ -81,18 +82,16 @@ export function getStageCardSavedState(args: {
     const pcId = pc?.id || "cat";
     const sizeSum = sumSizes(mau?.tyLeSizeChiTiet?.[pcId]);
     const slThucTe = Number(mau?.slThucTe) || 0;
-    if (entry) {
+    const entryQty = Number(entry?.soLuongDat) || 0;
+    const realQty = entryQty || sizeSum || slThucTe;
+    if (realQty > 0) {
       return {
         saved: true,
         fromPrevStageOnly: false,
-        soLuongDat: Number(entry.soLuongDat) || sizeSum || slThucTe,
-        soLuongNhan: Number(entry.soLuongNhan) || sizeSum || slThucTe,
-        soLuongLoi: Number(entry.soLuongLoi) || 0,
+        soLuongDat: realQty,
+        soLuongNhan: Number(entry?.soLuongNhan) || realQty,
+        soLuongLoi: Number(entry?.soLuongLoi) || 0,
       };
-    }
-    if (sizeSum > 0 || slThucTe > 0) {
-      const qty = sizeSum || slThucTe;
-      return { saved: true, fromPrevStageOnly: false, soLuongDat: qty, soLuongNhan: qty, soLuongLoi: 0 };
     }
     return { saved: false, fromPrevStageOnly: false, soLuongDat: 0, soLuongNhan: 0, soLuongLoi: 0 };
   }
@@ -133,7 +132,14 @@ function resolveTargetPCs(lc: LenhCat, stage: string, checkPCs?: CongDoanItem[])
     return list.filter((p) => p.id === "khuy_nut" || p.tenCongDoan?.toLowerCase().includes("khuy"));
   }
   if (stage === "ui") {
-    return list.filter((p) => p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi"));
+    const expandedUi = expandBoUiStages(lc);
+    if (expandedUi) {
+      const uiStages = list.filter((p) => isUiStage(p));
+      if (!expandedUi.usedVirtualSplit || !uiStages.every((p) => p.trangThaiCD === "hoan_thanh")) {
+        return [expandedUi.uiAo, expandedUi.uiQuan];
+      }
+    }
+    return list.filter((p) => isUiStage(p));
   }
   if (stage === "dong-goi") {
     return list.filter((p) => p.id === "dong_goi" || p.tenCongDoan?.toLowerCase().includes("đóng gói"));

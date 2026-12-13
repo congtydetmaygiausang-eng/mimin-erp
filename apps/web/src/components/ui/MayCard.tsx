@@ -6,6 +6,7 @@ import type { LenhCat, MauVai, TrangThaiCongDoan } from "@/lib/data/lenh-cat-sto
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { DateDisplay } from "./DateDisplay";
+import { handleZaloAnchorClick } from "@/lib/zalo-open";
 
 interface Props {
   lc: LenhCat;
@@ -99,6 +100,7 @@ export function MayCard({ lc, onColorClick, renderStatus, children }: Props) {
                     href={`https://zalo.me/${ptPhone.replace(/\D/g, '')}`} 
                     target="_blank" 
                     rel="noopener noreferrer"
+                    onClick={(e) => handleZaloAnchorClick(e, { phone: ptPhone, label: ptDisplayName, stopPropagation: true })}
                     className="flex items-center justify-center w-8 h-8 rounded-full shadow-sm shadow-blue-500/20 transition-all hover:-translate-y-0.5 hover:shadow-md hover:scale-110"
                     title="Chat Zalo"
                   >

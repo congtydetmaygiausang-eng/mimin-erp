@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Order } from "../../../components/order-detail/types";
+import { calcOrderRemain, calcOrderRevenueTotal } from "../../../components/order-detail/helpers";
+import {
+  calcOrderCompanyVatSupportAmount,
+  calcVatCreditShirtEquivalent,
+  getCustomerVatCreditSummary,
+  upsertOrderVatAutoNote,
+} from "../../../components/order-detail/vat-credit-utils";
 import {
   filterAndSortOrders,
   filterOrdersByBrandAndPeriod,
@@ -306,4 +313,101 @@ test("getOrderFinancialBreakdown computes mixed-brand VAT split, wallet custody,
   assert.equal(breakdown.crossSelling.direction, "polo-sold-manpj");
   assert.equal(breakdown.crossSelling.crossRevenue, 41_472_000);
   assert.equal(breakdown.crossSelling.commissionAmount, 3_317_760);
+});
+
+test("VAT split (6% customer / 2% company) & subsequent order credit deduction preserve inventory qty and compute accurate totals", () => {
+  const orderA = makeTestOrder({
+    id: "ord-a",
+    maDH: "DH-2026-12-12-016",
+    khachHang: "CHỊ LAN ANH - GÒ VẤP",
+    sdt: "0909888777",
+    thueVAT: 8,
+    vatKhachChiu: 6,
+    vatCongTyChiu: 2,
+    thanhTien: 94_240_000,
+    items: [
+      { id: "a1", spId: "M01", spTen: "Áo Polo", soLuong: 1060, donGia: 88_905.66, thanhTien: 94_240_000 },
+    ],
+  });
+
+  // Phương án A: đơn A thu đủ 8% VAT = 101.779.200đ, phần Cty hỗ trợ 2% = 1.884.800đ
+  assert.equal(calcOrderRevenueTotal(orderA), 101_779_200);
+  assert.equal(calcOrderCompanyVatSupportAmount(orderA), 1_884_800);
+
+  const cancelledOrder = makeTestOrder({
+    id: "ord-cancel",
+    maDH: "DH-2026-12-12-017",
+    khachHang: "CHỊ LAN ANH - GÒ VẤP",
+    sdt: "0909888777",
+    trangThai: "Hủy",
+    thueVAT: 8,
+    vatKhachChiu: 6,
+    vatCongTyChiu: 2,
+    thanhTien: 50_000_000,
+    items: [{ id: "c1", spId: "M01", spTen: "Áo Polo", soLuong: 500, donGia: 100_000, thanhTien: 50_000_000 }],
+  });
+
+  // Sổ quỹ của khách chỉ tính đơn hợp lệ (không tính đơn huỷ)
+  const summaryBeforeB = getCustomerVatCreditSummary([orderA, cancelledOrder], {
+    khachHang: "Chị Lan Anh - Gò Vấp",
+    sdt: "0909 888 777",
+  });
+  assert.equal(summaryBeforeB.totalEarned, 1_884_800);
+  assert.equal(summaryBeforeB.availableBalance, 1_884_800);
+  assert.equal(summaryBeforeB.sourceOrders.length, 1);
+
+  // Quy đổi sang số lượng áo tham khảo tại đơn giá 100.000đ/áo
+  const eq = calcVatCreditShirtEquivalent(summaryBeforeB.availableBalance, 100_000);
+  assert.equal(eq.exactShirts, 18.8);
+  assert.equal(eq.roundedDownShirts, 18);
+  assert.equal(eq.roundedShirtAmount, 1_800_000);
+  assert.equal(eq.remainderAfterWholeShirts, 84_800);
+
+  // Đơn sau (Đơn B): giữ nguyên 500 áo để trừ tồn kho đúng, trừ 1.800.000đ (tròn 18 áo)
+  const orderB = makeTestOrder({
+    id: "ord-b",
+    maDH: "DH-2026-12-20-001",
+    khachHang: "CHỊ LAN ANH - GÒ VẤP",
+    sdt: "0909888777",
+    thueVAT: 0,
+    vatCreditGiamTru: 1_800_000,
+    vatCreditQuyDoi: {
+      soLuongAo: 18,
+      donGiaQuyDoi: 100_000,
+      nguonMaDH: ["DH-2026-12-12-016"],
+    },
+    thanhTien: 50_000_000,
+    items: [{ id: "b1", spId: "M01", spTen: "Áo Polo", soLuong: 500, donGia: 100_000, thanhTien: 50_000_000 }],
+  });
+
+  assert.equal(orderB.items[0].soLuong, 500);
+  assert.equal(calcOrderRevenueTotal(orderB), 48_200_000);
+  assert.equal(calcOrderRemain(orderB), 48_200_000);
+
+  const breakdownB = getOrderFinancialBreakdown(orderB, "all");
+  assert.equal(breakdownB.vatCreditGiamTru, 1_800_000);
+  assert.equal(breakdownB.scoped.fullOrderRevenue, 48_200_000);
+
+  // Số dư còn lại sau khi đơn B trừ 1.800.000đ là 84.800đ
+  const summaryAfterB = getCustomerVatCreditSummary([orderA, orderB], {
+    khachHang: "CHỊ LAN ANH - GÒ VẤP",
+  });
+  assert.equal(summaryAfterB.totalUsed, 1_800_000);
+  assert.equal(summaryAfterB.availableBalance, 84_800);
+
+  // Kiểm tra auto ghi chú VAT không bị lặp lại khi lưu nhiều lần
+  const note1 = upsertOrderVatAutoNote("Giao giờ hành chính", {
+    ...orderA,
+    tienVatCongTyChiu: 1_884_800,
+  });
+  const note2 = upsertOrderVatAutoNote(note1, {
+    ...orderA,
+    tienVatCongTyChiu: 1_884_800,
+  });
+  assert.equal(note1, note2);
+  assert.match(note2, /\[VAT\] Khách chịu đủ 8%/);
+  assert.match(note2, /Giao giờ hành chính/);
+
+  const clearedNote = upsertOrderVatAutoNote(note2, { ...orderA, vatCongTyChiu: 0, tienVatCongTyChiu: 0 });
+  assert.equal(clearedNote, "Giao giờ hành chính");
 });

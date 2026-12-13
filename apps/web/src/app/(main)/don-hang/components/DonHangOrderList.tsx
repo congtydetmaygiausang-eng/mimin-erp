@@ -71,6 +71,10 @@ import {
   type OrderSortBy,
   type PaymentFilterMode,
 } from "../don-hang-list-utils";
+import {
+  calcOrderCompanyVatSupportAmount,
+  getCustomerVatCreditSummary,
+} from "@/components/order-detail/vat-credit-utils";
 
 interface DonHangOrderListProps {
   groups: OrderDateGroup[];
@@ -123,6 +127,7 @@ interface DonHangOrderListProps {
   onResetFilters: () => void;
   khList: KhachHangUI[];
   spList: ProductBrandLookup[];
+  allOrders?: Order[];
   onToggleBrand: (dh: Order, e: React.MouseEvent) => void;
   onCycleTep: (dh: Order, e: React.MouseEvent) => void;
   onAdvanceStatus: (dh: Order) => void;
@@ -199,6 +204,7 @@ interface SellerOrderCardProps {
   brandFilter: BrandFilterMode;
   khList: KhachHangUI[];
   spList: ProductBrandLookup[];
+  allOrders?: Order[];
   onToggleBrand: (dh: Order, e: React.MouseEvent) => void;
   onCycleTep: (dh: Order, e: React.MouseEvent) => void;
   onAdvanceStatus: (dh: Order) => void;
@@ -215,6 +221,7 @@ function SellerOrderCard({
   brandFilter,
   khList,
   spList,
+  allOrders = [],
   onToggleBrand,
   onCycleTep,
   onAdvanceStatus,
@@ -246,7 +253,22 @@ function SellerOrderCard({
   const displayDebt = isPartialBrandScope ? amounts.debt : amounts.fullOrderDebt;
   const displayQty = isPartialBrandScope ? amounts.qty : amounts.fullOrderQty;
   const paidPct = displayTotal > 0 ? Math.min(100, Math.round((displayPaid / displayTotal) * 100)) : 0;
-  const hasPriceExtras = finance.vatAmount > 0 || finance.shipFee > 0 || finance.discount > 0;
+  const vatCongTyChiu = Math.max(0, Number(d.vatCongTyChiu) || 0);
+  const tienVatCongTy = calcOrderCompanyVatSupportAmount(d);
+  const customerVatSummary =
+    allOrders.length > 0 && d.trangThai !== "Hủy"
+      ? getCustomerVatCreditSummary(
+          allOrders,
+          { khachHang: d.khachHang, sdt: d.sdt },
+          d.id
+        )
+      : null;
+  const hasPriceExtras =
+    finance.vatAmount > 0 ||
+    finance.shipFee > 0 ||
+    finance.discount > 0 ||
+    finance.vatCreditGiamTru > 0 ||
+    tienVatCongTy > 0;
 
   const items = Array.isArray(d.items) ? d.items : [];
   const groupedProducts = groupOrderItemsForDisplay(items, spList, brand);
@@ -555,6 +577,44 @@ function SellerOrderCard({
               </span>
             </div>
           )}
+          {tienVatCongTy > 0 && (
+            <div className="pt-0.5">
+              <span
+                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800"
+                title={`Đơn này thu đủ ${finance.vatPercent}% VAT. Công ty hỗ trợ ${vatCongTyChiu}% (${formatVND(tienVatCongTy)}) để trừ vào đơn sau.`}
+              >
+                VAT {finance.vatPercent}% · Cty hoàn {vatCongTyChiu}% ({formatVNDShort(tienVatCongTy)}) đơn sau
+              </span>
+            </div>
+          )}
+          {finance.vatCreditGiamTru > 0 && (
+            <div className="pt-0.5">
+              <span
+                className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                title={
+                  d.vatCreditQuyDoi?.nguonMaDH?.length
+                    ? `Nguồn cấn trừ: ${d.vatCreditQuyDoi.nguonMaDH.join(", ")}`
+                    : "Đã trừ quỹ VAT 2% từ đơn trước"
+                }
+              >
+                Đã trừ 2% VAT đơn trước (-{formatVNDShort(finance.vatCreditGiamTru)}
+                {d.vatCreditQuyDoi?.soLuongAo ? ` · ~${d.vatCreditQuyDoi.soLuongAo} áo` : ""})
+              </span>
+            </div>
+          )}
+          {finance.vatCreditGiamTru === 0 &&
+            vatCongTyChiu === 0 &&
+            customerVatSummary &&
+            customerVatSummary.availableBalance > 0 && (
+              <div className="pt-0.5">
+                <span
+                  className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                  title={`Nguồn: ${customerVatSummary.sourceOrders.map((s) => s.maDH).join(", ")}`}
+                >
+                  Cần trừ {formatVNDShort(customerVatSummary.availableBalance)} (2% VAT đơn trước)
+                </span>
+              </div>
+            )}
         </div>
 
         {/* Col 3: Financials (3 cols - Expanded & Detailed) */}
@@ -641,6 +701,21 @@ function SellerOrderCard({
                 <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
                   <span>Giảm giá</span>
                   <span className="font-semibold text-rose-600">−{formatVND(finance.discount)}</span>
+                </div>
+              )}
+              {finance.vatCreditGiamTru > 0 && (
+                <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300 font-semibold">
+                  <span>
+                    Trừ 2% VAT đơn trước
+                    {d.vatCreditQuyDoi?.soLuongAo ? ` (~${d.vatCreditQuyDoi.soLuongAo} áo)` : ""}
+                  </span>
+                  <span>−{formatVND(finance.vatCreditGiamTru)}</span>
+                </div>
+              )}
+              {tienVatCongTy > 0 && (
+                <div className="flex items-center justify-between gap-2 text-violet-700 dark:text-violet-300">
+                  <span>Cty hỗ trợ {vatCongTyChiu}% (trừ đơn sau)</span>
+                  <span className="font-semibold">{formatVND(tienVatCongTy)}</span>
                 </div>
               )}
             </div>
@@ -864,6 +939,7 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
     onResetFilters,
     khList,
     spList,
+    allOrders,
     onToggleBrand,
     onCycleTep,
     onAdvanceStatus,
@@ -1320,6 +1396,7 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
                         brandFilter={brandFilter}
                         khList={khList}
                         spList={spList}
+                        allOrders={allOrders}
                         onToggleBrand={onToggleBrand}
                         onCycleTep={onCycleTep}
                         onAdvanceStatus={onAdvanceStatus}

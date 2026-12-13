@@ -15,9 +15,10 @@ import { CheckCircle2, Wind, Package } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import { expandBoUiStages, normalizeBoUiPhanCong } from "@/lib/bo-delivery-status";
 import { isUiStage } from "@/lib/production-stage-order";
 import { isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
-import { prepareStageTransfer } from "@/lib/stage-transition";
+import { isNextStageNotStarted, prepareStageTransfer } from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
@@ -36,19 +37,22 @@ export default function UiUiPage() {
   const { user } = useSession();
 
   function getHTPC(lc: any) {
-    return lc.phanCong?.filter((pc: any) => {
-      const isHT = isUiStage(pc);
-      
+    const rawList = lc.phanCong?.filter((pc: any) => isUiStage(pc)) || [];
+    const expandedUi = expandBoUiStages(lc);
+    const uiList =
+      expandedUi && (!expandedUi.usedVirtualSplit || !rawList.every((p: any) => p.trangThaiCD === "hoan_thanh"))
+        ? [expandedUi.uiAo, expandedUi.uiQuan]
+        : rawList;
+
+    return uiList.filter((pc: any) => {
       // Nếu là công nhân thì chỉ thấy việc của mình
       // Quản lý/tổ trưởng thấy tất cả
-
-      if (LOCAL_ACCOUNT_MODE) return isHT && canAccessStage(localActiveAccount(), pc, "view", can);
+      if (LOCAL_ACCOUNT_MODE) return canAccessStage(localActiveAccount(), pc, "view", can);
       if (user?.laCongNhan) {
-        const isMyTask = pc.nguoiMa === user.id || pc.nguoiMa === user.maNV || pc.nguoiTen?.includes(user.name);
-        return isHT && isMyTask;
+        return pc.nguoiMa === user.id || pc.nguoiMa === user.maNV || pc.nguoiTen?.includes(user.name);
       }
-      return isHT;
-    }) || [];
+      return true;
+    });
   }
 
   // LC chờ Ủi: khâu liền trước (Khuy nút -> QC -> May) đã hoàn thành, hoặc toàn lệnh đã HoanThanh
@@ -57,57 +61,102 @@ export default function UiUiPage() {
 
 
 
-  function handleNhanHang(lc: any, pc: any) {
-    capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
+  async function handleNhanHang(lc: any, pc: any) {
+    const normalizedLc = normalizeBoUiPhanCong(lc);
+    if (normalizedLc !== lc) {
+      const nextPhanCong = (normalizedLc.phanCong || []).map((p: any) =>
+        p.id === pc.id ? { ...p, trangThaiCD: "dang_lam" as const } : p
+      );
+      await suaLenhCat(lc.id, { phanCong: nextPhanCong }, user as any);
+    } else {
+      await capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
+    }
     toast.success(`💨 Nhận hàng ủi: ${lc.id} – ${pc.tenCongDoan}`);
   }
 
+  async function handleReceiveStage(lc: any) {
+    const pendingPCs = getHTPC(lc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "cho_giao");
+    if (pendingPCs.length === 0) return;
+    const normalizedLc = normalizeBoUiPhanCong(lc);
+    const pendingIds = new Set(pendingPCs.map((p: any) => p.id));
+    const nextPhanCong = (normalizedLc.phanCong || []).map((p: any) =>
+      pendingIds.has(p.id) ? { ...p, trangThaiCD: "dang_lam" as const } : p
+    );
+    await suaLenhCat(lc.id, { phanCong: nextPhanCong }, user as any);
+    toast.success(`💨 Đã nhận việc Ủi: ${lc.id} (${pendingPCs.map((p: any) => p.tenCongDoan).join(" & ")})`);
+  }
+
   async function handleXong(lc: any, pc: any, bangChungURLs?: string[], chuKyUrl?: string) {
+    const normalizedLc = normalizeBoUiPhanCong(lc);
+    const targetPc = (normalizedLc.phanCong || []).find((p: any) => p.id === pc.id) || pc;
     // Bắt buộc khai báo đạt/lỗi theo màu + chặn số vượt khâu trước.
-    const kiemTra = kiemTraTruocHoanThanh(lc, pc);
+    const kiemTra = kiemTraTruocHoanThanh(normalizedLc, targetPc);
     if (!kiemTra.ok) {
       toast.error(kiemTra.loi!, { duration: 6000 });
       return;
     }
     const { slDat, slLoi } = kiemTra;
 
-    const thanhTienDat = slDat * (pc.donGia || 0);
-
-    const saved = await capNhatCongDoan(lc.id, pc.id, {
-      trangThaiCD: "hoan_thanh",
-      soLuongHoanThanh: slDat,
-      soLuongLoi: slLoi,
-      bangChungURLs: bangChungURLs,
-      chuKy: chuKyUrl,
-      thanhTien: thanhTienDat, // Cập nhật lại công nợ theo SP đạt
-      conLai: thanhTienDat - (pc.daThanhToan || 0)
-    });
-    if (!saved) return;
-
-    // Nếu tất cả công đoạn HT đã xong → cập nhật LC HoanThanh
-    const allPCs = getHTPC(lc);
-    const allDone = allPCs.every((p: any) =>
-      p.id === pc.id ? true : p.trangThaiCD === "hoan_thanh"
+    const thanhTienDat = slDat * (targetPc.donGia || 0);
+    const nextPhanCong = (normalizedLc.phanCong || []).map((p: any) =>
+      p.id === targetPc.id
+        ? {
+            ...p,
+            trangThaiCD: "hoan_thanh" as const,
+            soLuongHoanThanh: slDat,
+            soLuongLoi: slLoi,
+            bangChungURLs,
+            chuKy: chuKyUrl,
+            thanhTien: thanhTienDat,
+            conLai: thanhTienDat - (p.daThanhToan || 0),
+          }
+        : p
     );
+
+    try {
+      await suaLenhCat(lc.id, { phanCong: nextPhanCong }, user as any);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không thể cập nhật khâu Ủi");
+      return;
+    }
+
+    // Nếu tất cả công đoạn Ủi đã xong → báo chờ Đóng gói
+    const allPCs = getHTPC({ ...normalizedLc, phanCong: nextPhanCong });
+    const allDone = allPCs.every((p: any) => p.trangThaiCD === "hoan_thanh");
     if (allDone) {
-      toast.success(`🎉 ${lc.id} hoàn thành toàn bộ – Đang chờ Nhập kho thành phẩm!`);
+      toast.success(`🎉 ${lc.id} hoàn thành toàn bộ khâu Ủi – Đang chờ Đóng Gói!`);
     } else {
-      toast.success(`✅ Xong: ${slDat} Đạt (Lỗi: ${slLoi})`);
+      toast.success(`✅ Xong ${targetPc.tenCongDoan}: ${slDat} Đạt (Lỗi: ${slLoi})`);
     }
     setUploadModal(null);
   }
 
   async function handleChuyenKhau(lcTarget: LenhCat, forceRecordDefect = false): Promise<boolean> {
-    const activePCs = getHTPC(lcTarget).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
+    const normalizedLc = normalizeBoUiPhanCong(lcTarget);
+    const activePCs = getHTPC(normalizedLc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "dang_lam" || p.trangThaiCD === "cho_giao");
     if (activePCs.length === 0) return false;
-    const readyPCs = activePCs.filter((p: any) => sanSangChoCongDoan(lcTarget, p));
+    const readyPCs = activePCs.filter((p: any) => sanSangChoCongDoan(normalizedLc, p));
     if (readyPCs.length === 0) {
       toast.error("Khâu liền trước chưa hoàn thành xong nên chưa thể chuyển khâu Tổ Ủi.");
       return false;
     }
-    for (const pc of readyPCs) {
+
+    const fullyEnteredPCs = readyPCs.filter((pc: any) => {
+      const plan = prepareStageTransfer({ lc: normalizedLc, pc, nextStatus: "hoan_thanh", forceRecordMissingAsDefect: false });
+      return plan.summary.ok && plan.summary.daNhapDuMau;
+    });
+
+    const targetsToTransfer =
+      !forceRecordDefect && fullyEnteredPCs.length > 0 && fullyEnteredPCs.length < readyPCs.length
+        ? fullyEnteredPCs
+        : readyPCs;
+
+    let workingPhanCong = [...(normalizedLc.phanCong || [])];
+    const messages: string[] = [];
+
+    for (const pc of targetsToTransfer) {
       const plan = prepareStageTransfer({
-        lc: lcTarget,
+        lc: { ...normalizedLc, phanCong: workingPhanCong },
         pc,
         nextStatus: "hoan_thanh",
         forceRecordMissingAsDefect: forceRecordDefect,
@@ -118,14 +167,23 @@ export default function UiUiPage() {
         if (!plan.cancelled && plan.error) toast.error(plan.error, { duration: 6000 });
         return false;
       }
-      const saved = await capNhatCongDoan(lcTarget.id, pc.id, plan.patchData);
-      if (!saved) return false;
-      toast.success(
+      workingPhanCong = workingPhanCong.map((p: any) =>
+        p.id === pc.id ? { ...p, ...plan.patchData } : p
+      );
+      messages.push(
         `✅ ${pc.tenCongDoan} xong ${plan.summary.slDat.toLocaleString("vi-VN")} SP` +
           (plan.summary.slLoi > 0 ? ` (Lỗi: ${plan.summary.slLoi.toLocaleString("vi-VN")} SP)` : "") +
           ` → Đã chuyển sang ${plan.nextInfo.label}!`
       );
     }
+
+    try {
+      await suaLenhCat(normalizedLc.id, { phanCong: workingPhanCong }, user as any);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không thể chuyển khâu Tổ Ủi");
+      return false;
+    }
+    messages.forEach((m) => toast.success(m));
     return true;
   }
 
@@ -161,11 +219,10 @@ export default function UiUiPage() {
         stage="ui"
         stageKeyword="ui"
         getStagePC={(lc) => getHTPC(lc)?.[0]}
+        getTransferCheckPCs={(lc) => getHTPC(lc)}
         onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
         onActionClick={(lc) => setViewDetailId(lc.id)}
-        onReceiveStageClick={(lc) => {
-          getHTPC(lc).filter((p: any) => !p.trangThaiCD || p.trangThaiCD === "cho_giao").forEach((p: any) => handleNhanHang(lc, p));
-        }}
+        onReceiveStageClick={(lc) => { void handleReceiveStage(lc); }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         emptyMessage="Không có việc Ủi nào"
         renderCard={(lc) => {
@@ -288,9 +345,7 @@ export default function UiUiPage() {
                             );
                           })()}
                           {tt === "hoan_thanh" && (() => {
-                            const pcIdx = lc.phanCong?.findIndex((p: any) => p.id === pc.id);
-                            const nextStage = pcIdx !== -1 ? lc.phanCong?.[pcIdx + 1] : undefined;
-                            const nextStageNotStarted = !nextStage || !nextStage.trangThaiCD || nextStage.trangThaiCD === "cho_giao";
+                            const nextStageNotStarted = isNextStageNotStarted(lc, pc);
 
                             return (
                               <div className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm flex items-center justify-between gap-2">

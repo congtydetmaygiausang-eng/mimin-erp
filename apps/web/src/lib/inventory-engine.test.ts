@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import {
   addNewVai,
   deleteInventoryItem,
+  fromSupabaseKhoRow,
   getInventory,
   readDeletedVaiSkus,
+  toSupabaseKhoRow,
   updateVaiInfo,
   upsertInventoryItem,
 } from "./inventory-engine";
@@ -126,6 +128,24 @@ test("kho-vai Supabase edit & delete lifecycle: upserts cleanly, deletes atomica
     // 5. Re-creating clears deleted tombstone
     assert.equal(addNewVai(sample), true);
     assert.deepEqual(readDeletedVaiSkus(), []);
+
+    // 6. Mã Màu & Mã Màu (Ptn) round-trip via Supabase ghi_chu metadata & clearing back to ""
+    const withCodes = {
+      ...sample,
+      maMau: "029",
+      maMauPtn: "19-4024 TCX",
+      ghiChu: "Ghi chú mẫu",
+    };
+    const supaRow = toSupabaseKhoRow(withCodes);
+    const restored = fromSupabaseKhoRow(supaRow as any, sample);
+    assert.equal(restored.maMau, "029");
+    assert.equal(restored.maMauPtn, "19-4024 TCX");
+    assert.equal(restored.ghiChu, "Ghi chú mẫu");
+
+    const clearedRow = toSupabaseKhoRow({ ...withCodes, maMau: "", maMauPtn: "" });
+    const restoredCleared = fromSupabaseKhoRow(clearedRow as any, withCodes);
+    assert.equal(restoredCleared.maMau, "");
+    assert.equal(restoredCleared.maMauPtn, "");
   } finally {
     (globalThis as any).window = originalWindow;
     (globalThis as any).localStorage = originalLocalStorage;

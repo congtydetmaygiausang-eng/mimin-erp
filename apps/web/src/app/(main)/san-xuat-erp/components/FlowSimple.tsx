@@ -858,17 +858,19 @@ function matchesHaiDuongLenh(l: any): boolean {
     note.includes("hai duong")
   );
 }
-export function FlowSimple({ user, group }: { user: any; group?: "soidet" | "nhuomkho" }) {
-  const defaultStep: MainStep = group === "nhuomkho" ? "nhuom" : "soi";
+export function FlowSimple({ user, group, initialStep }: { user: any; group?: "soidet" | "nhuomkho"; initialStep?: MainStep }) {
+  const defaultStep: MainStep = initialStep || (group === "nhuomkho" ? "nhuom" : "soi");
   const [step, setStep] = useState<MainStep>(defaultStep);
 
   useEffect(() => {
-    if (group === "nhuomkho") {
+    if (initialStep) {
+      setStep(initialStep);
+    } else if (group === "nhuomkho") {
       setStep((prev) => (prev === "nhuom" || prev === "khotp" ? prev : "nhuom"));
     } else if (group === "soidet") {
       setStep((prev) => (prev === "soi" || prev === "detmoc" ? prev : "soi"));
     }
-  }, [group]);
+  }, [group, initialStep]);
 
   const visibleSteps = group === "soidet"
     ? MAIN_STEPS.filter((s) => s.k === "soi" || s.k === "detmoc")
@@ -881,7 +883,6 @@ export function FlowSimple({ user, group }: { user: any; group?: "soidet" | "nhu
     : group === "nhuomkho"
       ? "Nhuộm vải & Kho vải TP"
       : "4 Khâu Quy Trình Sản Xuất Vải";
-
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">

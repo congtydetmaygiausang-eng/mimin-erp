@@ -10,6 +10,7 @@ import {
   useEffect, useState, type ReactNode,
 } from "react";
 import type { Order, OrderItem, OrderPayment, OrderShipping, TrangThaiThanhToan, TrangThaiVanChuyen } from "@/components/order-detail/types";
+import { getOrderTotalDiscount } from "@/components/order-detail/vat-credit-utils";
 import { useSession } from "@/components/session-provider";
 import { LOCAL_ACCOUNT_MODE } from "../local-account-mode";
 import { localActiveAccount } from "../local-account-store";
@@ -169,6 +170,11 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       let nguoiBanMa = row.nguoiBanMa || row.nguoi_ban_ma;
       let thuongHieuNhanSu = row.thuongHieuNhanSu || row.thuong_hieu_nhan_su;
       let tyLeHoaHongBanCheo = row.tyLeHoaHongBanCheo ?? row.ty_le_hoa_hong_ban_cheo;
+      let vatKhachChiu = row.vatKhachChiu ?? row.vat_khach_chiu;
+      let vatCongTyChiu = row.vatCongTyChiu ?? row.vat_cong_ty_chiu;
+      let tienVatCongTyChiu = row.tienVatCongTyChiu ?? row.tien_vat_cong_ty_chiu;
+      let vatCreditGiamTru = row.vatCreditGiamTru ?? row.vat_credit_giam_tru;
+      let vatCreditQuyDoi = row.vatCreditQuyDoi ?? row.vat_credit_quy_doi;
       
       if (shipping && typeof shipping === 'object') {
         if (shipping.xdiachi !== undefined) diaChi = shipping.xdiachi;
@@ -179,6 +185,11 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         if (shipping.xnguoibanma !== undefined && !nguoiBanMa) nguoiBanMa = shipping.xnguoibanma;
         if (shipping.xthuonghieunhansu !== undefined && !thuongHieuNhanSu) thuongHieuNhanSu = shipping.xthuonghieunhansu;
         if (shipping.xhoahongbancheo !== undefined && tyLeHoaHongBanCheo === undefined) tyLeHoaHongBanCheo = shipping.xhoahongbancheo;
+        if (shipping.xvatkhachchiu !== undefined && vatKhachChiu === undefined) vatKhachChiu = shipping.xvatkhachchiu;
+        if (shipping.xvatctychiu !== undefined && vatCongTyChiu === undefined) vatCongTyChiu = shipping.xvatctychiu;
+        if (shipping.xtienvatctychiu !== undefined && tienVatCongTyChiu === undefined) tienVatCongTyChiu = shipping.xtienvatctychiu;
+        if (shipping.xvatcredittru !== undefined && vatCreditGiamTru === undefined) vatCreditGiamTru = shipping.xvatcredittru;
+        if (shipping.xvatcreditquydoi !== undefined && vatCreditQuyDoi === undefined) vatCreditQuyDoi = shipping.xvatcreditquydoi;
         
         delete shipping.xdiachi;
         delete shipping.xthuevat;
@@ -188,6 +199,11 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         delete shipping.xnguoibanma;
         delete shipping.xthuonghieunhansu;
         delete shipping.xhoahongbancheo;
+        delete shipping.xvatkhachchiu;
+        delete shipping.xvatctychiu;
+        delete shipping.xtienvatctychiu;
+        delete shipping.xvatcredittru;
+        delete shipping.xvatcreditquydoi;
         if (Object.keys(shipping).length === 0) shipping = undefined;
       }
       
@@ -217,6 +233,11 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         nguoiBanMa,
         thuongHieuNhanSu,
         tyLeHoaHongBanCheo: tyLeHoaHongBanCheo !== undefined ? Number(tyLeHoaHongBanCheo) : undefined,
+        vatKhachChiu: vatKhachChiu !== undefined ? Number(vatKhachChiu) : undefined,
+        vatCongTyChiu: vatCongTyChiu !== undefined ? Number(vatCongTyChiu) : undefined,
+        tienVatCongTyChiu: tienVatCongTyChiu !== undefined ? Number(tienVatCongTyChiu) : undefined,
+        vatCreditGiamTru: vatCreditGiamTru !== undefined ? Number(vatCreditGiamTru) : undefined,
+        vatCreditQuyDoi: vatCreditQuyDoi || undefined,
         items: normalizedItems,
         payments: safeParseArr(row.payments),
       };
@@ -242,6 +263,11 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
         xnguoibanma: row.nguoiBanMa,
         xthuonghieunhansu: row.thuongHieuNhanSu,
         xhoahongbancheo: row.tyLeHoaHongBanCheo,
+        xvatkhachchiu: row.vatKhachChiu,
+        xvatctychiu: row.vatCongTyChiu,
+        xtienvatctychiu: row.tienVatCongTyChiu,
+        xvatcredittru: row.vatCreditGiamTru,
+        xvatcreditquydoi: row.vatCreditQuyDoi,
       };
       const modifiedShipping = row.shipping ? { ...row.shipping, ...packedExtras } : packedExtras;
       const whitelisted: Record<string, any> = {
@@ -541,9 +567,9 @@ export function calcTongTien(order: Order): number {
   const vatPercent = Number(order.thueVAT) || Number((order.shipping as any)?.xthuevat) || 0;
   const tienVAT = vatPercent > 0 ? Math.round((subtotal * vatPercent) / 100) : 0;
 
-  // 3. Phí vận chuyển & Giảm giá
+  // 3. Phí vận chuyển & Giảm giá (gồm cả cấn trừ quỹ VAT từ đơn trước)
   const ship = Number(order.shipping?.phiVanChuyen) || 0;
-  const giam = Number(order.giamGia) || 0;
+  const giam = getOrderTotalDiscount(order);
   const computed = Math.max(0, subtotal + tienVAT + ship - giam);
 
   // 4. Nếu đơn hàng đã lưu sẵn tongTien hợp lệ (> 0)

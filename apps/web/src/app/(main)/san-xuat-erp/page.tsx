@@ -86,6 +86,13 @@ function SanXuatERPContent() {
   const validTabs: Tab[] = isHaiDuongAccount
     ? ["soidet", "flow"]
     : [...visibleTabs.map((t) => t.key), "flow"];
+  const stepParam = searchParams.get("step");
+  const validSteps = ["soi", "detmoc", "nhuom", "khotp"] as const;
+  type StepKey = (typeof validSteps)[number];
+  const resolvedStep: StepKey | undefined =
+    stepParam && (validSteps as readonly string[]).includes(stepParam)
+      ? (stepParam as StepKey)
+      : undefined;
   const initialTab: Tab = isHaiDuongAccount
     ? "soidet"
     : tabParam && validTabs.includes(tabParam)
@@ -180,9 +187,9 @@ function SanXuatERPContent() {
         <div>
           {tab === "dashboard" && <Dashboard />}
           {tab === "master" && !isRestrictedSoiDetNhuom && <MasterData />}
-          {tab === "soidet" && <FlowSimple user={user} group="soidet" />}
-          {tab === "nhuomkho" && <FlowSimple user={user} group="nhuomkho" />}
-          {tab === "flow" && <FlowSimple user={user} group="soidet" />}
+          {tab === "soidet" && <FlowSimple user={user} group="soidet" initialStep={resolvedStep} />}
+          {tab === "nhuomkho" && <FlowSimple user={user} group="nhuomkho" initialStep={resolvedStep} />}
+          {tab === "flow" && <FlowSimple user={user} group="soidet" initialStep={resolvedStep} />}
           {tab === "kehoach" && <KeHoachSoiDetNhuomPanel onGoToFlow={() => handleSelectTab("soidet")} />}
           {tab === "congno" && !isRestrictedSoiDetNhuom && <CongNoView />}
           {tab === "baocao" && <BaoCaoView />}

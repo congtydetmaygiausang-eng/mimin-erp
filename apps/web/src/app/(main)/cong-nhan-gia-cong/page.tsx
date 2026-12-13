@@ -22,6 +22,7 @@ import { useSession } from "@/components/session-provider";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { toast } from "sonner";
+import { handleZaloAnchorClick } from "@/lib/zalo-open";
 
 const LOAI_TABS: { key: LoaiHang | "ALL"; label: string; emoji: string; color: string }[] = [
   { key: "ALL", label: "Tất cả", emoji: "📋", color: "bg-slate-500" },
@@ -339,6 +340,7 @@ export default function CongNhanGiaCongPage() {
                               href={`https://zalo.me/${c.sdt.replace(/\D/g, "")}`}
                               target="_blank"
                               rel="noopener noreferrer"
+                              onClick={(e) => handleZaloAnchorClick(e, { phone: c.sdt, label: c.hoTen })}
                               className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 transition"
                               title="Nhắn Zalo"
                             >
@@ -421,6 +423,7 @@ export default function CongNhanGiaCongPage() {
                         href={`https://zalo.me/${c.sdt.replace(/\D/g, "")}`}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => handleZaloAnchorClick(e, { phone: c.sdt, label: c.hoTen })}
                         className="ml-auto px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200"
                       >
                         Nhắn Zalo
@@ -556,6 +559,7 @@ function CongNhanDetail({ cn, onClose, onEdit, onDelete }: { cn: CongNhanGiaCong
               href={`https://zalo.me/${cn.sdt.replace(/\D/g, "")}`}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => handleZaloAnchorClick(e, { phone: cn.sdt, label: cn.hoTen })}
               className="ml-2 flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold text-white bg-blue-500 hover:bg-blue-600"
             >
               <MessageCircle className="w-3 h-3" /> Zalo
