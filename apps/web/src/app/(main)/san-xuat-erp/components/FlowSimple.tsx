@@ -680,8 +680,17 @@ function LenhRow({ lenh, maus, onView, children }: { lenh: LenhDN; maus?: NhuomM
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
-export function FlowSimple({ user }: { user: any }) {
-  const [step, setStep] = useState<MainStep>("soi");
+export function FlowSimple({ user, initialStep }: { user: any; initialStep?: MainStep }) {
+  const defaultStep: MainStep = initialStep || (user?.role === "supplier" ? "detmoc" : "soi");
+  const [step, setStep] = useState<MainStep>(defaultStep);
+
+  useEffect(() => {
+    if (initialStep) {
+      setStep(initialStep);
+    } else if (user?.role === "supplier") {
+      setStep("detmoc");
+    }
+  }, [initialStep, user?.role]);
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">

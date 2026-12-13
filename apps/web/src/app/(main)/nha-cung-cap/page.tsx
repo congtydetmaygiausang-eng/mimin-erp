@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import { getActiveLoaiHangNccOptions } from "@/lib/data/reference-master-store";
+import { handleZaloAnchorClick } from "@/lib/zalo-open";
 import {
   Building2,
   Phone,
@@ -719,6 +720,7 @@ export default function NhaCungCapPage() {
                         href={`https://zalo.me/${n.sdt.replace(/\D/g, "")}`}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => handleZaloAnchorClick(e, { phone: n.sdt, label: n.ten })}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition"
                         title="Chat Zalo đối tác"
                       >
@@ -845,6 +847,7 @@ export default function NhaCungCapPage() {
                             href={`https://zalo.me/${n.sdt.replace(/\D/g, "")}`}
                             target="_blank"
                             rel="noopener noreferrer"
+                            onClick={(e) => handleZaloAnchorClick(e, { phone: n.sdt, label: n.ten })}
                             className="text-[10px] font-bold px-1 rounded bg-blue-100 text-blue-700 hover:bg-blue-200"
                           >
                             Zalo

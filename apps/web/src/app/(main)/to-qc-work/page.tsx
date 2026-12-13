@@ -12,6 +12,7 @@ import { congDoanKeTiep, ghepAoQuanTheoSize, laHangBo, scaleChiTietMauByTarget, 
 import { isMayStage, isQCStage } from "@/lib/production-stage-order";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
+import { normalizeBoUiPhanCong } from "@/lib/bo-delivery-status";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { applyStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
 import { useSession } from "@/components/session-provider";
@@ -616,7 +617,8 @@ export default function UiQCPage() {
       qcLoi = Math.max(...plans.map((x: { summary: ReturnType<typeof tongHopChuyenKhauTheoMau> }) => x.summary.slLoi));
     }
 
-    await suaLenhCat(lcTarget.id, { dsMau: nextDsMau, phanCong: finalPhanCong }, user as any);
+    const finalLcForUi = normalizeBoUiPhanCong({ ...lcTarget, dsMau: nextDsMau, phanCong: finalPhanCong } as LenhCat);
+    await suaLenhCat(lcTarget.id, { dsMau: finalLcForUi.dsMau, phanCong: finalLcForUi.phanCong }, user as any);
 
     for (const p of finalPhanCong) {
       if (p.trangThaiCD === "hoan_thanh" && p.nguoiMa && (Number(p.donGia) || 0) > 0) {
@@ -727,11 +729,12 @@ export default function UiQCPage() {
       return p;
     });
 
+    const finalLcForUi = normalizeBoUiPhanCong({ ...lc, ...(nextDsMau ? { dsMau: nextDsMau } : {}), phanCong: nextPhanCong } as LenhCat);
     await suaLenhCat(
       lc.id,
       {
-        ...(nextDsMau ? { dsMau: nextDsMau } : {}),
-        phanCong: nextPhanCong,
+        ...(nextDsMau ? { dsMau: finalLcForUi.dsMau } : {}),
+        phanCong: finalLcForUi.phanCong,
       },
       user as any
     );

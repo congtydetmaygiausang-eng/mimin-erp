@@ -5,9 +5,11 @@ import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
 import {
   getInTheuTarget,
   getMayComponent,
+  getUiComponent,
   isInTheuStage,
   isMayStage,
   isQCStage,
+  isUiStage,
 } from "./production-stage-order";
 
 export interface BoDeliveryReminderInfo {
@@ -441,8 +443,136 @@ const MAY_STATUS_LABELS: Record<TrangThaiCongDoan, string> = {
 };
 
 /**
+ * Tách công đoạn Ủi cho đơn Hàng Bộ (`Bộ Trụ` / `Bộ Tròn`) thành 2 nhánh `Ủi áo` (`ui_ao`)
+ * và `Ủi quần` (`ui_quan`), tương thích ngược cả các lệnh cũ trên DB vốn chỉ có 1 item `ui`.
+ */
+export function expandBoUiStages(lc: LenhCat): {
+  uiAo: CongDoanItem;
+  uiQuan: CongDoanItem;
+  usedVirtualSplit: boolean;
+} | null {
+  if (!lc || !laHangBo(lc)) return null;
+  const uiStages = (lc.phanCong || []).filter((p) => isUiStage(p));
+  if (uiStages.length === 0) return null;
+
+  const existingAo = uiStages.find((p) => getUiComponent(p) === "ao");
+  const existingQuan = uiStages.find((p) => getUiComponent(p) === "quan");
+  if (existingAo && existingQuan) {
+    return { uiAo: existingAo, uiQuan: existingQuan, usedVirtualSplit: false };
+  }
+
+  const baseUi = uiStages[0];
+  const basePrice = Number(baseUi.donGia) || 0;
+  const aoPrice = Math.round(basePrice / 2);
+  const quanPrice = basePrice - aoPrice;
+  const baseQty = Number(baseUi.soLuong) || Number(lc.tongSLThucTe) || Number(lc.tongSL) || 0;
+  const baseStatus = baseUi.trangThaiCD || "cho_giao";
+
+  const makeBranch = (id: "ui_ao" | "ui_quan", tenCongDoan: string, donGia: number): CongDoanItem => ({
+    ...baseUi,
+    id,
+    tenCongDoan,
+    nguoiMa: baseUi.nguoiMa || "TO_UI",
+    nguoiTen: baseUi.nguoiTen || "Tổ Ủi",
+    loaiNguoi: baseUi.loaiNguoi || "noi_bo",
+    donGia,
+    soLuong: baseQty,
+    trangThaiCD: baseStatus,
+    chiTietMau: baseStatus === "hoan_thanh" ? (baseUi.chiTietMau || []) : [],
+    soLuongHoanThanh: baseStatus === "hoan_thanh" ? baseUi.soLuongHoanThanh : 0,
+    soLuongDatCuoi: baseStatus === "hoan_thanh" ? baseUi.soLuongDatCuoi : undefined,
+    soLuongLoi: baseStatus === "hoan_thanh" ? baseUi.soLuongLoi : 0,
+    thanhTien: 0,
+    conLai: 0,
+  });
+
+  const uiAo = existingAo || makeBranch("ui_ao", "Ủi áo", aoPrice);
+  const uiQuan = existingQuan || makeBranch("ui_quan", "Ủi quần", quanPrice);
+  return { uiAo, uiQuan, usedVirtualSplit: !(existingAo && existingQuan) };
+}
+
+/**
+ * Chuẩn hóa `lc.phanCong` cho Hàng Bộ trước khi lưu ở Tổ Ủi / chuyển từ QC sang Tổ Ủi:
+ * thay thế 1 công đoạn `ui` gộp (chưa hoàn thành) bằng cặp `[ui_ao, ui_quan]`.
+ */
+export function normalizeBoUiPhanCong(lc: LenhCat): LenhCat {
+  if (!lc || !laHangBo(lc)) return lc;
+  const expanded = expandBoUiStages(lc);
+  if (!expanded || !expanded.usedVirtualSplit) return lc;
+
+  const list = lc.phanCong || [];
+  const uiIndices = list
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => isUiStage(p));
+  if (uiIndices.length === 0) return lc;
+  if (uiIndices.every(({ p }) => p.trangThaiCD === "hoan_thanh")) return lc;
+
+  const firstIdx = uiIndices[0].idx;
+  const nextPhanCong: CongDoanItem[] = [];
+  list.forEach((p, idx) => {
+    if (idx === firstIdx) {
+      nextPhanCong.push(expanded.uiAo, expanded.uiQuan);
+    } else if (!isUiStage(p)) {
+      nextPhanCong.push(p);
+    }
+  });
+
+  return { ...lc, phanCong: nextPhanCong };
+}
+
+export interface BoUiBranchDetail {
+  component: "ao" | "quan";
+  pc: CongDoanItem;
+  contractorName: string;
+  status: TrangThaiCongDoan;
+  ready: boolean;
+  waitingPrereqLabels: string[];
+  usedVirtualSplit: boolean;
+}
+
+export interface BoUiBranchesSummary {
+  ao: BoUiBranchDetail;
+  quan: BoUiBranchDetail;
+  usedVirtualSplit: boolean;
+}
+
+/** Tóm tắt tình trạng 2 vế Ủi áo & Ủi quần cho đơn Hàng Bộ tại Tổ Ủi. */
+export function summarizeBoUiBranches(
+  lc: LenhCat,
+  nhanSuList: ContactRecord[] = []
+): BoUiBranchesSummary | null {
+  const expanded = expandBoUiStages(lc);
+  if (!expanded) return null;
+
+  const { uiAo, uiQuan, usedVirtualSplit } = expanded;
+  const buildBranch = (component: "ao" | "quan", pc: CongDoanItem): BoUiBranchDetail => {
+    const prereqs = congDoanTienQuyet(lc, pc);
+    const waitingPrereqs = prereqs.filter((p) => p.trangThaiCD !== "hoan_thanh");
+    const ready = waitingPrereqs.length === 0;
+    const contractorName =
+      resolveContractorContact(pc, nhanSuList).contractorName || pc.nguoiTen || "Tổ Ủi";
+    const status = resolveEffectiveStageStatus(lc, pc);
+    return {
+      component,
+      pc,
+      contractorName,
+      status,
+      ready,
+      waitingPrereqLabels: waitingPrereqs.map((p) => p.tenCongDoan || p.id),
+      usedVirtualSplit,
+    };
+  };
+
+  return {
+    ao: buildBranch("ao", uiAo),
+    quan: buildBranch("quan", uiQuan),
+    usedVirtualSplit,
+  };
+}
+
+/**
  * Tách dữ liệu hiển thị 2 thẻ card độc lập (Thẻ QUẦN & Thẻ ÁO) cho đơn Bộ Trụ / Bộ Tròn
- * tại Tổ May và QC — mỗi thẻ có SL Đạt, Lỗi/Hụt, Xưởng phụ trách và Trạng thái riêng,
+ * tại Tổ May, QC và Tổ Ủi — mỗi thẻ có SL Đạt, Lỗi/Hụt, Xưởng phụ trách và Trạng thái riêng,
  * giúp nhận biết rõ ràng mà không phụ thuộc icon quần/áo nhỏ.
  */
 export function buildBoComponentTableCards(params: {
@@ -451,7 +581,48 @@ export function buildBoComponentTableCards(params: {
   nhanSuList?: ContactRecord[];
 }): [BoComponentTableCardItem, BoComponentTableCardItem] | null {
   const { lc, stage, nhanSuList = [] } = params;
-  if (!lc || (stage !== "may" && stage !== "qc")) return null;
+  if (!lc || (stage !== "may" && stage !== "qc" && stage !== "ui")) return null;
+
+  if (stage === "ui") {
+    const uiSummary = summarizeBoUiBranches(lc, nhanSuList);
+    if (!uiSummary) return null;
+
+    const mapUiBranch = (b: BoUiBranchDetail): BoComponentTableCardItem => {
+      const prereqLabel = b.waitingPrereqLabels.join(" / ") || "QC";
+      const statusText = !b.ready
+        ? `Chờ ${prereqLabel}`
+        : b.status === "hoan_thanh"
+        ? "Hoàn thành"
+        : b.status === "co_loi"
+        ? "Có lỗi"
+        : b.status === "dang_lam"
+        ? "Đang ủi"
+        : "Chờ nhận";
+      const tone: BoComponentTableCardItem["tone"] = !b.ready
+        ? "amber"
+        : b.status === "hoan_thanh"
+        ? "emerald"
+        : b.status === "co_loi"
+        ? "rose"
+        : b.status === "dang_lam"
+        ? "amber"
+        : "slate";
+
+      return {
+        component: b.component,
+        componentLabel: b.component === "quan" ? "QUẦN" : "ÁO",
+        stageTitle: b.pc.tenCongDoan || (b.component === "quan" ? "Ủi quần" : "Ủi áo"),
+        contractorName: b.contractorName,
+        slDat: Number(b.pc.soLuongHoanThanh) || 0,
+        slLoi: Number(b.pc.soLuongLoi) || 0,
+        statusText,
+        tone,
+        waitingNote: !b.ready ? `Chờ xong ${prereqLabel} mới giao ủi` : undefined,
+      };
+    };
+
+    return [mapUiBranch(uiSummary.quan), mapUiBranch(uiSummary.ao)];
+  }
 
   if (stage === "qc") {
     const qcSummary = summarizeBoQcBranches(lc, nhanSuList);

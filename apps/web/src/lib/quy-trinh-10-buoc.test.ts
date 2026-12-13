@@ -15,6 +15,8 @@ import {
 import {
   analyzeBoDeliveryStatus,
   buildBoComponentTableCards,
+  expandBoUiStages,
+  normalizeBoUiPhanCong,
   resolveBoOutsourceReminderOptions,
   resolveInTheuScopeSummary,
   summarizeBoMayBranches,
@@ -37,7 +39,12 @@ import {
   tongHopChuyenKhauTheoMau,
   tranSoLuong,
 } from "./data/cong-doan-helper";
-import { canStageTransferReady, prepareStageTransfer } from "./stage-transition";
+import {
+  buildDownstreamInitialInputsFromPrereq,
+  canStageTransferReady,
+  prepareStageTransfer,
+} from "./stage-transition";
+import { computeStageColorEntryProgress } from "./stage-color-progress";
 import { applyStageColorEntries } from "./stage-color-input";
 import type { LenhCat, CongDoanItem } from "./data/lenh-cat-store";
 
@@ -866,4 +873,157 @@ test("15. buildBoComponentTableCards tach 2 the QUAN va AO doc lap cho Bo Tru / 
   assert.equal(qcCards[1].slDat, 0);
   assert.equal(qcCards[1].statusText, "Chưa về (Đang may)");
   assert.equal(buildBoComponentTableCards({ lc, stage: "lenh-cat" }), null);
+});
+
+test("16. To Ui Hang Bo tu dong tach ui_ao & ui_quan, hien 2 the QUAN/AO, ke thua SL rieng va ghep bo sang Dong goi", () => {
+  const baseOrder = makeOrder({
+    loaiSP: "BoCoTron",
+    tenSP: "BỘ TRÒN CHẠY DÂY PHỐI ĐỎ",
+    tongSL: 300,
+    dsMau: [
+      {
+        ten: "CÀ PHÊ",
+        maSKU: "VAI-17",
+        slDuKien: 150,
+        slThucTe: 150,
+        phanBoSize: [
+          { size: "XL", sl: 50 },
+          { size: "2XL", sl: 50 },
+          { size: "3XL", sl: 50 },
+        ],
+        tyLeSizeChiTiet: {
+          cat: [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }],
+          may_ao: [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }],
+          may_quan: [{ size: "XL", sl: 48 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }],
+          qc: [{ size: "XL", sl: 48 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }],
+        },
+      } as any,
+    ],
+    phanCong: [
+      makeStage("cat", "Cắt bộ", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 150 }),
+      makeStage("may_ao", "May áo", {
+        trangThaiCD: "hoan_thanh",
+        soLuongHoanThanh: 150,
+        chiTietMau: [{ mau: "CÀ PHÊ", mauIdx: 0, soLuongNhan: 150, soLuongDat: 150, soLuongLoi: 0 }],
+      }),
+      makeStage("may_quan", "May quần", {
+        trangThaiCD: "hoan_thanh",
+        soLuongHoanThanh: 148,
+        chiTietMau: [{ mau: "CÀ PHÊ", mauIdx: 0, soLuongNhan: 150, soLuongDat: 148, soLuongLoi: 2 }],
+      }),
+      makeStage("qc", "QC (Kiểm hàng)", {
+        trangThaiCD: "hoan_thanh",
+        soLuongHoanThanh: 148,
+        chiTietMau: [{ mau: "CÀ PHÊ", mauIdx: 0, soLuongNhan: 148, soLuongDat: 148, soLuongLoi: 0 }],
+      }),
+      makeStage("ui", "Ủi", { trangThaiCD: "dang_lam", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 1500, soLuong: 150, soLuongHoanThanh: 0 }),
+      makeStage("dong_goi", "Đóng gói", { trangThaiCD: "cho_giao", nguoiTen: "Tổ Đóng Gói", soLuong: 150, soLuongHoanThanh: 0 }),
+    ],
+  });
+
+  // 1) Tách công đoạn Ủi cho Hàng Bộ không nhân đôi đơn giá
+  const expanded = expandBoUiStages(baseOrder);
+  assert.ok(expanded);
+  assert.equal(expanded.usedVirtualSplit, true);
+  assert.equal(expanded.uiAo.id, "ui_ao");
+  assert.equal(expanded.uiAo.tenCongDoan, "Ủi áo");
+  assert.equal(expanded.uiQuan.id, "ui_quan");
+  assert.equal(expanded.uiQuan.tenCongDoan, "Ủi quần");
+  assert.equal((expanded.uiAo.donGia || 0) + (expanded.uiQuan.donGia || 0), 1500);
+  assert.equal(isUiStage(expanded.uiAo), true);
+  assert.equal(isUiStage(expanded.uiQuan), true);
+
+  // 2) Bảng danh sách Tổ Ủi tách 2 thẻ QUẦN và ÁO độc lập
+  const uiCards = buildBoComponentTableCards({ lc: baseOrder, stage: "ui" });
+  assert.ok(uiCards);
+  assert.equal(uiCards[0].componentLabel, "QUẦN");
+  assert.equal(uiCards[0].stageTitle, "Ủi quần");
+  assert.equal(uiCards[0].statusText, "Đang ủi");
+  assert.equal(uiCards[1].componentLabel, "ÁO");
+  assert.equal(uiCards[1].stageTitle, "Ủi áo");
+  assert.equal(uiCards[1].statusText, "Đang ủi");
+
+  // 3) Chuẩn hóa khi lưu SL -> kế thừa đúng SL Nhận từng vế (Áo 150, Quần 148)
+  const normalized = normalizeBoUiPhanCong(baseOrder);
+  const uiAoPC = normalized.phanCong.find((p) => p.id === "ui_ao")!;
+  const uiQuanPC = normalized.phanCong.find((p) => p.id === "ui_quan")!;
+  assert.ok(uiAoPC && uiQuanPC);
+  assert.equal(sanSangChoCongDoan(normalized, uiAoPC), true);
+  assert.equal(sanSangChoCongDoan(normalized, uiQuanPC), true);
+
+  const templateSizes = [{ size: "XL" }, { size: "2XL" }, { size: "3XL" }];
+  const aoPre = buildDownstreamInitialInputsFromPrereq({
+    lc: normalized,
+    mau: normalized.dsMau[0],
+    mauIdx: 0,
+    pc: uiAoPC,
+    templateSizes,
+  });
+  const quanPre = buildDownstreamInitialInputsFromPrereq({
+    lc: normalized,
+    mau: normalized.dsMau[0],
+    mauIdx: 0,
+    pc: uiQuanPC,
+    templateSizes,
+  });
+  assert.equal(aoPre.slNhan, 150);
+  assert.equal(quanPre.slNhan, 148);
+  assert.deepEqual(aoPre.sizes, [{ size: "XL", sl: 50 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }]);
+  assert.deepEqual(quanPre.sizes, [{ size: "XL", sl: 48 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }]);
+
+  // 4) Tiến độ nhập SL kiểm đếm đủ 2 thẻ Áo & Quần, chuyển tiếp sang Đóng gói ghép min theo size
+  const progressNone = computeStageColorEntryProgress({ lc: normalized, stage: "ui" });
+  assert.equal(progressNone.status, "none");
+  assert.equal(progressNone.perColor[0].expectedStageCount, 2);
+
+  const afterSaveBoth = applyStageColorEntries(normalized, [
+    {
+      pcId: "ui_ao",
+      mauIdx: 0,
+      data: {
+        mau: "CÀ PHÊ",
+        mauIdx: 0,
+        soLuongNhan: 150,
+        soLuongDat: 149,
+        soLuongLoi: 1,
+        sizes: [{ size: "XL", sl: 49 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }],
+      },
+    },
+    {
+      pcId: "ui_quan",
+      mauIdx: 0,
+      data: {
+        mau: "CÀ PHÊ",
+        mauIdx: 0,
+        soLuongNhan: 148,
+        soLuongDat: 148,
+        soLuongLoi: 0,
+        sizes: [{ size: "XL", sl: 48 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }],
+      },
+    },
+  ]).lc;
+
+  const progressComplete = computeStageColorEntryProgress({ lc: afterSaveBoth, stage: "ui" });
+  assert.equal(progressComplete.status, "complete");
+  assert.equal(
+    canStageTransferReady({
+      lc: afterSaveBoth,
+      stage: "ui",
+      tt: "dang_lam",
+      checkPCs: afterSaveBoth.phanCong.filter((p) => isUiStage(p)),
+    }),
+    true
+  );
+
+  const dongGoiPC = afterSaveBoth.phanCong.find((p) => p.id === "dong_goi")!;
+  const dongGoiPre = buildDownstreamInitialInputsFromPrereq({
+    lc: afterSaveBoth,
+    mau: afterSaveBoth.dsMau[0],
+    mauIdx: 0,
+    pc: dongGoiPC,
+    templateSizes,
+  });
+  // XL: min(49, 48) = 48, 2XL: min(50, 50) = 50, 3XL: min(50, 50) = 50 -> 148 Bộ
+  assert.equal(dongGoiPre.slNhan, 148);
+  assert.deepEqual(dongGoiPre.sizes, [{ size: "XL", sl: 48 }, { size: "2XL", sl: 50 }, { size: "3XL", sl: 50 }]);
 });

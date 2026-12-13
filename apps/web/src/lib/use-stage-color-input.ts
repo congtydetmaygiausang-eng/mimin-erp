@@ -7,6 +7,7 @@ import { useLenhCat, type LenhCat, type MauVai } from "./data/lenh-cat-store";
 import { applyStageColorEntries, type StageColorEntry } from "./stage-color-input";
 import { computeToCatMetrics } from "./to-cat-logic";
 import { productionStageRank } from "./production-stage-order";
+import { normalizeBoUiPhanCong } from "./bo-delivery-status";
 
 export interface StageColorSelection {
   lc: LenhCat;
@@ -66,7 +67,9 @@ export function useStageColorInput() {
       ...entry,
       mauIdx: entry.mauIdx ?? selectedMau.mauIdx,
     }));
-    const { lc } = applyStageColorEntries(selectedMau.lc, normalizedEntries);
+    const needsUiSplit = normalizedEntries.some((entry) => entry.pcId === "ui_ao" || entry.pcId === "ui_quan");
+    const baseLc = needsUiSplit ? normalizeBoUiPhanCong(selectedMau.lc) : selectedMau.lc;
+    const { lc } = applyStageColorEntries(baseLc, normalizedEntries);
     const cutting = lc.phanCong?.filter(pc => productionStageRank(pc) === 0) || [];
     const updatesCutting = normalizedEntries.some(entry => cutting.some(pc => pc.id === entry.pcId));
     let nextDsMau = lc.dsMau;

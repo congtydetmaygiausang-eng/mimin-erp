@@ -815,36 +815,40 @@ test("chinh gio vao/ra truc tiep tren lich (custom_times) tu tinh trang thai va 
   assert.equal(sunWork.trangThai, "di-lam");
 });
 
-test("ctyhaiduong@mimin.vn (admin_restricted) CHI duoc xem & thao tac tab San xuat Soi - Det - Nhuom", async () => {
+test("ctyhaiduong@mimin.vn (supplier · xuong-det) CHI duoc xem & thao tac San xuat Soi - Det - Nhuom va vao thang Det moc", async () => {
   const haiDuong = findUserByEmail("ctyhaiduong@mimin.vn");
-  const byMaNV = findUserByMaNV("NV-020");
+  const byMaNcc = findUserByMaNV("NCC-003");
   assert.ok(haiDuong);
-  assert.equal(haiDuong?.id, byMaNV?.id);
-  assert.equal(haiDuong?.role, "admin_restricted");
+  assert.equal(haiDuong?.id, byMaNcc?.id);
+  assert.equal(haiDuong?.role, "supplier");
+  assert.equal(haiDuong?.phongBan, "xuong-det");
 
   const secureAcc = USER_ACCOUNTS_SECURE.find((u) => u.email === "ctyhaiduong@mimin.vn");
   assert.ok(secureAcc);
-  assert.equal(secureAcc?.role, "admin_restricted");
+  assert.equal(secureAcc?.role, "supplier");
+  assert.equal(secureAcc?.phongBan, "xuong-det");
+  assert.equal(secureAcc?.maNV, "NCC-003");
   assert.equal(await verifyPasswordHash("haiduong123", secureAcc!.passwordHash), true);
 
-  // Tuyen mac dinh sau login la /san-xuat-erp/
+  // Tuyen mac dinh sau login la /san-xuat-erp/?tab=flow&step=detmoc (Buoc 02 Det moc)
+  assert.equal(getDefaultLandingRoute("supplier"), "/san-xuat-erp/?tab=flow&step=detmoc");
   assert.equal(getDefaultLandingRoute("admin_restricted").replace(/\/$/, ""), "/san-xuat-erp");
   assert.equal(getModuleForPath("/san-xuat-erp"), "soi-det-nhuom");
-  assert.deepEqual(getAccessibleModules("admin_restricted"), ["soi-det-nhuom"]);
+  assert.deepEqual(getAccessibleModules("supplier"), ["soi-det-nhuom"]);
 
-  // Duoc full quyen tren tab San xuat Soi - Det - Nhuom
-  assert.equal(canView("admin_restricted", "soi-det-nhuom"), true);
-  assert.equal(canCreate("admin_restricted", "soi-det-nhuom"), true);
-  assert.equal(canEdit("admin_restricted", "soi-det-nhuom"), true);
-  assert.equal(canDelete("admin_restricted", "soi-det-nhuom"), true);
+  // Duoc full quyen tren phan he San xuat Soi - Det - Nhuom
+  assert.equal(canView("supplier", "soi-det-nhuom"), true);
+  assert.equal(canCreate("supplier", "soi-det-nhuom"), true);
+  assert.equal(canEdit("supplier", "soi-det-nhuom"), true);
+  assert.equal(canDelete("supplier", "soi-det-nhuom"), true);
 
   // Tat ca cac module con lai phai bi chan hoan toan
   for (const mod of ALL_MODULES) {
     if (mod === "soi-det-nhuom") continue;
-    assert.equal(canView("admin_restricted", mod), false, `admin_restricted khong duoc xem ${mod}`);
-    assert.equal(canCreate("admin_restricted", mod), false, `admin_restricted khong duoc tao ${mod}`);
-    assert.equal(canEdit("admin_restricted", mod), false, `admin_restricted khong duoc sua ${mod}`);
-    assert.equal(canDelete("admin_restricted", mod), false, `admin_restricted khong duoc xoa ${mod}`);
+    assert.equal(canView("supplier", mod), false, `supplier khong duoc xem ${mod}`);
+    assert.equal(canCreate("supplier", mod), false, `supplier khong duoc tao ${mod}`);
+    assert.equal(canEdit("supplier", mod), false, `supplier khong duoc sua ${mod}`);
+    assert.equal(canDelete("supplier", mod), false, `supplier khong duoc xoa ${mod}`);
   }
 
   // Cac role cu van giu nguyen quyen Soi - Det - Nhuom sau khi tach module
@@ -853,10 +857,17 @@ test("ctyhaiduong@mimin.vn (admin_restricted) CHI duoc xem & thao tac tab San xu
   assert.equal(canView("warehouse", "soi-det-nhuom"), true);
   assert.equal(canView("accountant", "soi-det-nhuom"), true);
 
-  // Auto-heal ma tran cu trong DB: cap nhat lai admin_restricted ve chi soi-det-nhuom & giu quyen role cu
+  // Auto-heal ma tran cu trong DB: cap nhat lai supplier & admin_restricted ve chi soi-det-nhuom
   const staleMatrix = structuredClone(getEffectivePermissions());
   delete (staleMatrix.admin as Record<string, unknown>)["soi-det-nhuom"];
   delete (staleMatrix.planner as Record<string, unknown>)["soi-det-nhuom"];
+  staleMatrix.supplier = {
+    dashboard: "r",
+    "nha-cung-cap": "r",
+    "cong-no-tong": "r",
+    "dat-ncc-phu-lieu": "ru",
+    "tin-nhan": "ru",
+  };
   staleMatrix.admin_restricted = {
     ...(staleMatrix.admin_restricted || {}),
     dashboard: "rcud",
@@ -868,9 +879,11 @@ test("ctyhaiduong@mimin.vn (admin_restricted) CHI duoc xem & thao tac tab San xu
   const healed = normalizeMatrix(staleMatrix);
   assert.equal(healed.admin["soi-det-nhuom"], "rcud");
   assert.equal(healed.planner["soi-det-nhuom"], "rcu");
+  assert.equal(healed.supplier["soi-det-nhuom"], "rcud");
   assert.equal(healed.admin_restricted["soi-det-nhuom"], "rcud");
   for (const mod of ALL_MODULES) {
     if (mod === "soi-det-nhuom") continue;
+    assert.equal(healed.supplier[mod], "", `healed supplier[${mod}] phai rong`);
     assert.equal(healed.admin_restricted[mod], "", `healed admin_restricted[${mod}] phai rong`);
   }
 });

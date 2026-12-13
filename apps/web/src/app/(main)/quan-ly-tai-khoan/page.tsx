@@ -42,7 +42,7 @@ const ROLE_OPTIONS = ALL_ROLES;
 const PHONG_BAN_OPTIONS = [
   "ban-giam-doc", "ban-dieu-hanh", "ke-toan", "kinh-doanh", "ban-content", "ban-kho",
   "to-cat", "to-may", "to-khuy-nut", "to-ui", "to-dong-goi",
-  "ban-qc", "doi-tac", "khac",
+  "ban-qc", "xuong-det", "nha-cung-cap", "doi-tac", "khac",
 ] as const;
 
 const PHONG_BAN_LABELS: Record<string, string> = {
@@ -58,6 +58,8 @@ const PHONG_BAN_LABELS: Record<string, string> = {
   "to-ui": "Tổ Ủi",
   "to-dong-goi": "Đóng Gói / Nhập Kho",
   "ban-qc": "Kiểm Tra QC",
+  "xuong-det": "Xưởng Dệt Gia Công",
+  "nha-cung-cap": "Nhà Cung Cấp",
   "doi-tac": "Đối Tác Gia Công",
   "khac": "Khác / Hành Chính",
 };
@@ -75,6 +77,8 @@ const PHONG_BAN_COLORS: Record<string, string> = {
   "to-ui": "bg-rose-500",
   "to-dong-goi": "bg-fuchsia-500",
   "ban-qc": "bg-emerald-500",
+  "xuong-det": "bg-teal-600",
+  "nha-cung-cap": "bg-emerald-600",
   "doi-tac": "bg-purple-500",
   "khac": "bg-slate-500",
 };
@@ -92,6 +96,8 @@ const PHONG_BAN_TO_BO_PHAN: Record<string, string> = {
   "to-ui": "Sản xuất",
   "to-dong-goi": "Sản xuất",
   "ban-qc": "QC",
+  "xuong-det": "Sản xuất",
+  "nha-cung-cap": "Kinh doanh",
   "doi-tac": "Kinh doanh",
   "khac": "Hành chính",
 };
@@ -232,7 +238,7 @@ function LiveAccountManager() {
       }
 
       // Thiếu mã nhân viên liên kết
-      if (!u.maNV && u.role !== "partner") {
+      if (!u.maNV && u.role !== "partner" && u.role !== "supplier") {
         issues.push({
           user: u,
           reason: "Chưa liên kết với hồ sơ nhân sự (thiếu mã NV)",
@@ -259,8 +265,8 @@ function LiveAccountManager() {
     }
     if (filterRole !== "Tất cả") f = f.filter((u) => u.role === filterRole);
     if (filterPhongBan !== "Tất cả") f = f.filter((u) => u.phongBan === filterPhongBan);
-    if (filterType === "noi-bo") f = f.filter((u) => u.role !== "partner" && u.email.endsWith("@mimin.vn"));
-    if (filterType === "ncc") f = f.filter((u) => u.role === "partner");
+    if (filterType === "noi-bo") f = f.filter((u) => u.role !== "partner" && u.role !== "supplier" && u.email.endsWith("@mimin.vn"));
+    if (filterType === "ncc") f = f.filter((u) => u.role === "partner" || u.role === "supplier");
     if (filterType === "can-kiem-tra") f = f.filter((u) => !u.maNV || !u.email.endsWith("@mimin.vn"));
     if (filterStatus === "active") f = f.filter((u) => u.isActive);
     if (filterStatus === "disabled") f = f.filter((u) => !u.isActive);

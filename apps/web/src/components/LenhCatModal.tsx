@@ -28,6 +28,7 @@ import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
 import { SearchableFabricSelect } from "@/components/ui/SearchableFabricSelect";
 import { BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
+import { openZaloTarget } from "@/lib/zalo-open";
 import {
   applySelectedFabricToMau,
   isMayAoStageEntry,
@@ -3323,7 +3324,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     const doiTac = item.loaiNguoi === "xuong_ngoai" ? mergedDoiTacList.find(d => d.ma === item.nguoiMa) : null;
     const sdt = doiTac?.sdt;
     if (sdt) {
-      window.open(`https://zalo.me/${sdt.replace(/\D/g, "")}`, "_blank");
+      openZaloTarget({ phone: sdt, preserveClipboard: true });
     }
     setZaloPickerOpen(false);
   };

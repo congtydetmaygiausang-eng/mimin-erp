@@ -23,6 +23,7 @@
     "src/lib/in-theu-to-may-transition.test.ts",
     "src/lib/lenh-cat-material-alert.test.ts",
     "src/lib/lenh-cat-list-helpers.test.ts",
-    "src/lib/stage-color-progress.test.ts"
+    "src/lib/stage-color-progress.test.ts",
+    "src/lib/zalo-open.test.ts"
   ]
 }

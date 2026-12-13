@@ -4,6 +4,7 @@ import { ReactNode } from "react";
 import { Avatar } from "./Avatar";
 import { MoreVertical, Star, Phone, Mail, MapPin, Edit2, Trash2, Eye, ChevronRight, TrendingUp, TrendingDown, MessageCircle } from "lucide-react";
 import { useState } from "react";
+import { handleZaloAnchorClick } from "@/lib/zalo-open";
 
 type StatItem = {
   label: string;
@@ -175,7 +176,7 @@ export function EntityCard({
             href={`https://zalo.me/${String(contactPhone).replace(/\D/g, '')}`}
             target="_blank"
             rel="noreferrer"
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => handleZaloAnchorClick(e, { phone: contactPhone, stopPropagation: true })}
             className={`flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-[#0068FF] text-white hover:bg-blue-700 font-bold transition shadow-sm ${compact ? "py-1.5 text-xs min-h-[36px]" : "py-2 text-xs sm:text-sm min-h-[40px]"}`}
           >
             <MessageCircle className="w-4 h-4 shrink-0" />

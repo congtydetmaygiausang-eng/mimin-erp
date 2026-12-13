@@ -17,7 +17,7 @@ import { useLenhCat, LOAI_SP_LABELS, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, 
 import { BrandLogoBadge } from "./BrandLogoBadge";
 import { formatVND } from "@/lib/data/real-data";
 import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
-import { isInTheuStage, isMayStage } from "@/lib/production-stage-order";
+import { isInTheuStage, isMayStage, isUiStage } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
 import { canStageTransferReady } from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
@@ -540,7 +540,7 @@ export function LenhCatListView({
       if (stage === "may") return isMayStage(p) && sanSangChoCongDoan(lc, p);
       if (stage === "qc") return p.id === "qc" || p.tenCongDoan?.toLowerCase().includes("qc");
       if (stage === "khuy-nut") return p.id === "khuy_nut" || p.tenCongDoan?.toLowerCase().includes("khuy");
-      if (stage === "ui") return p.id === "ui" || p.tenCongDoan?.toLowerCase().includes("ủi");
+      if (stage === "ui") return isUiStage(p);
       if (stage === "dong-goi") return p.id === "dong_goi" || p.tenCongDoan?.toLowerCase().includes("đóng gói");
       if (stage === "lenh-cat") {
         const inProgress = (lc.phanCong || []).find((pItem: any) => pItem.trangThaiCD === "dang_lam");

@@ -38,6 +38,12 @@ import {
   saveZaloGroupConfigToSupabase,
   type ZaloNccGroupConfig,
 } from "@/lib/zalo-ncc-share";
+import {
+  getZaloOpenMode,
+  openZaloTarget,
+  setZaloOpenMode,
+  type ZaloOpenMode,
+} from "@/lib/zalo-open";
 
 interface CaiDatNhomZaloModalProps {
   open: boolean;
@@ -243,6 +249,7 @@ export function ChuyenTiepZaloModal({
   const [editingLink, setEditingLink] = useState(false);
   const [savingLink, setSavingLink] = useState(false);
   const [sending, setSending] = useState(false);
+  const [zaloMode, setZaloMode] = useState<ZaloOpenMode>(() => getZaloOpenMode());
 
   const openedKeyRef = useRef("");
   const renderedSigRef = useRef("");
@@ -496,9 +503,16 @@ export function ChuyenTiepZaloModal({
     }
   };
 
+  const handleToggleZaloMode = (nextMode: ZaloOpenMode) => {
+    setZaloMode(nextMode);
+    setZaloOpenMode(nextMode);
+  };
+
   const handleCopyImageAndOpenZalo = async () => {
-    const targetUrl = normalizeZaloGroupLink(inlineGroupLink || configuredGroupLink);
-    if (!isValidZaloUrl(targetUrl)) {
+    const rawTarget = inlineGroupLink || configuredGroupLink;
+    const targetUrl = normalizeZaloGroupLink(rawTarget);
+    const hasValidGroupUrl = isValidZaloUrl(targetUrl);
+    if (zaloMode === "web" && !hasValidGroupUrl) {
       toast.error("Chưa có link nhóm Zalo hợp lệ! Vui lòng dán link nhóm Zalo trước khi gửi.");
       setEditingLink(true);
       return;
@@ -506,8 +520,8 @@ export function ChuyenTiepZaloModal({
 
     setSending(true);
     try {
-      // Nếu user gõ link mới mà chưa bấm Lưu, tự động lưu luôn vào cấu hình
-      if (targetUrl !== configuredGroupLink) {
+      // Nếu user gõ link mới hợp lệ mà chưa bấm Lưu, tự động lưu luôn vào cấu hình
+      if (hasValidGroupUrl && targetUrl !== configuredGroupLink) {
         const nextCfg = await saveZaloGroupConfigToSupabase(
           {
             defaultGroupLink: zaloConfig.defaultGroupLink || targetUrl,
@@ -544,15 +558,21 @@ export function ChuyenTiepZaloModal({
         }
       }
 
-      window.open(targetUrl, "_blank", "noopener,noreferrer");
-      await onOrderZaloSent(order, targetUrl);
+      const resolved = openZaloTarget({
+        groupUrl: hasValidGroupUrl ? targetUrl : "",
+        mode: zaloMode,
+        preserveClipboard: true,
+        silentToast: true,
+      });
+      await onOrderZaloSent(order, hasValidGroupUrl ? targetUrl : "zalo://desktop");
 
+      const targetLabel = resolved.kind === "desktop" ? "Zalo Desktop" : "nhóm Zalo";
       if (copiedMode === "image") {
-        toast.success("Đã COPY ẢNH Phiếu Cắt & Mở nhóm Zalo! Bấm Ctrl+V trong nhóm Zalo để gửi cho NCC.");
+        toast.success(`Đã COPY ẢNH Phiếu Cắt & Mở ${targetLabel}! Bấm Ctrl+V để gửi cho NCC.`);
       } else if (copiedMode === "text") {
-        toast.success("Đã copy nội dung text + tải ảnh Phiếu & Mở nhóm Zalo!");
+        toast.success(`Đã copy nội dung text + tải ảnh Phiếu & Mở ${targetLabel}!`);
       } else {
-        toast.success("Đã mở nhóm Zalo! Anh tải ảnh PNG hoặc copy nội dung bên cạnh để gửi vào nhóm.");
+        toast.success(`Đã mở ${targetLabel}! Anh tải ảnh PNG hoặc copy nội dung bên cạnh để gửi vào nhóm.`);
       }
     } finally {
       setSending(false);
@@ -791,8 +811,32 @@ export function ChuyenTiepZaloModal({
 
         {/* Footer CTA */}
         <div className="border-t border-slate-200 dark:border-slate-800 px-5 py-3.5 bg-slate-50 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
-          <div className="text-[11px] text-slate-500">
-            Hệ thống tự ghi nhận thời điểm gửi Zalo &amp; nhân sự đặt bo lên phiếu đặt NCC.
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+            <span>Chế độ mở Zalo:</span>
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+              <button
+                type="button"
+                onClick={() => handleToggleZaloMode("desktop")}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  zaloMode === "desktop"
+                    ? "bg-[#0068FF] text-white shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                Zalo Desktop (App)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleZaloMode("web")}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  zaloMode === "web"
+                    ? "bg-slate-800 text-white shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                Zalo Web
+              </button>
+            </div>
           </div>
           <div className="flex items-center justify-end gap-2">
             <button
@@ -809,7 +853,13 @@ export function ChuyenTiepZaloModal({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0068FF] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-black shadow-md transition cursor-pointer"
             >
               <ExternalLink className="w-4 h-4" />
-              <span>{sending ? "Đang chuẩn bị..." : "Copy Ảnh Phiếu & Mở Nhóm Zalo"}</span>
+              <span>
+                {sending
+                  ? "Đang chuẩn bị..."
+                  : zaloMode === "desktop"
+                    ? "Copy Ảnh Phiếu & Mở Zalo Desktop"
+                    : "Copy Ảnh Phiếu & Mở Nhóm Zalo"}
+              </span>
             </button>
           </div>
         </div>
