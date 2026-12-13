@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState } from "react";
-import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2, Eye, EyeOff, Edit2, Printer, CheckSquare, Play, ArrowRight, Trash2, ClipboardList, Calculator, Wallet } from "lucide-react";
+import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2, Eye, EyeOff, Edit2, Printer, CheckSquare, CheckCircle2, Play, ArrowRight, Trash2, ClipboardList, Calculator, Wallet } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
@@ -13,9 +13,11 @@ import { LenhCatSummaryModal, type LenhCatSummaryView } from "@/app/(main)/lenh-
 import ChonPhieuInModal from "./ChonPhieuInModal";
 import { resolveLenhCatImage, resolveSpCode, isChuyenNhietOrder, type StageKey } from "./LenhCatTableView";
 import { resolveInTheuCellState } from "@/lib/in-theu-display";
+import { computeStageColorEntryProgress } from "@/lib/stage-color-progress";
 
 export interface StageCardActions {
   stage: StageKey;
+  getTransferCheckPCs?: (lc: LenhCat) => CongDoanItem[];
   onActionClick?: (lc: LenhCat) => void;
   onNhapSLClick?: (lc: LenhCat) => void;
   onReceiveStageClick?: (lc: LenhCat) => void;
@@ -55,6 +57,11 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
   const isChuyenNhiet = isChuyenNhietOrder(lc, spCode);
   const ketQuaGiaVon = tinhGiaVonLenhCat(lc, giaoDich);
   const giaVon1SP = ketQuaGiaVon.giaVon1SP;
+  const colorProgress = computeStageColorEntryProgress({
+    lc,
+    stage: stageActions?.stage || "lenh-cat",
+    checkPCs: stageActions?.getTransferCheckPCs ? stageActions.getTransferCheckPCs(lc) : undefined,
+  });
 
   // Find Nguoi Phu Trach SX
   const ptCode = lc.phuTrachSX || "";
@@ -161,20 +168,47 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                   >
                     <Printer className="w-4 h-4" />
                   </button>
-                  {(stageActions.onNhapSLClick || (lc.dsMau?.[0] && onColorClick)) && (
+                  {(stageActions.onNhapSLClick || (lc.dsMau?.[0] && onColorClick)) && (() => {
+                    const { status, enteredColorsCount, totalColors, firstUnenteredIdx } = colorProgress;
+                    const isComplete = status === "complete";
+                    const isPartial = status === "partial";
+                    const label = isComplete
+                      ? totalColors > 1
+                        ? `Đã nhập (${enteredColorsCount}/${totalColors})`
+                        : "Đã nhập SL"
+                      : isPartial
+                      ? `Nhập tiếp (${enteredColorsCount}/${totalColors})`
+                      : "Nhập SL";
+                    const btnClasses = isComplete
+                      ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300"
+                      : isPartial
+                      ? "bg-amber-500 hover:bg-amber-600 text-white"
+                      : "bg-teal-600 hover:bg-teal-700 text-white";
+                    return (
                     <button
                       type="button"
                       onClick={() => {
                         if (stageActions.onNhapSLClick) stageActions.onNhapSLClick(lc);
-                        else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc.dsMau[0], 0);
+                        else {
+                          const targetIdx = firstUnenteredIdx >= 0 ? firstUnenteredIdx : 0;
+                          const targetMau = lc.dsMau?.[targetIdx] || lc.dsMau?.[0];
+                          if (targetMau && onColorClick) onColorClick(targetMau, targetIdx);
+                        }
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
-                      title="Nhập số lượng & tỷ lệ size"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-xs shadow-2xs transition-colors cursor-pointer ${btnClasses}`}
+                      title={
+                        isComplete
+                          ? `Đã nhập đủ SL (${enteredColorsCount}/${totalColors} màu) - Bấm để xem/sửa`
+                          : isPartial
+                          ? `Đã nhập ${enteredColorsCount}/${totalColors} màu - Bấm để nhập tiếp`
+                          : "Nhập số lượng & tỷ lệ size"
+                      }
                     >
-                      <CheckSquare className="w-3.5 h-3.5" />
-                      <span>Nhập SL</span>
+                      {isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
+                      <span>{label}</span>
                     </button>
-                  )}
+                    );
+                  })()}
                   {stageActions.extraActionLabel && stageActions.onExtraActionClick && (
                     <button
                       type="button"
@@ -423,21 +457,46 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
 
       {/* DANH SÁCH MÀU (FULL CHIỀU RỘNG CARD) */}
       <div className="p-6 bg-slate-50 border-b border-slate-100">
-        <div className="flex items-center gap-2 mb-4">
-          <span className="w-1.5 h-4 bg-teal-500 rounded-full"></span>
-          <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">
-            Danh sách màu ({lc.dsMau?.length || 0})
-          </span>
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+          <div className="flex items-center gap-2">
+            <span className="w-1.5 h-4 bg-teal-500 rounded-full"></span>
+            <span className="text-[11px] font-black text-slate-700 uppercase tracking-widest">
+              Danh sách màu ({lc.dsMau?.length || 0})
+            </span>
+          </div>
+          {colorProgress.totalColors > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                colorProgress.status === "complete"
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : colorProgress.status === "partial"
+                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                  : "bg-slate-100 text-slate-600 border-slate-200"
+              }`}
+            >
+              {colorProgress.status === "complete" && <CheckCircle2 className="w-3.5 h-3.5" />}
+              {colorProgress.status === "complete"
+                ? `Đã nhập đủ ${colorProgress.enteredColorsCount}/${colorProgress.totalColors} màu`
+                : `Đã nhập ${colorProgress.enteredColorsCount}/${colorProgress.totalColors} màu`}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap justify-center sm:justify-start gap-4 sm:gap-5">
           {lc.dsMau?.map((mau, idx) => {
             const hasAoQuan = lc.loaiSP?.includes("Bo");
+            const colorStatus = colorProgress.perColor[idx];
             return (
               <div key={idx} className="flex flex-col w-[150px] sm:w-[140px] group cursor-pointer" onClick={(e) => {
                 if ((e.target as HTMLElement).closest('button')) return;
                 onColorClick?.(mau, idx);
               }}>
-                <div className="w-full aspect-[4/5] rounded-2xl overflow-hidden shadow-sm border border-slate-200/60 group-hover:border-sky-300 group-hover:shadow-md transition-all duration-300 bg-white relative flex">
+                <div className={`w-full aspect-[4/5] rounded-2xl overflow-hidden shadow-sm transition-all duration-300 bg-white relative flex ${
+                  colorStatus?.entered
+                    ? "border-2 border-emerald-500 ring-2 ring-emerald-200/70 group-hover:shadow-md"
+                    : colorStatus?.partial
+                    ? "border-2 border-amber-400 group-hover:shadow-md"
+                    : "border border-slate-200/60 group-hover:border-sky-300 group-hover:shadow-md"
+                }`}>
                   {hasAoQuan ? (
                     <>
                       <div className="relative h-full w-[55%] skew-x-[-8deg] -ml-[5%] overflow-hidden border-r-[3px] border-white z-10 shadow-[2px_0_10px_rgba(0,0,0,0.1)]">
@@ -472,6 +531,11 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                   )}
 
                   {/* Floating badge for Color Name */}
+                  {colorStatus?.entered && (
+                    <div className="absolute top-2 right-2 bg-emerald-600 text-white px-2 py-0.5 rounded-full shadow-sm font-black text-[10px] flex items-center gap-1 z-20">
+                      <CheckCircle2 className="w-3 h-3" /> Đã nhập
+                    </div>
+                  )}
                   <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur-sm px-3.5 py-1 rounded-full shadow-sm font-black text-slate-800 text-xs border border-white whitespace-nowrap z-20 transition-all group-hover:-translate-y-1 group-hover:shadow-md">
                     {mau.ten}
                   </div>
@@ -481,9 +545,23 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                 <div className="mt-3 w-full text-center">
                   <button
                     onClick={() => onColorClick?.(mau, idx)}
-                    className="inline-block text-[10px] text-sky-600 font-bold bg-white px-3 py-1.5 rounded-lg group-hover:bg-sky-500 group-hover:text-white transition-colors w-full border border-sky-200 group-hover:border-sky-500 shadow-sm"
+                    className={`inline-flex items-center justify-center gap-1 text-[10px] font-bold px-3 py-1.5 rounded-lg transition-colors w-full border shadow-sm ${
+                      colorStatus?.entered
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
+                        : colorStatus?.partial
+                        ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
+                        : "text-sky-600 bg-white border-sky-200 group-hover:bg-sky-500 group-hover:text-white group-hover:border-sky-500"
+                    }`}
                   >
-                    Nhập số lượng
+                    {colorStatus?.entered ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" /> Đã nhập ({colorStatus.totalDat.toLocaleString()} SP)
+                      </>
+                    ) : colorStatus?.partial ? (
+                      `Nhập tiếp (${colorStatus.savedStageCount}/${colorStatus.expectedStageCount} vế)`
+                    ) : (
+                      "Nhập số lượng"
+                    )}
                   </button>
                 </div>
               </div>

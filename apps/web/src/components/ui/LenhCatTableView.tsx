@@ -50,6 +50,7 @@ import {
   resolveLoaiSPInfo,
   summarizeLenhCatWorkflowProgress,
 } from "@/lib/lenh-cat-list-helpers";
+import { computeStageColorEntryProgress, type StageColorProgressSummary } from "@/lib/stage-color-progress";
 
 export type StageKey =
   | "lenh-cat"
@@ -610,6 +611,50 @@ export function LenhCatListView({
   }
 
   // Helper kiểm tra lệnh cắt đã nhập đủ SL các màu cho khâu hiện tại chưa
+  function getOrderColorProgress(lc: LenhCat): StageColorProgressSummary {
+    const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : undefined;
+    return computeStageColorEntryProgress({ lc, stage, checkPCs });
+  }
+
+  function openNhapSLForOrder(lc: LenhCat, progress: StageColorProgressSummary) {
+    if (onTyLeClick) {
+      onTyLeClick(lc);
+      return;
+    }
+    const targetIdx = progress.firstUnenteredIdx >= 0 ? progress.firstUnenteredIdx : 0;
+    const targetMau = lc.dsMau?.[targetIdx] || lc.dsMau?.[0];
+    if (targetMau && onColorClick) {
+      onColorClick(lc, targetMau, targetIdx);
+    }
+  }
+
+  function getNhapSlButtonProps(progress: StageColorProgressSummary) {
+    const { status, enteredColorsCount, totalColors } = progress;
+    if (status === "complete") {
+      return {
+        label: totalColors > 1 ? `Đã nhập (${enteredColorsCount}/${totalColors})` : "Đã nhập SL",
+        title: `Đã nhập đủ số lượng (${enteredColorsCount}/${totalColors} màu) - Bấm để xem hoặc sửa lại`,
+        className:
+          "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300",
+        isComplete: true,
+      };
+    }
+    if (status === "partial") {
+      return {
+        label: `Nhập tiếp (${enteredColorsCount}/${totalColors})`,
+        title: `Đã nhập ${enteredColorsCount}/${totalColors} màu - Bấm để nhập tiếp các màu còn lại`,
+        className: "bg-amber-500 hover:bg-amber-600 text-white",
+        isComplete: false,
+      };
+    }
+    return {
+      label: "Nhập SL",
+      title: "Nhập số lượng & tỷ lệ size",
+      className: "bg-teal-600 hover:bg-teal-700 text-white",
+      isComplete: false,
+    };
+  }
+
   function canShowTransferButton(lc: LenhCat, metrics: ReturnType<typeof getStageMetrics>) {
     if (!onTransferStageClick || !metrics.pc) return false;
     const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [metrics.pc];
@@ -658,16 +703,16 @@ export function LenhCatListView({
 
     const actionColWidth =
       stage === "lenh-cat"
-        ? 154
+        ? 172
         : hasExtraAction && hasReceiveOrTransfer
-        ? 290
+        ? 304
         : hasExtraAction
-        ? 220
+        ? 234
         : hasBoBadge && hasStagePrimaryActions
-        ? 214
+        ? 228
         : hasStagePrimaryActions
-        ? 214
-        : 154;
+        ? 228
+        : 172;
 
     if (stage === "lenh-cat") {
       return [
@@ -738,6 +783,8 @@ export function LenhCatListView({
             const currentDone = stage === "cat" ? metrics.slCatThucTe : metrics.slHoanThanh;
             const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
             const boCards = buildBoComponentTableCards({ lc, stage, nhanSuList: dsNhanSu });
+            const colorProgress = getOrderColorProgress(lc);
+            const nhapSlUi = getNhapSlButtonProps(colorProgress);
 
             const isSelected = selectable && selectedIds!.has(lc.id);
 
@@ -912,14 +959,25 @@ export function LenhCatListView({
                         <span className="text-[10px] font-bold text-slate-400 uppercase mr-0.5 shrink-0">Màu:</span>
                         {lc.dsMau?.slice(0, 5).map((mau, mi) => {
                           const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
+                          const cItem = colorProgress.perColor[mi];
                           return (
                             <button
                               key={mi}
                               type="button"
                               onClick={() => onColorClick?.(lc, mau, mi)}
                               style={{ width: "24px", height: "30px", minWidth: "24px", maxWidth: "24px" }}
-                              className="rounded border border-slate-200 overflow-hidden shrink-0 shadow-2xs"
-                              title={`${mau.ten} - Bấm nhập số lượng`}
+                              className={`rounded overflow-hidden shrink-0 shadow-2xs relative ${
+                                cItem?.entered
+                                  ? "border-2 border-emerald-500"
+                                  : cItem?.partial
+                                  ? "border-2 border-amber-400"
+                                  : "border border-slate-200"
+                              }`}
+                              title={
+                                cItem?.entered
+                                  ? `${mau.ten} · Đã nhập SL (${cItem.totalDat.toLocaleString()} SP) - Bấm để xem/sửa`
+                                  : `${mau.ten} · Chưa nhập SL - Bấm để nhập`
+                              }
                             >
                               {swatchSrc ? (
                                 <img
@@ -931,6 +989,11 @@ export function LenhCatListView({
                               ) : (
                                 <span className="w-full h-full flex items-center justify-center bg-slate-100 text-[8.5px] font-bold text-slate-500">
                                   {mau.ten?.slice(0, 1)}
+                                </span>
+                              )}
+                              {cItem?.entered && (
+                                <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
+                                  ✓
                                 </span>
                               )}
                             </button>
@@ -975,13 +1038,12 @@ export function LenhCatListView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (onTyLeClick) onTyLeClick(lc);
-                        else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
-                      }}
-                      className="flex-1 justify-center px-2 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] flex items-center gap-1 whitespace-nowrap shadow-2xs"
+                      onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                      className={`flex-1 justify-center px-2 py-1.5 rounded-lg font-bold text-[11px] flex items-center gap-1 whitespace-nowrap shadow-2xs transition-colors ${nhapSlUi.className}`}
+                      title={nhapSlUi.title}
                     >
-                      <CheckSquare className="w-3.5 h-3.5" /> Nhập SL
+                      {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
+                      <span>{nhapSlUi.label}</span>
                     </button>
                     <RowActionMenu
                       items={buildOrderRowMenuItems(lc)}
@@ -1171,13 +1233,24 @@ export function LenhCatListView({
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile py-0.5">
                     {lc.dsMau?.slice(0, 4).map((mau, mi) => {
                       const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
+                      const cItem = colorProgress.perColor[mi];
                       return (
                         <button
                           key={mi}
                           onClick={() => onColorClick?.(lc, mau, mi)}
                           style={{ width: "26px", height: "32px", minWidth: "26px", maxWidth: "26px" }}
-                          className="rounded-md border border-slate-200 overflow-hidden shrink-0 shadow-2xs hover:scale-110 transition-transform"
-                          title={mau.ten}
+                          className={`rounded-md overflow-hidden shrink-0 shadow-2xs hover:scale-110 transition-transform relative ${
+                            cItem?.entered
+                              ? "border-2 border-emerald-500"
+                              : cItem?.partial
+                              ? "border-2 border-amber-400"
+                              : "border border-slate-200"
+                          }`}
+                          title={
+                            cItem?.entered
+                              ? `${mau.ten} · Đã nhập SL (${cItem.totalDat.toLocaleString()} SP)`
+                              : `${mau.ten} · Chưa nhập SL`
+                          }
                         >
                           {swatchSrc ? (
                             <img 
@@ -1189,6 +1262,11 @@ export function LenhCatListView({
                           ) : (
                             <span className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] font-bold text-slate-500">
                               {mau.ten?.slice(0, 1)}
+                            </span>
+                          )}
+                          {cItem?.entered && (
+                            <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
+                              ✓
                             </span>
                           )}
                         </button>
@@ -1230,13 +1308,12 @@ export function LenhCatListView({
 
                   <div className="flex items-center flex-wrap gap-1.5 shrink-0">
                     <button
-                      onClick={() => {
-                        if (onTyLeClick) onTyLeClick(lc);
-                        else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-xs"
+                      onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                      className={`px-3 py-1.5 rounded-lg font-bold text-xs shadow-xs inline-flex items-center gap-1 transition-colors ${nhapSlUi.className}`}
+                      title={nhapSlUi.title}
                     >
-                      Nhập SL
+                      {nhapSlUi.isComplete && <CheckCircle2 className="w-3.5 h-3.5" />}
+                      {nhapSlUi.label}
                     </button>
                     {extraActionLabel && onExtraActionClick && (
                       <button
@@ -1289,25 +1366,47 @@ export function LenhCatListView({
                       <Palette className="w-3.5 h-3.5 text-teal-600" /> Chi tiết các màu ({lc.dsMau?.length || 0} màu)
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      {lc.dsMau?.map((mau, mi) => (
+                      {lc.dsMau?.map((mau, mi) => {
+                        const cItem = colorProgress.perColor[mi];
+                        return (
                         <div
                           key={mi}
                           onClick={() => onColorClick?.(lc, mau, mi)}
-                          className="bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer flex items-center gap-2.5 hover:border-teal-400 transition"
+                          className={`p-2 rounded-lg border cursor-pointer flex items-center gap-2.5 transition ${
+                            cItem?.entered
+                              ? "bg-emerald-50/70 border-emerald-300 hover:border-emerald-400"
+                              : "bg-slate-50 border-slate-200 hover:border-teal-400"
+                          }`}
                         >
-                          <div style={{ width: "36px", height: "44px", minWidth: "36px" }} className="rounded overflow-hidden border border-slate-200 shrink-0">
+                          <div style={{ width: "36px", height: "44px", minWidth: "36px" }} className="rounded overflow-hidden border border-slate-200 shrink-0 relative">
                             {mau.img ? (
                               <img src={mau.img} alt={mau.ten} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] text-slate-400 font-bold">NO</div>
                             )}
+                            {cItem?.entered && (
+                              <span className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-emerald-600 text-white text-[9px] font-black leading-none flex items-center justify-center rounded-tl">
+                                ✓
+                              </span>
+                            )}
                           </div>
                           <div className="min-w-0 flex-1">
                             <span className="font-bold text-xs text-slate-800 truncate block">{mau.ten}</span>
-                            <span className="text-[10px] text-sky-600 font-semibold mt-0.5 block">Nhập SL →</span>
+                            {cItem?.entered ? (
+                              <span className="text-[10px] text-emerald-700 font-bold mt-0.5 block">
+                                ✓ Đã nhập ({cItem.totalDat.toLocaleString()} SP)
+                              </span>
+                            ) : cItem?.partial ? (
+                              <span className="text-[10px] text-amber-700 font-semibold mt-0.5 block">
+                                Đang nhập ({cItem.savedStageCount}/{cItem.expectedStageCount}) →
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-sky-600 font-semibold mt-0.5 block">Nhập SL →</span>
+                            )}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                     {renderExpandedRow && renderExpandedRow(lc)}
                   </div>
@@ -1428,6 +1527,8 @@ export function LenhCatListView({
                 const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
                 const boCards = buildBoComponentTableCards({ lc, stage, nhanSuList: dsNhanSu });
                 const sharedRowSpan = boCards ? 2 : undefined;
+                const colorProgress = getOrderColorProgress(lc);
+                const nhapSlUi = getNhapSlButtonProps(colorProgress);
 
                 const renderBoBranchCells = (card: BoComponentTableCardItem) => (
                   <>
@@ -1808,13 +1909,26 @@ export function LenhCatListView({
                         <div className="flex items-center justify-center gap-1 flex-nowrap">
                           {lc.dsMau?.slice(0, 3).map((mau, mi) => {
                             const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
+                            const cItem = colorProgress.perColor[mi];
                             return (
                               <button
                                 key={mi}
                                 onClick={() => onColorClick?.(lc, mau, mi)}
                                 style={{ width: "24px", height: "30px", minWidth: "24px", maxWidth: "24px" }}
-                                className="rounded border border-slate-200 overflow-hidden relative shadow-2xs hover:scale-110 transition-transform cursor-pointer shrink-0"
-                                title={`${mau.ten} - Nhấp để nhập số lượng`}
+                                className={`rounded overflow-hidden relative shadow-2xs hover:scale-110 transition-transform cursor-pointer shrink-0 ${
+                                  cItem?.entered
+                                    ? "border-2 border-emerald-500 ring-1 ring-emerald-300/60"
+                                    : cItem?.partial
+                                    ? "border-2 border-amber-400"
+                                    : "border border-slate-200"
+                                }`}
+                                title={
+                                  cItem?.entered
+                                    ? `${mau.ten} · ✓ Đã nhập SL (${cItem.totalDat.toLocaleString()} SP) - Bấm để xem/sửa`
+                                    : cItem?.partial
+                                    ? `${mau.ten} · Đã nhập ${cItem.savedStageCount}/${cItem.expectedStageCount} vế - Bấm để nhập tiếp`
+                                    : `${mau.ten} · Chưa nhập SL - Bấm để nhập`
+                                }
                               >
                                 {swatchSrc ? (
                                   <img 
@@ -1826,6 +1940,11 @@ export function LenhCatListView({
                                 ) : (
                                   <span className="w-full h-full flex items-center justify-center bg-slate-100 text-[8px] font-bold text-slate-400">
                                     {mau.ten?.slice(0, 1)}
+                                  </span>
+                                )}
+                                {cItem?.entered && (
+                                  <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
+                                    ✓
                                   </span>
                                 )}
                               </button>
@@ -1909,15 +2028,12 @@ export function LenhCatListView({
                         <div className="flex items-center justify-end gap-1 flex-wrap">
                           {/* Nhập SL (luôn giữ ngoài ở tất cả các khâu) */}
                           <button
-                            onClick={() => {
-                              if (onTyLeClick) onTyLeClick(lc);
-                              else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
-                            title="Nhập số lượng & tỷ lệ size"
+                            onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0 ${nhapSlUi.className}`}
+                            title={nhapSlUi.title}
                           >
-                            <CheckSquare className="w-3.5 h-3.5" />
-                            <span>Nhập SL</span>
+                            {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
+                            <span>{nhapSlUi.label}</span>
                           </button>
 
                           {/* Nút thao tác đặc thù theo khâu (VD: Đối soát / Nhập kho) */}

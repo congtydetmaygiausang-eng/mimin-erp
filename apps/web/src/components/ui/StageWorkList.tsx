@@ -24,6 +24,7 @@ import {
 import { useSession } from "@/components/session-provider";
 import { isOrderStageCompleted } from "@/lib/lenh-cat-complete";
 import { canStageTransferReady } from "@/lib/stage-transition";
+import { computeStageColorEntryProgress } from "@/lib/stage-color-progress";
 import { toast } from "sonner";
 
 export interface ExtraTabItem {
@@ -435,10 +436,19 @@ export function StageWorkList({
 
   const cardActionsValue: StageCardActions = {
     stage,
+    getTransferCheckPCs,
     onActionClick,
     onNhapSLClick: (lc) => {
-      if (onTyLeClick) onTyLeClick(lc);
-      else if (lc.dsMau?.[0] && onColorClick) onColorClick(lc, lc.dsMau[0], 0);
+      if (onTyLeClick) {
+        onTyLeClick(lc);
+        return;
+      }
+      if (!onColorClick) return;
+      const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : undefined;
+      const progress = computeStageColorEntryProgress({ lc, stage, checkPCs });
+      const targetIdx = progress.firstUnenteredIdx >= 0 ? progress.firstUnenteredIdx : 0;
+      const targetMau = lc.dsMau?.[targetIdx] || lc.dsMau?.[0];
+      if (targetMau) onColorClick(lc, targetMau, targetIdx);
     },
     onReceiveStageClick,
     canReceiveStage: (lc) => {

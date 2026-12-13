@@ -11,6 +11,7 @@ export interface StageColorEntry {
     soLuongDat: number;
     soLuongLoi: number;
     sizes?: { size: string; sl: number }[];
+    qcSaved?: boolean;
   };
 }
 
