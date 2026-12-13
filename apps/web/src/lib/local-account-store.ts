@@ -47,7 +47,7 @@ export function readLocalAccounts(): AccountAccess[] {
         supplierCode: "",
         department: user.phongBan || "",
         team: "",
-        scope: ["admin", "planner", "accountant"].includes(user.role) ? "COMPANY" : "ASSIGNED",
+        scope: ["admin", "admin_restricted", "planner", "accountant"].includes(user.role) ? "COMPANY" : "ASSIGNED",
         active: true,
       }));
   // Thêm các preview account thiếu (giữ nguyên logic cũ)

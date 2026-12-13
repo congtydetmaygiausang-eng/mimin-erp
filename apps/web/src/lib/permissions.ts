@@ -5,7 +5,7 @@
 
 import { isSupabaseEnabled, supabase } from "./supabase/client";
 
-export type Role = "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "content" | "partner" | "supplier" | "workshop_customer" | "buyer_customer" | "cutting" | "printing" | "buttoning" | "ironing" | "packaging" | "attendance" | "sales" | "outsource_checker";
+export type Role = "admin" | "admin_restricted" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "content" | "partner" | "supplier" | "workshop_customer" | "buyer_customer" | "cutting" | "printing" | "buttoning" | "ironing" | "packaging" | "attendance" | "sales" | "outsource_checker";
 export type Action = "view" | "create" | "edit" | "delete";
 
 export type Module =
@@ -26,6 +26,7 @@ export type Module =
   | "cham-cong"
   | "bang-luong"
   | "nha-cung-cap"
+  | "cong-no-tong"
   | "gia-cong-ngoai"
   | "bao-cao"
   | "ai-tinh-gia"
@@ -60,6 +61,7 @@ export type Module =
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "Quản trị viên",
+  admin_restricted: "Quản trị (Giới hạn)",
   planner: "Chuyên viên kế hoạch",
   warehouse: "Quản lý kho",
   sewing: "Tổ trưởng may",
@@ -83,6 +85,7 @@ export const ROLE_LABELS: Record<Role, string> = {
 
 export const ROLE_COLORS: Record<Role, string> = {
   admin: "from-rose-500 to-pink-500",
+  admin_restricted: "from-amber-500 to-rose-600",
   planner: "from-violet-500 to-purple-500",
   warehouse: "from-amber-500 to-orange-500",
   sewing: "from-sky-500 to-cyan-500",
@@ -122,6 +125,7 @@ export const MODULE_LABELS: Record<Module, string> = {
   "cham-cong": "Chấm công",
   "bang-luong": "Bảng lương",
   "nha-cung-cap": "Nhà cung cấp",
+  "cong-no-tong": "Công nợ tổng",
   "gia-cong-ngoai": "Gia công ngoài",
   "bao-cao": "Báo cáo",
   "ai-tinh-gia": "AI Tính Giá Vốn",
@@ -176,6 +180,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "rcud",
     "bang-luong": "rcud",
     "nha-cung-cap": "rcud",
+    "cong-no-tong": "rcud",
     "gia-cong-ngoai": "rcud",
     "bao-cao": "rcud",
     "ai-tinh-gia": "rcud",
@@ -190,6 +195,57 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "phan-quyen-tuy-chinh": "rcud",
     "danh-muc-sp": "rcud",
     "dat-ncc-phu-lieu": "rcud",
+    "cong-viec-gia-cong": "rcud",
+    "ban-giao-gia-cong": "rcud",
+    "san-luong-gia-cong": "rcud",
+    "tien-cong-gia-cong": "rcud",
+    "to-cat": "rcud",
+    "to-in-theu": "rcud",
+    "to-khuy-nut": "rcud",
+    "to-ui": "rcud",
+    "to-dong-goi": "rcud",
+    "thu-chi": "rcud",
+    "kiem-dem-gia-cong": "rcud",
+  },
+  // Admin giới hạn (Công ty Hải Dương - ctyhaiduong@mimin.vn):
+  // Toàn quyền quản trị TRỪ: Nhân sự, Khách hàng, Công nợ tổng, Chấm công, Bảng lương (và Phân quyền tùy chỉnh).
+  admin_restricted: {
+    "dashboard": "rcud",
+    "lenh-cat": "rcud",
+    "khach-hang": "",
+    "ke-hoach-sx": "rcud",
+    "nhan-su": "",
+    "kho-vai": "rcud",
+    "kho-phu-lieu": "rcud",
+    "kho-thanh-pham": "rcud",
+    "don-hang": "rcud",
+    "cong-no-cong-doan": "rcud",
+    "kiem-tra-chat-luong": "rcud",
+    "to-may": "rcud",
+    "hoan-thien": "rcud",
+    "giao-hang": "rcud",
+    "cham-cong": "",
+    "bang-luong": "",
+    "nha-cung-cap": "rcud",
+    "cong-no-tong": "",
+    "gia-cong-ngoai": "rcud",
+    "bao-cao": "rcud",
+    "ai-tinh-gia": "rcud",
+    "khach-hang-tiem-nang": "",
+    "so-do-chien-luoc": "rcud",
+    "realtime": "rcud",
+    "cai-dat": "rcud",
+    "trang-chu-gia-cong": "rcud",
+    "bang-dieu-hanh-sx": "rcud",
+    "doi-soat-tien-cong": "rcud",
+    "audit-log": "rcud",
+    "phan-quyen-tuy-chinh": "",
+    "danh-muc-sp": "rcud",
+    "dat-ncc-phu-lieu": "rcud",
+    "hoa-don": "rcud",
+    "van-chuyen": "rcud",
+    "tin-nhan": "rcud",
+    "workspace": "rcud",
     "cong-viec-gia-cong": "rcud",
     "ban-giao-gia-cong": "rcud",
     "san-luong-gia-cong": "rcud",
@@ -221,7 +277,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "rcu",
     "bang-luong": "",
     "nha-cung-cap": "rcu",
-    "gia-cong-ngoai": "rcu",
+    "cong-no-tong": "rcu",
     "bao-cao": "r",
     "ai-tinh-gia": "r",
     "khach-hang-tiem-nang": "rcu",
@@ -261,6 +317,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "rcu",
     "bang-luong": "",
     "nha-cung-cap": "rcu",
+    "cong-no-tong": "rcu",
     "gia-cong-ngoai": "r",
     "bao-cao": "r",
     "realtime": "r",
@@ -435,6 +492,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "rcu",
     "bang-luong": "rcu",
     "nha-cung-cap": "rcu",
+    "cong-no-tong": "rcu",
     "gia-cong-ngoai": "rcu",
     "bao-cao": "r",
     "ai-tinh-gia": "r",
@@ -472,6 +530,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "rcu",
     "bang-luong": "",
     "nha-cung-cap": "r",
+    "cong-no-tong": "r",
     "gia-cong-ngoai": "",
     "bao-cao": "r",
     "khach-hang-tiem-nang": "rcu",
@@ -509,6 +568,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "",
     "bang-luong": "",
     "nha-cung-cap": "r",
+    "cong-no-tong": "r",
     "gia-cong-ngoai": "r",
     "bao-cao": "",
     "realtime": "",
@@ -528,6 +588,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
   supplier: {
     "dashboard": "r",
     "nha-cung-cap": "r",
+    "cong-no-tong": "r",
     "dat-ncc-phu-lieu": "ru",
   },
   // Khách hàng xưởng: tạo và chỉnh sửa đơn của chính xưởng mình.
@@ -566,6 +627,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
 /** Quyền cho các phân hệ dùng chung và tài khoản ngoài hệ thống. */
 const ADDITIONAL_PERMISSIONS: Partial<Record<Role, Partial<Record<Module, string>>>> = {
   admin: { "hoa-don": "rcud", "van-chuyen": "rcud", "tin-nhan": "rcud", "workspace": "rcud" },
+  admin_restricted: { "hoa-don": "rcud", "van-chuyen": "rcud", "tin-nhan": "rcud", "workspace": "rcud" },
   planner: { "hoa-don": "r", "van-chuyen": "r", "tin-nhan": "rcu", "workspace": "r" },
   warehouse: { "van-chuyen": "rcu", "tin-nhan": "r", "workspace": "r" },
   sewing: { "tin-nhan": "r", "workspace": "r" },
@@ -690,6 +752,16 @@ function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
     if (!base.finishing["kiem-dem-gia-cong"]) base.finishing["kiem-dem-gia-cong"] = "rcu";
     if (!base.accountant["kiem-dem-gia-cong"]) base.accountant["kiem-dem-gia-cong"] = "r";
     if (!base.planner["kiem-dem-gia-cong"]) base.planner["kiem-dem-gia-cong"] = "r";
+  }
+
+  // Auto-heal ma trận cũ trong DB khi mới tách phân hệ công nợ tổng (/nha-cung-cap/cong-no-tong)
+  if (matrix.admin?.["cong-no-tong"] === undefined) {
+    (Object.keys(base) as Role[]).forEach((role) => {
+      if (role === "admin" || role === "admin_restricted") return;
+      if (matrix[role]?.["cong-no-tong"] === undefined) {
+        base[role]["cong-no-tong"] = base[role]["nha-cung-cap"] || "";
+      }
+    });
   }
 
   return base;
@@ -834,7 +906,7 @@ export function getFullMatrix(): Record<Role, Partial<Record<Module, string>>> {
 }
 
 export const ALL_ROLES: Role[] = [
-  "admin", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "supplier", "workshop_customer", "buyer_customer",
+  "admin", "admin_restricted", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "supplier", "workshop_customer", "buyer_customer",
   "cutting", "printing", "buttoning", "ironing", "packaging", "attendance", "sales", "outsource_checker"
 ];
 
@@ -866,7 +938,7 @@ export const ALL_MODULES: Module[] = [
   "dashboard", "lenh-cat", "khach-hang", "ke-hoach-sx", "nhan-su",
   "kho-vai", "kho-phu-lieu", "kho-thanh-pham", "don-hang",
   "cong-no-cong-doan", "kiem-tra-chat-luong", "to-may", "hoan-thien",
-  "giao-hang", "cham-cong", "bang-luong", "nha-cung-cap",
+  "giao-hang", "cham-cong", "bang-luong", "nha-cung-cap", "cong-no-tong",
   "gia-cong-ngoai", "bao-cao", "ai-tinh-gia", "khach-hang-tiem-nang",
   "so-do-chien-luoc", "realtime", "cai-dat",
   "trang-chu-gia-cong", "bang-dieu-hanh-sx", "doi-soat-tien-cong",

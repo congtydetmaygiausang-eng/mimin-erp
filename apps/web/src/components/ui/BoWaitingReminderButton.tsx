@@ -121,7 +121,11 @@ export function BoWaitingReminderButton({ lc, compact = false, stage }: Props) {
     setOpen(false);
   };
 
-  const buttonLabel = useMultiSelector ? "Nhắc nhở gia công" : `Nhắc gia công ${targetText}`;
+  const buttonLabel = useMultiSelector
+    ? compact
+      ? "Nhắc gia công"
+      : "Nhắc nhở gia công"
+    : `Nhắc gia công ${targetText}`;
   const buttonTooltip = useMultiSelector
     ? `Nhắc tiến độ gia công May Áo / May Quần cho lệnh ${lc.id}`
     : `${reminder!.arrivedLabel}. Bấm để liên hệ gia công ${targetText}: ${activeContractor}`;

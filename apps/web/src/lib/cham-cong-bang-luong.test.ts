@@ -36,6 +36,9 @@ import {
 } from "./cham-cong";
 import { tinhBangLuongThang, tinhChiTietNghiPhieuLuong } from "./bang-luong-engine";
 import { findUserByEmail, findUserByMaNV } from "./users";
+import { USER_ACCOUNTS_SECURE } from "./user-accounts-secure";
+import { verifyPasswordHash } from "./password-hash";
+import { getModuleForPath } from "./route-permissions";
 import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, type Role } from "./permissions";
 
 const TS = "2026-11-12T00:00:00.000Z";
@@ -810,4 +813,101 @@ test("chinh gio vao/ra truc tiep tren lich (custom_times) tu tinh trang thai va 
     gioRa: "12:00",
   });
   assert.equal(sunWork.trangThai, "di-lam");
+});
+
+test("ctyhaiduong@mimin.vn (admin_restricted) co quyen admin nhung KHONG duoc xem nhan-su, khach-hang, cong-no-tong, cham-cong, bang-luong", async () => {
+  const haiDuong = findUserByEmail("ctyhaiduong@mimin.vn");
+  const byMaNV = findUserByMaNV("NV-020");
+  assert.ok(haiDuong);
+  assert.equal(haiDuong?.id, byMaNV?.id);
+  assert.equal(haiDuong?.role, "admin_restricted");
+
+  const secureAcc = USER_ACCOUNTS_SECURE.find((u) => u.email === "ctyhaiduong@mimin.vn");
+  assert.ok(secureAcc);
+  assert.equal(secureAcc?.role, "admin_restricted");
+  assert.equal(await verifyPasswordHash("haiduong123", secureAcc!.passwordHash), true);
+
+  // Tuyen mac dinh sau login la /dashboard/
+  assert.equal(getDefaultLandingRoute("admin_restricted").replace(/\/$/, ""), "/dashboard");
+
+  // 5 phan he bi chan (+ khach-hang-tiem-nang & phan-quyen-tuy-chinh) phai bi khoa hoan toan
+  const blockedModules = [
+    "nhan-su",
+    "khach-hang",
+    "khach-hang-tiem-nang",
+    "cong-no-tong",
+    "cham-cong",
+    "bang-luong",
+    "phan-quyen-tuy-chinh",
+  ] as const;
+  for (const mod of blockedModules) {
+    assert.equal(canView("admin_restricted", mod), false, `admin_restricted khong duoc xem ${mod}`);
+    assert.equal(canCreate("admin_restricted", mod), false, `admin_restricted khong duoc tao ${mod}`);
+    assert.equal(canEdit("admin_restricted", mod), false, `admin_restricted khong duoc sua ${mod}`);
+    assert.equal(canDelete("admin_restricted", mod), false, `admin_restricted khong duoc xoa ${mod}`);
+  }
+
+  // Cac phan he admin khac van full quyen rcud (bao gom nha-cung-cap, chi rieng cong-no-tong bi chan)
+  const allowedModules = [
+    "dashboard",
+    "ke-hoach-sx",
+    "lenh-cat",
+    "to-cat",
+    "to-in-theu",
+    "to-may",
+    "kiem-tra-chat-luong",
+    "to-khuy-nut",
+    "to-ui",
+    "to-dong-goi",
+    "hoan-thien",
+    "kiem-dem-gia-cong",
+    "kho-vai",
+    "kho-phu-lieu",
+    "kho-thanh-pham",
+    "giao-hang",
+    "don-hang",
+    "nha-cung-cap",
+    "thu-chi",
+    "cong-no-cong-doan",
+    "doi-soat-tien-cong",
+    "bao-cao",
+    "bang-dieu-hanh-sx",
+    "gia-cong-ngoai",
+    "hoa-don",
+    "van-chuyen",
+    "tin-nhan",
+    "workspace",
+  ] as const;
+  for (const mod of allowedModules) {
+    assert.equal(canView("admin_restricted", mod), true, `admin_restricted phai xem duoc ${mod}`);
+    assert.equal(canCreate("admin_restricted", mod), true, `admin_restricted phai tao duoc ${mod}`);
+    assert.equal(canEdit("admin_restricted", mod), true, `admin_restricted phai sua duoc ${mod}`);
+    assert.equal(canDelete("admin_restricted", mod), true, `admin_restricted phai xoa duoc ${mod}`);
+  }
+
+  // Mapping route tach biet /nha-cung-cap/cong-no-tong khoi /nha-cung-cap
+  assert.equal(getModuleForPath("/nha-cung-cap/cong-no-tong"), "cong-no-tong");
+  assert.equal(getModuleForPath("/nha-cung-cap/cong-no-tong/"), "cong-no-tong");
+  assert.equal(getModuleForPath("/nha-cung-cap"), "nha-cung-cap");
+  assert.equal(getModuleForPath("/nha-cung-cap/hop-dong"), "nha-cung-cap");
+  assert.equal(getModuleForPath("/nhan-su"), "nhan-su");
+  assert.equal(getModuleForPath("/khach-hang"), "khach-hang");
+  assert.equal(getModuleForPath("/cham-cong"), "cham-cong");
+  assert.equal(getModuleForPath("/bang-luong"), "bang-luong");
+
+  // Auto-heal ma tran cu trong DB: khong co admin_restricted va chua tach cong-no-tong
+  const staleMatrix = structuredClone(getEffectivePermissions());
+  delete (staleMatrix as Record<string, unknown>).admin_restricted;
+  delete (staleMatrix.admin as Record<string, unknown>)["cong-no-tong"];
+  delete (staleMatrix.accountant as Record<string, unknown>)["cong-no-tong"];
+  delete (staleMatrix.planner as Record<string, unknown>)["cong-no-tong"];
+  const healed = normalizeMatrix(staleMatrix);
+  assert.equal(healed.admin["cong-no-tong"], "rcud");
+  assert.equal(healed.accountant["cong-no-tong"], "rcu");
+  assert.equal(healed.planner["cong-no-tong"], "rcu");
+  assert.equal(healed.admin_restricted["lenh-cat"], "rcud");
+  assert.equal(healed.admin_restricted["nha-cung-cap"], "rcud");
+  for (const mod of blockedModules) {
+    assert.equal(healed.admin_restricted[mod], "", `healed admin_restricted[${mod}] phai rong`);
+  }
 });

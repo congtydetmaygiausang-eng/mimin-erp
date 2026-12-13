@@ -4,7 +4,7 @@ import type { Module } from "@/lib/permissions";
 export const ROUTE_MODULES: ReadonlyArray<readonly [string, Module]> = [
   ["/cong-viec-duoc-giao", "dashboard"],
   ["/danh-muc-vat-tu-san-xuat", "dat-ncc-phu-lieu"], ["/phieu-dat-ncc-phu-lieu", "dat-ncc-phu-lieu"],
-  ["/mang-luoi-san-xuat", "nha-cung-cap"], ["/nha-cung-cap", "nha-cung-cap"], ["/doi-tac-gia-cong", "nha-cung-cap"], ["/cong-nhan-gia-cong", "nha-cung-cap"], ["/master-data", "nha-cung-cap"], ["/kham-pha", "nha-cung-cap"],
+  ["/nha-cung-cap/cong-no-tong", "cong-no-tong"], ["/mang-luoi-san-xuat", "nha-cung-cap"], ["/nha-cung-cap", "nha-cung-cap"], ["/doi-tac-gia-cong", "nha-cung-cap"], ["/cong-nhan-gia-cong", "nha-cung-cap"], ["/master-data", "nha-cung-cap"], ["/kham-pha", "nha-cung-cap"],
   ["/hoa-don-dien-tu", "hoa-don"], ["/thanh-toan-misa-mock", "hoa-don"], ["/thanh-toan-thanh-cong", "hoa-don"],
   ["/role-workspaces", "workspace"], ["/phan-quen-cua-toi", "workspace"], ["/huong-dan-vai-tro", "workspace"],
   ["/quan-ly-tai-khoan", "cai-dat"], ["/phan-quyen-tuy-chinh", "phan-quyen-tuy-chinh"], ["/mohinh-phan-quyen-chuan", "cai-dat"], ["/kien-truc-phan-quyen", "cai-dat"],

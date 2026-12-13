@@ -15,7 +15,8 @@ import { useSession } from "./session-provider";
 import { getPersonalTasks, getTaskStats, priorityColor, priorityLabel, type Task } from "@/lib/personal-tasks";
 import { formatVND, formatVNDShort } from "@/lib/data/real-data";
 import { Avatar } from "./Avatar";
-import { ROLE_LABELS, type Role } from "@/lib/permissions";
+import { ROLE_LABELS, canView, type Role, type Module } from "@/lib/permissions";
+import { usePermissionRevision } from "@/lib/use-permission-revision";
 import { useLenhCat, TRANG_THAI_LC_LABELS } from "@/lib/data/lenh-cat-store";
 import { useKho } from "@/lib/data/kho-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
@@ -206,15 +207,17 @@ export function RoleDashboard() {
     }
 
     // 3. Bảng Lương tháng thực tế
-    list.push({
-      id: "task-salary",
-      kind: "nhan-su",
-      title: `Bảng lương T${selectedMonth}/${selectedYear}: ${realStats.soNhanSu} nhân sự`,
-      description: `Hồ sơ nhân sự thực tế đã đồng bộ · Quỹ lương: ${formatVNDShort(realStats.tongLuong)} (Đã trừ tạm ứng: ${formatVNDShort(realStats.tamUngNS)})`,
-      priority: "high",
-      module: "bang-luong",
-      link: "/bang-luong",
-    });
+    if (canView(user?.role, "bang-luong")) {
+      list.push({
+        id: "task-salary",
+        kind: "nhan-su",
+        title: `Bảng lương T${selectedMonth}/${selectedYear}: ${realStats.soNhanSu} nhân sự`,
+        description: `Hồ sơ nhân sự thực tế đã đồng bộ · Quỹ lương: ${formatVNDShort(realStats.tongLuong)} (Đã trừ tạm ứng: ${formatVNDShort(realStats.tamUngNS)})`,
+        priority: "high",
+        module: "bang-luong",
+        link: "/bang-luong",
+      });
+    }
 
     // 4. Tồn kho nguyên vật liệu thực tế
     list.push({
@@ -241,12 +244,17 @@ export function RoleDashboard() {
     }
 
     return list;
-  }, [realStats, selectedMonth, selectedYear]);
+  }, [realStats, selectedMonth, selectedYear, user?.role]);
 
   const stats = useMemo(() => getTaskStats(dynamicTasks), [dynamicTasks]);
+  usePermissionRevision();
 
   if (!user) return null;
   const role = (user.role || "admin") as Role;
+  const canViewBangLuong = canView(role, "bang-luong");
+  const canViewNhanSu = canView(role, "nhan-su");
+  const canViewKhachHang = canView(role, "khach-hang");
+  const canViewCongNoTong = canView(role, "cong-no-tong");
   const firstName = user.name.split(" ").pop() || "bạn";
 
   return (
@@ -499,7 +507,7 @@ export function RoleDashboard() {
               <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-700 dark:text-sky-300 flex items-center justify-center">
                 <Wallet className="w-4 h-4" />
               </div>
-              Dòng Tiền & Quỹ Lương
+              {canViewBangLuong ? "Dòng Tiền & Quỹ Lương" : "Dòng Tiền Thu Chi"}
             </span>
             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-800 dark:text-sky-300 font-bold font-mono">
               T{selectedMonth}/{selectedYear}
@@ -508,14 +516,18 @@ export function RoleDashboard() {
 
           <div className="mt-3">
             <div className="text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white tabular-nums">
-              {formatVNDShort(realStats.tongLuong)}
+              {canViewBangLuong ? formatVNDShort(realStats.tongLuong) : formatVND(realStats.tonQuy)}
             </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
-              <span>{realStats.soNhanSu} nhân sự</span>
-              <span className="text-sky-700 dark:text-sky-400 font-bold">
-                Tạm ứng: -{formatVNDShort(realStats.tamUngNS)}
-              </span>
-            </div>
+            {(canViewNhanSu || canViewBangLuong) && (
+              <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
+                <span>{canViewNhanSu ? `${realStats.soNhanSu} nhân sự` : "Quỹ lương"}</span>
+                {canViewBangLuong && (
+                  <span className="text-sky-700 dark:text-sky-400 font-bold">
+                    Tạm ứng: -{formatVNDShort(realStats.tamUngNS)}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="mt-2.5 text-xs flex items-center justify-between bg-sky-50/80 dark:bg-slate-800/60 px-2.5 py-1.5 rounded-xl border border-sky-200 dark:border-sky-800">
               <span className="text-slate-600 dark:text-slate-400 font-medium">Tồn quỹ vận hành:</span>
               <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{formatVND(realStats.tonQuy)}</span>
@@ -546,16 +558,20 @@ export function RoleDashboard() {
 
           <div className="mt-3">
             <div className="text-3xl font-black font-mono tracking-tight text-amber-700 dark:text-amber-400 tabular-nums">
-              {formatVNDShort(realStats.congNoNCC + realStats.congNoGC)}
+              {canViewCongNoTong
+                ? formatVNDShort(realStats.congNoNCC + realStats.congNoGC)
+                : formatVNDShort(realStats.congNoGC)}
             </div>
             <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 flex items-center justify-between font-medium">
-              <span>Nợ NCC: {formatVNDShort(realStats.congNoNCC)}</span>
+              {canViewCongNoTong && <span>Nợ NCC: {formatVNDShort(realStats.congNoNCC)}</span>}
               <span>Gia công: {formatVNDShort(realStats.congNoGC)}</span>
             </div>
-            <div className="mt-2.5 text-xs flex items-center justify-between bg-amber-50/80 dark:bg-slate-800/60 px-2.5 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800">
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Khách hàng theo dõi:</span>
-              <span className="font-bold text-slate-800 dark:text-slate-200">{realStats.soKH} đối tác</span>
-            </div>
+            {canViewKhachHang && (
+              <div className="mt-2.5 text-xs flex items-center justify-between bg-amber-50/80 dark:bg-slate-800/60 px-2.5 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800">
+                <span className="text-slate-600 dark:text-slate-400 font-medium">Khách hàng theo dõi:</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">{realStats.soKH} đối tác</span>
+              </div>
+            )}
           </div>
 
           <div className="mt-4 pt-3 border-t border-amber-200/60 dark:border-slate-800 flex items-center justify-between text-xs">
@@ -984,16 +1000,16 @@ export function RoleDashboard() {
             </h3>
 
             <div className="grid grid-cols-4 gap-2">
-              {[
-                { label: "Lệnh Cắt", icon: Scissors, href: "/lenh-cat", color: "text-teal-700 bg-teal-50 dark:bg-teal-950/60 border-teal-200 hover:bg-teal-100" },
-                { label: "Mẫu SP", icon: Shirt, href: "/danh-muc-sp", color: "text-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 hover:bg-indigo-100" },
-                { label: "Điều Hành", icon: Factory, href: "/bang-dieu-hanh-sx", color: "text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 hover:bg-emerald-100" },
-                { label: "Thu Chi", icon: Wallet, href: "/thu-chi", color: "text-sky-700 bg-sky-50 dark:bg-sky-950/60 border-sky-200 hover:bg-sky-100" },
-                { label: "Kho Vải", icon: Package, href: "/kho-vai-tinhmann", color: "text-amber-700 bg-amber-50 dark:bg-amber-950/60 border-amber-200 hover:bg-amber-100" },
-                { label: "Phụ Liệu", icon: Boxes, href: "/kho-phu-lieu", color: "text-orange-700 bg-orange-50 dark:bg-orange-950/60 border-orange-200 hover:bg-orange-100" },
-                { label: "Bảng Lương", icon: Users, href: "/bang-luong", color: "text-violet-700 bg-violet-50 dark:bg-violet-950/60 border-violet-200 hover:bg-violet-100" },
-                { label: "Giao Hàng", icon: Truck, href: "/giao-hang", color: "text-rose-700 bg-rose-50 dark:bg-rose-950/60 border-rose-200 hover:bg-rose-100" },
-              ].map((btn, i) => {
+              {([
+                { label: "Lệnh Cắt", icon: Scissors, href: "/lenh-cat", permModule: "lenh-cat" as Module, color: "text-teal-700 bg-teal-50 dark:bg-teal-950/60 border-teal-200 hover:bg-teal-100" },
+                { label: "Mẫu SP", icon: Shirt, href: "/danh-muc-sp", permModule: "danh-muc-sp" as Module, color: "text-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 hover:bg-indigo-100" },
+                { label: "Điều Hành", icon: Factory, href: "/bang-dieu-hanh-sx", permModule: "bang-dieu-hanh-sx" as Module, color: "text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 hover:bg-emerald-100" },
+                { label: "Thu Chi", icon: Wallet, href: "/thu-chi", permModule: "thu-chi" as Module, color: "text-sky-700 bg-sky-50 dark:bg-sky-950/60 border-sky-200 hover:bg-sky-100" },
+                { label: "Kho Vải", icon: Package, href: "/kho-vai-tinhmann", permModule: "kho-vai" as Module, color: "text-amber-700 bg-amber-50 dark:bg-amber-950/60 border-amber-200 hover:bg-amber-100" },
+                { label: "Phụ Liệu", icon: Boxes, href: "/kho-phu-lieu", permModule: "kho-phu-lieu" as Module, color: "text-orange-700 bg-orange-50 dark:bg-orange-950/60 border-orange-200 hover:bg-orange-100" },
+                { label: "Bảng Lương", icon: Users, href: "/bang-luong", permModule: "bang-luong" as Module, color: "text-violet-700 bg-violet-50 dark:bg-violet-950/60 border-violet-200 hover:bg-violet-100" },
+                { label: "Giao Hàng", icon: Truck, href: "/giao-hang", permModule: "giao-hang" as Module, color: "text-rose-700 bg-rose-50 dark:bg-rose-950/60 border-rose-200 hover:bg-rose-100" },
+              ]).filter((btn) => canView(role, btn.permModule)).map((btn, i) => {
                 const Icon = btn.icon;
                 return (
                   <Link

@@ -10,7 +10,7 @@ export const MODULE_SX_INFO: Record<ModuleSX, { name: string; icon: string; colo
   "ui":       { name: "Ủi/Đóng gói", icon: "♨️", color: "cyan" },
   "dong-goi": { name: "Đóng gói",    icon: "📦", color: "emerald" },
 };
-export type Role = "admin" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "attendance" | "sales" | "outsource_checker";
+export type Role = "admin" | "admin_restricted" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "attendance" | "sales" | "outsource_checker";
 export interface UserAccount {
   id: string;
   maNV: string;
@@ -177,6 +177,17 @@ export const USERS: UserAccount[] = [
     nhom: "cham-cong",
     laCongNhan: false,
     sdt: "123456789",
+  },
+  {
+    id: "ctyhaiduong",
+    maNV: "NV-020",
+    email: "ctyhaiduong@mimin.vn",
+    name: "Công ty Hải Dương",
+    role: "admin_restricted",
+    chucVu: "Quản trị (Giới hạn)",
+    phongBan: "ban-giam-doc",
+    nhom: "quan-tri",
+    laCongNhan: false,
   },
 ];
 

@@ -209,7 +209,7 @@ const NAV: NavItem[] = [
       { href: "/nha-cung-cap", label: "Nhà cung cấp", icon: Building2, iconColor: "text-amber-400", permModule: "nha-cung-cap" },
       { href: "/nha-cung-cap/hop-dong", label: "Hợp đồng", icon: FileText, iconColor: "text-sky-400", permModule: "nha-cung-cap" },
       { href: "/nha-cung-cap/giao-dich-mua", label: "Giao dịch mua NCC", icon: ShoppingBag, iconColor: "text-emerald-400", permModule: "nha-cung-cap" },
-      { href: "/nha-cung-cap/cong-no-tong", label: "Công nợ tổng", icon: Wallet, iconColor: "text-amber-400", permModule: "nha-cung-cap" },
+      { href: "/nha-cung-cap/cong-no-tong", label: "Công nợ tổng", icon: Wallet, iconColor: "text-amber-400", permModule: "cong-no-tong" },
       { href: "/nha-cung-cap/thanh-toan", label: "Thanh toán", icon: CreditCard, iconColor: "text-teal-400", permModule: "nha-cung-cap" },
       { href: "/nha-cung-cap/lich-su", label: "Lịch sử hoạt động", icon: History, iconColor: "text-slate-300", permModule: "nha-cung-cap" },
       { href: "/doi-tac-gia-cong", label: "Đối tác gia công", icon: Users, iconColor: "text-cyan-400", permModule: "nha-cung-cap" },
@@ -245,7 +245,7 @@ const NAV: NavItem[] = [
     ...cardStyle("from-rose-500", "to-pink-600", "from-rose-50", "to-pink-50", "text-rose-900"),
     subItems: [
       { href: "/quan-ly-tai-khoan", label: "Quản lý tài khoản", icon: Users, iconColor: "text-rose-400", permModule: "cai-dat" },
-      { href: "/phan-quyen-tuy-chinh", label: "Phân quyền tùy chỉnh", icon: Sliders, iconColor: "text-orange-400", permModule: "cai-dat" },
+      { href: "/phan-quyen-tuy-chinh", label: "Phân quyền tùy chỉnh", icon: Sliders, iconColor: "text-orange-400", permModule: "phan-quyen-tuy-chinh" },
       { href: "/ai-assistant", label: "AI Assistant", icon: Bot, iconColor: "text-violet-400", permModule: "cai-dat" },
       { href: "/agents", label: "Agents Dashboard", icon: Cpu, iconColor: "text-blue-400", permModule: "cai-dat" },
       { href: "/audit-log", label: "Nhật ký hệ thống", icon: Activity, iconColor: "text-amber-400", permModule: "cai-dat" },
