@@ -51,7 +51,8 @@ export const USER_ACCOUNTS_SECURE: UserAccount[] = [
   { id: "u29", email: "yenhoa@mimin.vn", passwordHash: PRECOMPUTED_HASHES["yenhoa123"], name: "Nguyễn Thị Yến Hoa", role: "sales", nhom: "kinh-doanh", phongBan: "kinh-doanh", maNV: "NV-018", chucVu: "Bán hàng", sdt: "0395065827", trangThai: "active" },
   { id: "u30", email: "camthu@mimin.vn", passwordHash: PRECOMPUTED_HASHES["camthu123"], name: "Nguyễn Thị Cẩm Thu", role: "attendance", nhom: "cham-cong", phongBan: "Sản xuất", maNV: "NV-019", chucVu: "Gấp Xếp (Thời Vụ)", sdt: "123456789", trangThai: "active" },
   { id: "u31", email: "chi@mimin.vn", passwordHash: PRECOMPUTED_HASHES["123456789"], name: "Lục Thị Kim Chi", role: "outsource_checker", nhom: "kiem-dem", phongBan: "Sản xuất", maNV: "NV-011", chucVu: "Kiểm đếm Gia công", sdt: "0336229044", trangThai: "active" },
-  { id: "u32", email: "ctyhaiduong@mimin.vn", passwordHash: PRECOMPUTED_HASHES["haiduong123"], name: "Công ty Hải Dương", role: "supplier", nhom: "soi-det-nhuom", phongBan: "xuong-det", maNV: "NCC-003", chucVu: "Nhà cung cấp · Dệt gia công", trangThai: "active" },
+  { id: "u32", email: "ctyhaiduong@mimin.vn", passwordHash: PRECOMPUTED_HASHES["haiduong123"], name: "Công ty Hải Dương", role: "admin_restricted", nhom: "soi-det-nhuom", phongBan: "xuong-det", maNV: "NCC-003", chucVu: "Sản xuất Sợi · Dệt · Nhuộm", trangThai: "active" },
+  { id: "u33", email: "thaithanh@mimin.vn", passwordHash: PRECOMPUTED_HASHES["thaithanh123"], name: "Công ty TNHH MTV Dệt Nhuộm Thái Thành", role: "admin_restricted", nhom: "soi-det-nhuom", phongBan: "xuong-nhuom", maNV: "NCC-004", chucVu: "Sản xuất Sợi · Dệt · Nhuộm", sdt: "0901037035", trangThai: "active" },
 ];
 // Verify helper
 export async function findUserByEmail(email: string, password: string): Promise<UserAccount | null> {

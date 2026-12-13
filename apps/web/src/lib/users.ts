@@ -189,6 +189,18 @@ export const USERS: UserAccount[] = [
     nhom: "soi-det-nhuom",
     laCongNhan: false,
   },
+  {
+    id: "thaithanh",
+    maNV: "NCC-004",
+    email: "thaithanh@mimin.vn",
+    name: "Công ty TNHH MTV Dệt Nhuộm Thái Thành",
+    role: "admin_restricted",
+    chucVu: "Sản xuất Sợi · Dệt · Nhuộm",
+    phongBan: "xuong-nhuom",
+    nhom: "soi-det-nhuom",
+    laCongNhan: false,
+    sdt: "0901037035",
+  },
 ];
 
 // ============ HELPER FUNCTIONS ============

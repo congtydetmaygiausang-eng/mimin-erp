@@ -7,7 +7,8 @@ import { useSession } from "@/components/session-provider";
 import { TABS, type Tab } from "./data";
 import { Dashboard } from "./components/Dashboard";
 import { MasterData } from "./components/MasterData";
-import { FlowSimple } from "./components/FlowSimple";
+import { FlowSimple, NhapMocNccPanel } from "./components/FlowSimple";
+import { KeHoachSoiDetNhuomPanel } from "./components/KeHoachSoiDetNhuomPanel";
 import { CongNoView, BaoCaoView } from "./components/Views";
 
 const TAB_META: Record<Tab, { eyebrow: string; title: string; subtitle: string }> = {
@@ -21,20 +22,40 @@ const TAB_META: Record<Tab, { eyebrow: string; title: string; subtitle: string }
     title: "Quy Trình Sợi - Dệt - Nhuộm",
     subtitle: "Vận hành khép kín 4 khâu: Nhập kho sợi → Lệnh dệt mộc → Mẻ nhuộm hoàn tất → Nhập kho vải thành phẩm.",
   },
+  soidet: {
+    eyebrow: "MIMIN ERP · KHÂU 1 & KHÂU 2",
+    title: "Sợi / Dệt Mộc",
+    subtitle: "Quản lý nhập & tồn kho sợi, tạo lệnh dệt, xuất mộc, danh sách lỗi dệt và công nợ gia công dệt.",
+  },
+  nhuomkho: {
+    eyebrow: "MIMIN ERP · KHÂU 3 & KHÂU 4",
+    title: "Nhuộm Vải / Kho Vải TP",
+    subtitle: "Quản lý danh mục mã màu vải, nhận mộc nhuộm, xuất phiếu giao hàng, kiểm tra vải TP, xử lý lỗi và công nợ nhuộm.",
+  },
+  kehoach: {
+    eyebrow: "MIMIN ERP · ĐỐI SOÁT TỪ KẾ HOẠCH SẢN XUẤT",
+    title: "Kế Hoạch Sợi - Dệt - Nhuộm",
+    subtitle: "Tự động cập nhật nhu cầu vải theo màu từ Kế hoạch sản xuất, đối soát tồn kho vải, sợi và các lệnh đang chạy.",
+  },
   congno: {
-    eyebrow: "MIMIN ERP · ĐỐI SOÁT GIA CÔNG VẢI",
-    title: "Công Nợ Gia Công Vải",
-    subtitle: "Theo dõi phát sinh, thanh toán và số dư còn nợ cho từng xưởng dệt và xưởng nhuộm.",
+    eyebrow: "MIMIN ERP · CÔNG NỢ TỔNG HỢP 3 KHÂU",
+    title: "Công Nợ Tổng (Sợi · Dệt · Nhuộm)",
+    subtitle: "Tổng hợp công nợ nhập sợi, gia công dệt mộc và gia công nhuộm vải theo từng nhà cung cấp & xưởng.",
   },
   baocao: {
     eyebrow: "MIMIN ERP · GIÁM SÁT TIẾN ĐỘ & CHẤT LƯỢNG",
-    title: "Báo Cáo Sản Lượng & Lỗi",
-    subtitle: "Cảnh báo lệnh trễ tiến độ kế hoạch và thống kê tỷ lệ hao hụt giữa sợi đầu vào với vải thành phẩm.",
+    title: "Theo Dõi Tiến Độ Sản Xuất",
+    subtitle: "Theo dõi tiến độ từng lệnh sợi - dệt - nhuộm, cảnh báo trễ kế hoạch và thống kê tỷ lệ hao hụt thành phẩm.",
   },
   master: {
     eyebrow: "MIMIN ERP · ĐỐI TÁC CUNG ỨNG VẢI",
     title: "Danh Bạ NCC & Xưởng",
     subtitle: "Quản lý danh sách nhà cung cấp sợi, xưởng dệt mộc và xưởng nhuộm đồng bộ trực tiếp từ hệ thống NCC.",
+  },
+  nhapmocncc: {
+    eyebrow: "MIMIN ERP · NHẬP MỘC TRỰC TIẾP TỪ NCC",
+    title: "Nhập Mộc Nhà Cung Cấp",
+    subtitle: "Nhập vải mộc mua trực tiếp từ nhà cung cấp (không qua khâu dệt) và chuyển thẳng sang danh sách Đã nhận mộc để nhuộm.",
   },
 };
 
@@ -43,36 +64,64 @@ function SanXuatERPContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
+  const isRestrictedSoiDetNhuom = user?.role === "admin_restricted";
+  const isHaiDuongAccount = Boolean(
+    user && (
+      String(user.email || "").toLowerCase().includes("haiduong") ||
+      String((user as any).maNV || (user as any).ma_nv || "").toUpperCase() === "NCC-003" ||
+      String(user.name || "").toLowerCase().includes("hải dương") ||
+      String(user.name || "").toLowerCase().includes("hai duong")
+    )
+  );
+  const hiddenTabsForRestricted: Tab[] = isHaiDuongAccount
+    ? ["dashboard", "nhuomkho", "kehoach", "congno", "baocao", "master"]
+    : ["congno", "master"];
+  const visibleTabs = isHaiDuongAccount
+    ? TABS.filter((t) => t.key === "soidet")
+    : isRestrictedSoiDetNhuom
+      ? TABS.filter((t) => !hiddenTabsForRestricted.includes(t.key))
+      : TABS;
+
   const tabParam = searchParams.get("tab") as Tab | null;
+  const validTabs: Tab[] = isHaiDuongAccount
+    ? ["soidet", "flow"]
+    : [...visibleTabs.map((t) => t.key), "flow"];
   const stepParam = searchParams.get("step");
-  const isSupplierUser = user?.role === "supplier";
-  const validTabs: Tab[] = ["dashboard", "master", "flow", "congno", "baocao"];
   const validSteps = ["soi", "detmoc", "nhuom", "khotp"] as const;
   type StepKey = (typeof validSteps)[number];
-  const resolvedStep: StepKey =
+  const resolvedStep: StepKey | undefined =
     stepParam && (validSteps as readonly string[]).includes(stepParam)
       ? (stepParam as StepKey)
-      : isSupplierUser
-        ? "detmoc"
-        : "soi";
-  const initialTab: Tab =
-    tabParam && validTabs.includes(tabParam)
-      ? tabParam
-      : isSupplierUser
-        ? "flow"
+      : undefined;
+  const initialTab: Tab = isHaiDuongAccount
+    ? "soidet"
+    : tabParam && validTabs.includes(tabParam)
+      ? (tabParam === "flow" ? "soidet" : tabParam)
+      : isRestrictedSoiDetNhuom
+        ? "soidet"
         : "dashboard";
 
   const [tab, setTab] = useState<Tab>(initialTab);
 
   useEffect(() => {
-    if (tabParam && validTabs.includes(tabParam)) {
-      setTab(tabParam);
-    } else if (isSupplierUser) {
-      setTab("flow");
+    if (isHaiDuongAccount) {
+      if (tab !== "soidet") setTab("soidet");
+      if (tabParam && tabParam !== "soidet") {
+        router.replace("/san-xuat-erp?tab=soidet");
+      }
+      return;
     }
-  }, [tabParam, isSupplierUser]);
+    if (tabParam && validTabs.includes(tabParam)) {
+      setTab(tabParam === "flow" ? "soidet" : tabParam);
+    } else if (isRestrictedSoiDetNhuom && hiddenTabsForRestricted.includes(tab)) {
+      setTab("soidet");
+      router.replace("/san-xuat-erp?tab=soidet");
+    }
+  }, [tabParam, isRestrictedSoiDetNhuom, isHaiDuongAccount]);
 
   const handleSelectTab = (selectedTab: Tab) => {
+    if (isHaiDuongAccount && selectedTab !== "soidet") return;
+    if (isRestrictedSoiDetNhuom && hiddenTabsForRestricted.includes(selectedTab)) return;
     setTab(selectedTab);
     router.replace(`/san-xuat-erp?tab=${selectedTab}`);
   };
@@ -98,16 +147,21 @@ function SanXuatERPContent() {
                 {activeMeta.subtitle}
               </p>
             </div>
-            <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <div className="hidden sm:flex flex-col items-end gap-1.5 shrink-0">
               <span className="px-3 py-1.5 rounded-xl bg-white/15 border border-white/20 text-xs font-bold text-teal-50 backdrop-blur-sm">
                 Chuỗi Vải · Real-time Sync
               </span>
+              {isHaiDuongAccount && (
+                <span className="px-3 py-1 rounded-xl bg-amber-400/25 border border-amber-200/40 text-[11px] font-bold text-amber-50 backdrop-blur-sm">
+                  🔒 Chỉ xem dữ liệu: Dệt May Hải Dương (NCC-003)
+                </span>
+              )}
             </div>
           </div>
 
           {/* THANH TAB KÍNH MỜ TRONG HEADER — GIỐNG TAB VẢI THÀNH PHẨM */}
           <div className="flex overflow-x-auto no-scrollbar tab-scroll-mobile gap-1.5 bg-black/20 backdrop-blur-md rounded-2xl p-1.5 mt-5 border border-white/15">
-            {TABS.map((t) => {
+            {visibleTabs.map((t) => {
               const Icon = t.icon;
               const isActive = tab === t.key;
               return (
@@ -132,10 +186,16 @@ function SanXuatERPContent() {
         {/* Active Screen Content */}
         <div>
           {tab === "dashboard" && <Dashboard />}
-          {tab === "master" && <MasterData />}
-          {tab === "flow" && <FlowSimple user={user} initialStep={resolvedStep} />}
-          {tab === "congno" && <CongNoView />}
+          {tab === "master" && !isRestrictedSoiDetNhuom && <MasterData />}
+          {tab === "soidet" && <FlowSimple user={user} group="soidet" initialStep={resolvedStep} />}
+          {tab === "nhuomkho" && <FlowSimple user={user} group="nhuomkho" initialStep={resolvedStep} />}
+          {tab === "flow" && <FlowSimple user={user} group="soidet" initialStep={resolvedStep} />}
+          {tab === "kehoach" && <KeHoachSoiDetNhuomPanel onGoToFlow={() => handleSelectTab("soidet")} />}
+          {tab === "congno" && !isRestrictedSoiDetNhuom && <CongNoView />}
           {tab === "baocao" && <BaoCaoView />}
+          {tab === "nhapmocncc" && !isHaiDuongAccount && (
+            <NhapMocNccPanel user={user} onSuccess={() => handleSelectTab("nhuomkho")} />
+          )}
         </div>
       </div>
     </div>

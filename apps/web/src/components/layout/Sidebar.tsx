@@ -61,6 +61,8 @@ import {
   Tag,
   History,
   GitBranch,
+  Layers,
+  Droplets,
 } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { canView, getDefaultLandingRoute, type Module } from "@/lib/permissions";
@@ -134,10 +136,13 @@ const NAV: NavItem[] = [
     ...cardStyle("from-orange-500", "to-amber-600", "from-orange-50", "to-amber-50", "text-orange-900"),
     subItems: [
       { href: "/san-xuat-erp?tab=dashboard", label: "Tổng quan điều hành", icon: BarChart3, iconColor: "text-blue-400", permModule: "soi-det-nhuom" },
-      { href: "/san-xuat-erp?tab=flow", label: "Quy trình Sợi - Dệt - Nhuộm", icon: GitBranch, iconColor: "text-violet-400", permModule: "soi-det-nhuom" },
-      { href: "/san-xuat-erp?tab=congno", label: "Công nợ gia công vải", icon: CreditCard, iconColor: "text-rose-400", permModule: "soi-det-nhuom" },
-      { href: "/san-xuat-erp?tab=baocao", label: "Báo cáo sản lượng & lỗi", icon: BarChart3, iconColor: "text-amber-400", permModule: "soi-det-nhuom" },
+      { href: "/san-xuat-erp?tab=soidet", label: "Sợi / Dệt mộc", icon: Layers, iconColor: "text-violet-400", permModule: "soi-det-nhuom" },
+      { href: "/san-xuat-erp?tab=nhuomkho", label: "Nhuộm vải / Kho vải TP", icon: Droplets, iconColor: "text-teal-400", permModule: "soi-det-nhuom" },
+      { href: "/san-xuat-erp?tab=kehoach", label: "Kế hoạch Sợi - Dệt - Nhuộm", icon: ClipboardList, iconColor: "text-cyan-400", permModule: "soi-det-nhuom" },
+      { href: "/san-xuat-erp?tab=congno", label: "Công nợ tổng", icon: CreditCard, iconColor: "text-rose-400", permModule: "soi-det-nhuom" },
+      { href: "/san-xuat-erp?tab=baocao", label: "Theo dõi tiến độ sản xuất", icon: BarChart3, iconColor: "text-amber-400", permModule: "soi-det-nhuom" },
       { href: "/san-xuat-erp?tab=master", label: "Danh bạ NCC & xưởng", icon: Users, iconColor: "text-slate-400", permModule: "soi-det-nhuom" },
+      { href: "/san-xuat-erp?tab=nhapmocncc", label: "Nhập mộc NCC", icon: Package, iconColor: "text-emerald-400", permModule: "soi-det-nhuom" },
     ]
   },
   {
@@ -361,10 +366,25 @@ function NavContent({
       return workerNav;
     }
 
+    const isHaiDuong = Boolean(
+      user && (
+        String(user.email || "").toLowerCase().includes("haiduong") ||
+        String((user as any).maNV || (user as any).ma_nv || "").toUpperCase() === "NCC-003" ||
+        String(user.name || "").toLowerCase().includes("hải dương") ||
+        String(user.name || "").toLowerCase().includes("hai duong")
+      )
+    );
+
     const filtered: NavItem[] = [];
     for (const item of NAV) {
       if (item.isGroup && item.subItems) {
-        const visibleSubs = item.subItems.filter(sub => canView(role, sub.permModule));
+        const visibleSubs = item.subItems.filter(sub => {
+          if (!canView(role, sub.permModule)) return false;
+          if (isHaiDuong && sub.permModule === "soi-det-nhuom") {
+            return sub.href === "/san-xuat-erp?tab=soidet";
+          }
+          return true;
+        });
         if (visibleSubs.length > 0) {
           filtered.push({ ...item, subItems: visibleSubs });
         }

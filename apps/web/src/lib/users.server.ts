@@ -195,6 +195,20 @@ export const USERS_FULL: UserAccountFull[] = [
     laCongNhan: false,
     isActive: true,
   },
+  {
+    id: "thaithanh",
+    maNV: "NCC-004",
+    email: "thaithanh@mimin.vn",
+    password: "thaithanh123",
+    name: "Công ty TNHH MTV Dệt Nhuộm Thái Thành",
+    role: "admin_restricted",
+    chucVu: "Sản xuất Sợi · Dệt · Nhuộm",
+    phongBan: "xuong-nhuom",
+    nhom: "soi-det-nhuom",
+    laCongNhan: false,
+    sdt: "0901037035",
+    isActive: true,
+  },
 ];
 
 export function findUserByEmailFull(email: string): UserAccountFull | undefined {

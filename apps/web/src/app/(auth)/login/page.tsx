@@ -39,7 +39,8 @@ const ALL_USERS = [
   { email: "ly@mimin.vn",     name: "Đoàn Văn Lý (Quản lý)",    role: "admin" },
   { email: "hoa@mimin.vn",    name: "Huỳnh Xuân Hòa",           role: "admin" },
   { email: "vy2@mimin.vn",    name: "Vy (Kho)",                 role: "admin" },
-  { email: "ctyhaiduong@mimin.vn", name: "Công ty Hải Dương (Dệt gia công)", role: "supplier" },
+  { email: "ctyhaiduong@mimin.vn", name: "Công ty Hải Dương (Sợi · Dệt · Nhuộm)", role: "admin_restricted" },
+  { email: "thaithanh@mimin.vn", name: "Dệt Nhuộm Thái Thành (Sợi · Dệt · Nhuộm)", role: "admin_restricted" },
   // Planner
   { email: "giau@mimin.vn",   name: "Nguyễn Thị Giàu",          role: "planner" },
   { email: "huyen@mimin.vn",  name: "Đỗ Thị Huyền",            role: "planner" },
