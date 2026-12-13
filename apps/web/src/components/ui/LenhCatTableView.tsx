@@ -1839,16 +1839,16 @@ export function LenhCatListView({
                             <select
                               value={lc.trangThai}
                               onChange={(e) => onChangeStatusClick(lc, e.target.value as TrangThaiLenhCat)}
-                              className={`w-full max-w-[116px] px-1.5 py-1 rounded-lg border font-bold text-[11px] focus:ring-2 focus:ring-teal-500/30 cursor-pointer transition-colors ${getLenhCatStatusSelectClasses(lc.trangThai)}`}
+                              className={`w-full max-w-[144px] px-1.5 py-1 rounded-lg border font-bold text-[11px] focus:ring-2 focus:ring-teal-500/30 cursor-pointer transition-colors ${getLenhCatStatusSelectClasses(lc.trangThai)}`}
                               title="Đổi trạng thái lệnh cắt"
                             >
-                              {(["Nhap", "DaTao", "DangCat", "HoanThanh", "ChuyenTiep"] as TrangThaiLenhCat[]).map((k) => (
+                              {(["Nhap", "ChuyenTiep", "DangCat", "HoanThanh", "DaTao"] as TrangThaiLenhCat[]).map((k) => (
                                 <option key={k} value={k}>{TRANG_THAI_LC_LABELS[k]}</option>
                               ))}
                             </select>
                             {workflowProgress && (
                               <div
-                                className="w-full max-w-[116px] text-left"
+                                className="w-full max-w-[144px] text-left"
                                 title={`Tiến độ công đoạn: ${workflowProgress.doneCount}/${workflowProgress.totalCount} (${workflowProgress.percent}%) · ${workflowProgress.currentLabel}`}
                               >
                                 <div className="flex items-center justify-between gap-1 text-[10px] leading-tight mb-0.5">

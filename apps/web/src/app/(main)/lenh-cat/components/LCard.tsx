@@ -17,6 +17,7 @@ import {
   computeLenhCatDebtSummary,
   computeLenhCatOwnersSummary,
 } from "./lenh-cat-summary-utils";
+import { summarizeLenhCatWorkflowProgress } from "@/lib/lenh-cat-list-helpers";
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
@@ -108,6 +109,7 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
   const ownersSummary = computeLenhCatOwnersSummary(lc, nhanSu, doiTac);
   const costSummary = computeLenhCatCostSummary(lc);
   const debtSummary = computeLenhCatDebtSummary(lc, layTheoLenh(lc.id));
+  const workflowProgress = summarizeLenhCatWorkflowProgress(lc);
 
   const [showColors, setShowColors] = useState(false);
 
@@ -129,6 +131,23 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
           <span className="text-sm sm:text-base font-black text-teal-800 tabular-nums tracking-wide px-2.5 py-1 bg-white/75 rounded-lg shadow-xs border border-teal-100 shrink-0">{lc.id}</span>
           <span className={`text-[11px] sm:text-xs px-2.5 py-1 rounded-lg font-bold ${s.bg} ${s.color} border border-current/20 shadow-xs shrink-0`}>
             {TRANG_THAI_LC_LABELS[lc.trangThai]}
+          </span>
+          <span
+            className={`text-[11px] sm:text-xs px-2.5 py-1 rounded-lg font-bold bg-white/90 border border-slate-200 shadow-xs shrink-0 ${
+              workflowProgress.statusKind === "hoan_tat"
+                ? "text-emerald-700"
+                : workflowProgress.statusKind === "co_loi"
+                ? "text-rose-700"
+                : workflowProgress.statusKind === "dang_lam"
+                ? "text-teal-700"
+                : workflowProgress.statusKind === "cho_qc"
+                ? "text-amber-700"
+                : "text-slate-700"
+            }`}
+            title={`Tiến độ công đoạn: ${workflowProgress.doneCount}/${workflowProgress.totalCount} (${workflowProgress.percent}%)`}
+          >
+            {workflowProgress.currentLabel}
+            {workflowProgress.totalCount > 0 ? ` (${workflowProgress.doneCount}/${workflowProgress.totalCount})` : ""}
           </span>
           {isLate && <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-rose-600 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 shadow-xs shrink-0"><AlertCircle className="w-3.5 h-3.5"/> Trễ hạn</span>}
         </div>

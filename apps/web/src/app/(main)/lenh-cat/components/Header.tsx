@@ -6,7 +6,17 @@ import { formatVNDShort } from "@/lib/data/real-data";
 import { StatCard } from "./LCard";
 
 interface HeaderProps {
-  stats: { tongLC: number; tongSL: number; nhap: number; dangCat: number; daTao: number; hoanThanh: number; tongGiaVon: number; giaVonTBSP: number };
+  stats: {
+    tongLC: number;
+    tongSL: number;
+    nhap: number;
+    dangCat: number;
+    daTao: number;
+    hoanThanh: number;
+    chuyenTiep?: number;
+    tongGiaVon: number;
+    giaVonTBSP: number;
+  };
   onCreate: () => void;
 }
 
@@ -37,27 +47,35 @@ export function PremiumHeader({ stats, onCreate }: HeaderProps) {
 
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
-        <DashboardStat
-          icon={<Package className="w-3.5 h-3.5" />}
-          label="Tổng Lệnh Đang Chạy"
-          value={stats.tongLC.toString()}
-          sub={`${(stats.tongSL ?? 0).toLocaleString()} sản phẩm`}
-          colorClass="text-sky-600"
-        />
-        <DashboardStat
-          icon={<Clock className="w-3.5 h-3.5" />}
-          label="Chờ Xử Lý & Đang Làm"
-          value={(stats.nhap + stats.dangCat).toString()}
-          sub={stats.nhap > 0 ? `${stats.nhap} nháp · ${stats.dangCat} đang làm` : `${stats.dangCat} đang làm`}
-          colorClass="text-amber-600"
-        />
-        <DashboardStat
-          icon={<CheckCircle2 className="w-3.5 h-3.5" />}
-          label="Đã Tạo & Hoàn Thành"
-          value={(stats.daTao + stats.hoanThanh).toString()}
-          sub={`${stats.daTao} đã tạo · ${stats.hoanThanh} hoàn thành`}
-          colorClass="text-emerald-700"
-        />
+        {(() => {
+          const chuyenTiepCount = stats.chuyenTiep ?? 0;
+          const activeOpenCount = stats.nhap + stats.daTao + chuyenTiepCount + stats.dangCat;
+          return (
+            <>
+              <DashboardStat
+                icon={<Package className="w-3.5 h-3.5" />}
+                label="Tổng Lệnh Sản Xuất"
+                value={stats.tongLC.toString()}
+                sub={`${activeOpenCount} chưa xong · ${stats.hoanThanh} hoàn thành · ${(stats.tongSL ?? 0).toLocaleString()} SP`}
+                colorClass="text-sky-600"
+              />
+              <DashboardStat
+                icon={<Clock className="w-3.5 h-3.5" />}
+                label="Chờ Xử Lý & Đang Làm"
+                value={activeOpenCount.toString()}
+                sub={`${stats.nhap} nháp · ${chuyenTiepCount} chuyển tiếp · ${stats.dangCat} đang làm`}
+                colorClass="text-amber-600"
+              />
+              <DashboardStat
+                icon={<CheckCircle2 className="w-3.5 h-3.5" />}
+                label="Đã Hoàn Thành"
+                value={stats.hoanThanh.toString()}
+                sub={stats.daTao > 0 ? `${stats.daTao} đã tạo · ${stats.hoanThanh} hoàn thành` : "100% hoàn tất quy trình"}
+                colorClass="text-emerald-700"
+              />
+            </>
+          );
+        })()}
         <DashboardStat
           icon={<Wallet className="w-3.5 h-3.5" />}
           label="Tổng Giá Vốn Tạm Tính"

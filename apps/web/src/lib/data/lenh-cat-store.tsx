@@ -52,6 +52,7 @@ import {
 } from "./lenh-cat-sync-utils";
 import { prepareRestoredLenhCat } from "./lenh-cat-restore";
 import { buildCompletedPhanCong } from "../lenh-cat-complete";
+import { resolveConsistentLenhCatStatus } from "../lenh-cat-list-helpers";
 
 export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
 export type LoaiLenh = "HangNha" | "HangDat";
@@ -875,6 +876,7 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     hinhAnh: item.hinh_anh || item.hinhAnh || tl.hinhAnh || (item.ds_mau?.[0]?.img) || (item.dsMau?.[0]?.img),
     daAn: Boolean(item.da_an ?? item.daAn ?? tl.daAn ?? false),
   } as LenhCat;
+  raw.trangThai = resolveConsistentLenhCatStatus(raw);
   return raw;
 };
 
@@ -2550,11 +2552,19 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    const nextTongSLThucTe = data.tongSLThucTe !== undefined ? data.tongSLThucTe : lcCurrent.tongSLThucTe;
+    const nextTrangThai = resolveConsistentLenhCatStatus({
+      ...lcCurrent,
+      phanCong: finalPhanCong,
+      tongSLThucTe: nextTongSLThucTe,
+      trangThai: data.trangThai ?? lcCurrent.trangThai,
+    });
+
     const nextList = baseList.map(lc => lc.id === lenhId ? {
       ...lc,
       phanCong: finalPhanCong,
       ...(data.tongSLThucTe !== undefined ? { tongSLThucTe: data.tongSLThucTe } : {}),
-      ...(data.trangThai !== undefined ? { trangThai: data.trangThai } : {}),
+      trangThai: nextTrangThai,
     } : lc);
     dsLenhCatRef.current = nextList;
     saveLenhCatCache(nextList);
@@ -2572,7 +2582,9 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           if (supabase) {
             const lenhUpdatePayload: Record<string, any> = { phan_cong: newPhanCong };
             if (data.tongSLThucTe !== undefined) lenhUpdatePayload.tong_sl_thuc_te = data.tongSLThucTe;
-            if (data.trangThai !== undefined) lenhUpdatePayload.trang_thai = data.trangThai;
+            if (data.trangThai !== undefined || nextTrangThai !== lcCurrent.trangThai) {
+              lenhUpdatePayload.trang_thai = nextTrangThai;
+            }
             const { error } = await supabase.from("lenh_cat").update(lenhUpdatePayload).eq("id", lenhId);
             if (error) {
               if ((pendingWriteCountRef.current.get(lenhId) || 0) <= 1) {

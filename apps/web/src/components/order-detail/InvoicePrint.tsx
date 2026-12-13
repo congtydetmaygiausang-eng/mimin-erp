@@ -23,6 +23,11 @@ import {
   NGAN_HANG_OPTIONS,
 } from "./types";
 import { calcOrderTotal, calcPaidTotal } from "./helpers";
+import {
+  calcOrderCompanyVatSupportAmount,
+  getOrderTotalDiscount,
+  getOrderVatCreditDiscount,
+} from "./vat-credit-utils";
 
 interface Props {
   order: Order;
@@ -57,11 +62,14 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
   const fmtDateTime = (d: Date) => d.toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
   const tongTien = calcOrderTotal(order.items);
-  const tienVAT = (tongTien * (order.thueVAT || 0)) / 100;
+  const tienVAT = (order.thueVAT || 0) > 0 ? Math.round((tongTien * (order.thueVAT || 0)) / 100) : 0;
   const phiVC = order.shipping?.phiVanChuyen || 0;
-  const tongThanhToan = tongTien + tienVAT + phiVC;
+  const giamGia = Math.max(0, Number(order.giamGia) || 0);
+  const vatCreditGiamTru = getOrderVatCreditDiscount(order);
+  const tongThanhToan = Math.max(0, tongTien + tienVAT + phiVC - getOrderTotalDiscount(order));
   const daThanhToan = calcPaidTotal(order.payments);
-  const conLai = tongThanhToan - daThanhToan;
+  const conLai = Math.max(0, tongThanhToan - daThanhToan);
+  const tienVatCongTy = calcOrderCompanyVatSupportAmount(order);
 
   return (
     <>
@@ -251,10 +259,34 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
                   </div>
                   {order.thueVAT ? (
                     <div className="flex justify-between py-1 text-xs">
-                      <span>Thuế VAT ({order.thueVAT}%):</span>
+                      <span>
+                        Thuế VAT ({order.thueVAT}%
+                        {(order.vatCongTyChiu || 0) > 0 ? ` · Cty hoàn ${order.vatCongTyChiu}% đơn sau` : ""}):
+                      </span>
                       <span className="font-mono">{formatVND(tienVAT)}</span>
                     </div>
                   ) : null}
+                  {tienVatCongTy > 0 && (
+                    <div className="flex justify-between py-0.5 text-[11px] text-violet-700">
+                      <span>Quỹ VAT Cty hỗ trợ ({order.vatCongTyChiu}%):</span>
+                      <span className="font-mono">{formatVND(tienVatCongTy)}</span>
+                    </div>
+                  )}
+                  {giamGia > 0 && (
+                    <div className="flex justify-between py-1 text-xs text-rose-600">
+                      <span>Giảm giá:</span>
+                      <span className="font-mono">-{formatVND(giamGia)}</span>
+                    </div>
+                  )}
+                  {vatCreditGiamTru > 0 && (
+                    <div className="flex justify-between py-1 text-xs text-emerald-700 font-semibold">
+                      <span>
+                        Trừ quỹ VAT đơn trước
+                        {order.vatCreditQuyDoi?.soLuongAo ? ` (~${order.vatCreditQuyDoi.soLuongAo} áo)` : ""}:
+                      </span>
+                      <span className="font-mono">-{formatVND(vatCreditGiamTru)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between py-1 text-xs">
                     <span>Phí VC:</span>
                     <span className="font-mono">{formatVND(phiVC)}</span>

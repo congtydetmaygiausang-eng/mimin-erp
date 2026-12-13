@@ -137,6 +137,21 @@ export type Order = import("@/lib/data/account-access").RecordAssignment & {
   trangThaiThanhToan?: TrangThaiThanhToan;
   /** Thuế VAT (%) */
   thueVAT?: number;
+  /** % VAT khách chịu trong tổng thueVAT (VD: 6 trong tổng 8%) */
+  vatKhachChiu?: number;
+  /** % VAT công ty hỗ trợ / ghi nhận để trừ vào đơn hàng sau (VD: 2 trong tổng 8%) */
+  vatCongTyChiu?: number;
+  /** Số tiền VAT công ty chịu phát sinh từ đơn này (VNĐ) */
+  tienVatCongTyChiu?: number;
+  /** Số tiền quỹ VAT (2%) từ các đơn trước được trừ lại vào tổng thanh toán đơn này */
+  vatCreditGiamTru?: number;
+  /** Thông tin quy đổi sang số lượng áo tham khảo cho đơn sau (không trừ vào items[].soLuong) */
+  vatCreditQuyDoi?: {
+    soLuongAo: number;
+    donGiaQuyDoi: number;
+    tenSP?: string;
+    nguonMaDH?: string[];
+  };
   /**
    * Đã trừ tồn kho thành phẩm cho đơn này chưa. Đặt = true ngay khi đơn chuyển
    * sang "Đã giao" để không trừ kho lần thứ hai nếu đơn được sửa/đổi trạng thái lại.

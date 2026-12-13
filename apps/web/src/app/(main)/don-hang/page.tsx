@@ -563,6 +563,7 @@ export default function DonHangPage() {
         onResetFilters={handleResetFilters}
         khList={khList}
         spList={dsSanPham}
+        allOrders={dsOrder}
         onToggleBrand={handleToggleThuongHieu}
         onCycleTep={handleCycleTep}
         onAdvanceStatus={handleAdvanceStatus}

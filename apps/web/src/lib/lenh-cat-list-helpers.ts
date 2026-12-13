@@ -115,21 +115,23 @@ export function formatShortStageLabel(stage: Pick<CongDoanItem, "id" | "tenCongD
  * sắp xếp đúng theo thứ tự quy trình 10 bước.
  */
 export function summarizeLenhCatWorkflowProgress(
-  lc: Pick<LenhCat, "trangThai" | "phanCong">
+  lc: Pick<LenhCat, "trangThai" | "phanCong"> &
+    Partial<Pick<LenhCat, "tongSLThucTe" | "dsMau">>
 ): LenhCatWorkflowProgressSummary {
   const stages = sortPhanCongTheoQuyTrinh(
     (lc.phanCong || []).filter((pc) => !isNhapKhoStage(pc))
   );
   const totalCount = stages.length;
   const doneCount = stages.filter((pc) => pc.trangThaiCD === "hoan_thanh").length;
+  const effectiveStatus = resolveConsistentLenhCatStatus(lc);
 
-  if (lc.trangThai === "HoanThanh" || (totalCount > 0 && doneCount === totalCount)) {
+  if (effectiveStatus === "HoanThanh" || (totalCount > 0 && doneCount === totalCount)) {
     return {
       doneCount: totalCount > 0 ? totalCount : doneCount,
       totalCount,
       percent: 100,
-      currentLabel: "Hoàn tất",
-      currentStageName: "Hoàn tất",
+      currentLabel: "Hoàn tất toàn bộ",
+      currentStageName: "Hoàn tất toàn bộ",
       statusKind: "hoan_tat",
     };
   }
@@ -139,25 +141,20 @@ export function summarizeLenhCatWorkflowProgress(
       doneCount: 0,
       totalCount: 0,
       percent: 0,
-      currentLabel: lc.trangThai === "Nhap" ? "Chờ phân công" : "Chưa chia khâu",
+      currentLabel:
+        effectiveStatus === "ChuyenTiep"
+          ? "Chờ nhận (Tổ Cắt)"
+          : effectiveStatus === "DaTao"
+          ? "Đã tạo · Chờ chuyển"
+          : effectiveStatus === "DangCat"
+          ? "Đang làm"
+          : "Chưa chuyển (Cắt)",
       currentStageName: "",
-      statusKind: "chua_phan_cong",
+      statusKind: effectiveStatus === "DangCat" ? "dang_lam" : "chua_phan_cong",
     };
   }
 
   const percent = Math.max(0, Math.min(100, Math.round((doneCount / totalCount) * 100)));
-
-  if (lc.trangThai === "Nhap") {
-    const firstLabel = formatShortStageLabel(stages[0]);
-    return {
-      doneCount,
-      totalCount,
-      percent,
-      currentLabel: `Chưa chuyển (${firstLabel})`,
-      currentStageName: firstLabel,
-      statusKind: "chua_phan_cong",
-    };
-  }
 
   const errorStage = stages.find((pc) => pc.trangThaiCD === "co_loi");
   if (errorStage) {
@@ -172,14 +169,16 @@ export function summarizeLenhCatWorkflowProgress(
     };
   }
 
-  const activeStage = stages.find((pc) => pc.trangThaiCD === "dang_lam");
-  if (activeStage) {
-    const stageName = formatShortStageLabel(activeStage);
+  const activeStages = stages.filter((pc) => pc.trangThaiCD === "dang_lam");
+  if (activeStages.length > 0) {
+    const activeNames = Array.from(new Set(activeStages.map((s) => formatShortStageLabel(s))));
+    const stageName = activeNames[0]!;
+    const label = activeNames.length > 1 ? `Đang ở: ${activeNames.slice(0, 2).join(" · ")}` : `Đang ở: ${stageName}`;
     return {
       doneCount,
       totalCount,
       percent,
-      currentLabel: `Đang ở: ${stageName}`,
+      currentLabel: label,
       currentStageName: stageName,
       statusKind: "dang_lam",
     };
@@ -198,16 +197,105 @@ export function summarizeLenhCatWorkflowProgress(
     };
   }
 
-  const pendingStage = stages.find((pc) => pc.trangThaiCD !== "hoan_thanh") || stages[0];
-  const stageName = formatShortStageLabel(pendingStage);
+  if (doneCount > 0) {
+    const lastDoneStage = [...stages].reverse().find((pc) => pc.trangThaiCD === "hoan_thanh");
+    const pendingStage = stages.find((pc) => pc.trangThaiCD !== "hoan_thanh") || stages[0];
+    const pendingName = formatShortStageLabel(pendingStage);
+    const label = lastDoneStage
+      ? `Xong ${formatShortStageLabel(lastDoneStage)} → Chờ ${pendingName}`
+      : `Chờ: ${pendingName}`;
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: label,
+      currentStageName: pendingName,
+      statusKind: "cho_giao",
+    };
+  }
+
+  const firstLabel = formatShortStageLabel(stages[0]);
+  if (effectiveStatus === "Nhap") {
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: `Chưa chuyển (${firstLabel})`,
+      currentStageName: firstLabel,
+      statusKind: "chua_phan_cong",
+    };
+  }
+
+  if (effectiveStatus === "DaTao") {
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: `Đã tạo · Chờ chuyển ${firstLabel}`,
+      currentStageName: firstLabel,
+      statusKind: "chua_phan_cong",
+    };
+  }
+
+  if (effectiveStatus === "ChuyenTiep") {
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      currentLabel: `Đã chuyển ${firstLabel} · Chờ nhận`,
+      currentStageName: firstLabel,
+      statusKind: "cho_giao",
+    };
+  }
+
   return {
     doneCount,
     totalCount,
     percent,
-    currentLabel: `Chờ: ${stageName}`,
-    currentStageName: stageName,
-    statusKind: "cho_giao",
+    currentLabel: `Đang ở: ${firstLabel}`,
+    currentStageName: firstLabel,
+    statusKind: "dang_lam",
   };
+}
+
+/**
+ * Chuẩn hóa trạng thái chính (`Nhap` / `DaTao` / `ChuyenTiep` / `DangCat` / `HoanThanh`)
+ * khớp 100% với tiến độ công đoạn thực tế trong `phanCong` và số lượng cắt thực tế:
+ * - Nếu tất cả công đoạn (bỏ `nhap_kho`) đều `hoan_thanh` -> `HoanThanh`.
+ * - Nếu đã có công đoạn chạy (`dang_lam`, `cho_qc`, `co_loi`, `hoan_thanh`) hoặc đã có SL cắt thật > 0 -> `DangCat` (`Đang làm`).
+ * - Nếu chưa có công đoạn nào chạy -> giữ `ChuyenTiep` (đã chuyển sang Tổ Cắt chờ nhận), `DaTao`, hoặc `Nhap` (Bản nháp).
+ */
+export function resolveConsistentLenhCatStatus(
+  lc: Pick<LenhCat, "trangThai" | "phanCong"> &
+    Partial<Pick<LenhCat, "tongSLThucTe" | "dsMau">>
+): TrangThaiLenhCat {
+  if (lc.trangThai === "HoanThanh") return "HoanThanh";
+
+  const stages = sortPhanCongTheoQuyTrinh(
+    (lc.phanCong || []).filter((pc) => !isNhapKhoStage(pc))
+  );
+  const doneCount = stages.filter((pc) => pc.trangThaiCD === "hoan_thanh").length;
+  if (stages.length > 0 && doneCount === stages.length) {
+    return "HoanThanh";
+  }
+
+  const hasStartedStage = stages.some(
+    (pc) =>
+      pc.trangThaiCD === "dang_lam" ||
+      pc.trangThaiCD === "cho_qc" ||
+      pc.trangThaiCD === "co_loi" ||
+      pc.trangThaiCD === "hoan_thanh" ||
+      (Number(pc.soLuongHoanThanh) || 0) > 0
+  );
+  const hasRealCutQty =
+    (Number(lc.tongSLThucTe) || 0) > 0 ||
+    (Array.isArray(lc.dsMau) && lc.dsMau.some((m) => (Number(m?.slThucTe) || 0) > 0));
+
+  if (hasStartedStage || hasRealCutQty) {
+    return "DangCat";
+  }
+
+  return lc.trangThai || "Nhap";
 }
 
 export function getLenhCatStatusSelectClasses(trangThai: TrangThaiLenhCat): string {

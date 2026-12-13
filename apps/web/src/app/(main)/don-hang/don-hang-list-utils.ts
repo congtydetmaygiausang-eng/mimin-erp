@@ -22,6 +22,7 @@ import {
   type ProductBrandLookup,
 } from "../../../components/order-detail/helpers";
 import type { KhachHangUI } from "../../../lib/data/khach-hang-store";
+import { getOrderVatCreditDiscount } from "../../../components/order-detail/vat-credit-utils";
 import {
   parseOrderDateParts,
   type BrandFilterMode,
@@ -52,6 +53,7 @@ export interface OrderFinancialBreakdown {
   vatAmount: number;
   shipFee: number;
   discount: number;
+  vatCreditGiamTru: number;
   poloPaid: number;
   manpjPaid: number;
   poloDebt: number;
@@ -274,6 +276,7 @@ export function getOrderFinancialBreakdown(
   const vatAmount = vatPercent > 0 ? Math.round((subtotal * vatPercent) / 100) : 0;
   const shipFee = Number(order.shipping?.phiVanChuyen) || 0;
   const discount = Number(order.giamGia) || 0;
+  const vatCreditGiamTru = getOrderVatCreditDiscount(order);
 
   let poloPaid = 0;
   let manpjPaid = 0;
@@ -313,6 +316,7 @@ export function getOrderFinancialBreakdown(
     vatAmount,
     shipFee,
     discount,
+    vatCreditGiamTru,
     poloPaid,
     manpjPaid,
     poloDebt: Math.max(0, split.polomiminRevenue - poloPaid),
