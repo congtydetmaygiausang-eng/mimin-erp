@@ -13,6 +13,7 @@ import {
   Palette,
   CalendarDays,
   Package,
+  Factory,
 } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { canView, type Module } from "@/lib/permissions";
@@ -87,6 +88,8 @@ export function BottomNav({ onMenuClick }: { onMenuClick: () => void }) {
         return [{ href: "/ui-ui", label: "Ủi", icon: ClipboardList, perm: "to-ui" }];
       case "packaging":
         return [{ href: "/ui-dong-goi", label: "Đóng gói", icon: Package, perm: "to-dong-goi" }];
+      case "admin_restricted":
+        return [{ href: "/san-xuat-erp?tab=dashboard", label: "Sợi · Dệt · Nhuộm", icon: Factory, perm: "soi-det-nhuom" }];
       default:
         return [
           { href: "/lenh-cat", label: "Lệnh cắt", icon: Scissors, perm: "lenh-cat" },

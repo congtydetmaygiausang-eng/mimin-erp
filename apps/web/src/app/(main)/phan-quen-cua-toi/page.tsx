@@ -25,7 +25,7 @@ const ACTION_META: Record<string, { label: string; icon: any; color: string; let
 
 const ROLE_DESCRIPTIONS: Record<Role, string> = {
   admin: "Toàn quyền - Quản lý tất cả module",
-  admin_restricted: "Quản trị (Giới hạn) - Toàn quyền trừ Nhân sự, Khách hàng, Công nợ tổng, Chấm công, Bảng lương",
+  admin_restricted: "Công ty Hải Dương - Chỉ xem & thao tác tab Sản xuất Sợi · Dệt · Nhuộm",
   planner: "Chuyên viên kế hoạch - Tạo lệnh cắt, KH, đơn hàng",
   warehouse: "Quản lý kho - CRUD kho, xem các phần liên quan",
   sewing: "Tổ trưởng may - Quản lý tổ may, chấm công",

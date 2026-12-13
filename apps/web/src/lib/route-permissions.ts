@@ -9,7 +9,7 @@ export const ROUTE_MODULES: ReadonlyArray<readonly [string, Module]> = [
   ["/role-workspaces", "workspace"], ["/phan-quen-cua-toi", "workspace"], ["/huong-dan-vai-tro", "workspace"],
   ["/quan-ly-tai-khoan", "cai-dat"], ["/phan-quyen-tuy-chinh", "phan-quyen-tuy-chinh"], ["/mohinh-phan-quyen-chuan", "cai-dat"], ["/kien-truc-phan-quyen", "cai-dat"],
   ["/bang-dieu-hanh-sx", "bang-dieu-hanh-sx"], ["/doi-soat-tien-cong", "doi-soat-tien-cong"], ["/doi-soat", "doi-soat-tien-cong"], ["/tong-hop-cong-doan", "bao-cao"],
-  ["/ke-hoach-san-xuat", "ke-hoach-sx"], ["/lenh-tong", "ke-hoach-sx"], ["/san-xuat-erp", "ke-hoach-sx"], ["/lsx-m758-demo", "ke-hoach-sx"],
+  ["/ke-hoach-san-xuat", "ke-hoach-sx"], ["/lenh-tong", "ke-hoach-sx"], ["/san-xuat-erp", "soi-det-nhuom"], ["/lsx-m758-demo", "ke-hoach-sx"],
   ["/kho-vai-tinhmann", "kho-vai"], ["/kho-soi-day-chuyen", "kho-vai"], ["/so-det-nhuom", "kho-vai"], ["/soi-det-nhuom-erp", "kho-vai"], ["/mini-soi-det", "kho-vai"], ["/det-nhuom-flow", "kho-vai"], ["/flow-tong-quan", "kho-vai"],
   ["/kho-thanh-pham", "kho-thanh-pham"], ["/kiem-ke-mobile", "kho-thanh-pham"], ["/lo-hang-mobile", "kho-thanh-pham"], ["/nhap-kho-mobile", "kho-thanh-pham"], ["/xuat-kho-mobile", "kho-thanh-pham"], ["/trang-chu-kho", "kho-thanh-pham"],
   ["/kho-phu-lieu", "kho-phu-lieu"], ["/kho-mau", "kho-phu-lieu"], ["/bang-luong-auto", "bang-luong"], ["/bang-luong", "bang-luong"], ["/cham-cong", "cham-cong"], ["/cong-no", "cong-no-cong-doan"], ["/thu-chi", "thu-chi"],

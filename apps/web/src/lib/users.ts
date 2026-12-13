@@ -184,9 +184,9 @@ export const USERS: UserAccount[] = [
     email: "ctyhaiduong@mimin.vn",
     name: "Công ty Hải Dương",
     role: "admin_restricted",
-    chucVu: "Quản trị (Giới hạn)",
-    phongBan: "ban-giam-doc",
-    nhom: "quan-tri",
+    chucVu: "Sản xuất Sợi · Dệt · Nhuộm",
+    phongBan: "xuong-det",
+    nhom: "soi-det-nhuom",
     laCongNhan: false,
   },
 ];

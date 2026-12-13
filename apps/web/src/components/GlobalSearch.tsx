@@ -8,6 +8,7 @@ import { usePermissionRevision } from "@/lib/use-permission-revision";
 
 const SEARCHABLE: Array<{ type: string; label: string; href: string; permModule: Module; keywords: string[]; icon: typeof FileText }> = [
   { type: "page", label: "Dashboard",       href: "/dashboard/",     permModule: "dashboard", keywords: ["dashboard", "tổng quan", "trang chủ"], icon: FileText },
+  { type: "page", label: "Sản xuất Sợi · Dệt · Nhuộm", href: "/san-xuat-erp/", permModule: "soi-det-nhuom", keywords: ["sợi", "dệt", "nhuộm", "soi det nhuom", "vải"], icon: FileText },
   { type: "page", label: "Lệnh cắt",       href: "/lenh-cat/",      permModule: "lenh-cat", keywords: ["lệnh cắt", "cutting", "lsx", "m758"], icon: Scissors },
   { type: "page", label: "Khách hàng",      href: "/khach-hang/",    permModule: "khach-hang", keywords: ["khách hàng", "kh", "customer"], icon: Users },
   { type: "page", label: "Nhân sự",         href: "/nhan-su/",       permModule: "nhan-su", keywords: ["nhân sự", "nv", "employee"], icon: Users },

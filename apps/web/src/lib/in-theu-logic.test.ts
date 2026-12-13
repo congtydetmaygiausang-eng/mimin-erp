@@ -185,3 +185,65 @@ test("6. computeInTheuMetrics computes bottleneck output across parallel In + Th
   assert.equal(matchesInTheuQuickFilter("thieu_mau_in", { tt: m.tt, canTransfer: false, hasMissingLogo: m.hasMissingLogo }), true);
   assert.equal(matchesInTheuQuickFilter("cho_nhan", { tt: m.tt, canTransfer: false, hasMissingLogo: m.hasMissingLogo }), false);
 });
+
+test("7. buildInTheuInitialInputsFromCut giu strict khi auto-cascade nhung lay duoc phanBoSize tu Lenh cat khi bam nut allowPlanFallback", () => {
+  const mauMoiTuLenhCat = {
+    ten: "KEM 029",
+    maVai: "VAI-03",
+    dinhMuc: 0.2862,
+    slDuKien: 216,
+    ghiChu: "",
+    img: "",
+    phanBoSize: [
+      { size: "L", sl: 54 },
+      { size: "XL", sl: 81 },
+      { size: "2XL", sl: 54 },
+      { size: "3XL", sl: 27 },
+    ],
+    tyLeSizeChiTiet: {
+      in_theu: [
+        { size: "L", sl: 0 },
+        { size: "XL", sl: 0 },
+        { size: "2XL", sl: 0 },
+        { size: "3XL", sl: 0 },
+      ],
+    },
+  };
+  const order = makeOrder({
+    dsMau: [mauMoiTuLenhCat],
+    phanCong: [
+      makeStage("cat", "Cắt áo", { trangThaiCD: "hoan_thanh", chiTietMau: [] }),
+      makeStage("in_theu", "In/Thêu", { trangThaiCD: "dang_lam" }),
+    ],
+  });
+  const inTheu = order.phanCong[1];
+
+  // Auto-cascade mac dinh KHONG tu dien phanBoSize khi To Cat chua nhap mau nay
+  const auto = buildInTheuInitialInputsFromCut({
+    lc: order,
+    mau: order.dsMau[0],
+    mauIdx: 0,
+    pc: inTheu,
+    templateSizes: order.dsMau[0].phanBoSize || [],
+  });
+  assert.equal(auto.slNhan, 0);
+  assert.equal(auto.source, "none");
+
+  // Khi user bam nut "Lay bang SL Cat" (allowPlanFallback: true) -> lay dung 54/81/54/27 = 216 tu Lenh cat
+  const explicit = buildInTheuInitialInputsFromCut({
+    lc: order,
+    mau: order.dsMau[0],
+    mauIdx: 0,
+    pc: inTheu,
+    templateSizes: order.dsMau[0].phanBoSize || [],
+    allowPlanFallback: true,
+  });
+  assert.equal(explicit.slNhan, 216);
+  assert.equal(explicit.source, "planned");
+  assert.deepEqual(explicit.sizes, [
+    { size: "L", sl: 54 },
+    { size: "XL", sl: 81 },
+    { size: "2XL", sl: 54 },
+    { size: "3XL", sl: 27 },
+  ]);
+});

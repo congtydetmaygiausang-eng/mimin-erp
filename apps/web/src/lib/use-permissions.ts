@@ -47,7 +47,7 @@ export function usePermissions() {
     breadcrumb: (mod: Module) => getPermissionBreadcrumb(ctx, mod),
     // Metadata
     isAdmin: ctx.role === "admin",
-    isManager: ["admin", "admin_restricted", "planner", "accountant"].includes(ctx.role || ""),
+    isManager: ["admin", "planner", "accountant"].includes(ctx.role || ""),
     phongBan: ctx.phongBan,
     role: ctx.role,
   };
