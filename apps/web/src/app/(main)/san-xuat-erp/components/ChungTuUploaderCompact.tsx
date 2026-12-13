@@ -223,14 +223,14 @@ export function ChungTuUploaderCompact({
               <button
                 type="button"
                 onClick={(e) => removeFile(file.id, e)}
-                className="absolute top-0.5 right-0.5 rounded-full bg-rose-600/90 text-white p-0.5 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-rose-700 shadow-sm"
+                className="absolute top-0.5 right-0.5 z-10 rounded-full bg-rose-600 text-white p-1 opacity-100 transition-transform hover:scale-110 hover:bg-rose-700 shadow-md cursor-pointer"
                 title="Xóa ảnh này"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
               <div
                 onClick={() => setZoomIndex(idx)}
-                className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
+                className="absolute inset-0 z-0 bg-black/15 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
               >
                 <Eye className="h-4 w-4 text-white drop-shadow-md" />
               </div>

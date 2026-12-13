@@ -1,16 +1,19 @@
 // ============ TABS + TYPES ============
 // Tach tu page.tsx (2026-08-05 - toi uu B.4)
 
-import { BarChart3, Users, GitBranch, CreditCard, FileText } from "lucide-react";
+import { BarChart3, Users, Layers, Droplets, CreditCard, FileText, ClipboardList, PackagePlus } from "lucide-react";
 
-export type Tab = "dashboard" | "master" | "flow" | "congno" | "baocao";
+export type Tab = "dashboard" | "master" | "flow" | "soidet" | "nhuomkho" | "kehoach" | "congno" | "baocao" | "nhapmocncc";
 
 export const TABS: { key: Tab; label: string; icon: any; color: string }[] = [
-  { key: "dashboard", label: "Tổng quan điều hành",    icon: BarChart3,  color: "teal" },
-  { key: "flow",      label: "Quy trình Sợi - Dệt - Nhuộm", icon: GitBranch, color: "teal" },
-  { key: "congno",    label: "Công nợ gia công vải",   icon: CreditCard, color: "teal" },
-  { key: "baocao",    label: "Báo cáo sản lượng & lỗi", icon: FileText,   color: "teal" },
-  { key: "master",    label: "Danh bạ NCC & xưởng",    icon: Users,      color: "teal" },
+  { key: "dashboard",  label: "Tổng quan điều hành",       icon: BarChart3,     color: "teal" },
+  { key: "soidet",     label: "Sợi / Dệt mộc",             icon: Layers,        color: "teal" },
+  { key: "nhuomkho",   label: "Nhuộm vải / Kho vải TP",    icon: Droplets,      color: "teal" },
+  { key: "kehoach",    label: "Kế hoạch Sợi - Dệt - Nhuộm", icon: ClipboardList, color: "teal" },
+  { key: "congno",     label: "Công nợ tổng",              icon: CreditCard,    color: "teal" },
+  { key: "baocao",     label: "Theo dõi tiến độ sản xuất", icon: FileText,      color: "teal" },
+  { key: "master",     label: "Danh bạ NCC & xưởng",       icon: Users,         color: "teal" },
+  { key: "nhapmocncc", label: "Nhập mộc NCC",              icon: PackagePlus,   color: "teal" },
 ];
 
 export type FlowStep = "khosoi" | "lenhdet" | "nghiemthumoc" | "menhuom" | "nghiemthumau" | "khotp";

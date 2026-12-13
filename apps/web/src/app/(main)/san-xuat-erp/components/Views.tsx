@@ -19,6 +19,11 @@ type CongNoModalItem = Partial<CongNoGCRow> & { so_kg_str?: string; don_gia_str?
 
 export function CongNoView() {
   const [rows, setRows] = useState<CongNoGCRow[]>([]);
+  const [summary3Khau, setSummary3Khau] = useState<{
+    soiKg: number; soiTien: number;
+    detKg: number; detTien: number; detDaTra: number;
+    nhuomKg: number; nhuomTien: number; nhuomDaTra: number;
+  }>({ soiKg: 0, soiTien: 0, detKg: 0, detTien: 0, detDaTra: 0, nhuomKg: 0, nhuomTien: 0, nhuomDaTra: 0 });
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string | null>(null); // ncc_id
   const [modal, setModal] = useState<{ open: boolean; mode: "add"|"edit"; item: CongNoModalItem }>({ open: false, mode: "add", item: {} });
@@ -26,8 +31,65 @@ export function CongNoView() {
   const load = useCallback(async () => {
     if (!sb) return;
     setLoading(true);
-    const { data } = await sb.from("cong_no_gia_cong_vai").select("*").order("ngay_tao", { ascending: false });
+    const [{ data }, lRes, mRes, kRes] = await Promise.all([
+      sb.from("cong_no_gia_cong_vai").select("*").order("ngay_tao", { ascending: false }),
+      sb.from("lenh_det_nhuom").select("*").in("trang_thai", ["Da_det", "Dang_nhuom", "Hoan_thanh"]).limit(200),
+      sb.from("lenh_nhuom_mau").select("lenh_id,gia_nhuom"),
+      sb.from("kho").select("sku,ton_kho,don_gia,ghi_chu").ilike("loai", "%soi%"),
+    ]);
     setRows(data || []);
+
+    try {
+      const doneRaw = typeof window !== "undefined" ? localStorage.getItem("mimin_nhuom_da_xong_ids") : null;
+      const doneMap = doneRaw ? JSON.parse(doneRaw) : {};
+      const paidRaw = typeof window !== "undefined" ? localStorage.getItem("mimin_cong_no_paid_map") : null;
+      const paidMap = paidRaw ? JSON.parse(paidRaw) : {};
+
+      const mauMap: Record<string, number> = {};
+      for (const m of (mRes.data || [])) {
+        if (!mauMap[m.lenh_id] && Number(m.gia_nhuom) > 0) mauMap[m.lenh_id] = Number(m.gia_nhuom);
+      }
+
+      let soiKg = 0; let soiTien = 0;
+      for (const k of (kRes.data || [])) {
+        const kg = Number(k.ton_kho) || 0;
+        const dg = Number(k.don_gia) || 0;
+        soiKg += kg;
+        if (kg > 0 && dg > 0) soiTien += Math.round(kg * dg);
+      }
+
+      let detKg = 0; let detTien = 0; let detDaTra = 0;
+      let nhuomKg = 0; let nhuomTien = 0; let nhuomDaTra = 0;
+      for (const l of (lRes.data || [])) {
+        let kgMoc = Number(l.so_kg_det_thuc_te) || 0;
+        try {
+          const idx = String(l.ghi_chu || "").indexOf("[CAY_MOC]:");
+          if (idx >= 0) {
+            const parsed = JSON.parse(String(l.ghi_chu).slice(idx + 10));
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              kgMoc = parsed.reduce((s: number, c: any) => s + (Number(c?.kg) || 0), 0);
+            }
+          }
+        } catch { /* ignore */ }
+        if (kgMoc > 0) {
+          const t = Math.round(kgMoc * 10000);
+          detKg += kgMoc;
+          detTien += t;
+          if (paidMap[`det:${l.id}`]) detDaTra += t;
+        }
+        if (l.trang_thai === "Hoan_thanh") {
+          const d = doneMap?.[l.id];
+          const kgTP = Number(d?.kgTP) || Number(l.so_kg_vai_tp) || 0;
+          const dgNhuom = Number(d?.giaNhuom) || mauMap[l.id] || 0;
+          const tN = kgTP > 0 && dgNhuom > 0 ? Math.round(kgTP * dgNhuom) : 0;
+          nhuomKg += kgTP;
+          nhuomTien += tN;
+          if (paidMap[`nhuom:${l.id}`]) nhuomDaTra += tN;
+        }
+      }
+      setSummary3Khau({ soiKg, soiTien, detKg, detTien, detDaTra, nhuomKg, nhuomTien, nhuomDaTra });
+    } catch { /* ignore */ }
+
     setLoading(false);
   }, []);
 
@@ -115,10 +177,10 @@ export function CongNoView() {
         <div>
           <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 text-slate-900">
             <CreditCard className="w-5 h-5 text-teal-700" />
-            <span>Công nợ gia công dệt · nhuộm</span>
+            <span>Công nợ tổng (Sợi · Dệt · Nhuộm)</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Tự động ghi khi lệnh dệt-nhuộm hoàn thành tất cả màu. Có thể thêm, sửa hoặc thanh toán từng khoản.
+            Tổng hợp công nợ 3 khâu Sợi · Dệt mộc · Nhuộm vải. Có thể thêm, sửa hoặc thanh toán từng khoản.
           </p>
         </div>
         <button
@@ -129,6 +191,38 @@ export function CongNoView() {
           <Plus className="w-4 h-4" />
           <span>Thêm khoản nợ</span>
         </button>
+      </div>
+
+      {/* Tổng hợp công nợ 3 khâu Sợi - Dệt - Nhuộm */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-indigo-700">🧵 Khâu 1: Công nợ Sợi (Tồn/Nhập)</div>
+          <div className="mt-1 font-mono text-lg font-black text-indigo-900">{summary3Khau.soiTien.toLocaleString("vi-VN")}đ</div>
+          <div className="text-[11px] text-indigo-600 mt-0.5">{Math.round(summary3Khau.soiKg).toLocaleString("vi-VN")} kg sợi</div>
+        </div>
+        <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-4 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-violet-700">🏭 Khâu 2: Công nợ Dệt mộc</div>
+          <div className="mt-1 font-mono text-lg font-black text-violet-900">{summary3Khau.detTien.toLocaleString("vi-VN")}đ</div>
+          <div className="text-[11px] text-violet-600 mt-0.5">
+            {Math.round(summary3Khau.detKg * 10) / 10} kg mộc · Đã trả: {summary3Khau.detDaTra.toLocaleString("vi-VN")}đ
+          </div>
+        </div>
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-rose-700">🎨 Khâu 3: Công nợ Nhuộm vải</div>
+          <div className="mt-1 font-mono text-lg font-black text-rose-900">{summary3Khau.nhuomTien.toLocaleString("vi-VN")}đ</div>
+          <div className="text-[11px] text-rose-600 mt-0.5">
+            {Math.round(summary3Khau.nhuomKg * 10) / 10} kg vải TP · Đã trả: {summary3Khau.nhuomDaTra.toLocaleString("vi-VN")}đ
+          </div>
+        </div>
+        <div className="rounded-2xl border border-emerald-300 bg-emerald-50/80 p-4 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-emerald-700">💰 Tổng công nợ (3 khâu)</div>
+          <div className="mt-1 font-mono text-lg font-black text-emerald-900">
+            {(summary3Khau.soiTien + summary3Khau.detTien + summary3Khau.nhuomTien).toLocaleString("vi-VN")}đ
+          </div>
+          <div className="text-[11px] text-emerald-700 mt-0.5">
+            Còn phải trả (Dệt+Nhuộm): {(Math.max(0, summary3Khau.detTien - summary3Khau.detDaTra) + Math.max(0, summary3Khau.nhuomTien - summary3Khau.nhuomDaTra)).toLocaleString("vi-VN")}đ
+          </div>
+        </div>
       </div>
 
       {selectedGroup ? (
@@ -415,14 +509,16 @@ export function CongNoView() {
 // ============ BAO CAO VIEW ============
 interface LenhRow {
   id: string; trang_thai: string; ten_soi: string; ma_lo_soi: string;
-  so_kg_soi: number; so_kg_vai_tp: number | null; mau_nhuom: string; ngay_tao: string;
+  so_kg_soi: number; so_kg_det_thuc_te?: number | null; so_cay_moc?: number | null;
+  so_kg_vai_tp: number | null; mau_nhuom: string; ngay_tao: string;
+  ngay_xuat_moc?: string | null; ten_ncc_det?: string | null; ten_ncc_nhuom?: string | null;
 }
 
 const NGUONG_NGAY: Record<string, number> = {
   Dang_det: 7, Da_det: 3, Dang_nhuom: 5,
 };
 const STATUS_LABEL: Record<string, string> = {
-  Dang_det: "Đang dệt", Da_det: "Vải mộc (chờ nhuộm)", Dang_nhuom: "Đang nhuộm", Hoan_thanh: "Hoàn thành",
+  Dang_det: "Đang dệt", Da_det: "Đã nhận mộc (chờ nhuộm)", Dang_nhuom: "Đang nhuộm", Hoan_thanh: "Hoàn thành",
 };
 const STATUS_COLOR: Record<string, string> = {
   Dang_det: "bg-cyan-50 text-cyan-800 border-cyan-200",
@@ -431,8 +527,25 @@ const STATUS_COLOR: Record<string, string> = {
   Hoan_thanh: "bg-emerald-50 text-emerald-700 border-emerald-200",
 };
 
-function daysSince(iso: string) {
-  return Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+function daysSince(iso: string, nowMs = Date.now()) {
+  return Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 86_400_000));
+}
+
+function formatElapsed(iso: string, nowMs: number) {
+  const diff = Math.max(0, nowMs - new Date(iso).getTime());
+  const mins = Math.floor(diff / 60_000);
+  const hours = Math.floor(mins / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return `${days} ngày ${hours % 24} giờ`;
+  if (hours > 0) return `${hours} giờ ${mins % 60} phút`;
+  return `${Math.max(1, mins)} phút`;
+}
+
+function stepProgressPct(trangThai: string): number {
+  if (trangThai === "Hoan_thanh") return 100;
+  if (trangThai === "Dang_nhuom") return 75;
+  if (trangThai === "Da_det") return 50;
+  return 25;
 }
 
 function SubTabBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -453,34 +566,77 @@ function SubTabBtn({ active, onClick, children }: { active: boolean; onClick: ()
 
 export function BaoCaoView() {
   const [subTab, setSubTab] = useState<"tiendo" | "chatluong">("tiendo");
+  const [tiendoFilter, setTiendoFilter] = useState<"all" | "active" | "tre" | "hoanthanh">("all");
   const [loading, setLoading] = useState(true);
   const [lenhs, setLenhs] = useState<LenhRow[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [lastSyncAt, setLastSyncAt] = useState<string>("");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!sb) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     const { data } = await sb
       .from("lenh_det_nhuom")
-      .select("id,trang_thai,ten_soi,ma_lo_soi,so_kg_soi,so_kg_vai_tp,mau_nhuom,ngay_tao")
+      .select("id,trang_thai,ten_soi,ma_lo_soi,so_kg_soi,so_kg_det_thuc_te,so_cay_moc,so_kg_vai_tp,mau_nhuom,ngay_tao,ngay_xuat_moc,ten_ncc_det,ten_ncc_nhuom")
       .order("ngay_tao", { ascending: false });
     setLenhs(data || []);
-    setLoading(false);
+    setNowMs(Date.now());
+    setLastSyncAt(new Date().toLocaleTimeString("vi-VN"));
+    if (!silent) setLoading(false);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
 
+  // Real-time Supabase + Custom Events + Live Clock Tick (30s)
+  useEffect(() => {
+    const client = sb;
+    const ch = client
+      ? client
+          .channel("baocao-tiendo-rt")
+          .on("postgres_changes", { event: "*", schema: "public", table: "lenh_det_nhuom" }, () => { void load(true); })
+          .on("postgres_changes", { event: "*", schema: "public", table: "lenh_nhuom_mau" }, () => { void load(true); })
+          .subscribe()
+      : null;
+
+    const onLocalSync = () => { void load(true); };
+    window.addEventListener("mimin:nhuom-started", onLocalSync);
+    window.addEventListener("mimin:nhuom-done", onLocalSync);
+    window.addEventListener("mimin:loi-updated", onLocalSync);
+
+    const tick = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+
+    return () => {
+      if (ch && client) client.removeChannel(ch);
+      window.removeEventListener("mimin:nhuom-started", onLocalSync);
+      window.removeEventListener("mimin:nhuom-done", onLocalSync);
+      window.removeEventListener("mimin:loi-updated", onLocalSync);
+      window.clearInterval(tick);
+    };
+  }, [load]);
+
   // --- Tiến độ trễ ---
   const tienDoTre = lenhs
     .filter((l) => l.trang_thai !== "Hoan_thanh")
-    .map((l) => ({ ...l, soNgay: daysSince(l.ngay_tao), nguong: NGUONG_NGAY[l.trang_thai] || 7 }))
+    .map((l) => ({ ...l, soNgay: daysSince(l.ngay_tao, nowMs), nguong: NGUONG_NGAY[l.trang_thai] || 7 }))
     .filter((l) => l.soNgay > l.nguong)
     .sort((a, b) => (b.soNgay - b.nguong) - (a.soNgay - a.nguong));
 
   const dangXuLy = lenhs.filter((l) => l.trang_thai !== "Hoan_thanh");
   const dungTiendo = dangXuLy.filter((l) => {
-    const days = daysSince(l.ngay_tao);
+    const days = daysSince(l.ngay_tao, nowMs);
     return days <= (NGUONG_NGAY[l.trang_thai] || 7);
   });
+  const hoanThanhAll = lenhs.filter((l) => l.trang_thai === "Hoan_thanh");
+  const visibleLenhs =
+    tiendoFilter === "active"
+      ? dangXuLy
+      : tiendoFilter === "tre"
+        ? tienDoTre
+        : tiendoFilter === "hoanthanh"
+          ? hoanThanhAll
+          : lenhs;
 
   // --- Chất lượng ---
   const hoanThanh = lenhs.filter((l) => l.trang_thai === "Hoan_thanh" && l.so_kg_vai_tp != null && l.so_kg_soi > 0);
@@ -504,20 +660,26 @@ export function BaoCaoView() {
           <div>
             <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 text-slate-900">
               <FileText className="w-5 h-5 text-teal-700" />
-              <span>Báo cáo sản lượng, tiến độ & lỗi hao hụt</span>
+              <span>Theo dõi tiến độ sản xuất & chất lượng</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Giám sát các lệnh chậm kế hoạch dệt/nhuộm và đánh giá tỷ lệ hao hụt thành phẩm
             </p>
           </div>
-          <button
-            type="button"
-            onClick={load}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 transition cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-teal-600" : ""}`} />
-            <span>Làm mới</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span>Real-time{lastSyncAt ? ` · ${lastSyncAt}` : ""}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 transition cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-teal-600" : ""}`} />
+              <span>Làm mới</span>
+            </button>
+          </div>
         </div>
 
         <div className="inline-flex flex-wrap gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-50 p-1.5">
@@ -636,6 +798,108 @@ export function BaoCaoView() {
               </div>
             </div>
           )}
+
+          {/* Bảng theo dõi tiến độ từng lệnh theo thời gian thực */}
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-slate-800">📡 Bảng theo dõi tiến độ sản xuất theo thời gian thực ({visibleLenhs.length} lệnh)</h3>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {[
+                  { k: "all" as const, l: `Tất cả (${lenhs.length})` },
+                  { k: "active" as const, l: `Đang chạy (${dangXuLy.length})` },
+                  { k: "tre" as const, l: `Trễ (${tienDoTre.length})` },
+                  { k: "hoanthanh" as const, l: `Hoàn thành (${hoanThanhAll.length})` },
+                ].map((f) => (
+                  <button
+                    key={f.k}
+                    type="button"
+                    onClick={() => setTiendoFilter(f.k)}
+                    className={`rounded-lg px-2.5 py-1 font-bold border transition ${
+                      tiendoFilter === f.k
+                        ? "bg-teal-700 text-white border-teal-700"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {f.l}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {visibleLenhs.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">Không có lệnh nào phù hợp bộ lọc.</p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[860px] text-xs">
+                  <thead className="bg-slate-50 text-slate-600 font-bold">
+                    <tr>
+                      <th className="px-3 py-2.5 text-left">Mã lệnh / Lot</th>
+                      <th className="px-3 py-2.5 text-left">Loại sợi / Màu</th>
+                      <th className="px-3 py-2.5 text-left">Xưởng Dệt / Nhuộm</th>
+                      <th className="px-3 py-2.5 text-right">Mộc / Vải TP</th>
+                      <th className="px-3 py-2.5 text-center">Tiến độ 4 khâu</th>
+                      <th className="px-3 py-2.5 text-right">Thời gian thực</th>
+                      <th className="px-3 py-2.5 text-center">Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleLenhs.map((l) => {
+                      const pct = stepProgressPct(l.trang_thai);
+                      const days = daysSince(l.ngay_tao, nowMs);
+                      const isOverdue = l.trang_thai !== "Hoan_thanh" && days > (NGUONG_NGAY[l.trang_thai] || 7);
+                      return (
+                        <tr key={l.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <div className="font-mono font-bold text-slate-900">{l.id}</div>
+                            <div className="font-mono text-[11px] font-bold text-violet-700">{l.ma_lo_soi || "—"}</div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-semibold text-slate-800">{l.ten_soi || "—"}</div>
+                            <div className="text-[11px] text-slate-500">{l.mau_nhuom || "—"}</div>
+                          </td>
+                          <td className="px-3 py-2.5 text-[11px] text-slate-600">
+                            <div>Dệt: <b className="text-slate-800">{l.ten_ncc_det || "—"}</b></div>
+                            <div>Nhuộm: <b className="text-slate-800">{l.ten_ncc_nhuom || "—"}</b></div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap">
+                            <div className="font-bold text-blue-700">
+                              {(Number(l.so_kg_det_thuc_te) || 0).toLocaleString("vi-VN")} kg mộc
+                            </div>
+                            {l.so_kg_vai_tp != null && (
+                              <div className="font-bold text-emerald-700">
+                                → {Number(l.so_kg_vai_tp).toLocaleString("vi-VN")} kg TP
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 min-w-[140px]">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all ${pct === 100 ? "bg-emerald-500" : isOverdue ? "bg-rose-500" : "bg-teal-600"}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="font-mono font-bold text-[11px] text-slate-700 w-9 text-right">{pct}%</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap">
+                            <span className={`font-bold ${isOverdue ? "text-rose-600" : "text-slate-700"}`}>
+                              {formatElapsed(l.ngay_tao, nowMs)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_COLOR[l.trang_thai] || "bg-slate-100 text-slate-600 border-slate-200"}`}>
+                              {STATUS_LABEL[l.trang_thai] || l.trang_thai}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         /* ========== CHẤT LƯỢNG ========== */

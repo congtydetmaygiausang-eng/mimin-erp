@@ -6,7 +6,8 @@ import { Package, Factory, Droplets, Boxes, ArrowRight, RefreshCw } from "lucide
 
 interface LenhRow {
   id: string; trang_thai: string; ten_soi: string; ma_lo_soi: string;
-  so_kg_soi: number; mau_nhuom: string; so_kg_vai_tp: number | null; ngay_tao: string;
+  so_kg_soi: number; so_kg_det_thuc_te?: number | null; ghi_chu?: string | null;
+  mau_nhuom: string; so_kg_vai_tp: number | null; ngay_tao: string;
 }
 
 const SL: Record<string, string> = {
@@ -22,36 +23,79 @@ const SC: Record<string, string> = {
 export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
-    soiLoai: 0, soiKg: 0,
-    dangDet: 0, daDet: 0,
-    dangNhuom: 0, hoanThanh: 0,
-    vaiLoai: 0, vaiKg: 0,
+    soiLoai: 0, soiKg: 0, soiNhapKg: 0,
+    dangDet: 0, daDet: 0, daDetTotalCount: 0, daDetKg: 0,
+    dangNhuom: 0, hoanThanh: 0, daNhuomKg: 0,
+    vaiLoai: 0, vaiKg: 0, vaiTien: 0,
   });
   const [recentLenhs, setRecentLenhs] = useState<LenhRow[]>([]);
 
   const load = useCallback(async () => {
     if (!sb) return;
     setLoading(true);
-    const [soiRes, lenhRes, vaiRes] = await Promise.all([
-      sb.from("kho").select("sku,ton_kho").eq("loai", "Soi"),
-      sb.from("lenh_det_nhuom").select("id,trang_thai,ten_soi,ma_lo_soi,so_kg_soi,mau_nhuom,so_kg_vai_tp,ngay_tao")
-        .order("ngay_tao", { ascending: false }).limit(30),
-      sb.from("kho").select("sku,ton_kho").eq("loai", "Vai"),
+    const [soiRes, soiGdRes, lenhRes, vaiRes] = await Promise.all([
+      sb.from("kho").select("sku,ton_kho,don_gia").ilike("loai", "%soi%"),
+      sb.from("giao_dich_kho").select("so_luong").ilike("loai", "%soi%").eq("loai_gd", "nhap"),
+      sb.from("lenh_det_nhuom").select("id,trang_thai,ten_soi,ma_lo_soi,so_kg_soi,so_kg_det_thuc_te,ghi_chu,mau_nhuom,so_kg_vai_tp,ngay_tao")
+        .order("ngay_tao", { ascending: false }).limit(200),
+      sb.from("kho").select("sku,ton_kho,don_gia").eq("loai", "Vai"),
     ]);
 
-    const soiAll  = soiRes.data  || [];
-    const lenhAll = lenhRes.data || [];
-    const vaiAll  = vaiRes.data  || [];
+    const soiAll  = soiRes.data   || [];
+    const soiGds  = soiGdRes.data || [];
+    const lenhAll = lenhRes.data  || [];
+    const vaiAll  = vaiRes.data   || [];
+
+    let doneMap: Record<string, { kgTP?: number }> = {};
+    try {
+      const raw = typeof window !== "undefined" ? localStorage.getItem("mimin_nhuom_da_xong_ids") : null;
+      if (raw) doneMap = JSON.parse(raw);
+    } catch { /* ignore */ }
+
+    const soiKg = soiAll.reduce((sum, s) => sum + (Number(s.ton_kho) || 0), 0);
+    const soiNhapFromGd = soiGds.reduce((sum, g) => sum + (Number(g.so_luong) || 0), 0);
+    const soiXuatLenh = lenhAll.reduce((sum, l) => sum + (Number(l.so_kg_soi) || 0), 0);
+    const soiNhapKg = soiNhapFromGd > 0 ? soiNhapFromGd : (soiKg + soiXuatLenh);
+
+    const detCompleted = lenhAll.filter((l) => ["Da_det", "Dang_nhuom", "Hoan_thanh"].includes(l.trang_thai));
+    const daDetKg = detCompleted.reduce((sum, l) => {
+      let kgMoc = Number(l.so_kg_det_thuc_te) || 0;
+      try {
+        const idx = String(l.ghi_chu || "").indexOf("[CAY_MOC]:");
+        if (idx >= 0) {
+          const parsed = JSON.parse(String(l.ghi_chu).slice(idx + 10));
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            kgMoc = parsed.reduce((s: number, c: any) => s + (Number(c?.kg) || 0), 0);
+          }
+        }
+      } catch { /* ignore */ }
+      return sum + kgMoc;
+    }, 0);
+
+    const nhuomDone = lenhAll.filter((l) => l.trang_thai === "Hoan_thanh");
+    const daNhuomKg = nhuomDone.reduce((sum, l) => {
+      const kgTP = Number(doneMap?.[l.id]?.kgTP) || Number(l.so_kg_vai_tp) || 0;
+      return sum + kgTP;
+    }, 0);
+
+    const vaiActive = vaiAll.filter((v) => (Number(v.ton_kho) || 0) > 0);
+    const vaiKg = vaiActive.reduce((sum, v) => sum + (Number(v.ton_kho) || 0), 0);
+    const vaiTien = vaiActive.reduce((sum, v) => sum + (Number(v.ton_kho) || 0) * (Number(v.don_gia) || 0), 0);
 
     setStats({
-      soiLoai: soiAll.filter((s) => s.ton_kho > 0).length,
-      soiKg:   soiAll.reduce((sum, s) => sum + (s.ton_kho || 0), 0),
+      soiLoai: soiAll.filter((s) => (Number(s.ton_kho) || 0) > 0).length,
+      soiKg: Math.round(soiKg * 10) / 10,
+      soiNhapKg: Math.round(soiNhapKg * 10) / 10,
       dangDet:   lenhAll.filter((l) => l.trang_thai === "Dang_det").length,
       daDet:     lenhAll.filter((l) => l.trang_thai === "Da_det").length,
+      daDetTotalCount: detCompleted.length,
+      daDetKg: Math.round(daDetKg * 10) / 10,
       dangNhuom: lenhAll.filter((l) => l.trang_thai === "Dang_nhuom").length,
-      hoanThanh: lenhAll.filter((l) => l.trang_thai === "Hoan_thanh").length,
-      vaiLoai: vaiAll.filter((v) => v.ton_kho > 0).length,
-      vaiKg:   vaiAll.filter((v) => v.ton_kho > 0).reduce((sum, v) => sum + (v.ton_kho || 0), 0),
+      hoanThanh: nhuomDone.length,
+      daNhuomKg: Math.round(daNhuomKg * 10) / 10,
+      vaiLoai: vaiActive.length,
+      vaiKg: Math.round(vaiKg * 100) / 100,
+      vaiTien: Math.round(vaiTien),
     });
     setRecentLenhs(lenhAll.slice(0, 10));
     setLoading(false);
@@ -106,43 +150,43 @@ export function Dashboard() {
   return (
     <div className="space-y-5">
       {/* 4 Thẻ KPI chuẩn Vải Thành Phẩm */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <StatCard
           icon={Package}
-          label="Kho sợi"
-          badge="Đầu vào"
-          value={loading ? "..." : `${stats.soiLoai} loại`}
-          sub={`${stats.soiKg.toLocaleString("vi-VN")} kg sợi đang tồn`}
+          label="Kho sợi (Tồn / Đã nhập)"
+          badge={`${stats.soiLoai} loại`}
+          value={loading ? "..." : `${stats.soiKg.toLocaleString("vi-VN")} kg`}
+          sub={`Tổng sợi đã nhập: ${stats.soiNhapKg.toLocaleString("vi-VN")} kg`}
           valueColor="text-sky-700"
           badgeColor="bg-sky-50 text-sky-700 border-sky-200"
           accentBg="bg-slate-50 border-slate-100 text-slate-600"
         />
         <StatCard
           icon={Factory}
-          label="Đang dệt mộc"
+          label="Lệnh đã dệt"
           badge="Gia công dệt"
-          value={loading ? "..." : `${stats.dangDet + stats.daDet} lệnh`}
-          sub={`${stats.dangDet} đang dệt · ${stats.daDet} mộc chờ nhuộm`}
+          value={loading ? "..." : `${stats.daDetTotalCount} lệnh`}
+          sub={`Tổng kg đã dệt: ${stats.daDetKg.toLocaleString("vi-VN")} kg mộc`}
           valueColor="text-teal-700"
           badgeColor="bg-teal-50 text-teal-700 border-teal-200"
           accentBg="bg-teal-50/60 border-teal-100 text-teal-800"
         />
         <StatCard
           icon={Droplets}
-          label="Đang nhuộm"
-          badge="Nhuộm màu"
-          value={loading ? "..." : `${stats.dangNhuom} lệnh`}
-          sub={`${stats.hoanThanh} lệnh đã hoàn thành`}
+          label="Nhuộm hoàn thành"
+          badge="1 kg ≈ 2 m"
+          value={loading ? "..." : `${stats.hoanThanh} lệnh`}
+          sub={`${stats.daNhuomKg.toLocaleString("vi-VN")} kg đã nhuộm · ~${Math.round(stats.daNhuomKg * 2).toLocaleString("vi-VN")} m`}
           valueColor="text-amber-700"
           badgeColor="bg-amber-50 text-amber-700 border-amber-200"
           accentBg="bg-slate-50 border-slate-100 text-slate-600"
         />
         <StatCard
           icon={Boxes}
-          label="Kho vải TP"
+          label={`Kho vải TP (${stats.vaiLoai} loại)`}
           badge="Thành phẩm"
-          value={loading ? "..." : `${stats.vaiLoai} loại`}
-          sub={`${stats.vaiKg.toLocaleString("vi-VN")} kg vải còn hàng`}
+          value={loading ? "..." : `${stats.vaiKg.toLocaleString("vi-VN")} kg`}
+          sub={`Tổng giá trị: ${stats.vaiTien.toLocaleString("vi-VN")}đ`}
           valueColor="text-emerald-700"
           badgeColor="bg-emerald-50 text-emerald-700 border-emerald-200"
           accentBg="bg-emerald-50/60 border-emerald-100 text-emerald-800"
