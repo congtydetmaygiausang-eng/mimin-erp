@@ -198,9 +198,9 @@ export const USERS_FULL: UserAccountFull[] = [
   {
     id: "thaithanh",
     maNV: "NCC-004",
-    email: "thaithanh@mimin.vn",
+    email: "nhuomthaithanh@mimin.vn",
     password: "thaithanh123",
-    name: "Công ty TNHH MTV Dệt Nhuộm Thái Thành",
+    name: "CÔNG TY TNHH TM-SX TÂN THAI THÀNH",
     role: "admin_restricted",
     chucVu: "Sản xuất Sợi · Dệt · Nhuộm",
     phongBan: "xuong-nhuom",

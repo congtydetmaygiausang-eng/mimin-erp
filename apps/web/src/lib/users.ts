@@ -192,8 +192,8 @@ export const USERS: UserAccount[] = [
   {
     id: "thaithanh",
     maNV: "NCC-004",
-    email: "thaithanh@mimin.vn",
-    name: "Công ty TNHH MTV Dệt Nhuộm Thái Thành",
+    email: "nhuomthaithanh@mimin.vn",
+    name: "CÔNG TY TNHH TM-SX TÂN THAI THÀNH",
     role: "admin_restricted",
     chucVu: "Sản xuất Sợi · Dệt · Nhuộm",
     phongBan: "xuong-nhuom",
