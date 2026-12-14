@@ -3,18 +3,20 @@
 
 "use client";
 
+import Link from "next/link";
 import { useState, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Users, Search, Phone, MapPin, Building2, CreditCard, FileText,
   CheckCircle2, XCircle, Briefcase, Scissors, Shirt,
   Hash, Banknote, Shield, AlertTriangle, X, Plus, Edit2, Trash2, Star,
-  Layers, Wallet, Eye, Printer, Download
+  Layers, Wallet, Eye, Printer, Download, ExternalLink, Clock, PackageCheck
 } from "lucide-react";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong, type LoaiDoiTac } from "@/lib/doi-tac-gia-cong";
 import { buildDoiTacA4PrintHtml } from "@/lib/doi-tac-a4-print";
 import { getActiveLoaiGiaCongOptions } from "@/lib/data/reference-master-store";
 import { formatVNDShort } from "@/lib/data/real-data";
+import { useLenhCat, type LenhCat, type CongDoanItem } from "@/lib/data/lenh-cat-store";
 import { usePermission } from "@/components/PermissionGuard";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { EntityCard, EntityCardGrid } from "@/components/EntityCard";
@@ -24,6 +26,7 @@ import {
   filterOutsourceDirectory,
   matchesPartnerCategory,
   mergeOutsourcePartners,
+  normalizeSearchText,
   type PartnerFilterCategory,
 } from "@/lib/assignee-search";
 
@@ -119,11 +122,75 @@ async function compressPartnerAvatar(file: File, maxSize = 320, quality = 0.82):
   });
 }
 
+type PartnerCuttingLot = {
+  lc: LenhCat;
+  matchedStages: CongDoanItem[];
+  isReceiving: boolean;
+  tongSL: number;
+  hoanThanhSL: number;
+};
+
+function buildPartnerCuttingLotsMap(
+  partners: DoiTacGiaCong[],
+  orders: LenhCat[]
+): Map<string, PartnerCuttingLot[]> {
+  const result = new Map<string, PartnerCuttingLot[]>();
+  const activeOrders = orders;
+
+  for (const dt of partners) {
+    const partnerCode = dt.ma.trim().toUpperCase();
+    const partnerNameNorm = normalizeSearchText(dt.tenDonVi || "");
+    const lots: PartnerCuttingLot[] = [];
+
+    for (const lc of activeOrders) {
+      const matchedStages = (lc.phanCong || []).filter((cd) => {
+        const cdCode = (cd.nguoiMa || "").trim().toUpperCase();
+        const cdXuong = ("maXuong" in cd && cd.maXuong ? cd.maXuong : "").trim().toUpperCase();
+        if (cdCode === partnerCode || cdXuong === partnerCode) return true;
+        const isOutsourceStage = cd.loaiNguoi === "xuong_ngoai" || cdCode.startsWith("GC-");
+        if (isOutsourceStage && partnerNameNorm) {
+          return normalizeSearchText(cd.nguoiTen || "") === partnerNameNorm;
+        }
+        return false;
+      });
+
+      if (matchedStages.length === 0) continue;
+
+      const tongSL = lc.tongSLThucTe && lc.tongSLThucTe > 0 ? lc.tongSLThucTe : (lc.tongSL || 0);
+      const hoanThanhSL = matchedStages.reduce(
+        (maxVal, st) => Math.max(maxVal, st.soLuongDatCuoi ?? st.soLuongHoanThanh ?? 0),
+        0
+      );
+      const isReceiving =
+        lc.trangThai !== "HoanThanh" &&
+        matchedStages.some((st) => st.trangThaiCD !== "hoan_thanh");
+
+      lots.push({
+        lc,
+        matchedStages,
+        isReceiving,
+        tongSL,
+        hoanThanhSL,
+      });
+    }
+
+    result.set(partnerCode, lots);
+  }
+
+  return result;
+}
+
 export default function DoiTacGiaCongPage() {
   const { list: rawList, deletedCodes, themDoiTac, suaDoiTac, xoaDoiTac } = useDoiTac();
+  const { dsLenhCat } = useLenhCat();
   const list = useMemo(
     () => mergeOutsourcePartners(rawList, DOI_TAC_GIA_CONG, deletedCodes),
     [rawList, deletedCodes]
+  );
+
+  const partnerLotsMap = useMemo(
+    () => buildPartnerCuttingLotsMap(list, dsLenhCat),
+    [list, dsLenhCat]
   );
 
   const [search, setSearch] = useState("");
@@ -131,12 +198,17 @@ export default function DoiTacGiaCongPage() {
   const [trangThaiFilter, setTrangThaiFilter] = useState<"ALL" | "dang_hop_tac" | "ngung_hop_tac">("ALL");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedMa, setSelectedMa] = useState<string | null>(null);
+  const [lotModalMa, setLotModalMa] = useState<string | null>(null);
   const [showForm, setShowForm] = useState<{ mode: "add" | "edit"; dt?: DoiTacGiaCong } | null>(null);
   usePermission();
 
   const selected = useMemo(
     () => (selectedMa ? list.find((d) => d.ma.toUpperCase() === selectedMa.toUpperCase()) ?? null : null),
     [list, selectedMa]
+  );
+  const lotModalPartner = useMemo(
+    () => (lotModalMa ? list.find((d) => d.ma.toUpperCase() === lotModalMa.toUpperCase()) ?? null : null),
+    [list, lotModalMa]
   );
   const existingCodes = useMemo(() => list.map((d) => d.ma.toUpperCase()), [list]);
 
@@ -474,6 +546,7 @@ export default function DoiTacGiaCongPage() {
                   <th className="py-3 px-3 font-bold">Chuyên môn</th>
                   <th className="py-3 px-3 font-bold">SĐT & Địa chỉ</th>
                   <th className="py-3 px-3 font-bold">Ngân hàng / MST</th>
+                  <th className="py-3 px-3 font-bold text-center">Số lô gia công</th>
                   <th className="py-3 px-3 font-bold text-right">Công nợ</th>
                   <th className="py-3 px-3 font-bold text-center">Trạng thái</th>
                   <th className="py-3 pl-3 pr-5 font-bold text-right">Thao tác</th>
@@ -482,7 +555,7 @@ export default function DoiTacGiaCongPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="p-10 text-center text-slate-500 text-sm">
+                    <td colSpan={9} className="p-10 text-center text-slate-500 text-sm">
                       Không tìm thấy đối tác gia công nào phù hợp với bộ lọc hiện tại.
                     </td>
                   </tr>
@@ -491,6 +564,8 @@ export default function DoiTacGiaCongPage() {
                     const tone = getSpecialtyTone(d);
                     const hasDebt = (d.congNo || 0) > 0;
                     const hasTax = d.maSoThue && d.maSoThue !== "---";
+                    const partnerLots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+                    const receivingCount = partnerLots.filter((l) => l.isReceiving).length;
                     return (
                       <tr
                         key={d.ma}
@@ -586,6 +661,29 @@ export default function DoiTacGiaCongPage() {
                               MST: {hasTax ? d.maSoThue : "—"}
                             </div>
                           </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-top text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLotModalMa(d.ma);
+                            }}
+                            className={`inline-flex flex-col items-center px-2.5 py-1 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                              partnerLots.length > 0
+                                ? "bg-teal-50 hover:bg-teal-100 text-teal-700 border-teal-200"
+                                : "bg-slate-50 hover:bg-slate-100 text-slate-400 border-slate-200"
+                            }`}
+                            title="Bấm để xem danh sách lệnh cắt gia công"
+                          >
+                            <span>{partnerLots.length > 0 ? `${partnerLots.length} lô` : "0 lô"}</span>
+                            {receivingCount > 0 && (
+                              <span className="text-[10px] font-semibold text-amber-600">
+                                {receivingCount} đang nhận
+                              </span>
+                            )}
+                          </button>
                         </td>
 
                         <td className="py-3.5 px-3 align-top text-right whitespace-nowrap tabular-nums">
@@ -694,6 +792,27 @@ export default function DoiTacGiaCongPage() {
 
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${tone.badge}`}>{d.chuyenMon}</span>
+                      {(() => {
+                        const lots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+                        const rec = lots.filter((l) => l.isReceiving).length;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLotModalMa(d.ma);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold ${
+                              lots.length > 0
+                                ? "bg-teal-50 text-teal-700 border-teal-200"
+                                : "bg-slate-50 text-slate-400 border-slate-200"
+                            }`}
+                          >
+                            <Layers className="w-3 h-3" />
+                            {lots.length} lô{rec > 0 ? ` (${rec} nhận)` : ""}
+                          </button>
+                        );
+                      })()}
                       {d.sdt && (
                         <a
                           href={`tel:${d.sdt}`}
@@ -751,7 +870,16 @@ export default function DoiTacGiaCongPage() {
           </div>
         ) : (
           <EntityCardGrid cols={4}>
-            {filtered.map((d) => (
+            {filtered.map((d) => {
+              const partnerLots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+              const receivingCount = partnerLots.filter((l) => l.isReceiving).length;
+              const lotLabel =
+                partnerLots.length > 0
+                  ? receivingCount > 0
+                    ? `${partnerLots.length} lô (${receivingCount} đang nhận)`
+                    : `${partnerLots.length} lô`
+                  : "0 lô";
+              return (
               <EntityCard
                 key={d.ma}
                 name={d.tenDonVi}
@@ -771,14 +899,21 @@ export default function DoiTacGiaCongPage() {
                   { label: "SĐT", value: d.sdt || "—", icon: Phone },
                   { label: "MST", value: d.maSoThue && d.maSoThue !== "---" ? d.maSoThue : "—", icon: FileText },
                   { label: "NH", value: d.nganHang || "—", icon: Banknote },
-                  { label: "Số lô đã làm", value: "—", icon: Layers },
+                  {
+                    label: "Số lô gia công",
+                    value: lotLabel,
+                    icon: Layers,
+                    color: partnerLots.length > 0 ? "text-teal-700 dark:text-teal-300" : "text-slate-400",
+                    onClick: () => setLotModalMa(d.ma),
+                  },
                   { label: "Công nợ", value: d.congNo && d.congNo > 0 ? formatVNDShort(d.congNo) : "—", icon: Wallet },
                 ]}
                 onView={() => setSelectedMa(d.ma)}
                 onEdit={() => setShowForm({ mode: "edit", dt: d })}
                 onDelete={() => handleDeletePartner(d)}
               />
-            ))}
+              );
+            })}
           </EntityCardGrid>
         )
       )}
@@ -787,12 +922,25 @@ export default function DoiTacGiaCongPage() {
       {selected && (
         <DoiTacDetail
           dt={selected}
+          lots={partnerLotsMap.get(selected.ma.trim().toUpperCase()) || []}
+          onOpenLots={() => {
+            const ma = selected.ma;
+            setSelectedMa(null);
+            setLotModalMa(ma);
+          }}
           onClose={() => setSelectedMa(null)}
           onEdit={(dt) => {
             setSelectedMa(null);
             setShowForm({ mode: "edit", dt });
           }}
           onDelete={handleDeletePartner}
+        />
+      )}
+      {lotModalPartner && (
+        <PartnerCuttingLotsModal
+          dt={lotModalPartner}
+          lots={partnerLotsMap.get(lotModalPartner.ma.trim().toUpperCase()) || []}
+          onClose={() => setLotModalMa(null)}
         />
       )}
       {showForm && (
@@ -1178,7 +1326,22 @@ function DoiTacFormModal({
   return modalNode;
 }
 
-function DoiTacDetail({ dt, onClose, onEdit, onDelete }: { dt: DoiTacGiaCong; onClose: () => void; onEdit?: (dt: DoiTacGiaCong) => void; onDelete?: (dt: DoiTacGiaCong) => void }) {
+function DoiTacDetail({
+  dt,
+  lots = [],
+  onOpenLots,
+  onClose,
+  onEdit,
+  onDelete,
+}: {
+  dt: DoiTacGiaCong;
+  lots?: PartnerCuttingLot[];
+  onOpenLots?: () => void;
+  onClose: () => void;
+  onEdit?: (dt: DoiTacGiaCong) => void;
+  onDelete?: (dt: DoiTacGiaCong) => void;
+}) {
+  const receivingCount = lots.filter((l) => l.isReceiving).length;
   return (
     <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in" onClick={onClose}>
       <div className="w-full sm:w-[96%] sm:max-w-2xl rounded-t-3xl sm:rounded-3xl p-6 min-h-[85vh] sm:min-h-0 max-h-[97vh] sm:max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl" onClick={(e) => e.stopPropagation()}>
@@ -1232,6 +1395,29 @@ function DoiTacDetail({ dt, onClose, onEdit, onDelete }: { dt: DoiTacGiaCong; on
             <Field icon={Hash} label="Mã số thuế" value={dt.maSoThue || "—"} mono />
           </Section>
 
+          <Section title="📦 Lệnh cắt & lô hàng gia công">
+            <div className="pl-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                Tổng lệnh cắt gắn xưởng: <b className="text-teal-700 font-bold">{lots.length} lô</b>
+                {receivingCount > 0 && (
+                  <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold">
+                    {receivingCount} đang nhận
+                  </span>
+                )}
+              </div>
+              {onOpenLots && (
+                <button
+                  type="button"
+                  onClick={onOpenLots}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  Xem danh sách lô ({lots.length})
+                </button>
+              )}
+            </div>
+          </Section>
+
           {/* === P0/P1 - 2026-08-07 - Cong no gia cong === */}
           <Section title="💰 Công nợ gia công">
             <Field icon={Banknote} label="Công nợ hiện tại" value={`${(dt.congNo || 0).toLocaleString("vi-VN")} ₫`} mono valueClass={dt.congNo && dt.congNo > 0 ? "text-rose-600 font-bold" : "text-slate-600"} />
@@ -1263,10 +1449,230 @@ function DoiTacDetail({ dt, onClose, onEdit, onDelete }: { dt: DoiTacGiaCong; on
             </Section>
           )}
 
-          {dt.ghiChu && (
+      {dt.ghiChu && (
             <div className="bg-slate-50 rounded-lg p-3 text-xs text-slate-600">
               <b>Ghi chú:</b> {dt.ghiChu}
             </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const ORDER_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
+  ChoDuyet: { label: "Chờ duyệt", cls: "bg-slate-100 text-slate-700 border-slate-200" },
+  DangCat: { label: "Đang cắt", cls: "bg-blue-50 text-blue-700 border-blue-200" },
+  DangSX: { label: "Đang SX", cls: "bg-amber-50 text-amber-700 border-amber-200" },
+  HoanThanh: { label: "Hoàn thành", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  Huy: { label: "Đã huỷ", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+};
+
+const STAGE_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
+  cho_giao: { label: "Chờ giao", cls: "bg-slate-100 text-slate-600 border-slate-200" },
+  dang_lam: { label: "Đang gia công", cls: "bg-amber-50 text-amber-700 border-amber-200" },
+  hoan_thanh: { label: "Hoàn thành", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  cham_han: { label: "Chậm hạn", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+};
+
+function PartnerCuttingLotsModal({
+  dt,
+  lots,
+  onClose,
+}: {
+  dt: DoiTacGiaCong;
+  lots: PartnerCuttingLot[];
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<"all" | "receiving" | "done">("all");
+  const receivingLots = useMemo(() => lots.filter((l) => l.isReceiving), [lots]);
+  const doneLots = useMemo(() => lots.filter((l) => !l.isReceiving), [lots]);
+  const totalQty = useMemo(() => lots.reduce((sum, l) => sum + l.tongSL, 0), [lots]);
+
+  const visibleLots = tab === "receiving" ? receivingLots : tab === "done" ? doneLots : lots;
+
+  return (
+    <div
+      className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:w-[96%] sm:max-w-3xl rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 min-h-[80vh] sm:min-h-0 max-h-[95vh] sm:max-h-[88vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 font-mono text-xs font-bold">
+                {dt.ma}
+              </span>
+              <span className="text-xs text-slate-500">{dt.chuyenMon}</span>
+            </div>
+            <h3 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1 truncate">
+              Lệnh cắt & Lô hàng gia công — {dt.tenDonVi}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Summary KPIs */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-4">
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 p-3">
+            <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+              <Layers className="w-3.5 h-3.5 text-teal-600" /> Tổng lệnh cắt
+            </div>
+            <div className="text-xl font-black text-slate-900 dark:text-white mt-0.5">{lots.length} lô</div>
+          </div>
+          <div className="rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800 p-3">
+            <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5" /> Đang nhận GC
+            </div>
+            <div className="text-xl font-black text-amber-700 dark:text-amber-300 mt-0.5">{receivingLots.length} lô</div>
+          </div>
+          <div className="rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800 p-3">
+            <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+              <PackageCheck className="w-3.5 h-3.5" /> Đã hoàn thành
+            </div>
+            <div className="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5">{doneLots.length} lô</div>
+          </div>
+          <div className="rounded-2xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800 p-3">
+            <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 flex items-center gap-1">
+              <Scissors className="w-3.5 h-3.5" /> Tổng sản lượng
+            </div>
+            <div className="text-xl font-black text-teal-700 dark:text-teal-300 mt-0.5">{totalQty.toLocaleString("vi-VN")} SP</div>
+          </div>
+        </div>
+
+        {/* Filter tabs */}
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+          <div className="flex items-center gap-1.5">
+            {[
+              { id: "all" as const, label: `Tất cả (${lots.length})` },
+              { id: "receiving" as const, label: `Đang nhận (${receivingLots.length})` },
+              { id: "done" as const, label: `Hoàn thành (${doneLots.length})` },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  tab === item.id
+                    ? "bg-teal-600 text-white shadow-sm"
+                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <Link
+            href="/lenh-cat"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold hover:opacity-90 transition"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Mở trang Lệnh cắt
+          </Link>
+        </div>
+
+        {/* List */}
+        <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+          {visibleLots.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 p-8 text-center text-sm text-slate-500">
+              Chưa có lệnh cắt nào gắn đối tác gia công này trong mục đang chọn.
+            </div>
+          ) : (
+            visibleLots.map(({ lc, matchedStages, isReceiving, tongSL, hoanThanhSL }) => {
+              const orderBadge = ORDER_STATUS_BADGE[lc.trangThai || ""] || {
+                label: lc.trangThai || "Đang xử lý",
+                cls: "bg-slate-100 text-slate-700 border-slate-200",
+              };
+              return (
+                <div
+                  key={lc.id}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 hover:border-teal-300 transition"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-extrabold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 px-2 py-0.5 rounded-lg">
+                          {lc.id}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${orderBadge.cls}`}>
+                          {orderBadge.label}
+                        </span>
+                        {isReceiving ? (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                            Đang nhận gia công
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                            Đã xong khâu GC
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-bold text-slate-900 dark:text-white mt-1.5 text-sm">
+                        {lc.tenSP || lc.maSP || "Sản phẩm"}
+                        {lc.maSP && lc.tenSP && (
+                          <span className="ml-2 font-mono text-xs text-slate-500">({lc.maSP})</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-black text-slate-900 dark:text-white tabular-nums">
+                        {tongSL.toLocaleString("vi-VN")} SP
+                      </div>
+                      {hoanThanhSL > 0 && (
+                        <div className="text-[11px] font-semibold text-emerald-600 tabular-nums">
+                          Hoàn thành: {hoanThanhSL.toLocaleString("vi-VN")} SP
+                        </div>
+                      )}
+                      {lc.hanHoanThanh && (
+                        <div className="text-[11px] text-slate-500 mt-0.5">Hạn: {lc.hanHoanThanh}</div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Matched stages */}
+                  <div className="mt-2.5 pt-2.5 border-t border-slate-200/80 dark:border-slate-700 flex flex-wrap gap-2">
+                    {matchedStages.map((st, idx) => {
+                      const stBadge = STAGE_STATUS_BADGE[st.trangThaiCD || ""] || {
+                        label: st.trangThaiCD || "Chờ giao",
+                        cls: "bg-slate-100 text-slate-600 border-slate-200",
+                      };
+                      const doneVal = st.soLuongDatCuoi ?? st.soLuongHoanThanh ?? 0;
+                      return (
+                        <div
+                          key={`${st.id}-${idx}`}
+                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                        >
+                          <span className="font-bold text-slate-800 dark:text-slate-200">{st.tenCongDoan}</span>
+                          <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${stBadge.cls}`}>
+                            {stBadge.label}
+                          </span>
+                          {st.donGia > 0 && (
+                            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                              {st.donGia.toLocaleString("vi-VN")}₫/SP
+                            </span>
+                          )}
+                          {doneVal > 0 && (
+                            <span className="font-mono text-[11px] font-bold text-emerald-600">
+                              ({doneVal.toLocaleString("vi-VN")} SP)
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

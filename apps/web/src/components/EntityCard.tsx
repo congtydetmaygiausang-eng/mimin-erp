@@ -11,6 +11,7 @@ type StatItem = {
   value: ReactNode;
   color?: string;
   icon?: any;
+  onClick?: () => void;
 };
 
 type BadgeItem = {
@@ -155,11 +156,26 @@ export function EntityCard({
         <div className={`grid grid-cols-2 ${compact ? "gap-1.5 mb-2" : "gap-2 mb-3"}`}>
           {stats.map((s, i) => {
             const Icon = s.icon;
+            const clickable = typeof s.onClick === "function";
             return (
-              <div key={i} className={`bg-slate-50/80 dark:bg-white/5 rounded-xl border border-slate-100 dark:border-white/5 ${compact ? "p-1.5" : "p-2 sm:p-2.5"} min-w-0`}>
+              <div
+                key={i}
+                onClick={clickable ? (e) => { e.stopPropagation(); s.onClick?.(); } : undefined}
+                role={clickable ? "button" : undefined}
+                tabIndex={clickable ? 0 : undefined}
+                onKeyDown={clickable ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    s.onClick?.();
+                  }
+                } : undefined}
+                className={`bg-slate-50/80 dark:bg-white/5 rounded-xl border border-slate-100 dark:border-white/5 ${compact ? "p-1.5" : "p-2 sm:p-2.5"} min-w-0 ${clickable ? "cursor-pointer hover:border-teal-400 hover:bg-teal-50/70 dark:hover:bg-teal-950/30 transition" : ""}`}
+              >
                 <div className={`${compact ? "text-[10px]" : "text-[11px] sm:text-xs"} opacity-75 flex items-center gap-1 min-w-0`}>
                   {Icon && <Icon className="w-3.5 h-3.5 shrink-0" />}
                   <span className="truncate">{s.label}</span>
+                  {clickable && <ChevronRight className="w-3 h-3 ml-auto shrink-0 text-teal-600 opacity-70" />}
                 </div>
                 <div className={`${compact ? "text-xs md:text-sm" : "text-xs sm:text-sm md:text-base"} font-bold mt-1 truncate ${s.color || ""}`}>{s.value}</div>
               </div>
