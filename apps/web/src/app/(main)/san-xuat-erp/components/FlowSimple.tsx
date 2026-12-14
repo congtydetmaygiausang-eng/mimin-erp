@@ -5088,6 +5088,16 @@ function DetKeHoach({
   const [xuongDet, setXuongDet] = useState("");
   const [nccDetId, setNccDetId] = useState("");
   const [tenNccDet, setTenNccDet] = useState("");
+  const [thanhPhanSoi, setThanhPhanSoi] = useState("96% Polyester · 4% Spandex");
+  const vaiImagesMap = useMemo(() => {
+    if (typeof window === "undefined") return {} as Record<string, string>;
+    try {
+      const raw = localStorage.getItem("mimin_kho_vai_images");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {} as Record<string, string>;
+    }
+  }, []);
   const [nccNhuomId, setNccNhuomId] = useState("");
   const [tenNccNhuom, setTenNccNhuom] = useState("");
   const [mauRows, setMauRows] = useState<MauRow[]>([newMauRow()]);
@@ -5112,7 +5122,7 @@ function DetKeHoach({
     ? (haoHutKg / soKgXuatNum) * 100 : 0;
 
   const resetForm = () => {
-    setSelSoiSkus([]); setSoKgXuat(""); setSoKgDet(""); setSoCayMoc("");
+    setSelSoiSkus([]); setSoKgXuat(""); setSoKgDet(""); setSoCayMoc(""); setThanhPhanSoi("96% Polyester · 4% Spandex");
     setGiaDet(""); setXuongDet("");
     setNccDetId(""); setTenNccDet(""); setNccNhuomId(""); setTenNccNhuom("");
     setMauRows([newMauRow()]);
@@ -5407,9 +5417,13 @@ function DetKeHoach({
       ncc_nhuom_id: nccNhuomId, ten_ncc_nhuom: tenNccNhuom,
       gia_soi_binh_quan: giaSoiBinhQuan,
       mau_nhuom: mauTomTat, xuong_nhuom: "",
-      ghi_chu: rollsWithCode.length > 0
-        ? encodeCayMocMeta(rollsWithCode, aiRollNote)
-        : (aiRollNote || ""),
+      ghi_chu: (() => {
+        const tp = thanhPhanSoi.trim() ? `[Thành phần sợi: ${thanhPhanSoi.trim()}]` : "";
+        const mergedNote = [tp, aiRollNote].filter(Boolean).join(" · ");
+        return rollsWithCode.length > 0
+          ? encodeCayMocMeta(rollsWithCode, mergedNote)
+          : mergedNote;
+      })(),
       trang_thai: mode === "done" ? "Da_det" : "Dang_det",
       ngay_hoan_thanh_det: mode === "done" ? new Date().toISOString() : null,
       nguoi_tao: user?.email || "system",
@@ -5945,6 +5959,12 @@ function DetKeHoach({
                   placeholder="Tên xưởng dệt..." value={xuongDet}
                   onChange={(e) => { setXuongDet(e.target.value); setNccDetId(""); setTenNccDet(""); }} />
               </label>
+              <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+                Thành phần sợi (Polyester / Spandex)
+                <input className="mt-1.5 w-full rounded-xl border border-teal-300 bg-teal-50/40 px-3 py-3 text-base font-bold text-teal-900 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                  placeholder="VD: 96% Polyester · 4% Spandex" value={thanhPhanSoi}
+                  onChange={(e) => setThanhPhanSoi(e.target.value)} />
+              </label>
             </div>
           </div>
 
@@ -5958,15 +5978,24 @@ function DetKeHoach({
               </button>
             </div>
             <div className="space-y-3">
-              {mauRows.map((row) => (
+              {mauRows.map((row) => {
+                const pickedKho = khoVai.find((k) => k.sku === row.vaiSku);
+                const swatchImg = row.vaiSku
+                  ? (vaiImagesMap[row.vaiSku] || (pickedKho as any)?.image_url || getFabricSwatchImage(row.vaiSku) || "")
+                  : "";
+                return (
                 <div key={row.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-2.5">
-                  {/* Row 1: color + tên màu */}
+                  {/* Row 1: hình ảnh màu vải (từ kho vải) + tên màu */}
                   <div className="flex items-center gap-3">
                     <div className="relative flex-shrink-0">
-                      <div className="h-11 w-14 cursor-pointer rounded-xl border-2 border-white shadow ring-1 ring-slate-200 overflow-hidden"
+                      <div className="h-12 w-14 cursor-pointer rounded-xl border-2 border-white shadow ring-1 ring-slate-200 overflow-hidden flex items-center justify-center"
                         style={{ backgroundColor: row.hexMau }}
-                        title={`Màu: ${row.hexMau}`}
-                        onClick={() => document.getElementById(`cp-${row.id}`)?.click()} />
+                        title={swatchImg ? `Ảnh mẫu vải ${row.vaiSku}` : `Màu: ${row.hexMau}`}
+                        onClick={() => document.getElementById(`cp-${row.id}`)?.click()}>
+                        {swatchImg && (
+                          <img src={swatchImg} alt={row.tenMau || row.vaiSku} className="h-full w-full object-cover" />
+                        )}
+                      </div>
                       <input id={`cp-${row.id}`} type="color" value={row.hexMau}
                         className="absolute inset-0 opacity-0 h-0 w-0 pointer-events-none"
                         onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, hexMau: e.target.value } : r))} />
@@ -5984,8 +6013,8 @@ function DetKeHoach({
                       </button>
                     )}
                   </div>
-                  {/* Row 2: mã vải / số cây / giá */}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {/* Row 2: mã vải / số cây */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <select className="w-full rounded-xl border border-slate-300 px-3 py-3 text-sm bg-white focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
                       value={row.vaiSku}
                       onChange={(e) => {
@@ -6026,11 +6055,6 @@ function DetKeHoach({
                         </span>
                       )}
                     </div>
-                    <input type="number" min={0}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
-                      placeholder="Giá nhuộm đ/kg"
-                      value={row.giaNhuom}
-                      onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, giaNhuom: e.target.value } : r))} />
                   </div>
                   {row.vaiSku && (() => {
                     const cc = vaiColorCodesMap[row.vaiSku] || {};
@@ -6064,7 +6088,8 @@ function DetKeHoach({
                     value={row.xuong}
                     onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, xuong: e.target.value } : r))} />
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -6144,10 +6169,30 @@ function DetKeHoach({
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-slate-600 mb-1">
                 <span>Sợi: <b className="text-slate-800">{lenh.ten_soi || lenh.ma_lo_soi}</b> · {lenh.so_kg_soi.toLocaleString()}kg</span>
-                {lenh.so_kg_det_thuc_te && <span>Mộc thực tế: <b className="text-teal-800">{lenh.so_kg_det_thuc_te.toLocaleString()}kg</b></span>}
+                {(Number(lenh.so_kg_det_thuc_te) || 0) > 0 ? (
+                  <span>Mộc thực tế: <b className="text-teal-800">{Number(lenh.so_kg_det_thuc_te).toLocaleString()}kg</b></span>
+                ) : (
+                  <span className="text-amber-700 font-semibold">⏳ Chờ úp ảnh &amp; SL mộc</span>
+                )}
                 {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <span>Số cây: <b>{lenh.so_cay_moc}</b></span>}
-                {lenh.mau_nhuom && <span>Màu: <b>{lenh.mau_nhuom}</b></span>}
-                {lenh.ten_ncc_nhuom && <span>NCC nhuộm: <b>{lenh.ten_ncc_nhuom}</b></span>}
+                {lenh.mau_nhuom && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300" style={{ backgroundColor: guessHex(lenh.mau_nhuom) }} />
+                    Màu: <b>{lenh.mau_nhuom}</b>
+                  </span>
+                )}
+                {(() => {
+                  const m0 = (mauMap[lenh.id] || [])[0];
+                  const cc = m0?.vai_sku ? (vaiColorCodesMap[m0.vai_sku] || {}) : {};
+                  return (m0?.vai_sku || cc.maMauPTN) ? (
+                    <span className="col-span-2 text-[11px] text-violet-700 font-semibold">
+                      {m0?.vai_sku && <span className="mr-2">Mã vải: <b>{m0.vai_sku}</b></span>}
+                      {cc.maMau && <span className="mr-2 text-slate-700">Mã màu: <b>{cc.maMau}</b></span>}
+                      {cc.maMauPTN && <span>PTN: <b>{cc.maMauPTN}</b></span>}
+                    </span>
+                  ) : null;
+                })()}
+                {lenh.ten_ncc_nhuom && <span className="col-span-2">NCC nhuộm: <b>{lenh.ten_ncc_nhuom}</b></span>}
               </div>
               {/* Confirm xuất mộc */}
               {confirmLenh?.id === lenh.id && (
@@ -6302,9 +6347,12 @@ function DetKeHoach({
       </div>
 
       {viewLenh && (
-        <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
-          <LenhDetailContent lenh={viewLenh} maus={mauMap[viewLenh.id] || []} congNo={congNoMap[viewLenh.id] || []} />
-        </LenhDetailModal>
+        <TongChiTietLenhNhuomModal
+          lenh={viewLenh}
+          maus={mauMap[viewLenh.id] || []}
+          nccList={_nccList}
+          onClose={() => setViewing(null)}
+        />
       )}
     </div>
   );
@@ -6933,9 +6981,12 @@ function DetMocDaDet({ user }: { user: any }) {
       )}
 
       {viewLenh && (
-        <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
-          <LenhDetailContent lenh={viewLenh} maus={mauMap[viewLenh.id] || []} congNo={congNoMap[viewLenh.id] || []} />
-        </LenhDetailModal>
+        <TongChiTietLenhNhuomModal
+          lenh={viewLenh}
+          maus={mauMap[viewLenh.id] || []}
+          nccList={_nccList}
+          onClose={() => setViewing(null)}
+        />
       )}
 
       {signingBatch && signingBatch.length > 0 && (
@@ -8865,9 +8916,12 @@ function NhuomKeHoach({ user }: { user: any }) {
         </div>
       )}
       {viewLenh && (
-        <LenhDetailModal title={`${viewLenh.id} — Chi tiết lệnh`} onClose={() => setViewing(null)}>
-          <LenhDetailContent lenh={viewLenh} maus={mauMap[viewLenh.id] || []} congNo={congNoMap[viewLenh.id] || []} />
-        </LenhDetailModal>
+        <TongChiTietLenhNhuomModal
+          lenh={viewLenh}
+          maus={mauMap[viewLenh.id] || []}
+          nccList={[]}
+          onClose={() => setViewing(null)}
+        />
       )}
     </div>
   );
