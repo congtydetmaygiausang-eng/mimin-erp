@@ -12,11 +12,15 @@ import {
   NhapMocNccPanel,
   SOI_SUB_TABS,
   DET_SUB_TABS,
+  NHUOM_SUB_TABS,
+  KHOTP_SUB_TABS,
   useFlowTabCounts,
   getSubTabSeenCount,
   markSubTabSeen,
   type SoiSubTab,
   type DetSubTab,
+  type NhuomSubTab,
+  type KhoTpSubTab,
 } from "./components/FlowSimple";
 import { KeHoachSoiDetNhuomPanel } from "./components/KeHoachSoiDetNhuomPanel";
 import { CongNoView, BaoCaoView } from "./components/Views";
@@ -113,8 +117,11 @@ function SanXuatERPContent() {
 
   const [tab, setTab] = useState<Tab>(initialTab);
   const [soiDetStep, setSoiDetStep] = useState<"soi" | "detmoc">(resolvedStep === "detmoc" ? "detmoc" : "soi");
+  const [nhuomKhoStep, setNhuomKhoStep] = useState<"nhuom" | "khotp">(resolvedStep === "khotp" ? "khotp" : "nhuom");
   const [soiSub, setSoiSub] = useState<SoiSubTab>("danhap");
   const [detSub, setDetSub] = useState<DetSubTab>("kehoach");
+  const [nhuomSub, setNhuomSub] = useState<NhuomSubTab>("danhmucmau");
+  const [khotpSub, setKhotpSub] = useState<KhoTpSubTab>("ton");
   const flowCounts = useFlowTabCounts(user);
   const [headerSeenTick, setHeaderSeenTick] = useState(0);
 
@@ -283,6 +290,83 @@ function SanXuatERPContent() {
           </div>
         </div>
 
+        {/* HÀNG 2 Ở TRÊN (ngay dưới Header xanh): Sub-tabs của khâu đang mở */}
+        {!isHaiDuongAccount && (tab === "soidet" || tab === "flow" || tab === "nhuomkho") && (() => {
+          const isNhuomKho = tab === "nhuomkho";
+          const scopeKey = isNhuomKho ? nhuomKhoStep : (soiDetStep === "soi" ? "soi" : "detmoc");
+          const items: Array<{ k: string; l: string; count: number }> = isNhuomKho
+            ? (nhuomKhoStep === "nhuom"
+                ? NHUOM_SUB_TABS.map((s) => ({
+                    k: s.k,
+                    l: s.l,
+                    count: s.k === "danhmucmau" ? 0 : (flowCounts.nhuom[s.k as keyof typeof flowCounts.nhuom] ?? 0),
+                  }))
+                : KHOTP_SUB_TABS.map((s) => ({
+                    k: s.k,
+                    l: s.l,
+                    count: flowCounts.khotp[s.k] ?? 0,
+                  })))
+            : (soiDetStep === "soi"
+                ? SOI_SUB_TABS.map((s) => ({ k: s.k, l: s.l, count: flowCounts.soi[s.k] ?? 0 }))
+                : DET_SUB_TABS.map((s) => ({ k: s.k, l: s.l, count: flowCounts.detmoc[s.k] ?? 0 })));
+          const activeSub = isNhuomKho
+            ? (nhuomKhoStep === "nhuom" ? nhuomSub : khotpSub)
+            : (soiDetStep === "soi" ? soiSub : detSub);
+          const onPick = (k: string, count: number) => {
+            markSubTabSeen(scopeKey, k, count, user?.email);
+            setHeaderSeenTick((v) => v + 1);
+            if (isNhuomKho) {
+              if (nhuomKhoStep === "nhuom") setNhuomSub(k as NhuomSubTab);
+              else setKhotpSub(k as KhoTpSubTab);
+            } else {
+              if (soiDetStep === "soi") setSoiSub(k as SoiSubTab);
+              else setDetSub(k as DetSubTab);
+            }
+          };
+
+          return (
+            <div
+              data-v={headerSeenTick}
+              className="flex flex-wrap sm:flex-nowrap overflow-x-auto no-scrollbar gap-1.5 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-sm"
+            >
+              {items.map((item) => {
+                const seen = getSubTabSeenCount(scopeKey, item.k, user?.email);
+                const hasUnread = item.count > 0 && item.count > seen && activeSub !== item.k;
+                const isAct = activeSub === item.k;
+                return (
+                  <button
+                    key={item.k}
+                    type="button"
+                    onClick={() => onPick(item.k, item.count)}
+                    className={`flex-1 shrink-0 rounded-xl py-2 px-3 text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                      isAct
+                        ? "bg-teal-700 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    }`}
+                  >
+                    <span>{item.l}</span>
+                    {item.count > 0 && (
+                      <span
+                        title={hasUnread ? `Có ${item.count - seen} lệnh mới — bấm để xem` : `${item.count} mục`}
+                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                          hasUnread
+                            ? "bg-rose-500 text-white shadow-sm ring-2 ring-rose-200 animate-pulse"
+                            : isAct
+                              ? "bg-white/20 text-white"
+                              : "bg-slate-200/90 text-slate-700"
+                        }`}
+                      >
+                        <Bell className={`w-2.5 h-2.5 ${hasUnread ? "animate-bounce" : ""}`} />
+                        <span>{item.count}</span>
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
+
         {/* Active Screen Content */}
         <div>
           {tab === "dashboard" && <Dashboard />}
@@ -298,10 +382,23 @@ function SanXuatERPContent() {
               onSoiSubChange={setSoiSub}
               detSub={detSub}
               onDetSubChange={setDetSub}
-              hideInnerSubTabs={isHaiDuongAccount}
+              hideInnerSubTabs
             />
           )}
-          {tab === "nhuomkho" && <FlowSimple user={user} group="nhuomkho" initialStep={resolvedStep} />}
+          {tab === "nhuomkho" && (
+            <FlowSimple
+              user={user}
+              group="nhuomkho"
+              initialStep={resolvedStep}
+              activeStep={nhuomKhoStep}
+              onStepChange={(s) => (s === "nhuom" || s === "khotp") && setNhuomKhoStep(s)}
+              nhuomSub={nhuomSub}
+              onNhuomSubChange={setNhuomSub}
+              khotpSub={khotpSub}
+              onKhotpSubChange={setKhotpSub}
+              hideInnerSubTabs={!isHaiDuongAccount}
+            />
+          )}
           {tab === "flow" && (
             <FlowSimple
               user={user}
@@ -313,7 +410,7 @@ function SanXuatERPContent() {
               onSoiSubChange={setSoiSub}
               detSub={detSub}
               onDetSubChange={setDetSub}
-              hideInnerSubTabs={isHaiDuongAccount}
+              hideInnerSubTabs
             />
           )}
           {tab === "kehoach" && <KeHoachSoiDetNhuomPanel onGoToFlow={() => handleSelectTab("soidet")} />}

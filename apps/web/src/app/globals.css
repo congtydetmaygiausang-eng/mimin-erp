@@ -366,4 +366,13 @@ html {
     background: rgba(14, 165, 233, 0.35);
     border-radius: 3px;
   }
+
+  /* Kiểu số đơn giản, thẳng hàng đều cột, số 0 tròn không gạch chéo */
+  .font-mono,
+  input[type="number"],
+  .tabular-nums {
+    font-family: var(--font-inter, "Inter"), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1, "zero" 0;
+  }
 }
