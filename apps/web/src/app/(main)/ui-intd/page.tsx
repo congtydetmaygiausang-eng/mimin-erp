@@ -18,7 +18,12 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { kiemTraTruocHoanThanh, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { getInTheuTarget, getInTheuTargetLabel, isCuttingStage, isInTheuStage } from "@/lib/production-stage-order";
 import { summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
-import { isNextStageNotStarted, prepareStageTransfer } from "@/lib/stage-transition";
+import {
+  getSupplementableMissingColorIndices,
+  isNextStageNotStarted,
+  prepareStageTransfer,
+  shouldIncludeCompletedPCForColorModal,
+} from "@/lib/stage-transition";
 import {
   isOrderEligibleForInTheu,
   pickPrimaryInTheuPC,
@@ -390,14 +395,28 @@ export default function UiInTheuPage() {
                           })()}
                           {tt === "hoan_thanh" && (() => {
                             const nextStageNotStarted = isNextStageNotStarted(lc, pc);
+                            const missingIndices = getSupplementableMissingColorIndices(lc, pc);
                             
                             return (
-                              <div className="flex-1 flex gap-2">
+                              <div className="flex-1 flex flex-wrap gap-2">
                                 <div className="flex-1 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-sm flex items-center justify-center gap-2">
                                   <CheckCircle2 className="w-4 h-4" />
                                   Xong {pc.soLuongHoanThanh ?? pc.soLuong ?? lc.tongSL} SP
                                   {pc.soLuongLoi > 0 && <span className="text-rose-500 text-xs ml-2">({pc.soLuongLoi} lỗi)</span>}
                                 </div>
+                                {missingIndices.length > 0 && lc.dsMau?.[missingIndices[0]] && (
+                                  <button
+                                    onClick={() => {
+                                      const idx = missingIndices[0]!;
+                                      const targetMau = lc.dsMau?.[idx];
+                                      if (targetMau) setSelectedMau({ lc, mau: targetMau, mauIdx: idx });
+                                    }}
+                                    className="px-3 py-1.5 bg-amber-500 border border-amber-600 text-white font-bold rounded-lg shadow-sm hover:bg-amber-600 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
+                                    title="Mở nhập bổ sung riêng các màu đang bằng 0 (giữ khóa bảo vệ màu khâu sau đang chạy)"
+                                  >
+                                    ✏️ Bổ sung màu thiếu ({missingIndices.length})
+                                  </button>
+                                )}
                                 {nextStageNotStarted && (
                                   <button
                                     onClick={() => {
@@ -440,7 +459,11 @@ export default function UiInTheuPage() {
           mauIndex={selectedMau.mauIdx}
           currentPCs={getIntdPC(selectedMau.lc).filter((pc: any) => {
             const st = resolveInTheuStageStatus(selectedMau.lc, pc);
-            return st === "cho_giao" || st === "dang_lam";
+            return (
+              st === "cho_giao" ||
+              st === "dang_lam" ||
+              (st === "hoan_thanh" && shouldIncludeCompletedPCForColorModal(selectedMau.lc, pc))
+            );
           })}
           onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}

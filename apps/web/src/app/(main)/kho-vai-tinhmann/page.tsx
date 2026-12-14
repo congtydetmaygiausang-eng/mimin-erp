@@ -128,6 +128,7 @@ export default function KhoVaiPage() {
   const [vaiImages, setVaiImages] = useState<Record<string, string>>({});
   const [vaiColorCodes, setVaiColorCodes] = useState<Record<string, { maMau?: string; maMauPTN?: string }>>({});
   const [danhMucFilter, setDanhMucFilter] = useState<"all" | "polomimin" | "manpj">("all");
+  const [danhMucSearch, setDanhMucSearch] = useState("");
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
   const [vaiMoc, setVaiMoc] = useState<LoVaiMoc[]>([]);
   // Form tạo mã vải mới — bind thật
@@ -166,6 +167,8 @@ export default function KhoVaiPage() {
           updateVaiInfo(uploadingVT, { imageUrl } as Partial<KhoVai>, { skipRemoteSync: true });
           setVaiImages(prev => ({ ...prev, [uploadingVT]: imageUrl }));
           setInventory(prev => prev.map(v => v.maVT === uploadingVT ? updatedVai : v));
+          setEditingDanhMucVai(prev => (prev && prev.maVT === uploadingVT ? updatedVai : prev));
+          setViewingVai(prev => (prev && prev.maVT === uploadingVT ? updatedVai : prev));
         }
         toast.success("Đã tải ảnh lên và lưu thành công (nén tự động)!");
       } catch (err) {
@@ -1592,74 +1595,96 @@ export default function KhoVaiPage() {
         {tab === "danhmuc" && (
           <div className="space-y-4">
             {/* Danh sách vải hiện có */}
-            <div className="card p-4">
+            <div className="card p-4 sm:p-5 overflow-hidden">
               {(() => {
                 const poloCount = inventory.filter(v => detectThuongHieuVai(v) !== "manpj").length;
                 const manpjCount = inventory.filter(v => detectThuongHieuVai(v) === "manpj").length;
+                const qDanhMuc = danhMucSearch.trim().toLowerCase();
+                const filteredDanhMuc = inventory.filter(v => {
+                  if (danhMucFilter !== "all" && detectThuongHieuVai(v) !== danhMucFilter) return false;
+                  if (!qDanhMuc) return true;
+                  const savedCode = vaiColorCodes[v.maVT] || {};
+                  const maMau = (v.maMau !== undefined && v.maMau !== "" ? v.maMau : savedCode.maMau || "").toLowerCase();
+                  const maMauPtn = (v.maMauPtn !== undefined && v.maMauPtn !== "" ? v.maMauPtn : savedCode.maMauPTN || "").toLowerCase();
+                  return (
+                    v.maVT.toLowerCase().includes(qDanhMuc) ||
+                    v.tenVT.toLowerCase().includes(qDanhMuc) ||
+                    (v.mauSac || "").toLowerCase().includes(qDanhMuc) ||
+                    maMau.includes(qDanhMuc) ||
+                    maMauPtn.includes(qDanhMuc)
+                  );
+                });
                 return (
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                        <Package className="w-4 h-4 text-teal-600" /> Danh sách mã vải ({inventory.length} loại)
-                      </h3>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setDanhMucFilter("all")}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${danhMucFilter === "all"
-                              ? "bg-slate-800 text-white border-slate-800 dark:bg-white dark:text-slate-900"
-                              : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
-                            }`}
-                        >
-                          Tất cả ({inventory.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDanhMucFilter("polomimin")}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${danhMucFilter === "polomimin"
-                              ? "bg-teal-600 text-white border-teal-600"
-                              : "bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800"
-                            }`}
-                        >
-                          👕 Polomimin ({poloCount})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDanhMucFilter("manpj")}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${danhMucFilter === "manpj"
-                              ? "bg-indigo-600 text-white border-indigo-600"
-                              : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800"
-                            }`}
-                        >
-                          👔 ManPJ ({manpjCount})
-                        </button>
+                  <>
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2 mr-1">
+                          <Package className="w-4 h-4 text-teal-600 shrink-0" />
+                          <span>Danh sách mã vải ({filteredDanhMuc.length}{filteredDanhMuc.length !== inventory.length ? `/${inventory.length}` : ""} loại)</span>
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setDanhMucFilter("all")}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${danhMucFilter === "all"
+                                ? "bg-slate-800 text-white border-slate-800 dark:bg-white dark:text-slate-900"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+                              }`}
+                          >
+                            Tất cả ({inventory.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDanhMucFilter("polomimin")}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${danhMucFilter === "polomimin"
+                                ? "bg-teal-600 text-white border-teal-600"
+                                : "bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800"
+                              }`}
+                          >
+                            👕 Polomimin ({poloCount})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDanhMucFilter("manpj")}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${danhMucFilter === "manpj"
+                                ? "bg-indigo-600 text-white border-indigo-600"
+                                : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800"
+                              }`}
+                          >
+                            👔 ManPJ ({manpjCount})
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="relative w-full lg:w-72 shrink-0">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={danhMucSearch}
+                          onChange={(e) => setDanhMucSearch(e.target.value)}
+                          placeholder="Tìm mã vải, tên, màu, mã PTN..."
+                          className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                        />
+                        {danhMucSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setDanhMucSearch("")}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                            aria-label="Xóa tìm kiếm"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
-                  </div>
-                );
-              })()}
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[1160px] text-sm">
-                  <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
-                    <tr>
-                      <th className="py-2 px-3 text-left">Mã vải</th>
-                      <th className="py-2 px-3 text-left">Tên vải</th>
-                      <th className="py-2 px-3 text-left">Màu</th>
-                      <th className="py-2 px-3 text-left">Mã màu</th>
-                      <th className="py-2 px-3 text-left">Mã màu (PTN)</th>
-                      <th className="py-2 px-3 text-right">Đơn giá</th>
-                      <th className="py-2 px-3 text-center">Phân loại</th>
-                      <th className="py-2 px-3 text-center">Ảnh</th>
-                      <th className="py-2 px-3 text-center">Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {inventory
-                      .filter(v => {
-                        if (danhMucFilter === "all") return true;
-                        return detectThuongHieuVai(v) === danhMucFilter;
-                      })
-                      .map(v => {
+
+                    {/* Mobile / Tablet Card View (< md) */}
+                    <div className="grid grid-cols-1 gap-2.5 md:hidden">
+                      {filteredDanhMuc.length === 0 ? (
+                        <div className="py-10 text-center text-xs text-slate-400">
+                          Không tìm thấy mã vải phù hợp.
+                        </div>
+                      ) : filteredDanhMuc.map(v => {
                         const savedCode = vaiColorCodes[v.maVT] || {};
                         const autoMaMau = (v.mauSac || "").match(/\b\d{2,4}[A-Z]?\b/i)?.[0] || "";
                         const baseMaMau = v.maMau !== undefined && v.maMau !== "" ? v.maMau : (savedCode.maMau ?? "");
@@ -1672,161 +1697,331 @@ export default function KhoVaiPage() {
                           (draftCode.maMau.trim() !== (v.maMau || "").trim() ||
                             draftCode.maMauPtn.trim() !== (v.maMauPtn || "").trim());
                         const isSavingCode = !!savingMauCodeSkus[v.maVT];
-                        const imgSrc = (v as KhoVaiWithImage).imageUrl || vaiImages[v.maVT];
+                        const imgSrc = vaiImages[v.maVT] || (v as KhoVaiWithImage).imageUrl;
+                        const isManPJ = detectThuongHieuVai(v) === "manpj";
+
                         return (
-                          <tr key={v.maVT} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
-                            <td className="py-2 px-3 font-mono text-xs text-teal-700 dark:text-teal-400 font-bold whitespace-nowrap">{v.maVT}</td>
-                            <td className="py-2 px-3 font-medium">{v.tenVT}</td>
-                            <td className="py-2 px-3 text-xs whitespace-nowrap">
-                              <span className="flex items-center gap-1.5">
-                                <span className="w-3 h-3 rounded-full border shrink-0" style={{ backgroundColor: getColorHex(v.mauSac) }} />
-                                {v.mauSac}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3">
-                              <input
-                                type="text"
-                                value={maMauVal}
-                                disabled={isSavingCode}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setDraftMauCodes((prev) => ({
-                                    ...prev,
-                                    [v.maVT]: {
-                                      maMau: val,
-                                      maMauPtn: prev[v.maVT]?.maMauPtn ?? baseMaMauPtn,
-                                    },
-                                  }));
-                                }}
-                                onBlur={() => {
-                                  void handleSaveMauCode(v);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    void handleSaveMauCode(v, {
-                                      maMau: (e.currentTarget as HTMLInputElement).value,
-                                      maMauPtn: maMauPTNVal,
-                                    });
-                                  }
-                                }}
-                                placeholder={autoMaMau || "VD: 063"}
-                                className="w-48 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:opacity-60"
-                                title="Nhập mã màu (Enter hoặc rời ô để lưu Supabase)"
-                              />
-                            </td>
-                            <td className="py-2 px-3">
-                              <input
-                                type="text"
-                                value={maMauPTNVal}
-                                disabled={isSavingCode}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setDraftMauCodes((prev) => ({
-                                    ...prev,
-                                    [v.maVT]: {
-                                      maMau: prev[v.maVT]?.maMau ?? baseMaMau,
-                                      maMauPtn: val,
-                                    },
-                                  }));
-                                }}
-                                onBlur={() => {
-                                  void handleSaveMauCode(v);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    void handleSaveMauCode(v, {
-                                      maMau: maMauVal,
-                                      maMauPtn: (e.currentTarget as HTMLInputElement).value,
-                                    });
-                                  }
-                                }}
-                                placeholder="VD: PTN-063"
-                                className="w-44 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-300 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 disabled:opacity-60"
-                                title="Nhập mã màu PTN / nhà nhuộm (Enter hoặc rời ô để lưu Supabase)"
-                              />
-                            </td>
-                            <td className="py-2 px-3 text-right text-xs font-bold whitespace-nowrap">{v.donGia.toLocaleString()}đ</td>
-                            <td className="py-2 px-3 text-center">
-                              {(() => {
-                                const isManPJ = detectThuongHieuVai(v) === "manpj";
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => handleToggleThuongHieu(v, e)}
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer hover:scale-105 active:scale-95 ${isManPJ
-                                        ? "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300"
-                                        : "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300"
-                                      }`}
-                                    title="Bấm để chuyển đổi phân loại"
-                                  >
-                                    {isManPJ ? "👔 ManPJ" : "👕 Polomimin"}
-                                  </button>
-                                );
-                              })()}
-                            </td>
-                            <td className="py-2 px-3 text-center">
-                              {imgSrc ? (
-                                <img src={imgSrc} className="w-8 h-8 rounded object-cover mx-auto cursor-pointer hover:scale-110 transition" alt={v.tenVT} onClick={() => setPreviewImage({ src: imgSrc, alt: v.tenVT })} />
-                              ) : (
-                                <span className="text-slate-300 text-xs">—</span>
-                              )}
-                            </td>
-                            <td className="py-2 px-3 text-center whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
-                                {(isCodeDirty || isSavingCode) && (
-                                  <button
-                                    type="button"
-                                    onMouseDown={(e) => e.preventDefault()}
-                                    onClick={() => void handleSaveMauCode(v)}
-                                    disabled={isSavingCode}
-                                    className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-60"
-                                    title="Lưu mã màu lên Supabase"
-                                  >
-                                    {isSavingCode ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                    )}
-                                    <span>Lưu</span>
-                                  </button>
+                          <div key={v.maVT} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 space-y-2.5 shadow-2xs">
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {imgSrc ? (
+                                  <img
+                                    src={imgSrc}
+                                    alt={v.tenVT}
+                                    onClick={() => setPreviewImage({ src: imgSrc, alt: v.tenVT })}
+                                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0 cursor-pointer"
+                                  />
+                                ) : (
+                                  <div
+                                    className="w-10 h-10 rounded-lg border border-slate-200 shrink-0"
+                                    style={{ backgroundColor: getColorHex(v.mauSac) }}
+                                  />
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => setViewingVai(v)}
-                                  className="px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
-                                  title={`Xem chi tiết mã vải ${v.maVT}`}
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Xem</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingDanhMucVai(v)}
-                                  className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
-                                  title={`Sửa thông tin mã vải ${v.maVT}`}
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  <span>Sửa</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeletingVai(v)}
-                                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
-                                  title={`Xóa mã vải ${v.maVT}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Xóa</span>
-                                </button>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-mono text-xs font-black text-teal-700 dark:text-teal-400">{v.maVT}</span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleToggleThuongHieu(v, e)}
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${isManPJ
+                                          ? "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300"
+                                          : "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300"
+                                        }`}
+                                    >
+                                      {isManPJ ? "👔 ManPJ" : "👕 Polomimin"}
+                                    </button>
+                                  </div>
+                                  <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">{v.tenVT}</div>
+                                  <div className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                    <span className="w-2.5 h-2.5 rounded-full border shrink-0" style={{ backgroundColor: getColorHex(v.mauSac) }} />
+                                    <span className="truncate">{v.mauSac}</span>
+                                  </div>
+                                </div>
                               </div>
-                            </td>
-                          </tr>
+                              <div className="text-right font-mono text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0">
+                                {v.donGia.toLocaleString("vi-VN")}đ
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <div className="text-[10px] font-bold text-slate-400 mb-0.5">Mã màu</div>
+                                <input
+                                  type="text"
+                                  value={maMauVal}
+                                  disabled={isSavingCode}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setDraftMauCodes((prev) => ({
+                                      ...prev,
+                                      [v.maVT]: {
+                                        maMau: val,
+                                        maMauPtn: prev[v.maVT]?.maMauPtn ?? baseMaMauPtn,
+                                      },
+                                    }));
+                                  }}
+                                  onBlur={() => void handleSaveMauCode(v)}
+                                  placeholder={autoMaMau || "VD: 063"}
+                                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-2 py-1 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 focus:bg-white focus:border-teal-500 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <div className="text-[10px] font-bold text-slate-400 mb-0.5">Mã màu (PTN)</div>
+                                <input
+                                  type="text"
+                                  value={maMauPTNVal}
+                                  disabled={isSavingCode}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setDraftMauCodes((prev) => ({
+                                      ...prev,
+                                      [v.maVT]: {
+                                        maMau: prev[v.maVT]?.maMau ?? baseMaMau,
+                                        maMauPtn: val,
+                                      },
+                                    }));
+                                  }}
+                                  onBlur={() => void handleSaveMauCode(v)}
+                                  placeholder="VD: PTN-063"
+                                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-2 py-1 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-300 focus:bg-white focus:border-violet-500 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                              {(isCodeDirty || isSavingCode) && (
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => void handleSaveMauCode(v)}
+                                  disabled={isSavingCode}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1"
+                                >
+                                  {isSavingCode ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />}
+                                  Lưu
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setViewingVai(v)}
+                                className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-[11px] inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3.5 h-3.5" /> Xem
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingDanhMucVai(v)}
+                                className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" /> Sửa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingVai(v)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" /> Xóa
+                              </button>
+                            </div>
+                          </div>
                         );
                       })}
-                  </tbody>
-                </table>
-              </div>
+                    </div>
+
+                    {/* Desktop Table View (>= md) */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="bg-slate-50/90 dark:bg-slate-800/80 text-slate-500 text-xs uppercase tracking-wider border-y border-slate-200/80 dark:border-slate-700">
+                          <tr>
+                            <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Mã vải</th>
+                            <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Tên vải</th>
+                            <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Màu</th>
+                            <th className="py-2.5 px-2.5 text-left whitespace-nowrap min-w-[165px]">Mã màu</th>
+                            <th className="py-2.5 px-2.5 text-left whitespace-nowrap min-w-[155px]">Mã màu (PTN)</th>
+                            <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Đơn giá</th>
+                            <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Phân loại</th>
+                            <th className="py-2.5 px-2 text-center whitespace-nowrap">Ảnh</th>
+                            <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {filteredDanhMuc.length === 0 ? (
+                            <tr>
+                              <td colSpan={9} className="py-10 text-center text-xs text-slate-400">
+                                Không tìm thấy mã vải phù hợp.
+                              </td>
+                            </tr>
+                          ) : filteredDanhMuc.map(v => {
+                            const savedCode = vaiColorCodes[v.maVT] || {};
+                            const autoMaMau = (v.mauSac || "").match(/\b\d{2,4}[A-Z]?\b/i)?.[0] || "";
+                            const baseMaMau = v.maMau !== undefined && v.maMau !== "" ? v.maMau : (savedCode.maMau ?? "");
+                            const baseMaMauPtn = v.maMauPtn !== undefined && v.maMauPtn !== "" ? v.maMauPtn : (savedCode.maMauPTN ?? "");
+                            const draftCode = draftMauCodes[v.maVT];
+                            const maMauVal = draftCode ? draftCode.maMau : baseMaMau;
+                            const maMauPTNVal = draftCode ? draftCode.maMauPtn : baseMaMauPtn;
+                            const isCodeDirty =
+                              !!draftCode &&
+                              (draftCode.maMau.trim() !== (v.maMau || "").trim() ||
+                                draftCode.maMauPtn.trim() !== (v.maMauPtn || "").trim());
+                            const isSavingCode = !!savingMauCodeSkus[v.maVT];
+                            const imgSrc = vaiImages[v.maVT] || (v as KhoVaiWithImage).imageUrl;
+                            return (
+                              <tr key={v.maVT} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors">
+                                <td className="py-2.5 px-2.5 font-mono text-xs text-teal-700 dark:text-teal-400 font-bold whitespace-nowrap align-middle">{v.maVT}</td>
+                                <td className="py-2.5 px-2.5 font-semibold text-xs text-slate-800 dark:text-slate-100 align-middle">{v.tenVT}</td>
+                                <td className="py-2.5 px-2.5 text-xs whitespace-nowrap align-middle">
+                                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+                                    <span className="w-3 h-3 rounded-full border border-slate-300/80 shrink-0" style={{ backgroundColor: getColorHex(v.mauSac) }} />
+                                    {v.mauSac}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-2.5 align-middle">
+                                  <input
+                                    type="text"
+                                    value={maMauVal}
+                                    disabled={isSavingCode}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setDraftMauCodes((prev) => ({
+                                        ...prev,
+                                        [v.maVT]: {
+                                          maMau: val,
+                                          maMauPtn: prev[v.maVT]?.maMauPtn ?? baseMaMauPtn,
+                                        },
+                                      }));
+                                    }}
+                                    onBlur={() => {
+                                      void handleSaveMauCode(v);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void handleSaveMauCode(v, {
+                                          maMau: (e.currentTarget as HTMLInputElement).value,
+                                          maMauPtn: maMauPTNVal,
+                                        });
+                                      }
+                                    }}
+                                    placeholder={autoMaMau || "VD: 063"}
+                                    className="w-full min-w-[150px] rounded-lg border border-slate-200/90 hover:border-slate-300 dark:border-slate-700 bg-slate-50/60 focus:bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:opacity-60 transition-colors"
+                                    title={maMauVal || "Nhập mã màu (Enter hoặc rời ô để lưu Supabase)"}
+                                  />
+                                </td>
+                                <td className="py-2 px-2.5 align-middle">
+                                  <input
+                                    type="text"
+                                    value={maMauPTNVal}
+                                    disabled={isSavingCode}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setDraftMauCodes((prev) => ({
+                                        ...prev,
+                                        [v.maVT]: {
+                                          maMau: prev[v.maVT]?.maMau ?? baseMaMau,
+                                          maMauPtn: val,
+                                        },
+                                      }));
+                                    }}
+                                    onBlur={() => {
+                                      void handleSaveMauCode(v);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void handleSaveMauCode(v, {
+                                          maMau: maMauVal,
+                                          maMauPtn: (e.currentTarget as HTMLInputElement).value,
+                                        });
+                                      }
+                                    }}
+                                    placeholder="VD: PTN-063"
+                                    className="w-full min-w-[140px] rounded-lg border border-slate-200/90 hover:border-slate-300 dark:border-slate-700 bg-slate-50/60 focus:bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-300 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 disabled:opacity-60 transition-colors"
+                                    title={maMauPTNVal || "Nhập mã màu PTN / nhà nhuộm (Enter hoặc rời ô để lưu Supabase)"}
+                                  />
+                                </td>
+                                <td className="py-2.5 px-2.5 text-right font-mono text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap tabular-nums align-middle">{v.donGia.toLocaleString("vi-VN")}đ</td>
+                                <td className="py-2.5 px-2.5 text-center whitespace-nowrap align-middle">
+                                  {(() => {
+                                    const isManPJ = detectThuongHieuVai(v) === "manpj";
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => handleToggleThuongHieu(v, e)}
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer hover:scale-105 active:scale-95 whitespace-nowrap ${isManPJ
+                                            ? "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300"
+                                            : "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300"
+                                          }`}
+                                        title="Bấm để chuyển đổi phân loại"
+                                      >
+                                        {isManPJ ? "👔 ManPJ" : "👕 Polomimin"}
+                                      </button>
+                                    );
+                                  })()}
+                                </td>
+                                <td className="py-2 px-2 text-center align-middle">
+                                  {imgSrc ? (
+                                    <img src={imgSrc} className="w-8 h-8 rounded-lg object-cover border border-slate-200/80 mx-auto cursor-pointer hover:scale-110 transition" alt={v.tenVT} onClick={() => setPreviewImage({ src: imgSrc, alt: v.tenVT })} />
+                                  ) : (
+                                    <span className="text-slate-300 text-xs">—</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-2.5 text-right whitespace-nowrap align-middle">
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    {(isCodeDirty || isSavingCode) && (
+                                      <button
+                                        type="button"
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => void handleSaveMauCode(v)}
+                                        disabled={isSavingCode}
+                                        className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-60"
+                                        title="Lưu mã màu lên Supabase"
+                                      >
+                                        {isSavingCode ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <CheckCircle2 className="w-3 h-3" />
+                                        )}
+                                        <span>Lưu</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => setViewingVai(v)}
+                                      className="px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
+                                      title={`Xem chi tiết mã vải ${v.maVT}`}
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      <span>Xem</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingDanhMucVai(v)}
+                                      className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
+                                      title={`Sửa thông tin mã vải ${v.maVT}`}
+                                    >
+                                      <Edit3 className="w-3 h-3" />
+                                      <span>Sửa</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeletingVai(v)}
+                                      className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
+                                      title={`Xóa mã vải ${v.maVT}`}
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>Xóa</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             {/* Form tạo mã vải mới */}
@@ -1916,6 +2111,26 @@ export default function KhoVaiPage() {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">Mã màu</label>
+                    <input
+                      type="text"
+                      className="input-field font-mono"
+                      placeholder="VD: 063 hoặc GSA-..."
+                      value={newVaiForm.maMau}
+                      onChange={(e) => setNewVaiForm(f => ({ ...f, maMau: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">Mã màu (PTN)</label>
+                    <input
+                      type="text"
+                      className="input-field font-mono"
+                      placeholder="VD: PTN-063"
+                      value={newVaiForm.maMauPtn}
+                      onChange={(e) => setNewVaiForm(f => ({ ...f, maMauPtn: e.target.value }))}
+                    />
+                  </div>
+                  <div>
                     <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">Đơn giá (đ/kg)</label>
                     <input
                       type="number"
@@ -1982,6 +2197,8 @@ export default function KhoVaiPage() {
                         maVT,
                         tenVT: newVaiForm.tenVT.trim(),
                         mauSac: newVaiForm.mauSac.trim(),
+                        maMau: newVaiForm.maMau.trim(),
+                        maMauPtn: newVaiForm.maMauPtn.trim(),
                         donGia: newVaiForm.donGia || 0,
                         tonToiThieu: 0,
                         loai: "Vải",
@@ -2025,10 +2242,10 @@ export default function KhoVaiPage() {
         {viewingVai && (() => {
           const savedCode = vaiColorCodes[viewingVai.maVT] || {};
           const autoMaMau = (viewingVai.mauSac || "").match(/\b\d{2,4}[A-Z]?\b/i)?.[0] || "";
-          const displayMaMau = viewingVai.maMau || savedCode.maMau || autoMaMau || "—";
-          const displayMaMauPtn = viewingVai.maMauPtn || savedCode.maMauPTN || "—";
+          const displayMaMau = (viewingVai.maMau !== undefined && viewingVai.maMau !== "" ? viewingVai.maMau : savedCode.maMau) || autoMaMau || "—";
+          const displayMaMauPtn = (viewingVai.maMauPtn !== undefined && viewingVai.maMauPtn !== "" ? viewingVai.maMauPtn : savedCode.maMauPTN) || "—";
           const isManPJ = detectThuongHieuVai(viewingVai) === "manpj";
-          const imgSrc = (viewingVai as KhoVaiWithImage).imageUrl || vaiImages[viewingVai.maVT];
+          const imgSrc = vaiImages[viewingVai.maVT] || (viewingVai as KhoVaiWithImage).imageUrl;
           return (
             <ResponsiveModal
               open={Boolean(viewingVai)}
@@ -2036,63 +2253,67 @@ export default function KhoVaiPage() {
               title={`Chi tiết mã vải ${viewingVai.maVT} — ${viewingVai.tenVT}`}
               maxWidth="xl"
             >
-              <div className="space-y-4 text-sm">
-                <div className="flex items-start gap-4">
+              <div className="p-5 sm:p-6 space-y-4 text-sm">
+                <div className="flex flex-col sm:flex-row items-start gap-4">
                   {imgSrc ? (
                     <img
                       src={imgSrc}
                       alt={viewingVai.tenVT}
                       onClick={() => setPreviewImage({ src: imgSrc, alt: viewingVai.tenVT })}
-                      className="w-24 h-24 rounded-xl object-cover border border-slate-200 shrink-0 cursor-pointer hover:opacity-90"
+                      className="w-24 h-24 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 cursor-pointer hover:opacity-90 shadow-xs"
                     />
                   ) : (
                     <div
-                      className="w-24 h-24 rounded-xl border border-slate-200 shrink-0"
+                      className="w-24 h-24 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0 shadow-xs"
                       style={{ backgroundColor: getColorHex(viewingVai.mauSac) }}
                     />
                   )}
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 flex-1 text-xs">
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Mã vải</div>
-                      <div className="font-mono font-bold text-teal-700 dark:text-teal-400">{viewingVai.maVT}</div>
+                  <div className="grid grid-cols-2 gap-x-5 gap-y-3 flex-1 min-w-0 w-full text-xs">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Mã vải</div>
+                      <div className="font-mono font-bold text-teal-700 dark:text-teal-400 mt-0.5">{viewingVai.maVT}</div>
                     </div>
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Phân loại</div>
-                      <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold border ${isManPJ ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-teal-50 text-teal-700 border-teal-200"}`}>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Phân loại</div>
+                      <span className={`inline-block mt-0.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isManPJ ? "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300" : "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300"}`}>
                         {isManPJ ? "👔 ManPJ" : "👕 Polomimin"}
                       </span>
                     </div>
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Tên vải</div>
-                      <div className="font-bold text-slate-900 dark:text-slate-100">{viewingVai.tenVT}</div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Tên vải</div>
+                      <div className="font-bold text-slate-900 dark:text-slate-100 mt-0.5 break-words">{viewingVai.tenVT}</div>
                     </div>
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Màu</div>
-                      <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
-                        <span className="w-3 h-3 rounded-full border shrink-0" style={{ backgroundColor: getColorHex(viewingVai.mauSac) }} />
-                        {viewingVai.mauSac}
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Màu</div>
+                      <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
+                        <span className="w-3 h-3 rounded-full border border-slate-300 shrink-0" style={{ backgroundColor: getColorHex(viewingVai.mauSac) }} />
+                        <span className="break-words">{viewingVai.mauSac}</span>
                       </div>
                     </div>
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Mã màu</div>
-                      <div className="font-mono font-bold text-slate-800 dark:text-slate-100">{displayMaMau}</div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Mã màu</div>
+                      <div className="font-mono font-bold text-slate-800 dark:text-slate-100 mt-0.5 break-all">{displayMaMau}</div>
                     </div>
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Mã màu (PTN)</div>
-                      <div className="font-mono font-bold text-violet-700 dark:text-violet-300">{displayMaMauPtn}</div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Mã màu (PTN)</div>
+                      <div className="font-mono font-bold text-violet-700 dark:text-violet-300 mt-0.5 break-all">{displayMaMauPtn}</div>
                     </div>
-                    <div className="col-span-2">
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">Đơn giá chốt vốn</div>
-                      <div className="font-bold text-emerald-700 dark:text-emerald-400">{viewingVai.donGia.toLocaleString("vi-VN")}đ/kg</div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Đơn giá chốt vốn</div>
+                      <div className="font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">{viewingVai.donGia.toLocaleString("vi-VN")}đ/kg</div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Tồn kho hiện tại</div>
+                      <div className="font-mono font-bold text-slate-800 dark:text-slate-100 mt-0.5">{(Number(viewingVai.tonKho) || 0).toLocaleString("vi-VN")} kg</div>
                     </div>
                   </div>
                 </div>
                 {viewingVai.ghiChu && (
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-xs text-slate-700 dark:text-slate-300">
-                    <b className="text-slate-500">Ghi chú:</b> {viewingVai.ghiChu}
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300">
+                    <b className="text-slate-500 dark:text-slate-400">Ghi chú:</b> {viewingVai.ghiChu}
                   </div>
                 )}
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => {
@@ -2100,7 +2321,7 @@ export default function KhoVaiPage() {
                       setViewingVai(null);
                       setEditingDanhMucVai(target);
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs inline-flex items-center gap-1.5"
+                    className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     Sửa mã vải
@@ -2112,7 +2333,7 @@ export default function KhoVaiPage() {
                       setViewingVai(null);
                       setDeletingVai(target);
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1.5"
+                    className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Xóa mã vải
@@ -2120,7 +2341,7 @@ export default function KhoVaiPage() {
                   <button
                     type="button"
                     onClick={() => setViewingVai(null)}
-                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs"
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200 font-bold text-xs cursor-pointer"
                   >
                     Đóng
                   </button>
@@ -2134,10 +2355,10 @@ export default function KhoVaiPage() {
         {editingDanhMucVai && (
           <DanhMucVaiEditModal
             vai={editingDanhMucVai}
-            imageSrc={(editingDanhMucVai as KhoVaiWithImage).imageUrl || vaiImages[editingDanhMucVai.maVT]}
+            imageSrc={vaiImages[editingDanhMucVai.maVT] || (editingDanhMucVai as KhoVaiWithImage).imageUrl}
             colorCode={{
-              maMau: editingDanhMucVai.maMau || vaiColorCodes[editingDanhMucVai.maVT]?.maMau,
-              maMauPTN: editingDanhMucVai.maMauPtn || vaiColorCodes[editingDanhMucVai.maVT]?.maMauPTN,
+              maMau: editingDanhMucVai.maMau !== undefined ? editingDanhMucVai.maMau : vaiColorCodes[editingDanhMucVai.maVT]?.maMau,
+              maMauPTN: editingDanhMucVai.maMauPtn !== undefined ? editingDanhMucVai.maMauPtn : vaiColorCodes[editingDanhMucVai.maVT]?.maMauPTN,
             }}
             onUploadImage={() => {
               setUploadingVT(editingDanhMucVai.maVT);
@@ -2153,6 +2374,7 @@ export default function KhoVaiPage() {
                 maMau: payload.maMau,
                 maMauPtn: payload.maMauPTN,
                 donGia: payload.donGia,
+                ghiChu: payload.ghiChu,
                 thuongHieu: payload.thuongHieu,
               };
               try {
@@ -2171,6 +2393,7 @@ export default function KhoVaiPage() {
                   maMau: payload.maMau,
                   maMauPtn: payload.maMauPTN,
                   donGia: payload.donGia,
+                  ghiChu: payload.ghiChu,
                   thuongHieu: payload.thuongHieu,
                 },
                 { skipRemoteSync: true }
@@ -3647,6 +3870,7 @@ function DanhMucVaiEditModal({
     maMau: string;
     maMauPTN: string;
     donGia: number;
+    ghiChu: string;
     thuongHieu: ThuongHieuVai;
   }) => Promise<void>;
   onClose: () => void;
@@ -3654,9 +3878,10 @@ function DanhMucVaiEditModal({
   const autoMaMau = (vai.mauSac || "").match(/\b\d{2,4}[A-Z]?\b/i)?.[0] || "";
   const [tenVT, setTenVT] = useState(vai.tenVT || "");
   const [mauSac, setMauSac] = useState(vai.mauSac || "");
-  const [maMau, setMaMau] = useState(colorCode.maMau ?? autoMaMau);
+  const [maMau, setMaMau] = useState(colorCode.maMau !== undefined ? colorCode.maMau : autoMaMau);
   const [maMauPTN, setMaMauPTN] = useState(colorCode.maMauPTN ?? "");
   const [donGia, setDonGia] = useState(String(vai.donGia ?? 0));
+  const [ghiChu, setGhiChu] = useState(vai.ghiChu || "");
   const [thuongHieu, setThuongHieu] = useState<ThuongHieuVai>(detectThuongHieuVai(vai));
   const [saving, setSaving] = useState(false);
 
@@ -3674,6 +3899,7 @@ function DanhMucVaiEditModal({
         maMau: maMau.trim(),
         maMauPTN: maMauPTN.trim(),
         donGia: Math.max(0, Number(donGia) || 0),
+        ghiChu: ghiChu.trim(),
         thuongHieu,
       });
     } finally {
@@ -3688,17 +3914,17 @@ function DanhMucVaiEditModal({
       title={`Sửa mã vải ${vai.maVT}`}
       maxWidth="lg"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 text-xs">
         <div className="flex items-center gap-4">
           {imageSrc ? (
             <img
               src={imageSrc}
               alt={tenVT}
-              className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0"
+              className="w-20 h-20 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 shadow-xs"
             />
           ) : (
             <div
-              className="w-20 h-20 rounded-xl border border-slate-200 shrink-0"
+              className="w-20 h-20 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0 shadow-xs"
               style={{ backgroundColor: getColorHex(mauSac) }}
             />
           )}
@@ -3710,14 +3936,14 @@ function DanhMucVaiEditModal({
             <button
               type="button"
               onClick={onUploadImage}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs"
+              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer"
             >
               📷 {imageSrc ? "Đổi ảnh vải" : "Tải ảnh vải"}
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <label className="block sm:col-span-2">
             <span className="font-bold text-slate-700 dark:text-slate-200">Tên vải *</span>
             <input
@@ -3781,13 +4007,24 @@ function DanhMucVaiEditModal({
             </span>
           </label>
 
+          <label className="block sm:col-span-2">
+            <span className="font-bold text-slate-700 dark:text-slate-200">Ghi chú</span>
+            <input
+              type="text"
+              value={ghiChu}
+              onChange={(e) => setGhiChu(e.target.value)}
+              placeholder="VD: Vải chính Polomimin..."
+              className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none"
+            />
+          </label>
+
           <div className="sm:col-span-2">
             <span className="font-bold text-slate-700 dark:text-slate-200">Phân loại</span>
             <div className="mt-1 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setThuongHieu("polomimin")}
-                className={`py-2 rounded-xl font-bold text-xs border transition ${thuongHieu === "polomimin"
+                className={`py-2 rounded-xl font-bold text-xs border transition cursor-pointer ${thuongHieu === "polomimin"
                     ? "bg-teal-600 text-white border-teal-600"
                     : "bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100"
                   }`}
@@ -3797,7 +4034,7 @@ function DanhMucVaiEditModal({
               <button
                 type="button"
                 onClick={() => setThuongHieu("manpj")}
-                className={`py-2 rounded-xl font-bold text-xs border transition ${thuongHieu === "manpj"
+                className={`py-2 rounded-xl font-bold text-xs border transition cursor-pointer ${thuongHieu === "manpj"
                     ? "bg-indigo-600 text-white border-indigo-600"
                     : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
                   }`}
@@ -3812,14 +4049,14 @@ function DanhMucVaiEditModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold text-xs hover:bg-slate-50"
+            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-50 cursor-pointer"
           >
             Hủy
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="px-5 py-2 rounded-xl bg-teal-600 text-white font-bold text-xs hover:bg-teal-700 disabled:opacity-50"
+            className="px-5 py-2 rounded-xl bg-teal-600 text-white font-bold text-xs hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
           >
             {saving ? "Đang lưu..." : "✓ Lưu thay đổi"}
           </button>

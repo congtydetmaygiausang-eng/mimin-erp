@@ -15,7 +15,11 @@ import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
 import { computeToCatMetrics, resolveToCatStageStatus, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
 import { buildForwardToInTheuWarning } from "@/lib/in-theu-logic";
 import { canRevertForwardToLenhCat, describeRevertForwardAction, executeRevertForwardOrder, hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
-import { prepareStageTransfer } from "@/lib/stage-transition";
+import {
+  getSupplementableMissingColorIndices,
+  prepareStageTransfer,
+  shouldIncludeCompletedPCForColorModal,
+} from "@/lib/stage-transition";
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { ConfirmDialog, LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
@@ -615,26 +619,41 @@ export default function CongViecCatPage() {
                       const pcIdx = lc.phanCong?.findIndex((p: any) => p.id === pc.id);
                       const nextStage = pcIdx !== -1 ? lc.phanCong?.[pcIdx + 1] : undefined;
                       const nextStageNotStarted = !nextStage || !nextStage.trangThaiCD || nextStage.trangThaiCD === "cho_giao";
+                      const missingIndices = pc ? getSupplementableMissingColorIndices(lc, pc) : [];
 
                       return (
-                        <div className="w-full py-2 px-3 rounded-xl bg-emerald-50/80 text-sm border border-emerald-200 flex items-center justify-between gap-2 shadow-sm">
+                        <div className="w-full py-2 px-3 rounded-xl bg-emerald-50/80 text-sm border border-emerald-200 flex flex-wrap items-center justify-between gap-2 shadow-sm">
                           <div className="flex flex-col justify-center gap-0.5">
                             <div className="font-bold text-emerald-700 flex items-center gap-1.5">
                               <CheckCircle2 className="w-4 h-4" /> Đã cắt xong {pc?.soLuongHoanThanh || lc.tongSL} SP
                             </div>
                             {pc?.soLuongLoi > 0 && <div className="text-rose-500 text-[11px] font-semibold pl-5">({pc.soLuongLoi} lỗi)</div>}
                           </div>
-                          {nextStageNotStarted && (
-                            <button
-                              onClick={() => {
-                                capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
-                                toast.info("Đã mở lại khâu Cắt. Bạn có thể bấm vào 'Size...' ở trên để sửa số lượng, sau đó bấm Hoàn thành lại.");
-                              }}
-                              className="px-3 py-1.5 bg-white border border-emerald-200 text-emerald-600 font-bold rounded-lg shadow-sm hover:bg-emerald-100 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
-                            >
-                              ✏️ Sửa SL
-                            </button>
-                          )}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {missingIndices.length > 0 && lc.dsMau?.[missingIndices[0]] && (
+                              <button
+                                onClick={() => {
+                                  const idx = missingIndices[0]!;
+                                  const targetMau = lc.dsMau?.[idx];
+                                  if (targetMau) setSelectedMau({ lc, mau: targetMau, mauIdx: idx });
+                                }}
+                                className="px-3 py-1.5 bg-amber-500 border border-amber-600 text-white font-bold rounded-lg shadow-sm hover:bg-amber-600 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
+                              >
+                                ✏️ Bổ sung màu thiếu ({missingIndices.length})
+                              </button>
+                            )}
+                            {nextStageNotStarted && (
+                              <button
+                                onClick={() => {
+                                  capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
+                                  toast.info("Đã mở lại khâu Cắt. Bạn có thể bấm vào 'Size...' ở trên để sửa số lượng, sau đó bấm Hoàn thành lại.");
+                                }}
+                                className="px-3 py-1.5 bg-white border border-emerald-200 text-emerald-600 font-bold rounded-lg shadow-sm hover:bg-emerald-100 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
+                              >
+                                ✏️ Sửa SL
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })()}
@@ -753,7 +772,13 @@ export default function CongViecCatPage() {
           mauIndex={selectedMau.mauIdx}
           currentPCs={(() => {
             const pc = getPhanCongCat(selectedMau.lc) as any;
-            return pc && (!pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam") ? [pc] : [];
+            return pc &&
+              (!pc.trangThaiCD ||
+                pc.trangThaiCD === "cho_giao" ||
+                pc.trangThaiCD === "dang_lam" ||
+                shouldIncludeCompletedPCForColorModal(selectedMau.lc, pc))
+              ? [pc]
+              : [];
           })()}
           onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}

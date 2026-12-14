@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 import { countStageWaitingQC, summarizeStageKpiCounts } from "./lenh-cat-complete";
 import { previousProductionStages } from "./production-stage-order";
-import { filterMeaningfulStageColorEntries } from "./stage-color-input";
+import { applyStageColorEntries, filterMeaningfulStageColorEntries } from "./stage-color-input";
 import {
   buildDownstreamInitialInputsFromPrereq,
   buildMayInitialInputsFromPrereq,
   canStageTransferReady,
+  getStageColorEditState,
+  getStageMissingSupplementInfo,
+  getSupplementableMissingColorIndices,
   isNextStageNotStarted,
   prepareStageTransfer,
+  shouldIncludeCompletedPCForColorModal,
 } from "./stage-transition";
 
 function makeStage(
@@ -353,4 +357,182 @@ test("7. filterMeaningfulStageColorEntries skips untouched zero-output sibling (
     tenMau: "XANH NHỚT 009",
   });
   assert.deepEqual(filteredBothEdited.map((e) => e.pcId), ["may_ao", "may_quan"]);
+});
+
+test("8. Phuong an 1: hoan_thanh stage unlocks missing/zero colors when downstream only entered earlier colors and locks running colors", () => {
+  const sizes216 = [
+    { size: "L", sl: 54 },
+    { size: "XL", sl: 54 },
+    { size: "2XL", sl: 54 },
+    { size: "3XL", sl: 54 },
+  ];
+  const colorNames = ["TRẮNG", "XANH ĐEN CM", "RÊU 036", "ĐEN CM 030", "KEM 029"];
+  const dsMau = colorNames.map((ten, idx) => ({
+    ten,
+    maVai: `VAI-0${idx + 1}`,
+    dinhMuc: 0.25,
+    ghiChu: "",
+    img: "",
+    slDuKien: 216,
+    slThucTe: 216,
+    phanBoSize: sizes216.map((s) => ({ ...s })),
+    tyLeSizeChiTiet: {
+      cat: sizes216.map((s) => ({ ...s })),
+      ...(idx < 3
+        ? {
+            in_theu_ao: sizes216.map((s) => ({ ...s })),
+            may_ao: sizes216.map((s) => ({ ...s })),
+          }
+        : {}),
+    },
+  })) as unknown as MauVai[];
+
+  const inAo = makeStage("in_theu_ao", "In/Thêu", {
+    trangThaiCD: "hoan_thanh",
+    donGia: 5000,
+    soLuong: 1080,
+    soLuongHoanThanh: 648,
+    soLuongDatCuoi: 648,
+    soLuongLoi: 432,
+    thanhTien: 648 * 5000,
+    daThanhToan: 1000000,
+    conLai: 648 * 5000 - 1000000,
+    chiTietMau: colorNames.map((mau, idx) => ({
+      mau,
+      mauIdx: idx,
+      soLuongNhan: 216,
+      soLuongDat: idx < 3 ? 216 : 0,
+      soLuongLoi: idx < 3 ? 0 : 216,
+    })),
+  });
+
+  const mayAo = makeStage("may_ao", "May áo", {
+    trangThaiCD: "dang_lam",
+    chiTietMau: colorNames.slice(0, 3).map((mau, idx) => ({
+      mau,
+      mauIdx: idx,
+      soLuongNhan: 216,
+      soLuongDat: 216,
+      soLuongLoi: 0,
+    })),
+  });
+
+  const order = makeOrder({
+    tongSL: 1080,
+    tongSLThucTe: 1080,
+    dsMau,
+    phanCong: [
+      makeStage("cat", "Cắt", {
+        trangThaiCD: "hoan_thanh",
+        chiTietMau: colorNames.map((mau, idx) => ({
+          mau,
+          mauIdx: idx,
+          soLuongNhan: 216,
+          soLuongDat: 216,
+          soLuongLoi: 0,
+        })),
+      }),
+      inAo,
+      mayAo,
+    ],
+  });
+
+  // Màu đã có ở Tổ May phải bị khóa bảo vệ; màu 3,4 (0 ở In/Thêu & chưa có ở May) phải mở bổ sung
+  const trangState = getStageColorEditState({ lc: order, pc: inAo, mau: dsMau[0]!, mauIdx: 0 });
+  assert.equal(trangState.editable, false);
+  assert.equal(trangState.mode, "locked_downstream");
+
+  const denState = getStageColorEditState({ lc: order, pc: inAo, mau: dsMau[3]!, mauIdx: 3 });
+  assert.equal(denState.editable, true);
+  assert.equal(denState.mode, "supplement_missing");
+
+  assert.deepEqual(getSupplementableMissingColorIndices(order, inAo), [3, 4]);
+  assert.equal(shouldIncludeCompletedPCForColorModal(order, inAo), true);
+  assert.deepEqual(getStageMissingSupplementInfo(order, [inAo]), {
+    count: 2,
+    missingIndices: [3, 4],
+    firstMissingIdx: 3,
+    missingColorNames: ["ĐEN CM 030", "KEM 029"],
+  });
+
+  // Lưu bổ sung 2 màu thiếu -> giữ nguyên trạng thái hoan_thanh, cộng lại SL hoàn thành/lỗi/thành tiền và Tổ May nhận ngay SL!
+  const supplemented = applyStageColorEntries(order, [
+    {
+      pcId: "in_theu_ao",
+      mauIdx: 3,
+      data: {
+        mau: "ĐEN CM 030",
+        mauIdx: 3,
+        soLuongNhan: 216,
+        soLuongDat: 216,
+        soLuongLoi: 0,
+        sizes: sizes216.map((s) => ({ ...s })),
+      },
+    },
+    {
+      pcId: "in_theu_ao",
+      mauIdx: 4,
+      data: {
+        mau: "KEM 029",
+        mauIdx: 4,
+        soLuongNhan: 216,
+        soLuongDat: 216,
+        soLuongLoi: 0,
+        sizes: sizes216.map((s) => ({ ...s })),
+      },
+    },
+  ]).lc;
+
+  const updatedInAo = supplemented.phanCong.find((p) => p.id === "in_theu_ao")!;
+  assert.equal(updatedInAo.trangThaiCD, "hoan_thanh");
+  assert.equal(updatedInAo.soLuongHoanThanh, 1080);
+  assert.equal(updatedInAo.soLuongDatCuoi, 1080);
+  assert.equal(updatedInAo.soLuongLoi, 0);
+  assert.equal(updatedInAo.thanhTien, 1080 * 5000);
+  assert.equal(updatedInAo.conLai, 1080 * 5000 - 1000000);
+  assert.deepEqual(getSupplementableMissingColorIndices(supplemented, updatedInAo), []);
+  assert.equal(shouldIncludeCompletedPCForColorModal(supplemented, updatedInAo), false);
+
+  const mayDenPrefill = buildMayInitialInputsFromPrereq({
+    lc: supplemented,
+    mau: supplemented.dsMau[3]!,
+    mauIdx: 3,
+    pc: mayAo,
+    templateSizes: sizes216.map((s) => ({ size: s.size, sl: 0 })),
+  });
+  assert.equal(mayDenPrefill.slNhan, 216);
+  assert.deepEqual(mayDenPrefill.sizes, sizes216);
+
+  // Nếu khâu sau ĐÃ nhập màu ĐEN CM 030 hoặc đã chốt cho_qc/hoan_thanh -> khóa bảo vệ ngay cả khi màu đó còn 0
+  const mayAlreadyStartedDen: LenhCat = {
+    ...order,
+    phanCong: order.phanCong.map((p) =>
+      p.id === "may_ao"
+        ? {
+            ...p,
+            chiTietMau: [
+              ...(p.chiTietMau || []),
+              { mau: "ĐEN CM 030", mauIdx: 3, soLuongNhan: 216, soLuongDat: 50, soLuongLoi: 166 },
+            ],
+          }
+        : p
+    ),
+  };
+  const denLockedByDownstream = getStageColorEditState({
+    lc: mayAlreadyStartedDen,
+    pc: inAo,
+    mau: dsMau[3]!,
+    mauIdx: 3,
+  });
+  assert.equal(denLockedByDownstream.editable, false);
+  assert.equal(denLockedByDownstream.mode, "locked_downstream");
+  assert.deepEqual(getSupplementableMissingColorIndices(mayAlreadyStartedDen, inAo), [4]);
+
+  const mayAlreadyFinished: LenhCat = {
+    ...order,
+    phanCong: order.phanCong.map((p) =>
+      p.id === "may_ao" ? { ...p, trangThaiCD: "cho_qc" } : p
+    ),
+  };
+  assert.deepEqual(getSupplementableMissingColorIndices(mayAlreadyFinished, inAo), []);
 });

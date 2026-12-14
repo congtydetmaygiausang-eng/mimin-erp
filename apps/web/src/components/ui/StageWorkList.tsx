@@ -23,7 +23,7 @@ import {
 } from "@/lib/in-theu-logic";
 import { useSession } from "@/components/session-provider";
 import { isOrderStageCompleted } from "@/lib/lenh-cat-complete";
-import { canStageTransferReady } from "@/lib/stage-transition";
+import { canStageTransferReady, getStageMissingSupplementInfo } from "@/lib/stage-transition";
 import { computeStageColorEntryProgress } from "@/lib/stage-color-progress";
 import { toast } from "sonner";
 
@@ -445,8 +445,14 @@ export function StageWorkList({
       }
       if (!onColorClick) return;
       const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : undefined;
+      const missingInfo = stage === "qc" ? null : getStageMissingSupplementInfo(lc, checkPCs);
       const progress = computeStageColorEntryProgress({ lc, stage, checkPCs });
-      const targetIdx = progress.firstUnenteredIdx >= 0 ? progress.firstUnenteredIdx : 0;
+      const targetIdx =
+        missingInfo && missingInfo.firstMissingIdx >= 0
+          ? missingInfo.firstMissingIdx
+          : progress.firstUnenteredIdx >= 0
+          ? progress.firstUnenteredIdx
+          : 0;
       const targetMau = lc.dsMau?.[targetIdx] || lc.dsMau?.[0];
       if (targetMau) onColorClick(lc, targetMau, targetIdx);
     },
