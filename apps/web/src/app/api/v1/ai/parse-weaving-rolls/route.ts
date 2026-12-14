@@ -24,11 +24,10 @@ Hãy đọc kỹ hình ảnh phiếu đính kèm (có thể có nhiều cột, b
   "ghiChu": "ghi chú ngắn gọn nếu thấy (ví dụ mã lô, ngày cân, xưởng dệt)"
 }
 Quy tắc bắt buộc:
-- Đọc ĐẦY ĐỦ TẤT CẢ các cây/cuộn trên phiếu theo thứ tự từ trái sang phải, trên xuống dưới (kể cả khi trên ảnh có nhiều khung bảng tách rời nhau ở trên và dưới). KHÔNG bỏ sót cây nào.
-- Nhận diện bảng ô lưới số lượng: mỗi ô chứa số thập phân dạng ~10.0 đến ~40.0 (ví dụ: 20.1, 20.5, 21.0, 21.3, 19.8...) CHÍNH LÀ 1 cây vải với số kg tương ứng — KHÔNG nhầm thành mã cây, số thứ tự hay ngày tháng. Bỏ qua các ô trống.
-- Số thập phân dùng dấu chấm (ví dụ "20,5" -> 20.5, "21,0" -> 21.0).
-- Nếu phiếu chỉ có các con số kg trong bảng ô lưới mà không ghi STT thì tự đánh stt tăng dần từ 1.
-- Nếu phiếu ghi cả tổng cộng (Tổng, Cộng, Total) ở cuối hàng/cột thì KHÔNG đưa số tổng cộng đó vào danhSachCay.
+- Đọc ĐẦY ĐỦ TẤT CẢ các cây/cuộn trên phiếu theo thứ tự từ trái sang phải, trên xuống dưới (kể cả khi trên ảnh có nhiều khung bảng tách rời nhau hoặc 1 bảng chia nhiều cột máy song song như "M2 - 14 cây" | "M10 - 14 cây": đọc hết toàn bộ cột M2 rồi đọc tiếp toàn bộ cột M10). KHÔNG bỏ sót cây nào.
+- Nhận diện bảng ô lưới số lượng: mỗi ô chứa cụm số thập phân 3 chữ số dạng ~10,0 đến ~40,0 (ví dụ: 19,4, 21,4, 21,3, 21,2, 20.1, 20.5...) — hoặc viết liền 3 chữ số kiểu 194, 214 trong cột cân nặng — CHÍNH LÀ 1 cây vải với số kg tương ứng (19.4 kg, 21.4 kg...). KHÔNG nhầm cột STT (01, 02... 14), tên máy (M2, M10), SĐT, năm (2026) hay ngày tháng vào danhSachCay. Bỏ qua các ô trống.
+- Số thập phân luôn xuất ra dạng dấu chấm (ví dụ "19,4" -> 19.4, "21,4" -> 21.4, "21,3" -> 21.3). Nếu viết liền 3 chữ số trong ô cân cây vải (ví dụ "194", "214") thì quy đổi thành 19.4, 21.4.
+- Nếu phiếu ghi cả tổng từng cột hoặc tổng cộng (Tổng, TỔNG, Cộng, Total, 298,1 kg, 297,0 kg, 595,1 kg) ở cuối hàng/cột thì KHÔNG đưa số tổng cộng đó vào danhSachCay.
 - Tính soCayMoc = số phần tử trong danhSachCay (nếu không liệt kê từng cây mà chỉ ghi tổng số cây trên phiếu thì điền số đó).
 - Tính tongKgMoc = tổng kg của toàn bộ danhSachCay (làm tròn 2 chữ số thập phân; nếu không có danhSachCay thì điền tổng kg ghi trên phiếu).`;
 
@@ -73,12 +72,19 @@ function normalizeParsedJson(rawText: string): ParsedWeavingRollsResult | null {
   };
 
   const rawList = Array.isArray(parsed.danhSachCay) ? parsed.danhSachCay : [];
+  const normalizeRollKg = (val: number) => {
+    // Nếu AI đọc nhầm 3 chữ số không dấu phẩy (VD: "19,4" -> 194, "21,4" -> 214)
+    if (Number.isInteger(val) && val >= 100 && val <= 450) {
+      return Math.round((val / 10) * 100) / 100;
+    }
+    return Math.round(val * 100) / 100;
+  };
   const danhSachCay: ParsedWeavingRollItem[] = [];
   rawList.forEach((entry, idx) => {
     if (typeof entry === "number" || typeof entry === "string") {
       const kg = toNum(entry, 0);
       if (kg > 0) {
-        danhSachCay.push({ stt: idx + 1, kg: Math.round(kg * 100) / 100 });
+        danhSachCay.push({ stt: idx + 1, kg: normalizeRollKg(kg) });
       }
       return;
     }
@@ -87,7 +93,7 @@ function normalizeParsedJson(rawText: string): ParsedWeavingRollsResult | null {
       const kg = toNum(rec.kg ?? rec.weight ?? rec.soKg, 0);
       if (kg > 0) {
         const stt = Math.max(1, Math.round(toNum(rec.stt, idx + 1)));
-        danhSachCay.push({ stt, kg: Math.round(kg * 100) / 100 });
+        danhSachCay.push({ stt, kg: normalizeRollKg(kg) });
       }
     }
   });
