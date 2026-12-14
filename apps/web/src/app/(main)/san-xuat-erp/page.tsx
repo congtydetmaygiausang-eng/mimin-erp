@@ -2,7 +2,9 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Factory, Bell } from "lucide-react";
+import { Factory, Bell, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { supabase as sb } from "@/lib/supabase/client";
 import { useSession } from "@/components/session-provider";
 import { TABS, type Tab } from "./data";
 import { Dashboard } from "./components/Dashboard";
@@ -87,19 +89,33 @@ function SanXuatERPContent() {
       String(user.name || "").toLowerCase().includes("hai duong")
     )
   );
+  const isThaiThanhAccount = Boolean(
+    user && (
+      String(user.email || "").toLowerCase().includes("thaithanh") ||
+      String((user as any).maNV || (user as any).ma_nv || "").toUpperCase() === "NCC-004" ||
+      String(user.name || "").toLowerCase().includes("thái thành") ||
+      String(user.name || "").toLowerCase().includes("thai thanh")
+    )
+  );
   const hiddenTabsForRestricted: Tab[] = isHaiDuongAccount
-    ? ["dashboard", "nhuomkho", "kehoach", "congno", "baocao", "master"]
-    : ["congno", "master"];
+    ? ["dashboard", "nhuomkho", "kehoach", "congno", "baocao", "master", "nhapmocncc"]
+    : isThaiThanhAccount
+      ? ["dashboard", "soidet", "kehoach", "congno", "baocao", "master"]
+      : ["congno", "master"];
   const visibleTabs = isHaiDuongAccount
     ? TABS.filter((t) => t.key === "soidet")
-    : isRestrictedSoiDetNhuom
-      ? TABS.filter((t) => !hiddenTabsForRestricted.includes(t.key))
-      : TABS;
+    : isThaiThanhAccount
+      ? TABS.filter((t) => t.key === "nhuomkho" || t.key === "nhapmocncc")
+      : isRestrictedSoiDetNhuom
+        ? TABS.filter((t) => !hiddenTabsForRestricted.includes(t.key))
+        : TABS;
 
   const tabParam = searchParams.get("tab") as Tab | null;
   const validTabs: Tab[] = isHaiDuongAccount
     ? ["soidet", "flow"]
-    : [...visibleTabs.map((t) => t.key), "flow"];
+    : isThaiThanhAccount
+      ? ["nhuomkho", "nhapmocncc"]
+      : [...visibleTabs.map((t) => t.key), "flow"];
   const stepParam = searchParams.get("step");
   const validSteps = ["soi", "detmoc", "nhuom", "khotp"] as const;
   type StepKey = (typeof validSteps)[number];
@@ -109,11 +125,13 @@ function SanXuatERPContent() {
       : undefined;
   const initialTab: Tab = isHaiDuongAccount
     ? "soidet"
-    : tabParam && validTabs.includes(tabParam)
-      ? (tabParam === "flow" ? "soidet" : tabParam)
-      : isRestrictedSoiDetNhuom
-        ? "soidet"
-        : "dashboard";
+    : isThaiThanhAccount
+      ? (tabParam === "nhapmocncc" ? "nhapmocncc" : "nhuomkho")
+      : tabParam && validTabs.includes(tabParam)
+        ? (tabParam === "flow" ? "soidet" : tabParam)
+        : isRestrictedSoiDetNhuom
+          ? "soidet"
+          : "dashboard";
 
   const [tab, setTab] = useState<Tab>(initialTab);
   const [soiDetStep, setSoiDetStep] = useState<"soi" | "detmoc">(resolvedStep === "detmoc" ? "detmoc" : "soi");
@@ -124,6 +142,60 @@ function SanXuatERPContent() {
   const [khotpSub, setKhotpSub] = useState<KhoTpSubTab>("ton");
   const flowCounts = useFlowTabCounts(user);
   const [headerSeenTick, setHeaderSeenTick] = useState(0);
+  const [resettingAll, setResettingAll] = useState(false);
+
+  const handleResetAllOrders = async () => {
+    if (user?.role !== "admin") return;
+    if (
+      !window.confirm(
+        "⚠️ XÓA TOÀN BỘ DỮ LIỆU LỆNH SỢI · DỆT · NHUỘM?\n\nThao tác này sẽ xóa sạch: Lệnh dệt nhuộm, Màu nhuộm theo lệnh, Công nợ gia công, Kế hoạch sợi, Kho sợi & Lịch sử giao dịch sợi.\n(Danh mục 33 mã màu vải & Danh bạ NCC vẫn được giữ nguyên)\n\nAnh chắc chắn muốn đưa về bảng trống?"
+      )
+    ) {
+      return;
+    }
+    setResettingAll(true);
+    const tid = toast.loading("Đang xóa toàn bộ dữ liệu lệnh để làm sạch bảng...");
+    try {
+      if (sb) {
+        await sb.from("cong_no_gia_cong_vai").delete().neq("id", "___NONE___");
+        await sb.from("lenh_nhuom_mau").delete().neq("id", "___NONE___");
+        await sb.from("lenh_det_nhuom").delete().neq("id", "___NONE___");
+        await sb.from("ke_hoach_soi").delete().neq("id", "___NONE___");
+        await sb.from("giao_dich_kho").delete().ilike("loai_kho", "%soi%");
+        await sb.from("kho").delete().ilike("loai", "%soi%");
+      }
+      if (typeof window !== "undefined") {
+        const staticKeys = [
+          "mimin_nhuom_da_xong_ids",
+          "mimin_kiem_tra_moc_map",
+          "mimin_kiem_tra_vai_tp_map",
+          "mimin_da_nhap_kho_vai_ids",
+          "mimin_xac_nhan_giao_hang_ids",
+          "mimin_cong_no_paid_map",
+          "mimin_loi_roll_details",
+          "mimin_moc_ncc_drafts",
+        ];
+        for (const k of staticKeys) localStorage.removeItem(k);
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const key = localStorage.key(i);
+          if (
+            key &&
+            (key.startsWith("mimin_subtab_seen_") || key.startsWith("mimin_nhuom_phieu_img_"))
+          ) {
+            localStorage.removeItem(key);
+          }
+        }
+        window.dispatchEvent(new Event("mimin:loi-updated"));
+        window.dispatchEvent(new Event("mimin:flow-updated"));
+      }
+      toast.success("✅ Đã xóa sạch toàn bộ lệnh — bảng đã trở về trống!", { id: tid });
+      setTimeout(() => window.location.reload(), 600);
+    } catch (e: any) {
+      toast.error(`Lỗi làm sạch dữ liệu: ${e?.message || "Không xác định"}`, { id: tid });
+    } finally {
+      setResettingAll(false);
+    }
+  };
 
   useEffect(() => {
     if (isHaiDuongAccount) {
@@ -133,16 +205,25 @@ function SanXuatERPContent() {
       }
       return;
     }
+    if (isThaiThanhAccount) {
+      const target: Tab = tabParam === "nhapmocncc" ? "nhapmocncc" : "nhuomkho";
+      if (tab !== target) setTab(target);
+      if (tabParam && tabParam !== "nhuomkho" && tabParam !== "nhapmocncc") {
+        router.replace("/san-xuat-erp?tab=nhuomkho");
+      }
+      return;
+    }
     if (tabParam && validTabs.includes(tabParam)) {
       setTab(tabParam === "flow" ? "soidet" : tabParam);
     } else if (isRestrictedSoiDetNhuom && hiddenTabsForRestricted.includes(tab)) {
       setTab("soidet");
       router.replace("/san-xuat-erp?tab=soidet");
     }
-  }, [tabParam, isRestrictedSoiDetNhuom, isHaiDuongAccount]);
+  }, [tabParam, isRestrictedSoiDetNhuom, isHaiDuongAccount, isThaiThanhAccount]);
 
   const handleSelectTab = (selectedTab: Tab) => {
     if (isHaiDuongAccount && selectedTab !== "soidet") return;
+    if (isThaiThanhAccount && selectedTab !== "nhuomkho" && selectedTab !== "nhapmocncc") return;
     if (isRestrictedSoiDetNhuom && hiddenTabsForRestricted.includes(selectedTab)) return;
     setTab(selectedTab);
     router.replace(`/san-xuat-erp?tab=${selectedTab}`);
@@ -173,9 +254,26 @@ function SanXuatERPContent() {
               <span className="px-3 py-1.5 rounded-xl bg-white/15 border border-white/20 text-xs font-bold text-teal-50 backdrop-blur-sm">
                 Chuỗi Vải · Real-time Sync
               </span>
+              {user?.role === "admin" && !isHaiDuongAccount && !isThaiThanhAccount && (
+                <button
+                  type="button"
+                  disabled={resettingAll}
+                  onClick={() => void handleResetAllOrders()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/85 hover:bg-rose-600 border border-rose-300/40 text-[11px] font-bold text-white shadow-sm backdrop-blur-sm transition cursor-pointer disabled:opacity-50"
+                  title="Xóa sạch toàn bộ lệnh test để bắt đầu nhập liệu mới (giữ nguyên danh mục màu vải & NCC)"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{resettingAll ? "Đang xóa..." : "Làm sạch dữ liệu lệnh"}</span>
+                </button>
+              )}
               {isHaiDuongAccount && (
                 <span className="px-3 py-1 rounded-xl bg-amber-400/25 border border-amber-200/40 text-[11px] font-bold text-amber-50 backdrop-blur-sm">
                   🔒 Chỉ xem dữ liệu: Dệt May Hải Dương (NCC-003)
+                </span>
+              )}
+              {isThaiThanhAccount && (
+                <span className="px-3 py-1 rounded-xl bg-amber-400/25 border border-amber-200/40 text-[11px] font-bold text-amber-50 backdrop-blur-sm">
+                  🔒 Chỉ xem: Tân Thái Thành (NCC-004)
                 </span>
               )}
             </div>

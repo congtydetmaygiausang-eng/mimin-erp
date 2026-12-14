@@ -374,6 +374,14 @@ function NavContent({
         String(user.name || "").toLowerCase().includes("hai duong")
       )
     );
+    const isThaiThanh = Boolean(
+      user && (
+        String(user.email || "").toLowerCase().includes("thaithanh") ||
+        String((user as any).maNV || (user as any).ma_nv || "").toUpperCase() === "NCC-004" ||
+        String(user.name || "").toLowerCase().includes("thái thành") ||
+        String(user.name || "").toLowerCase().includes("thai thanh")
+      )
+    );
 
     const filtered: NavItem[] = [];
     for (const item of NAV) {
@@ -382,6 +390,9 @@ function NavContent({
           if (!canView(role, sub.permModule)) return false;
           if (isHaiDuong && sub.permModule === "soi-det-nhuom") {
             return sub.href === "/san-xuat-erp?tab=soidet";
+          }
+          if (isThaiThanh && sub.permModule === "soi-det-nhuom") {
+            return sub.href === "/san-xuat-erp?tab=nhuomkho" || sub.href === "/san-xuat-erp?tab=nhapmocncc";
           }
           return true;
         });
