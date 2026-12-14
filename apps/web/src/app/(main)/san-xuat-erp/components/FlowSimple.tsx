@@ -6987,8 +6987,12 @@ function DetMocDaDet({ user }: { user: any }) {
     xuongNhuom: string;
   } | null>(null);
   const [waveKhoVai, setWaveKhoVai] = useState<KhoItem[]>([]);
-  const [waveVaiSku, setWaveVaiSku] = useState("");
-  const [waveTenMau, setWaveTenMau] = useState("");
+  const [waveColors, setWaveColors] = useState<{ id: string; vaiSku: string; tenMau: string; soCayMoc: string }[]>([
+    { id: "wc-1", vaiSku: "", tenMau: "", soCayMoc: "" },
+  ]);
+  const [waveSoKgThucTe, setWaveSoKgThucTe] = useState("");
+  const [waveSoCayMoc, setWaveSoCayMoc] = useState("");
+  const [waveXuongDet, setWaveXuongDet] = useState("");
   const [waveAnhPhieu, setWaveAnhPhieu] = useState<UploadedFile[]>([]);
   const [waveRolls, setWaveRolls] = useState<CayMocItem[]>([{ maCay: "M01", stt: 1, kg: 0 }]);
   const [waveAiLoading, setWaveAiLoading] = useState(false);
@@ -7003,8 +7007,10 @@ function DetMocDaDet({ user }: { user: any }) {
     xuongNhuom: string;
   }) => {
     setAddingWaveCtx(ctx);
-    setWaveVaiSku("");
-    setWaveTenMau("");
+    setWaveColors([{ id: `wc-${Date.now()}`, vaiSku: "", tenMau: "", soCayMoc: "" }]);
+    setWaveSoKgThucTe("");
+    setWaveSoCayMoc("");
+    setWaveXuongDet(ctx.xuongDet || "");
     setWaveAnhPhieu([]);
     setWaveRolls([{ maCay: "M01", stt: 1, kg: 0 }]);
     setWaveAiNote("");
@@ -7043,6 +7049,8 @@ function DetMocDaDet({ user }: { user: any }) {
         }));
         const sumKg = Math.round(mapped.reduce((s: number, r: any) => s + (Number(r.kg) || 0), 0) * 100) / 100;
         setWaveRolls(mapped);
+        setWaveSoKgThucTe(String(sumKg));
+        setWaveSoCayMoc(String(mapped.length));
         setWaveAiNote(`AI đã đọc ${mapped.length} cây · Tổng ${sumKg.toLocaleString("vi-VN")} kg`);
         toast.success(`✨ AI đã tự điền ${mapped.length} cây (${sumKg.toLocaleString("vi-VN")} kg)!`, { id: tid, duration: 5000 });
       } else {
@@ -7057,9 +7065,9 @@ function DetMocDaDet({ user }: { user: any }) {
 
   const handleSaveWaveOrder = async () => {
     if (!sb || !addingWaveCtx) return;
-    const tenMau = waveTenMau.trim();
-    if (!tenMau) {
-      toast.error("Vui lòng chọn hoặc nhập màu vải nhuộm");
+    const validColors = waveColors.filter((c) => c.tenMau.trim() !== "");
+    if (validColors.length === 0) {
+      toast.error("Vui lòng chọn hoặc nhập ít nhất 1 màu nhuộm");
       return;
     }
     const validRolls = waveRolls
@@ -7069,53 +7077,97 @@ function DetMocDaDet({ user }: { user: any }) {
         kg: Math.max(0, Number(r.kg) || 0),
       }))
       .filter((r) => r.kg > 0);
-    if (validRolls.length === 0) {
-      toast.error("Vui lòng nhập số kg cho ít nhất 1 cây mộc (hoặc úp ảnh phiếu cân)");
+    const manualKg = Math.max(0, parseFloat(waveSoKgThucTe.replace(",", ".")) || 0);
+    const manualCay = Math.max(0, parseInt(waveSoCayMoc, 10) || 0);
+    const totalRollsKg = Math.round(validRolls.reduce((s, r) => s + r.kg, 0) * 100) / 100;
+    const finalTotalKg = totalRollsKg > 0 ? totalRollsKg : manualKg;
+    const finalTotalCay = validRolls.length > 0 ? validRolls.length : manualCay;
+    if (finalTotalKg <= 0) {
+      toast.error("Vui lòng nhập số kg vải mộc thực tế hoặc úp ảnh phiếu cân");
       return;
     }
-    const tongKgMoc = Math.round(validRolls.reduce((s, r) => s + r.kg, 0) * 100) / 100;
-    const now = new Date();
-    const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
-    const rand = String(Math.floor(100 + Math.random() * 899));
-    const lenhId = `IDLSXV-${ymd}-${rand}`;
-    const numberedRolls = validRolls.map((r, idx) => ({
-      ...r,
-      maCay: r.maCay.startsWith("M") ? `${rand}-C${String(idx + 1).padStart(2, "0")}` : r.maCay,
-    }));
 
     setWaveSaving(true);
     try {
-      const { error: lErr } = await sb.from("lenh_det_nhuom").insert({
-        id: lenhId,
-        ma_lo_soi: addingWaveCtx.skuLabel,
-        ten_soi: addingWaveCtx.tenSoi,
-        so_kg_soi: 0,
-        so_kg_det_thuc_te: tongKgMoc,
-        so_cay_moc: numberedRolls.length,
-        mau_nhuom: tenMau,
-        trang_thai: "Da_det",
-        xuong_det: addingWaveCtx.xuongDet || null,
-        xuong_nhuom: addingWaveCtx.xuongNhuom || null,
-        ghi_chu: encodeCayMocMeta(numberedRolls),
-        ngay_tao: now.toISOString(),
-        ngay_hoan_thanh_det: now.toISOString(),
-      });
-      if (lErr) {
-        toast.error(`Lỗi tạo lệnh: ${lErr.message}`);
-        return;
+      const now = new Date();
+      const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
+      let rollCursor = 0;
+      let createdCount = 0;
+
+      for (let i = 0; i < validColors.length; i++) {
+        const c = validColors[i];
+        const tenMau = c.tenMau.trim();
+        const rand = String(Math.floor(100 + Math.random() * 899));
+        const lenhId = `IDLSXV-${ymd}-${rand}`;
+
+        let sliceRolls: CayMocItem[] = [];
+        let colorKg = 0;
+        let colorCay = 0;
+
+        if (validRolls.length > 0) {
+          const requestedCay = parseInt(c.soCayMoc, 10) || 0;
+          const remainingRolls = validRolls.length - rollCursor;
+          const takeCount =
+            i === validColors.length - 1
+              ? remainingRolls
+              : requestedCay > 0
+                ? Math.min(requestedCay, remainingRolls)
+                : Math.max(1, Math.round(remainingRolls / (validColors.length - i)));
+          sliceRolls = validRolls.slice(rollCursor, rollCursor + takeCount).map((r, idx) => ({
+            ...r,
+            stt: idx + 1,
+            maCay: r.maCay.startsWith("M") ? `${rand}-C${String(idx + 1).padStart(2, "0")}` : r.maCay,
+          }));
+          rollCursor += takeCount;
+          colorCay = sliceRolls.length;
+          colorKg = Math.round(sliceRolls.reduce((s, r) => s + r.kg, 0) * 100) / 100;
+        } else {
+          const reqCay = parseInt(c.soCayMoc, 10) || 0;
+          colorCay = validColors.length === 1 ? finalTotalCay : reqCay || Math.round(finalTotalCay / validColors.length);
+          colorKg =
+            validColors.length === 1
+              ? finalTotalKg
+              : finalTotalCay > 0 && colorCay > 0
+                ? Math.round((finalTotalKg * (colorCay / finalTotalCay)) * 100) / 100
+                : Math.round((finalTotalKg / validColors.length) * 100) / 100;
+        }
+
+        const { error: lErr } = await sb.from("lenh_det_nhuom").insert({
+          id: lenhId,
+          ma_lo_soi: addingWaveCtx.skuLabel,
+          ten_soi: addingWaveCtx.tenSoi,
+          so_kg_soi: 0,
+          so_kg_det_thuc_te: colorKg,
+          so_cay_moc: colorCay,
+          mau_nhuom: tenMau,
+          trang_thai: "Da_det",
+          xuong_det: waveXuongDet.trim() || addingWaveCtx.xuongDet || null,
+          xuong_nhuom: addingWaveCtx.xuongNhuom || null,
+          ghi_chu: sliceRolls.length > 0 ? encodeCayMocMeta(sliceRolls) : "",
+          ngay_tao: now.toISOString(),
+          ngay_hoan_thanh_det: now.toISOString(),
+        });
+        if (lErr) {
+          toast.error(`Lỗi tạo lệnh màu ${tenMau}: ${lErr.message}`);
+          continue;
+        }
+        await sb.from("lenh_nhuom_mau").insert({
+          lenh_id: lenhId,
+          vai_sku: c.vaiSku || "",
+          ten_mau: tenMau,
+          so_cay_moc: colorCay,
+          so_kg_moc: colorKg,
+          don_gia_nhuom: 0,
+          ghi_chu: guessHex(tenMau),
+        });
+        createdCount += 1;
       }
-      await sb.from("lenh_nhuom_mau").insert({
-        lenh_id: lenhId,
-        vai_sku: waveVaiSku || "",
-        ten_mau: tenMau,
-        so_cay_moc: numberedRolls.length,
-        so_kg_moc: tongKgMoc,
-        don_gia_nhuom: 0,
-        ghi_chu: guessHex(tenMau),
-      });
-      toast.success(`✅ Đã tạo lệnh xuất mộc ${lenhId} (${tenMau} · ${numberedRolls.length} cây · ${tongKgMoc.toLocaleString("vi-VN")} kg)`);
-      setAddingWaveCtx(null);
-      await load();
+
+      if (createdCount > 0) {
+        toast.success(`✅ Đã tạo ${createdCount} lô mộc xuất mới (${finalTotalCay} cây · ${finalTotalKg.toLocaleString("vi-VN")} kg)!`);
+        setAddingWaveCtx(null);
+        await load();
+      }
     } finally {
       setWaveSaving(false);
     }
@@ -7252,6 +7304,28 @@ function DetMocDaDet({ user }: { user: any }) {
           <p className="text-xs text-slate-400">Hiển thị mã số cây & kg từng cây · Chọn lô để ký xuất mộc cho bên nhuộm</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {groupedBySku.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const firstGrp = groupedBySku[0];
+                const allForGrp = lenhs.filter((l) => (String(l.ma_lo_soi || "").trim().toUpperCase() || "KHAC") === firstGrp.skuKey);
+                const tongSoiXuat = allForGrp.reduce((s, x) => s + (Number(x.so_kg_soi) || 0), 0);
+                const tongMoc = allForGrp.reduce((s, x) => s + (Number(x.so_kg_det_thuc_te) || 0), 0);
+                const conLai = Math.max(0, Math.round((tongSoiXuat - tongMoc) * 100) / 100);
+                void openAddWaveModal({
+                  skuLabel: firstGrp.skuLabel,
+                  tenSoi: firstGrp.tenSoi,
+                  soKgConLai: conLai,
+                  xuongDet: String(allForGrp[0]?.xuong_det || ""),
+                  xuongNhuom: String(allForGrp[0]?.xuong_nhuom || ""),
+                });
+              }}
+              className="rounded-xl bg-gradient-to-r from-violet-600 to-teal-600 px-3.5 py-2 text-xs font-bold text-white hover:opacity-95 shadow-sm transition cursor-pointer"
+            >
+              + Thêm lô mộc xuất
+            </button>
+          )}
           {selectedIds.length > 0 && (
             <button
               type="button"
@@ -7725,28 +7799,56 @@ function DetMocDaDet({ user }: { user: any }) {
       )}
       {addingWaveCtx && (
         <div
-          className="fixed inset-0 z-[10060] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[10100] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
           onClick={() => setAddingWaveCtx(null)}
         >
           <div
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4 text-xs"
+            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4 text-xs"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs font-black text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-md">
+              <div className="space-y-1 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-black text-violet-700 bg-violet-50 border border-violet-200 px-2.5 py-0.5 rounded-md">
                     {addingWaveCtx.skuLabel}
                   </span>
-                  <span className="text-xs font-bold text-slate-700">{addingWaveCtx.tenSoi}</span>
+                  <span className="text-xs font-bold text-slate-800">{addingWaveCtx.tenSoi}</span>
+                  {addingWaveCtx.soKgConLai > 0.01 && (
+                    <span className="rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
+                      ⏳ Còn lại: {addingWaveCtx.soKgConLai.toLocaleString("vi-VN")} kg
+                    </span>
+                  )}
                 </div>
-                <h3 className="text-base font-black text-slate-900 mt-1">
-                  + Thêm lệnh dệt xuất số kg mộc còn lại
+                <h3 className="text-base font-black text-slate-900">
+                  + Thêm lô mộc xuất (xuất số mộc còn lại)
                 </h3>
-                {addingWaveCtx.soKgConLai > 0.01 && (
-                  <p className="text-[11px] font-bold text-amber-700 mt-0.5">
-                    ⏳ Số kg sợi còn lại chưa ra mộc: {addingWaveCtx.soKgConLai.toLocaleString("vi-VN")} kg
-                  </p>
+                {groupedBySku.length > 1 && (
+                  <select
+                    value={addingWaveCtx.skuLabel}
+                    onChange={(e) => {
+                      const picked = groupedBySku.find((g) => g.skuLabel === e.target.value);
+                      if (!picked) return;
+                      const allForGrp = lenhs.filter((l) => (String(l.ma_lo_soi || "").trim().toUpperCase() || "KHAC") === picked.skuKey);
+                      const tongSoiXuat = allForGrp.reduce((s, x) => s + (Number(x.so_kg_soi) || 0), 0);
+                      const tongMoc = allForGrp.reduce((s, x) => s + (Number(x.so_kg_det_thuc_te) || 0), 0);
+                      const conLai = Math.max(0, Math.round((tongSoiXuat - tongMoc) * 100) / 100);
+                      setAddingWaveCtx({
+                        skuLabel: picked.skuLabel,
+                        tenSoi: picked.tenSoi,
+                        soKgConLai: conLai,
+                        xuongDet: String(allForGrp[0]?.xuong_det || ""),
+                        xuongNhuom: String(allForGrp[0]?.xuong_nhuom || ""),
+                      });
+                      setWaveXuongDet(String(allForGrp[0]?.xuong_det || ""));
+                    }}
+                    className="mt-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                  >
+                    {groupedBySku.map((g) => (
+                      <option key={g.skuKey} value={g.skuLabel}>
+                        {g.skuLabel} — {g.tenSoi}
+                      </option>
+                    ))}
+                  </select>
                 )}
               </div>
               <button
@@ -7758,75 +7860,75 @@ function DetMocDaDet({ user }: { user: any }) {
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="font-bold text-slate-700">Chọn mã màu vải từ kho</span>
-                  <select
-                    value={waveVaiSku}
-                    onChange={(e) => {
-                      const nextSku = e.target.value;
-                      setWaveVaiSku(nextSku);
-                      const picked = waveKhoVai.find((v) => v.sku === nextSku);
-                      if (picked) setWaveTenMau(picked.mau_sac || picked.ten_vt || "");
-                    }}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold focus:border-teal-500 focus:outline-none"
-                  >
-                    <option value="">— Chọn mã màu vải —</option>
-                    {waveKhoVai.map((v) => (
-                      <option key={v.sku} value={v.sku}>
-                        {v.sku} — {v.mau_sac || v.ten_vt}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+            {/* Chi tiết dệt + Ảnh phiếu cân từng cây mộc (AI tự nhập) */}
+            <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-violet-900">Chi tiết dệt · Ảnh phiếu cân từng cây mộc (AI tự nhập)</div>
+                <button
+                  type="button"
+                  disabled={waveAiLoading}
+                  onClick={() => void docWavePhieuAI()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                >
+                  {waveAiLoading ? "⏳ Đang đọc phiếu..." : "✨ AI đọc phiếu cân / số cây"}
+                </button>
+              </div>
+              <ChungTuUploaderCompact
+                files={waveAnhPhieu}
+                onChange={(nextFiles) => {
+                  const added = nextFiles.filter((f) => !waveAnhPhieu.some((prev) => prev.id === f.id));
+                  setWaveAnhPhieu(nextFiles);
+                  const firstImg = added.find((f) => f.type.startsWith("image/") || f.dataUrl.startsWith("data:image/"));
+                  if (firstImg) void docWavePhieuAI(firstImg);
+                }}
+                title="Ảnh phiếu cân từng cây mộc (AI tự nhập)"
+                subTitle="Kéo thả / chụp / dán ảnh (Ctrl+V) bảng kê số kg từng cây — AI tự đếm số cây & cộng tổng kg"
+                themeColor="violet"
+                compact
+              />
+              {waveAiNote && <div className="text-xs font-bold text-violet-700">{waveAiNote}</div>}
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="block">
-                  <span className="font-bold text-slate-700">Tên màu nhuộm *</span>
-                  <div className="mt-1 flex items-center gap-2">
-                    <span
-                      className="h-6 w-6 rounded-full border border-slate-300 shrink-0"
-                      style={{ backgroundColor: guessHex(waveTenMau) }}
-                    />
-                    <input
-                      type="text"
-                      value={waveTenMau}
-                      onChange={(e) => setWaveTenMau(e.target.value)}
-                      placeholder="VD: ĐEN CM 030, CỎ ÚA 044..."
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold focus:border-teal-500 focus:outline-none"
-                    />
-                  </div>
+                  <span className="font-bold text-slate-700">Số kg vải mộc thực tế *</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={waveSoKgThucTe}
+                    onChange={(e) => setWaveSoKgThucTe(e.target.value)}
+                    placeholder="VD: 595.1"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono font-bold focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-bold text-slate-700">Số cây mộc</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={waveSoCayMoc}
+                    onChange={(e) => setWaveSoCayMoc(e.target.value)}
+                    placeholder="VD: 28"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-violet-50/40 px-3 py-2 text-xs font-mono font-bold focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-bold text-slate-700">Xưởng gia công dệt</span>
+                  <input
+                    type="text"
+                    value={waveXuongDet}
+                    onChange={(e) => setWaveXuongDet(e.target.value)}
+                    placeholder="Tên xưởng dệt..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold focus:border-violet-500 focus:outline-none"
+                  />
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <ChungTuUploaderCompact
-                  files={waveAnhPhieu}
-                  onChange={(nextFiles) => {
-                    const added = nextFiles.filter((f) => !waveAnhPhieu.some((prev) => prev.id === f.id));
-                    setWaveAnhPhieu(nextFiles);
-                    const firstImg = added.find((f) => f.type.startsWith("image/") || f.dataUrl.startsWith("data:image/"));
-                    if (firstImg) void docWavePhieuAI(firstImg);
-                  }}
-                  title="Ảnh phiếu cân mộc (AI tự đọc)"
-                  subTitle="Úp / kéo thả phiếu cân — AI tự đếm số cây & cộng kg"
-                  themeColor="emerald"
-                  compact
-                />
-                {waveAnhPhieu.some((f) => f.type.startsWith("image/") || f.dataUrl.startsWith("data:image/")) && (
-                  <button
-                    type="button"
-                    disabled={waveAiLoading}
-                    onClick={() => void docWavePhieuAI()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-teal-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
-                  >
-                    {waveAiLoading ? "⏳ Đang đọc phiếu..." : "✨ AI đọc lại phiếu"}
-                  </button>
-                )}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-900">
+                Thành phần sợi: 96% Polyester · 4% Spandex
               </div>
-              {waveAiNote && <div className="text-xs font-bold text-emerald-700">{waveAiNote}</div>}
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2">
+              <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-slate-800">
                     Danh sách cây mộc ({waveRolls.filter((r) => (Number(r.kg) || 0) > 0).length} cây ·{" "}
@@ -7847,11 +7949,11 @@ function DetMocDaDet({ user }: { user: any }) {
                     + Thêm cây
                   </button>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
                   {waveRolls.map((r, idx) => (
                     <div
                       key={`wave-roll-${idx}`}
-                      className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+                      className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1"
                     >
                       <input
                         type="text"
@@ -7871,7 +7973,7 @@ function DetMocDaDet({ user }: { user: any }) {
                           setWaveRolls((p) => p.map((item, i) => (i === idx ? { ...item, kg } : item)));
                         }}
                         placeholder="kg"
-                        className="w-full min-w-0 rounded border border-slate-200 px-1.5 py-0.5 text-right font-mono text-xs font-bold text-slate-900 focus:border-teal-400 focus:outline-none"
+                        className="w-full min-w-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-right font-mono text-xs font-bold text-slate-900 focus:border-teal-400 focus:outline-none"
                       />
                       {waveRolls.length > 1 && (
                         <button
@@ -7885,6 +7987,86 @@ function DetMocDaDet({ user }: { user: any }) {
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Màu nhuộm (+ Thêm màu) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="font-bold text-violet-900">Màu nhuộm</div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWaveColors((p) => [...p, { id: `wc-${Date.now()}-${p.length}`, vaiSku: "", tenMau: "", soCayMoc: "" }])
+                  }
+                  className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  + Thêm màu
+                </button>
+              </div>
+              <div className="space-y-2">
+                {waveColors.map((c, idx) => (
+                  <div key={c.id} className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-7 w-7 rounded-lg border border-slate-300 shrink-0"
+                        style={{ backgroundColor: guessHex(c.tenMau) }}
+                      />
+                      <input
+                        type="text"
+                        value={c.tenMau}
+                        onChange={(e) =>
+                          setWaveColors((p) => p.map((item, i) => (i === idx ? { ...item, tenMau: e.target.value } : item)))
+                        }
+                        placeholder="Tên màu: Trắng, Đen CM 030, Cỏ Úa 044..."
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold focus:border-violet-500 focus:outline-none"
+                      />
+                      {waveColors.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setWaveColors((p) => p.filter((_, i) => i !== idx))}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        value={c.vaiSku}
+                        onChange={(e) => {
+                          const nextSku = e.target.value;
+                          const picked = waveKhoVai.find((v) => v.sku === nextSku);
+                          setWaveColors((p) =>
+                            p.map((item, i) =>
+                              i === idx
+                                ? { ...item, vaiSku: nextSku, tenMau: picked ? (picked.mau_sac || picked.ten_vt || item.tenMau) : item.tenMau }
+                                : item
+                            )
+                          );
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold focus:border-violet-500 focus:outline-none"
+                      >
+                        <option value="">— Mã vải TP —</option>
+                        {waveKhoVai.map((v) => (
+                          <option key={v.sku} value={v.sku}>
+                            {v.sku} — {v.mau_sac || v.ten_vt}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min="0"
+                        value={c.soCayMoc}
+                        onChange={(e) =>
+                          setWaveColors((p) => p.map((item, i) => (i === idx ? { ...item, soCayMoc: e.target.value } : item)))
+                        }
+                        placeholder="Số cây mộc (tuỳ chọn)"
+                        className="w-full rounded-lg border border-slate-300 bg-violet-50/40 px-3 py-1.5 text-xs font-mono font-bold focus:border-violet-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -7902,7 +8084,7 @@ function DetMocDaDet({ user }: { user: any }) {
                 onClick={() => void handleSaveWaveOrder()}
                 className="rounded-xl bg-teal-600 px-5 py-2 font-bold text-white hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
               >
-                {waveSaving ? "Đang lưu..." : "✓ Lưu lệnh dệt xuất mộc"}
+                {waveSaving ? "Đang lưu..." : "✓ Lưu lô mộc xuất"}
               </button>
             </div>
           </div>
