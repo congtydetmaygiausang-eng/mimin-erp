@@ -387,6 +387,18 @@ export function useFlowTabCounts(user: any): FlowTabCounts {
       const detDangDet = detLenhs.filter((l) => l.trang_thai === "Dang_det").length;
       const detDaDet = detLenhs.filter((l) => l.trang_thai === "Da_det").length;
       const detHoanThanh = detLenhs.filter((l) => l.trang_thai === "Da_nhuom" || l.trang_thai === "Hoan_thanh").length;
+      let mocReturnedCount = 0;
+      if (typeof window !== "undefined") {
+        try {
+          const ktMap = JSON.parse(localStorage.getItem("mimin_kiem_tra_moc_map") || "{}");
+          for (const [id, v] of Object.entries(ktMap) as [string, any][]) {
+            if (v?.status === "returned") {
+              const hit = detLenhs.find((l) => l.id === id);
+              if (hit || !haiDuong) mocReturnedCount++;
+            }
+          }
+        } catch {}
+      }
       const detCongNo = detLenhs.filter((l) => (l.trang_thai === "Da_det" || l.trang_thai === "Dang_nhuom" || l.trang_thai === "Da_nhuom" || l.trang_thai === "Hoan_thanh") && !congNoPaid[`det:${l.id}`]).length;
 
       const nhuomNhanMoc = lenhs.filter((l) => l.trang_thai === "Da_det").length;
@@ -408,7 +420,7 @@ export function useFlowTabCounts(user: any): FlowTabCounts {
           masoi: detDangDet,
           dadett: detDaDet,
           hoanthanh: detHoanThanh,
-          loidet: loiDet,
+          loidet: loiDet + mocReturnedCount,
           congnodet: detCongNo,
         },
         nhuom: {
@@ -1244,7 +1256,7 @@ export function FlowSimple({
                     Bước {num}
                   </span>
                 </div>
-                <div className="mt-2 text-sm sm:text-base font-black">{l}</div>
+                <div className="mt-2 text-sm sm:text-base font-black uppercase tracking-wide">{l}</div>
                 <div className={`text-[11px] mt-0.5 ${active ? "text-teal-100" : "text-slate-500"}`}>{sub}</div>
               </button>
             );
@@ -3318,8 +3330,25 @@ function MaSoiChiTietModal({
     setKiemTraMocMap(next);
     try {
       localStorage.setItem("mimin_kiem_tra_moc_map", JSON.stringify(next));
+      window.dispatchEvent(new Event("mimin:loi-updated"));
+      window.dispatchEvent(new Event("mimin:flow-updated"));
     } catch { /* ignore */ }
   };
+
+  useEffect(() => {
+    const syncKt = () => {
+      try {
+        const raw = localStorage.getItem("mimin_kiem_tra_moc_map");
+        setKiemTraMocMap(raw ? JSON.parse(raw) : {});
+      } catch { /* ignore */ }
+    };
+    window.addEventListener("mimin:loi-updated", syncKt);
+    window.addEventListener("storage", syncKt);
+    return () => {
+      window.removeEventListener("mimin:loi-updated", syncKt);
+      window.removeEventListener("storage", syncKt);
+    };
+  }, []);
 
   const openKiemTraMoc = (l: LenhDN) => {
     const existing = kiemTraMocMap[l.id];
@@ -11602,6 +11631,16 @@ function KhoVaiLoi({ loai, title, color, refreshKey }: { loai: string; title: st
     images?: UploadedFile[];
     at?: string;
   }>>([]);
+  const [mocReturns, setMocReturns] = useState<Array<{
+    lenhId: string;
+    lenh?: LenhDN;
+    status: "returned" | "replaced";
+    errorRolls: string[];
+    rollsDetail: Array<{ maCay: string; kg: number }>;
+    note?: string;
+    at?: string;
+  }>>([]);
+  const [viewingMocReturnId, setViewingMocReturnId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ sku: "", ten_vt: "", so_kg: "", ghi_chu: "" });
   const [saving, setSaving] = useState(false);
@@ -11633,12 +11672,83 @@ function KhoVaiLoi({ loai, title, color, refreshKey }: { loai: string; title: st
     }
   }, [loai]);
 
+  const loadMocReturns = useCallback(async () => {
+    if (loai !== "VaiLoiDet" || typeof window === "undefined") {
+      setMocReturns([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem("mimin_kiem_tra_moc_map");
+      const map = raw ? JSON.parse(raw) : {};
+      const entries = Object.entries(map || {}).filter(
+        ([, v]: [string, any]) => v?.status === "returned" || v?.status === "replaced"
+      ) as Array<[string, any]>;
+      if (entries.length === 0) {
+        setMocReturns([]);
+        return;
+      }
+      const ids = entries.map(([id]) => id);
+      let lenhMap: Record<string, LenhDN> = {};
+      if (sb && ids.length > 0) {
+        const { data: ls } = await sb.from("lenh_det_nhuom").select("*").in("id", ids);
+        for (const l of (ls || [])) lenhMap[l.id] = l;
+      }
+      const out = entries.map(([lenhId, v]) => {
+        const l = lenhMap[lenhId];
+        const meta = l ? parseCayMocMeta(l.ghi_chu) : { cay: [] };
+        const errSet = new Set<string>(Array.isArray(v?.errorRolls) ? v.errorRolls : []);
+        const rollsDetail = meta.cay
+          .filter((c) => errSet.has(c.maCay))
+          .map((c) => ({ maCay: c.maCay, kg: Number(c.kg) || 0 }));
+        for (const rId of errSet) {
+          if (!rollsDetail.some((x) => x.maCay === rId)) {
+            rollsDetail.push({ maCay: rId, kg: 0 });
+          }
+        }
+        return {
+          lenhId,
+          lenh: l,
+          status: v.status as "returned" | "replaced",
+          errorRolls: Array.from(errSet),
+          rollsDetail,
+          note: v.note,
+          at: v.at,
+        };
+      });
+      setMocReturns(out.sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))));
+    } catch {
+      setMocReturns([]);
+    }
+  }, [loai]);
+
+  const confirmBuMoc = (lenhId: string) => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem("mimin_kiem_tra_moc_map");
+      const map = raw ? JSON.parse(raw) : {};
+      const prev = map[lenhId];
+      if (!prev) return;
+      map[lenhId] = {
+        ...prev,
+        status: "replaced",
+        at: new Date().toISOString(),
+        note: prev.note ? `${prev.note} · Đã bù ${prev.errorRolls?.length || 0} cây` : `Đã bù ${prev.errorRolls?.length || 0} cây mộc`,
+      };
+      localStorage.setItem("mimin_kiem_tra_moc_map", JSON.stringify(map));
+      window.dispatchEvent(new Event("mimin:loi-updated"));
+      window.dispatchEvent(new Event("mimin:flow-updated"));
+      toast.success(`🔄 Đã xác nhận bù ${prev.errorRolls?.length || 0} cây mộc cho lệnh ${lenhId}`);
+      void loadMocReturns();
+    } catch { /* ignore */ }
+  };
+
   const load = useCallback(async () => {
     loadClassified();
+    void loadMocReturns();
     if (!sb) return;
     const { data } = await sb.from("kho").select("*").eq("loai", loai).order("ten_vt");
     setItems(data || []);
-  }, [loai, loadClassified]);
+  }, [loai, loadClassified, loadMocReturns]);
 
   useEffect(() => { void load(); }, [load, refreshKey]);
   useEffect(() => {
@@ -11696,6 +11806,182 @@ function KhoVaiLoi({ loai, title, color, refreshKey }: { loai: string; title: st
           {showForm ? "Huỷ" : "+ Ghi nhận lỗi"}
         </button>
       </div>
+
+      {/* Lỗi mộc từ khâu Nhuộm chuyển về (cần Dệt xem & xác nhận bù mộc) */}
+      {loai === "VaiLoiDet" && mocReturns.length > 0 && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+            <span className="text-rose-800">
+              ↩️ Lỗi mộc từ Nhuộm chuyển về ({mocReturns.length} lệnh · {mocReturns.reduce((s, r) => s + r.errorRolls.length, 0)} cây)
+            </span>
+            <span className="text-[11px] font-semibold text-rose-700">
+              Bấm Xem để kiểm tra chi tiết từng cây &amp; xác nhận bù mộc
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+            {mocReturns.map((mr) => {
+              const isCompensated = mr.status === "replaced";
+              const totalErrKg = Math.round(mr.rollsDetail.reduce((s, r) => s + r.kg, 0) * 100) / 100;
+              return (
+                <div
+                  key={`moc-ret-${mr.lenhId}`}
+                  className={`rounded-xl border p-3 bg-white shadow-xs space-y-2 ${isCompensated ? "border-amber-300 bg-amber-50/30" : "border-rose-300"}`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono font-black text-slate-900">{mr.lenhId}</div>
+                      <div className="text-[11px] font-bold text-violet-700">
+                        {mr.lenh?.ma_lo_soi || "—"} · {mr.lenh?.mau_nhuom || "—"}
+                      </div>
+                      {mr.lenh && (
+                        <div className="text-[11px] text-slate-500">
+                          Dệt: {mr.lenh.ten_ncc_det || mr.lenh.xuong_det || "—"}
+                        </div>
+                      )}
+                    </div>
+                    {isCompensated ? (
+                      <span className="rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        🔄 Đã bù mộc ({mr.errorRolls.length} cây)
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-rose-300 bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-700">
+                        ⏳ Chờ bù {mr.errorRolls.length} cây mộc
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1">
+                    {mr.rollsDetail.map((r) => (
+                      <span
+                        key={`${mr.lenhId}-${r.maCay}`}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold ${isCompensated ? "border-amber-200 bg-amber-50 text-amber-800" : "border-rose-200 bg-rose-50 text-rose-700"}`}
+                      >
+                        {r.maCay}{r.kg > 0 ? ` · ${r.kg}kg` : ""}
+                      </span>
+                    ))}
+                    {totalErrKg > 0 && (
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                        Tổng: {totalErrKg.toLocaleString("vi-VN")} kg
+                      </span>
+                    )}
+                  </div>
+
+                  {mr.note && <div className="text-[11px] text-slate-600">Ghi chú: {mr.note}</div>}
+
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setViewingMocReturnId(mr.lenhId)}
+                      className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      🔍 Xem
+                    </button>
+                    {!isCompensated && (
+                      <button
+                        type="button"
+                        onClick={() => confirmBuMoc(mr.lenhId)}
+                        className="rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-amber-600 cursor-pointer"
+                      >
+                        🔄 Xác nhận bù {mr.errorRolls.length} cây mộc
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Modal xem chi tiết cây mộc lỗi & xác nhận bù mộc */}
+      {viewingMocReturnId && (() => {
+        const mr = mocReturns.find((x) => x.lenhId === viewingMocReturnId);
+        if (!mr) return null;
+        const isCompensated = mr.status === "replaced";
+        const totalErrKg = Math.round(mr.rollsDetail.reduce((s, r) => s + r.kg, 0) * 100) / 100;
+        if (typeof document === "undefined") return null;
+        return createPortal(
+          <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden text-xs">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-slate-50 px-5 py-3.5">
+                <div>
+                  <h3 className="text-base font-black text-rose-800">
+                    {isCompensated ? "🔄 Đã bù mộc lỗi" : "↩️ Chi tiết cây mộc lỗi cần bù"}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Lệnh <b className="font-mono text-slate-900">{mr.lenhId}</b> · Lot <b className="text-violet-700">{mr.lenh?.ma_lo_soi || "—"}</b> · Màu <b>{mr.lenh?.mau_nhuom || "—"}</b>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingMocReturnId(null)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="p-5 space-y-3">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase text-rose-600">Số cây lỗi</div>
+                    <div className="text-base font-black text-rose-800">{mr.errorRolls.length} cây</div>
+                  </div>
+                  <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase text-blue-600">Tổng kg lỗi</div>
+                    <div className="text-base font-black text-blue-800">{totalErrKg.toLocaleString("vi-VN")} kg</div>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase text-amber-700">Trạng thái</div>
+                    <div className="text-xs font-black text-amber-900 mt-1">
+                      {isCompensated ? "🔄 Đã bù mộc" : "⏳ Chờ bù mộc"}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div className="font-bold text-slate-700 mb-1.5">Danh sách cây mộc lỗi ({mr.rollsDetail.length} cây)</div>
+                  <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    {mr.rollsDetail.map((r) => (
+                      <span
+                        key={`modal-${mr.lenhId}-${r.maCay}`}
+                        className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-mono text-xs font-bold text-rose-700"
+                      >
+                        {r.maCay}{r.kg > 0 ? ` — ${r.kg} kg` : ""}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                {mr.note && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
+                    <b>Ghi chú:</b> {mr.note}
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+                <button
+                  type="button"
+                  onClick={() => setViewingMocReturnId(null)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Đóng
+                </button>
+                {!isCompensated && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      confirmBuMoc(mr.lenhId);
+                      setViewingMocReturnId(null);
+                    }}
+                    className="rounded-xl bg-amber-500 px-4 py-2 font-bold text-white shadow-sm hover:bg-amber-600 cursor-pointer"
+                  >
+                    🔄 Xác nhận bù {mr.errorRolls.length} cây mộc
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* Cây vải lỗi đã phân loại & chuyển về đúng khâu này */}
       {classifiedRolls.length > 0 && (
