@@ -1,10 +1,23 @@
-import { sanSangChoCongDoan } from "./data/cong-doan-helper";
+import {
+  congDoanTienQuyet,
+  sanSangChoCongDoan,
+  sortPhanCongTheoQuyTrinh,
+} from "./data/cong-doan-helper";
 import type {
   CatChiTiet,
   CongDoanItem,
   LenhCat,
+  MauVai,
   TrangThaiCongDoan,
 } from "./data/lenh-cat-store";
+import { findColorEntryByIdxOrName } from "./in-theu-logic";
+import {
+  isCuttingStage,
+  isInTheuStage,
+  isMayStage,
+  isNhapKhoStage,
+  isQCStage,
+} from "./production-stage-order";
 
 function completeCatChiTiet(catChiTiet?: CatChiTiet): CatChiTiet | undefined {
   if (!catChiTiet) return undefined;
@@ -43,6 +56,396 @@ export function buildCompletedPhanCong(
       ...(nextCatChiTiet ? { catChiTiet: nextCatChiTiet } : {}),
     };
   });
+}
+
+type SizeRow = { size: string; sl: number };
+type ExtendedChiTietMau = {
+  mau: string;
+  mauIdx?: number;
+  sizes?: SizeRow[];
+  soLuongNhan: number;
+  soLuongDat: number;
+  soLuongLoi: number;
+  qcSaved?: boolean;
+};
+
+function cloneSizeRows(rows?: Array<{ size: string; sl?: number }>): SizeRow[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((r) => ({ size: r.size, sl: Number(r?.sl) || 0 }));
+}
+
+function sumSizeRows(rows?: Array<{ size: string; sl?: number }>): number {
+  if (!Array.isArray(rows)) return 0;
+  return rows.reduce((s, r) => s + (Number(r?.sl) || 0), 0);
+}
+
+function scaleSizesToTargetQty(
+  baseSizes: Array<{ size: string; sl?: number }>,
+  targetQty: number
+): SizeRow[] {
+  const clean = cloneSizeRows(baseSizes);
+  const total = sumSizeRows(clean);
+  if (clean.length === 0 || total <= 0 || targetQty <= 0) {
+    return clean.map((s) => ({ size: s.size, sl: 0 }));
+  }
+  if (total === targetQty) return clean;
+  const exact = clean.map((s) => (s.sl / total) * targetQty);
+  const floored = exact.map((v) => Math.floor(v));
+  let remainder = targetQty - floored.reduce((a, b) => a + b, 0);
+  const byFraction = exact
+    .map((v, idx) => ({ idx, frac: v - floored[idx] }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < byFraction.length && remainder > 0; i++) {
+    floored[byFraction[i].idx] += 1;
+    remainder -= 1;
+  }
+  return clean.map((s, idx) => ({ size: s.size, sl: floored[idx] }));
+}
+
+function toCamelStageId(id: string): string {
+  return id.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+function resolveExistingStageSizes(mau: MauVai, pc: CongDoanItem): SizeRow[] {
+  const details = mau.tyLeSizeChiTiet;
+  if (!details) return [];
+
+  const candidateKeys: string[] = [];
+  if (pc.id) {
+    candidateKeys.push(pc.id, toCamelStageId(pc.id));
+  }
+  if (isInTheuStage(pc)) {
+    candidateKeys.push(
+      "inTheuAo",
+      "inTheuQuan",
+      "inTheu",
+      "in_theu_ao",
+      "in_theu_quan",
+      "in_theu",
+      "in",
+      "theu"
+    );
+  }
+  if (isCuttingStage(pc)) {
+    candidateKeys.push(
+      "cat",
+      ...Object.keys(details).filter((k) => k.toLowerCase().includes("cat"))
+    );
+  }
+
+  for (const key of candidateKeys) {
+    if (!key) continue;
+    const rows = details[key];
+    if (Array.isArray(rows) && sumSizeRows(rows) > 0) {
+      return cloneSizeRows(rows);
+    }
+  }
+  return [];
+}
+
+function findStageColorEntry(
+  chiTietList: CongDoanItem["chiTietMau"] | undefined,
+  mauIdx: number,
+  tenMau: string,
+  hasDuplicateName: boolean
+): ExtendedChiTietMau | undefined {
+  const list = (Array.isArray(chiTietList) ? chiTietList : []) as ExtendedChiTietMau[];
+  const byIdx = list.find((c) => typeof c.mauIdx === "number" && c.mauIdx === mauIdx);
+  if (byIdx) return byIdx;
+
+  if (hasDuplicateName) {
+    const clean = tenMau.trim();
+    const atPos = list[mauIdx];
+    if (atPos && typeof atPos.mauIdx !== "number" && (atPos.mau || "").trim() === clean) {
+      return atPos;
+    }
+    return undefined;
+  }
+
+  return findColorEntryByIdxOrName(list, mauIdx, tenMau);
+}
+
+/**
+ * Đồng bộ hoàn chỉnh trạng thái & số lượng (Cắt -> In/Thêu -> May -> QC -> Khuy nút -> Ủi -> Đóng gói)
+ * khi chốt lệnh `HoanThanh` (hoặc backfill các lệnh đã `HoanThanh` bị thiếu SL giữa chừng).
+ * - Chỉ bổ sung phần SL/size/chiTietMau đang bị trống; tuyệt đối giữ nguyên số liệu đã nhập
+ *   thực tế trước đó (bao gồm cả số lượng lệch/lỗi như may thiếu hay QC có lỗi).
+ */
+export function buildCompletedOrderSyncPatch(
+  lc: LenhCat,
+  today: string = new Date().toISOString().slice(0, 10)
+): {
+  phanCong: CongDoanItem[];
+  dsMau: MauVai[];
+  tongSLThucTe: number | undefined;
+} {
+  const statusCompletedPhanCong = buildCompletedPhanCong(lc, today);
+  const rawDsMau = Array.isArray(lc?.dsMau) ? lc.dsMau : [];
+
+  if (rawDsMau.length === 0) {
+    return {
+      phanCong: statusCompletedPhanCong,
+      dsMau: rawDsMau,
+      tongSLThucTe: lc.tongSLThucTe,
+    };
+  }
+
+  const nextDsMau: MauVai[] = rawDsMau.map((m) => ({
+    ...m,
+    tyLeSizeChiTiet: { ...(m.tyLeSizeChiTiet || {}) },
+  }));
+
+  const nameCounts = new Map<string, number>();
+  for (const m of nextDsMau) {
+    const k = (m.ten || "").trim() || "Màu";
+    nameCounts.set(k, (nameCounts.get(k) || 0) + 1);
+  }
+
+  const orderedStages = sortPhanCongTheoQuyTrinh(statusCompletedPhanCong);
+  const syncedById = new Map<string, CongDoanItem>();
+  statusCompletedPhanCong.forEach((p) => {
+    if (p.id) syncedById.set(p.id, p);
+  });
+
+  const isPantsStage = (stage: Pick<CongDoanItem, "id" | "tenCongDoan">): boolean => {
+    const id = (stage.id || "").toLowerCase();
+    const ten = (stage.tenCongDoan || "").toLowerCase();
+    return id.includes("quan") || ten.includes("quần");
+  };
+
+  for (const rawStage of orderedStages) {
+    if (isNhapKhoStage(rawStage)) {
+      continue;
+    }
+
+    const workingOrderForPrereq: LenhCat = {
+      ...lc,
+      dsMau: nextDsMau,
+      phanCong: statusCompletedPhanCong.map((p) => syncedById.get(p.id) || p),
+    };
+    const prereqStages = isCuttingStage(rawStage)
+      ? []
+      : congDoanTienQuyet(workingOrderForPrereq, rawStage).map(
+          (p) => syncedById.get(p.id) || p
+        );
+
+    const nextChiTietMau: ExtendedChiTietMau[] = [];
+    let hasPositiveEntry = false;
+
+    for (let idx = 0; idx < nextDsMau.length; idx++) {
+      const mau = nextDsMau[idx];
+      const cleanName = (mau.ten || "").trim();
+      const colorKey = cleanName || "Màu";
+      const hasDup = (nameCounts.get(colorKey) || 0) > 1;
+      const colorLabel = cleanName || `Màu #${idx + 1}`;
+      const existingCt = findStageColorEntry(rawStage.chiTietMau, idx, cleanName, hasDup);
+      const existingSizes = resolveExistingStageSizes(mau, rawStage);
+      const existingSizeSum = sumSizeRows(existingSizes);
+      const planSizes =
+        isPantsStage(rawStage) &&
+        Array.isArray(mau.phanBoSizeQuan) &&
+        mau.phanBoSizeQuan.length > 0
+          ? mau.phanBoSizeQuan
+          : Array.isArray(mau.phanBoSize) && mau.phanBoSize.length > 0
+          ? mau.phanBoSize
+          : mau.phanBoSizeQuan || [];
+      const planSum = sumSizeRows(planSizes) || Number(mau.slDuKien) || 0;
+
+      let slNhan = 0;
+      let slDat = 0;
+      let slLoi = 0;
+      let resolvedSizes: SizeRow[] = [];
+
+      if (isCuttingStage(rawStage)) {
+        if (existingSizeSum > 0) {
+          resolvedSizes = existingSizes;
+          slDat =
+            existingCt && Number(existingCt.soLuongDat) > 0
+              ? Number(existingCt.soLuongDat)
+              : existingSizeSum;
+        } else if (existingCt && Number(existingCt.soLuongDat) > 0) {
+          slDat = Number(existingCt.soLuongDat);
+          resolvedSizes = scaleSizesToTargetQty(planSizes, slDat);
+        } else if (Number(mau.slThucTe) > 0) {
+          slDat = Number(mau.slThucTe);
+          resolvedSizes = scaleSizesToTargetQty(planSizes, slDat);
+        } else if (planSum > 0) {
+          slDat = planSum;
+          resolvedSizes = cloneSizeRows(planSizes);
+        }
+
+        slNhan =
+          existingCt && Number(existingCt.soLuongNhan) > 0
+            ? Number(existingCt.soLuongNhan)
+            : planSum > 0
+            ? planSum
+            : slDat;
+        slLoi =
+          existingCt &&
+          typeof existingCt.soLuongLoi === "number" &&
+          existingCt.soLuongLoi > 0 &&
+          slNhan === Number(existingCt.soLuongNhan)
+            ? existingCt.soLuongLoi
+            : Math.max(0, slNhan - slDat);
+      } else {
+        // Tìm nguồn đầu vào nhỏ nhất (bottleneck) từ các khâu tiền quyết đã đồng bộ trước đó
+        let prereqDat = 0;
+        let prereqSizes: SizeRow[] = [];
+
+        if (prereqStages.length > 0) {
+          const candidates = prereqStages
+            .map((prev) => {
+              const prevCt = findStageColorEntry(prev.chiTietMau, idx, cleanName, hasDup);
+              const prevSizes = resolveExistingStageSizes(mau, prev);
+              const prevQty =
+                (prevCt ? Number(prevCt.soLuongDat) || 0 : 0) || sumSizeRows(prevSizes);
+              return { prev, qty: prevQty, sizes: prevSizes };
+            })
+            .filter((item) => item.qty > 0);
+
+          if (candidates.length > 0) {
+            candidates.sort((a, b) => a.qty - b.qty);
+            const best = candidates[0]!;
+            prereqDat = best.qty;
+            if (
+              isMayStage(rawStage) &&
+              isPantsStage(rawStage) &&
+              Array.isArray(mau.phanBoSizeQuan) &&
+              sumSizeRows(mau.phanBoSizeQuan) === prereqDat
+            ) {
+              prereqSizes = cloneSizeRows(mau.phanBoSizeQuan);
+            } else {
+              prereqSizes =
+                sumSizeRows(best.sizes) === prereqDat
+                  ? best.sizes
+                  : scaleSizesToTargetQty(
+                      best.sizes.length > 0 ? best.sizes : planSizes,
+                      prereqDat
+                    );
+            }
+          }
+        }
+
+        // Fallback về SL Cắt nếu khâu tiền quyết không có chi tiết
+        if (prereqDat <= 0) {
+          const cutStage = syncedById.get("cat") || statusCompletedPhanCong.find(isCuttingStage);
+          const cutCt = cutStage
+            ? findStageColorEntry(cutStage.chiTietMau, idx, cleanName, hasDup)
+            : undefined;
+          const cutSizes = cutStage ? resolveExistingStageSizes(mau, cutStage) : [];
+          prereqDat =
+            (cutCt ? Number(cutCt.soLuongDat) || 0 : 0) ||
+            sumSizeRows(cutSizes) ||
+            Number(mau.slThucTe) ||
+            planSum;
+          prereqSizes =
+            cutSizes.length > 0 && sumSizeRows(cutSizes) === prereqDat
+              ? cutSizes
+              : scaleSizesToTargetQty(planSizes, prereqDat);
+        }
+
+        const existingCtDat = existingCt ? Number(existingCt.soLuongDat) || 0 : 0;
+        if (existingSizeSum > 0) {
+          resolvedSizes = existingSizes;
+          slDat = existingSizeSum;
+        } else if (existingCtDat > 0) {
+          slDat = existingCtDat;
+          resolvedSizes = scaleSizesToTargetQty(
+            prereqSizes.length > 0 ? prereqSizes : planSizes,
+            slDat
+          );
+        } else {
+          slDat = prereqDat;
+          resolvedSizes = cloneSizeRows(
+            prereqSizes.length > 0 ? prereqSizes : planSizes
+          );
+        }
+
+        slNhan =
+          existingCt && Number(existingCt.soLuongNhan) > 0
+            ? Math.max(Number(existingCt.soLuongNhan), slDat)
+            : Math.max(prereqDat, slDat);
+        slLoi =
+          existingCt &&
+          typeof existingCt.soLuongLoi === "number" &&
+          existingCt.soLuongLoi > 0 &&
+          slNhan === Number(existingCt.soLuongNhan)
+            ? existingCt.soLuongLoi
+            : Math.max(0, slNhan - slDat);
+      }
+
+      if (rawStage.id && resolvedSizes.length > 0 && sumSizeRows(mau.tyLeSizeChiTiet?.[rawStage.id]) === 0) {
+        mau.tyLeSizeChiTiet![rawStage.id] = cloneSizeRows(resolvedSizes);
+      }
+
+      if (slNhan > 0 || slDat > 0 || slLoi > 0) {
+        hasPositiveEntry = true;
+      }
+
+      nextChiTietMau.push({
+        mau: colorLabel,
+        mauIdx: idx,
+        ...(Array.isArray(existingCt?.sizes) && existingCt.sizes.length > 0
+          ? { sizes: existingCt.sizes }
+          : {}),
+        soLuongNhan: slNhan,
+        soLuongDat: slDat,
+        soLuongLoi: slLoi,
+        ...(isQCStage(rawStage) ? { qcSaved: true } : {}),
+      });
+    }
+
+    if (hasPositiveEntry && nextChiTietMau.length > 0) {
+      const totalDat = nextChiTietMau.reduce((s, c) => s + (Number(c.soLuongDat) || 0), 0);
+      const totalLoi = nextChiTietMau.reduce((s, c) => s + (Number(c.soLuongLoi) || 0), 0);
+      const existingDatCuoi = Number(rawStage.soLuongDatCuoi) || 0;
+      syncedById.set(rawStage.id, {
+        ...rawStage,
+        chiTietMau: nextChiTietMau as CongDoanItem["chiTietMau"],
+        soLuongHoanThanh: totalDat,
+        soLuongDatCuoi: existingDatCuoi >= totalDat && existingDatCuoi > 0 ? existingDatCuoi : totalDat,
+        soLuongLoi: totalLoi,
+      });
+    }
+  }
+
+  const finalPhanCong = statusCompletedPhanCong.map((p) => syncedById.get(p.id) || p);
+  const syncedCatStage = finalPhanCong.find((p) => isCuttingStage(p));
+  let computedTongSLThucTe = 0;
+
+  const finalDsMau = nextDsMau.map((mau, idx) => {
+    const cleanName = (mau.ten || "").trim();
+    const colorKey = cleanName || "Màu";
+    const hasDup = (nameCounts.get(colorKey) || 0) > 1;
+    const catSizes = syncedCatStage ? resolveExistingStageSizes(mau, syncedCatStage) : [];
+    const catCt = syncedCatStage
+      ? findStageColorEntry(syncedCatStage.chiTietMau, idx, cleanName, hasDup)
+      : undefined;
+    const catQty =
+      sumSizeRows(catSizes) ||
+      (catCt ? Number(catCt.soLuongDat) || 0 : 0) ||
+      Number(mau.slThucTe) ||
+      0;
+    const nextSlThucTe =
+      Number(mau.slThucTe) > 0
+        ? Number(mau.slThucTe)
+        : catQty > 0
+        ? catQty
+        : mau.slThucTe;
+    computedTongSLThucTe += Number(nextSlThucTe) || 0;
+    return {
+      ...mau,
+      ...(typeof nextSlThucTe === "number" && nextSlThucTe > 0
+        ? { slThucTe: nextSlThucTe }
+        : {}),
+    };
+  });
+
+  return {
+    phanCong: finalPhanCong,
+    dsMau: finalDsMau,
+    tongSLThucTe: computedTongSLThucTe > 0 ? computedTongSLThucTe : lc.tongSLThucTe,
+  };
 }
 
 /**

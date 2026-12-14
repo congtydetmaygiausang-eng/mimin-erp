@@ -51,7 +51,7 @@ import {
   serializeCompactLenhCatCache,
 } from "./lenh-cat-sync-utils";
 import { prepareRestoredLenhCat } from "./lenh-cat-restore";
-import { buildCompletedPhanCong } from "../lenh-cat-complete";
+import { buildCompletedOrderSyncPatch } from "../lenh-cat-complete";
 import { resolveConsistentLenhCatStatus } from "../lenh-cat-list-helpers";
 
 export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
@@ -808,6 +808,76 @@ function buildLenhCatInsertRow(
     phien_ban_dinh_muc: lenh.phienBanDinhMuc,
     ngay_tao: dateStr || null,
     nguoi_tao: lenh.nguoiTao,
+  };
+}
+
+/**
+ * Cập nhật một phần cột của lệnh cắt trên Supabase; nếu lệnh thuộc nhóm mặc định/offline
+ * chưa từng có dòng trên bảng `lenh_cat` thì tự insert đầy đủ để không báo lỗi nhầm RLS.
+ */
+async function updateOrInsertLenhCatRow(params: {
+  supabase: any;
+  id: string;
+  updatePayload: Record<string, unknown>;
+  fallbackOrder?: LenhCat;
+  overrideCogs?: BangCOGS;
+  patchTaiLieu?: Partial<LenhCat>;
+}): Promise<{ ok: boolean; inserted: boolean; reason?: string }> {
+  const { supabase, id, updatePayload, fallbackOrder, overrideCogs, patchTaiLieu } = params;
+  const { data: updatedRows, error } = await supabase
+    .from("lenh_cat")
+    .update(updatePayload)
+    .eq("id", id)
+    .select("id");
+
+  if (error) {
+    return { ok: false, inserted: false, reason: error.message };
+  }
+  if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+    return { ok: true, inserted: false };
+  }
+
+  const { data: remoteExists, error: existsErr } = await supabase
+    .from("lenh_cat")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (existsErr) {
+    return { ok: false, inserted: false, reason: existsErr.message };
+  }
+
+  if (!remoteExists && fallbackOrder) {
+    const insertDate =
+      normalizeDateStr(fallbackOrder.ngayTao || fallbackOrder.ngayBatDau) ||
+      new Date().toISOString().slice(0, 10);
+    const insertHanHT = normalizeDateStr(fallbackOrder.hanHoanThanh);
+    const baseCogs = (overrideCogs ?? fallbackOrder.bangCOGS ?? {}) as Record<string, any>;
+    const insertCogs = (
+      overrideCogs
+        ? overrideCogs
+        : {
+            ...baseCogs,
+            taiLieuSanXuat: buildTaiLieuSanXuatPayload(
+              patchTaiLieu || fallbackOrder,
+              fallbackOrder,
+              (baseCogs.taiLieuSanXuat || {}) as Record<string, any>
+            ),
+          }
+    ) as BangCOGS;
+    const { error: insErr } = await supabase
+      .from("lenh_cat")
+      .insert(buildLenhCatInsertRow(id, fallbackOrder, insertCogs, insertDate, insertHanHT));
+    if (insErr) {
+      return { ok: false, inserted: false, reason: insErr.message };
+    }
+    return { ok: true, inserted: true };
+  }
+
+  return {
+    ok: false,
+    inserted: false,
+    reason: "Không có quyền cập nhật hoặc không tìm thấy lệnh trên Supabase (RLS).",
   };
 }
 
@@ -1923,51 +1993,36 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         throw new Error("Supabase chưa kết nối");
       }
 
-      const { data: updatedRows, error } = await supabase.from("lenh_cat").update(updateData).eq("id", id).select("id");
-      if (error) {
+      const overrideCogs = (
+        hasDocOrCogsUpdate
+          ? (nextBangCogs || existingCogsObj)
+          : {
+              ...existingCogsObj,
+              taiLieuSanXuat: buildTaiLieuSanXuatPayload(
+                lenh,
+                currentItem,
+                ((existingCogsObj as any).taiLieuSanXuat || {}) as Record<string, any>
+              ),
+            }
+      ) as BangCOGS;
+
+      const writeRes = await updateOrInsertLenhCatRow({
+        supabase,
+        id,
+        updatePayload: updateData,
+        fallbackOrder: mergedOrder,
+        overrideCogs,
+        patchTaiLieu: lenh,
+      });
+
+      if (!writeRes.ok) {
         rollbackLocalUpdate();
-        throw error;
-      }
-
-      let persistedOnRemote = Array.isArray(updatedRows) && updatedRows.length > 0;
-      if (!persistedOnRemote) {
-        // Nếu bản nháp chưa từng tồn tại trên Supabase (tạo offline/cũ) thì insert lên;
-        // ngược lại nếu đã tồn tại trên Supabase mà UPDATE trả về 0 dòng => bị chặn RLS UPDATE!
-        const { data: remoteExists, error: existsErr } = await supabase
-          .from("lenh_cat")
-          .select("id")
-          .eq("id", id)
-          .maybeSingle();
-
-        if (existsErr) {
-          rollbackLocalUpdate();
-          throw existsErr;
-        }
-
-        if (!remoteExists && mergedOrder) {
-          const insertDate = normalizeDateStr(mergedOrder.ngayTao || mergedOrder.ngayBatDau) || new Date().toISOString().slice(0, 10);
-          const insertHanHT = normalizeDateStr(mergedOrder.hanHoanThanh);
-          const insertCogs = hasDocOrCogsUpdate
-            ? (nextBangCogs || existingCogsObj)
-            : ({
-                ...existingCogsObj,
-                taiLieuSanXuat: buildTaiLieuSanXuatPayload(lenh, currentItem, ((existingCogsObj as any).taiLieuSanXuat || {}) as Record<string, any>),
-              } as BangCOGS);
-          const { error: insErr } = await supabase
-            .from("lenh_cat")
-            .insert(buildLenhCatInsertRow(id, mergedOrder, insertCogs, insertDate, insertHanHT));
-          if (insErr) {
-            rollbackLocalUpdate();
-            throw insErr;
-          }
-          persistedOnRemote = true;
-        } else {
-          rollbackLocalUpdate();
-          throw new Error(
+        throw new Error(
+          writeRes.reason ||
             `Không lưu được thay đổi lệnh ${id} lên Supabase (bảng lenh_cat trả về 0 dòng cập nhật — kiểm tra quyền RLS UPDATE hoặc đăng nhập lại).`
-          );
-        }
+        );
       }
+      const persistedOnRemote = true;
 
       if (persistedOnRemote && lenh.daAn !== undefined) {
         updateHiddenLenhCatMap([id], null);
@@ -2417,15 +2472,23 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   const capNhatTrangThai = useCallback(async (id: string, tt: TrangThaiLenhCat, u: any) => {
     const baseList = dsLenhCatRef.current;
     const lenhHienTai = baseList.find(x => x.id === id);
-    const completedPhanCong =
+    const completedSyncPatch =
       tt === "HoanThanh" && lenhHienTai
-        ? buildCompletedPhanCong(lenhHienTai)
+        ? buildCompletedOrderSyncPatch(lenhHienTai)
         : undefined;
     const updatedOrder = lenhHienTai
       ? {
           ...lenhHienTai,
           trangThai: tt,
-          ...(completedPhanCong !== undefined ? { phanCong: completedPhanCong } : {}),
+          ...(completedSyncPatch
+            ? {
+                phanCong: completedSyncPatch.phanCong,
+                dsMau: completedSyncPatch.dsMau,
+                ...(completedSyncPatch.tongSLThucTe !== undefined
+                  ? { tongSLThucTe: completedSyncPatch.tongSLThucTe }
+                  : {}),
+              }
+            : {}),
         }
       : undefined;
     const nextList = baseList.map(x => (x.id === id && updatedOrder ? updatedOrder : x));
@@ -2441,26 +2504,34 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         trang_thai: tt,
         updated_at: new Date().toISOString(),
       };
-      if (completedPhanCong !== undefined) {
-        updatePayload.phan_cong = completedPhanCong;
+      if (completedSyncPatch) {
+        updatePayload.phan_cong = completedSyncPatch.phanCong;
+        updatePayload.ds_mau = completedSyncPatch.dsMau;
+        if (completedSyncPatch.tongSLThucTe !== undefined) {
+          updatePayload.tong_sl_thuc_te = completedSyncPatch.tongSLThucTe;
+        }
       }
 
-      const { data: updatedRows, error } = await supabase
-        .from("lenh_cat")
-        .update(updatePayload)
-        .eq("id", id)
-        .select("id");
+      const writeRes = await updateOrInsertLenhCatRow({
+        supabase,
+        id,
+        updatePayload,
+        fallbackOrder: updatedOrder,
+      });
 
-      if (error || !Array.isArray(updatedRows) || updatedRows.length === 0) {
+      if (!writeRes.ok) {
         if (lenhHienTai) {
           const rolledBack = dsLenhCatRef.current.map(x => x.id === id ? lenhHienTai : x);
           dsLenhCatRef.current = rolledBack;
           saveLenhCatCache(rolledBack);
           setDsLenhCat(rolledBack);
         }
-        const reason = error?.message || "Không có quyền cập nhật hoặc không tìm thấy lệnh trên Supabase (RLS).";
+        const reason = writeRes.reason || "Không có quyền cập nhật hoặc không tìm thấy lệnh trên Supabase (RLS).";
         toast.error(`Chưa cập nhật được trạng thái ${id} lên Supabase: ${reason}`);
         throw new Error(reason);
+      }
+      if (writeRes.inserted) {
+        updateHiddenLenhCatMap([id], null);
       }
       broadcastLenhCatChanged("status", id);
     }
@@ -2585,17 +2656,31 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             if (data.trangThai !== undefined || nextTrangThai !== lcCurrent.trangThai) {
               lenhUpdatePayload.trang_thai = nextTrangThai;
             }
-            const { error } = await supabase.from("lenh_cat").update(lenhUpdatePayload).eq("id", lenhId);
-            if (error) {
+            const fallbackStageOrder: LenhCat = {
+              ...lcCurrent,
+              phanCong: newPhanCong,
+              ...(data.tongSLThucTe !== undefined ? { tongSLThucTe: data.tongSLThucTe } : {}),
+              trangThai: nextTrangThai,
+            };
+            const writeRes = await updateOrInsertLenhCatRow({
+              supabase,
+              id: lenhId,
+              updatePayload: lenhUpdatePayload,
+              fallbackOrder: fallbackStageOrder,
+            });
+            if (!writeRes.ok) {
               if ((pendingWriteCountRef.current.get(lenhId) || 0) <= 1) {
                 const rolledBack = dsLenhCatRef.current.map(lc => lc.id === lenhId ? lcCurrent : lc);
                 dsLenhCatRef.current = rolledBack;
                 saveLenhCatCache(rolledBack);
                 setDsLenhCat(rolledBack);
               }
-              console.error("[LenhCat] Đồng bộ phan_cong lên Supabase thất bại:", error);
-              toast.error(`Chưa đồng bộ được khâu của ${lenhId} lên máy chủ: ${error.message}`);
+              console.error("[LenhCat] Đồng bộ phan_cong lên Supabase thất bại:", writeRes.reason);
+              toast.error(`Chưa đồng bộ được khâu của ${lenhId} lên máy chủ: ${writeRes.reason}`);
               return false;
+            }
+            if (writeRes.inserted) {
+              updateHiddenLenhCatMap([lenhId], null);
             }
             lastRemoteSyncAtRef.current = Date.now();
             broadcastLenhCatChanged("stage", lenhId);

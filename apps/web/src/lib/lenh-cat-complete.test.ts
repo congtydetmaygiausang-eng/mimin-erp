@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildCompletedOrderSyncPatch,
   buildCompletedPhanCong,
   isOrderStageCompleted,
   isOrderStageEligible,
@@ -8,7 +9,7 @@ import {
   shouldShowLenhCatInTab,
   summarizeStageKpiCounts,
 } from "./lenh-cat-complete";
-import type { CongDoanItem, LenhCat } from "./data/lenh-cat-store";
+import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 
 function makeStage(
   id: string,
@@ -163,4 +164,263 @@ test("4. shouldShowLenhCatInTab hiển thị đủ mọi trạng thái active �
   assert.equal(shouldShowLenhCatInTab(daAnHoanThanh, "DA_AN"), true);
   assert.equal(shouldShowLenhCatInTab(daAnChuyenTiep, "DA_AN"), true);
   assert.equal(shouldShowLenhCatInTab(hoanThanh, "DA_AN"), false);
+});
+
+function makeColor(overrides: Partial<MauVai> = {}): MauVai {
+  return {
+    ten: "Trắng",
+    maVai: "VAI-01",
+    dinhMuc: 0.25,
+    slDuKien: 0,
+    ghiChu: "",
+    img: "",
+    phanBoSize: [],
+    ...overrides,
+  };
+}
+
+test("5. buildCompletedOrderSyncPatch điền đủ SL bị thiếu cho lệnh chưa nhập khâu nào nhưng giữ nguyên tổng SL", () => {
+  const order = makeOrder({
+    id: "LC-2026-0387",
+    loaiSP: "AoTru",
+    tongSL: 300,
+    dsMau: [
+      makeColor({
+        ten: "XANH ĐEN",
+        slDuKien: 150,
+        phanBoSize: [
+          { size: "L", sl: 50 },
+          { size: "XL", sl: 50 },
+          { size: "2XL", sl: 50 },
+        ],
+      }),
+      makeColor({
+        ten: "TRẮNG",
+        slDuKien: 150,
+        phanBoSize: [
+          { size: "L", sl: 50 },
+          { size: "XL", sl: 50 },
+          { size: "2XL", sl: 50 },
+        ],
+      }),
+    ],
+    phanCong: [
+      makeStage("cat", "Cắt", { trangThaiCD: "hoan_thanh" }),
+      makeStage("may_ao", "May áo", { trangThaiCD: "hoan_thanh" }),
+      makeStage("qc", "QC", { trangThaiCD: "hoan_thanh" }),
+      makeStage("khuy_nut", "Khuy nút", { trangThaiCD: "hoan_thanh" }),
+      makeStage("ui", "Ủi", { trangThaiCD: "hoan_thanh" }),
+      makeStage("dong_goi", "Đóng gói", { trangThaiCD: "hoan_thanh" }),
+      makeStage("nhap_kho", "Nhập kho", { trangThaiCD: "hoan_thanh" }),
+    ],
+  });
+
+  const patch = buildCompletedOrderSyncPatch(order, "2026-12-14");
+  assert.equal(patch.tongSLThucTe, 300);
+  assert.equal(patch.dsMau[0]?.slThucTe, 150);
+  assert.equal(patch.dsMau[1]?.slThucTe, 150);
+
+  for (const stageId of ["cat", "may_ao", "qc", "khuy_nut", "ui", "dong_goi"]) {
+    const st = patch.phanCong.find((p) => p.id === stageId);
+    assert.ok(st, `Missing stage ${stageId}`);
+    assert.equal(st.soLuongHoanThanh, 300);
+    assert.equal(st.soLuongDatCuoi, 300);
+    assert.equal(st.soLuongLoi, 0);
+    assert.equal(st.chiTietMau?.length, 2);
+    assert.deepEqual(patch.dsMau[0]?.tyLeSizeChiTiet?.[stageId], [
+      { size: "L", sl: 50 },
+      { size: "XL", sl: 50 },
+      { size: "2XL", sl: 50 },
+    ]);
+  }
+  const qc = patch.phanCong.find((p) => p.id === "qc");
+  assert.equal((qc?.chiTietMau?.[0] as { qcSaved?: boolean })?.qcSaved, true);
+  // Nhập kho giữ nguyên vai trò tổng hợp (không tự sinh chiTietMau)
+  const nhapKho = patch.phanCong.find((p) => p.id === "nhap_kho");
+  assert.equal(nhapKho?.chiTietMau?.length ?? 0, 0);
+});
+
+test("6. buildCompletedOrderSyncPatch bổ sung màu thiếu và hỗ trợ tên màu trùng theo mauIdx", () => {
+  // Mô phỏng kết hợp LC-2026-0381 (nhập 1/2 màu) + LC-2026-0389 (trùng tên "NÂU 11" ở idx 0 & 1)
+  const order = makeOrder({
+    id: "LC-2026-0389",
+    loaiSP: "BoCoTron",
+    tongSL: 300,
+    tongSLThucTe: 150,
+    dsMau: [
+      makeColor({
+        ten: "NÂU 11",
+        slDuKien: 150,
+        slThucTe: 148,
+        phanBoSize: [
+          { size: "XL", sl: 50 },
+          { size: "2XL", sl: 50 },
+          { size: "3XL", sl: 50 },
+        ],
+        phanBoSizeQuan: [
+          { size: "XL", sl: 50 },
+          { size: "2XL", sl: 50 },
+          { size: "3XL", sl: 50 },
+        ],
+        tyLeSizeChiTiet: {
+          cat: [
+            { size: "XL", sl: 48 },
+            { size: "2XL", sl: 50 },
+            { size: "3XL", sl: 50 },
+          ],
+        },
+      }),
+      makeColor({
+        ten: "NÂU 11",
+        slDuKien: 150,
+        phanBoSize: [
+          { size: "XL", sl: 50 },
+          { size: "2XL", sl: 50 },
+          { size: "3XL", sl: 50 },
+        ],
+        phanBoSizeQuan: [
+          { size: "XL", sl: 50 },
+          { size: "2XL", sl: 50 },
+          { size: "3XL", sl: 50 },
+        ],
+      }),
+    ],
+    phanCong: [
+      makeStage("cat", "Cắt bộ", { trangThaiCD: "hoan_thanh" }),
+      makeStage("in_theu", "Thêu", { trangThaiCD: "hoan_thanh" }),
+      makeStage("may_ao", "May áo", { trangThaiCD: "hoan_thanh" }),
+      makeStage("may_quan", "May quần", { trangThaiCD: "hoan_thanh" }),
+      makeStage("qc", "QC", { trangThaiCD: "hoan_thanh" }),
+      makeStage("ui", "Ủi", { trangThaiCD: "hoan_thanh" }),
+      makeStage("dong_goi", "Đóng gói", { trangThaiCD: "hoan_thanh" }),
+    ],
+  });
+
+  const patch = buildCompletedOrderSyncPatch(order, "2026-12-14");
+  assert.equal(patch.tongSLThucTe, 298);
+  assert.equal(patch.dsMau[0]?.slThucTe, 148);
+  assert.equal(patch.dsMau[1]?.slThucTe, 150);
+
+  // Màu 0 giữ nguyên số cắt thực tế 148, màu 1 được bù 150 theo kế hoạch
+  assert.deepEqual(patch.dsMau[0]?.tyLeSizeChiTiet?.cat, [
+    { size: "XL", sl: 48 },
+    { size: "2XL", sl: 50 },
+    { size: "3XL", sl: 50 },
+  ]);
+  assert.deepEqual(patch.dsMau[1]?.tyLeSizeChiTiet?.in_theu, [
+    { size: "XL", sl: 50 },
+    { size: "2XL", sl: 50 },
+    { size: "3XL", sl: 50 },
+  ]);
+
+  const qc = patch.phanCong.find((p) => p.id === "qc");
+  assert.equal(qc?.chiTietMau?.length, 2);
+  assert.equal((qc?.chiTietMau?.[0] as { mauIdx?: number })?.mauIdx, 0);
+  assert.equal((qc?.chiTietMau?.[1] as { mauIdx?: number })?.mauIdx, 1);
+  assert.equal(qc?.chiTietMau?.[0]?.soLuongDat, 148);
+  assert.equal(qc?.chiTietMau?.[1]?.soLuongDat, 150);
+});
+
+test("7. buildCompletedOrderSyncPatch giữ nguyên key camelCase cũ và bảo toàn lỗi đã ghi nhận như LC-2026-0375", () => {
+  const order = makeOrder({
+    id: "LC-2026-0375",
+    loaiSP: "BoTru",
+    tongSL: 80,
+    dsMau: [
+      makeColor({
+        ten: "CỔ VỊT",
+        slDuKien: 80,
+        phanBoSize: [
+          { size: "L", sl: 20 },
+          { size: "XL", sl: 20 },
+          { size: "2XL", sl: 20 },
+          { size: "3XL", sl: 20 },
+        ],
+        tyLeSizeChiTiet: {
+          cat: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 20 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+          inTheuAo: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 20 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+          mayAo: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 20 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+          mayQuan: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 19 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+          qc: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 20 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+          khuyNut: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 20 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+          ui: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 20 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+          dongGoi: [
+            { size: "L", sl: 20 },
+            { size: "XL", sl: 20 },
+            { size: "2XL", sl: 20 },
+            { size: "3XL", sl: 20 },
+          ],
+        },
+      }),
+    ],
+    phanCong: [
+      makeStage("cat", "Cắt bộ", { trangThaiCD: "hoan_thanh" }),
+      makeStage("in_theu", "In/Thêu", { trangThaiCD: "hoan_thanh" }),
+      makeStage("may_ao", "May áo", { trangThaiCD: "hoan_thanh" }),
+      makeStage("may_quan", "May quần", { trangThaiCD: "hoan_thanh" }),
+      makeStage("qc", "QC (Kiểm hàng)", { trangThaiCD: "hoan_thanh" }),
+      makeStage("khuy_nut", "Khuy nút", { trangThaiCD: "hoan_thanh" }),
+      makeStage("ui", "Ủi", { trangThaiCD: "hoan_thanh" }),
+      makeStage("dong_goi", "Đóng gói", { trangThaiCD: "hoan_thanh" }),
+    ],
+  });
+
+  const patch = buildCompletedOrderSyncPatch(order, "2026-12-14");
+  assert.equal(patch.tongSLThucTe, 80);
+
+  const mayQuan = patch.phanCong.find((p) => p.id === "may_quan");
+  assert.equal(mayQuan?.soLuongHoanThanh, 79);
+  assert.equal(mayQuan?.soLuongLoi, 1);
+  assert.equal(mayQuan?.chiTietMau?.[0]?.soLuongNhan, 80);
+  assert.equal(mayQuan?.chiTietMau?.[0]?.soLuongDat, 79);
+  assert.equal(mayQuan?.chiTietMau?.[0]?.soLuongLoi, 1);
+  assert.deepEqual(patch.dsMau[0]?.tyLeSizeChiTiet?.may_quan, [
+    { size: "L", sl: 20 },
+    { size: "XL", sl: 19 },
+    { size: "2XL", sl: 20 },
+    { size: "3XL", sl: 20 },
+  ]);
+
+  const inTheu = patch.phanCong.find((p) => p.id === "in_theu");
+  assert.equal(inTheu?.soLuongHoanThanh, 80);
+  const dongGoi = patch.phanCong.find((p) => p.id === "dong_goi");
+  assert.equal(dongGoi?.soLuongHoanThanh, 80);
+  const qc = patch.phanCong.find((p) => p.id === "qc");
+  assert.equal(qc?.soLuongHoanThanh, 80);
+  assert.equal(qc?.soLuongLoi, 0);
 });
