@@ -1647,6 +1647,7 @@ function SoiPanel({
 }
 
 function SoiHoanThanhTab() {
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [lichSuSoi, setLichSuSoi] = useState<Array<{
     id: string;
     ngay: string;
@@ -1675,11 +1676,47 @@ function SoiHoanThanhTab() {
     <div className="space-y-4">
       <MaSoiDangDetTab mode="completed" />
       <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm">
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-slate-800">📋 Lịch sử đơn sợi chi tiết ({lichSuSoi.length} phiếu)</h3>
+          <DataViewToggle onChange={setViewMode} />
         </div>
         {lichSuSoi.length === 0 ? (
           <p className="py-4 text-center text-xs text-slate-400">Chưa có giao dịch nhập/xuất sợi nào.</p>
+        ) : viewMode === "card" ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {lichSuSoi.map((tx) => {
+              const isNhap = String(tx.loai).toUpperCase() === "NHAP";
+              return (
+                <div key={`card-${tx.id}`} className="rounded-2xl border border-slate-200 bg-slate-50/40 p-3.5 text-xs space-y-2 hover:border-teal-400 transition">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono font-bold text-slate-800">{tx.id}</div>
+                      <div className="text-[11px] text-slate-400">{tx.ngay ? new Date(tx.ngay).toLocaleString("vi-VN") : "—"}</div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${isNhap ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`}>
+                      {isNhap ? "NHẬP" : "XUẤT"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                    <div>
+                      <div className="font-mono font-bold text-blue-700">{tx.ma_vt}</div>
+                      <div className="font-semibold text-slate-800">{tx.ten_vt}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-bold text-slate-900">{(Number(tx.so_luong) || 0).toLocaleString("vi-VN")} {tx.don_vi || "kg"}</div>
+                      <div className="font-bold text-teal-700">{tx.thanh_tien ? `${Math.round(Number(tx.thanh_tien)).toLocaleString("vi-VN")}đ` : "—"}</div>
+                    </div>
+                  </div>
+                  {(tx.nguoi_thuc_hien || tx.ghi_chu) && (
+                    <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-1.5 space-y-0.5">
+                      {tx.nguoi_thuc_hien && <div>Người thực hiện: <b>{tx.nguoi_thuc_hien}</b></div>}
+                      {tx.ghi_chu && <div className="truncate" title={tx.ghi_chu}>{tx.ghi_chu}</div>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs sm:text-sm min-w-[1000px]">
