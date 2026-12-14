@@ -5290,7 +5290,67 @@ function DetKeHoach({
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const viewLenh = lenhs.find((l) => l.id === viewing) || null;
 
-  const tao = async () => {
+  const [completeKgInput, setCompleteKgInput] = useState("");
+  const [completeCayInput, setCompleteCayInput] = useState("");
+  const [completeRolls, setCompleteRolls] = useState<CayMocItem[]>([]);
+  const [completeFiles, setCompleteFiles] = useState<UploadedFile[]>([]);
+  const [completeAiLoading, setCompleteAiLoading] = useState(false);
+
+  const openCompleteBox = (lenh: LenhDN) => {
+    if (confirmLenh?.id === lenh.id) {
+      setConfirmLenh(null);
+      return;
+    }
+    const meta = parseCayMocMeta(lenh.ghi_chu);
+    setCompleteRolls(meta.cay || []);
+    setCompleteKgInput(lenh.so_kg_det_thuc_te ? String(lenh.so_kg_det_thuc_te) : "");
+    setCompleteCayInput(lenh.so_cay_moc ? String(lenh.so_cay_moc) : "");
+    setCompleteFiles([]);
+    setConfirmLenh(lenh);
+  };
+
+  const docPhieuHoanThanhDetAI = async (file?: UploadedFile) => {
+    const target = file || completeFiles[completeFiles.length - 1];
+    if (!target?.dataUrl || !target.type.startsWith("image/")) {
+      toast.error("Vui lòng úp ảnh phiếu cân mộc");
+      return;
+    }
+    setCompleteAiLoading(true);
+    const tid = toast.loading("✨ AI đang đọc số cây & số kg mộc từ phiếu cân...");
+    try {
+      const res = await fetch("/api/v1/ai/parse-weaving-rolls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageDataUrl: target.dataUrl }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        toast.error(json?.error || "Không đọc được phiếu cân", { id: tid });
+        return;
+      }
+      const list: CayMocItem[] = Array.isArray(json.danhSachCay)
+        ? json.danhSachCay.map((r: any, idx: number) => ({
+            maCay: String(r?.maCay || formatMaCay(idx)),
+            stt: idx + 1,
+            kg: Math.round((Number(r?.kg) || 0) * 100) / 100,
+          }))
+        : [];
+      const tongKg = list.length > 0
+        ? Math.round(list.reduce((s, r) => s + r.kg, 0) * 100) / 100
+        : (Number(json.tongKg) || 0);
+      const soCay = list.length > 0 ? list.length : (Number(json.soCay) || 0);
+      if (list.length > 0) setCompleteRolls(list);
+      if (tongKg > 0) setCompleteKgInput(String(tongKg));
+      if (soCay > 0) setCompleteCayInput(String(soCay));
+      toast.success(`✨ Đã đọc ${soCay} cây · ${tongKg.toLocaleString("vi-VN")} kg mộc!`, { id: tid });
+    } catch (e: any) {
+      toast.error(`Lỗi AI: ${e?.message || "Không xác định"}`, { id: tid });
+    } finally {
+      setCompleteAiLoading(false);
+    }
+  };
+
+  const tao = async (mode: "draft" | "done" = "done") => {
     if (!sb) return;
     if (selectedSoi.length === 0) { toast.error("Chọn ít nhất 1 loại sợi từ kho"); return; }
     if (!soKgXuat || parseFloat(soKgXuat) <= 0) { toast.error("Nhập số kg sợi xuất dệt"); return; }
@@ -5298,13 +5358,21 @@ function DetKeHoach({
       toast.error(`Số kg sợi xuất dệt (${parseFloat(soKgXuat).toLocaleString("vi-VN")} kg) vượt quá tồn kho lô đã chọn (${tongKgSelected.toLocaleString("vi-VN")} kg)`);
       return;
     }
-    if (!soKgDet || parseFloat(soKgDet) <= 0) { toast.error("Nhập số kg vải mộc thực tế"); return; }
-    const validMau = mauRows.filter((r) => r.tenMau.trim() && parseInt(r.soCay) > 0);
-    if (validMau.length === 0) { toast.error("Vui lòng chọn màu sắc cho phiếu mộc này (kèm số cây > 0)"); return; }
+    if (mode === "done" && (!soKgDet || parseFloat(soKgDet) <= 0)) {
+      toast.error("Nhập số kg vải mộc thực tế (hoặc bấm Lưu lệnh đang dệt để úp ảnh & SL sau)");
+      return;
+    }
+    const validMau = mauRows.filter((r) => (r.tenMau.trim() || r.vaiSku) && (mode === "draft" || parseInt(r.soCay) > 0));
+    if (validMau.length === 0) {
+      toast.error(mode === "done"
+        ? "Vui lòng chọn màu sắc cho phiếu mộc này (kèm số cây > 0)"
+        : "Vui lòng chọn ít nhất 1 màu vải cho lệnh dệt");
+      return;
+    }
 
     setLoading(true);
     const soKgSoi = parseFloat(soKgXuat);
-    const soKgDetTT = parseFloat(soKgDet);
+    const soKgDetTT = parseFloat(soKgDet) || 0;
     const id = generateNextLsxvCode();
     const shortBatch = id.slice(-3);
     const rollsWithCode: CayMocItem[] = danhSachCay.map((c, idx) => ({
@@ -5314,7 +5382,11 @@ function DetKeHoach({
       stt: idx + 1,
       kg: Math.round((Number(c.kg) || 0) * 100) / 100,
     }));
-    const mauTomTat = validMau.map((r) => r.tenMau).join(", ");
+    const resolvedMauNames = validMau.map((r) => {
+      const item = khoVai.find((k) => k.sku === r.vaiSku);
+      return r.tenMau.trim() || item?.ten_vt || r.vaiSku;
+    });
+    const mauTomTat = resolvedMauNames.join(", ");
     const maLoSoiStr = selectedSoi.map((s) => s.sku).join(",");
     const tenSoiStr = selectedSoi.map((s) => s.ten_vt).join(" + ");
 
@@ -5323,9 +5395,12 @@ function DetKeHoach({
       ? selectedSoi.reduce((s, k) => s + (k.don_gia || 0) * k.ton_kho, 0) / tongKgSelected
       : 0;
 
+    const totalCayFromRows = validMau.reduce((s, r) => s + (parseInt(r.soCay) || 0), 0);
+    const finalCay = rollsWithCode.length > 0 ? rollsWithCode.length : (parseInt(soCayMoc) || totalCayFromRows || 0);
+
     const { error } = await sb.from("lenh_det_nhuom").insert({
       id, ma_lo_soi: maLoSoiStr, ten_soi: tenSoiStr, so_kg_soi: soKgSoi,
-      so_kg_det_thuc_te: soKgDetTT, so_cay_moc: rollsWithCode.length > 0 ? rollsWithCode.length : (parseInt(soCayMoc) || 0),
+      so_kg_det_thuc_te: soKgDetTT, so_cay_moc: finalCay,
       gia_det: parseFloat(giaDet) || 0,
       xuong_det: xuongDet,
       ncc_det_id: nccDetId, ten_ncc_det: tenNccDet,
@@ -5335,22 +5410,33 @@ function DetKeHoach({
       ghi_chu: rollsWithCode.length > 0
         ? encodeCayMocMeta(rollsWithCode, aiRollNote)
         : (aiRollNote || ""),
-      trang_thai: "Da_det",
-      ngay_hoan_thanh_det: new Date().toISOString(),
+      trang_thai: mode === "done" ? "Da_det" : "Dang_det",
+      ngay_hoan_thanh_det: mode === "done" ? new Date().toISOString() : null,
       nguoi_tao: user?.email || "system",
     });
     if (error) { toast.error(error.message); setLoading(false); return; }
 
-    // Insert lenh_nhuom_mau rows (best-effort — table may not exist yet)
-    const mauInserts = validMau.map((r) => ({
-      id: `NM-${uid()}`, lenh_id: id,
-      vai_sku: r.vaiSku || `VAI-${r.tenMau.replace(/\s+/g, "-").toUpperCase()}`,
-      ten_mau: r.tenMau.trim(),
-      so_kg_du_kien: (parseInt(r.soCay) || 0) * (binhQuanKgPerCay ?? 0),
-      gia_nhuom: parseFloat(r.giaNhuom) || 0,
-      trang_thai: "ChuaNhuom",
-      ghi_chu: JSON.stringify({ hex: r.hexMau || "#90a4ae", so_cay: parseInt(r.soCay) || 0, xuong: r.xuong || "" }),
-    }));
+    // Insert lenh_nhuom_mau rows (lưu đầy đủ mã màu & mã PTN vào ghi_chu JSON)
+    const mauInserts = validMau.map((r, idx) => {
+      const cc = r.vaiSku ? (vaiColorCodesMap[r.vaiSku] || {}) : {};
+      const pl = String(cc.phanLoai || "POLOMIMIN").toUpperCase().includes("MAN") ? "MAN PJ" : "POLOMIMIN";
+      return {
+        id: `NM-${uid()}`, lenh_id: id,
+        vai_sku: r.vaiSku || `VAI-${resolvedMauNames[idx].replace(/\s+/g, "-").toUpperCase()}`,
+        ten_mau: resolvedMauNames[idx],
+        so_kg_du_kien: (parseInt(r.soCay) || 0) * (binhQuanKgPerCay ?? 0),
+        gia_nhuom: parseFloat(r.giaNhuom) || 0,
+        trang_thai: "ChuaNhuom",
+        ghi_chu: JSON.stringify({
+          hex: r.hexMau || "#90a4ae",
+          so_cay: parseInt(r.soCay) || 0,
+          xuong: r.xuong || "",
+          maMau: cc.maMau || "",
+          maMauPTN: cc.maMauPTN || "",
+          phanLoai: pl,
+        }),
+      };
+    });
     try { await sb.from("lenh_nhuom_mau").insert(mauInserts); } catch { /* chạy SQL migration trước */ }
 
     // Lưu giá nhuộm + màu vào kho vải TP làm mặc định cho lần sau (nếu kho chưa có giá)
@@ -5377,23 +5463,53 @@ function DetKeHoach({
     }
 
     const conLaiSauXuat = Math.max(0, Math.round((tongKgSelected - soKgSoi) * 100) / 100);
+    if (mode === "draft") {
+      toast.success(`💾 Đã lưu lệnh đang dệt (${id}) · Khi có phiếu cân anh úp ảnh & nhập số lượng sau!`);
+      resetForm(); setShowForm(false); await load(); setLoading(false);
+      window.dispatchEvent(new Event("mimin:flow-updated"));
+      return;
+    }
     toast.success(
       conLaiSauXuat <= 0.01
         ? `Đã xác nhận xuất sợi & lưu Mộc đã dệt (${id}) · Mã sợi đã hết (Hoàn thành)`
         : `Đã xác nhận xuất sợi & lưu Mộc đã dệt (${id}) · Sợi còn lại kho: ${conLaiSauXuat.toLocaleString("vi-VN")} kg`
     );
     resetForm(); setShowForm(false); await load(); setLoading(false);
+    window.dispatchEvent(new Event("mimin:flow-updated"));
     if (onSavedToDaDet) onSavedToDaDet();
   };
 
   const hoanThanhDet = async (lenh: LenhDN) => {
     if (!sb) return;
+    const kgFinal = parseFloat(completeKgInput) || Number(lenh.so_kg_det_thuc_te) || 0;
+    if (kgFinal <= 0) {
+      toast.error("Vui lòng nhập số kg mộc thực tế (hoặc úp ảnh phiếu cân AI đọc) trước khi hoàn thành dệt");
+      return;
+    }
+    const shortBatch = lenh.id.slice(-3);
+    const rollsWithCode: CayMocItem[] = completeRolls.map((c, idx) => ({
+      maCay: (c.maCay || formatMaCay(idx)).includes("-")
+        ? (c.maCay || formatMaCay(idx)).trim()
+        : `${shortBatch}-${(c.maCay || formatMaCay(idx)).trim()}`,
+      stt: idx + 1,
+      kg: Math.round((Number(c.kg) || 0) * 100) / 100,
+    }));
+    const cayFinal = rollsWithCode.length > 0 ? rollsWithCode.length : (parseInt(completeCayInput, 10) || Number(lenh.so_cay_moc) || 0);
+    const prevMeta = parseCayMocMeta(lenh.ghi_chu);
+    const newGhiChu = rollsWithCode.length > 0
+      ? encodeCayMocMeta(rollsWithCode, prevMeta.note || "")
+      : (lenh.ghi_chu || "");
     const { error } = await sb.from("lenh_det_nhuom").update({
-      trang_thai: "Da_det", ngay_hoan_thanh_det: new Date().toISOString(),
+      trang_thai: "Da_det",
+      so_kg_det_thuc_te: kgFinal,
+      so_cay_moc: cayFinal,
+      ghi_chu: newGhiChu,
+      ngay_hoan_thanh_det: new Date().toISOString(),
     }).eq("id", lenh.id);
     if (error) { toast.error(error.message); return; }
-    toast.success(`Lệnh ${lenh.id} → Vải mộc hoàn thành`);
+    toast.success(`Lệnh ${lenh.id} → Đã cập nhật ${cayFinal} cây (${kgFinal.toLocaleString("vi-VN")} kg) & chuyển Mộc đã xuất`);
     setConfirmLenh(null);
+    window.dispatchEvent(new Event("mimin:flow-updated"));
     await load();
   };
 
@@ -5982,13 +6098,17 @@ function DetKeHoach({
           </div>
 
           {/* Actions */}
-          <div className="flex gap-3 pt-1">
-            <button onClick={() => { setShowForm(false); resetForm(); }}
-              className="flex-1 rounded-xl border-2 border-slate-300 py-3.5 text-base font-semibold text-slate-600 hover:bg-slate-50 active:scale-95 transition-transform">
+          <div className="flex flex-wrap gap-3 pt-1">
+            <button type="button" onClick={() => { setShowForm(false); resetForm(); }}
+              className="rounded-xl border-2 border-slate-300 px-6 py-3.5 text-sm sm:text-base font-semibold text-slate-600 hover:bg-slate-50 active:scale-95 transition-transform cursor-pointer">
               Huỷ
             </button>
-            <button disabled={loading} onClick={tao}
-              className="flex-1 rounded-xl bg-violet-600 py-3.5 text-base font-bold text-white disabled:opacity-50 hover:bg-violet-700 active:scale-95 transition-transform shadow-md">
+            <button type="button" disabled={loading} onClick={() => void tao("draft")}
+              className="flex-1 min-w-[220px] rounded-xl border-2 border-amber-400 bg-amber-50 py-3.5 px-4 text-sm sm:text-base font-bold text-amber-900 disabled:opacity-50 hover:bg-amber-100 active:scale-95 transition-transform cursor-pointer">
+              {loading ? "Đang lưu..." : "💾 Lưu lệnh đang dệt (Úp ảnh & SL sau)"}
+            </button>
+            <button type="button" disabled={loading} onClick={() => void tao("done")}
+              className="flex-1 min-w-[240px] rounded-xl bg-violet-600 py-3.5 px-4 text-sm sm:text-base font-bold text-white disabled:opacity-50 hover:bg-violet-700 active:scale-95 transition-transform shadow-md cursor-pointer">
               {loading ? "Đang lưu..." : "✓ Xác nhận xuất sợi & lưu Mộc đã dệt"}
             </button>
           </div>
@@ -6016,7 +6136,7 @@ function DetKeHoach({
                     className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:border-teal-400">
                     🖨 In phiếu
                   </button>
-                  <button onClick={() => setConfirmLenh(confirmLenh?.id === lenh.id ? null : lenh)}
+                  <button onClick={() => openCompleteBox(lenh)}
                     className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-teal-800">
                     ✓ Hoàn thành dệt
                   </button>
@@ -6031,18 +6151,66 @@ function DetKeHoach({
               </div>
               {/* Confirm xuất mộc */}
               {confirmLenh?.id === lenh.id && (
-                <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs">
-                  <div className="font-semibold text-amber-800 mb-1.5">Xác nhận hoàn thành dệt?</div>
-                  <div className="text-amber-700 mb-2">
-                    Vải mộc: <b>{lenh.so_kg_det_thuc_te?.toLocaleString() || "?"}kg</b>
-                    {lenh.so_cay_moc != null && lenh.so_cay_moc > 0 && <> · <b>{lenh.so_cay_moc} cây</b></>}
-                    · Màu: <b>{lenh.mau_nhuom || "—"}</b>
+                <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-xs space-y-2.5">
+                  <div className="font-bold text-amber-900">📸 Úp ảnh phiếu cân &amp; Cập nhật số lượng mộc hoàn thành</div>
+                  <ChungTuUploaderCompact
+                    files={completeFiles}
+                    onChange={(nextFiles) => {
+                      const prevLen = completeFiles.length;
+                      setCompleteFiles(nextFiles);
+                      if (nextFiles.length > prevLen) {
+                        const newest = nextFiles[nextFiles.length - 1];
+                        if (newest && (newest.type.startsWith("image/") || newest.dataUrl.startsWith("data:image/"))) {
+                          void docPhieuHoanThanhDetAI(newest);
+                        }
+                      }
+                    }}
+                    title="Úp ảnh phiếu cân mộc (AI tự đếm cây & cộng kg)"
+                    subTitle="Kéo thả / chụp / dán (Ctrl+V)"
+                    themeColor="violet"
+                    compact
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-slate-700">Tổng kg mộc thực tế *</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.1}
+                        value={completeKgInput}
+                        onChange={(e) => setCompleteKgInput(e.target.value)}
+                        placeholder="Nhập kg mộc..."
+                        className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold text-teal-800"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-slate-700">Số cây mộc</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={completeCayInput}
+                        onChange={(e) => setCompleteCayInput(e.target.value)}
+                        placeholder="Số cây..."
+                        className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold text-violet-800"
+                      />
+                    </label>
                   </div>
+                  {completeRolls.length > 0 && (
+                    <div className="text-[11px] font-semibold text-violet-700">
+                      AI đã nhận {completeRolls.length} cây: {completeRolls.slice(0, 6).map((r) => `${r.maCay}(${r.kg}kg)`).join(", ")}{completeRolls.length > 6 ? "..." : ""}
+                    </div>
+                  )}
                   <div className="flex gap-2">
-                    <button onClick={() => setConfirmLenh(null)}
-                      className="flex-1 rounded border border-slate-300 py-1.5 text-slate-600 hover:bg-white">Huỷ</button>
-                    <button onClick={() => hoanThanhDet(lenh)}
-                      className="flex-1 rounded bg-amber-500 py-1.5 font-bold text-white hover:bg-amber-600">
+                    <button type="button" onClick={() => setConfirmLenh(null)}
+                      className="flex-1 rounded-lg border border-slate-300 bg-white py-1.5 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">Huỷ</button>
+                    {completeFiles.length > 0 && (
+                      <button type="button" disabled={completeAiLoading} onClick={() => void docPhieuHoanThanhDetAI()}
+                        className="rounded-lg bg-violet-600 px-3 py-1.5 font-bold text-white hover:bg-violet-700 disabled:opacity-50 cursor-pointer">
+                        {completeAiLoading ? "Đang đọc..." : "✨ AI đọc lại"}
+                      </button>
+                    )}
+                    <button type="button" onClick={() => void hoanThanhDet(lenh)}
+                      className="flex-1 rounded-lg bg-amber-500 py-1.5 font-bold text-white hover:bg-amber-600 cursor-pointer">
                       ✓ Xác nhận → Vải mộc
                     </button>
                   </div>
