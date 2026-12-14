@@ -182,7 +182,7 @@ function buildPartnerCuttingLotsMap(
 
 export default function DoiTacGiaCongPage() {
   const { list: rawList, deletedCodes, themDoiTac, suaDoiTac, xoaDoiTac } = useDoiTac();
-  const { dsLenhCat } = useLenhCat();
+  const { dsLenhCat, capNhatCongDoan } = useLenhCat();
   const list = useMemo(
     () => mergeOutsourcePartners(rawList, DOI_TAC_GIA_CONG, deletedCodes),
     [rawList, deletedCodes]
@@ -940,6 +940,16 @@ export default function DoiTacGiaCongPage() {
         <PartnerCuttingLotsModal
           dt={lotModalPartner}
           lots={partnerLotsMap.get(lotModalPartner.ma.trim().toUpperCase()) || []}
+          onCompleteStages={async (lenhId, stageIds, qty) => {
+            for (const stId of stageIds) {
+              await capNhatCongDoan(lenhId, stId, {
+                trangThaiCD: "hoan_thanh",
+                soLuongHoanThanh: qty,
+                soLuongDatCuoi: qty,
+              });
+            }
+            toast.success(`Đã xác nhận giao về hoàn thành cho lệnh ${lenhId}`);
+          }}
           onClose={() => setLotModalMa(null)}
         />
       )}
@@ -1478,13 +1488,17 @@ const STAGE_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
 function PartnerCuttingLotsModal({
   dt,
   lots,
+  onCompleteStages,
   onClose,
 }: {
   dt: DoiTacGiaCong;
   lots: PartnerCuttingLot[];
+  onCompleteStages?: (lenhId: string, stageIds: string[], qty: number) => Promise<void>;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<"all" | "receiving" | "done">("all");
+  const [expandedLotId, setExpandedLotId] = useState<string | null>(null);
+  const [completingId, setCompletingId] = useState<string | null>(null);
   const receivingLots = useMemo(() => lots.filter((l) => l.isReceiving), [lots]);
   const doneLots = useMemo(() => lots.filter((l) => !l.isReceiving), [lots]);
   const totalQty = useMemo(() => lots.reduce((sum, l) => sum + l.tongSL, 0), [lots]);
@@ -1593,10 +1607,20 @@ function PartnerCuttingLotsModal({
                 label: lc.trangThai || "Đang xử lý",
                 cls: "bg-slate-100 text-slate-700 border-slate-200",
               };
+              const isExpanded = expandedLotId === lc.id;
+              const pendingStageIds = matchedStages
+                .filter((st) => st.trangThaiCD !== "hoan_thanh")
+                .map((st) => st.id);
+              const allStages = lc.phanCong || [];
               return (
                 <div
                   key={lc.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 hover:border-teal-300 transition"
+                  onClick={() => setExpandedLotId(isExpanded ? null : lc.id)}
+                  className={`rounded-2xl border p-3.5 transition cursor-pointer ${
+                    isExpanded
+                      ? "border-teal-500 bg-white dark:bg-slate-900 shadow-md"
+                      : "border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:border-teal-300"
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -1639,37 +1663,200 @@ function PartnerCuttingLotsModal({
                     </div>
                   </div>
 
-                  {/* Matched stages */}
-                  <div className="mt-2.5 pt-2.5 border-t border-slate-200/80 dark:border-slate-700 flex flex-wrap gap-2">
-                    {matchedStages.map((st, idx) => {
-                      const stBadge = STAGE_STATUS_BADGE[st.trangThaiCD || ""] || {
-                        label: st.trangThaiCD || "Chờ giao",
-                        cls: "bg-slate-100 text-slate-600 border-slate-200",
-                      };
-                      const doneVal = st.soLuongDatCuoi ?? st.soLuongHoanThanh ?? 0;
-                      return (
-                        <div
-                          key={`${st.id}-${idx}`}
-                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                  {/* Matched stages + Quick actions */}
+                  <div className="mt-2.5 pt-2.5 border-t border-slate-200/80 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      {matchedStages.map((st, idx) => {
+                        const stBadge = STAGE_STATUS_BADGE[st.trangThaiCD || ""] || {
+                          label: st.trangThaiCD || "Chờ giao",
+                          cls: "bg-slate-100 text-slate-600 border-slate-200",
+                        };
+                        const doneVal = st.soLuongDatCuoi ?? st.soLuongHoanThanh ?? 0;
+                        return (
+                          <div
+                            key={`${st.id}-${idx}`}
+                            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                          >
+                            <span className="font-bold text-slate-800 dark:text-slate-200">{st.tenCongDoan}</span>
+                            <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${stBadge.cls}`}>
+                              {stBadge.label}
+                            </span>
+                            {st.donGia > 0 && (
+                              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                                {st.donGia.toLocaleString("vi-VN")}₫/SP
+                              </span>
+                            )}
+                            {doneVal > 0 && (
+                              <span className="font-mono text-[11px] font-bold text-emerald-600">
+                                ({doneVal.toLocaleString("vi-VN")} SP)
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      {pendingStageIds.length > 0 && onCompleteStages && (
+                        <button
+                          type="button"
+                          disabled={completingId === lc.id}
+                          onClick={async () => {
+                            if (!window.confirm(`Xác nhận xưởng ${dt.tenDonVi} đã giao về hoàn thành lệnh ${lc.id} (${tongSL.toLocaleString("vi-VN")} SP)?`)) return;
+                            setCompletingId(lc.id);
+                            try {
+                              await onCompleteStages(lc.id, pendingStageIds, tongSL);
+                            } finally {
+                              setCompletingId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
                         >
-                          <span className="font-bold text-slate-800 dark:text-slate-200">{st.tenCongDoan}</span>
-                          <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${stBadge.cls}`}>
-                            {stBadge.label}
-                          </span>
-                          {st.donGia > 0 && (
-                            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
-                              {st.donGia.toLocaleString("vi-VN")}₫/SP
-                            </span>
-                          )}
-                          {doneVal > 0 && (
-                            <span className="font-mono text-[11px] font-bold text-emerald-600">
-                              ({doneVal.toLocaleString("vi-VN")} SP)
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {completingId === lc.id ? "Đang cập nhật..." : "Đã giao về hoàn thành"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setExpandedLotId(isExpanded ? null : lc.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        {isExpanded ? "Thu gọn" : "Xem lô hàng"}
+                      </button>
+                      <Link
+                        href="/lenh-cat"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold transition"
+                      >
+                        <Scissors className="w-3.5 h-3.5" />
+                        Xem lệnh cắt
+                      </Link>
+                      <Link
+                        href="/to-may-work"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-[11px] font-bold transition"
+                      >
+                        <Shirt className="w-3.5 h-3.5" />
+                        Gia công may
+                      </Link>
+                    </div>
                   </div>
+
+                  {/* Expanded Lot Detail & Full Sewing/Outsource Stages */}
+                  {isExpanded && (
+                    <div
+                      className="mt-3 pt-3 border-t border-dashed border-teal-200 dark:border-teal-800 space-y-3 text-xs"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl bg-teal-50/60 dark:bg-teal-950/20 border border-teal-100 dark:border-teal-900 p-2.5">
+                        <div>
+                          <div className="text-[10px] text-slate-500">Thương hiệu / Loại</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {lc.thuongHieu || "Polomimin"} · {lc.loaiLenh === "HangDat" ? "Hàng đặt" : "Hàng nhà"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500">Tỷ lệ size</div>
+                          <div className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                            {lc.tiLeSize || "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500">SL đặt / thực tế</div>
+                          <div className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                            {(lc.tongSL || 0).toLocaleString("vi-VN")} / {(lc.tongSLThucTe || lc.tongSL || 0).toLocaleString("vi-VN")} SP
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500">Số màu</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {(lc.dsMau || []).length} màu
+                          </div>
+                        </div>
+                      </div>
+
+                      {(lc.dsMau || []).length > 0 && (
+                        <div>
+                          <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                            Màu sắc trong lô ({lc.dsMau.length} màu)
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {lc.dsMau.map((m, mIdx) => {
+                              const mauSL = m.slThucTe || m.slDuKien || 0;
+                              return (
+                                <span
+                                  key={`${m.ten}-${mIdx}`}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]"
+                                >
+                                  <b className="text-slate-800 dark:text-slate-100">{m.ten}</b>
+                                  {m.maVai && <span className="font-mono text-slate-500">({m.maVai})</span>}
+                                  {mauSL > 0 && (
+                                    <span className="font-mono font-bold text-teal-700">
+                                      · {mauSL.toLocaleString("vi-VN")} SP
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {allStages.length > 0 && (
+                        <div>
+                          <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                            Chi tiết các khâu gia công may & sản xuất của lệnh {lc.id}
+                          </div>
+                          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                            <table className="w-full text-[11px] border-collapse">
+                              <thead>
+                                <tr className="bg-slate-100 dark:bg-slate-800 text-left text-slate-600 dark:text-slate-300">
+                                  <th className="px-2.5 py-1.5 font-bold">Công đoạn</th>
+                                  <th className="px-2.5 py-1.5 font-bold">Xưởng / Người nhận</th>
+                                  <th className="px-2.5 py-1.5 font-bold text-right">Đơn giá</th>
+                                  <th className="px-2.5 py-1.5 font-bold text-right">SL xong</th>
+                                  <th className="px-2.5 py-1.5 font-bold text-center">Trạng thái</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                {allStages.map((st, sIdx) => {
+                                  const stBadge = STAGE_STATUS_BADGE[st.trangThaiCD || ""] || {
+                                    label: st.trangThaiCD || "Chờ giao",
+                                    cls: "bg-slate-100 text-slate-600 border-slate-200",
+                                  };
+                                  const isCurrentPartner = matchedStages.some((ms) => ms.id === st.id);
+                                  const doneQty = st.soLuongDatCuoi ?? st.soLuongHoanThanh ?? 0;
+                                  return (
+                                    <tr
+                                      key={`${st.id}-${sIdx}`}
+                                      className={isCurrentPartner ? "bg-teal-50/70 dark:bg-teal-950/30 font-semibold" : "bg-white dark:bg-slate-900"}
+                                    >
+                                      <td className="px-2.5 py-1.5 text-slate-800 dark:text-slate-200">
+                                        {st.tenCongDoan}
+                                      </td>
+                                      <td className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300">
+                                        {st.nguoiTen || st.nguoiMa || "Chưa giao"}
+                                      </td>
+                                      <td className="px-2.5 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
+                                        {st.donGia > 0 ? `${st.donGia.toLocaleString("vi-VN")}₫` : "—"}
+                                      </td>
+                                      <td className="px-2.5 py-1.5 text-right font-mono text-emerald-700 dark:text-emerald-300">
+                                        {doneQty > 0 ? `${doneQty.toLocaleString("vi-VN")} SP` : "—"}
+                                      </td>
+                                      <td className="px-2.5 py-1.5 text-center">
+                                        <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold ${stBadge.cls}`}>
+                                          {stBadge.label}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })
