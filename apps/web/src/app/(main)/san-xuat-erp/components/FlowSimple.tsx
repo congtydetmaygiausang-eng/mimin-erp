@@ -11,6 +11,7 @@ import type { UploadedFile } from "@/components/ui/ImageUploader";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { EntityCardGrid } from "@/components/EntityCard";
 import { getFabricSwatchImage } from "@/lib/fabric-swatches";
+import { getAllInventory, syncInventoryWithSupabase } from "@/lib/inventory-engine";
 import { useSession } from "@/components/session-provider";
 import { getChiTietGia3Khau } from "@/lib/fabric-cost-breakdown";
 import {
@@ -543,6 +544,92 @@ async function deleteLenhDetNhuomClean(lenhId: string, onAfter?: () => void): Pr
   toast.success(`Đã xóa lệnh ${lenhId}`);
   onAfter?.();
   return true;
+}
+
+async function fetchStandardVaiList(cleanupExtraOnSupabase = false): Promise<KhoItem[]> {
+  try {
+    await syncInventoryWithSupabase();
+  } catch { /* ignore offline */ }
+  const stdList = getAllInventory();
+  if (!stdList || stdList.length === 0) {
+    if (!sb) return [];
+    const { data } = await sb.from("kho").select("*").eq("loai", "Vai").order("sku");
+    return (data as KhoItem[]) || [];
+  }
+
+  const validMap = new Map<string, (typeof stdList)[number]>();
+  for (const item of stdList) {
+    const sku = String(item.maVT || "").trim().toUpperCase();
+    if (sku) validMap.set(sku, item);
+  }
+
+  let khoRows: KhoItem[] = [];
+  if (sb) {
+    const { data } = await sb.from("kho").select("*").eq("loai", "Vai");
+    khoRows = (data as KhoItem[]) || [];
+    if (cleanupExtraOnSupabase && khoRows.length > 0) {
+      const extraSkus = khoRows
+        .map((r) => String(r.sku || "").trim())
+        .filter((sku) => sku && !validMap.has(sku.toUpperCase()));
+      if (extraSkus.length > 0) {
+        try {
+          await sb.from("kho").delete().in("sku", extraSkus);
+        } catch { /* ignore */ }
+      }
+    }
+  }
+
+  const khoBySku = new Map<string, KhoItem>();
+  for (const r of khoRows) {
+    khoBySku.set(String(r.sku || "").trim().toUpperCase(), r);
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      const rawCodes = localStorage.getItem("mimin_kho_vai_color_codes");
+      const prevCodes: Record<string, any> = rawCodes ? JSON.parse(rawCodes) : {};
+      const nextCodes: Record<string, any> = {};
+      for (const [sku, v] of validMap.entries()) {
+        const old = prevCodes[sku] || prevCodes[v.maVT] || {};
+        const def = DEFAULT_VAI_COLOR_CODES[sku] || {};
+        const vAny = v as any;
+        nextCodes[sku] = {
+          maMau: vAny.maMau || old.maMau || def.maMau || "",
+          maMauPTN: vAny.maMauPtn || vAny.maMauPTN || old.maMauPTN || def.maMauPTN || "",
+          phanLoai: vAny.thuongHieu === "manpj" ? "MAN PJ" : (old.phanLoai || def.phanLoai || "POLOMIMIN"),
+        };
+      }
+      localStorage.setItem("mimin_kho_vai_color_codes", JSON.stringify(nextCodes));
+
+      const rawPrices = localStorage.getItem("mimin_kho_vai_don_gia_nhuom");
+      if (rawPrices) {
+        const prevPrices = JSON.parse(rawPrices);
+        const nextPrices: Record<string, string> = {};
+        for (const sku of validMap.keys()) {
+          if (prevPrices[sku] !== undefined) nextPrices[sku] = prevPrices[sku];
+        }
+        localStorage.setItem("mimin_kho_vai_don_gia_nhuom", JSON.stringify(nextPrices));
+      }
+    } catch { /* ignore */ }
+  }
+
+  return Array.from(validMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([sku, v]) => {
+      const existing = khoBySku.get(sku);
+      return {
+        ...(existing || {}),
+        sku,
+        loai: "Vai",
+        ten_vt: v.tenVT || existing?.ten_vt || sku,
+        mau_sac: v.mauSac || v.tenVT || existing?.mau_sac || "",
+        dvt: "kg",
+        ton_kho: Number(v.tonKho) || 0,
+        don_gia: Number(v.donGia) || existing?.don_gia || 0,
+        gia_nhuom_mac_dinh: existing?.gia_nhuom_mac_dinh,
+        hex_mau: existing?.hex_mau,
+      } as KhoItem;
+    });
 }
 
 function SubTabs<T extends string>({ tabs, active, onSelect, activeClass, scopeKey }: {
@@ -3503,9 +3590,7 @@ function MaSoiChiTietModal({
 
   useEffect(() => {
     if (!sb) return;
-    void sb.from("kho").select("*").eq("loai", "Vai").order("ten_vt").then(({ data }) => {
-      if (data) setKhoVai(data);
-    });
+    void fetchStandardVaiList(false).then((list) => { setKhoVai(list); });
     void sb.from("kho").select("sku,don_gia").ilike("loai", "%soi%").then(({ data }) => {
       if (!data) return;
       const hit = data.find((r: any) => String(r.sku || "").trim().toUpperCase() === sku.trim().toUpperCase());
@@ -5241,7 +5326,7 @@ function DetKeHoach({
       const [lRes, kSoiRes, kVaiRes] = await Promise.all([
         sb.from("lenh_det_nhuom").select("*").order("ngay_tao", { ascending: false }).limit(100),
         sb.from("kho").select("*").ilike("loai", "%soi%").order("ten_vt"),
-        sb.from("kho").select("*").eq("loai", "Vai").order("ten_vt"),
+        fetchStandardVaiList(false).then((data) => ({ data })),
       ]);
       if (kSoiRes.error) {
         toast.error(`Lỗi tải kho sợi: ${kSoiRes.error.message}`);
@@ -5288,8 +5373,7 @@ function DetKeHoach({
     const ch = client.channel("kho-vai-dropdown-rt")
       .on("postgres_changes", { event: "*", schema: "public", table: "kho", filter: "loai=eq.Vai" },
         () => {
-          client.from("kho").select("*").eq("loai", "Vai").order("ten_vt")
-            .then(({ data }) => { if (data) setKhoVai(data); });
+          void fetchStandardVaiList(false).then((data) => { setKhoVai(data); });
         }
       ).subscribe();
     return () => { client.removeChannel(ch); };
@@ -6656,15 +6740,71 @@ function DetMocDaDet({ user }: { user: any }) {
           <h3 className="font-bold text-amber-700">🧶 Vải mộc đã dệt ({activeLenhs.length} lô)</h3>
           <p className="text-xs text-slate-400">Hiển thị mã số cây & kg từng cây · Chọn lô để ký xuất mộc cho bên nhuộm</p>
         </div>
-        {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openSignModal(activeLenhs.filter((l) => selectedIds.includes(l.id)))}
+              className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 shadow-sm transition"
+            >
+              ✍️ Ký xuất {selectedIds.length} lô đã chọn cho nhuộm
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => openSignModal(activeLenhs.filter((l) => selectedIds.includes(l.id)))}
-            className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 shadow-sm transition"
+            onClick={async () => {
+              if (!sb) return;
+              if (!window.confirm("⚠️ Xóa toàn bộ lệnh Mộc & Nhuộm hiện có (chỉ giữ lại kho Sợi)?\n\nThao tác này sẽ xóa hết lệnh dệt mộc, lệnh nhuộm, công nợ gia công và hoàn trả lại số kg sợi đã xuất về kho Sợi.")) return;
+              const tid = toast.loading("Đang xóa lệnh Mộc & Nhuộm...");
+              try {
+                // Hoàn trả số kg sợi đã xuất về kho Sợi trước khi xóa lệnh
+                const { data: allLenhs } = await sb.from("lenh_det_nhuom").select("id,ma_lo_soi,so_kg_soi");
+                if (allLenhs && allLenhs.length > 0) {
+                  const refundBySku: Record<string, number> = {};
+                  for (const item of allLenhs as any[]) {
+                    const skus = String(item.ma_lo_soi || "").split(",").map((s) => s.trim()).filter(Boolean);
+                    const kg = Number(item.so_kg_soi) || 0;
+                    if (skus.length === 1 && kg > 0) {
+                      refundBySku[skus[0]] = (refundBySku[skus[0]] || 0) + kg;
+                    }
+                  }
+                  for (const [sku, addKg] of Object.entries(refundBySku)) {
+                    const { data: kRow } = await sb.from("kho").select("ton_kho").eq("sku", sku).maybeSingle();
+                    if (kRow) {
+                      await sb.from("kho").update({ ton_kho: Math.round(((Number(kRow.ton_kho) || 0) + addKg) * 100) / 100 }).eq("sku", sku);
+                    }
+                  }
+                }
+                await sb.from("cong_no_gia_cong_vai").delete().neq("id", "___NONE___");
+                await sb.from("lenh_nhuom_mau").delete().neq("id", "___NONE___");
+                await sb.from("lenh_det_nhuom").delete().neq("id", "___NONE___");
+                await sb.from("giao_dich_kho").delete().eq("loai_kho", "Soi").eq("loai", "XUAT");
+                if (typeof window !== "undefined") {
+                  for (const k of [
+                    "mimin_nhuom_da_xong_ids",
+                    "mimin_kiem_tra_moc_map",
+                    "mimin_kiem_tra_vai_tp_map",
+                    "mimin_da_nhap_kho_vai_ids",
+                    "mimin_xac_nhan_giao_hang_ids",
+                    "mimin_cong_no_paid_map",
+                    "mimin_loi_roll_details",
+                    "mimin_moc_ncc_drafts",
+                  ]) localStorage.removeItem(k);
+                  window.dispatchEvent(new Event("mimin:loi-updated"));
+                  window.dispatchEvent(new Event("mimin:flow-updated"));
+                }
+                toast.success("✅ Đã xóa sạch toàn bộ lệnh Mộc & Nhuộm — chỉ giữ lại kho Sợi!", { id: tid });
+                await load();
+              } catch (e: any) {
+                toast.error(`Lỗi xóa: ${e?.message || "Không xác định"}`, { id: tid });
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
           >
-            ✍️ Ký xuất {selectedIds.length} lô đã chọn cho nhuộm
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Xóa hết lệnh Mộc &amp; Nhuộm (Giữ Sợi)</span>
           </button>
-        )}
+        </div>
       </div>
 
       {groupedBySku.length === 0 ? (
@@ -7271,12 +7411,15 @@ function NhuomDanhMucMauVaiTab() {
     }
   });
 
-  const load = useCallback(async () => {
-    if (!sb) return;
+  const load = useCallback(async (cleanup = true) => {
     setLoading(true);
     try {
-      const { data } = await sb.from("kho").select("*").eq("loai", "Vai").order("sku");
-      setItems(data || []);
+      const data = await fetchStandardVaiList(cleanup);
+      setItems(data);
+      try {
+        const rawCodes = localStorage.getItem("mimin_kho_vai_color_codes");
+        if (rawCodes) setColorCodes(mergeDefaultVaiColorCodes(JSON.parse(rawCodes)));
+      } catch { /* ignore */ }
     } finally {
       setLoading(false);
     }
@@ -10805,9 +10948,8 @@ function KhoTPTonKho() {
   const [khoModal, setKhoModal] = useState<{ open: boolean; mode: "add" | "edit"; item: Partial<KhoItem> }>({ open: false, mode: "add", item: {} });
 
   const load = useCallback(async () => {
-    if (!sb) return;
-    const { data } = await sb.from("kho").select("*").eq("loai", "Vai").order("ten_vt");
-    setKho(data || []);
+    const data = await fetchStandardVaiList(true);
+    setKho(data);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
@@ -13096,9 +13238,7 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
 
   useEffect(() => {
     if (!sb) return;
-    void sb.from("kho").select("*").eq("loai", "Vai").order("ten_vt").then(({ data }) => {
-      if (data) setKhoVai(data);
-    });
+    void fetchStandardVaiList(false).then((list) => { setKhoVai(list); });
   }, []);
 
   useEffect(() => {
