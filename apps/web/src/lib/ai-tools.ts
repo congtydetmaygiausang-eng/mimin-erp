@@ -237,23 +237,35 @@ export const getRealtimeStatus = tool({
     }
 
     if (include("production")) {
-      const [cutResult, assignmentResult, finishedResult, supplierResult] = await Promise.all([
-        supabaseRead.from("lenh_cat").select("trang_thai, tong_sl, tong_sl_thuc_te"),
+      const [cutResult, assignmentResult, finishedResult, supplierResult, yarnDyeResult] = await Promise.all([
+        supabaseRead.from("lenh_cat").select("id, ma_sp, ten_sp, trang_thai, tong_sl, tong_sl_thuc_te, han_hoan_thanh, ngay_tao").order("ngay_tao", { ascending: false }),
         supabaseRead.from("phan_cong").select("trang_thai, cong_doan, so_luong_giao, don_gia_giao, da_thanh_toan"),
         supabaseRead.from("kho_thanh_pham").select("trang_thai, so_luong"),
         supabaseRead.from("phieu_dat_ncc_san_xuat").select("trang_thai, noi_dung"),
+        supabaseRead.from("lenh_det_nhuom").select("id, ma_lo_soi, ten_soi, so_kg_soi, so_kg_det_thuc_te, so_cay_moc, mau_nhuom, trang_thai, xuong_det, xuong_nhuom").order("ngay_tao", { ascending: false }).limit(50),
       ]);
-      const hasError = [cutResult, assignmentResult, finishedResult, supplierResult].some((result) => Boolean(result.error));
+      const hasError = [cutResult, assignmentResult, finishedResult, supplierResult, yarnDyeResult].some((result) => Boolean(result.error));
       if (hasError) report.exact = false;
       const cutRows = (cutResult.data || []) as Array<Record<string, unknown>>;
       const assignmentRows = (assignmentResult.data || []) as Array<Record<string, unknown>>;
       const finishedRows = (finishedResult.data || []) as Array<Record<string, unknown>>;
       const supplierRows = (supplierResult.data || []) as Array<Record<string, unknown>>;
+      const yarnDyeRows = (yarnDyeResult.data || []) as Array<Record<string, unknown>>;
       report.production = {
         cuttingOrders: cutRows.length,
         plannedQuantity: sumField(cutRows, "tong_sl"),
         actualCutQuantity: sumField(cutRows, "tong_sl_thuc_te"),
         cuttingByStatus: countByStatus(cutRows),
+        recentCuttingOrders: cutRows.slice(0, 12).map((row) => ({
+          id: String(row.id || ""),
+          maSP: String(row.ma_sp || ""),
+          tenSP: String(row.ten_sp || ""),
+          trangThai: String(row.trang_thai || ""),
+          tongSL: Number(row.tong_sl) || 0,
+          tongSLThucTe: Number(row.tong_sl_thuc_te) || 0,
+          hanHoanThanh: String(row.han_hoan_thanh || ""),
+          url: `/lenh-cat?id=${encodeURIComponent(String(row.id || ""))}`,
+        })),
         assignments: assignmentRows.length,
         assignedQuantity: sumField(assignmentRows, "so_luong_giao"),
         assignmentsByStatus: countByStatus(assignmentRows),
@@ -261,6 +273,22 @@ export const getRealtimeStatus = tool({
         supplierOrders: supplierRows.length,
         supplierOrdersByStatus: countByStatus(supplierRows),
         supplierOrdersWarning: supplierResult.error?.message,
+        yarnWeavingDyeing: {
+          totalOrders: yarnDyeRows.length,
+          byStatus: countByStatus(yarnDyeRows),
+          totalYarnKg: sumField(yarnDyeRows, "so_kg_soi"),
+          totalMocKg: sumField(yarnDyeRows, "so_kg_det_thuc_te"),
+          totalMocRolls: sumField(yarnDyeRows, "so_cay_moc"),
+          recentOrders: yarnDyeRows.slice(0, 8).map((row) => ({
+            id: String(row.id || ""),
+            maLoSoi: String(row.ma_lo_soi || ""),
+            tenSoi: String(row.ten_soi || ""),
+            mauNhuom: String(row.mau_nhuom || ""),
+            soKgMoc: Number(row.so_kg_det_thuc_te) || 0,
+            soCayMoc: Number(row.so_cay_moc) || 0,
+            trangThai: String(row.trang_thai || ""),
+          })),
+        },
       };
     }
 
@@ -362,9 +390,85 @@ export const getSystemConfig = tool({
   },
 });
 
+export const lookupLenhCat = tool({
+  description: "Tra cứu và trích xuất chi tiết các Lệnh Cắt (cũ & mới) theo mã lệnh (VD: LC-2026-0400), mã/tên sản phẩm, khách hàng, xưởng gia công hoặc trạng thái trực tiếp từ Supabase theo thời gian thực. LUÔN gọi tool này khi người dùng hỏi về một lệnh cắt cụ thể hoặc danh sách lệnh cắt.",
+  inputSchema: z.object({
+    query: z.string().optional().describe("Từ khoá tìm kiếm: mã lệnh (LC-...), mã SP, tên SP, khách hàng, hoặc tên xưởng gia công"),
+    trangThai: z.string().optional().describe("Lọc theo trạng thái (VD: Nhap, ChoDuyet, DangCat, DangSX, HoanThanh)"),
+    limit: z.number().optional().describe("Số lượng lệnh tối đa trả về (mặc định 15)"),
+  }),
+  execute: async ({ query = "", trangThai = "", limit = 15 }) => {
+    const { data, error } = await supabaseRead
+      .from("lenh_cat")
+      .select("id, ma_sp, ten_sp, loai_lenh, thuong_hieu, khach_hang, trang_thai, tong_sl, tong_sl_thuc_te, han_hoan_thanh, ti_le_size, ds_mau, phan_cong, ngay_tao")
+      .order("ngay_tao", { ascending: false })
+      .limit(200);
+    if (error) {
+      return JSON.stringify({ error: error.message, source: "Supabase" });
+    }
+    const q = query.trim().toLowerCase();
+    const st = trangThai.trim().toLowerCase();
+    const rows = (data || []) as Array<Record<string, unknown>>;
+    const matched = rows.filter((row) => {
+      if (st && String(row.trang_thai || "").toLowerCase() !== st) return false;
+      if (!q) return true;
+      const haystack = [
+        row.id,
+        row.ma_sp,
+        row.ten_sp,
+        row.khach_hang,
+        row.thuong_hieu,
+        JSON.stringify(row.phan_cong || []),
+      ]
+        .map((v) => String(v || "").toLowerCase())
+        .join(" ");
+      return haystack.includes(q);
+    });
+    const capped = matched.slice(0, Math.min(30, Math.max(1, limit)));
+    return JSON.stringify({
+      source: "Supabase",
+      queriedAt: new Date().toISOString(),
+      totalMatched: matched.length,
+      orders: capped.map((row) => {
+        const stages = Array.isArray(row.phan_cong) ? (row.phan_cong as Array<Record<string, unknown>>) : [];
+        const colors = Array.isArray(row.ds_mau) ? (row.ds_mau as Array<Record<string, unknown>>) : [];
+        return {
+          id: String(row.id || ""),
+          maSP: String(row.ma_sp || ""),
+          tenSP: String(row.ten_sp || ""),
+          loaiLenh: String(row.loai_lenh || ""),
+          thuongHieu: String(row.thuong_hieu || ""),
+          khachHang: String(row.khach_hang || ""),
+          trangThai: String(row.trang_thai || ""),
+          tongSL: Number(row.tong_sl) || 0,
+          tongSLThucTe: Number(row.tong_sl_thuc_te) || 0,
+          hanHoanThanh: String(row.han_hoan_thanh || ""),
+          tiLeSize: String(row.ti_le_size || ""),
+          url: `/lenh-cat?id=${encodeURIComponent(String(row.id || ""))}`,
+          colors: colors.map((c) => ({
+            ten: String(c.ten || ""),
+            maVai: String(c.maVai || ""),
+            slDuKien: Number(c.slDuKien) || 0,
+            slThucTe: Number(c.slThucTe) || 0,
+          })),
+          stages: stages.map((s) => ({
+            congDoan: String(s.tenCongDoan || s.id || ""),
+            nguoiNhan: String(s.nguoiTen || s.nguoiMa || "Chưa giao"),
+            loaiNguoi: String(s.loaiNguoi || ""),
+            trangThai: String(s.trangThaiCD || "cho_giao"),
+            soLuongHoanThanh: Number(s.soLuongDatCuoi ?? s.soLuongHoanThanh ?? 0),
+            donGia: Number(s.donGia) || 0,
+          })),
+        };
+      }),
+    });
+  },
+});
+
 export const getAllTools = () => {
   return {
     getRealtimeStatus,
+    lookupLenhCat,
     getInventoryStatus,
     getDebtStatus,
     getStaffList,
@@ -415,6 +519,22 @@ export const getToolsForDomain = (domains: string[]) => {
             enum: ["all", "inventory", "orders", "production", "finance", "staff"],
             description: "Nhóm dữ liệu cần báo cáo",
           },
+        },
+      },
+    },
+  });
+
+  tools.push({
+    type: "function",
+    function: {
+      name: "lookupLenhCat",
+      description: "Tra cứu và trích xuất chi tiết các Lệnh Cắt (cũ & mới) theo mã lệnh (LC-...), mã/tên sản phẩm, xưởng gia công hoặc trạng thái theo thời gian thực từ Supabase.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Mã lệnh (LC-...), mã SP, tên SP, khách hàng hoặc xưởng gia công" },
+          trangThai: { type: "string", description: "Trạng thái (Nhap, ChoDuyet, DangCat, DangSX, HoanThanh)" },
+          limit: { type: "number", description: "Số lệnh tối đa (mặc định 15)" },
         },
       },
     },
@@ -703,6 +823,7 @@ export const getAllToolsForDomain = (domains: string[]) => {
   const hasAnalytical = hasAll || domains.some((d) => ANALYTICAL_DOMAINS.includes(d));
 
   tools.getRealtimeStatus = getRealtimeStatus;
+  tools.lookupLenhCat = lookupLenhCat;
 
   if (hasAll || domains.includes("ton-kho") || hasProduction || hasAnalytical) {
     tools.getInventoryStatus = getInventoryStatus;
