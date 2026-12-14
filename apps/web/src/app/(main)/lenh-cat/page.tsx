@@ -85,6 +85,20 @@ export default function LenhCatPage() {
 
   // Bộ lọc tìm kiếm & phân loại chuẩn ERP cho Lệnh Cắt
   const [searchTerm, setSearchTerm] = useState("");
+  const handledQueryIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const idParam = new URLSearchParams(window.location.search).get("id")?.trim();
+    if (!idParam || handledQueryIdRef.current === idParam) return;
+    setSearchTerm(idParam);
+    const matched = dsLenhCat.find((lc) => lc.id.toUpperCase() === idParam.toUpperCase());
+    if (matched) {
+      handledQueryIdRef.current = idParam;
+      setEditId(matched.id);
+      setShowModal(true);
+    }
+  }, [dsLenhCat]);
   const [selectedLoaiSP, setSelectedLoaiSP] = useState("ALL");
   const [selectedGiaCong, setSelectedGiaCong] = useState("ALL");
   const [sortBy, setSortBy] = useState<"id_desc" | "id_asc" | "deadline_asc" | "deadline_desc" | "sl_desc" | "sl_asc">("id_desc");

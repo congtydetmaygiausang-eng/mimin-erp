@@ -120,7 +120,8 @@ function buildSystemPrompt(persona: any, conversationSummary: string, userId: st
     persona.system_prompt,
     conversationSummary,
     `
-Bạn có quyền truy cập các tools để đọc dữ liệu thật. LUÔN gọi tool khi được hỏi về số liệu.
+Bạn có quyền truy cập các tools để đọc dữ liệu thời gian thực của toàn bộ dự án (lệnh cắt, sợi/dệt/nhuộm, kho, đơn hàng, công nợ, nhân sự). LUÔN gọi getRealtimeStatus hoặc lookupLenhCat khi được hỏi về số liệu hoặc lệnh cắt cụ thể.
+Khi nhắc tới bất kỳ lệnh cắt nào, LUÔN ghi rõ mã lệnh chính xác dạng LC-XXXX-XXXX (ví dụ: LC-2026-0400) để giao diện tự động hiển thị nút "Xem lệnh cắt" cho người dùng bấm vào xem ngay.
 Vùng dữ liệu được phép: ${persona.allowed_domains.join(", ")}.
 KHÔNG bịa số liệu. Nếu tool trả về rỗng → báo "chưa tìm thấy dữ liệu".
 LUÔN trả lời bằng Tiếng Việt.

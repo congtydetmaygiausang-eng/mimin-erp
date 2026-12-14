@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AGENT_PERSONAS, AgentPersona, getDefaultAgentIdForRole } from "@/lib/agent-personas";
 import { useSession } from "@/components/session-provider";
+import { AgentCuttingOrderButtons } from "@/components/AgentCuttingOrderButtons";
 
 interface Message {
   id: string;
@@ -544,6 +545,7 @@ export default function AgentsChatPage() {
                 </div>
                 <div className={`max-w-xl rounded-2xl p-4 text-sm ${isUser ? "bg-sky-500 text-white" : "bg-white border border-slate-200 text-slate-800 shadow-sm"}`}>
                   <div className="whitespace-pre-wrap leading-relaxed">{msg.text}</div>
+                  {!isUser && <AgentCuttingOrderButtons text={msg.text} />}
                   <div className={`flex items-center gap-2 mt-1 ${isUser ? "justify-end" : "justify-between"}`}>
                     {!isUser && (
                       <button

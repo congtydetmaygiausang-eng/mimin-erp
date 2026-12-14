@@ -9,6 +9,7 @@ import {
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { AGENT_PERSONAS } from "@/lib/agent-personas";
+import { AgentCuttingOrderButtons } from "@/components/AgentCuttingOrderButtons";
 
 interface ChatMessage {
   id: string;
@@ -567,6 +568,7 @@ export function FloatingAI() {
                       <div className="whitespace-pre-wrap">{textContent.split("**").map((part: string, i: number) =>
                         i % 2 === 1 ? <strong key={i}>{part}</strong> : <span key={i}>{part}</span>
                       )}</div>
+                      {msg.role === "assistant" && <AgentCuttingOrderButtons text={textContent} compact />}
                     </div>
                   </div>
                 );

@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import { Send, Mic, Paperclip, Sparkles, X, Plus, History, ChevronRight, Bot, User, Loader2, FileText, BarChart3, Package, TrendingUp, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
+import { AgentCuttingOrderButtons } from "@/components/AgentCuttingOrderButtons";
 
 interface Message {
   id: string;
@@ -275,6 +276,7 @@ function MessageBubble({ msg, onAction }: { msg: Message; onAction: (action: str
           }`}
         >
           <div className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+          {!isUser && <AgentCuttingOrderButtons text={msg.content} />}
           {msg.data && (
             <div className="mt-3 p-3 bg-slate-50 rounded-lg text-xs space-y-1 font-mono">
               <div className="font-bold text-slate-600 mb-1">📊 Data:</div>
