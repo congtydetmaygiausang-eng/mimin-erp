@@ -133,7 +133,9 @@ function SanXuatERPContent() {
 
   const [tab, setTab] = useState<Tab>(initialTab);
   const [soiDetStep, setSoiDetStep] = useState<"soi" | "detmoc">(resolvedStep === "detmoc" ? "detmoc" : "soi");
-  const [nhuomKhoStep, setNhuomKhoStep] = useState<"nhuom" | "khotp">(resolvedStep === "khotp" ? "khotp" : "nhuom");
+  const [nhuomKhoStep, setNhuomKhoStep] = useState<"nhuom" | "khotp">(
+    !isThaiThanhAccount && resolvedStep === "khotp" ? "khotp" : "nhuom"
+  );
   const [soiSub, setSoiSub] = useState<SoiSubTab>("danhap");
   const [detSub, setDetSub] = useState<DetSubTab>("kehoach");
   const [nhuomSub, setNhuomSub] = useState<NhuomSubTab>("danhmucmau");
@@ -150,6 +152,7 @@ function SanXuatERPContent() {
       return;
     }
     if (isThaiThanhAccount) {
+      if (nhuomKhoStep !== "nhuom") setNhuomKhoStep("nhuom");
       const target: Tab = tabParam === "nhapmocncc" ? "nhapmocncc" : "nhuomkho";
       if (tab !== target) setTab(target);
       if (tabParam && tabParam !== "nhuomkho" && tabParam !== "nhapmocncc") {

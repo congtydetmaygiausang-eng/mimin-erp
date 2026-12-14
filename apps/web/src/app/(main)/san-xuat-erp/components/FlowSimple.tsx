@@ -1105,6 +1105,19 @@ function LenhRow({ lenh, maus, onView, onPrint, printLabel, children }: { lenh: 
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
+function isThaiThanhUser(user: any): boolean {
+  if (!user) return false;
+  const email = String(user.email || "").toLowerCase();
+  const maNV = String(user.maNV || user.ma_nv || "").toUpperCase();
+  const name = String(user.name || "").toLowerCase();
+  return (
+    email.includes("thaithanh") ||
+    maNV === "NCC-004" ||
+    name.includes("thái thành") ||
+    name.includes("thai thanh")
+  );
+}
+
 function isHaiDuongUser(user: any): boolean {
   if (!user) return false;
   const email = String(user.email || "").toLowerCase();
@@ -1198,6 +1211,7 @@ export function FlowSimple({
   onKhotpSubChange?: (s: KhoTpSubTab) => void;
   hideInnerSubTabs?: boolean;
 }) {
+  const thaiThanh = isThaiThanhUser(user);
   const tabCounts = useFlowTabCounts(user);
   const defaultStep: MainStep = activeStep || initialStep || (group === "nhuomkho" ? "nhuom" : "soi");
   const [internalStep, setInternalStep] = useState<MainStep>(defaultStep);
@@ -1208,6 +1222,10 @@ export function FlowSimple({
   };
 
   useEffect(() => {
+    if (thaiThanh && group === "nhuomkho") {
+      setInternalStep("nhuom");
+      return;
+    }
     if (activeStep) {
       setInternalStep(activeStep);
     } else if (initialStep) {
@@ -1217,12 +1235,12 @@ export function FlowSimple({
     } else if (group === "soidet") {
       setInternalStep((prev) => (prev === "soi" || prev === "detmoc" ? prev : "soi"));
     }
-  }, [group, initialStep, activeStep]);
+  }, [group, initialStep, activeStep, thaiThanh]);
 
   const visibleSteps = group === "soidet"
     ? MAIN_STEPS.filter((s) => s.k === "soi" || s.k === "detmoc")
     : group === "nhuomkho"
-      ? MAIN_STEPS.filter((s) => s.k === "nhuom" || s.k === "khotp")
+      ? MAIN_STEPS.filter((s) => (thaiThanh ? s.k === "nhuom" : (s.k === "nhuom" || s.k === "khotp")))
       : MAIN_STEPS;
 
   const heading = group === "soidet"
