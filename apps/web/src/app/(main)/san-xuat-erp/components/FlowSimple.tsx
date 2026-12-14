@@ -436,13 +436,19 @@ export function useFlowTabCounts(user: any): FlowTabCounts {
       window.addEventListener("mimin:flow-updated", onEvt);
       window.addEventListener("storage", onEvt);
     }
-    const ch = sb
-      ? sb
-          .channel("flow-tab-counts-rt")
+    let ch: any = null;
+    if (sb) {
+      try {
+        const chName = `flow-tab-counts-rt-${Math.random().toString(36).slice(2, 10)}`;
+        ch = sb
+          .channel(chName)
           .on("postgres_changes", { event: "*", schema: "public", table: "lenh_det_nhuom" }, () => { void loadCounts(); })
           .on("postgres_changes", { event: "*", schema: "public", table: "kho" }, () => { void loadCounts(); })
-          .subscribe()
-      : null;
+          .subscribe();
+      } catch {
+        ch = null;
+      }
+    }
 
     return () => {
       clearInterval(timer);
@@ -451,7 +457,9 @@ export function useFlowTabCounts(user: any): FlowTabCounts {
         window.removeEventListener("mimin:flow-updated", onEvt);
         window.removeEventListener("storage", onEvt);
       }
-      if (ch && sb) sb.removeChannel(ch);
+      if (ch && sb) {
+        try { void sb.removeChannel(ch); } catch {}
+      }
     };
   }, [loadCounts]);
 
