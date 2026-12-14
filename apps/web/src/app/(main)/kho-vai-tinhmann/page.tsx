@@ -489,6 +489,16 @@ export default function KhoVaiPage() {
         { skipRemoteSync: true }
       );
       setInventory((prev) => prev.map((row) => (row.maVT === v.maVT ? updated : row)));
+      setVaiColorCodes((prev) => {
+        const next = {
+          ...prev,
+          [v.maVT]: { ...(prev[v.maVT] || {}), maMau: nextMaMau, maMauPTN: nextMaMauPtn },
+        };
+        try {
+          localStorage.setItem("mimin_kho_vai_color_codes", JSON.stringify(next));
+        } catch { /* ignore */ }
+        return next;
+      });
       setDraftMauCodes((prev) => {
         const next = { ...prev };
         delete next[v.maVT];
@@ -1652,20 +1662,17 @@ export default function KhoVaiPage() {
                       .map(v => {
                         const savedCode = vaiColorCodes[v.maVT] || {};
                         const autoMaMau = (v.mauSac || "").match(/\b\d{2,4}[A-Z]?\b/i)?.[0] || "";
-                        const maMauVal = savedCode.maMau ?? "";
-                        const maMauPTNVal = savedCode.maMauPTN ?? "";
-                        const updateCode = (field: "maMau" | "maMauPTN", value: string) => {
-                          setVaiColorCodes(prev => {
-                            const next = {
-                              ...prev,
-                              [v.maVT]: { ...(prev[v.maVT] || {}), [field]: value },
-                            };
-                            try {
-                              localStorage.setItem("mimin_kho_vai_color_codes", JSON.stringify(next));
-                            } catch { /* ignore */ }
-                            return next;
-                          });
-                        };
+                        const baseMaMau = v.maMau !== undefined && v.maMau !== "" ? v.maMau : (savedCode.maMau ?? "");
+                        const baseMaMauPtn = v.maMauPtn !== undefined && v.maMauPtn !== "" ? v.maMauPtn : (savedCode.maMauPTN ?? "");
+                        const draftCode = draftMauCodes[v.maVT];
+                        const maMauVal = draftCode ? draftCode.maMau : baseMaMau;
+                        const maMauPTNVal = draftCode ? draftCode.maMauPtn : baseMaMauPtn;
+                        const isCodeDirty =
+                          !!draftCode &&
+                          (draftCode.maMau.trim() !== (v.maMau || "").trim() ||
+                            draftCode.maMauPtn.trim() !== (v.maMauPtn || "").trim());
+                        const isSavingCode = !!savingMauCodeSkus[v.maVT];
+                        const imgSrc = (v as KhoVaiWithImage).imageUrl || vaiImages[v.maVT];
                         return (
                           <tr key={v.maVT} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                             <td className="py-2 px-3 font-mono text-xs text-teal-700 dark:text-teal-400 font-bold whitespace-nowrap">{v.maVT}</td>
@@ -1680,20 +1687,64 @@ export default function KhoVaiPage() {
                               <input
                                 type="text"
                                 value={maMauVal}
-                                onChange={(e) => updateCode("maMau", e.target.value)}
+                                disabled={isSavingCode}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setDraftMauCodes((prev) => ({
+                                    ...prev,
+                                    [v.maVT]: {
+                                      maMau: val,
+                                      maMauPtn: prev[v.maVT]?.maMauPtn ?? baseMaMauPtn,
+                                    },
+                                  }));
+                                }}
+                                onBlur={() => {
+                                  void handleSaveMauCode(v);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void handleSaveMauCode(v, {
+                                      maMau: (e.currentTarget as HTMLInputElement).value,
+                                      maMauPtn: maMauPTNVal,
+                                    });
+                                  }
+                                }}
                                 placeholder={autoMaMau || "VD: 063"}
-                                className="w-48 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
-                                title="Nhập mã màu (tự động lưu)"
+                                className="w-48 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:opacity-60"
+                                title="Nhập mã màu (Enter hoặc rời ô để lưu Supabase)"
                               />
                             </td>
                             <td className="py-2 px-3">
                               <input
                                 type="text"
                                 value={maMauPTNVal}
-                                onChange={(e) => updateCode("maMauPTN", e.target.value)}
+                                disabled={isSavingCode}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setDraftMauCodes((prev) => ({
+                                    ...prev,
+                                    [v.maVT]: {
+                                      maMau: prev[v.maVT]?.maMau ?? baseMaMau,
+                                      maMauPtn: val,
+                                    },
+                                  }));
+                                }}
+                                onBlur={() => {
+                                  void handleSaveMauCode(v);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void handleSaveMauCode(v, {
+                                      maMau: maMauVal,
+                                      maMauPtn: (e.currentTarget as HTMLInputElement).value,
+                                    });
+                                  }
+                                }}
                                 placeholder="VD: PTN-063"
-                                className="w-44 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-300 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500"
-                                title="Nhập mã màu PTN / nhà nhuộm (tự động lưu)"
+                                className="w-44 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-300 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 disabled:opacity-60"
+                                title="Nhập mã màu PTN / nhà nhuộm (Enter hoặc rời ô để lưu Supabase)"
                               />
                             </td>
                             <td className="py-2 px-3 text-right text-xs font-bold whitespace-nowrap">{v.donGia.toLocaleString()}đ</td>
@@ -1716,14 +1767,31 @@ export default function KhoVaiPage() {
                               })()}
                             </td>
                             <td className="py-2 px-3 text-center">
-                              {vaiImages[v.maVT] ? (
-                                <img src={vaiImages[v.maVT]} className="w-8 h-8 rounded object-cover mx-auto cursor-pointer hover:scale-110 transition" alt={v.tenVT} onClick={() => setPreviewImage({ src: vaiImages[v.maVT], alt: v.tenVT })} />
+                              {imgSrc ? (
+                                <img src={imgSrc} className="w-8 h-8 rounded object-cover mx-auto cursor-pointer hover:scale-110 transition" alt={v.tenVT} onClick={() => setPreviewImage({ src: imgSrc, alt: v.tenVT })} />
                               ) : (
                                 <span className="text-slate-300 text-xs">—</span>
                               )}
                             </td>
                             <td className="py-2 px-3 text-center whitespace-nowrap">
                               <div className="inline-flex items-center gap-1.5">
+                                {(isCodeDirty || isSavingCode) && (
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => void handleSaveMauCode(v)}
+                                    disabled={isSavingCode}
+                                    className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-60"
+                                    title="Lưu mã màu lên Supabase"
+                                  >
+                                    {isSavingCode ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Lưu</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setViewingVai(v)}
@@ -1957,8 +2025,10 @@ export default function KhoVaiPage() {
         {viewingVai && (() => {
           const savedCode = vaiColorCodes[viewingVai.maVT] || {};
           const autoMaMau = (viewingVai.mauSac || "").match(/\b\d{2,4}[A-Z]?\b/i)?.[0] || "";
+          const displayMaMau = viewingVai.maMau || savedCode.maMau || autoMaMau || "—";
+          const displayMaMauPtn = viewingVai.maMauPtn || savedCode.maMauPTN || "—";
           const isManPJ = detectThuongHieuVai(viewingVai) === "manpj";
-          const imgSrc = vaiImages[viewingVai.maVT];
+          const imgSrc = (viewingVai as KhoVaiWithImage).imageUrl || vaiImages[viewingVai.maVT];
           return (
             <ResponsiveModal
               open={Boolean(viewingVai)}
@@ -2005,11 +2075,11 @@ export default function KhoVaiPage() {
                     </div>
                     <div>
                       <div className="text-[10px] font-semibold uppercase text-slate-400">Mã màu</div>
-                      <div className="font-mono font-bold text-slate-800 dark:text-slate-100">{savedCode.maMau || autoMaMau || "—"}</div>
+                      <div className="font-mono font-bold text-slate-800 dark:text-slate-100">{displayMaMau}</div>
                     </div>
                     <div>
                       <div className="text-[10px] font-semibold uppercase text-slate-400">Mã màu (PTN)</div>
-                      <div className="font-mono font-bold text-violet-700 dark:text-violet-300">{savedCode.maMauPTN || "—"}</div>
+                      <div className="font-mono font-bold text-violet-700 dark:text-violet-300">{displayMaMauPtn}</div>
                     </div>
                     <div className="col-span-2">
                       <div className="text-[10px] font-semibold uppercase text-slate-400">Đơn giá chốt vốn</div>
@@ -2064,8 +2134,11 @@ export default function KhoVaiPage() {
         {editingDanhMucVai && (
           <DanhMucVaiEditModal
             vai={editingDanhMucVai}
-            imageSrc={vaiImages[editingDanhMucVai.maVT]}
-            colorCode={vaiColorCodes[editingDanhMucVai.maVT] || {}}
+            imageSrc={(editingDanhMucVai as KhoVaiWithImage).imageUrl || vaiImages[editingDanhMucVai.maVT]}
+            colorCode={{
+              maMau: editingDanhMucVai.maMau || vaiColorCodes[editingDanhMucVai.maVT]?.maMau,
+              maMauPTN: editingDanhMucVai.maMauPtn || vaiColorCodes[editingDanhMucVai.maVT]?.maMauPTN,
+            }}
             onUploadImage={() => {
               setUploadingVT(editingDanhMucVai.maVT);
               fileInputRef.current?.click();
@@ -2073,11 +2146,30 @@ export default function KhoVaiPage() {
             onClose={() => setEditingDanhMucVai(null)}
             onSave={async (payload) => {
               const maVT = editingDanhMucVai.maVT;
+              const nextVai: KhoVai = {
+                ...editingDanhMucVai,
+                tenVT: payload.tenVT,
+                mauSac: payload.mauSac,
+                maMau: payload.maMau,
+                maMauPtn: payload.maMauPTN,
+                donGia: payload.donGia,
+                thuongHieu: payload.thuongHieu,
+              };
+              try {
+                await upsertInventoryItem(nextVai);
+              } catch (err) {
+                const msg = getErrorMessage(err);
+                console.error("Sync danh mục vải error:", err);
+                toast.error(`Chưa lưu được mã vải ${maVT} lên Supabase: ${msg}`);
+                return;
+              }
               updateVaiInfo(
                 maVT,
                 {
                   tenVT: payload.tenVT,
                   mauSac: payload.mauSac,
+                  maMau: payload.maMau,
+                  maMauPtn: payload.maMauPTN,
                   donGia: payload.donGia,
                   thuongHieu: payload.thuongHieu,
                 },
@@ -2093,17 +2185,15 @@ export default function KhoVaiPage() {
                 } catch { /* ignore */ }
                 return next;
               });
-              const updated = getInventoryByMaVT(maVT);
-              if (updated) {
-                try {
-                  await upsertInventoryItem(updated);
-                } catch (err) {
-                  console.error("Sync danh mục vải error:", err);
-                }
-              }
+              setDraftMauCodes(prev => {
+                if (!(maVT in prev)) return prev;
+                const next = { ...prev };
+                delete next[maVT];
+                return next;
+              });
               refresh();
               setEditingDanhMucVai(null);
-              toast.success(`Đã cập nhật mã vải ${maVT}`);
+              toast.success(`Đã cập nhật & lưu Supabase mã vải ${maVT}`);
             }}
           />
         )}
