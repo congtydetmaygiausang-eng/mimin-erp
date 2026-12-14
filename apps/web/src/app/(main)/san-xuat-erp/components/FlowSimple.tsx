@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { supabase as sb } from "@/lib/supabase/client";
 import { Plus, Trash2, Sparkles, Loader2, X, Bell } from "lucide-react";
@@ -483,6 +484,55 @@ export function markSubTabSeen(scopeKey: string, tabKey: string, count: number, 
   } catch {}
 }
 
+async function deleteLenhDetNhuomClean(lenhId: string, onAfter?: () => void): Promise<boolean> {
+  if (!sb) return false;
+  if (!window.confirm(`Xóa lệnh ${lenhId}?\n\nThao tác này sẽ xóa lệnh, màu nhuộm và công nợ liên quan. Không thể hoàn tác.`)) {
+    return false;
+  }
+  await sb.from("cong_no_gia_cong_vai").delete().eq("lenh_id", lenhId);
+  await sb.from("lenh_nhuom_mau").delete().eq("lenh_id", lenhId);
+  const { error } = await sb.from("lenh_det_nhuom").delete().eq("id", lenhId);
+  if (error) {
+    toast.error(`Lỗi xóa lệnh ${lenhId}: ${error.message}`);
+    return false;
+  }
+  if (typeof window !== "undefined") {
+    for (const k of [
+      "mimin_nhuom_da_xong_ids",
+      "mimin_kiem_tra_moc_map",
+      "mimin_kiem_tra_vai_tp_map",
+      "mimin_da_nhap_kho_vai_ids",
+      "mimin_xac_nhan_giao_hang_ids",
+    ]) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          localStorage.setItem(k, JSON.stringify(parsed.filter((x) => x !== lenhId)));
+        } else if (parsed && typeof parsed === "object") {
+          delete parsed[lenhId];
+          localStorage.setItem(k, JSON.stringify(parsed));
+        }
+      } catch { /* ignore */ }
+    }
+    try {
+      const rawPaid = localStorage.getItem("mimin_cong_no_paid_map");
+      if (rawPaid) {
+        const paid = JSON.parse(rawPaid);
+        delete paid[`det:${lenhId}`];
+        delete paid[`nhuom:${lenhId}`];
+        localStorage.setItem("mimin_cong_no_paid_map", JSON.stringify(paid));
+      }
+      localStorage.removeItem(`mimin_nhuom_phieu_img_${lenhId}`);
+      window.dispatchEvent(new Event("mimin:flow-updated"));
+    } catch { /* ignore */ }
+  }
+  toast.success(`Đã xóa lệnh ${lenhId}`);
+  onAfter?.();
+  return true;
+}
+
 function SubTabs<T extends string>({ tabs, active, onSelect, activeClass, scopeKey }: {
   tabs: { k: T; l: string; badge?: number }[]; active: T; onSelect: (k: T) => void; activeClass: string; scopeKey?: string;
 }) {
@@ -618,13 +668,7 @@ function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh, viewOnly, nccList }: 
       toast.error("Chỉ Admin mới được xóa lệnh đã hoàn thành");
       return;
     }
-    if (!window.confirm(`Xóa lệnh ${lenh.id}?\n\nThao tác này không thể hoàn tác. Các màu nhuộm liên quan cũng bị xóa.`)) return;
-    // Xóa child trước (lenh_nhuom_mau)
-    await sb.from("lenh_nhuom_mau").delete().eq("lenh_id", lenh.id);
-    const { error } = await sb.from("lenh_det_nhuom").delete().eq("id", lenh.id);
-    if (error) { toast.error(error.message); return; }
-    toast.success(`Đã xóa lệnh ${lenh.id}`);
-    onRefresh?.();
+    await deleteLenhDetNhuomClean(lenh.id, onRefresh);
   };
 
   return (
@@ -726,6 +770,16 @@ function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh, viewOnly, nccList }: 
                           className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
                           {viewOnly ? "Xem chi tiết phiếu" : "Xem"}
                         </button>
+                        {viewOnly && (lenh.trang_thai !== "Hoan_thanh" || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => deleteLenh(lenh)}
+                            className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+                            title="Xóa lệnh"
+                          >
+                            🗑️ Xóa
+                          </button>
+                        )}
                         {!viewOnly && (
                           <>
                             <button onClick={() => openEdit(lenh)}
@@ -1067,6 +1121,24 @@ function matchesHaiDuongLenh(l: any): boolean {
 }
 export type SoiSubTab = "danhap" | "kehoach" | "hoanthanh";
 export type DetSubTab = "kehoach" | "masoi" | "dadett" | "hoanthanh" | "loidet" | "congnodet";
+export type NhuomSubTab = "danhmucmau" | "masoinhuom" | "dangnhuom" | "xuatgiao" | "hoanthanh" | "loinhuom" | "congnonhuom";
+export type KhoTpSubTab = "ton" | "kehoach" | "loi";
+
+export const NHUOM_SUB_TABS: Array<{ k: NhuomSubTab; l: string }> = [
+  { k: "danhmucmau", l: "🎨 Danh mục mã màu vải" },
+  { k: "masoinhuom", l: "📦 Đã nhận mộc" },
+  { k: "dangnhuom", l: "🎨 Lệnh đang nhuộm" },
+  { k: "xuatgiao", l: "🚚 Xuất phiếu giao hàng" },
+  { k: "hoanthanh", l: "✅ Đã hoàn thành" },
+  { k: "loinhuom", l: "🟠 Danh sách lỗi nhuộm" },
+  { k: "congnonhuom", l: "💰 Công nợ nhuộm" },
+];
+
+export const KHOTP_SUB_TABS: Array<{ k: KhoTpSubTab; l: string }> = [
+  { k: "ton", l: "🎁 Kho vải TP" },
+  { k: "kehoach", l: "🚚 Nhuộm giao vải TP" },
+  { k: "loi", l: "⚠️ Danh sách ghi nhận lỗi" },
+];
 
 export const SOI_SUB_TABS: Array<{ k: SoiSubTab; l: string }> = [
   { k: "danhap", l: "🧵 Sợi đã nhập" },
@@ -1093,6 +1165,10 @@ export function FlowSimple({
   onSoiSubChange,
   detSub,
   onDetSubChange,
+  nhuomSub,
+  onNhuomSubChange,
+  khotpSub,
+  onKhotpSubChange,
   hideInnerSubTabs,
 }: {
   user: any;
@@ -1104,6 +1180,10 @@ export function FlowSimple({
   onSoiSubChange?: (s: SoiSubTab) => void;
   detSub?: DetSubTab;
   onDetSubChange?: (s: DetSubTab) => void;
+  nhuomSub?: NhuomSubTab;
+  onNhuomSubChange?: (s: NhuomSubTab) => void;
+  khotpSub?: KhoTpSubTab;
+  onKhotpSubChange?: (s: KhoTpSubTab) => void;
   hideInnerSubTabs?: boolean;
 }) {
   const tabCounts = useFlowTabCounts(user);
@@ -1194,8 +1274,23 @@ export function FlowSimple({
           counts={tabCounts.detmoc}
         />
       )}
-      {step === "nhuom" && <NhuomPanel user={user} counts={tabCounts.nhuom} />}
-      {step === "khotp" && <KhoTPPanel counts={tabCounts.khotp} />}
+      {step === "nhuom" && (
+        <NhuomPanel
+          user={user}
+          counts={tabCounts.nhuom}
+          controlledSub={nhuomSub}
+          onSubChange={onNhuomSubChange}
+          hideSubTabs={hideInnerSubTabs}
+        />
+      )}
+      {step === "khotp" && (
+        <KhoTPPanel
+          counts={tabCounts.khotp}
+          controlledSub={khotpSub}
+          onSubChange={onKhotpSubChange}
+          hideSubTabs={hideInnerSubTabs}
+        />
+      )}
     </div>
   );
 }
@@ -1837,119 +1932,137 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
   return (
     <div className="space-y-3">
       <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm">
-        <div className="mb-3.5 flex items-center justify-between border-b border-slate-100 pb-3">
-          <h3 className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-800">
-            <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-teal-700 text-xs font-bold text-white">1</span>
-            <span>SỢI + NHÀ CUNG CẤP</span>
-            <span className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-0.5 font-mono text-xs font-extrabold text-teal-800">
-              Mã tự sinh: {peekNextLsxvCode()}
-            </span>
-          </h3>
-          <button onClick={() => setDanhSachSoi((p) => [...p, newSoiRow()])}
-            className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-800 transition">
-            <Plus className="h-4 w-4" /> THÊM SỢI MỚI
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-teal-700 text-xs font-black text-white shadow-xs">1</span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm sm:text-base font-black text-slate-800">Nhập kho Sợi + Nhà cung cấp</h3>
+                <span className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-teal-800">
+                  Mã tự sinh: {peekNextLsxvCode()}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500">Chọn NCC, nhập thông tin lô sợi hoặc úp ảnh phiếu giao sợi để AI tự điền.</p>
+            </div>
+          </div>
+          <button type="button" onClick={() => setDanhSachSoi((p) => [...p, newSoiRow()])}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-800 transition cursor-pointer">
+            <Plus className="h-4 w-4" /> Thêm sợi mới
           </button>
         </div>
 
-        <div className="space-y-3">
-          <div>
-            <label className="text-sm font-semibold text-slate-700">Nhà cung cấp sợi</label>
+        <div className="space-y-3.5">
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+            <label className="block text-xs font-bold uppercase tracking-wide text-slate-600 mb-1.5">Nhà cung cấp sợi *</label>
             <select value={nccId} onChange={(e) => setNccId(e.target.value)} disabled={nccs.length === 0}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-semibold bg-white disabled:opacity-60 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100">
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 disabled:opacity-60 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20">
               {nccs.length === 0 && <option value="">Chưa có NCC sợi</option>}
               {nccs.map((n) => <option key={n.id} value={n.id}>{n.ten_ncc} ({n.ma_ncc})</option>)}
             </select>
           </div>
 
-          {danhSachSoi.map((soi, idx) => {
-            const thanhTien = soi.soKg * soi.donGia;
-            const vatTien = thanhTien * soi.vat / 100;
-            return (
-              <div key={soi.id} className="rounded-xl border border-blue-200 bg-white/70 p-2">
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="text-xs font-bold text-blue-700">Loại sợi {idx + 1}</span>
-                  <button onClick={() => setDanhSachSoi((p) => p.filter((s) => s.id !== soi.id))}
-                    disabled={danhSachSoi.length === 1}
-                    className="rounded p-1 text-rose-600 disabled:cursor-not-allowed disabled:opacity-30">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
-                  <div className="col-span-2 md:col-span-2">
-                    <label className="block text-xs font-bold text-blue-900">Loại sợi
+          <div className="space-y-3">
+            {danhSachSoi.map((soi, idx) => {
+              const thanhTien = soi.soKg * soi.donGia;
+              const vatTien = thanhTien * soi.vat / 100;
+              return (
+                <div key={soi.id} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-3.5 shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-200/70 pb-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-xs font-bold text-teal-800">
+                      🧵 Loại sợi {idx + 1}
+                    </span>
+                    <button type="button" onClick={() => setDanhSachSoi((p) => p.filter((s) => s.id !== soi.id))}
+                      disabled={danhSachSoi.length === 1}
+                      className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-30 transition cursor-pointer"
+                      title="Xóa dòng sợi">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                    <label className="block lg:col-span-2">
+                      <span className="block text-xs font-bold text-slate-700 mb-1">Loại sợi *</span>
                       <input value={soi.loaiSoi} onChange={(e) => capNhatSoi(soi.id, { loaiSoi: e.target.value })}
-                        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+                        placeholder="VD: Sợi DTY 150/144AA"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                    </label>
+                    <label className="block">
+                      <span className="block text-xs font-bold text-slate-700 mb-1">Mã lot sợi</span>
+                      <input value={soi.maLoSoi} onChange={(e) => capNhatSoi(soi.id, { maLoSoi: e.target.value })}
+                        placeholder="VD: 17001D1"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:text-sm font-bold text-violet-700 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                    </label>
+                    <label className="block">
+                      <span className="block text-xs font-bold text-slate-700 mb-1">Số thùng</span>
+                      <input type="number" value={soi.soThung} onChange={(e) => {
+                        const soThung = Number(e.target.value);
+                        capNhatSoi(soi.id, { soThung, soKg: soThung > 0 && soi.kgMoiThung > 0 ? soThung * soi.kgMoiThung : soi.soKg });
+                      }} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                    </label>
+                    <label className="block">
+                      <span className="block text-xs font-bold text-slate-700 mb-1">Kg / thùng</span>
+                      <input type="number" value={soi.kgMoiThung} onChange={(e) => {
+                        const kg = Number(e.target.value);
+                        capNhatSoi(soi.id, { kgMoiThung: kg, soKg: soi.soThung > 0 && kg > 0 ? soi.soThung * kg : soi.soKg });
+                      }} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                    </label>
+                    <label className="block">
+                      <span className="block text-xs font-bold text-slate-700 mb-1">Tổng số kg *</span>
+                      <input type="number" value={soi.soKg} onChange={(e) => capNhatSoi(soi.id, { soKg: Number(e.target.value) })}
+                        className="w-full rounded-xl border border-teal-300 bg-teal-50/40 px-3 py-2 font-mono text-xs sm:text-sm font-black text-teal-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                     </label>
                   </div>
-                  <label className="block text-xs font-bold text-blue-900">Mã lot sợi
-                    <input value={soi.maLoSoi} onChange={(e) => capNhatSoi(soi.id, { maLoSoi: e.target.value })}
-                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
-                  </label>
-                  <label className="block text-xs font-bold text-blue-900">Số thùng
-                    <input type="number" value={soi.soThung} onChange={(e) => {
-                      const soThung = Number(e.target.value);
-                      capNhatSoi(soi.id, { soThung, soKg: soThung > 0 && soi.kgMoiThung > 0 ? soThung * soi.kgMoiThung : soi.soKg });
-                    }} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
-                  </label>
-                  <label className="block text-xs font-bold text-blue-900">Kg/thùng
-                    <input type="number" value={soi.kgMoiThung} onChange={(e) => {
-                      const kg = Number(e.target.value);
-                      capNhatSoi(soi.id, { kgMoiThung: kg, soKg: soi.soThung > 0 && kg > 0 ? soi.soThung * kg : soi.soKg });
-                    }} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
-                  </label>
-                  <label className="block text-xs font-bold text-blue-900">Số kg
-                    <input type="number" value={soi.soKg} onChange={(e) => capNhatSoi(soi.id, { soKg: Number(e.target.value) })}
-                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
-                  </label>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <label className="block text-xs font-bold text-blue-900">Đơn giá (đ/kg)
-                    <input type="number" value={soi.donGia} onChange={(e) => capNhatSoi(soi.id, { donGia: Number(e.target.value) })}
-                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-base focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100" />
-                  </label>
-                  <div className="flex items-end gap-2">
-                    <label className="text-[11px] font-bold text-blue-900">% VAT
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <label className="block">
+                      <span className="block text-xs font-bold text-slate-700 mb-1">Đơn giá (đ/kg)</span>
+                      <input type="number" value={soi.donGia} onChange={(e) => capNhatSoi(soi.id, { donGia: Number(e.target.value) })}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                    </label>
+                    <label className="block">
+                      <span className="block text-xs font-bold text-slate-700 mb-1">% VAT</span>
                       <input type="number" min={0} max={100} value={soi.vat}
                         onChange={(e) => capNhatSoi(soi.id, { vat: Number(e.target.value) })}
-                        className="mt-1 w-16 rounded border-2 border-blue-400 bg-blue-50/40 px-2 py-2 text-center text-sm font-black text-blue-950" />
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:text-sm font-bold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                     </label>
-                    <div className="flex-1 rounded-lg border border-blue-200 bg-blue-50/80 px-3 py-2 text-xs text-blue-950">
-                      Tiền: <b>{thanhTien.toLocaleString("vi-VN")}đ</b>
-                      {soi.vat > 0 && <> · VAT: <b className="text-amber-700">+{Math.round(vatTien).toLocaleString("vi-VN")}đ</b></>}
-                      {soi.vat > 0 && <> · Tổng: <b>{Math.round(thanhTien + vatTien).toLocaleString("vi-VN")}đ</b></>}
+                    <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs text-teal-950 flex flex-wrap items-center justify-between gap-2">
+                      <span>Tiền: <b className="font-mono">{thanhTien.toLocaleString("vi-VN")}đ</b></span>
+                      {soi.vat > 0 && <span>VAT: <b className="font-mono text-amber-700">+{Math.round(vatTien).toLocaleString("vi-VN")}đ</b></span>}
+                      {soi.vat > 0 && <span>Tổng: <b className="font-mono text-teal-800">{Math.round(thanhTien + vatTien).toLocaleString("vi-VN")}đ</b></span>}
                     </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-center pt-1">
+            <div className="lg:col-span-2 flex flex-wrap items-center gap-2">
               <ChungTuUploaderCompact
                 files={anhChungTu} onChange={handleAnhChungTuChange}
                 title="Ảnh chứng từ giao sợi (AI tự đọc)" subTitle="Úp / kéo thả phiếu giao sợi — AI tự điền số lượng"
-                themeColor="blue" compact
+                themeColor="emerald" compact
               />
               {anhChungTu.some((f) => f.type.startsWith("image/")) && (
                 <button
                   type="button"
                   disabled={aiParsing}
                   onClick={() => void docPhieuBangAI()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-teal-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-teal-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
                 >
                   {aiParsing ? "⏳ Đang đọc phiếu..." : "✨ AI đọc lại phiếu"}
                 </button>
               )}
             </div>
-            <div className="shrink-0 rounded-xl bg-teal-700 px-3.5 py-2 text-right text-white shadow-sm">
-              <div className="text-[10px] text-teal-100">Tổng {tongKgSoi.toLocaleString("vi-VN")} kg sợi</div>
-              <div className="text-sm font-black">Tiền: {chiSoi.toLocaleString("vi-VN")}đ</div>
-              {vatSoi > 0 && <div className="text-xs text-teal-100">Tổng + VAT: {Math.round(chiSoi + vatSoi).toLocaleString("vi-VN")}đ</div>}
+            <div className="rounded-2xl border border-teal-200 bg-gradient-to-r from-teal-700 to-cyan-700 px-4 py-3 text-right text-white shadow-sm">
+              <div className="text-[11px] font-semibold text-teal-100">Tổng nhập: {tongKgSoi.toLocaleString("vi-VN")} kg sợi</div>
+              <div className="text-base font-black font-mono">Tiền: {chiSoi.toLocaleString("vi-VN")}đ</div>
+              {vatSoi > 0 && <div className="text-xs font-semibold text-teal-100">Tổng + VAT: {Math.round(chiSoi + vatSoi).toLocaleString("vi-VN")}đ</div>}
             </div>
           </div>
-          <button disabled={loading} onClick={nhapKho}
-            className="w-full rounded-xl bg-teal-700 hover:bg-teal-800 py-2.5 font-bold text-white shadow-sm disabled:opacity-50 transition">
+
+          <button type="button" disabled={loading} onClick={nhapKho}
+            className="w-full rounded-xl bg-teal-700 hover:bg-teal-800 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-50 transition cursor-pointer">
             {loading ? "Đang nhập kho..." : "✓ Xác nhận nhập kho sợi"}
           </button>
         </div>
@@ -6685,23 +6798,37 @@ function DetMocHoanThanhTab({ user }: { user?: any }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 3. NHUỘM VẢI PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-function NhuomPanel({ user, counts }: { user: any; counts?: FlowTabCounts["nhuom"] }) {
-  const [sub, setSub] = useState<"danhmucmau" | "masoinhuom" | "dangnhuom" | "xuatgiao" | "hoanthanh" | "loinhuom" | "congnonhuom">("danhmucmau");
+function NhuomPanel({
+  user,
+  counts,
+  controlledSub,
+  onSubChange,
+  hideSubTabs,
+}: {
+  user: any;
+  counts?: FlowTabCounts["nhuom"];
+  controlledSub?: NhuomSubTab;
+  onSubChange?: (s: NhuomSubTab) => void;
+  hideSubTabs?: boolean;
+}) {
+  const [internalSub, setInternalSub] = useState<NhuomSubTab>("danhmucmau");
+  const sub = controlledSub ?? internalSub;
+  const setSub = (next: NhuomSubTab) => {
+    setInternalSub(next);
+    onSubChange?.(next);
+  };
   return (
     <div>
-      <SubTabs
-        scopeKey="nhuom"
-        tabs={[
-          { k: "danhmucmau" as const, l: "🎨 Danh mục mã màu vải" },
-          { k: "masoinhuom" as const, l: "📦 Đã nhận mộc", badge: counts?.masoinhuom ?? 0 },
-          { k: "dangnhuom" as const, l: "🎨 Lệnh đang nhuộm", badge: counts?.dangnhuom ?? 0 },
-          { k: "xuatgiao" as const, l: "🚚 Xuất phiếu giao hàng", badge: counts?.xuatgiao ?? 0 },
-          { k: "hoanthanh" as const, l: "✅ Đã hoàn thành", badge: counts?.hoanthanh ?? 0 },
-          { k: "loinhuom" as const, l: "🟠 Danh sách lỗi nhuộm", badge: counts?.loinhuom ?? 0 },
-          { k: "congnonhuom" as const, l: "💰 Công nợ nhuộm", badge: counts?.congnonhuom ?? 0 },
-        ]}
-        active={sub} onSelect={setSub} activeClass="text-rose-700"
-      />
+      {!hideSubTabs && (
+        <SubTabs
+          scopeKey="nhuom"
+          tabs={NHUOM_SUB_TABS.map((t) => ({
+            ...t,
+            badge: t.k === "danhmucmau" ? 0 : (counts?.[t.k as keyof FlowTabCounts["nhuom"]] ?? 0),
+          }))}
+          active={sub} onSelect={setSub} activeClass="text-rose-700"
+        />
+      )}
       {sub === "danhmucmau" && <NhuomDanhMucMauVaiTab />}
       {sub === "masoinhuom" && <MaSoiDangNhuomTab />}
       {sub === "dangnhuom" && <NhuomDangNhuom user={user} />}
@@ -7458,13 +7585,21 @@ function NhuomXuatKhoGiaoHangTab() {
                     <div className="font-mono font-bold text-violet-800">{cayShow} cây{hhPt !== null ? ` · ${hhPt.toFixed(1)}%` : ""}</div>
                   </div>
                 </div>
-                <div className="flex justify-end pt-1 border-t border-slate-100">
+                <div className="flex justify-end gap-1.5 pt-1 border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => setViewing(l.id)}
-                    className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-bold text-teal-800 hover:bg-teal-100"
+                    className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-bold text-teal-800 hover:bg-teal-100 cursor-pointer"
                   >
                     Xem phiếu giao hàng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteLenhDetNhuomClean(l.id, () => void load())}
+                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50 cursor-pointer"
+                    title="Xóa lệnh nhuộm"
+                  >
+                    🗑️ Xóa
                   </button>
                 </div>
               </div>
@@ -7564,13 +7699,21 @@ function NhuomXuatKhoGiaoHangTab() {
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-1.5">
                       <button
                         type="button"
                         onClick={() => setViewing(l.id)}
-                        className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-bold text-teal-800 hover:bg-teal-100"
+                        className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-bold text-teal-800 hover:bg-teal-100 cursor-pointer"
                       >
                         Xem phiếu giao hàng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteLenhDetNhuomClean(l.id, () => void load())}
+                        className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50 cursor-pointer"
+                        title="Xóa lệnh nhuộm"
+                      >
+                        🗑️ Xóa
                       </button>
                     </td>
                   </tr>
@@ -8344,11 +8487,12 @@ function TongChiTietLenhNhuomModal({
   const nccNhuom = findNcc(lenh.ncc_nhuom_id, tenNhuom);
   const ghiChuList = [meta.note?.trim(), meta.kyXuat?.ghiChu?.trim()].filter(Boolean);
 
-  return (
-    <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[94vh] w-[90vw] max-w-[1440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl">
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 sm:p-6 backdrop-blur-xs">
+      <div className="flex max-h-[90vh] w-[94vw] max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 sm:px-6 py-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base sm:text-lg font-black text-teal-800">
@@ -8407,7 +8551,7 @@ function TongChiTietLenhNhuomModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 text-xs sm:text-sm">
           {/* PHẦN 1: THÔNG TIN SỢI */}
           <div className="rounded-2xl border border-indigo-200 bg-white p-4 space-y-3 shadow-xs">
             <div className="text-xs font-black uppercase tracking-wide text-indigo-800">
@@ -8750,7 +8894,8 @@ function TongChiTietLenhNhuomModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -9256,6 +9401,14 @@ function NhuomDangNhuom({ user }: { user: any }) {
                             >
                               ✅ Đã nhuộm xong
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => void deleteLenhDetNhuomClean(lenh.id, () => void load())}
+                              className="rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
+                              title="Xóa lệnh nhuộm"
+                            >
+                              🗑️ Xóa
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -9621,11 +9774,12 @@ function NhapSoLuongHoanThanhNhuomModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[94vh] w-[90vw] max-w-[1440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl">
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 sm:p-6 backdrop-blur-xs">
+      <div className="flex max-h-[90vh] w-[94vw] max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 sm:px-6 py-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base sm:text-lg font-black text-teal-800">
@@ -9671,7 +9825,7 @@ function NhapSoLuongHoanThanhNhuomModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 text-xs sm:text-sm">
           {/* Thông tin mộc & mã màu vải */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-2xl border border-teal-200 bg-white p-4 space-y-2.5 shadow-xs">
@@ -9934,7 +10088,8 @@ function NhapSoLuongHoanThanhNhuomModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -10029,19 +10184,32 @@ function LenhHoanThanh({ user }: { user: any }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 4. KHO VẢI TP PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-function KhoTPPanel({ counts }: { counts?: FlowTabCounts["khotp"] }) {
-  const [sub, setSub] = useState<"ton" | "kehoach" | "loi">("ton");
+function KhoTPPanel({
+  counts,
+  controlledSub,
+  onSubChange,
+  hideSubTabs,
+}: {
+  counts?: FlowTabCounts["khotp"];
+  controlledSub?: KhoTpSubTab;
+  onSubChange?: (s: KhoTpSubTab) => void;
+  hideSubTabs?: boolean;
+}) {
+  const [internalSub, setInternalSub] = useState<KhoTpSubTab>("ton");
+  const sub = controlledSub ?? internalSub;
+  const setSub = (next: KhoTpSubTab) => {
+    setInternalSub(next);
+    onSubChange?.(next);
+  };
   return (
     <div>
-      <SubTabs
-        scopeKey="khotp"
-        tabs={[
-          { k: "ton" as const, l: "🎁 Kho vải TP", badge: counts?.ton ?? 0 },
-          { k: "kehoach" as const, l: "🚚 Nhuộm giao vải TP", badge: counts?.kehoach ?? 0 },
-          { k: "loi" as const, l: "⚠️ Danh sách ghi nhận lỗi", badge: counts?.loi ?? 0 },
-        ]}
-        active={sub} onSelect={setSub} activeClass="text-emerald-700"
-      />
+      {!hideSubTabs && (
+        <SubTabs
+          scopeKey="khotp"
+          tabs={KHOTP_SUB_TABS.map((t) => ({ ...t, badge: counts?.[t.k] ?? 0 }))}
+          active={sub} onSelect={setSub} activeClass="text-emerald-700"
+        />
+      )}
       {sub === "ton" && <KhoTPTonKho />}
       {sub === "kehoach" && <KhoTPKeHoachNhuom />}
       {sub === "loi" && <DanhSachGhiNhanLoi />}
@@ -11647,11 +11815,32 @@ function KhoVaiLoi({ loai, title, color, refreshKey }: { loai: string; title: st
 }
 
 // ─── Công nợ gia công theo từng khâu (Dệt / Nhuộm) sau khi hoàn thành ────────
+function getKyTruSo10Tay(dateStr?: string | null): { key: string; label: string } {
+  const d = dateStr ? new Date(dateStr) : new Date();
+  const valid = Number.isNaN(d.getTime()) ? new Date() : d;
+  let month = valid.getMonth() + 1; // 1..12
+  let year = valid.getFullYear();
+  if (valid.getDate() > 10) {
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  const mm = String(month).padStart(2, "0");
+  return {
+    key: `${year}-${mm}`,
+    label: `10/${mm}/${year}`,
+  };
+}
+
 function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
   const isDet = khau === "det";
   const [rows, setRows] = useState<LenhDN[]>([]);
   const [mauMap, setMauMap] = useState<Record<string, NhuomMau[]>>({});
   const [loading, setLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [selectedPeriod, setSelectedPeriod] = useState<string>("all");
   const [doneMap, setDoneMap] = useState<Record<string, { kgTP?: number; soCayTP?: number; giaNhuom?: number }>>({});
   const [paidMap, setPaidMap] = useState<Record<string, { at: string; note?: string }>>(() => {
     if (typeof window === "undefined") return {};
@@ -11678,7 +11867,8 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
         .in("trang_thai", statuses)
         .order("ngay_tao", { ascending: false })
         .limit(200);
-      const rawList = data || []; const list = isDet && isHaiDuongUser(user) ? rawList.filter(matchesHaiDuongLenh) : rawList;
+      const rawList = data || [];
+      const list = isDet && isHaiDuongUser(user) ? rawList.filter(matchesHaiDuongLenh) : rawList;
       setRows(list);
       if (list.length > 0 && !isDet) {
         const ids = list.map((l) => l.id);
@@ -11693,7 +11883,7 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
     } finally {
       setLoading(false);
     }
-  }, [isDet]);
+  }, [isDet, user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -11710,10 +11900,11 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
     setPaidMap(next);
     try {
       localStorage.setItem("mimin_cong_no_paid_map", JSON.stringify(next));
+      window.dispatchEvent(new Event("mimin:flow-updated"));
     } catch { /* ignore */ }
   };
 
-  const computed = useMemo(() => {
+  const allComputed = useMemo(() => {
     return rows.map((l) => {
       const meta = parseCayMocMeta(l.ghi_chu);
       const kgMoc = meta.cay.length > 0
@@ -11732,15 +11923,62 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
       const ncc = isDet
         ? (l.ten_ncc_det || l.xuong_det || "—")
         : (l.ten_ncc_nhuom || l.xuong_nhuom || "—");
-      const paid = Boolean(paidMap[`${khau}:${l.id}`]);
-      return { l, ncc, kgTinh, soCay, donGia, thanhTien, paid };
+      const paidInfo = paidMap[`${khau}:${l.id}`];
+      const paid = Boolean(paidInfo);
+      const kyTruSo = getKyTruSo10Tay(l.ngay_xuat_moc || l.ngay_tao);
+      return { l, ncc, kgTinh, soCay, donGia, thanhTien, paid, paidInfo, kyTruSo };
     });
   }, [rows, doneMap, mauMap, paidMap, isDet, khau]);
 
+  const periods = useMemo(() => {
+    const map = new Map<string, string>();
+    const currentKy = getKyTruSo10Tay();
+    map.set(currentKy.key, currentKy.label);
+    for (const item of allComputed) {
+      map.set(item.kyTruSo.key, item.kyTruSo.label);
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([key, label]) => ({ key, label }));
+  }, [allComputed]);
+
+  const computed = useMemo(() => {
+    if (selectedPeriod === "all") return allComputed;
+    return allComputed.filter((x) => x.kyTruSo.key === selectedPeriod);
+  }, [allComputed, selectedPeriod]);
+
   const tongKg = computed.reduce((s, x) => s + x.kgTinh, 0);
+  const tongCay = computed.reduce((s, x) => s + x.soCay, 0);
   const tongTien = computed.reduce((s, x) => s + x.thanhTien, 0);
   const daTra = computed.filter((x) => x.paid).reduce((s, x) => s + x.thanhTien, 0);
   const conLai = Math.max(0, tongTien - daTra);
+  const unpaidItems = computed.filter((x) => !x.paid);
+
+  const activeKyLabel = selectedPeriod === "all"
+    ? getKyTruSo10Tay().label
+    : (periods.find((p) => p.key === selectedPeriod)?.label || getKyTruSo10Tay().label);
+
+  const handleTruSo10Tay = () => {
+    if (unpaidItems.length === 0) {
+      toast.info(`Kỳ trừ sổ ${activeKyLabel} đã thanh toán hết!`);
+      return;
+    }
+    const next = { ...paidMap };
+    const nowIso = new Date().toISOString();
+    for (const item of unpaidItems) {
+      next[`${khau}:${item.l.id}`] = {
+        at: nowIso,
+        note: `Trừ sổ kỳ ${activeKyLabel}`,
+      };
+    }
+    setPaidMap(next);
+    try {
+      localStorage.setItem("mimin_cong_no_paid_map", JSON.stringify(next));
+      window.dispatchEvent(new Event("mimin:flow-updated"));
+    } catch { /* ignore */ }
+    const totalSettled = unpaidItems.reduce((s, x) => s + x.thanhTien, 0);
+    toast.success(`✅ Đã chốt & trừ sổ kỳ 10 tây (${activeKyLabel}) cho ${unpaidItems.length} lệnh · ${totalSettled.toLocaleString("vi-VN")}đ`);
+  };
 
   return (
     <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-sm space-y-4">
@@ -11751,35 +11989,57 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
           </h3>
           <p className="text-[11px] text-slate-500 mt-0.5">
             {isDet
-              ? "Tự động tổng hợp công nợ từ các lệnh đã xuất mộc / hoàn thành (Kg mộc × 10.000đ/kg)."
-              : "Tự động tổng hợp công nợ từ các lệnh nhuộm đã hoàn thành (Kg vải TP × Đơn giá nhuộm)."}
+              ? "Tổng hợp công nợ các lệnh dệt (Kg mộc × 10.000đ/kg) · Chốt & trừ sổ định kỳ ngày 10 tây hàng tháng."
+              : "Tổng hợp công nợ các lệnh nhuộm hoàn thành (Kg vải TP × Đơn giá nhuộm) · Chốt & trừ sổ định kỳ ngày 10 tây hàng tháng."}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-        >
-          ↻ Tải lại
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedPeriod}
+            onChange={(e) => setSelectedPeriod(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 focus:border-teal-500 focus:outline-none"
+            title="Lọc theo kỳ trừ sổ ngày 10 tây hàng tháng"
+          >
+            <option value="all">📅 Tất cả các kỳ (10 tây)</option>
+            {periods.map((p) => (
+              <option key={p.key} value={p.key}>Kỳ 10 tây: {p.label}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleTruSo10Tay}
+            disabled={unpaidItems.length === 0}
+            className="rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+          >
+            📅 Trừ sổ 10 tây ({unpaidItems.length})
+          </button>
+          <DataViewToggle onChange={setViewMode} />
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            ↻ Tải lại
+          </button>
+        </div>
       </div>
 
       {/* KPI tổng hợp */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
         <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
           <div className="text-[10px] font-bold uppercase text-slate-500">Tổng sản lượng</div>
-          <div className="font-mono text-base font-black text-slate-900 mt-0.5">{Math.round(tongKg * 10) / 10} kg</div>
+          <div className="font-mono text-base font-black text-slate-900 mt-0.5">{Math.round(tongKg * 10) / 10} kg · {tongCay} cây</div>
         </div>
         <div className={`rounded-xl border px-3 py-2.5 ${isDet ? "border-violet-200 bg-violet-50" : "border-rose-200 bg-rose-50"}`}>
           <div className={`text-[10px] font-bold uppercase ${isDet ? "text-violet-600" : "text-rose-600"}`}>Tổng công nợ</div>
           <div className={`font-mono text-base font-black mt-0.5 ${isDet ? "text-violet-800" : "text-rose-800"}`}>{tongTien.toLocaleString("vi-VN")}đ</div>
         </div>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-          <div className="text-[10px] font-bold uppercase text-emerald-600">Đã thanh toán</div>
+          <div className="text-[10px] font-bold uppercase text-emerald-600">Đã trừ sổ / thanh toán</div>
           <div className="font-mono text-base font-black text-emerald-800 mt-0.5">{daTra.toLocaleString("vi-VN")}đ</div>
         </div>
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
-          <div className="text-[10px] font-bold uppercase text-amber-700">Còn phải trả</div>
+          <div className="text-[10px] font-bold uppercase text-amber-700">Còn phải trả (Kỳ {activeKyLabel})</div>
           <div className="font-mono text-base font-black text-amber-800 mt-0.5">{conLai.toLocaleString("vi-VN")}đ</div>
         </div>
       </div>
@@ -11787,15 +12047,16 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
       {loading ? (
         <p className="py-8 text-center text-xs text-slate-400">Đang tải công nợ...</p>
       ) : computed.length === 0 ? (
-        <p className="py-8 text-center text-xs text-slate-400">Chưa có lệnh hoàn thành nào để tính công nợ.</p>
-      ) : (
+        <p className="py-8 text-center text-xs text-slate-400">Chưa có lệnh hoàn thành nào trong kỳ để tính công nợ.</p>
+      ) : viewMode === "list" ? (
         <div className="overflow-x-auto rounded-xl border border-slate-200">
-          <table className="w-full min-w-[820px] text-xs">
+          <table className="w-full min-w-[920px] text-xs">
             <thead className="bg-slate-50 text-slate-600 font-bold">
               <tr>
                 <th className="px-3 py-2.5 text-left">Mã lệnh</th>
                 <th className="px-3 py-2.5 text-left">Lot / Màu</th>
                 <th className="px-3 py-2.5 text-left">{isDet ? "Xưởng dệt" : "Xưởng nhuộm"}</th>
+                <th className="px-3 py-2.5 text-center">Kỳ trừ sổ (10 tây)</th>
                 <th className="px-3 py-2.5 text-right">{isDet ? "Kg mộc" : "Kg vải TP"}</th>
                 <th className="px-3 py-2.5 text-right">Số cây</th>
                 <th className="px-3 py-2.5 text-right">Đơn giá</th>
@@ -11804,7 +12065,7 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {computed.map(({ l, ncc, kgTinh, soCay, donGia, thanhTien, paid }) => (
+              {computed.map(({ l, ncc, kgTinh, soCay, donGia, thanhTien, paid, paidInfo, kyTruSo }) => (
                 <tr key={l.id} className="hover:bg-slate-50/70">
                   <td className="px-3 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">{l.id}</td>
                   <td className="px-3 py-2.5">
@@ -11812,6 +12073,11 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
                     <div className="text-[11px] text-slate-600">{l.mau_nhuom || "—"}</div>
                   </td>
                   <td className="px-3 py-2.5 text-slate-700">{ncc}</td>
+                  <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                    <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                      {kyTruSo.label}
+                    </span>
+                  </td>
                   <td className="px-3 py-2.5 text-right font-mono font-bold text-blue-700 whitespace-nowrap">
                     {kgTinh.toLocaleString("vi-VN")} kg
                   </td>
@@ -11826,18 +12092,89 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
                     <button
                       type="button"
                       onClick={() => togglePaid(l.id)}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${paid
+                      title={paidInfo?.note || ""}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${paid
                           ? "border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                           : "border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
                         }`}
                     >
-                      {paid ? "✅ Đã thanh toán" : "⏳ Chưa thanh toán"}
+                      {paid ? (paidInfo?.note ? `✅ ${paidInfo.note}` : "✅ Đã trừ sổ") : "⏳ Chờ 10 tây"}
                     </button>
                   </td>
                 </tr>
               ))}
             </tbody>
+            <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-800">
+              <tr>
+                <td colSpan={4} className="px-3 py-2.5 text-right uppercase text-[11px] text-slate-500">
+                  Tổng cộng ({computed.length} lệnh)
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono font-black text-blue-800 whitespace-nowrap">
+                  {(Math.round(tongKg * 10) / 10).toLocaleString("vi-VN")} kg
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono font-black text-slate-800 whitespace-nowrap">
+                  {tongCay} cây
+                </td>
+                <td className="px-3 py-2.5 text-right text-slate-400">—</td>
+                <td className="px-3 py-2.5 text-right font-mono font-black text-emerald-800 whitespace-nowrap">
+                  {tongTien.toLocaleString("vi-VN")}đ
+                </td>
+                <td className="px-3 py-2.5 text-center text-[11px] font-bold text-amber-700 whitespace-nowrap">
+                  Còn: {conLai.toLocaleString("vi-VN")}đ
+                </td>
+              </tr>
+            </tfoot>
           </table>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {computed.map(({ l, ncc, kgTinh, soCay, donGia, thanhTien, paid, paidInfo, kyTruSo }) => (
+            <div
+              key={l.id}
+              className={`rounded-2xl border p-4 text-xs shadow-2xs space-y-2.5 transition ${paid
+                  ? "border-emerald-200 bg-emerald-50/30"
+                  : "border-slate-200 bg-white hover:border-teal-400"
+                }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-mono font-black text-slate-900">{l.id}</div>
+                  <div className="text-[11px] font-bold text-violet-700">{l.ma_lo_soi || "—"} · {l.mau_nhuom || "—"}</div>
+                </div>
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                  Kỳ {kyTruSo.label}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-600 truncate">{ncc}</div>
+              <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-2.5">
+                <div>
+                  <div className="text-[10px] text-slate-400 uppercase">{isDet ? "Kg mộc" : "Kg TP"}</div>
+                  <div className="font-mono font-bold text-blue-700">{kgTinh.toLocaleString("vi-VN")} kg</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-400 uppercase">Đơn giá</div>
+                  <div className="font-mono font-bold text-slate-700">{donGia > 0 ? `${donGia.toLocaleString("vi-VN")}đ` : "—"}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] text-slate-400 uppercase">Thành tiền</div>
+                  <div className="font-mono font-black text-emerald-700">{thanhTien > 0 ? `${thanhTien.toLocaleString("vi-VN")}đ` : "—"}</div>
+                </div>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[11px] text-slate-500">{soCay} cây</span>
+                <button
+                  type="button"
+                  onClick={() => togglePaid(l.id)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${paid
+                      ? "border border-emerald-300 bg-emerald-50 text-emerald-700"
+                      : "border border-amber-300 bg-amber-50 text-amber-800"
+                    }`}
+                >
+                  {paid ? (paidInfo?.note ? `✅ ${paidInfo.note}` : "✅ Đã trừ sổ") : "⏳ Chờ 10 tây"}
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>
