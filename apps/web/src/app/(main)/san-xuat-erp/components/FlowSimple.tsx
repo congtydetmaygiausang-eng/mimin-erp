@@ -3246,25 +3246,7 @@ function MaSoiChiTietModal({
 }) {
   const { list: nccList } = useNhaCungCap();
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
-  const [submittedLots, setSubmittedLots] = useState<LenhDN[]>([]);
 
-  const loadSubmittedLots = useCallback(async () => {
-    if (!sb) return;
-    try {
-      const { data } = await sb
-        .from("lenh_det_nhuom")
-        .select("*")
-        .order("ngay_tao", { ascending: false })
-        .limit(100);
-      const list = (data || []).filter((l: LenhDN) =>
-        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") ||
-        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")
-      );
-      setSubmittedLots(list);
-    } catch { /* ignore */ }
-  }, []);
-
-  useEffect(() => { void loadSubmittedLots(); }, [loadSubmittedLots]);
   const canCreate = mode === "det" && !readOnlyCompleted;
   const [showCreate, setShowCreate] = useState(canCreate);
   const [anhPhieu, setAnhPhieu] = useState<UploadedFile[]>([]);
@@ -5069,25 +5051,25 @@ function DetKeHoach({
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [khoSoi, setKhoSoi] = useState<KhoItem[]>([]);
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
-  const [submittedLots, setSubmittedLots] = useState<LenhDN[]>([]);
-
-  const loadSubmittedLots = useCallback(async () => {
-    if (!sb) return;
+  const vaiColorCodesMap = useMemo(() => {
+    if (typeof window === "undefined") return mergeDefaultVaiColorCodes({});
     try {
-      const { data } = await sb
-        .from("lenh_det_nhuom")
-        .select("*")
-        .order("ngay_tao", { ascending: false })
-        .limit(100);
-      const list = (data || []).filter((l: LenhDN) =>
-        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") ||
-        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")
-      );
-      setSubmittedLots(list);
-    } catch { /* ignore */ }
+      const raw = localStorage.getItem("mimin_kho_vai_color_codes");
+      return mergeDefaultVaiColorCodes(raw ? JSON.parse(raw) : {});
+    } catch {
+      return mergeDefaultVaiColorCodes({});
+    }
+  }, []);
+  const vaiDonGiaNhuomMap = useMemo(() => {
+    if (typeof window === "undefined") return {} as Record<string, string>;
+    try {
+      const raw = localStorage.getItem("mimin_kho_vai_don_gia_nhuom");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {} as Record<string, string>;
+    }
   }, []);
 
-  useEffect(() => { void loadSubmittedLots(); }, [loadSubmittedLots]);
   const [mauMap, setMauMap] = useState<Record<string, NhuomMau[]>>({});
   const [congNoMap, setCongNoMap] = useState<Record<string, CongNoRow[]>>({});
   const [viewing, setViewing] = useState<string | null>(null);
@@ -5891,19 +5873,30 @@ function DetKeHoach({
                     <select className="w-full rounded-xl border border-slate-300 px-3 py-3 text-sm bg-white focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
                       value={row.vaiSku}
                       onChange={(e) => {
-                        const item = khoVai.find((k) => k.sku === e.target.value);
+                        const sku = e.target.value;
+                        const item = khoVai.find((k) => k.sku === sku);
                         const hex = item?.mau_sac || item?.hex_mau || guessHex(item?.ten_vt || row.tenMau);
+                        const customGiaNhuom = vaiDonGiaNhuomMap[sku] || "";
+                        const fallbackGiaNhuom = getChiTietGia3Khau(sku, undefined, item?.ten_vt || "").giaNhuom || 0;
                         setMauRows((p) => p.map((r) => r.id === row.id
                           ? {
-                            ...r, vaiSku: e.target.value, tenMau: item?.ten_vt || r.tenMau, hexMau: hex,
-                            giaNhuom: item?.don_gia ? String(item.don_gia) : r.giaNhuom
+                            ...r,
+                            vaiSku: sku,
+                            tenMau: item?.ten_vt || r.tenMau,
+                            hexMau: hex,
+                            giaNhuom: customGiaNhuom || (fallbackGiaNhuom > 0 ? String(fallbackGiaNhuom) : (item?.don_gia ? String(item.don_gia) : r.giaNhuom)),
                           }
                           : r));
                       }}>
                       <option value="">— Mã vải TP —</option>
-                      {khoVai.map((k) => (
-                        <option key={k.sku} value={k.sku}>{k.sku} · {k.ten_vt}</option>
-                      ))}
+                      {khoVai.map((k) => {
+                        const cc = vaiColorCodesMap[k.sku];
+                        return (
+                          <option key={k.sku} value={k.sku}>
+                            {k.sku} · {k.ten_vt}{cc?.maMauPTN ? ` (${cc.maMauPTN})` : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                     <div className="flex flex-col gap-0.5">
                       <input type="number" min={1} step={1}
@@ -5923,6 +5916,32 @@ function DetKeHoach({
                       value={row.giaNhuom}
                       onChange={(e) => setMauRows((p) => p.map((r) => r.id === row.id ? { ...r, giaNhuom: e.target.value } : r))} />
                   </div>
+                  {row.vaiSku && (() => {
+                    const cc = vaiColorCodesMap[row.vaiSku] || {};
+                    const pl = String(cc.phanLoai || "POLOMIMIN").toUpperCase().includes("MAN") ? "MAN PJ" : "POLOMIMIN";
+                    const tenMauShow = row.tenMau || khoVai.find((k) => k.sku === row.vaiSku)?.ten_vt || "";
+                    return (
+                      <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 text-xs space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 font-bold text-slate-800">
+                            <span className="inline-block h-3.5 w-3.5 rounded-full border border-slate-300" style={{ backgroundColor: row.hexMau }} />
+                            <span>{tenMauShow}</span>
+                            <span className="rounded-md bg-white border border-teal-200 px-2 py-0.5 font-bold text-teal-700">{row.vaiSku}</span>
+                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${pl === "MAN PJ" ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-teal-50 text-teal-700 border-teal-200"}`}>
+                              {pl === "MAN PJ" ? "👔 MAN PJ" : "👕 POLOMIMIN"}
+                            </span>
+                          </div>
+                          <div className="rounded-lg bg-white border border-violet-200 px-2.5 py-1 text-[11px] font-bold text-violet-800">
+                            🏷️ Trên cây vải: {tenMauShow}{cc.maMauPTN ? ` · ${cc.maMauPTN}` : ""}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                          <span>Mã màu: <b className="text-slate-900">{cc.maMau || "—"}</b></span>
+                          <span>Mã màu (PTN): <b className="text-violet-700">{cc.maMauPTN || "—"}</b></span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <input
                     className="w-full rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none focus:ring-2 focus:ring-orange-100 placeholder:text-orange-300"
                     placeholder="Xưởng nhuộm (Minh, NCC Gigatex...) — để trống nếu dùng NCC mặc định của lệnh"
@@ -13081,162 +13100,164 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
 
   return (
     <div className="space-y-4">
-      <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm space-y-5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <form onSubmit={handleSubmit} className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-5 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
-            <h2 className="text-base sm:text-lg font-black text-teal-800">
+            <h2 className="text-lg sm:text-xl font-black text-teal-800">
               📦 Nhập mộc trực tiếp từ Nhà cung cấp
-              {editingDraftId && <span className="ml-2 rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">Đang hoàn tất lô lưu nháp</span>}
+              {editingDraftId && <span className="ml-2 rounded-lg bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">Đang hoàn tất lô lưu nháp</span>}
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-500 mt-1">
               Có thể lưu nháp trước thông tin NCC, màu &amp; số cây/kg dự kiến; khi mộc về chỉ cần bấm vào lô đã lưu, úp ảnh phiếu cân để AI tự điền rồi chuyển sang <b>Đã nhận mộc</b> để nhuộm.
             </p>
           </div>
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-right">
-            <div className="text-[10px] font-bold uppercase text-emerald-700">Tổng mộc nhập</div>
-            <div className="font-mono text-sm font-black text-emerald-800">
+          <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50 px-4 py-2.5 text-right shadow-2xs">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Tổng mộc nhập</div>
+            <div className="text-lg sm:text-xl font-black text-emerald-800 tabular-nums">
               {tongKgDisplay.toLocaleString("vi-VN")} kg · {tongCayDisplay} cây
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Nhà cung cấp mộc *</label>
-            <select
-              value={nccMocId}
-              onChange={(e) => setNccMocId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold focus:border-teal-500 focus:outline-none"
-            >
-              <option value="">— Chọn NCC mộc (hoặc nhập tay) —</option>
-              {nccList.map((n: any) => (
-                <option key={n.id} value={n.id}>
-                  {n.ma_ncc ? `${n.ma_ncc} — ` : ""}{n.ten_ncc}
-                </option>
-              ))}
-            </select>
-            {!nccMocId && (
+        {/* CARD 1: THÔNG TIN NHÀ CUNG CẤP & LÔ MỘC */}
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
+          <div className="text-xs font-black uppercase tracking-wider text-slate-500">
+            1. Thông tin Nhà cung cấp &amp; Lô mộc
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Nhà cung cấp mộc *</label>
+              <select
+                value={nccMocId}
+                onChange={(e) => setNccMocId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              >
+                <option value="">— Chọn NCC mộc (hoặc nhập tay) —</option>
+                {nccList.map((n: any) => (
+                  <option key={n.id} value={n.id}>
+                    {n.ma_ncc ? `${n.ma_ncc} — ` : ""}{n.ten_ncc}
+                  </option>
+                ))}
+              </select>
+              {!nccMocId && (
+                <input
+                  type="text"
+                  value={nccMocCustom}
+                  onChange={(e) => setNccMocCustom(e.target.value)}
+                  placeholder="Nhập tên nhà cung cấp mộc..."
+                  className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                />
+              )}
+            </div>
+
+            <div>
+              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Mã lô / Mã lot mộc *</label>
               <input
                 type="text"
-                value={nccMocCustom}
-                onChange={(e) => setNccMocCustom(e.target.value)}
-                placeholder="Nhập tên nhà cung cấp mộc..."
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
+                required
+                value={maLotMoc}
+                onChange={(e) => setMaLotMoc(e.target.value)}
+                placeholder="VD: MOCNCC-261214"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-bold text-violet-700 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
               />
-            )}
-          </div>
+            </div>
 
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Mã lô / Mã lot mộc *</label>
-            <input
-              type="text"
-              required
-              value={maLotMoc}
-              onChange={(e) => setMaLotMoc(e.target.value)}
-              placeholder="VD: MOCNCC-261214"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold text-violet-700 focus:border-teal-500 focus:outline-none"
-            />
-          </div>
+            <div>
+              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Loại vải mộc *</label>
+              <input
+                type="text"
+                required
+                value={tenLoaiVaiMoc}
+                onChange={(e) => setTenLoaiVaiMoc(e.target.value)}
+                placeholder="VD: Vải mộc Cá sấu 4 chiều"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              />
+            </div>
 
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Loại vải mộc *</label>
-            <input
-              type="text"
-              required
-              value={tenLoaiVaiMoc}
-              onChange={(e) => setTenLoaiVaiMoc(e.target.value)}
-              placeholder="VD: Vải mộc Cá sấu 4 chiều"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold focus:border-teal-500 focus:outline-none"
-            />
-          </div>
+            <div>
+              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Xưởng nhuộm nhận</label>
+              <select
+                value={nccNhuomId}
+                onChange={(e) => setNccNhuomId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              >
+                <option value="">— Chọn xưởng nhuộm —</option>
+                {nccList.map((n: any) => (
+                  <option key={n.id} value={n.id}>{n.ten_ncc}</option>
+                ))}
+              </select>
+            </div>
 
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Xưởng nhuộm nhận</label>
-            <select
-              value={nccNhuomId}
-              onChange={(e) => setNccNhuomId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold focus:border-teal-500 focus:outline-none"
-            >
-              <option value="">— Chọn xưởng nhuộm —</option>
-              {nccList.map((n: any) => (
-                <option key={n.id} value={n.id}>{n.ten_ncc}</option>
-              ))}
-            </select>
-          </div>
+            <div>
+              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Màu dự kiến nhuộm</label>
+              <select
+                value={vaiSku}
+                onChange={(e) => {
+                  const s = e.target.value;
+                  setVaiSku(s);
+                  const hit = khoVai.find((v) => v.sku === s);
+                  if (hit) setMauNhuom(hit.mau_sac || hit.ten_vt || "");
+                }}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              >
+                <option value="">— Chọn màu vải (tùy chọn) —</option>
+                {khoVai.map((v) => (
+                  <option key={v.sku} value={v.sku}>{v.sku} — {v.mau_sac || v.ten_vt}</option>
+                ))}
+              </select>
+            </div>
 
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Màu dự kiến nhuộm</label>
-            <select
-              value={vaiSku}
-              onChange={(e) => {
-                const s = e.target.value;
-                setVaiSku(s);
-                const hit = khoVai.find((v) => v.sku === s);
-                if (hit) setMauNhuom(hit.mau_sac || hit.ten_vt || "");
-              }}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold focus:border-teal-500 focus:outline-none"
-            >
-              <option value="">— Chọn màu vải (tùy chọn) —</option>
-              {khoVai.map((v) => (
-                <option key={v.sku} value={v.sku}>{v.sku} — {v.mau_sac || v.ten_vt}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="font-bold text-slate-700 block mb-1">Đơn giá mua mộc (đ/kg)</label>
-            <input
-              type="number"
-              min={0}
-              value={giaMuaMoc}
-              onChange={(e) => setGiaMuaMoc(e.target.value)}
-              placeholder="VD: 54000"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold focus:border-teal-500 focus:outline-none"
-            />
+            <div>
+              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Đơn giá mua mộc (đ/kg)</label>
+              <input
+                type="number"
+                min={0}
+                value={giaMuaMoc}
+                onChange={(e) => setGiaMuaMoc(e.target.value)}
+                placeholder="VD: 54000"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-bold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              />
+            </div>
           </div>
         </div>
 
-        {/* Chi tiết từng cây mộc + ô Số cây & Số kg + Mã màu / Mã màu PTN / Test màu */}
-        <div className="space-y-2.5">
+        {/* CARD 2: THÔNG TIN VẢI & MÀU NHUỘM */}
+        <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="font-bold text-slate-700">Chi tiết từng cây mộc (hỗ trợ AI đọc phiếu cân)</span>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-500">Số cây:</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={validRollsCount > 0 ? validRollsCount : soCayDuKien}
-                  onChange={(e) => setSoCayDuKien(e.target.value)}
-                  placeholder="0"
-                  className="w-20 rounded-lg border border-violet-300 bg-violet-50/50 px-2 py-1 text-center font-mono text-xs font-bold text-violet-800 focus:border-violet-500 focus:outline-none"
-                />
+            <div className="flex items-center gap-2.5">
+              <span
+                className="inline-block h-6 w-6 rounded-full border-2 border-white shadow-sm shrink-0"
+                style={{ backgroundColor: guessHex(mauNhuom || tenLoaiVaiMoc || "") }}
+              />
+              <div>
+                <div className="text-xs font-black uppercase tracking-wider text-teal-800">
+                  2. Thông tin Vải &amp; Mã màu
+                </div>
+                <div className="text-sm font-bold text-slate-800">
+                  {tenLoaiVaiMoc || "Vải mộc"} {mauNhuom ? `· Màu: ${mauNhuom}` : ""} {vaiSku ? `(${vaiSku})` : ""}
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-500">Tổng kg:</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  value={validRollsKg > 0 ? validRollsKg : soKgDuKien}
-                  onChange={(e) => setSoKgDuKien(e.target.value)}
-                  placeholder="0 kg"
-                  className="w-28 rounded-lg border border-emerald-300 bg-emerald-50/50 px-2 py-1 text-right font-mono text-xs font-bold text-emerald-800 focus:border-emerald-500 focus:outline-none"
-                />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+              <div className="text-[11px] font-bold uppercase text-slate-400">Mã màu</div>
+              <div className="text-sm sm:text-base font-bold text-slate-800 mt-0.5 break-all">
+                {selectedColorInfo.maMau || "Chưa gán mã màu"}
               </div>
-
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px]">
-                <span className="text-slate-500">Mã màu: </span>
-                <b className="font-mono text-slate-800">{selectedColorInfo.maMau || "—"}</b>
+            </div>
+            <div className="rounded-xl border border-violet-200 bg-white px-3.5 py-2.5">
+              <div className="text-[11px] font-bold uppercase text-violet-600">Mã màu (PTN)</div>
+              <div className="text-sm sm:text-base font-bold text-violet-800 mt-0.5 break-all">
+                {selectedColorInfo.maMauPTN || "Chưa có mã PTN"}
               </div>
-              <div className="rounded-lg border border-violet-200 bg-violet-50/70 px-2.5 py-1 text-[11px]">
-                <span className="text-violet-600">Mã màu (PTN): </span>
-                <b className="font-mono text-violet-800">{selectedColorInfo.maMauPTN || "—"}</b>
-              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2">
+              <div className="text-[11px] font-bold uppercase text-slate-400 mb-1">Trạng thái test màu</div>
               <select
                 value={testMauStatus}
                 onChange={(e) => setTestMauStatus(e.target.value as any)}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                className={`w-full rounded-lg border px-3 py-1.5 text-sm font-bold focus:outline-none cursor-pointer ${
                   testMauStatus === "da_test"
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                     : testMauStatus === "dang_test"
@@ -13249,20 +13270,54 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
                 <option value="da_test">Đã test màu</option>
               </select>
             </div>
+          </div>
+        </div>
+
+        {/* CARD 3: CHI TIẾT TỪNG CÂY MỘC & AI ĐỌC PHIẾU CÂN */}
+        <div className="rounded-2xl border border-violet-200 bg-violet-50/30 p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-black uppercase tracking-wider text-violet-800">
+                3. Chi tiết từng cây mộc (AI đọc phiếu cân)
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs sm:text-sm font-bold text-slate-600">Số cây:</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={validRollsCount > 0 ? validRollsCount : soCayDuKien}
+                  onChange={(e) => setSoCayDuKien(e.target.value)}
+                  placeholder="0"
+                  className="w-24 rounded-xl border-2 border-violet-300 bg-white px-3 py-2 text-center text-base font-black text-violet-800 focus:border-violet-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs sm:text-sm font-bold text-slate-600">Tổng kg:</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={validRollsKg > 0 ? validRollsKg : soKgDuKien}
+                  onChange={(e) => setSoKgDuKien(e.target.value)}
+                  placeholder="0 kg"
+                  className="w-32 rounded-xl border-2 border-emerald-300 bg-white px-3 py-2 text-right text-base font-black text-emerald-800 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={aiLoading || anhPhieu.length === 0}
                 onClick={() => void docPhieuAI()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 cursor-pointer"
               >
-                {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {aiLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
                 <span>{aiLoading ? "AI đang đọc..." : "AI đọc phiếu cân"}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setRolls((p) => [...p, { maCay: `M${String(p.length + 1).padStart(2, "0")}`, stt: p.length + 1, kg: 0 }])}
-                className="rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 font-bold text-violet-700 hover:bg-violet-100"
+                className="rounded-xl border border-violet-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-violet-700 hover:bg-violet-50 cursor-pointer"
               >
                 + Thêm cây
               </button>
@@ -13285,16 +13340,16 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
             subTitle="Kéo thả / chụp / dán (Ctrl+V) — AI tự đếm số cây & cộng kg"
             themeColor="violet"
           />
-          {aiNote && <div className="text-[11px] font-semibold text-violet-700">{aiNote}</div>}
+          {aiNote && <div className="text-xs font-bold text-violet-700">{aiNote}</div>}
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5">
             {rolls.map((c, idx) => (
-              <div key={`mocncc-r-${idx}`} className="flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-1 shadow-xs">
+              <div key={`mocncc-r-${idx}`} className="flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50/30 px-2.5 py-2 shadow-2xs">
                 <input
                   type="text"
                   value={c.maCay}
                   onChange={(e) => setRolls((p) => p.map((r, i) => (i === idx ? { ...r, maCay: e.target.value } : r)))}
-                  className="w-12 shrink-0 rounded bg-violet-50 border border-violet-200 px-1 py-0.5 font-mono text-[11px] font-bold text-violet-800"
+                  className="w-14 shrink-0 rounded-lg bg-violet-100 border border-violet-200 px-1.5 py-1 text-center text-xs sm:text-sm font-bold text-violet-800"
                 />
                 <input
                   type="number"
@@ -13306,13 +13361,13 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
                     setRolls((p) => p.map((r, i) => (i === idx ? { ...r, kg } : r)));
                   }}
                   placeholder="kg"
-                  className="w-full min-w-0 rounded border border-slate-300 px-1.5 py-0.5 text-right font-mono text-xs font-bold focus:border-violet-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right text-sm sm:text-base font-bold focus:border-violet-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
                 {rolls.length > 1 && (
                   <button
                     type="button"
                     onClick={() => setRolls((p) => p.filter((_, i) => i !== idx))}
-                    className="text-rose-500 hover:text-rose-700 font-bold px-0.5"
+                    className="text-rose-500 hover:text-rose-700 text-base font-bold px-1 cursor-pointer"
                   >
                     ×
                   </button>
@@ -13323,16 +13378,15 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
         </div>
 
         <label className="block">
-          <span className="font-bold text-slate-700">Ghi chú phiếu nhập mộc</span>
+          <span className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Ghi chú phiếu nhập mộc</span>
           <input
             type="text"
             value={ghiChu}
             onChange={(e) => setGhiChu(e.target.value)}
             placeholder="Ghi chú thêm về lô mộc từ nhà cung cấp..."
-            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
           />
         </label>
-
         <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
           <button
             type="button"
