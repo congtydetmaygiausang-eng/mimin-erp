@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw, Search, ArrowRight, AlertTriangle, CheckCircle2, Calendar, Check, Trash2, ClipboardList } from "lucide-react";
+import { createPortal } from "react-dom";
+import { RefreshCw, Search, ArrowRight, AlertTriangle, CheckCircle2, Calendar, Check, Trash2, ClipboardList, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase as sb } from "@/lib/supabase/client";
 import {
@@ -118,13 +119,17 @@ export function KeHoachSoiDetNhuomPanel({
   const [ngayKetThuc, setNgayKetThuc] = useState<string>(addDaysIso(14));
   const [ghiChu, setGhiChu] = useState<string>("");
   const [kgMoiCay, setKgMoiCay] = useState<number>(20);
-  const [haoHutDetPt, setHaoHutDetPt] = useState<number>(5);
+  const haoHutDetPt = 0;
 
   // Chọn từng màu + số kg nhuộm thêm + số cây ước tính cho từng màu
   const [selectedMaus, setSelectedMaus] = useState<string[]>([]);
   const [extraKgByMau, setExtraKgByMau] = useState<Record<string, string>>({});
   const [cayByMau, setCayByMau] = useState<Record<string, string>>({});
   const [savedPlans, setSavedPlans] = useState<SavedKeHoachSDN[]>([]);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [modalSearch, setModalSearch] = useState("");
+  const [modalFilter, setModalFilter] = useState<"thieu" | "all">("thieu");
+  const [customRows, setCustomRows] = useState<Array<{ id: string; mau: string; kg: string; cay: string }>>([]);
 
   useEffect(() => {
     setSavedPlans(loadSavedPlans());
@@ -250,9 +255,9 @@ export function KeHoachSoiDetNhuomPanel({
     }
   };
 
-  const handleTaoKeHoach = () => {
+  const handleTaoKeHoachTuKHSX = () => {
     if (selectedRows.length === 0) {
-      toast.error("Vui lòng tích chọn ít nhất 1 màu để xác nhận kế hoạch");
+      toast.error("Vui lòng tích chọn ít nhất 1 màu ở bảng KHSX bên dưới");
       return;
     }
     if (!ngayBatDau || !ngayKetThuc) {
@@ -275,9 +280,77 @@ export function KeHoachSoiDetNhuomPanel({
         };
       })
       .filter((it) => it.kgNhuomThem > 0 || it.cayUocTinh > 0);
-
     if (items.length === 0) {
       toast.error("Tổng số kg / số cây nhuộm thêm phải lớn hơn 0");
+      return;
+    }
+    const totalKg = Math.round(items.reduce((s, i) => s + i.kgNhuomThem, 0) * 10) / 10;
+    const totalCay = items.reduce((s, i) => s + i.cayUocTinh, 0);
+    const plan: SavedKeHoachSDN = {
+      id: `KH-KHSX-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      ngayBatDau,
+      ngayKetThuc,
+      ngayTao: new Date().toISOString(),
+      ghiChu: ghiChu.trim() || "Tạo từ Kế hoạch sản xuất (KHSX)",
+      kgMoiCay: safeKgPerCay,
+      haoHutDetPt: 0,
+      tongKgNhuom: totalKg,
+      tongCayMoc: totalCay,
+      tongKgSoiDuKien: totalKg,
+      trangThai: "Da_xac_nhan",
+      items,
+    };
+    const next = [plan, ...savedPlans];
+    setSavedPlans(next);
+    savePlans(next);
+    setSelectedMaus([]);
+    setGhiChu("");
+    toast.success(`Đã tạo kế hoạch từ KHSX ${plan.id}: ${items.length} màu · ${totalCay} cây · ${totalKg.toLocaleString("vi-VN")} kg`);
+    setTimeout(() => {
+      document.getElementById("danh-sach-kh-sdn")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
+  };
+
+  const handleTaoKeHoach = () => {
+    if (selectedRows.length === 0 && customRows.length === 0) {
+      toast.error("Vui lòng chọn hoặc thêm ít nhất 1 màu vải nhuộm");
+      return;
+    }
+    if (!ngayBatDau || !ngayKetThuc) {
+      toast.error("Vui lòng chọn ngày bắt đầu và ngày kết thúc");
+      return;
+    }
+    if (ngayKetThuc < ngayBatDau) {
+      toast.error("Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu");
+      return;
+    }
+    const items = [
+      ...selectedRows.map((r) => {
+        const kg = Math.round(getKgNhuomThem(r) * 10) / 10;
+        const cay = getCayUocTinh(r);
+        return {
+          mau: r.mau,
+          kgNhuomThem: kg,
+          cayUocTinh: cay > 0 ? cay : (kg > 0 ? Math.ceil(kg / safeKgPerCay) : 0),
+          thieuKg: r.thieuKg,
+        };
+      }),
+      ...customRows
+        .map((c) => {
+          const kg = Math.round((parseFloat(c.kg) || 0) * 10) / 10;
+          const cay = Math.round(parseFloat(c.cay) || 0);
+          return {
+            mau: c.mau.trim(),
+            kgNhuomThem: kg,
+            cayUocTinh: cay > 0 ? cay : (kg > 0 ? Math.ceil(kg / safeKgPerCay) : 0),
+            thieuKg: 0,
+          };
+        })
+        .filter((c) => c.mau && (c.kgNhuomThem > 0 || c.cayUocTinh > 0)),
+    ].filter((it) => it.kgNhuomThem > 0 || it.cayUocTinh > 0);
+
+    if (items.length === 0) {
+      toast.error("Vui lòng chọn hoặc nhập ít nhất 1 màu có số kg / số cây > 0");
       return;
     }
 
@@ -304,7 +377,9 @@ export function KeHoachSoiDetNhuomPanel({
     setSavedPlans(next);
     savePlans(next);
     setSelectedMaus([]);
+    setCustomRows([]);
     setGhiChu("");
+    setShowCreateModal(false);
     toast.success(
       `Đã lưu xác nhận kế hoạch ${plan.id}: ${items.length} màu · ${totalCay} cây · ${totalKg.toLocaleString("vi-VN")} kg mộc · Dự kiến cần ${totalSoi.toLocaleString("vi-VN")} kg sợi`
     );
@@ -363,35 +438,23 @@ export function KeHoachSoiDetNhuomPanel({
               />
             </label>
             <label className="text-xs font-bold text-slate-700">
-              <span className="block mb-1">Hao hụt dệt (%)</span>
-              <input
-                type="number"
-                min={0}
-                max={50}
-                step={0.5}
-                value={haoHutDetPt}
-                onChange={(e) => setHaoHutDetPt(Number(e.target.value) || 0)}
-                className="w-20 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-bold text-center"
-              />
-            </label>
-            <label className="text-xs font-bold text-slate-700">
               <span className="block mb-1">Ghi chú kế hoạch</span>
               <input
                 value={ghiChu}
                 onChange={(e) => setGhiChu(e.target.value)}
                 placeholder="VD: Đợt 1 tháng 12..."
-                className="w-52 sm:w-60 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-500 focus:outline-none"
+                className="w-52 sm:w-64 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-500 focus:outline-none"
               />
             </label>
           </div>
           <button
             type="button"
             disabled={selectedRows.length === 0}
-            onClick={handleTaoKeHoach}
-            className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-md hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed transition"
+            onClick={handleTaoKeHoachTuKHSX}
+            className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-md hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed transition cursor-pointer"
           >
             <Check className="w-4 h-4" />
-            <span>Lưu xác nhận Kế hoạch Sợi - Dệt - Nhuộm</span>
+            <span>Tạo kế hoạch từ KHSX ({selectedRows.length} màu)</span>
           </button>
         </div>
       </div>
@@ -450,17 +513,20 @@ export function KeHoachSoiDetNhuomPanel({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleTaoKeHoach}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 shadow-xs"
+              onClick={() => {
+                setModalFilter("all");
+                setShowCreateModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 shadow-xs cursor-pointer"
             >
               <ClipboardList className="w-3.5 h-3.5" />
-              <span>+ Tạo bảng kế hoạch ({selectedRows.length} màu)</span>
+              <span>+ Tạo bảng kế hoạch nhuộm vải</span>
             </button>
           </div>
         </div>
         {savedPlans.length === 0 ? (
           <p className="py-3 text-center text-xs text-slate-400">
-            Chưa có bảng kế hoạch nào được tạo. Tích chọn màu ở bảng bên dưới rồi bấm <b>+ Tạo bảng kế hoạch SX vải</b> hoặc <b>✓ Lưu xác nhận kế hoạch</b>.
+            Chưa có bảng kế hoạch nào được tạo. Bấm <b>+ Tạo bảng kế hoạch nhuộm vải</b> để tự lập kế hoạch nhuộm, hoặc tích chọn màu từ bảng KHSX bên dưới rồi bấm <b>Tạo kế hoạch từ KHSX</b>.
           </p>
         ) : (
           <div className="space-y-3">
@@ -794,6 +860,255 @@ export function KeHoachSoiDetNhuomPanel({
           </div>
         )}
       </div>
+
+      {/* Modal Tạo Bảng Kế Hoạch Sản Xuất Vải */}
+      {showCreateModal && typeof document !== "undefined" && (() => {
+        const modalList = enriched.filter((r) => {
+          if (modalFilter === "thieu" && r.thieuKg <= 0) return false;
+          if (modalSearch.trim() && !r.mau.toLowerCase().includes(modalSearch.trim().toLowerCase())) return false;
+          return true;
+        });
+        const customKg = customRows.reduce((s, c) => s + (parseFloat(c.kg) || 0), 0);
+        const customCay = customRows.reduce((s, c) => s + Math.round(parseFloat(c.cay) || 0), 0);
+        const modalTotalKg = Math.round((tongSelectedKg + customKg) * 10) / 10;
+        const modalTotalCay = tongSelectedCay + customCay;
+        const modalTotalSoi = Math.round(modalTotalKg * (1 + safeHaoHut / 100) * 10) / 10;
+        const modalCountMau = selectedRows.length + customRows.filter((c) => c.mau.trim()).length;
+
+        return createPortal(
+          <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 sm:p-6 backdrop-blur-xs">
+            <div className="flex max-h-[90vh] w-[94vw] max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl text-xs">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-teal-700 to-cyan-700 px-5 py-4 text-white">
+                <div>
+                  <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
+                    <ClipboardList className="w-5 h-5" />
+                    <span>Tạo Bảng Kế Hoạch Nhuộm Vải</span>
+                  </h3>
+                  <p className="text-[11px] text-teal-100 mt-0.5">
+                    Chọn màu vải hoặc bấm + Thêm màu tự do, nhập số kg / số cây rồi bấm Lưu bảng kế hoạch.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="rounded-xl bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded-2xl border border-teal-200 bg-teal-50/40 p-3.5">
+                  <label className="block">
+                    <span className="font-bold text-teal-900 block mb-1">Ngày bắt đầu *</span>
+                    <input type="date" value={ngayBatDau} onChange={(e) => setNgayBatDau(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-bold" />
+                  </label>
+                  <label className="block">
+                    <span className="font-bold text-teal-900 block mb-1">Ngày kết thúc *</span>
+                    <input type="date" value={ngayKetThuc} onChange={(e) => setNgayKetThuc(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-bold" />
+                  </label>
+                  <label className="block">
+                    <span className="font-bold text-slate-700 block mb-1">Kg / cây</span>
+                    <input type="number" min={1} step={0.5} value={kgMoiCay} onChange={(e) => setKgMoiCay(Number(e.target.value) || 20)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-bold text-center" />
+                  </label>
+                  <label className="block">
+                    <span className="font-bold text-slate-700 block mb-1">Ghi chú</span>
+                    <input value={ghiChu} onChange={(e) => setGhiChu(e.target.value)} placeholder="Đợt 1 tháng 12..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2" />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setModalFilter("thieu")}
+                      className={`rounded-full px-3 py-1 font-bold cursor-pointer ${modalFilter === "thieu" ? "bg-rose-600 text-white" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      Đang thiếu ({soMauThieu})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModalFilter("all")}
+                      className={`rounded-full px-3 py-1 font-bold cursor-pointer ${modalFilter === "all" ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      Tất cả ({enriched.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const thieu = enriched.filter((r) => r.thieuKg > 0).map((r) => r.mau);
+                        setSelectedMaus(thieu);
+                      }}
+                      className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      ✓ Chọn tất cả màu thiếu
+                    </button>
+                    {selectedMaus.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMaus([])}
+                        className="rounded-full border border-slate-200 bg-white px-3 py-1 font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Bỏ chọn ({selectedMaus.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={modalSearch}
+                      onChange={(e) => setModalSearch(e.target.value)}
+                      placeholder="Tìm màu..."
+                      className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setCustomRows((p) => [...p, { id: `c-${Date.now()}`, mau: "", kg: "", cay: "" }])}
+                      className="inline-flex items-center gap-1 rounded-xl border border-teal-300 bg-teal-50 px-3 py-1.5 font-bold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Thêm màu tự do
+                    </button>
+                  </div>
+                </div>
+
+                {customRows.length > 0 && (
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
+                    <div className="font-bold text-indigo-800">Màu thêm ngoài KHSX ({customRows.length})</div>
+                    {customRows.map((c) => (
+                      <div key={c.id} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          value={c.mau}
+                          onChange={(e) => setCustomRows((p) => p.map((x) => x.id === c.id ? { ...x, mau: e.target.value } : x))}
+                          placeholder="Tên màu vải (VD: VAI-01 TRẮNG)..."
+                          className="col-span-6 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+                        />
+                        <input
+                          type="number"
+                          value={c.kg}
+                          onChange={(e) => {
+                            const kg = e.target.value;
+                            const num = parseFloat(kg) || 0;
+                            setCustomRows((p) => p.map((x) => x.id === c.id ? { ...x, kg, cay: num > 0 ? String(Math.ceil(num / safeKgPerCay)) : x.cay } : x));
+                          }}
+                          placeholder="Kg mộc"
+                          className="col-span-3 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right font-bold"
+                        />
+                        <input
+                          type="number"
+                          value={c.cay}
+                          onChange={(e) => setCustomRows((p) => p.map((x) => x.id === c.id ? { ...x, cay: e.target.value } : x))}
+                          placeholder="Số cây"
+                          className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCustomRows((p) => p.filter((x) => x.id !== c.id))}
+                          className="col-span-1 flex justify-center text-rose-600 hover:bg-rose-50 rounded-lg p-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="max-h-[38vh] overflow-y-auto rounded-2xl border border-slate-200">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 text-slate-600 font-bold sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-center w-10">Chọn</th>
+                        <th className="px-3 py-2 text-left">Màu vải</th>
+                        <th className="px-3 py-2 text-right">Cần (KHSX)</th>
+                        <th className="px-3 py-2 text-right">Tồn kho</th>
+                        <th className="px-3 py-2 text-right">Thiếu</th>
+                        <th className="px-3 py-2 text-right">Kg nhuộm thêm</th>
+                        <th className="px-3 py-2 text-right">Số cây</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {modalList.map((r) => {
+                        const checked = selectedMaus.includes(r.mau);
+                        return (
+                          <tr key={`m-${r.mau}`} className={checked ? "bg-teal-50/60" : "hover:bg-slate-50"}>
+                            <td className="px-3 py-2 text-center">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedMaus((p) =>
+                                    p.includes(r.mau) ? p.filter((x) => x !== r.mau) : [...p, r.mau]
+                                  )
+                                }
+                                className="h-4 w-4 rounded accent-teal-700 cursor-pointer"
+                              />
+                            </td>
+                            <td className="px-3 py-2 font-bold text-slate-800">{r.mau}</td>
+                            <td className="px-3 py-2 text-right font-semibold text-violet-700">{r.vaiMocCan.toLocaleString("vi-VN")} kg</td>
+                            <td className="px-3 py-2 text-right text-blue-700">{r.tonVai.toLocaleString("vi-VN")} kg</td>
+                            <td className="px-3 py-2 text-right font-bold text-rose-600">{r.thieuKg > 0 ? `${r.thieuKg.toLocaleString("vi-VN")} kg` : "—"}</td>
+                            <td className="px-3 py-2 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                step={0.1}
+                                value={extraKgByMau[r.mau] ?? String(r.thieuKg > 0 ? r.thieuKg : "")}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setExtraKgByMau((p) => ({ ...p, [r.mau]: val }));
+                                  if (!checked && parseFloat(val) > 0) setSelectedMaus((p) => [...p, r.mau]);
+                                }}
+                                className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right font-bold"
+                              />
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                value={cayByMau[r.mau] ?? String(getCayUocTinh(r))}
+                                onChange={(e) => setCayByMau((p) => ({ ...p, [r.mau]: e.target.value }))}
+                                className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-bold"
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-700">
+                  <span>Đã chọn: <b className="text-teal-700">{modalCountMau} màu</b></span>
+                  <span>Tổng mộc: <b className="text-indigo-700">{modalTotalKg.toLocaleString("vi-VN")} kg · {modalTotalCay} cây</b></span>
+                  <span>Sợi dự kiến (+{safeHaoHut}%): <b className="text-blue-700">{modalTotalSoi.toLocaleString("vi-VN")} kg</b></span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateModal(false)}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTaoKeHoach}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-5 py-2 font-bold text-white shadow-sm hover:bg-teal-800 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Lưu bảng kế hoạch</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* Modal xem các lệnh KHSX có dùng màu vải này + ngày tạo */}
       {viewingMau && (() => {

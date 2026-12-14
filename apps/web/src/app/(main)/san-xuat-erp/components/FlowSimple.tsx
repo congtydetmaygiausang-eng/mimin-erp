@@ -3246,6 +3246,25 @@ function MaSoiChiTietModal({
 }) {
   const { list: nccList } = useNhaCungCap();
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
+  const [submittedLots, setSubmittedLots] = useState<LenhDN[]>([]);
+
+  const loadSubmittedLots = useCallback(async () => {
+    if (!sb) return;
+    try {
+      const { data } = await sb
+        .from("lenh_det_nhuom")
+        .select("*")
+        .order("ngay_tao", { ascending: false })
+        .limit(100);
+      const list = (data || []).filter((l: LenhDN) =>
+        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") ||
+        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")
+      );
+      setSubmittedLots(list);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => { void loadSubmittedLots(); }, [loadSubmittedLots]);
   const canCreate = mode === "det" && !readOnlyCompleted;
   const [showCreate, setShowCreate] = useState(canCreate);
   const [anhPhieu, setAnhPhieu] = useState<UploadedFile[]>([]);
@@ -5050,6 +5069,25 @@ function DetKeHoach({
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [khoSoi, setKhoSoi] = useState<KhoItem[]>([]);
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
+  const [submittedLots, setSubmittedLots] = useState<LenhDN[]>([]);
+
+  const loadSubmittedLots = useCallback(async () => {
+    if (!sb) return;
+    try {
+      const { data } = await sb
+        .from("lenh_det_nhuom")
+        .select("*")
+        .order("ngay_tao", { ascending: false })
+        .limit(100);
+      const list = (data || []).filter((l: LenhDN) =>
+        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") ||
+        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")
+      );
+      setSubmittedLots(list);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => { void loadSubmittedLots(); }, [loadSubmittedLots]);
   const [mauMap, setMauMap] = useState<Record<string, NhuomMau[]>>({});
   const [congNoMap, setCongNoMap] = useState<Record<string, CongNoRow[]>>({});
   const [viewing, setViewing] = useState<string | null>(null);
@@ -6963,6 +7001,16 @@ function NhuomDanhMucMauVaiTab() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [brandFilter, setBrandFilter] = useState<"all" | "POLOMIMIN" | "MAN PJ">("all");
+  const [savingSku, setSavingSku] = useState<string | null>(null);
+  const [editModal, setEditModal] = useState<{
+    sku: string;
+    ten_vt: string;
+    mau_sac: string;
+    maMau: string;
+    maMauPTN: string;
+    phanLoai: "POLOMIMIN" | "MAN PJ";
+    donGiaNhuom: string;
+  } | null>(null);
   const [colorCodes, setColorCodes] = useState<Record<string, { maMau?: string; maMauPTN?: string; phanLoai?: string }>>(() => {
     if (typeof window === "undefined") return mergeDefaultVaiColorCodes({});
     try {
@@ -7023,6 +7071,88 @@ function NhuomDanhMucMauVaiTab() {
   const getPhanLoai = (sku: string) => {
     const raw = String(colorCodes[sku]?.phanLoai || DEFAULT_VAI_COLOR_CODES[sku]?.phanLoai || "POLOMIMIN").toUpperCase();
     return raw.includes("MAN") ? "MAN PJ" : "POLOMIMIN";
+  };
+
+  const handleSaveRow = async (v: KhoItem) => {
+    setSavingSku(v.sku);
+    try {
+      const saved = colorCodes[v.sku] || {};
+      const pl = getPhanLoai(v.sku);
+      const nextCodes = {
+        ...colorCodes,
+        [v.sku]: {
+          maMau: saved.maMau ?? "",
+          maMauPTN: saved.maMauPTN ?? "",
+          phanLoai: pl,
+        },
+      };
+      setColorCodes(nextCodes);
+      localStorage.setItem("mimin_kho_vai_color_codes", JSON.stringify(nextCodes));
+      localStorage.setItem("mimin_kho_vai_don_gia_nhuom", JSON.stringify(donGiaNhuomMap));
+      toast.success(`✅ Đã lưu thông tin màu vải ${v.sku}`);
+    } finally {
+      setSavingSku(null);
+    }
+  };
+
+  const openEditModal = (v: KhoItem, giaNhuomVal: string) => {
+    const saved = colorCodes[v.sku] || {};
+    setEditModal({
+      sku: v.sku,
+      ten_vt: v.ten_vt || "",
+      mau_sac: v.mau_sac || "",
+      maMau: saved.maMau ?? "",
+      maMauPTN: saved.maMauPTN ?? "",
+      phanLoai: getPhanLoai(v.sku) as "POLOMIMIN" | "MAN PJ",
+      donGiaNhuom: giaNhuomVal,
+    });
+  };
+
+  const handleSaveEditModal = async () => {
+    if (!editModal) return;
+    if (!editModal.ten_vt.trim()) {
+      toast.error("Tên vải không được để trống");
+      return;
+    }
+    setSavingSku(editModal.sku);
+    try {
+      if (sb) {
+        const { error } = await sb
+          .from("kho")
+          .update({
+            ten_vt: editModal.ten_vt.trim(),
+            mau_sac: editModal.mau_sac.trim(),
+          })
+          .eq("sku", editModal.sku);
+        if (error) {
+          toast.error(`Lỗi lưu Supabase: ${error.message}`);
+          return;
+        }
+      }
+      const nextCodes = {
+        ...colorCodes,
+        [editModal.sku]: {
+          maMau: editModal.maMau.trim(),
+          maMauPTN: editModal.maMauPTN.trim(),
+          phanLoai: editModal.phanLoai,
+        },
+      };
+      const nextPrices = {
+        ...donGiaNhuomMap,
+        [editModal.sku]: editModal.donGiaNhuom,
+      };
+      setColorCodes(nextCodes);
+      setDonGiaNhuomMap(nextPrices);
+      try {
+        localStorage.setItem("mimin_kho_vai_color_codes", JSON.stringify(nextCodes));
+        localStorage.setItem("mimin_kho_vai_don_gia_nhuom", JSON.stringify(nextPrices));
+      } catch { /* ignore */ }
+      toast.success(`✅ Đã lưu thông tin vải ${editModal.sku}`);
+      setEditModal(null);
+      await load();
+    } finally {
+      setSavingSku(null);
+    }
   };
 
   const filtered = useMemo(() => {
@@ -7107,6 +7237,7 @@ function NhuomDanhMucMauVaiTab() {
                 <th className="px-3 py-2.5">Mã màu (PTN)</th>
                 <th className="px-3 py-2.5 text-center">Phân loại</th>
                 <th className="px-3 py-2.5 text-right">Đơn giá nhuộm (đ/kg)</th>
+                <th className="px-3 py-2.5 text-center">Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -7170,12 +7301,134 @@ function NhuomDanhMucMauVaiTab() {
                         className="w-28 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-right text-xs font-mono font-bold text-amber-900 focus:border-amber-500 focus:outline-none"
                       />
                     </td>
+                    <td className="px-3 py-2 text-center whitespace-nowrap space-x-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(v, giaNhuomVal)}
+                        className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                        title="Sửa thông tin màu vải"
+                      >
+                        ✏️ Sửa
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingSku === v.sku}
+                        onClick={() => void handleSaveRow(v)}
+                        className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        title="Lưu thông tin màu vải"
+                      >
+                        {savingSku === v.sku ? "..." : "💾 Lưu"}
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
+      )}
+
+      {editModal && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-r from-teal-700 to-cyan-700 px-5 py-3.5 text-white">
+              <h3 className="text-sm sm:text-base font-black">✏️ Sửa thông tin màu vải {editModal.sku}</h3>
+              <button
+                type="button"
+                onClick={() => setEditModal(null)}
+                className="rounded-lg bg-white/15 p-1 text-white hover:bg-white/25 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="font-bold text-slate-700 block mb-1">Tên vải *</span>
+                  <input
+                    type="text"
+                    value={editModal.ten_vt}
+                    onChange={(e) => setEditModal((m) => m ? { ...m, ten_vt: e.target.value } : m)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold focus:border-teal-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-bold text-slate-700 block mb-1">Tên màu</span>
+                  <input
+                    type="text"
+                    value={editModal.mau_sac}
+                    onChange={(e) => setEditModal((m) => m ? { ...m, mau_sac: e.target.value } : m)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold focus:border-teal-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="font-bold text-slate-700 block mb-1">Mã màu</span>
+                  <input
+                    type="text"
+                    value={editModal.maMau}
+                    onChange={(e) => setEditModal((m) => m ? { ...m, maMau: e.target.value } : m)}
+                    placeholder="VD: GSA-D0-..."
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold focus:border-teal-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-bold text-slate-700 block mb-1">Mã màu (PTN)</span>
+                  <input
+                    type="text"
+                    value={editModal.maMauPTN}
+                    onChange={(e) => setEditModal((m) => m ? { ...m, maMauPTN: e.target.value } : m)}
+                    placeholder="VD: D0-..."
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold text-violet-700 focus:border-violet-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="font-bold text-slate-700 block mb-1">Phân loại</span>
+                  <select
+                    value={editModal.phanLoai}
+                    onChange={(e) => setEditModal((m) => m ? { ...m, phanLoai: e.target.value as "POLOMIMIN" | "MAN PJ" } : m)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold focus:border-teal-500 focus:outline-none"
+                  >
+                    <option value="POLOMIMIN">👕 POLOMIMIN</option>
+                    <option value="MAN PJ">👔 MAN PJ</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="font-bold text-slate-700 block mb-1">Đơn giá nhuộm (đ/kg)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={editModal.donGiaNhuom}
+                    onChange={(e) => setEditModal((m) => m ? { ...m, donGiaNhuom: e.target.value } : m)}
+                    className="w-full rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 font-bold text-amber-900 focus:border-amber-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setEditModal(null)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={savingSku === editModal.sku}
+                onClick={() => void handleSaveEditModal()}
+                className="rounded-xl bg-emerald-600 px-5 py-2 font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                {savingSku === editModal.sku ? "Đang lưu..." : "💾 Lưu thông tin vải"}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -12525,6 +12778,25 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
 export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: () => void }) {
   const { list: nccList } = useNhaCungCap();
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
+  const [submittedLots, setSubmittedLots] = useState<LenhDN[]>([]);
+
+  const loadSubmittedLots = useCallback(async () => {
+    if (!sb) return;
+    try {
+      const { data } = await sb
+        .from("lenh_det_nhuom")
+        .select("*")
+        .order("ngay_tao", { ascending: false })
+        .limit(100);
+      const list = (data || []).filter((l: LenhDN) =>
+        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") ||
+        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")
+      );
+      setSubmittedLots(list);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => { void loadSubmittedLots(); }, [loadSubmittedLots]);
   const [nccMocId, setNccMocId] = useState("");
   const [nccMocCustom, setNccMocCustom] = useState("");
   const [nccNhuomId, setNccNhuomId] = useState("");
@@ -12798,6 +13070,8 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
         setEditingDraftId(null);
       }
 
+      window.dispatchEvent(new Event("mimin:flow-updated"));
+      await loadSubmittedLots();
       toast.success(`✅ Đã nhập ${finalCay} cây (${finalKg.toLocaleString("vi-VN")} kg) mộc từ NCC "${tenNccMoc}" → Đã chuyển sang Đã nhận mộc!`);
       if (onSuccess) onSuccess();
     } finally {
@@ -13127,6 +13401,65 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Danh sách các lô mộc NCC đã nhập kho thành công */}
+      <div className="rounded-2xl border border-teal-200 bg-white/95 p-4 shadow-sm space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-bold text-teal-800">📦 Lô mộc NCC đã nhập — Đã chuyển sang Đã nhận mộc ({submittedLots.length})</h3>
+          <button
+            type="button"
+            onClick={() => void loadSubmittedLots()}
+            className="rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-700 hover:bg-teal-50 cursor-pointer"
+          >
+            ↻ Tải lại
+          </button>
+        </div>
+        {submittedLots.length === 0 ? (
+          <p className="py-4 text-center text-slate-400">Chưa có lô mộc NCC nào được nhập.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[760px] text-xs">
+              <thead className="bg-slate-50 text-slate-600 font-bold">
+                <tr>
+                  <th className="px-3 py-2 text-left">Mã lệnh</th>
+                  <th className="px-3 py-2 text-left">Mã lô mộc</th>
+                  <th className="px-3 py-2 text-left">NCC mộc</th>
+                  <th className="px-3 py-2 text-left">Loại vải / Màu</th>
+                  <th className="px-3 py-2 text-right">Số cây</th>
+                  <th className="px-3 py-2 text-right">Tổng kg</th>
+                  <th className="px-3 py-2 text-center">Trạng thái</th>
+                  <th className="px-3 py-2 text-center">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {submittedLots.map((l) => (
+                  <tr key={`ncc-lot-${l.id}`} className="hover:bg-slate-50/70">
+                    <td className="px-3 py-2 font-mono font-bold text-slate-800 whitespace-nowrap">{l.id}</td>
+                    <td className="px-3 py-2 font-mono font-bold text-violet-700 whitespace-nowrap">{l.ma_lo_soi || "—"}</td>
+                    <td className="px-3 py-2 text-slate-700">{l.ten_ncc_det || l.xuong_det || "—"}</td>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-slate-800">{l.ten_soi || "—"}</div>
+                      {l.mau_nhuom && <div className="text-[11px] text-slate-500">Màu: {l.mau_nhuom}</div>}
+                    </td>
+                    <td className="px-3 py-2 text-right font-bold">{l.so_cay_moc || 0} cây</td>
+                    <td className="px-3 py-2 text-right font-bold text-teal-700">{(Number(l.so_kg_det_thuc_te) || 0).toLocaleString("vi-VN")} kg</td>
+                    <td className="px-3 py-2 text-center"><Badge status={l.trang_thai} /></td>
+                    <td className="px-3 py-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => void deleteLenhDetNhuomClean(l.id, () => void loadSubmittedLots())}
+                        className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        🗑️ Xóa
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

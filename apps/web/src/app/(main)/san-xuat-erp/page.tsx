@@ -450,7 +450,14 @@ function SanXuatERPContent() {
           {tab === "congno" && !isRestrictedSoiDetNhuom && <CongNoView />}
           {tab === "baocao" && <BaoCaoView />}
           {tab === "nhapmocncc" && !isHaiDuongAccount && (
-            <NhapMocNccPanel user={user} onSuccess={() => handleSelectTab("nhuomkho")} />
+            <NhapMocNccPanel
+              user={user}
+              onSuccess={() => {
+                setNhuomKhoStep("nhuom");
+                setNhuomSub("masoinhuom");
+                handleSelectTab("nhuomkho");
+              }}
+            />
           )}
         </div>
       </div>
