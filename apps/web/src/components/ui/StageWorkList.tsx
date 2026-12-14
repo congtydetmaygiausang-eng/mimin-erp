@@ -23,7 +23,14 @@ import {
 } from "@/lib/in-theu-logic";
 import { useSession } from "@/components/session-provider";
 import { isOrderStageCompleted } from "@/lib/lenh-cat-complete";
-import { canStageTransferReady, getStageMissingSupplementInfo } from "@/lib/stage-transition";
+import {
+  canStageTransferReady,
+  getStageMissingSupplementInfo,
+  getStageTransferBlocker,
+  prepareStageTransfer,
+  syncMissingUpstreamColorsForTransfer,
+  type StageTransferBlocker,
+} from "@/lib/stage-transition";
 import { computeStageColorEntryProgress } from "@/lib/stage-color-progress";
 import { toast } from "sonner";
 
@@ -51,6 +58,7 @@ interface Props {
   onToggleHideClick?: (lc: LenhCat) => void;
   onReceiveStageClick?: (lc: LenhCat) => void;
   onTransferStageClick?: (lc: LenhCat) => void;
+  onTransferBlockedClick?: (lc: LenhCat, blocker: StageTransferBlocker) => void;
   onRevertForwardClick?: (lc: LenhCat) => void;
   extraActionLabel?: string;
   onExtraActionClick?: (lc: LenhCat) => void;
@@ -76,13 +84,14 @@ export function StageWorkList({
   onToggleHideClick,
   onReceiveStageClick,
   onTransferStageClick,
+  onTransferBlockedClick,
   onRevertForwardClick,
   extraActionLabel,
   onExtraActionClick,
   getTransferCheckPCs,
   extraTabs,
 }: Props) {
-  const { xoaLenhCat } = useLenhCat();
+  const { xoaLenhCat, suaLenhCat } = useLenhCat();
   let currentUser: any = null;
   try {
     const session = useSession();
@@ -434,6 +443,61 @@ export function StageWorkList({
     return { pc, tt, slCatThucTe, slHoanThanh, slLoi };
   };
 
+  const handleDefaultBlockedTransfer = async (lc: LenhCat, blocker: StageTransferBlocker) => {
+    if (onTransferBlockedClick) {
+      onTransferBlockedClick(lc, blocker);
+      return;
+    }
+    if (!blocker.canAutoSyncMissingUpstream || !blocker.upstreamPC) {
+      toast.error(blocker.reason, { duration: 7000 });
+      return;
+    }
+    const msg =
+      `${blocker.reason}\n\n` +
+      `Khâu trước (${blocker.upstreamPC.tenCongDoan}) hiện đang bỏ trống ${blocker.missingColorIndices.length} màu (${blocker.missingColorNames.join(", ")}), trong khi khâu hiện tại đã nhập đủ ${blocker.enteredSum.toLocaleString("vi-VN")} SP.\n\n` +
+      `• Bấm OK để đồng bộ bổ sung ${blocker.missingColorIndices.length} màu thiếu vào ${blocker.upstreamPC.tenCongDoan} (${blocker.upstreamCurrentTotal.toLocaleString("vi-VN")} → ${blocker.upstreamAfterSyncTotal.toLocaleString("vi-VN")} SP) và chuyển ngay sang ${blocker.nextLabel}.\n` +
+      `• Bấm Hủy nếu anh muốn quay lại ${blocker.upstreamPC.tenCongDoan} để tự nhập tay.`;
+    if (!window.confirm(msg)) return;
+
+    const syncedLc = syncMissingUpstreamColorsForTransfer({
+      lc,
+      upstreamPC: blocker.upstreamPC,
+      currentPC: blocker.pc,
+    });
+    const syncedCurrentPc = syncedLc.phanCong?.find((p) => p.id === blocker.pc.id) || blocker.pc;
+    const nextStatus: TrangThaiCongDoan = stage === "may" ? "cho_qc" : "hoan_thanh";
+    const plan = prepareStageTransfer({
+      lc: syncedLc,
+      pc: syncedCurrentPc,
+      nextStatus,
+      userName: currentUser?.name,
+      confirmFn: () => true,
+    });
+    if (!plan.ok || !plan.patchData) {
+      toast.error(plan.error || "Chưa thể chuyển khâu sau khi đồng bộ.", { duration: 6000 });
+      return;
+    }
+    const nextPhanCong = (syncedLc.phanCong || []).map((p) =>
+      p.id === syncedCurrentPc.id ? { ...p, ...plan.patchData } : p
+    );
+    try {
+      await suaLenhCat(
+        lc.id,
+        {
+          dsMau: syncedLc.dsMau,
+          phanCong: nextPhanCong,
+          ...(syncedLc.tongSLThucTe !== undefined ? { tongSLThucTe: syncedLc.tongSLThucTe } : {}),
+        },
+        currentUser
+      );
+      toast.success(
+        `✅ Đã bổ sung ${blocker.upstreamPC.tenCongDoan} (${blocker.upstreamAfterSyncTotal.toLocaleString("vi-VN")} SP) và chuyển ${blocker.pc.tenCongDoan} → ${blocker.nextLabel}!`
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể đồng bộ và chuyển khâu.");
+    }
+  };
+
   const cardActionsValue: StageCardActions = {
     stage,
     getTransferCheckPCs,
@@ -465,6 +529,14 @@ export function StageWorkList({
     canShowTransferButton: (lc) => {
       const { pc, tt } = getStageMetrics(lc);
       return canStageTransfer(lc, pc, tt);
+    },
+    getTransferBlockerForOrder: (lc) => {
+      const { pc, tt } = getStageMetrics(lc);
+      const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : (pc ? [pc] : undefined);
+      return getStageTransferBlocker({ lc, stage, tt, checkPCs });
+    },
+    onTransferBlockedClick: (lc, blocker) => {
+      void handleDefaultBlockedTransfer(lc, blocker);
     },
     getNextStageLabel: (lc) => {
       const { pc } = getStageMetrics(lc);
@@ -734,6 +806,7 @@ export function StageWorkList({
             onToggleHideClick={onToggleHideClick}
             onReceiveStageClick={onReceiveStageClick}
             onTransferStageClick={onTransferStageClick}
+            onTransferBlockedClick={(lc, blocker) => { void handleDefaultBlockedTransfer(lc, blocker); }}
             onRevertForwardClick={onRevertForwardClick}
             extraActionLabel={extraActionLabel}
             onExtraActionClick={onExtraActionClick}

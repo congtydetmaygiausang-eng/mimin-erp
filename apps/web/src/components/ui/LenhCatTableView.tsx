@@ -19,7 +19,13 @@ import { formatVND } from "@/lib/data/real-data";
 import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isInTheuStage, isMayStage, isUiStage } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
-import { canStageTransferReady, getStageMissingSupplementInfo, type StageMissingSupplementInfo } from "@/lib/stage-transition";
+import {
+  canStageTransferReady,
+  getStageMissingSupplementInfo,
+  getStageTransferBlocker,
+  type StageMissingSupplementInfo,
+  type StageTransferBlocker,
+} from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
 import {
   buildBoComponentTableCards,
@@ -76,6 +82,7 @@ interface Props {
   onToggleHideClick?: (lc: LenhCat) => void;
   onReceiveStageClick?: (lc: LenhCat) => void;
   onTransferStageClick?: (lc: LenhCat) => void;
+  onTransferBlockedClick?: (lc: LenhCat, blocker: StageTransferBlocker) => void;
   onRevertForwardClick?: (lc: LenhCat) => void;
   onDeductStockClick?: (lc: LenhCat) => void;
   onRefundStockClick?: (lc: LenhCat) => void;
@@ -414,6 +421,7 @@ export function LenhCatListView({
   onToggleHideClick,
   onReceiveStageClick,
   onTransferStageClick,
+  onTransferBlockedClick,
   onRevertForwardClick,
   onDeductStockClick,
   onRefundStockClick,
@@ -685,6 +693,12 @@ export function LenhCatListView({
     if (!onTransferStageClick || !metrics.pc) return false;
     const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [metrics.pc];
     return canStageTransferReady({ lc, stage, tt: metrics.tt, checkPCs });
+  }
+
+  function getOrderTransferBlocker(lc: LenhCat, metrics: ReturnType<typeof getStageMetrics>): StageTransferBlocker | null {
+    if (!onTransferStageClick || !metrics.pc) return null;
+    const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : [metrics.pc];
+    return getStageTransferBlocker({ lc, stage, tt: metrics.tt, checkPCs });
   }
 
   // Tổng hợp số liệu toàn danh sách (Footer Summary Row)
@@ -1371,7 +1385,7 @@ export function LenhCatListView({
                     {(stage === "in-theu" || stage === "may" || stage === "qc") && (
                       <BoWaitingReminderButton lc={lc} compact />
                     )}
-                    {canShowTransferButton(lc, metrics) && (() => {
+                    {canShowTransferButton(lc, metrics) ? (() => {
                       const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
                       return (
                         <button
@@ -1380,6 +1394,19 @@ export function LenhCatListView({
                           title={`Chuyển sang ${nextInfo?.label || "khâu kế tiếp"}`}
                         >
                           <ArrowRight className="w-3 h-3" /> Chuyển
+                        </button>
+                      );
+                    })() : (() => {
+                      const blocker = getOrderTransferBlocker(lc, metrics);
+                      if (!blocker) return null;
+                      return (
+                        <button
+                          onClick={() => onTransferBlockedClick ? onTransferBlockedClick(lc, blocker) : toast.error(blocker.reason, { duration: 7000 })}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-2xs flex items-center gap-1"
+                          title={blocker.reason}
+                        >
+                          <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                          <span>{blocker.canAutoSyncMissingUpstream ? `Khớp SL ${blocker.upstreamPC?.tenCongDoan || "trước"}` : "Kiểm tra SL"}</span>
                         </button>
                       );
                     })()}
@@ -2133,7 +2160,7 @@ export function LenhCatListView({
                           {(stage === "in-theu" || stage === "may" || stage === "qc") && (
                             <BoWaitingReminderButton lc={lc} stage={stage} compact />
                           )}
-                          {canShowTransferButton(lc, metrics) && (() => {
+                          {canShowTransferButton(lc, metrics) ? (() => {
                             const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
                             const isPartialQc = stage === "qc" && boQcSummary && !boQcSummary.bothDelivered;
                             const partialQcText = isPartialQc
@@ -2174,6 +2201,23 @@ export function LenhCatListView({
                                 <ArrowRight className="w-3 h-3 shrink-0" />
                                 <span className="truncate">
                                   {partialQcText || partialMayText || (nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu")}
+                                </span>
+                              </button>
+                            );
+                          })() : (() => {
+                            const blocker = getOrderTransferBlocker(lc, metrics);
+                            if (!blocker) return null;
+                            return (
+                              <button
+                                onClick={() => onTransferBlockedClick ? onTransferBlockedClick(lc, blocker) : toast.error(blocker.reason, { duration: 7000 })}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11.5px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[155px]"
+                                title={blocker.reason}
+                              >
+                                <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                                <span className="truncate">
+                                  {blocker.canAutoSyncMissingUpstream
+                                    ? `Khớp ${blocker.upstreamPC?.tenCongDoan || "khâu trước"} → ${blocker.nextLabel}`
+                                    : `Vượt SL ${blocker.upstreamPC?.tenCongDoan || "trước"}`}
                                 </span>
                               </button>
                             );

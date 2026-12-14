@@ -14,7 +14,7 @@ import ChonPhieuInModal from "./ChonPhieuInModal";
 import { resolveLenhCatImage, resolveSpCode, isChuyenNhietOrder, type StageKey } from "./LenhCatTableView";
 import { resolveInTheuCellState } from "@/lib/in-theu-display";
 import { computeStageColorEntryProgress } from "@/lib/stage-color-progress";
-import { getStageMissingSupplementInfo } from "@/lib/stage-transition";
+import { getStageMissingSupplementInfo, type StageTransferBlocker } from "@/lib/stage-transition";
 
 export interface StageCardActions {
   stage: StageKey;
@@ -25,6 +25,8 @@ export interface StageCardActions {
   canReceiveStage?: (lc: LenhCat) => boolean;
   onTransferStageClick?: (lc: LenhCat) => void;
   canShowTransferButton?: (lc: LenhCat) => boolean;
+  getTransferBlockerForOrder?: (lc: LenhCat) => StageTransferBlocker | null;
+  onTransferBlockedClick?: (lc: LenhCat, blocker: StageTransferBlocker) => void;
   getNextStageLabel?: (lc: LenhCat) => string | undefined;
   extraActionLabel?: string;
   onExtraActionClick?: (lc: LenhCat) => void;
@@ -249,7 +251,7 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                       <span>Nhận việc</span>
                     </button>
                   )}
-                  {stageActions.onTransferStageClick && stageActions.canShowTransferButton?.(lc) && (() => {
+                  {stageActions.onTransferStageClick && stageActions.canShowTransferButton?.(lc) ? (() => {
                     const nextLabel = stageActions.getNextStageLabel?.(lc);
                     return (
                       <button
@@ -260,6 +262,24 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                       >
                         <ArrowRight className="w-3.5 h-3.5" />
                         <span>{nextLabel ? `→ ${nextLabel}` : "Chuyển khâu"}</span>
+                      </button>
+                    );
+                  })() : (() => {
+                    const blocker = stageActions.getTransferBlockerForOrder?.(lc);
+                    if (!blocker || !stageActions.onTransferBlockedClick) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => stageActions.onTransferBlockedClick!(lc, blocker)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-2xs transition-all cursor-pointer"
+                        title={blocker.reason}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                        <span>
+                          {blocker.canAutoSyncMissingUpstream
+                            ? `Khớp ${blocker.upstreamPC?.tenCongDoan || "khâu trước"} → ${blocker.nextLabel}`
+                            : `Vượt SL ${blocker.upstreamPC?.tenCongDoan || "trước"}`}
+                        </span>
                       </button>
                     );
                   })()}
