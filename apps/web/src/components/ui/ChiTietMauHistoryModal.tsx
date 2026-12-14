@@ -11,6 +11,7 @@ import {
   buildDownstreamInitialInputsFromPrereq,
   getStageColorEditState,
   getStageMissingSupplementInfo,
+  getStageTransferBlocker,
 } from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches, summarizeBoUiBranches } from "@/lib/bo-delivery-status";
@@ -288,6 +289,15 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const canTransferInModal =
     allColorsComplete &&
     (historyStage !== "qc" || !nextMau || !onNextColor || isPartialQcMode);
+  const modalTransferBlocker =
+    !canTransferInModal && !stageAlreadyDone && onCompleteStage
+      ? getStageTransferBlocker({
+          lc: draftLcPreview,
+          stage: resolvedProgressStage,
+          tt: (checkSourcePCs[0]?.trangThaiCD as any) || "dang_lam",
+          checkPCs: checkSourcePCs,
+        })
+      : null;
 
   const hasInvalidDraftEntries = (entries: StageColorEntry[]) =>
     entries.some(
@@ -1147,6 +1157,21 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
           )}
 
         </div>
+
+        {/* Cảnh báo rõ nếu đã nhập đủ màu nhưng đang bị kẹt điều kiện chuyển khâu */}
+        {modalTransferBlocker && (
+          <div className="mx-5 mt-3 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-black">Chưa chuyển ngay sang {modalTransferBlocker.nextLabel} được: {modalTransferBlocker.reason}</div>
+              {modalTransferBlocker.canAutoSyncMissingUpstream && modalTransferBlocker.upstreamPC && (
+                <div className="text-[11px] font-medium text-amber-800">
+                  Khâu trước ({modalTransferBlocker.upstreamPC.tenCongDoan}) hiện đang thiếu {modalTransferBlocker.missingColorIndices.length} màu ({modalTransferBlocker.missingColorNames.join(", ")}). Anh bấm <strong>Lưu & Đóng</strong> rồi bấm nút <strong>Khớp {modalTransferBlocker.upstreamPC.tenCongDoan} → {modalTransferBlocker.nextLabel}</strong> ngay trên bảng để đồng bộ và chuyển khâu ngay.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Footer */}
         {currentPCs.length > 0 && (
