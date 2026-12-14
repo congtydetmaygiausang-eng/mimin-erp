@@ -321,3 +321,179 @@ export function buildMayInitialInputsFromPrereq(args: {
 } {
   return buildDownstreamInitialInputsFromPrereq(args);
 }
+
+export interface StageColorEditState {
+  editable: boolean;
+  mode: "normal" | "supplement_missing" | "locked_done" | "locked_downstream";
+  isMissingOnStage: boolean;
+  downstreamEnteredColor: boolean;
+  lockedReason?: string;
+}
+
+export interface StageMissingSupplementInfo {
+  count: number;
+  missingIndices: number[];
+  firstMissingIdx: number;
+  missingColorNames: string[];
+}
+
+function sumStageColorSizes(sizes?: Array<{ size: string; sl?: number }>): number {
+  if (!Array.isArray(sizes)) return 0;
+  return sizes.reduce((sum, r) => sum + (Number(r?.sl) || 0), 0);
+}
+
+/**
+ * Kiểm tra khâu kế tiếp của `pc` đã chốt lệnh (`cho_qc` / `hoan_thanh`) hoặc đã có số liệu riêng cho màu `mauIdx`.
+ * Nếu màu này khâu sau ĐÃ chạy/nhập -> giữ khóa bảo vệ ở khâu trước để không làm lệch dữ liệu đang may/kiểm.
+ */
+export function hasDownstreamStageEnteredColor(
+  lc: LenhCat,
+  pc: CongDoanItem,
+  mau: MauVai,
+  mauIdx: number
+): boolean {
+  const nextStages = congDoanKeTiep(lc, pc).stages;
+  if (!nextStages || nextStages.length === 0) return false;
+  const tenMau = mau?.ten || "";
+  return nextStages.some((nextPc) => {
+    if (nextPc.trangThaiCD === "hoan_thanh" || nextPc.trangThaiCD === "cho_qc") {
+      return true;
+    }
+    const nextEntry = findColorEntryByIdxOrName(
+      nextPc.chiTietMau as Array<{ mau?: string; mauIdx?: number; soLuongDat?: number; qcSaved?: boolean }> | undefined,
+      mauIdx,
+      tenMau
+    );
+    if (nextEntry && ((Number(nextEntry.soLuongDat) || 0) > 0 || Boolean(nextEntry.qcSaved))) {
+      return true;
+    }
+    if (sumStageColorSizes(mau?.tyLeSizeChiTiet?.[nextPc.id]) > 0) {
+      return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Xác định màu `mauIdx` ở công đoạn `pc` đang bị thiếu (chưa có entry hoặc số lượng Đạt bằng 0).
+ */
+export function isColorMissingOrZeroOnStage(
+  pc: CongDoanItem,
+  mau: MauVai,
+  mauIdx: number
+): boolean {
+  const entry = findColorEntryByIdxOrName(
+    pc?.chiTietMau as Array<{ mau?: string; mauIdx?: number; soLuongDat?: number }> | undefined,
+    mauIdx,
+    mau?.ten || ""
+  );
+  if (entry) {
+    return (Number(entry.soLuongDat) || 0) === 0;
+  }
+  if (isCuttingStage(pc)) {
+    const sizeSum = sumStageColorSizes(mau?.tyLeSizeChiTiet?.[pc.id || "cat"]);
+    const slThucTe = Number(mau?.slThucTe) || 0;
+    return sizeSum === 0 && slThucTe === 0;
+  }
+  return true;
+}
+
+/**
+ * Phương án 1: Cho phép mở nhập bổ sung RIÊNG cho màu chưa có số lượng (0 Đạt) ở khâu đã `hoan_thanh`,
+ * miễn là khâu sau chưa nhập số liệu cho đúng màu đó; giữ khóa bảo vệ với các màu khâu sau đang chạy.
+ */
+export function getStageColorEditState(args: {
+  lc: LenhCat;
+  pc: CongDoanItem;
+  mau: MauVai;
+  mauIdx: number;
+}): StageColorEditState {
+  const { lc, pc, mau, mauIdx } = args;
+  const isMissingOnStage = isColorMissingOrZeroOnStage(pc, mau, mauIdx);
+  const downstreamEnteredColor = hasDownstreamStageEnteredColor(lc, pc, mau, mauIdx);
+
+  if (pc.trangThaiCD !== "hoan_thanh") {
+    return {
+      editable: true,
+      mode: "normal",
+      isMissingOnStage,
+      downstreamEnteredColor,
+    };
+  }
+
+  if (isMissingOnStage && !downstreamEnteredColor) {
+    return {
+      editable: true,
+      mode: "supplement_missing",
+      isMissingOnStage: true,
+      downstreamEnteredColor: false,
+    };
+  }
+
+  if (downstreamEnteredColor) {
+    return {
+      editable: false,
+      mode: "locked_downstream",
+      isMissingOnStage,
+      downstreamEnteredColor: true,
+      lockedReason: "Khâu sau đã nhập số liệu cho màu này nên hệ thống giữ khóa bảo vệ.",
+    };
+  }
+
+  return {
+    editable: false,
+    mode: "locked_done",
+    isMissingOnStage,
+    downstreamEnteredColor: false,
+    lockedReason: "Khâu này đã hoàn thành. Bấm \"✏️ Sửa SL\" nếu khâu sau chưa bắt đầu.",
+  };
+}
+
+export function getSupplementableMissingColorIndices(
+  lc: LenhCat,
+  pc: CongDoanItem
+): number[] {
+  if (pc.trangThaiCD !== "hoan_thanh") return [];
+  const dsMau = Array.isArray(lc?.dsMau) ? lc.dsMau : [];
+  const indices: number[] = [];
+  for (let i = 0; i < dsMau.length; i++) {
+    const mau = dsMau[i];
+    if (!mau) continue;
+    const state = getStageColorEditState({ lc, pc, mau, mauIdx: i });
+    if (state.mode === "supplement_missing") {
+      indices.push(i);
+    }
+  }
+  return indices;
+}
+
+export function getStageMissingSupplementInfo(
+  lc: LenhCat,
+  checkPCs?: CongDoanItem[] | null
+): StageMissingSupplementInfo {
+  const dsMau = Array.isArray(lc?.dsMau) ? lc.dsMau : [];
+  const pcs = (checkPCs || []).filter((pc) => pc.trangThaiCD === "hoan_thanh");
+  if (pcs.length === 0 || dsMau.length === 0) {
+    return { count: 0, missingIndices: [], firstMissingIdx: -1, missingColorNames: [] };
+  }
+  const indexSet = new Set<number>();
+  for (const pc of pcs) {
+    for (const idx of getSupplementableMissingColorIndices(lc, pc)) {
+      indexSet.add(idx);
+    }
+  }
+  const missingIndices = Array.from(indexSet).sort((a, b) => a - b);
+  return {
+    count: missingIndices.length,
+    missingIndices,
+    firstMissingIdx: missingIndices.length > 0 ? missingIndices[0]! : -1,
+    missingColorNames: missingIndices.map((idx) => (dsMau[idx]?.ten || "").trim() || `Màu #${idx + 1}`),
+  };
+}
+
+export function shouldIncludeCompletedPCForColorModal(
+  lc: LenhCat,
+  pc: CongDoanItem
+): boolean {
+  return pc.trangThaiCD === "hoan_thanh" && getSupplementableMissingColorIndices(lc, pc).length > 0;
+}

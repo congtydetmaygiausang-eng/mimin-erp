@@ -19,7 +19,7 @@ import { formatVND } from "@/lib/data/real-data";
 import { congDoanKeTiep, laHangBo, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isInTheuStage, isMayStage, isUiStage } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
-import { canStageTransferReady } from "@/lib/stage-transition";
+import { canStageTransferReady, getStageMissingSupplementInfo, type StageMissingSupplementInfo } from "@/lib/stage-transition";
 import { BoWaitingReminderButton } from "./BoWaitingReminderButton";
 import {
   buildBoComponentTableCards,
@@ -616,19 +616,45 @@ export function LenhCatListView({
     return computeStageColorEntryProgress({ lc, stage, checkPCs });
   }
 
+  function getOrderMissingSupplement(lc: LenhCat): StageMissingSupplementInfo {
+    if (stage === "lenh-cat" || stage === "hoan-thien" || stage === "qc") {
+      return { count: 0, missingIndices: [], firstMissingIdx: -1, missingColorNames: [] };
+    }
+    const pc = getStagePC ? getStagePC(lc) : getStageMetrics(lc).pc;
+    const checkPCs = getTransferCheckPCs ? getTransferCheckPCs(lc) : (pc ? [pc] : undefined);
+    return getStageMissingSupplementInfo(lc, checkPCs);
+  }
+
   function openNhapSLForOrder(lc: LenhCat, progress: StageColorProgressSummary) {
     if (onTyLeClick) {
       onTyLeClick(lc);
       return;
     }
-    const targetIdx = progress.firstUnenteredIdx >= 0 ? progress.firstUnenteredIdx : 0;
+    const missingInfo = getOrderMissingSupplement(lc);
+    const targetIdx =
+      missingInfo.firstMissingIdx >= 0
+        ? missingInfo.firstMissingIdx
+        : progress.firstUnenteredIdx >= 0
+        ? progress.firstUnenteredIdx
+        : 0;
     const targetMau = lc.dsMau?.[targetIdx] || lc.dsMau?.[0];
     if (targetMau && onColorClick) {
       onColorClick(lc, targetMau, targetIdx);
     }
   }
 
-  function getNhapSlButtonProps(progress: StageColorProgressSummary) {
+  function getNhapSlButtonProps(
+    progress: StageColorProgressSummary,
+    missingInfo?: StageMissingSupplementInfo
+  ) {
+    if (missingInfo && missingInfo.count > 0) {
+      return {
+        label: `Bổ sung (${missingInfo.count} màu)`,
+        title: `Còn ${missingInfo.count} màu đang bằng 0 (${missingInfo.missingColorNames.join(", ")}) chưa nhập ở khâu sau - Bấm để nhập bổ sung`,
+        className: "bg-amber-500 hover:bg-amber-600 text-white",
+        isComplete: false,
+      };
+    }
     const { status, enteredColorsCount, totalColors } = progress;
     if (status === "complete") {
       return {
@@ -784,7 +810,9 @@ export function LenhCatListView({
             const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
             const boCards = buildBoComponentTableCards({ lc, stage, nhanSuList: dsNhanSu });
             const colorProgress = getOrderColorProgress(lc);
-            const nhapSlUi = getNhapSlButtonProps(colorProgress);
+            const missingSupplement = getOrderMissingSupplement(lc);
+            const missingColorIdxSet = new Set(missingSupplement.missingIndices);
+            const nhapSlUi = getNhapSlButtonProps(colorProgress, missingSupplement);
 
             const isSelected = selectable && selectedIds!.has(lc.id);
 
@@ -1234,20 +1262,25 @@ export function LenhCatListView({
                     {lc.dsMau?.slice(0, 4).map((mau, mi) => {
                       const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
                       const cItem = colorProgress.perColor[mi];
+                      const needsSupplement = missingColorIdxSet.has(mi);
                       return (
                         <button
                           key={mi}
                           onClick={() => onColorClick?.(lc, mau, mi)}
                           style={{ width: "26px", height: "32px", minWidth: "26px", maxWidth: "26px" }}
                           className={`rounded-md overflow-hidden shrink-0 shadow-2xs hover:scale-110 transition-transform relative ${
-                            cItem?.entered
+                            needsSupplement
+                              ? "border-2 border-amber-500 ring-1 ring-amber-300/70"
+                              : cItem?.entered
                               ? "border-2 border-emerald-500"
                               : cItem?.partial
                               ? "border-2 border-amber-400"
                               : "border border-slate-200"
                           }`}
                           title={
-                            cItem?.entered
+                            needsSupplement
+                              ? `${mau.ten} · Màu thiếu (0 Đạt) - Bấm để nhập bổ sung`
+                              : cItem?.entered
                               ? `${mau.ten} · Đã nhập SL (${cItem.totalDat.toLocaleString()} SP)`
                               : `${mau.ten} · Chưa nhập SL`
                           }
@@ -1264,11 +1297,15 @@ export function LenhCatListView({
                               {mau.ten?.slice(0, 1)}
                             </span>
                           )}
-                          {cItem?.entered && (
+                          {needsSupplement ? (
+                            <span className="absolute bottom-0 right-0 w-3 h-3 bg-amber-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
+                              !
+                            </span>
+                          ) : cItem?.entered ? (
                             <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
                               ✓
                             </span>
-                          )}
+                          ) : null}
                         </button>
                       );
                     })}
@@ -1528,7 +1565,9 @@ export function LenhCatListView({
                 const boCards = buildBoComponentTableCards({ lc, stage, nhanSuList: dsNhanSu });
                 const sharedRowSpan = boCards ? 2 : undefined;
                 const colorProgress = getOrderColorProgress(lc);
-                const nhapSlUi = getNhapSlButtonProps(colorProgress);
+                const missingSupplement = getOrderMissingSupplement(lc);
+                const missingColorIdxSet = new Set(missingSupplement.missingIndices);
+                const nhapSlUi = getNhapSlButtonProps(colorProgress, missingSupplement);
 
                 const renderBoBranchCells = (card: BoComponentTableCardItem) => (
                   <>
@@ -1910,20 +1949,25 @@ export function LenhCatListView({
                           {lc.dsMau?.slice(0, 3).map((mau, mi) => {
                             const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
                             const cItem = colorProgress.perColor[mi];
+                            const needsSupplement = missingColorIdxSet.has(mi);
                             return (
                               <button
                                 key={mi}
                                 onClick={() => onColorClick?.(lc, mau, mi)}
                                 style={{ width: "24px", height: "30px", minWidth: "24px", maxWidth: "24px" }}
                                 className={`rounded overflow-hidden relative shadow-2xs hover:scale-110 transition-transform cursor-pointer shrink-0 ${
-                                  cItem?.entered
+                                  needsSupplement
+                                    ? "border-2 border-amber-500 ring-1 ring-amber-300/70"
+                                    : cItem?.entered
                                     ? "border-2 border-emerald-500 ring-1 ring-emerald-300/60"
                                     : cItem?.partial
                                     ? "border-2 border-amber-400"
                                     : "border border-slate-200"
                                 }`}
                                 title={
-                                  cItem?.entered
+                                  needsSupplement
+                                    ? `${mau.ten} · Màu thiếu (0 Đạt) - Bấm để nhập bổ sung`
+                                    : cItem?.entered
                                     ? `${mau.ten} · ✓ Đã nhập SL (${cItem.totalDat.toLocaleString()} SP) - Bấm để xem/sửa`
                                     : cItem?.partial
                                     ? `${mau.ten} · Đã nhập ${cItem.savedStageCount}/${cItem.expectedStageCount} vế - Bấm để nhập tiếp`
@@ -1942,11 +1986,15 @@ export function LenhCatListView({
                                     {mau.ten?.slice(0, 1)}
                                   </span>
                                 )}
-                                {cItem?.entered && (
+                                {needsSupplement ? (
+                                  <span className="absolute bottom-0 right-0 w-3 h-3 bg-amber-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
+                                    !
+                                  </span>
+                                ) : cItem?.entered ? (
                                   <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
                                     ✓
                                   </span>
-                                )}
+                                ) : null}
                               </button>
                             );
                           })}

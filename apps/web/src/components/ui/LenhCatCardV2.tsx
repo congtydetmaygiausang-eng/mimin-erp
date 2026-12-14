@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState } from "react";
-import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2, Eye, EyeOff, Edit2, Printer, CheckSquare, CheckCircle2, Play, ArrowRight, Trash2, ClipboardList, Calculator, Wallet } from "lucide-react";
+import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2, Eye, EyeOff, Edit2, Printer, CheckSquare, CheckCircle2, AlertTriangle, Play, ArrowRight, Trash2, ClipboardList, Calculator, Wallet } from "lucide-react";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
@@ -14,6 +14,7 @@ import ChonPhieuInModal from "./ChonPhieuInModal";
 import { resolveLenhCatImage, resolveSpCode, isChuyenNhietOrder, type StageKey } from "./LenhCatTableView";
 import { resolveInTheuCellState } from "@/lib/in-theu-display";
 import { computeStageColorEntryProgress } from "@/lib/stage-color-progress";
+import { getStageMissingSupplementInfo } from "@/lib/stage-transition";
 
 export interface StageCardActions {
   stage: StageKey;
@@ -57,11 +58,17 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
   const isChuyenNhiet = isChuyenNhietOrder(lc, spCode);
   const ketQuaGiaVon = tinhGiaVonLenhCat(lc, giaoDich);
   const giaVon1SP = ketQuaGiaVon.giaVon1SP;
+  const checkStagePCs = stageActions?.getTransferCheckPCs ? stageActions.getTransferCheckPCs(lc) : undefined;
   const colorProgress = computeStageColorEntryProgress({
     lc,
     stage: stageActions?.stage || "lenh-cat",
-    checkPCs: stageActions?.getTransferCheckPCs ? stageActions.getTransferCheckPCs(lc) : undefined,
+    checkPCs: checkStagePCs,
   });
+  const missingSupplement =
+    stageActions?.stage && stageActions.stage !== "lenh-cat" && stageActions.stage !== "hoan-thien" && stageActions.stage !== "qc"
+      ? getStageMissingSupplementInfo(lc, checkStagePCs)
+      : { count: 0, missingIndices: [], firstMissingIdx: -1, missingColorNames: [] };
+  const missingSupplementSet = new Set(missingSupplement.missingIndices);
 
   // Find Nguoi Phu Trach SX
   const ptCode = lc.phuTrachSX || "";
@@ -170,16 +177,21 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                   </button>
                   {(stageActions.onNhapSLClick || (lc.dsMau?.[0] && onColorClick)) && (() => {
                     const { status, enteredColorsCount, totalColors, firstUnenteredIdx } = colorProgress;
-                    const isComplete = status === "complete";
-                    const isPartial = status === "partial";
-                    const label = isComplete
+                    const hasSupplement = missingSupplement.count > 0;
+                    const isComplete = !hasSupplement && status === "complete";
+                    const isPartial = !hasSupplement && status === "partial";
+                    const label = hasSupplement
+                      ? `Bổ sung (${missingSupplement.count} màu)`
+                      : isComplete
                       ? totalColors > 1
                         ? `Đã nhập (${enteredColorsCount}/${totalColors})`
                         : "Đã nhập SL"
                       : isPartial
                       ? `Nhập tiếp (${enteredColorsCount}/${totalColors})`
                       : "Nhập SL";
-                    const btnClasses = isComplete
+                    const btnClasses = hasSupplement
+                      ? "bg-amber-500 hover:bg-amber-600 text-white"
+                      : isComplete
                       ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300"
                       : isPartial
                       ? "bg-amber-500 hover:bg-amber-600 text-white"
@@ -190,21 +202,28 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                       onClick={() => {
                         if (stageActions.onNhapSLClick) stageActions.onNhapSLClick(lc);
                         else {
-                          const targetIdx = firstUnenteredIdx >= 0 ? firstUnenteredIdx : 0;
+                          const targetIdx =
+                            missingSupplement.firstMissingIdx >= 0
+                              ? missingSupplement.firstMissingIdx
+                              : firstUnenteredIdx >= 0
+                              ? firstUnenteredIdx
+                              : 0;
                           const targetMau = lc.dsMau?.[targetIdx] || lc.dsMau?.[0];
                           if (targetMau && onColorClick) onColorClick(targetMau, targetIdx);
                         }
                       }}
                       className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-xs shadow-2xs transition-colors cursor-pointer ${btnClasses}`}
                       title={
-                        isComplete
+                        hasSupplement
+                          ? `Còn ${missingSupplement.count} màu đang 0 (${missingSupplement.missingColorNames.join(", ")}) chưa nhập ở khâu sau - Bấm để nhập bổ sung`
+                          : isComplete
                           ? `Đã nhập đủ SL (${enteredColorsCount}/${totalColors} màu) - Bấm để xem/sửa`
                           : isPartial
                           ? `Đã nhập ${enteredColorsCount}/${totalColors} màu - Bấm để nhập tiếp`
                           : "Nhập số lượng & tỷ lệ size"
                       }
                     >
-                      {isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
+                      {hasSupplement ? <AlertTriangle className="w-3.5 h-3.5" /> : isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
                       <span>{label}</span>
                     </button>
                     );
@@ -485,13 +504,16 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
           {lc.dsMau?.map((mau, idx) => {
             const hasAoQuan = lc.loaiSP?.includes("Bo");
             const colorStatus = colorProgress.perColor[idx];
+            const needsSupplement = missingSupplementSet.has(idx);
             return (
               <div key={idx} className="flex flex-col w-[150px] sm:w-[140px] group cursor-pointer" onClick={(e) => {
                 if ((e.target as HTMLElement).closest('button')) return;
                 onColorClick?.(mau, idx);
               }}>
                 <div className={`w-full aspect-[4/5] rounded-2xl overflow-hidden shadow-sm transition-all duration-300 bg-white relative flex ${
-                  colorStatus?.entered
+                  needsSupplement
+                    ? "border-2 border-amber-500 ring-2 ring-amber-200/80 group-hover:shadow-md"
+                    : colorStatus?.entered
                     ? "border-2 border-emerald-500 ring-2 ring-emerald-200/70 group-hover:shadow-md"
                     : colorStatus?.partial
                     ? "border-2 border-amber-400 group-hover:shadow-md"
@@ -531,11 +553,15 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                   )}
 
                   {/* Floating badge for Color Name */}
-                  {colorStatus?.entered && (
+                  {needsSupplement ? (
+                    <div className="absolute top-2 right-2 bg-amber-600 text-white px-2 py-0.5 rounded-full shadow-sm font-black text-[10px] flex items-center gap-1 z-20">
+                      <AlertTriangle className="w-3 h-3" /> Thiếu SL
+                    </div>
+                  ) : colorStatus?.entered ? (
                     <div className="absolute top-2 right-2 bg-emerald-600 text-white px-2 py-0.5 rounded-full shadow-sm font-black text-[10px] flex items-center gap-1 z-20">
                       <CheckCircle2 className="w-3 h-3" /> Đã nhập
                     </div>
-                  )}
+                  ) : null}
                   <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur-sm px-3.5 py-1 rounded-full shadow-sm font-black text-slate-800 text-xs border border-white whitespace-nowrap z-20 transition-all group-hover:-translate-y-1 group-hover:shadow-md">
                     {mau.ten}
                   </div>
@@ -546,14 +572,20 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                   <button
                     onClick={() => onColorClick?.(mau, idx)}
                     className={`inline-flex items-center justify-center gap-1 text-[10px] font-bold px-3 py-1.5 rounded-lg transition-colors w-full border shadow-sm ${
-                      colorStatus?.entered
+                      needsSupplement
+                        ? "bg-amber-50 text-amber-800 border-amber-400 hover:bg-amber-100"
+                        : colorStatus?.entered
                         ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
                         : colorStatus?.partial
                         ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
                         : "text-sky-600 bg-white border-sky-200 group-hover:bg-sky-500 group-hover:text-white group-hover:border-sky-500"
                     }`}
                   >
-                    {colorStatus?.entered ? (
+                    {needsSupplement ? (
+                      <>
+                        <AlertTriangle className="w-3 h-3" /> Bổ sung màu thiếu
+                      </>
+                    ) : colorStatus?.entered ? (
                       <>
                         <CheckCircle2 className="w-3 h-3" /> Đã nhập ({colorStatus.totalDat.toLocaleString()} SP)
                       </>

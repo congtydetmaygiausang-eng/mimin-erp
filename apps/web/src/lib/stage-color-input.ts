@@ -86,6 +86,11 @@ export function applyStageColorEntries(lc: LenhCat, entries: StageColorEntry[]):
     const nextTrangThai = !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "chua_bat_dau"
       ? "dang_lam"
       : pc.trangThaiCD;
+    const isFinalizedStage = nextTrangThai === "hoan_thanh" || pc.soLuongDatCuoi !== undefined;
+    const donGia = Number(pc.donGia) || 0;
+    const thanhTien = isFinalizedStage ? sumDat * donGia : pc.thanhTien;
+    const daThanhToan = Number(pc.daThanhToan) || 0;
+    const conLai = isFinalizedStage ? (Number(thanhTien) || 0) - daThanhToan : pc.conLai;
     return {
       ...pc,
       trangThaiCD: nextTrangThai,
@@ -93,6 +98,13 @@ export function applyStageColorEntries(lc: LenhCat, entries: StageColorEntry[]):
       chiTietMau,
       soLuongHoanThanh: sumDat,
       soLuongLoi: sumLoi,
+      ...(isFinalizedStage
+        ? {
+            soLuongDatCuoi: sumDat,
+            thanhTien,
+            conLai,
+          }
+        : {}),
     };
   });
   const dsMau = (lc.dsMau || []).map((mau, idx) => {
