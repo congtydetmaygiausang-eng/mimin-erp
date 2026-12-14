@@ -17,7 +17,11 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { kiemTraTruocHoanThanh, sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
 import { isKhuyNutStage } from "@/lib/production-stage-order";
 import { isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
-import { prepareStageTransfer } from "@/lib/stage-transition";
+import {
+  getSupplementableMissingColorIndices,
+  prepareStageTransfer,
+  shouldIncludeCompletedPCForColorModal,
+} from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
@@ -304,18 +308,35 @@ export default function UiKhuyNutPage() {
                                     </div>
                                   )}
                                 </div>
-                                {nextStageNotStarted && (
-                                  <button 
-                                    onClick={() => {
-                                      setEditingPC(pc.id);
-                                      capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
-                                      toast.info("Đã mở lại khâu Khuy nút. Vui lòng bấm vào từng màu ở trên để sửa số lượng, sau đó bấm Hoàn thành lại.");
-                                    }}
-                                    className="px-3 py-1.5 bg-white border border-emerald-200 text-emerald-600 font-bold rounded-lg shadow-sm hover:bg-emerald-100 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
-                                  >
-                                    ✏️ Sửa SL
-                                  </button>
-                                )}
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {(() => {
+                                    const missingIndices = getSupplementableMissingColorIndices(lc, pc);
+                                    return missingIndices.length > 0 && lc.dsMau?.[missingIndices[0]] ? (
+                                      <button
+                                        onClick={() => {
+                                          const idx = missingIndices[0]!;
+                                          const targetMau = lc.dsMau?.[idx];
+                                          if (targetMau) setSelectedMau({ lc, mau: targetMau, mauIdx: idx });
+                                        }}
+                                        className="px-3 py-1.5 bg-amber-500 border border-amber-600 text-white font-bold rounded-lg shadow-sm hover:bg-amber-600 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
+                                      >
+                                        ✏️ Bổ sung màu thiếu ({missingIndices.length})
+                                      </button>
+                                    ) : null;
+                                  })()}
+                                  {nextStageNotStarted && (
+                                    <button 
+                                      onClick={() => {
+                                        setEditingPC(pc.id);
+                                        capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
+                                        toast.info("Đã mở lại khâu Khuy nút. Vui lòng bấm vào từng màu ở trên để sửa số lượng, sau đó bấm Hoàn thành lại.");
+                                      }}
+                                      className="px-3 py-1.5 bg-white border border-emerald-200 text-emerald-600 font-bold rounded-lg shadow-sm hover:bg-emerald-100 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
+                                    >
+                                      ✏️ Sửa SL
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             );
                           })()}
@@ -337,7 +358,12 @@ export default function UiKhuyNutPage() {
           lc={selectedMau.lc}
           mau={selectedMau.mau}
           mauIndex={selectedMau.mauIdx}
-          currentPCs={getHTPC(selectedMau.lc).filter((pc: any) => !pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam")}
+          currentPCs={getHTPC(selectedMau.lc).filter((pc: any) =>
+            !pc.trangThaiCD ||
+            pc.trangThaiCD === "cho_giao" ||
+            pc.trangThaiCD === "dang_lam" ||
+            shouldIncludeCompletedPCForColorModal(selectedMau.lc, pc)
+          )}
           onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}
           historyStage="khuy_nut"

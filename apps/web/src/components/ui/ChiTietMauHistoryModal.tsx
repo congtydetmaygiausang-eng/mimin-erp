@@ -1,13 +1,18 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
+import { Lock, X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
 import { TRANG_THAI_CD_LABELS } from "@/lib/data/lenh-cat-store";
 import { isInTheuStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
 import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
-import { buildDownstreamInitialInputsFromPrereq } from "@/lib/stage-transition";
+import {
+  buildDownstreamInitialInputsFromPrereq,
+  getStageColorEditState,
+  getStageMissingSupplementInfo,
+  getStageTransferBlocker,
+} from "@/lib/stage-transition";
 import { congDoanKeTiep, laHangBo, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { resolveInTheuScopeSummary, summarizeBoMayBranches, summarizeBoQcBranches, summarizeBoUiBranches } from "@/lib/bo-delivery-status";
 import { applyStageColorEntries, filterMeaningfulStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
@@ -145,7 +150,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
           templateSizes: existingSizes && existingSizes.length > 0 ? existingSizes : template,
         });
         newSizeInputs[pc.id] = template.map(s => ({ size: s.size, sl: 0 }));
-        newNhanInputs[pc.id] = prefilled.slNhan;
+        newNhanInputs[pc.id] = prefilled.slNhan > 0
+          ? prefilled.slNhan
+          : (Number(savedColorEntry?.soLuongNhan) || 0);
       });
 
       setSizeInputs(newSizeInputs);
@@ -188,9 +195,31 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     checkPCs: currentPCs,
   });
   const currentColorProgress = currentMauIndex >= 0 ? colorProgress.perColor[currentMauIndex] : undefined;
+  const missingSupplementInfo = getStageMissingSupplementInfo(lc, currentPCs);
+  const supplementIndexSet = new Set(missingSupplementInfo.missingIndices);
+  const nextMissingIdx =
+    missingSupplementInfo.missingIndices.find((idx) => idx > currentMauIndex) ??
+    missingSupplementInfo.missingIndices.find((idx) => idx !== currentMauIndex) ??
+    -1;
+  const nextMissingMau = nextMissingIdx >= 0 ? lc.dsMau?.[nextMissingIdx] : null;
+
+  const getPcEditState = (pc: CongDoanItem) =>
+    isQcMode
+      ? {
+          editable: true,
+          mode: "normal" as const,
+          isMissingOnStage: false,
+          downstreamEnteredColor: false,
+        }
+      : getStageColorEditState({ lc, pc, mau, mauIdx: currentMauIndex });
+
+  const editablePCs = currentPCs.filter((pc) => getPcEditState(pc).editable);
+  const hasEditablePC = editablePCs.length > 0;
+  const isSupplementOnlyMode =
+    hasEditablePC && editablePCs.every((pc) => getPcEditState(pc).mode === "supplement_missing");
 
   const buildDraftEntries = () =>
-    currentPCs.map(pc => {
+    editablePCs.map(pc => {
       const sizes = sizeInputs[pc.id] || [];
       const soLuongDat = tongSizes(sizes);
       const soLuongNhan = nhanInputs[pc.id] ?? soLuongDat;
@@ -213,7 +242,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   // (Riêng Hàng Bộ có nhánh song song May Áo/May Quần hoặc In+Thêu hoặc QC về 1 vế trước: cho phép xác nhận từng vế đã nhập đủ màu)
   const draftEntriesPreview = filterMeaningfulStageColorEntries({
     entries: buildDraftEntries(),
-    currentPCs,
+    currentPCs: editablePCs,
     editedStageIds,
     mauIdx: currentMauIndex,
     tenMau: mau.ten,
@@ -225,7 +254,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
       ? currentPCs.filter((pc) => pc.trangThaiCD === "cho_qc" || pc.trangThaiCD === "co_loi")
       : [];
   const checkSourcePCs =
-    historyStage === "qc" && pendingQcPCs.length > 0 ? pendingQcPCs : currentPCs;
+    historyStage === "qc" && pendingQcPCs.length > 0
+      ? pendingQcPCs
+      : currentPCs.filter((pc) => pc.trangThaiCD !== "hoan_thanh");
   const readyTransferPCs = checkSourcePCs.filter(pc => {
     const entry = draftEntriesPreview.find(e => e.pcId === pc.id);
     const wasSavedBefore = Boolean(pc.chiTietMau?.some((c: any) =>
@@ -258,6 +289,15 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
   const canTransferInModal =
     allColorsComplete &&
     (historyStage !== "qc" || !nextMau || !onNextColor || isPartialQcMode);
+  const modalTransferBlocker =
+    !canTransferInModal && !stageAlreadyDone && onCompleteStage
+      ? getStageTransferBlocker({
+          lc: draftLcPreview,
+          stage: resolvedProgressStage,
+          tt: (checkSourcePCs[0]?.trangThaiCD as any) || "dang_lam",
+          checkPCs: checkSourcePCs,
+        })
+      : null;
 
   const hasInvalidDraftEntries = (entries: StageColorEntry[]) =>
     entries.some(
@@ -268,9 +308,11 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
     );
 
   const handleSaveAll = async (options?: { background?: boolean }): Promise<boolean> => {
+    if (!hasEditablePC) return true;
+    if (isSupplementOnlyMode && !hasEditedCurrent) return true;
     const entries = filterMeaningfulStageColorEntries({
       entries: buildDraftEntries(),
-      currentPCs,
+      currentPCs: editablePCs,
       editedStageIds,
       mauIdx: currentMauIndex,
       tenMau: mau.ten,
@@ -284,7 +326,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
       ({ pcId, data }) => editedStageIds.has(pcId) && data.soLuongNhan > 0 && data.soLuongDat === 0
     );
     if (zeroStages.length > 0) {
-      const stageNames = zeroStages.map(e => currentPCs.find(p => p.id === e.pcId)?.tenCongDoan || "Khâu này").join(", ");
+      const stageNames = zeroStages.map(e => editablePCs.find(p => p.id === e.pcId)?.tenCongDoan || "Khâu này").join(", ");
       const msg = `Khâu [${stageNames}] có Tổng Đạt bằng 0. Toàn bộ SL Nhận của khâu này sẽ bị ghi là LỖI. Anh có chắc muốn lưu không?`;
       if (!window.confirm(msg)) {
         return false;
@@ -434,7 +476,15 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
               <div className="flex items-center flex-wrap gap-2 text-[10px] md:text-sm font-bold tracking-wide">
                 <span className="bg-slate-50 text-slate-600 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-slate-200 shadow-sm">Mã vải: <span className="text-slate-800">{mau.maVai || "---"}</span></span>
                 <span className="bg-sky-50 text-sky-700 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-sky-100 shadow-sm">Lệnh: {lc.id}</span>
-                {currentColorProgress?.entered ? (
+                {currentMauIndex >= 0 && supplementIndexSet.has(currentMauIndex) ? (
+                  <span
+                    className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-amber-300 shadow-sm"
+                    title="Màu này đang là 0 Đạt và khâu sau chưa nhập — anh có thể nhập bổ sung ngay."
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    Màu thiếu (0 Đạt) · Mở bổ sung
+                  </span>
+                ) : currentColorProgress?.entered ? (
                   <span
                     className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 px-2.5 py-0.5 md:px-3 md:py-1 rounded md:rounded-md border border-emerald-200 shadow-sm"
                     title="Số lượng của màu này đã được lưu trước đó. Anh có thể xem lại hoặc sửa nếu cần."
@@ -469,8 +519,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
             {lc.dsMau!.map((colorItem, cIdx) => {
               const itemProgress = colorProgress.perColor[cIdx];
               const isActive = cIdx === currentMauIndex;
-              const isEntered = Boolean(itemProgress?.entered);
-              const isPartial = Boolean(itemProgress?.partial);
+              const needsSupplement = supplementIndexSet.has(cIdx);
+              const isEntered = !needsSupplement && Boolean(itemProgress?.entered);
+              const isPartial = !needsSupplement && Boolean(itemProgress?.partial);
               const label = (colorItem.ten || "").trim() || `Màu #${cIdx + 1}`;
               return (
                 <button
@@ -480,9 +531,13 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                   onClick={() => void handleJumpToColor(colorItem, cIdx)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold border transition shrink-0 ${
                     isActive
-                      ? isEntered
+                      ? needsSupplement
+                        ? "bg-amber-600 text-white border-amber-600 shadow-sm ring-2 ring-amber-200"
+                        : isEntered
                         ? "bg-emerald-600 text-white border-emerald-600 shadow-sm ring-2 ring-emerald-200"
                         : "bg-teal-600 text-white border-teal-600 shadow-sm ring-2 ring-teal-200"
+                      : needsSupplement
+                      ? "bg-amber-50 text-amber-800 border-amber-400 hover:bg-amber-100"
                       : isEntered
                       ? "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
                       : isPartial
@@ -490,7 +545,9 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                       : "bg-white text-slate-600 border-slate-200 hover:border-teal-300"
                   } ${onNextColor ? "cursor-pointer" : "cursor-default"}`}
                   title={
-                    isEntered
+                    needsSupplement
+                      ? `${label}: Màu thiếu (0 Đạt) - Bấm để nhập bổ sung`
+                      : isEntered
                       ? `${label}: Đã nhập SL (${itemProgress.totalDat.toLocaleString()} Đạt)`
                       : isPartial
                       ? `${label}: Mới nhập ${itemProgress.savedStageCount}/${itemProgress.expectedStageCount} vế`
@@ -499,12 +556,19 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                 >
                   {isEntered ? (
                     <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-white" : "text-emerald-600"}`} />
+                  ) : needsSupplement ? (
+                    <AlertTriangle className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-white" : "text-amber-600"}`} />
                   ) : (
                     <span className={`text-[10px] font-mono ${isActive ? "text-white/90" : "text-slate-400"}`}>
                       {cIdx + 1}.
                     </span>
                   )}
                   <span className="max-w-[120px] truncate">{label}</span>
+                  {needsSupplement && (
+                    <span className={`text-[10px] font-mono ${isActive ? "text-amber-100" : "text-amber-700"}`}>
+                      (Thiếu)
+                    </span>
+                  )}
                   {isEntered && (
                     <span className={`text-[10px] font-mono ${isActive ? "text-emerald-100" : "text-emerald-700"}`}>
                       ({itemProgress.totalDat.toLocaleString()})
@@ -747,6 +811,11 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                   const soLuongNhan = nhanInputs[pc.id] ?? tongDat;
                   const soLuongLoi = Math.max(0, soLuongNhan - tongDat);
                   const isHoanThanh = pc.trangThaiCD === "hoan_thanh";
+                  const pcEditState = getPcEditState(pc);
+                  const savedCardForSummary = findColorEntryByIdxOrName(pc.chiTietMau, currentMauIndex, mau.ten);
+                  const displayLockedNhan = !pcEditState.editable && savedCardForSummary ? (Number(savedCardForSummary.soLuongNhan) || 0) : soLuongNhan;
+                  const displayLockedDat = !pcEditState.editable && savedCardForSummary ? (Number(savedCardForSummary.soLuongDat) || 0) : tongDat;
+                  const displayLockedLoi = !pcEditState.editable && savedCardForSummary ? (Number(savedCardForSummary.soLuongLoi) || 0) : soLuongLoi;
                   
                   // Phân biệt màu sắc Áo vs Quần
                   const isQuan = pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần");
@@ -825,6 +894,11 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                                 <CheckCircle2 className="w-3 h-3" /> HOÀN THÀNH
                               </span>
                             )}
+                            {pcEditState.mode === "supplement_missing" && (
+                              <span className="px-2.5 py-0.5 rounded border border-amber-300 bg-amber-100 text-amber-800 text-[10px] font-black uppercase tracking-widest">
+                                🔓 Bổ sung màu thiếu (Khâu sau chưa nhập)
+                              </span>
+                            )}
                             {(() => {
                               const cardSaved = getStageCardSavedState({
                                 pc,
@@ -871,7 +945,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                             <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-1">Tổng đạt</span>
                             <span className="text-emerald-600 text-3xl font-black leading-none">{tongDat.toLocaleString()}</span>
                           </div>
-                          {!isHoanThanh && productionStageRank(pc) === 0 && (
+                          {pcEditState.editable && productionStageRank(pc) === 0 && (
                             <button
                               type="button"
                               disabled={saving}
@@ -896,7 +970,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                               ↻ Lấy bằng SL Lệnh cắt
                             </button>
                           )}
-                          {!isHoanThanh && isInTheuStage(pc) && (
+                          {pcEditState.editable && isInTheuStage(pc) && (
                             <button
                               type="button"
                               disabled={saving}
@@ -930,7 +1004,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                               ↻ Lấy bằng SL Cắt
                             </button>
                           )}
-                          {!isHoanThanh && !isInTheuStage(pc) && productionStageRank(pc) > 0 && (
+                          {pcEditState.editable && !isInTheuStage(pc) && productionStageRank(pc) > 0 && (
                             <button
                               type="button"
                               disabled={saving}
@@ -960,15 +1034,48 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                         </div>
                       </div>
 
-                      {isHoanThanh && historyStage !== "qc" ? (
-                        <div className="flex flex-col items-center justify-center py-6 bg-emerald-50/50 rounded-2xl border border-emerald-100 border-dashed">
-                          <div className="w-12 h-12 bg-emerald-100 rounded-full flex items-center justify-center mb-3">
-                            <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+                      {!pcEditState.editable ? (
+                        <div className={`flex flex-col items-center justify-center py-6 px-4 rounded-2xl border border-dashed text-center ${
+                          pcEditState.mode === "locked_downstream"
+                            ? "bg-amber-50/60 border-amber-200"
+                            : "bg-emerald-50/50 border-emerald-100"
+                        }`}>
+                          <div className={`w-12 h-12 rounded-full flex items-center justify-center mb-3 ${
+                            pcEditState.mode === "locked_downstream" ? "bg-amber-100" : "bg-emerald-100"
+                          }`}>
+                            {pcEditState.mode === "locked_downstream" ? (
+                              <Lock className="w-6 h-6 text-amber-700" />
+                            ) : (
+                              <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+                            )}
                           </div>
-                          <div className="text-emerald-800 font-black text-lg">Khâu này đã hoàn thành</div>
-                          <div className="text-emerald-600/80 text-sm font-bold mt-1">
-                            SL Nhận: {soLuongNhan.toLocaleString()} | SL Đạt: {tongDat.toLocaleString()} {soLuongLoi > 0 ? `| SL Lỗi: ${soLuongLoi.toLocaleString()}` : ""}
+                          <div className={`font-black text-base md:text-lg ${
+                            pcEditState.mode === "locked_downstream" ? "text-amber-900" : "text-emerald-800"
+                          }`}>
+                            {pcEditState.mode === "locked_downstream"
+                              ? "Đã khóa bảo vệ (Khâu sau đang chạy màu này)"
+                              : "Khâu này đã hoàn thành"}
                           </div>
+                          {pcEditState.lockedReason && (
+                            <div className="text-xs font-medium text-slate-600 max-w-md mt-1">
+                              {pcEditState.lockedReason}
+                            </div>
+                          )}
+                          <div className={`text-sm font-bold mt-2 ${
+                            pcEditState.mode === "locked_downstream" ? "text-amber-800" : "text-emerald-600/80"
+                          }`}>
+                            SL Nhận: {displayLockedNhan.toLocaleString()} | SL Đạt: {displayLockedDat.toLocaleString()} {displayLockedLoi > 0 ? `| SL Lỗi: ${displayLockedLoi.toLocaleString()}` : ""}
+                          </div>
+                          {nextMissingMau && nextMissingIdx >= 0 && onNextColor && (
+                            <button
+                              type="button"
+                              onClick={() => void handleJumpToColor(nextMissingMau, nextMissingIdx)}
+                              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-sm transition"
+                            >
+                              <ArrowRight className="w-3.5 h-3.5" />
+                              Mở màu thiếu tiếp theo ({(nextMissingMau.ten || "").trim() || `#${nextMissingIdx + 1}`})
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <>
@@ -1051,18 +1158,44 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
 
         </div>
 
+        {/* Cảnh báo rõ nếu đã nhập đủ màu nhưng đang bị kẹt điều kiện chuyển khâu */}
+        {modalTransferBlocker && (
+          <div className="mx-5 mt-3 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-black">Chưa chuyển ngay sang {modalTransferBlocker.nextLabel} được: {modalTransferBlocker.reason}</div>
+              {modalTransferBlocker.canAutoSyncMissingUpstream && modalTransferBlocker.upstreamPC && (
+                <div className="text-[11px] font-medium text-amber-800">
+                  Khâu trước ({modalTransferBlocker.upstreamPC.tenCongDoan}) hiện đang thiếu {modalTransferBlocker.missingColorIndices.length} màu ({modalTransferBlocker.missingColorNames.join(", ")}). Anh bấm <strong>Lưu & Đóng</strong> rồi bấm nút <strong>Khớp {modalTransferBlocker.upstreamPC.tenCongDoan} → {modalTransferBlocker.nextLabel}</strong> ngay trên bảng để đồng bộ và chuyển khâu ngay.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Footer */}
         {currentPCs.length > 0 && (
           <div className="p-5 border-t border-slate-100 bg-slate-50 flex flex-col-reverse sm:flex-row justify-end gap-3 rounded-b-3xl">
             <button disabled={saving} onClick={onClose} className="px-6 py-3 rounded-2xl font-bold text-slate-600 hover:bg-slate-200 transition">
-              Hủy
+              {hasEditablePC ? "Hủy" : "Đóng"}
             </button>
+            {!hasEditablePC ? (
+              nextMissingMau && nextMissingIdx >= 0 && onNextColor && (
+                <button
+                  disabled={saving}
+                  onClick={() => void handleJumpToColor(nextMissingMau, nextMissingIdx)}
+                  className="px-6 py-3 bg-amber-600 hover:bg-amber-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-lg shadow-amber-500/25"
+                >
+                  <ArrowRight className="w-4 h-4" /> Bổ sung màu thiếu ({(nextMissingMau.ten || "").trim() || `#${nextMissingIdx + 1}`})
+                </button>
+              )
+            ) : (
             <div className="flex flex-col sm:flex-row gap-3">
               <button
                 disabled={saving} onClick={handleSaveAndClose}
                 className="px-6 py-3 bg-white border-2 border-teal-600 text-teal-700 hover:bg-teal-50 rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-sm"
               >
-                <Save className="w-4 h-4" /> Lưu & Đóng
+                <Save className="w-4 h-4" /> {isSupplementOnlyMode ? "Lưu bổ sung & Đóng" : "Lưu & Đóng"}
               </button>
               
               {onNextColor && nextMau ? (
@@ -1070,21 +1203,21 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                   disabled={saving} onClick={handleSaveAndNext}
                   className="px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-lg shadow-teal-500/30"
                 >
-                  <ArrowRight className="w-4 h-4" /> Lưu & Tiếp ({nextMau.ten}{nextMau.ten === mau.ten ? ` #${nextMauIndex + 1}` : ""})
+                  <ArrowRight className="w-4 h-4" /> {isSupplementOnlyMode ? "Lưu bổ sung & Tiếp" : "Lưu & Tiếp"} ({nextMau.ten}{nextMau.ten === mau.ten ? ` #${nextMauIndex + 1}` : ""})
                 </button>
               ) : onNextColor && isLastMau ? (
                 <button
                   disabled={saving} onClick={handleSaveAndClose}
                   className="px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-lg shadow-teal-500/30"
                 >
-                  <CheckCircle2 className="w-4 h-4" /> Hoàn tất màu cuối
+                  <CheckCircle2 className="w-4 h-4" /> {isSupplementOnlyMode ? "Lưu bổ sung màu cuối" : "Hoàn tất màu cuối"}
                 </button>
               ) : (
                 <button
                   disabled={saving} onClick={handleSaveAndClose}
                   className="px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-2xl font-black flex items-center justify-center gap-2 transition shadow-lg shadow-teal-500/30"
                 >
-                  <Save className="w-4 h-4" /> Lưu thông tin
+                  <Save className="w-4 h-4" /> {isSupplementOnlyMode ? "Lưu bổ sung" : "Lưu thông tin"}
                 </button>
               )}
 
@@ -1106,6 +1239,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                 </button>
               )}
             </div>
+            )}
           </div>
         )}
 

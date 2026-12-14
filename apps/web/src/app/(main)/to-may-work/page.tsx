@@ -18,7 +18,12 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { congDoanTienQuyet, kiemTraTruocHoanThanh, sanSangChoCongDoan, tongHopChuyenKhauTheoMau } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage, isMayStage } from "@/lib/production-stage-order";
 import { countStageWaitingQC, isOrderStageEligible, resolveEffectiveStageStatus, summarizeStageKpiCounts } from "@/lib/lenh-cat-complete";
-import { isNextStageNotStarted, prepareStageTransfer } from "@/lib/stage-transition";
+import {
+  getSupplementableMissingColorIndices,
+  isNextStageNotStarted,
+  prepareStageTransfer,
+  shouldIncludeCompletedPCForColorModal,
+} from "@/lib/stage-transition";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, type ChiTietMauInput } from "@/components/ui";
 import { BoComponentPill } from "@/components/ui/BoComponentCards";
 import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
@@ -397,27 +402,42 @@ export default function UiMayPage() {
                           {(tt === "cho_qc" || tt === "hoan_thanh") && (() => {
                             const nextStageNotStarted = isNextStageNotStarted(lc, pc);
                             const isWaitingQC = tt === "cho_qc";
+                            const missingIndices = tt === "hoan_thanh" ? getSupplementableMissingColorIndices(lc, pc) : [];
 
                             return (
                               <div className="flex flex-col gap-1.5 w-full">
-                                <div className={`flex-1 py-2 px-3 rounded-xl border text-sm flex items-center justify-between gap-2 shadow-sm ${isWaitingQC ? "bg-indigo-50 border-indigo-200" : "bg-emerald-50 border-emerald-200"}`}>
+                                <div className={`flex-1 py-2 px-3 rounded-xl border text-sm flex flex-wrap items-center justify-between gap-2 shadow-sm ${isWaitingQC ? "bg-indigo-50 border-indigo-200" : "bg-emerald-50 border-emerald-200"}`}>
                                   <div className={`flex items-center gap-2 font-bold ${isWaitingQC ? "text-indigo-700" : "text-emerald-700"}`}>
                                     {isWaitingQC ? <Clock className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
                                     {isWaitingQC ? "Chờ QC" : "Xong"} {pc.soLuongHoanThanh ?? pc.soLuong ?? lc.tongSL} SP
                                     {pc.soLuongLoi > 0 && <span className="text-rose-500 text-xs ml-2">({pc.soLuongLoi} lỗi)</span>}
                                   </div>
-                                  {nextStageNotStarted && (
-                                    <button 
-                                      onClick={() => {
-                                        setEditingPC(pc.id);
-                                        capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
-                                        toast.info("Đã mở lại khâu May. Bạn có thể sửa số lượng rồi bấm Hoàn thành lại.");
-                                      }}
-                                      className="px-3 py-1.5 bg-white border border-emerald-200 text-emerald-600 font-bold rounded-lg shadow-sm hover:bg-emerald-100 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
-                                    >
-                                      ✏️ Sửa SL
-                                    </button>
-                                  )}
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {missingIndices.length > 0 && lc.dsMau?.[missingIndices[0]] && (
+                                      <button
+                                        onClick={() => {
+                                          const idx = missingIndices[0]!;
+                                          const targetMau = lc.dsMau?.[idx];
+                                          if (targetMau) setSelectedMau({ lc, mau: targetMau, mauIdx: idx });
+                                        }}
+                                        className="px-3 py-1.5 bg-amber-500 border border-amber-600 text-white font-bold rounded-lg shadow-sm hover:bg-amber-600 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
+                                      >
+                                        ✏️ Bổ sung màu thiếu ({missingIndices.length})
+                                      </button>
+                                    )}
+                                    {nextStageNotStarted && (
+                                      <button 
+                                        onClick={() => {
+                                          setEditingPC(pc.id);
+                                          capNhatCongDoan(lc.id, pc.id, { trangThaiCD: "dang_lam" });
+                                          toast.info("Đã mở lại khâu May. Bạn có thể sửa số lượng rồi bấm Hoàn thành lại.");
+                                        }}
+                                        className="px-3 py-1.5 bg-white border border-emerald-200 text-emerald-600 font-bold rounded-lg shadow-sm hover:bg-emerald-100 active:scale-95 transition-all text-[11px] whitespace-nowrap flex items-center gap-1"
+                                      >
+                                        ✏️ Sửa SL
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
                                 {!isWaitingQC && !nextStageNotStarted && (
                                   <div className="flex items-center justify-center gap-1.5 text-xs font-black text-indigo-600 bg-indigo-50 border border-indigo-200 py-1.5 rounded-lg shadow-sm animate-pulse">
@@ -465,7 +485,13 @@ export default function UiMayPage() {
           lc={selectedMau.lc}
           mau={selectedMau.mau}
           mauIndex={selectedMau.mauIdx}
-          currentPCs={getMayPC(selectedMau.lc).filter((pc: any) => (!pc.trangThaiCD || pc.trangThaiCD === "cho_giao" || pc.trangThaiCD === "dang_lam") && sanSangChoCongDoan(selectedMau.lc, pc))}
+          currentPCs={getMayPC(selectedMau.lc).filter((pc: any) =>
+            sanSangChoCongDoan(selectedMau.lc, pc) &&
+            (!pc.trangThaiCD ||
+              pc.trangThaiCD === "cho_giao" ||
+              pc.trangThaiCD === "dang_lam" ||
+              shouldIncludeCompletedPCForColorModal(selectedMau.lc, pc))
+          )}
           onSave={(pcId, data) => { void handleSaveColorBatch([{ pcId, mauIdx: selectedMau.mauIdx, data }]); }}
           onSaveBatch={handleSaveColorBatch}
           historyStage="may"

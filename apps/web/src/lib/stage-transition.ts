@@ -2,14 +2,19 @@ import type { CongDoanItem, LenhCat, MauVai, TrangThaiCongDoan } from "./data/le
 import {
   congDoanKeTiep,
   congDoanTienQuyet,
+  congDoanTruoc,
   laHangBo,
   sanSangChoCongDoan,
+  soLuongDatCuaCongDoan,
   tongHopChuyenKhauTheoMau,
+  tranSoLuong,
   type CongDoanKeTiepResult,
   type KetQuaChuyenKhauTheoMau,
 } from "./data/cong-doan-helper";
 import { findColorEntryByIdxOrName } from "./in-theu-logic";
 import { isCuttingStage, productionStageRank } from "./production-stage-order";
+import { applyStageColorEntries, type StageColorEntry } from "./stage-color-input";
+import { computeToCatMetrics } from "./to-cat-logic";
 
 export interface StageTransferPlan {
   ok: boolean;
@@ -320,4 +325,352 @@ export function buildMayInitialInputsFromPrereq(args: {
   sizes: { size: string; sl: number }[];
 } {
   return buildDownstreamInitialInputsFromPrereq(args);
+}
+
+export interface StageColorEditState {
+  editable: boolean;
+  mode: "normal" | "supplement_missing" | "locked_done" | "locked_downstream";
+  isMissingOnStage: boolean;
+  downstreamEnteredColor: boolean;
+  lockedReason?: string;
+}
+
+export interface StageMissingSupplementInfo {
+  count: number;
+  missingIndices: number[];
+  firstMissingIdx: number;
+  missingColorNames: string[];
+}
+
+function sumStageColorSizes(sizes?: Array<{ size: string; sl?: number }>): number {
+  if (!Array.isArray(sizes)) return 0;
+  return sizes.reduce((sum, r) => sum + (Number(r?.sl) || 0), 0);
+}
+
+/**
+ * Kiểm tra khâu kế tiếp của `pc` đã chốt lệnh (`cho_qc` / `hoan_thanh`) hoặc đã có số liệu riêng cho màu `mauIdx`.
+ * Nếu màu này khâu sau ĐÃ chạy/nhập -> giữ khóa bảo vệ ở khâu trước để không làm lệch dữ liệu đang may/kiểm.
+ */
+export function hasDownstreamStageEnteredColor(
+  lc: LenhCat,
+  pc: CongDoanItem,
+  mau: MauVai,
+  mauIdx: number
+): boolean {
+  const nextStages = congDoanKeTiep(lc, pc).stages;
+  if (!nextStages || nextStages.length === 0) return false;
+  const tenMau = mau?.ten || "";
+  return nextStages.some((nextPc) => {
+    if (nextPc.trangThaiCD === "hoan_thanh" || nextPc.trangThaiCD === "cho_qc") {
+      return true;
+    }
+    const nextEntry = findColorEntryByIdxOrName(
+      nextPc.chiTietMau as Array<{ mau?: string; mauIdx?: number; soLuongDat?: number; qcSaved?: boolean }> | undefined,
+      mauIdx,
+      tenMau
+    );
+    if (nextEntry && ((Number(nextEntry.soLuongDat) || 0) > 0 || Boolean(nextEntry.qcSaved))) {
+      return true;
+    }
+    if (sumStageColorSizes(mau?.tyLeSizeChiTiet?.[nextPc.id]) > 0) {
+      return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Xác định màu `mauIdx` ở công đoạn `pc` đang bị thiếu (chưa có entry hoặc số lượng Đạt bằng 0).
+ */
+export function isColorMissingOrZeroOnStage(
+  pc: CongDoanItem,
+  mau: MauVai,
+  mauIdx: number
+): boolean {
+  const entry = findColorEntryByIdxOrName(
+    pc?.chiTietMau as Array<{ mau?: string; mauIdx?: number; soLuongDat?: number }> | undefined,
+    mauIdx,
+    mau?.ten || ""
+  );
+  if (entry) {
+    return (Number(entry.soLuongDat) || 0) === 0;
+  }
+  if (isCuttingStage(pc)) {
+    const sizeSum = sumStageColorSizes(mau?.tyLeSizeChiTiet?.[pc.id || "cat"]);
+    const slThucTe = Number(mau?.slThucTe) || 0;
+    return sizeSum === 0 && slThucTe === 0;
+  }
+  return true;
+}
+
+export function isDownstreamStageClosed(lc: LenhCat, pc: CongDoanItem): boolean {
+  const nextStages = congDoanKeTiep(lc, pc).stages;
+  if (!nextStages || nextStages.length === 0) return false;
+  return nextStages.some(
+    (nextPc) => nextPc.trangThaiCD === "hoan_thanh" || nextPc.trangThaiCD === "cho_qc"
+  );
+}
+
+/**
+ * Phương án 1: Cho phép mở nhập bổ sung RIÊNG cho màu chưa có số lượng (0 Đạt) ở khâu đã `hoan_thanh`,
+ * miễn là khâu sau chưa chốt lệnh (`cho_qc` / `hoan_thanh`); giữ khóa bảo vệ với các màu đã có SL mà khâu sau đang chạy.
+ */
+export function getStageColorEditState(args: {
+  lc: LenhCat;
+  pc: CongDoanItem;
+  mau: MauVai;
+  mauIdx: number;
+}): StageColorEditState {
+  const { lc, pc, mau, mauIdx } = args;
+  const isMissingOnStage = isColorMissingOrZeroOnStage(pc, mau, mauIdx);
+  const downstreamEnteredColor = hasDownstreamStageEnteredColor(lc, pc, mau, mauIdx);
+  const downstreamClosed = isDownstreamStageClosed(lc, pc);
+
+  if (pc.trangThaiCD !== "hoan_thanh") {
+    return {
+      editable: true,
+      mode: "normal",
+      isMissingOnStage,
+      downstreamEnteredColor,
+    };
+  }
+
+  if (isMissingOnStage && !downstreamClosed) {
+    return {
+      editable: true,
+      mode: "supplement_missing",
+      isMissingOnStage: true,
+      downstreamEnteredColor,
+    };
+  }
+
+  if (downstreamEnteredColor || downstreamClosed) {
+    return {
+      editable: false,
+      mode: "locked_downstream",
+      isMissingOnStage,
+      downstreamEnteredColor: true,
+      lockedReason: "Khâu sau đã nhập hoặc đã chốt số liệu cho màu này nên hệ thống giữ khóa bảo vệ.",
+    };
+  }
+
+  return {
+    editable: false,
+    mode: "locked_done",
+    isMissingOnStage,
+    downstreamEnteredColor: false,
+    lockedReason: "Khâu này đã hoàn thành. Bấm \"✏️ Sửa SL\" nếu khâu sau chưa bắt đầu.",
+  };
+}
+
+export function getSupplementableMissingColorIndices(
+  lc: LenhCat,
+  pc: CongDoanItem
+): number[] {
+  if (pc.trangThaiCD !== "hoan_thanh") return [];
+  const dsMau = Array.isArray(lc?.dsMau) ? lc.dsMau : [];
+  const indices: number[] = [];
+  for (let i = 0; i < dsMau.length; i++) {
+    const mau = dsMau[i];
+    if (!mau) continue;
+    const state = getStageColorEditState({ lc, pc, mau, mauIdx: i });
+    if (state.mode === "supplement_missing") {
+      indices.push(i);
+    }
+  }
+  return indices;
+}
+
+export function getStageMissingSupplementInfo(
+  lc: LenhCat,
+  checkPCs?: CongDoanItem[] | null
+): StageMissingSupplementInfo {
+  const dsMau = Array.isArray(lc?.dsMau) ? lc.dsMau : [];
+  const pcs = (checkPCs || []).filter((pc) => pc.trangThaiCD === "hoan_thanh");
+  if (pcs.length === 0 || dsMau.length === 0) {
+    return { count: 0, missingIndices: [], firstMissingIdx: -1, missingColorNames: [] };
+  }
+  const indexSet = new Set<number>();
+  for (const pc of pcs) {
+    for (const idx of getSupplementableMissingColorIndices(lc, pc)) {
+      indexSet.add(idx);
+    }
+  }
+  const missingIndices = Array.from(indexSet).sort((a, b) => a - b);
+  return {
+    count: missingIndices.length,
+    missingIndices,
+    firstMissingIdx: missingIndices.length > 0 ? missingIndices[0]! : -1,
+    missingColorNames: missingIndices.map((idx) => (dsMau[idx]?.ten || "").trim() || `Màu #${idx + 1}`),
+  };
+}
+
+export function shouldIncludeCompletedPCForColorModal(
+  lc: LenhCat,
+  pc: CongDoanItem
+): boolean {
+  return pc.trangThaiCD === "hoan_thanh" && getSupplementableMissingColorIndices(lc, pc).length > 0;
+}
+
+export interface StageTransferBlocker {
+  blocked: true;
+  reason: string;
+  pc: CongDoanItem;
+  upstreamPC?: CongDoanItem;
+  nextLabel: string;
+  canAutoSyncMissingUpstream: boolean;
+  missingColorIndices: number[];
+  missingColorNames: string[];
+  upstreamCurrentTotal: number;
+  upstreamAfterSyncTotal: number;
+  enteredSum: number;
+}
+
+/**
+ * Phát hiện khi khâu hiện tại đã nhập đủ SL các màu (`Đã nhập X/X`) nhưng chưa hiện nút chuyển khâu
+ * do bị chặn bởi quy tắc kiểm tra (phổ biến nhất: khâu trước chưa nhập đủ màu nên trần < SL khâu hiện tại).
+ */
+export function getStageTransferBlocker(args: {
+  lc: LenhCat;
+  stage: string;
+  tt: TrangThaiCongDoan;
+  checkPCs?: CongDoanItem[] | null;
+}): StageTransferBlocker | null {
+  const { lc, stage, tt, checkPCs } = args;
+  if (
+    stage === "lenh-cat" ||
+    stage === "hoan-thien" ||
+    stage === "qc" ||
+    tt !== "dang_lam" ||
+    !checkPCs ||
+    checkPCs.length === 0
+  ) {
+    return null;
+  }
+  if (canStageTransferReady({ lc, stage, tt, checkPCs })) return null;
+
+  const dsMau = Array.isArray(lc.dsMau) ? lc.dsMau : [];
+  for (const pc of checkPCs) {
+    if (!sanSangChoCongDoan(lc, pc) || pc.trangThaiCD !== "dang_lam") continue;
+    const sum = tongHopChuyenKhauTheoMau(lc, pc);
+    if (!sum.daNhapDuMau || sum.ok) continue;
+
+    const reason = sum.loi || "Chưa đủ điều kiện chuyển khâu.";
+    const upstreamPC = congDoanTruoc(lc, pc);
+    const nextLabel = congDoanKeTiep(lc, pc).label || "Khâu sau";
+    const enteredSum = sum.slDat + sum.slLoi;
+    const upstreamCurrentTotal =
+      (upstreamPC ? soLuongDatCuaCongDoan(lc, upstreamPC) : null) ??
+      tranSoLuong(lc, pc) ??
+      0;
+
+    const missingColorIndices: number[] = [];
+    const missingColorNames: string[] = [];
+    let addedQty = 0;
+
+    if (upstreamPC && upstreamPC.trangThaiCD === "hoan_thanh" && dsMau.length > 0) {
+      dsMau.forEach((mau, idx) => {
+        if (!isColorMissingOrZeroOnStage(upstreamPC, mau, idx)) return;
+        const curEntry = findColorEntryByIdxOrName(pc.chiTietMau, idx, mau.ten || "");
+        const curSizesSum = sumStageColorSizes(mau.tyLeSizeChiTiet?.[pc.id]);
+        const qty = curEntry
+          ? (Number(curEntry.soLuongDat) || 0) + (Number(curEntry.soLuongLoi) || 0)
+          : curSizesSum;
+        if (qty > 0) {
+          missingColorIndices.push(idx);
+          missingColorNames.push((mau.ten || "").trim() || `Màu #${idx + 1}`);
+          addedQty += qty;
+        }
+      });
+    }
+
+    const upstreamAfterSyncTotal = upstreamCurrentTotal + addedQty;
+    const canAutoSyncMissingUpstream =
+      Boolean(upstreamPC && upstreamPC.trangThaiCD === "hoan_thanh") &&
+      missingColorIndices.length > 0 &&
+      upstreamAfterSyncTotal >= enteredSum;
+
+    return {
+      blocked: true,
+      reason,
+      pc,
+      upstreamPC,
+      nextLabel,
+      canAutoSyncMissingUpstream,
+      missingColorIndices,
+      missingColorNames,
+      upstreamCurrentTotal,
+      upstreamAfterSyncTotal,
+      enteredSum,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Đồng bộ bổ sung các màu còn 0/chưa nhập ở `upstreamPC` (VD: Cắt áo mới nhập 3/5 màu = 648)
+ * bằng số lượng thực tế đã nhập ở `currentPC` (VD: Tổ May 5/5 màu = 1080) để nâng trần đúng thực tế.
+ */
+export function syncMissingUpstreamColorsForTransfer(args: {
+  lc: LenhCat;
+  upstreamPC: CongDoanItem;
+  currentPC: CongDoanItem;
+}): LenhCat {
+  const { lc, upstreamPC, currentPC } = args;
+  const dsMau = Array.isArray(lc.dsMau) ? lc.dsMau : [];
+  const entries: StageColorEntry[] = [];
+  const updatedSlByIdx = new Map<number, number>();
+
+  dsMau.forEach((mau, idx) => {
+    if (!isColorMissingOrZeroOnStage(upstreamPC, mau, idx)) return;
+    const curEntry = findColorEntryByIdxOrName(currentPC.chiTietMau, idx, mau.ten || "");
+    const curSizes = mau.tyLeSizeChiTiet?.[currentPC.id];
+    const sizesCopy =
+      Array.isArray(curSizes) && curSizes.length > 0
+        ? curSizes.map((r) => ({ size: r.size, sl: Number(r.sl) || 0 }))
+        : undefined;
+    const sizesSum = sumStageColorSizes(sizesCopy);
+    const qty = curEntry
+      ? Math.max(
+          (Number(curEntry.soLuongDat) || 0) + (Number(curEntry.soLuongLoi) || 0),
+          sizesSum
+        )
+      : sizesSum;
+    if (qty <= 0) return;
+
+    updatedSlByIdx.set(idx, qty);
+    entries.push({
+      pcId: upstreamPC.id,
+      mauIdx: idx,
+      data: {
+        mau: mau.ten || "",
+        mauIdx: idx,
+        soLuongNhan: qty,
+        soLuongDat: qty,
+        soLuongLoi: 0,
+        ...(sizesCopy ? { sizes: sizesCopy } : {}),
+      },
+    });
+  });
+
+  if (entries.length === 0) return lc;
+
+  const { lc: appliedLc } = applyStageColorEntries(lc, entries);
+  if (!isCuttingStage(upstreamPC)) {
+    return appliedLc;
+  }
+
+  const nextDsMau = (appliedLc.dsMau || []).map((mau, idx) => {
+    const added = updatedSlByIdx.get(idx);
+    if (added === undefined) return mau;
+    return { ...mau, slThucTe: added };
+  });
+  const catStage = appliedLc.phanCong?.find((p) => p.id === upstreamPC.id) || upstreamPC;
+  const metrics = computeToCatMetrics({ ...appliedLc, dsMau: nextDsMau }, catStage);
+  return {
+    ...appliedLc,
+    dsMau: nextDsMau,
+    tongSLThucTe: metrics.slCatThucTe,
+  };
 }
