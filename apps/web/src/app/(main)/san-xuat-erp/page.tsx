@@ -2,12 +2,22 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Factory } from "lucide-react";
+import { Factory, Bell } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { TABS, type Tab } from "./data";
 import { Dashboard } from "./components/Dashboard";
 import { MasterData } from "./components/MasterData";
-import { FlowSimple, NhapMocNccPanel } from "./components/FlowSimple";
+import {
+  FlowSimple,
+  NhapMocNccPanel,
+  SOI_SUB_TABS,
+  DET_SUB_TABS,
+  useFlowTabCounts,
+  getSubTabSeenCount,
+  markSubTabSeen,
+  type SoiSubTab,
+  type DetSubTab,
+} from "./components/FlowSimple";
 import { KeHoachSoiDetNhuomPanel } from "./components/KeHoachSoiDetNhuomPanel";
 import { CongNoView, BaoCaoView } from "./components/Views";
 
@@ -102,6 +112,11 @@ function SanXuatERPContent() {
         : "dashboard";
 
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [soiDetStep, setSoiDetStep] = useState<"soi" | "detmoc">(resolvedStep === "detmoc" ? "detmoc" : "soi");
+  const [soiSub, setSoiSub] = useState<SoiSubTab>("danhap");
+  const [detSub, setDetSub] = useState<DetSubTab>("kehoach");
+  const flowCounts = useFlowTabCounts(user);
+  const [headerSeenTick, setHeaderSeenTick] = useState(0);
 
   useEffect(() => {
     if (isHaiDuongAccount) {
@@ -160,7 +175,7 @@ function SanXuatERPContent() {
           </div>
 
           {/* THANH TAB KÍNH MỜ TRONG HEADER — GIỐNG TAB VẢI THÀNH PHẨM */}
-          <div className="flex overflow-x-auto no-scrollbar tab-scroll-mobile gap-1.5 bg-black/20 backdrop-blur-md rounded-2xl p-1.5 mt-5 border border-white/15">
+          <div className="flex overflow-x-auto no-scrollbar tab-scroll-mobile items-center gap-1.5 bg-black/20 backdrop-blur-md rounded-2xl p-1.5 mt-5 border border-white/15">
             {visibleTabs.map((t) => {
               const Icon = t.icon;
               const isActive = tab === t.key;
@@ -180,6 +195,91 @@ function SanXuatERPContent() {
                 </button>
               );
             })}
+
+            {isHaiDuongAccount && (tab === "soidet" || tab === "flow") && (
+              <>
+                <span className="h-6 w-px bg-white/25 mx-1 shrink-0" />
+                {soiDetStep === "soi"
+                  ? SOI_SUB_TABS.map((s) => {
+                      const count = flowCounts.soi[s.k] ?? 0;
+                      const seen = getSubTabSeenCount("soi", s.k, user?.email);
+                      const hasUnread = count > 0 && count > seen && soiSub !== s.k;
+                      const isAct = soiSub === s.k;
+                      return (
+                        <button
+                          key={s.k}
+                          type="button"
+                          data-v={headerSeenTick}
+                          onClick={() => {
+                            markSubTabSeen("soi", s.k, count, user?.email);
+                            setHeaderSeenTick((v) => v + 1);
+                            setSoiSub(s.k);
+                          }}
+                          className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm rounded-xl flex items-center gap-1.5 font-bold transition-all whitespace-nowrap cursor-pointer ${
+                            isAct
+                              ? "bg-white text-teal-800 shadow-md"
+                              : "text-white/85 hover:text-white hover:bg-white/10"
+                          }`}
+                        >
+                          <span>{s.l}</span>
+                          {count > 0 && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                                hasUnread
+                                  ? "bg-rose-500 text-white shadow-sm animate-pulse"
+                                  : isAct
+                                    ? "bg-teal-100 text-teal-800"
+                                    : "bg-white/20 text-white"
+                              }`}
+                            >
+                              <Bell className={`w-2.5 h-2.5 ${hasUnread ? "animate-bounce" : ""}`} />
+                              <span>{count}</span>
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  : DET_SUB_TABS.map((s) => {
+                      const count = flowCounts.detmoc[s.k] ?? 0;
+                      const seen = getSubTabSeenCount("detmoc", s.k, user?.email);
+                      const hasUnread = count > 0 && count > seen && detSub !== s.k;
+                      const isAct = detSub === s.k;
+                      return (
+                        <button
+                          key={s.k}
+                          type="button"
+                          data-v={headerSeenTick}
+                          onClick={() => {
+                            markSubTabSeen("detmoc", s.k, count, user?.email);
+                            setHeaderSeenTick((v) => v + 1);
+                            setDetSub(s.k);
+                          }}
+                          className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm rounded-xl flex items-center gap-1.5 font-bold transition-all whitespace-nowrap cursor-pointer ${
+                            isAct
+                              ? "bg-white text-teal-800 shadow-md"
+                              : "text-white/85 hover:text-white hover:bg-white/10"
+                          }`}
+                        >
+                          <span>{s.l}</span>
+                          {count > 0 && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                                hasUnread
+                                  ? "bg-rose-500 text-white shadow-sm animate-pulse"
+                                  : isAct
+                                    ? "bg-teal-100 text-teal-800"
+                                    : "bg-white/20 text-white"
+                              }`}
+                            >
+                              <Bell className={`w-2.5 h-2.5 ${hasUnread ? "animate-bounce" : ""}`} />
+                              <span>{count}</span>
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+              </>
+            )}
           </div>
         </div>
 
@@ -187,9 +287,35 @@ function SanXuatERPContent() {
         <div>
           {tab === "dashboard" && <Dashboard />}
           {tab === "master" && !isRestrictedSoiDetNhuom && <MasterData />}
-          {tab === "soidet" && <FlowSimple user={user} group="soidet" initialStep={resolvedStep} />}
+          {tab === "soidet" && (
+            <FlowSimple
+              user={user}
+              group="soidet"
+              initialStep={resolvedStep}
+              activeStep={soiDetStep}
+              onStepChange={(s) => (s === "soi" || s === "detmoc") && setSoiDetStep(s)}
+              soiSub={soiSub}
+              onSoiSubChange={setSoiSub}
+              detSub={detSub}
+              onDetSubChange={setDetSub}
+              hideInnerSubTabs={isHaiDuongAccount}
+            />
+          )}
           {tab === "nhuomkho" && <FlowSimple user={user} group="nhuomkho" initialStep={resolvedStep} />}
-          {tab === "flow" && <FlowSimple user={user} group="soidet" initialStep={resolvedStep} />}
+          {tab === "flow" && (
+            <FlowSimple
+              user={user}
+              group="soidet"
+              initialStep={resolvedStep}
+              activeStep={soiDetStep}
+              onStepChange={(s) => (s === "soi" || s === "detmoc") && setSoiDetStep(s)}
+              soiSub={soiSub}
+              onSoiSubChange={setSoiSub}
+              detSub={detSub}
+              onDetSubChange={setDetSub}
+              hideInnerSubTabs={isHaiDuongAccount}
+            />
+          )}
           {tab === "kehoach" && <KeHoachSoiDetNhuomPanel onGoToFlow={() => handleSelectTab("soidet")} />}
           {tab === "congno" && !isRestrictedSoiDetNhuom && <CongNoView />}
           {tab === "baocao" && <BaoCaoView />}

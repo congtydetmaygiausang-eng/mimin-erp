@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { supabase as sb } from "@/lib/supabase/client";
-import { Plus, Trash2, Sparkles, Loader2, X } from "lucide-react";
+import { Plus, Trash2, Sparkles, Loader2, X, Bell } from "lucide-react";
 import { useNhaCungCap, thuocNhomSanXuatVai } from "@/lib/data/nha-cung-cap-store";
 import { ChungTuUploaderCompact } from "./ChungTuUploaderCompact";
 import type { UploadedFile } from "@/components/ui/ImageUploader";
@@ -321,20 +321,219 @@ const MAIN_STEPS: { k: MainStep; num: string; l: string; sub: string }[] = [
 ];
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
-function SubTabs<T extends string>({ tabs, active, onSelect, activeClass }: {
-  tabs: { k: T; l: string }[]; active: T; onSelect: (k: T) => void; activeClass: string;
+export interface FlowTabCounts {
+  soi: { danhap: number; kehoach: number; hoanthanh: number };
+  detmoc: { kehoach: number; masoi: number; dadett: number; hoanthanh: number; loidet: number; congnodet: number };
+  nhuom: { masoinhuom: number; dangnhuom: number; xuatgiao: number; hoanthanh: number; loinhuom: number; congnonhuom: number };
+  khotp: { ton: number; kehoach: number; loi: number };
+}
+
+const EMPTY_FLOW_COUNTS: FlowTabCounts = {
+  soi: { danhap: 0, kehoach: 0, hoanthanh: 0 },
+  detmoc: { kehoach: 0, masoi: 0, dadett: 0, hoanthanh: 0, loidet: 0, congnodet: 0 },
+  nhuom: { masoinhuom: 0, dangnhuom: 0, xuatgiao: 0, hoanthanh: 0, loinhuom: 0, congnonhuom: 0 },
+  khotp: { ton: 0, kehoach: 0, loi: 0 },
+};
+
+export function useFlowTabCounts(user: any): FlowTabCounts {
+  const [counts, setCounts] = useState<FlowTabCounts>(EMPTY_FLOW_COUNTS);
+
+  const loadCounts = useCallback(async () => {
+    try {
+      let lenhs: any[] = [];
+      let khoRows: any[] = [];
+      let khSoiRows: any[] = [];
+      if (sb) {
+        const [lRes, kRes, khRes] = await Promise.all([
+          sb.from("lenh_det_nhuom").select("id,trang_thai,ncc_det_id,ten_ncc_det,xuong_det,ghi_chu,ma_lo_soi").limit(500),
+          sb.from("kho").select("id,loai,ton_kho").limit(500),
+          sb.from("ke_hoach_soi").select("id,trang_thai").limit(300),
+        ]);
+        lenhs = lRes.data || [];
+        khoRows = kRes.data || [];
+        khSoiRows = khRes.data || [];
+      }
+
+      const haiDuong = isHaiDuongUser(user);
+      const detLenhs = haiDuong ? lenhs.filter(matchesHaiDuongLenh) : lenhs;
+
+      let loiDet = 0;
+      let loiNhuom = 0;
+      let loiChuaPhanLoai = 0;
+      let nhuomDaXongIds: string[] = [];
+      let daNhapKhoIds: string[] = [];
+      let congNoPaid: Record<string, boolean> = {};
+      if (typeof window !== "undefined") {
+        try {
+          const loiMap = JSON.parse(localStorage.getItem("mimin_loi_roll_details") || "{}");
+          for (const v of Object.values(loiMap) as any[]) {
+            const st = String(v?.stage || "");
+            if (st === "det") loiDet++;
+            else if (st === "nhuom") loiNhuom++;
+            else if (v && !st) loiChuaPhanLoai++;
+          }
+        } catch {}
+        try { nhuomDaXongIds = JSON.parse(localStorage.getItem("mimin_nhuom_da_xong_ids") || "[]"); } catch {}
+        try { daNhapKhoIds = JSON.parse(localStorage.getItem("mimin_da_nhap_kho_vai_ids") || "[]"); } catch {}
+        try { congNoPaid = JSON.parse(localStorage.getItem("mimin_cong_no_paid_map") || "{}"); } catch {}
+      }
+
+      const soiKho = khoRows.filter((k) => String(k.loai || "").toLowerCase().includes("soi"));
+      const vaiTpKho = khoRows.filter((k) => String(k.loai || "") === "Vai" && (Number(k.ton_kho) || 0) > 0);
+      const khSoiPending = khSoiRows.filter((k) => String(k.trang_thai || "") !== "Hoan_thanh");
+
+      const detKeHoach = detLenhs.filter((l) => l.trang_thai === "Moi_tao" || l.trang_thai === "Cho_det").length;
+      const detDangDet = detLenhs.filter((l) => l.trang_thai === "Dang_det").length;
+      const detDaDet = detLenhs.filter((l) => l.trang_thai === "Da_det").length;
+      const detHoanThanh = detLenhs.filter((l) => l.trang_thai === "Da_nhuom" || l.trang_thai === "Hoan_thanh").length;
+      const detCongNo = detLenhs.filter((l) => (l.trang_thai === "Da_det" || l.trang_thai === "Dang_nhuom" || l.trang_thai === "Da_nhuom" || l.trang_thai === "Hoan_thanh") && !congNoPaid[`det:${l.id}`]).length;
+
+      const nhuomNhanMoc = lenhs.filter((l) => l.trang_thai === "Da_det").length;
+      const nhuomDang = lenhs.filter((l) => l.trang_thai === "Dang_nhuom").length;
+      const nhuomXuatGiao = lenhs.filter((l) => l.trang_thai === "Da_nhuom" || (l.trang_thai === "Dang_nhuom" && nhuomDaXongIds.includes(l.id))).length;
+      const nhuomHoanThanh = lenhs.filter((l) => l.trang_thai === "Hoan_thanh").length;
+      const nhuomCongNo = lenhs.filter((l) => (l.trang_thai === "Da_nhuom" || l.trang_thai === "Hoan_thanh") && !congNoPaid[`nhuom:${l.id}`]).length;
+
+      const khoTpGiao = lenhs.filter((l) => (l.trang_thai === "Da_nhuom" || l.trang_thai === "Hoan_thanh") && !daNhapKhoIds.includes(l.id)).length;
+
+      setCounts({
+        soi: {
+          danhap: soiKho.filter((k) => (Number(k.ton_kho) || 0) > 0).length,
+          kehoach: khSoiPending.length,
+          hoanthanh: soiKho.filter((k) => (Number(k.ton_kho) || 0) <= 0).length,
+        },
+        detmoc: {
+          kehoach: detKeHoach,
+          masoi: detDangDet,
+          dadett: detDaDet,
+          hoanthanh: detHoanThanh,
+          loidet: loiDet,
+          congnodet: detCongNo,
+        },
+        nhuom: {
+          masoinhuom: nhuomNhanMoc,
+          dangnhuom: nhuomDang,
+          xuatgiao: nhuomXuatGiao,
+          hoanthanh: nhuomHoanThanh,
+          loinhuom: loiNhuom,
+          congnonhuom: nhuomCongNo,
+        },
+        khotp: {
+          ton: vaiTpKho.length,
+          kehoach: khoTpGiao,
+          loi: loiChuaPhanLoai + loiDet + loiNhuom,
+        },
+      });
+    } catch {}
+  }, [user]);
+
+  useEffect(() => {
+    void loadCounts();
+    const timer = setInterval(() => { void loadCounts(); }, 15000);
+    const onEvt = () => { void loadCounts(); };
+    if (typeof window !== "undefined") {
+      window.addEventListener("mimin:loi-updated", onEvt);
+      window.addEventListener("mimin:flow-updated", onEvt);
+      window.addEventListener("storage", onEvt);
+    }
+    const ch = sb
+      ? sb
+          .channel("flow-tab-counts-rt")
+          .on("postgres_changes", { event: "*", schema: "public", table: "lenh_det_nhuom" }, () => { void loadCounts(); })
+          .on("postgres_changes", { event: "*", schema: "public", table: "kho" }, () => { void loadCounts(); })
+          .subscribe()
+      : null;
+
+    return () => {
+      clearInterval(timer);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mimin:loi-updated", onEvt);
+        window.removeEventListener("mimin:flow-updated", onEvt);
+        window.removeEventListener("storage", onEvt);
+      }
+      if (ch && sb) sb.removeChannel(ch);
+    };
+  }, [loadCounts]);
+
+  return counts;
+}
+
+export function getSubTabSeenCount(scopeKey: string, tabKey: string, userEmail?: string): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = localStorage.getItem(`mimin_subtab_seen_${userEmail || "anon"}_${scopeKey}_${tabKey}`);
+    return raw ? Number(raw) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function markSubTabSeen(scopeKey: string, tabKey: string, count: number, userEmail?: string) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(`mimin_subtab_seen_${userEmail || "anon"}_${scopeKey}_${tabKey}`, String(count));
+  } catch {}
+}
+
+function SubTabs<T extends string>({ tabs, active, onSelect, activeClass, scopeKey }: {
+  tabs: { k: T; l: string; badge?: number }[]; active: T; onSelect: (k: T) => void; activeClass: string; scopeKey?: string;
 }) {
+  const { user } = useSession();
+  const userEmail = user?.email || "anon";
+  const [seenVersion, setSeenVersion] = useState(0);
+
+  useEffect(() => {
+    if (!scopeKey) return;
+    const activeTab = tabs.find((t) => t.k === active);
+    if (activeTab && typeof activeTab.badge === "number") {
+      const prev = getSubTabSeenCount(scopeKey, String(activeTab.k), userEmail);
+      if (activeTab.badge !== prev) {
+        markSubTabSeen(scopeKey, String(activeTab.k), activeTab.badge, userEmail);
+        setSeenVersion((v) => v + 1);
+      }
+    }
+  }, [active, tabs, scopeKey, userEmail]);
+
+  const handleClick = (k: T, badge?: number) => {
+    if (scopeKey && typeof badge === "number") {
+      markSubTabSeen(scopeKey, String(k), badge, userEmail);
+      setSeenVersion((v) => v + 1);
+    }
+    onSelect(k);
+  };
+
   return (
-    <div className="mb-4 flex flex-wrap sm:flex-nowrap gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
-      {tabs.map(({ k, l }) => (
-        <button key={k as string} onClick={() => onSelect(k)}
-          className={`flex-1 rounded-xl py-2 px-3 text-xs sm:text-sm font-bold transition-all cursor-pointer ${active === k
-            ? `bg-teal-700 text-white shadow-sm ${activeClass ? "" : ""}`
-            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-            }`}>
-          {l}
-        </button>
-      ))}
+    <div data-seen-v={seenVersion} className="mb-4 flex flex-wrap sm:flex-nowrap gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
+      {tabs.map(({ k, l, badge }) => {
+        const count = typeof badge === "number" ? badge : 0;
+        const seen = scopeKey ? getSubTabSeenCount(scopeKey, String(k), userEmail) : count;
+        const hasUnread = count > 0 && count > seen && active !== k;
+        const isAct = active === k;
+        return (
+          <button key={k as string} onClick={() => handleClick(k, badge)}
+            className={`relative flex-1 rounded-xl py-2 px-3 text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${isAct
+              ? `bg-teal-700 text-white shadow-sm ${activeClass ? "" : ""}`
+              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              }`}>
+            <span>{l}</span>
+            {count > 0 && (
+              <span
+                title={hasUnread ? `Có ${count - seen} lệnh mới chuyển đến khâu này — bấm để xem` : `${count} mục`}
+                className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                  hasUnread
+                    ? "bg-rose-500 text-white shadow-sm ring-2 ring-rose-200 animate-pulse"
+                    : isAct
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-200/90 text-slate-700"
+                }`}
+              >
+                <Bell className={`w-2.5 h-2.5 ${hasUnread ? "animate-bounce" : ""}`} />
+                <span>{count}</span>
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -858,19 +1057,67 @@ function matchesHaiDuongLenh(l: any): boolean {
     note.includes("hai duong")
   );
 }
-export function FlowSimple({ user, group, initialStep }: { user: any; group?: "soidet" | "nhuomkho"; initialStep?: MainStep }) {
-  const defaultStep: MainStep = initialStep || (group === "nhuomkho" ? "nhuom" : "soi");
-  const [step, setStep] = useState<MainStep>(defaultStep);
+export type SoiSubTab = "danhap" | "kehoach" | "hoanthanh";
+export type DetSubTab = "kehoach" | "masoi" | "dadett" | "hoanthanh" | "loidet" | "congnodet";
+
+export const SOI_SUB_TABS: Array<{ k: SoiSubTab; l: string }> = [
+  { k: "danhap", l: "🧵 Sợi đã nhập" },
+  { k: "kehoach", l: "📋 Kế hoạch sợi" },
+  { k: "hoanthanh", l: "✅ Sợi đã hoàn thành" },
+];
+
+export const DET_SUB_TABS: Array<{ k: DetSubTab; l: string }> = [
+  { k: "kehoach", l: "🏭 Kế hoạch dệt" },
+  { k: "masoi", l: "🧵 Mã sợi đang dệt" },
+  { k: "dadett", l: "🧶 Mộc đã xuất" },
+  { k: "hoanthanh", l: "✅ Danh sách hoàn thành" },
+  { k: "loidet", l: "🔴 Danh sách lỗi dệt" },
+  { k: "congnodet", l: "💰 Công nợ dệt" },
+];
+
+export function FlowSimple({
+  user,
+  group,
+  initialStep,
+  activeStep,
+  onStepChange,
+  soiSub,
+  onSoiSubChange,
+  detSub,
+  onDetSubChange,
+  hideInnerSubTabs,
+}: {
+  user: any;
+  group?: "soidet" | "nhuomkho";
+  initialStep?: MainStep;
+  activeStep?: MainStep;
+  onStepChange?: (s: MainStep) => void;
+  soiSub?: SoiSubTab;
+  onSoiSubChange?: (s: SoiSubTab) => void;
+  detSub?: DetSubTab;
+  onDetSubChange?: (s: DetSubTab) => void;
+  hideInnerSubTabs?: boolean;
+}) {
+  const tabCounts = useFlowTabCounts(user);
+  const defaultStep: MainStep = activeStep || initialStep || (group === "nhuomkho" ? "nhuom" : "soi");
+  const [internalStep, setInternalStep] = useState<MainStep>(defaultStep);
+  const step = activeStep ?? internalStep;
+  const setStep = (next: MainStep) => {
+    setInternalStep(next);
+    onStepChange?.(next);
+  };
 
   useEffect(() => {
-    if (initialStep) {
-      setStep(initialStep);
+    if (activeStep) {
+      setInternalStep(activeStep);
+    } else if (initialStep) {
+      setInternalStep(initialStep);
     } else if (group === "nhuomkho") {
-      setStep((prev) => (prev === "nhuom" || prev === "khotp" ? prev : "nhuom"));
+      setInternalStep((prev) => (prev === "nhuom" || prev === "khotp" ? prev : "nhuom"));
     } else if (group === "soidet") {
-      setStep((prev) => (prev === "soi" || prev === "detmoc" ? prev : "soi"));
+      setInternalStep((prev) => (prev === "soi" || prev === "detmoc" ? prev : "soi"));
     }
-  }, [group, initialStep]);
+  }, [group, initialStep, activeStep]);
 
   const visibleSteps = group === "soidet"
     ? MAIN_STEPS.filter((s) => s.k === "soi" || s.k === "detmoc")
@@ -920,10 +1167,27 @@ export function FlowSimple({ user, group, initialStep }: { user: any; group?: "s
       {/* Thanh bộ lọc & tra cứu xuyên suốt toàn quy trình Sợi - Dệt - Nhuộm */}
       <FlowSearchFilterBar />
 
-      {step === "soi" && <SoiPanel user={user} onGoToDetMoc={() => setStep("detmoc")} />}
-      {step === "detmoc" && <DetMocPanel user={user} />}
-      {step === "nhuom" && <NhuomPanel user={user} />}
-      {step === "khotp" && <KhoTPPanel />}
+      {step === "soi" && (
+        <SoiPanel
+          user={user}
+          onGoToDetMoc={() => setStep("detmoc")}
+          controlledSub={soiSub}
+          onSubChange={onSoiSubChange}
+          hideSubTabs={hideInnerSubTabs}
+          counts={tabCounts.soi}
+        />
+      )}
+      {step === "detmoc" && (
+        <DetMocPanel
+          user={user}
+          controlledSub={detSub}
+          onSubChange={onDetSubChange}
+          hideSubTabs={hideInnerSubTabs}
+          counts={tabCounts.detmoc}
+        />
+      )}
+      {step === "nhuom" && <NhuomPanel user={user} counts={tabCounts.nhuom} />}
+      {step === "khotp" && <KhoTPPanel counts={tabCounts.khotp} />}
     </div>
   );
 }
@@ -1230,18 +1494,36 @@ function FlowSearchFilterBar() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 1. SỢI PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-function SoiPanel({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => void }) {
-  const [sub, setSub] = useState<"danhap" | "kehoach" | "hoanthanh">("danhap");
+function SoiPanel({
+  user,
+  onGoToDetMoc,
+  controlledSub,
+  onSubChange,
+  hideSubTabs,
+  counts,
+}: {
+  user: any;
+  onGoToDetMoc?: () => void;
+  controlledSub?: SoiSubTab;
+  onSubChange?: (s: SoiSubTab) => void;
+  hideSubTabs?: boolean;
+  counts?: FlowTabCounts["soi"];
+}) {
+  const [internalSub, setInternalSub] = useState<SoiSubTab>("danhap");
+  const sub = controlledSub ?? internalSub;
+  const setSub = (next: SoiSubTab) => {
+    setInternalSub(next);
+    onSubChange?.(next);
+  };
   return (
     <div>
-      <SubTabs
-        tabs={[
-          { k: "danhap" as const, l: "🧵 Sợi đã nhập" },
-          { k: "kehoach" as const, l: "📋 Kế hoạch sợi" },
-          { k: "hoanthanh" as const, l: "✅ Sợi đã hoàn thành" },
-        ]}
-        active={sub} onSelect={setSub} activeClass="text-blue-700"
-      />
+      {!hideSubTabs && (
+        <SubTabs
+          scopeKey="soi"
+          tabs={SOI_SUB_TABS.map((t) => ({ ...t, badge: counts?.[t.k] ?? 0 }))}
+          active={sub} onSelect={setSub} activeClass="text-blue-700"
+        />
+      )}
       {sub === "danhap" && <SoiNhapKho user={user} onGoToDetMoc={onGoToDetMoc} />}
       {sub === "kehoach" && <SoiKeHoach user={user} />}
       {sub === "hoanthanh" && <SoiHoanThanhTab />}
@@ -2696,22 +2978,35 @@ function PhieuXuatMocViewModal({
   );
 }
 
-function DetMocPanel({ user }: { user: any }) {
-  const [sub, setSub] = useState<"kehoach" | "masoi" | "dadett" | "hoanthanh" | "loidet" | "congnodet">("kehoach");
+function DetMocPanel({
+  user,
+  controlledSub,
+  onSubChange,
+  hideSubTabs,
+  counts,
+}: {
+  user: any;
+  controlledSub?: DetSubTab;
+  onSubChange?: (s: DetSubTab) => void;
+  hideSubTabs?: boolean;
+  counts?: FlowTabCounts["detmoc"];
+}) {
+  const [internalSub, setInternalSub] = useState<DetSubTab>("kehoach");
+  const sub = controlledSub ?? internalSub;
+  const setSub = (next: DetSubTab) => {
+    setInternalSub(next);
+    onSubChange?.(next);
+  };
   const [prefillSoi, setPrefillSoi] = useState<{ sku: string; tonKho: number } | null>(null);
   return (
     <div>
-      <SubTabs
-        tabs={[
-          { k: "kehoach" as const, l: "🏭 Kế hoạch dệt" },
-          { k: "masoi" as const, l: "🧵 Mã sợi đang dệt" },
-          { k: "dadett" as const, l: "🧶 Mộc đã xuất" },
-          { k: "hoanthanh" as const, l: "✅ Danh sách hoàn thành" },
-          { k: "loidet" as const, l: "🔴 Danh sách lỗi dệt" },
-          { k: "congnodet" as const, l: "💰 Công nợ dệt" },
-        ]}
-        active={sub} onSelect={setSub} activeClass="text-violet-700"
-      />
+      {!hideSubTabs && (
+        <SubTabs
+          scopeKey="detmoc"
+          tabs={DET_SUB_TABS.map((t) => ({ ...t, badge: counts?.[t.k] ?? 0 }))}
+          active={sub} onSelect={setSub} activeClass="text-violet-700"
+        />
+      )}
       {sub === "kehoach" && (
         <DetKeHoach
           user={user}
@@ -6382,19 +6677,20 @@ function DetMocHoanThanhTab({ user }: { user?: any }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 3. NHUỘM VẢI PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-function NhuomPanel({ user }: { user: any }) {
+function NhuomPanel({ user, counts }: { user: any; counts?: FlowTabCounts["nhuom"] }) {
   const [sub, setSub] = useState<"danhmucmau" | "masoinhuom" | "dangnhuom" | "xuatgiao" | "hoanthanh" | "loinhuom" | "congnonhuom">("danhmucmau");
   return (
     <div>
       <SubTabs
+        scopeKey="nhuom"
         tabs={[
           { k: "danhmucmau" as const, l: "🎨 Danh mục mã màu vải" },
-          { k: "masoinhuom" as const, l: "📦 Đã nhận mộc" },
-          { k: "dangnhuom" as const, l: "🎨 Lệnh đang nhuộm" },
-          { k: "xuatgiao" as const, l: "🚚 Xuất phiếu giao hàng" },
-          { k: "hoanthanh" as const, l: "✅ Đã hoàn thành" },
-          { k: "loinhuom" as const, l: "🟠 Danh sách lỗi nhuộm" },
-          { k: "congnonhuom" as const, l: "💰 Công nợ nhuộm" },
+          { k: "masoinhuom" as const, l: "📦 Đã nhận mộc", badge: counts?.masoinhuom ?? 0 },
+          { k: "dangnhuom" as const, l: "🎨 Lệnh đang nhuộm", badge: counts?.dangnhuom ?? 0 },
+          { k: "xuatgiao" as const, l: "🚚 Xuất phiếu giao hàng", badge: counts?.xuatgiao ?? 0 },
+          { k: "hoanthanh" as const, l: "✅ Đã hoàn thành", badge: counts?.hoanthanh ?? 0 },
+          { k: "loinhuom" as const, l: "🟠 Danh sách lỗi nhuộm", badge: counts?.loinhuom ?? 0 },
+          { k: "congnonhuom" as const, l: "💰 Công nợ nhuộm", badge: counts?.congnonhuom ?? 0 },
         ]}
         active={sub} onSelect={setSub} activeClass="text-rose-700"
       />
@@ -9725,15 +10021,16 @@ function LenhHoanThanh({ user }: { user: any }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 4. KHO VẢI TP PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-function KhoTPPanel() {
+function KhoTPPanel({ counts }: { counts?: FlowTabCounts["khotp"] }) {
   const [sub, setSub] = useState<"ton" | "kehoach" | "loi">("ton");
   return (
     <div>
       <SubTabs
+        scopeKey="khotp"
         tabs={[
-          { k: "ton" as const, l: "🎁 Kho vải TP" },
-          { k: "kehoach" as const, l: "🚚 Nhuộm giao vải TP" },
-          { k: "loi" as const, l: "⚠️ Danh sách ghi nhận lỗi" },
+          { k: "ton" as const, l: "🎁 Kho vải TP", badge: counts?.ton ?? 0 },
+          { k: "kehoach" as const, l: "🚚 Nhuộm giao vải TP", badge: counts?.kehoach ?? 0 },
+          { k: "loi" as const, l: "⚠️ Danh sách ghi nhận lỗi", badge: counts?.loi ?? 0 },
         ]}
         active={sub} onSelect={setSub} activeClass="text-emerald-700"
       />
