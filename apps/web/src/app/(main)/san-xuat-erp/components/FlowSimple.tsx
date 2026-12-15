@@ -1231,6 +1231,88 @@ function matchesHaiDuongLenh(l: any): boolean {
     note.includes("hai duong")
   );
 }
+
+function matchesThaiThanhLenh(l: any): boolean {
+  if (!l) return false;
+  const nccId = String(l.ncc_nhuom_id || "").toUpperCase();
+  const ten = String(l.ten_ncc_nhuom || l.xuong_nhuom || "").toLowerCase();
+  const note = String(l.ghi_chu || "").toLowerCase();
+  return (
+    nccId === "NCC-004" ||
+    ten.includes("thái thành") ||
+    ten.includes("thai thanh") ||
+    ten.includes("tân thái thành") ||
+    note.includes("thái thành") ||
+    note.includes("thai thanh")
+  );
+}
+
+/**
+ * Quyền xoá lệnh theo đúng khâu hiện tại & đúng user nhà cung cấp phụ trách:
+ * - Khâu Dệt: chỉ xoá được khi lệnh đang nằm ở khâu Dệt (Dang_det / Da_det) và thuộc NCC Dệt đó (hoặc Admin).
+ * - Khâu Nhuộm: chỉ xoá được khi lệnh đang nằm ở khâu Nhuộm (Dang_nhuom, hoặc lô nhập mộc NCC trực tiếp) và thuộc NCC Nhuộm đó (hoặc Admin).
+ * - Khâu khác / NCC khác KHÔNG thể xoá được.
+ */
+function canUserDeleteLenhAtStage(
+  user: any,
+  lenh: LenhDN | null | undefined,
+  currentStage: "det" | "nhuom"
+): boolean {
+  if (!user || !lenh) return false;
+  const isHaiDuong = isHaiDuongUser(user);
+  const isThaiThanh = isThaiThanhUser(user);
+  const isFullAdmin = user.role === "admin" && !isHaiDuong && !isThaiThanh;
+  if (isFullAdmin) return true;
+
+  const st = String(lenh.trang_thai || "");
+  const isDirectMoc = String(lenh.ma_lo_soi || "").trim().toUpperCase().startsWith("MOCNCC-");
+
+  if (currentStage === "det") {
+    const inDetStage = st === "Dang_det" || st === "Da_det";
+    if (!inDetStage) return false;
+    if (isHaiDuong) return matchesHaiDuongLenh(lenh);
+    if (isThaiThanh) return false;
+    // Các tài khoản NCC dệt khác: khớp mã NCC / tên xưởng dệt
+    const uCode = String(user.maNV || user.ma_nv || "").trim().toUpperCase();
+    const uName = String(user.name || "").trim().toLowerCase();
+    const detCode = String(lenh.ncc_det_id || "").trim().toUpperCase();
+    const detName = String(lenh.ten_ncc_det || lenh.xuong_det || "").trim().toLowerCase();
+    if (uCode && detCode && uCode === detCode) return true;
+    if (uName && detName && (detName.includes(uName) || uName.includes(detName))) return true;
+    return false;
+  }
+
+  // currentStage === "nhuom"
+  const inNhuomStage = st === "Dang_nhuom" || (st === "Da_det" && isDirectMoc);
+  if (!inNhuomStage) return false;
+  if (isThaiThanh) return matchesThaiThanhLenh(lenh);
+  if (isHaiDuong) return false;
+  const uCode = String(user.maNV || user.ma_nv || "").trim().toUpperCase();
+  const uName = String(user.name || "").trim().toLowerCase();
+  const nhuomCode = String(lenh.ncc_nhuom_id || "").trim().toUpperCase();
+  const nhuomName = String(lenh.ten_ncc_nhuom || lenh.xuong_nhuom || "").trim().toLowerCase();
+  if (uCode && nhuomCode && uCode === nhuomCode) return true;
+  if (uName && nhuomName && (nhuomName.includes(uName) || uName.includes(nhuomName))) return true;
+  return false;
+}
+
+function canUserDeleteSkuAtStage(
+  user: any,
+  matchedLenhs: LenhDN[],
+  currentStage: "det" | "nhuom"
+): boolean {
+  if (!user) return false;
+  const isHaiDuong = isHaiDuongUser(user);
+  const isThaiThanh = isThaiThanhUser(user);
+  const isFullAdmin = user.role === "admin" && !isHaiDuong && !isThaiThanh;
+  if (isFullAdmin) return true;
+
+  if (matchedLenhs.length === 0) {
+    if (currentStage === "det") return isHaiDuong;
+    return isThaiThanh;
+  }
+  return matchedLenhs.every((l) => canUserDeleteLenhAtStage(user, l, currentStage));
+}
 export type SoiSubTab = "danhap" | "kehoach" | "hoanthanh";
 export type DetSubTab = "kehoach" | "masoi" | "dadett" | "hoanthanh" | "loidet" | "congnodet";
 export type NhuomSubTab = "danhmucmau" | "masoinhuom" | "dangnhuom" | "xuatgiao" | "hoanthanh" | "loinhuom" | "congnonhuom";
@@ -3361,6 +3443,7 @@ function MaSoiChiTietModal({
   onRefresh?: () => void | Promise<void>;
   onClose: () => void;
 }) {
+  const { user } = useSession();
   const { list: nccList } = useNhaCungCap();
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
 
@@ -4259,19 +4342,21 @@ function MaSoiChiTietModal({
                         <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
                           {l.trang_thai !== "Hoan_thanh" && !nhuomDoneIds[l.id] && (
                             <>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const ok = await deleteLenhDetNhuomClean(l.id);
-                                  if (ok) {
-                                    toast.success(`Đã xoá lệnh ${l.id}`);
-                                    if (onRefresh) await onRefresh();
-                                  }
-                                }}
-                                className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-                              >
-                                🗑️ Xoá lệnh
-                              </button>
+                              {canUserDeleteLenhAtStage(user, l, mode) && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const ok = await deleteLenhDetNhuomClean(l.id);
+                                    if (ok) {
+                                      toast.success(`Đã xoá lệnh ${l.id}`);
+                                      if (onRefresh) await onRefresh();
+                                    }
+                                  }}
+                                  className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                                >
+                                  🗑️ Xoá lệnh
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openEditColor(l)}
@@ -4746,22 +4831,28 @@ function MaSoiChiTietModal({
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={savingColor}
-                onClick={async () => {
-                  const targetId = editingColorLenh.id;
-                  const ok = await deleteLenhDetNhuomClean(targetId);
-                  if (ok) {
-                    toast.success(`Đã xoá lệnh ${targetId}`);
-                    setEditingColorLenh(null);
-                    if (onRefresh) await onRefresh();
-                  }
-                }}
-                className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
-              >
-                🗑️ Xoá lệnh này
-              </button>
+              {canUserDeleteLenhAtStage(user, editingColorLenh, mode) ? (
+                <button
+                  type="button"
+                  disabled={savingColor}
+                  onClick={async () => {
+                    const targetId = editingColorLenh.id;
+                    const ok = await deleteLenhDetNhuomClean(targetId);
+                    if (ok) {
+                      toast.success(`Đã xoá lệnh ${targetId}`);
+                      setEditingColorLenh(null);
+                      if (onRefresh) await onRefresh();
+                    }
+                  }}
+                  className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                >
+                  🗑️ Xoá lệnh này
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400 italic">
+                  Chỉ nhà cung cấp đúng khâu hiện tại mới có quyền xoá
+                </span>
+              )}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -4962,6 +5053,7 @@ function MaSoiDangDetTab({
   onJumpCompleted?: () => void;
   onCreateNextOrder?: (sku: string, tonKho: number) => void;
 }) {
+  const { user } = useSession();
   const [khoSoi, setKhoSoi] = useState<KhoItem[]>([]);
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [gds, setGds] = useState<Array<{ ma_vt: string; loai: string; so_luong: number }>>([]);
@@ -5034,6 +5126,10 @@ function MaSoiDangDetTab({
     if (!sb) return;
     const skuUpper = r.sku.trim().toUpperCase();
     const matched = getMatchedLenhsForSku(skuUpper);
+    if (!canUserDeleteSkuAtStage(user, matched, "nhuom")) {
+      toast.error("Chỉ nhà cung cấp Nhuộm phụ trách khi lệnh đang ở khâu Nhuộm mới có quyền xoá.");
+      return;
+    }
     const hasKhoRow = khoSoi.some((k) => String(k.sku || "").trim().toUpperCase() === skuUpper);
     const msg = `Xoá mã "${r.sku}" (${r.tenSoi})?\n\nThao tác này sẽ xoá ${matched.length} lệnh sản xuất liên quan (công nợ & màu nhuộm)${hasKhoRow ? " và bản ghi tồn kho sợi" : ""}. Không thể hoàn tác.`;
     if (!window.confirm(msg)) return;
@@ -5069,15 +5165,26 @@ function MaSoiDangDetTab({
 
   useEffect(() => { void load(); }, [load]);
 
+  const getDetMatchedLenhs = useCallback(
+    (skuRaw: string) => {
+      const skuUpper = skuRaw.trim().toUpperCase();
+      return lenhs.filter((l) =>
+        String(l.ma_lo_soi || "")
+          .split(",")
+          .map((s) => s.trim().toUpperCase())
+          .includes(skuUpper)
+      );
+    },
+    [lenhs]
+  );
+
   const handleDeleteDetSku = async (r: { sku: string; tenSoi: string }) => {
     if (!sb) return;
-    const skuUpper = r.sku.trim().toUpperCase();
-    const matched = lenhs.filter((l) =>
-      String(l.ma_lo_soi || "")
-        .split(",")
-        .map((s) => s.trim().toUpperCase())
-        .includes(skuUpper)
-    );
+    const matched = getDetMatchedLenhs(r.sku);
+    if (!canUserDeleteSkuAtStage(user, matched, "det")) {
+      toast.error("Chỉ nhà cung cấp Dệt phụ trách khi lệnh còn ở khâu Dệt mới có quyền xoá.");
+      return;
+    }
     const msg = `Xoá mã sợi "${r.sku}" (${r.tenSoi})?\n\nThao tác này sẽ xoá mã sợi khỏi kho, ${matched.length} lệnh sản xuất liên quan và lịch sử giao dịch của mã sợi này. Không thể hoàn tác.`;
     if (!window.confirm(msg)) return;
 
@@ -5346,14 +5453,16 @@ function MaSoiDangDetTab({
                   >
                     Xem chi tiết mã sợi
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
-                    className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition cursor-pointer"
-                    title="Xoá mã sợi này"
-                  >
-                    🗑️ Xoá
-                  </button>
+                  {canUserDeleteSkuAtStage(user, getDetMatchedLenhs(r.sku), "det") && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
+                      className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition cursor-pointer"
+                      title="Xoá mã sợi này"
+                    >
+                      🗑️ Xoá
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -5452,14 +5561,16 @@ function MaSoiDangDetTab({
                         >
                           Xem chi tiết
                         </button>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
-                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                          title="Xoá mã sợi này"
-                        >
-                          Xoá
-                        </button>
+                        {canUserDeleteSkuAtStage(user, getDetMatchedLenhs(r.sku), "det") && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                            title="Xoá mã sợi này"
+                          >
+                            Xoá
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -9403,6 +9514,7 @@ function NhuomXuatKhoGiaoHangTab() {
 }
 
 function MaSoiDangNhuomTab() {
+  const { user } = useSession();
   const [khoSoi, setKhoSoi] = useState<KhoItem[]>([]);
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [loading, setLoading] = useState(true);
@@ -9474,6 +9586,10 @@ function MaSoiDangNhuomTab() {
     if (!sb) return;
     const skuUpper = r.sku.trim().toUpperCase();
     const matched = getMatchedLenhsForSku(skuUpper);
+    if (!canUserDeleteSkuAtStage(user, matched, "nhuom")) {
+      toast.error("Chỉ nhà cung cấp Nhuộm phụ trách khi lệnh đang ở khâu Nhuộm mới có quyền xoá.");
+      return;
+    }
     const hasKhoRow = khoSoi.some((k) => String(k.sku || "").trim().toUpperCase() === skuUpper);
     const msg = `Xoá mã "${r.sku}" (${r.tenSoi})?\n\nThao tác này sẽ xoá ${matched.length} lệnh sản xuất liên quan (công nợ & màu nhuộm)${hasKhoRow ? " và bản ghi tồn kho sợi" : ""}. Không thể hoàn tác.`;
     if (!window.confirm(msg)) return;
@@ -9743,14 +9859,16 @@ function MaSoiDangNhuomTab() {
                   >
                     ✏️ Sửa
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
-                    className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition"
-                    title="Xoá mã sợi & lệnh liên quan"
-                  >
-                    🗑️ Xoá
-                  </button>
+                  {canUserDeleteSkuAtStage(user, getMatchedLenhsForSku(r.sku.trim().toUpperCase()), "nhuom") && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
+                      className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition"
+                      title="Xoá mã sợi & lệnh liên quan"
+                    >
+                      🗑️ Xoá
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -9861,14 +9979,16 @@ function MaSoiDangNhuomTab() {
                         >
                           Sửa
                         </button>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
-                          className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
-                          title="Xoá"
-                        >
-                          Xoá
-                        </button>
+                        {canUserDeleteSkuAtStage(user, getMatchedLenhsForSku(r.sku.trim().toUpperCase()), "nhuom") && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                            title="Xoá"
+                          >
+                            Xoá
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
