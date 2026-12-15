@@ -38,6 +38,7 @@ import {
 } from "@/lib/permissions";
 import { logAudit } from "@/lib/audit-log";
 import { authFetch } from "@/lib/auth-fetch";
+import { isAuthExpiredError, updateAdminUser } from "@/lib/admin-users-client";
 import { supabase, supabaseUpsert, isSupabaseEnabled } from "@/lib/supabase/client";
 import { useState as useReactState } from "react";
 type Matrix = Record<Role, Record<Module, string>>;
@@ -1078,11 +1079,7 @@ function UserRoleManager({
       if (isSupabaseEnabled && supabase) {
         const existing = users.find(account => account.email === email);
         if (existing) {
-          const response = await authFetch(`/api/admin/users/${encodeURIComponent(existing.id)}`, {
-            method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: newRole }),
-          });
-          const result = await response.json();
-          if (!response.ok || result.error) throw new Error(result.error || "Không lưu được vai trò");
+          await updateAdminUser(existing.id, { role: newRole });
         } else {
           throw new Error("Không tìm thấy tài khoản");
         }
@@ -1090,9 +1087,11 @@ function UserRoleManager({
         throw new Error("Chưa kết nối dữ liệu tài khoản");
       }
       setUsers(users.map((u) => (u.email === email ? { ...u, role: newRole } : u)));
-      toast.success(`Đã đổi role ${email} → ${newRole}`);
+      toast.success(`Đã đổi role ${email} → ${ROLE_LABELS[newRole] || newRole}`);
     } catch (e) {
-      toast.error(`Lỗi: ${(e as Error).message}`);
+      toast.error(`Lỗi: ${(e as Error).message}`, isAuthExpiredError(e)
+        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = "/login/"; } } }
+        : undefined);
     } finally {
       setSavingUser(null);
     }

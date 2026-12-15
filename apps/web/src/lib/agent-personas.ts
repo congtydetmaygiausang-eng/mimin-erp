@@ -232,10 +232,15 @@ export const DEFAULT_AGENT_BY_ROLE: Record<string, AgentIdV6> = {
   content: "mavis",
   partner: "vy",
   cutting: "minh",
+  cutting_staff: "minh",
   printing: "minh",
   buttoning: "minh",
+  buttoning_staff: "minh",
   ironing: "minh",
+  ironing_staff: "minh",
   packaging: "minh",
+  packaging_staff: "minh",
+  folding_staff: "minh",
 };
 
 export function getDefaultAgentIdForRole(role: string | undefined): AgentIdV6 {

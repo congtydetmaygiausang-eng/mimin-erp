@@ -5,7 +5,33 @@
 
 import { isSupabaseEnabled, supabase } from "./supabase/client";
 
-export type Role = "admin" | "admin_restricted" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "content" | "partner" | "supplier" | "workshop_customer" | "buyer_customer" | "cutting" | "printing" | "buttoning" | "ironing" | "packaging" | "attendance" | "sales" | "outsource_checker";
+export type Role =
+  | "admin"
+  | "admin_restricted"
+  | "planner"
+  | "warehouse"
+  | "sewing"
+  | "qc"
+  | "finishing"
+  | "accountant"
+  | "content"
+  | "partner"
+  | "supplier"
+  | "workshop_customer"
+  | "buyer_customer"
+  | "cutting"
+  | "cutting_staff"
+  | "printing"
+  | "buttoning"
+  | "buttoning_staff"
+  | "ironing"
+  | "ironing_staff"
+  | "packaging"
+  | "packaging_staff"
+  | "folding_staff"
+  | "attendance"
+  | "sales"
+  | "outsource_checker";
 export type Action = "view" | "create" | "edit" | "delete";
 
 export type Module =
@@ -75,10 +101,15 @@ export const ROLE_LABELS: Record<Role, string> = {
   workshop_customer: "Khách hàng xưởng",
   buyer_customer: "Khách mua hàng",
   cutting: "Tổ trưởng cắt",
+  cutting_staff: "Nhân viên xưởng cắt",
   printing: "Tổ trưởng in thêu",
   buttoning: "Tổ trưởng khuy nút",
+  buttoning_staff: "Nhân viên khuy nút",
   ironing: "Tổ trưởng ủi",
+  ironing_staff: "Nhân viên ủi",
   packaging: "Tổ trưởng đóng gói",
+  packaging_staff: "Nhân viên đóng gói",
+  folding_staff: "Nhân viên gấp xếp",
   attendance: "Nhân viên Chấm công",
   sales: "Nhân viên Bán hàng",
   outsource_checker: "Kiểm đếm Gia công",
@@ -99,10 +130,15 @@ export const ROLE_COLORS: Record<Role, string> = {
   workshop_customer: "from-blue-500 to-cyan-500",
   buyer_customer: "from-orange-500 to-amber-500",
   cutting: "from-red-500 to-orange-500",
+  cutting_staff: "from-rose-400 to-orange-400",
   printing: "from-indigo-500 to-blue-500",
   buttoning: "from-teal-500 to-emerald-500",
+  buttoning_staff: "from-teal-400 to-cyan-500",
   ironing: "from-orange-500 to-yellow-500",
+  ironing_staff: "from-amber-400 to-yellow-500",
   packaging: "from-stone-500 to-neutral-500",
+  packaging_staff: "from-emerald-500 to-green-600",
+  folding_staff: "from-lime-500 to-emerald-500",
   attendance: "from-teal-500 to-cyan-500",
   sales: "from-emerald-500 to-teal-600",
   outsource_checker: "from-emerald-600 to-teal-700",
@@ -434,6 +470,27 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "rcu",
     "thu-chi": "rcud",
   },
+  // Nhân viên từng bộ phận: mặc định chỉ vào đúng khâu phụ trách + Chấm công (admin bật thêm trong Phân quyền tùy chỉnh nếu cần)
+  cutting_staff: {
+    "to-cat": "rcu",
+    "cham-cong": "rcu",
+  },
+  buttoning_staff: {
+    "to-khuy-nut": "rcu",
+    "cham-cong": "rcu",
+  },
+  ironing_staff: {
+    "to-ui": "rcu",
+    "cham-cong": "rcu",
+  },
+  packaging_staff: {
+    "to-dong-goi": "rcu",
+    "cham-cong": "rcu",
+  },
+  folding_staff: {
+    "to-dong-goi": "rcu",
+    "cham-cong": "rcu",
+  },
   // Accountant (kế toán): CRUD bảng lương, công nợ, NCC, xem báo cáo
   accountant: {
     "dashboard": "r",
@@ -666,10 +723,15 @@ const INTERNAL_ATTENDANCE_ROLES: Role[] = [
   "accountant",
   "content",
   "cutting",
+  "cutting_staff",
   "printing",
   "buttoning",
+  "buttoning_staff",
   "ironing",
+  "ironing_staff",
   "packaging",
+  "packaging_staff",
+  "folding_staff",
   "attendance",
   "sales",
   "outsource_checker",
@@ -780,7 +842,18 @@ export async function saveCustomMatrix(matrix: PermissionMatrix): Promise<{ sync
   try {
     const normalized = cacheMatrix(matrix);
     if (isSupabaseEnabled && supabase) {
-      const { data: sessionData } = await supabase.auth.getSession();
+      let { data: sessionData } = await supabase.auth.getSession();
+      const session = sessionData.session;
+      const isStale =
+        !session?.access_token ||
+        (typeof session.expires_at === "number" &&
+          session.expires_at * 1000 < Date.now() + 60_000);
+      if (isStale) {
+        const refreshed = await supabase.auth.refreshSession().catch(() => null);
+        if (refreshed?.data) {
+          sessionData = { session: refreshed.data.session };
+        }
+      }
       if (!sessionData.session) {
         return {
           synced: false,
@@ -888,7 +961,7 @@ export function getFullMatrix(): Record<Role, Partial<Record<Module, string>>> {
 
 export const ALL_ROLES: Role[] = [
   "admin", "admin_restricted", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "supplier", "workshop_customer", "buyer_customer",
-  "cutting", "printing", "buttoning", "ironing", "packaging", "attendance", "sales", "outsource_checker"
+  "cutting", "cutting_staff", "printing", "buttoning", "buttoning_staff", "ironing", "ironing_staff", "packaging", "packaging_staff", "folding_staff", "attendance", "sales", "outsource_checker"
 ];
 
 /** Tuyến mặc định sau khi đăng nhập hoặc quay về trang chính theo vai trò. */
@@ -899,7 +972,13 @@ export function getDefaultLandingRoute(role?: string | null): string {
   if (role === "admin_restricted" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/";
   if (role === "outsource_checker" && canView(role, "kiem-dem-gia-cong")) return "/kiem-dem-gia-cong/";
   if (canView(role, "dashboard")) return "/dashboard/";
-  if (canView(role, "cham-cong")) return "/cham-cong/";
+  const departmentStaffRoles = new Set<string>([
+    "cutting_staff",
+    "buttoning_staff",
+    "ironing_staff",
+    "packaging_staff",
+    "folding_staff",
+  ]);
   const fallbackRoutes: ReadonlyArray<readonly [Module, string]> = [
     ["soi-det-nhuom", "/san-xuat-erp/"],
     ["to-cat", "/to-cat-work/"],
@@ -912,6 +991,12 @@ export function getDefaultLandingRoute(role?: string | null): string {
     ["kiem-tra-chat-luong", "/qc/"],
     ["kho-thanh-pham", "/kho-thanh-pham/"],
   ];
+  if (departmentStaffRoles.has(role)) {
+    for (const [mod, href] of fallbackRoutes) {
+      if (canView(role, mod)) return href;
+    }
+  }
+  if (canView(role, "cham-cong")) return "/cham-cong/";
   for (const [mod, href] of fallbackRoutes) {
     if (canView(role, mod)) return href;
   }

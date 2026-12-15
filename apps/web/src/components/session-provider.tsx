@@ -258,7 +258,11 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
           console.warn("[session] Lỗi đọc session Supabase (do server Unhealthy/mạng chậm):", error.message);
           return; // Giữ nguyên phiên local, không xóa!
         }
-        if (!data.session) {
+        const isSessionStale =
+          !data.session ||
+          (typeof data.session.expires_at === "number" &&
+            data.session.expires_at * 1000 < Date.now() + 60_000);
+        if (isSessionStale) {
           // Chỉ thử refresh nếu session là từ Supabase Auth GoTrue
           if (currentUserSource === "supabase") {
             try {

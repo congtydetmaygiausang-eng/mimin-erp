@@ -39,7 +39,7 @@ import { findUserByEmail, findUserByMaNV } from "./users";
 import { USER_ACCOUNTS_SECURE } from "./user-accounts-secure";
 import { verifyPasswordHash } from "./password-hash";
 import { getModuleForPath } from "./route-permissions";
-import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, ALL_MODULES, type Role } from "./permissions";
+import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, ALL_MODULES, ALL_ROLES, ROLE_LABELS, type Role } from "./permissions";
 
 const TS = "2026-11-12T00:00:00.000Z";
 
@@ -886,4 +886,47 @@ test("ctyhaiduong@mimin.vn (supplier · xuong-det) CHI duoc xem & thao tac San x
     assert.equal(healed.supplier[mod], "", `healed supplier[${mod}] phai rong`);
     assert.equal(healed.admin_restricted[mod], "", `healed admin_restricted[${mod}] phai rong`);
   }
+});
+
+test("5 vai tro nhan vien bo phan moi co nhan dung, phan quyen dung bo phan + cham cong va auto-heal tu DB", () => {
+  const expectedRoles: Array<{
+    role: Role;
+    label: string;
+    deptModule: "to-cat" | "to-khuy-nut" | "to-ui" | "to-dong-goi";
+    landingPath: string;
+  }> = [
+    { role: "cutting_staff", label: "Nhân viên xưởng cắt", deptModule: "to-cat", landingPath: "/to-cat-work" },
+    { role: "buttoning_staff", label: "Nhân viên khuy nút", deptModule: "to-khuy-nut", landingPath: "ui-khuy-nut" },
+    { role: "ironing_staff", label: "Nhân viên ủi", deptModule: "to-ui", landingPath: "/ui-ui" },
+    { role: "packaging_staff", label: "Nhân viên đóng gói", deptModule: "to-dong-goi", landingPath: "/ui-dong-goi" },
+    { role: "folding_staff", label: "Nhân viên gấp xếp", deptModule: "to-dong-goi", landingPath: "/ui-dong-goi" },
+  ];
+
+  const staleMatrix = structuredClone(getEffectivePermissions());
+  for (const item of expectedRoles) {
+    assert.equal(ALL_ROLES.includes(item.role), true, `${item.role} phai nam trong ALL_ROLES`);
+    assert.equal(ROLE_LABELS[item.role], item.label);
+    assert.deepEqual([...getAccessibleModules(item.role)].sort(), ["cham-cong", item.deptModule].sort());
+    assert.equal(canView(item.role, item.deptModule), true);
+    assert.equal(canEdit(item.role, item.deptModule), true);
+    assert.equal(canView(item.role, "cham-cong"), true);
+    assert.equal(canView(item.role, "thu-chi"), false);
+    assert.equal(canView(item.role, "bang-luong"), false);
+    assert.equal(canView(item.role, "dashboard"), false);
+    assert.equal(
+      getDefaultLandingRoute(item.role).replace(/\/$/, ""),
+      item.landingPath.startsWith("/") ? item.landingPath : `/${item.landingPath}`
+    );
+
+    delete (staleMatrix as Record<string, unknown>)[item.role];
+  }
+
+  const healed = normalizeMatrix(staleMatrix);
+  assert.equal(healed.cutting_staff["to-cat"], "rcu");
+  assert.equal(healed.cutting_staff["cham-cong"], "rcu");
+  assert.equal(healed.buttoning_staff["to-khuy-nut"], "rcu");
+  assert.equal(healed.ironing_staff["to-ui"], "rcu");
+  assert.equal(healed.packaging_staff["to-dong-goi"], "rcu");
+  assert.equal(healed.folding_staff["to-dong-goi"], "rcu");
+  assert.equal(healed.folding_staff["cham-cong"], "rcu");
 });
