@@ -68,6 +68,26 @@ test("buildMentionCandidates o khau khuy-nut map dung NV-012 tu directoryUsers v
   assert.equal(candidates.some((c) => c.name.includes("Xưởng In Bảo Ngân")), false);
 });
 
+test("buildMentionCandidates loai bo ma gia dinh XUONG_NHA va Xuong nha khoi tag phu trach", () => {
+  const candidates = buildMentionCandidates({
+    lc: {
+      ...MOCK_LC,
+      phuTrachCat: "XUONG_NHA",
+      phuTrachSX: "Xưởng nhà",
+      phanCong: [
+        { id: "cat", tenCongDoan: "Cắt", nguoiMa: "XUONG_NHA", nguoiTen: "XUONG_NHA" },
+        { id: "in_theu", tenCongDoan: "In / Thêu", nguoiMa: "NV-999", nguoiTen: "Nguyễn Hoàng Giang" },
+      ],
+    } as any,
+    stage: "lenh-cat",
+    directoryUsers: [
+      { id: "u-giang", email: "giang@mimin.vn", name: "Nguyễn Hoàng Giang", maNV: "NV-999", isActive: true },
+    ],
+  });
+  assert.equal(candidates.some((c) => c.name.includes("XUONG_NHA") || c.name === "Xưởng nhà"), false);
+  assert.equal(candidates.some((c) => c.name === "Nguyễn Hoàng Giang"), true);
+});
+
 test("extractUniqueMentions chi giu lai @tag co mat trong noi dung va khong trung lap", () => {
   const picked = [
     { key: "k1", userId: "u1", email: "khuong@mimin.vn", maNV: "NV-020", name: "Lê Hoàng Khương" },

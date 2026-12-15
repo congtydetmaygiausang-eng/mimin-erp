@@ -303,7 +303,18 @@ export function buildMentionCandidates(params: {
     flags: { isStageOwner?: boolean; isOrderOwner?: boolean; stageOwnerLabel?: string }
   ) => {
     const cleanName = info.name.trim();
-    if (!cleanName || cleanName === "Xưởng nhà") return;
+    const normCodeVal = normCode(info.maNV);
+    const normNameVal = normalizeSearchText(cleanName);
+    if (
+      !cleanName ||
+      normCodeVal === "XUONGNHA" ||
+      normCodeVal === "XUONG_NHA" ||
+      normNameVal === "xuong nha" ||
+      normNameVal === "xuongnha" ||
+      normNameVal === "xuong_nha"
+    ) {
+      return;
+    }
     const key = info.email || normCode(info.maNV) || normalizeSearchText(cleanName);
     if (!key) return;
 

@@ -258,31 +258,46 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
       onClick={(e) => e.stopPropagation()}
       className="rounded-xl border border-teal-200/90 bg-white shadow-xs overflow-hidden"
     >
-      {/* Header gọn */}
-      <div className="px-3 py-2 bg-gradient-to-r from-teal-50/90 via-slate-50 to-sky-50/70 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-teal-600 text-white shrink-0">
-            <MessageSquare className="w-3.5 h-3.5" />
-          </span>
-          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-            <span className="text-xs font-extrabold text-slate-800">
-              Bình luận · {lc.id}
+      {/* Header gọn — đồng bộ mobile & desktop */}
+      <div className="px-3 py-2.5 bg-gradient-to-r from-teal-50/90 via-slate-50 to-sky-50/70 border-b border-slate-200/80 space-y-2 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-2">
+        <div className="flex items-start justify-between gap-2 min-w-0 sm:flex-1">
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-teal-600 text-white shrink-0 mt-0.5 sm:mt-0">
+              <MessageSquare className="w-3.5 h-3.5" />
             </span>
-            <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 border border-teal-200 text-[10px] font-bold">
-              {STAGE_COMMENT_LABELS[stage] || stage}
-            </span>
-            <span className="text-[11px] text-slate-500 truncate max-w-[200px]">
-              {lc.maSP ? `${lc.maSP} · ` : ""}{lc.tenSP}
-            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-extrabold text-slate-800 whitespace-nowrap">
+                  Bình luận · {lc.id}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 border border-teal-200 text-[10px] font-bold whitespace-nowrap">
+                  {STAGE_COMMENT_LABELS[stage] || stage}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                {lc.maSP ? `${lc.maSP} · ` : ""}{lc.tenSP}
+              </p>
+            </div>
           </div>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden p-1.5 -mr-1 -mt-0.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition shrink-0"
+              title="Đóng khung bình luận"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 text-[11px] font-bold">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 text-[11px] font-bold">
             <button
               type="button"
               onClick={() => setScopeFilter("all")}
-              className={`px-2 py-0.5 rounded-md transition ${
+              className={`px-2 py-1 sm:py-0.5 rounded-md text-center whitespace-nowrap transition ${
                 scopeFilter === "all" ? "bg-white text-teal-700 shadow-2xs" : "text-slate-500 hover:text-slate-700"
               }`}
             >
@@ -291,7 +306,7 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
             <button
               type="button"
               onClick={() => setScopeFilter("stage")}
-              className={`px-2 py-0.5 rounded-md transition ${
+              className={`px-2 py-1 sm:py-0.5 rounded-md text-center whitespace-nowrap transition ${
                 scopeFilter === "stage" ? "bg-white text-teal-700 shadow-2xs" : "text-slate-500 hover:text-slate-700"
               }`}
             >
@@ -302,7 +317,7 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
             <button
               type="button"
               onClick={onClose}
-              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition"
+              className="hidden sm:inline-flex p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition shrink-0"
               title="Đóng khung bình luận"
             >
               <X className="w-4 h-4" />
@@ -337,10 +352,10 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
                     <span className="font-bold text-slate-800">{c.authorName}</span>
-                    <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold whitespace-nowrap">
                       {STAGE_COMMENT_LABELS[c.stage] || c.stage}
                     </span>
-                    <span className="text-[10px] text-slate-400">{formatTimeShort(c.createdAt)}</span>
+                    <span className="text-[10px] text-slate-400 whitespace-nowrap">{formatTimeShort(c.createdAt)}</span>
                   </div>
                   <p className="text-xs text-slate-700 mt-0.5 whitespace-pre-wrap break-words leading-relaxed">
                     {renderCommentWithMentions(c.content, c.mentions)}
@@ -400,15 +415,15 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
         {/* Nút tag nhanh phụ trách khâu này */}
         {stageOwners.length > 0 && (
           <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-            <span className="inline-flex items-center gap-1 text-slate-500 font-semibold">
-              <UserCheck className="w-3 h-3 text-emerald-600" /> Tag phụ trách:
+            <span className="inline-flex items-center gap-1 text-slate-500 font-semibold whitespace-nowrap">
+              <UserCheck className="w-3 h-3 text-emerald-600 shrink-0" /> Phụ trách:
             </span>
             {stageOwners.map((owner) => (
               <button
                 key={owner.key}
                 type="button"
                 onClick={() => insertMention(owner)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] transition"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] whitespace-nowrap transition"
                 title={owner.subtitle || owner.name}
               >
                 <span>@{owner.name}</span>
@@ -457,8 +472,8 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
           </div>
         )}
 
-        <div className="flex items-end gap-2">
-          <div className="relative flex-1">
+        <div className="space-y-2">
+          <div className="relative">
             <textarea
               ref={inputRef}
               rows={2}
@@ -493,31 +508,41 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
                   void handleSend();
                 }
               }}
-              placeholder={`Viết bình luận ở ${STAGE_COMMENT_LABELS[stage] || stage}... Gõ @ để tag nhân sự (Enter để gửi)`}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 resize-none"
+              placeholder={`Nhận xét ở ${STAGE_COMMENT_LABELS[stage] || stage}... (gõ @ để tag)`}
+              className="w-full min-h-[56px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-[13px] sm:text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 resize-none leading-relaxed"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const next = `${content}${content && !content.endsWith(" ") ? " " : ""}@`;
-              handleTextChange(next, next.length);
-              requestAnimationFrame(() => inputRef.current?.focus());
-            }}
-            className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 transition shrink-0"
-            title="Chèn @ để chọn nhân sự"
-          >
-            <AtSign className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            disabled={sending || !content.trim()}
-            onClick={() => void handleSend()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition disabled:opacity-50 shrink-0 shadow-xs"
-          >
-            {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-            <span>Gửi</span>
-          </button>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = `${content}${content && !content.endsWith(" ") ? " " : ""}@`;
+                  handleTextChange(next, next.length);
+                  requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold transition shrink-0"
+                title="Chèn @ để chọn nhân sự"
+              >
+                <AtSign className="w-3.5 h-3.5 text-teal-600" />
+                <span>Tag nhân sự</span>
+              </button>
+              <span className="hidden sm:inline text-[11px] text-slate-400 truncate">
+                Enter để gửi · Shift+Enter xuống dòng
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={sending || !content.trim()}
+              onClick={() => void handleSend()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition disabled:opacity-50 shrink-0 shadow-xs"
+            >
+              {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span>Gửi</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
