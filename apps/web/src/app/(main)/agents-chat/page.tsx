@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AGENT_PERSONAS, AgentPersona, getDefaultAgentIdForRole } from "@/lib/agent-personas";
 import { useSession } from "@/components/session-provider";
-import { AgentCuttingOrderButtons } from "@/components/AgentCuttingOrderButtons";
+import { AgentCuttingOrderButtons, AgentStagesHeaderBar } from "@/components/AgentCuttingOrderButtons";
 
 interface Message {
   id: string;
@@ -496,19 +496,25 @@ export default function AgentsChatPage() {
                 <span className="bg-white/50 px-2 py-0.5 rounded-full">Model: <b>{selectedAgent.model}</b></span>
               </div>
             </div>
+            <div className="hidden xl:flex flex-1 min-w-0 px-2">
+              <AgentStagesHeaderBar />
+            </div>
             <button
               onClick={() => {
                 if (autoRead && typeof window !== "undefined") window.speechSynthesis?.cancel();
                 setAutoRead((v) => !v);
               }}
               title={autoRead ? "Đang tự động đọc câu trả lời - bấm để tắt" : "Bật tự động đọc câu trả lời bằng giọng nói"}
-              className={`ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition ${
+              className={`ml-auto xl:ml-0 shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition ${
                 autoRead ? "bg-sky-600 text-white shadow" : "bg-white/50 text-slate-700 hover:bg-white/70"
               }`}
             >
               {autoRead ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
               {autoRead ? "Đang đọc tự động" : "Đọc tự động"}
             </button>
+          </div>
+          <div className="xl:hidden mt-2.5 pt-2 border-t border-white/30">
+            <AgentStagesHeaderBar />
           </div>
         </div>
 

@@ -225,11 +225,12 @@ async function callOpenAI(base64: string, mimeType: string, apiKey: string): Pro
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { imageBase64?: string; mimeType?: string };
-    if (!body?.imageBase64) {
+    const body = (await req.json()) as { imageBase64?: string; imageDataUrl?: string; mimeType?: string };
+    const rawImage = body?.imageBase64 || body?.imageDataUrl;
+    if (!rawImage) {
       return NextResponse.json({ ok: false, error: "Thiếu ảnh phiếu cân / danh sách số cây" }, { status: 400 });
     }
-    const { base64, mimeType } = stripBase64Prefix(body.imageBase64, body.mimeType || "image/jpeg");
+    const { base64, mimeType } = stripBase64Prefix(rawImage, body.mimeType || "image/jpeg");
     if (!mimeType.startsWith("image/")) {
       return NextResponse.json({ ok: false, error: "Vui lòng tải tệp hình ảnh (JPG, PNG, WebP)" }, { status: 400 });
     }

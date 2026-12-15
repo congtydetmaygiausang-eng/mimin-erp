@@ -122,6 +122,12 @@ export function StageWorkList({
       setViewMode("list");
       localStorage.setItem(STORAGE_VIEW_KEY, "list");
     }
+    if (typeof window !== "undefined") {
+      const idParam = new URLSearchParams(window.location.search).get("id")?.trim();
+      if (idParam) {
+        setSearchTerm(idParam);
+      }
+    }
   }, []);
 
   const handleSetViewMode = (mode: "card" | "list") => {

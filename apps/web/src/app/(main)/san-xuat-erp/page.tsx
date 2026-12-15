@@ -224,13 +224,13 @@ function SanXuatERPContent() {
                   key={t.key}
                   type="button"
                   onClick={() => handleSelectTab(t.key)}
-                  className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm rounded-xl flex items-center gap-2 font-bold transition-all whitespace-nowrap cursor-pointer ${
+                  className={`shrink-0 px-4 py-2.5 text-sm sm:text-[15px] rounded-xl flex items-center gap-2 font-bold transition-all whitespace-nowrap cursor-pointer ${
                     isActive
                       ? "bg-white text-teal-800 shadow-md"
                       : "text-white/80 hover:text-white hover:bg-white/10"
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <Icon className="w-[18px] h-[18px] shrink-0" />
                   <span>{t.label}</span>
                 </button>
               );
@@ -255,7 +255,7 @@ function SanXuatERPContent() {
                             setHeaderSeenTick((v) => v + 1);
                             setSoiSub(s.k);
                           }}
-                          className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm rounded-xl flex items-center gap-1.5 font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          className={`shrink-0 px-4 py-2.5 text-sm sm:text-[15px] rounded-xl flex items-center gap-2 font-bold transition-all whitespace-nowrap cursor-pointer ${
                             isAct
                               ? "bg-white text-teal-800 shadow-md"
                               : "text-white/85 hover:text-white hover:bg-white/10"
@@ -264,7 +264,7 @@ function SanXuatERPContent() {
                           <span>{s.l}</span>
                           {count > 0 && (
                             <span
-                              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-black leading-none ${
                                 hasUnread
                                   ? "bg-rose-500 text-white shadow-sm animate-pulse"
                                   : isAct
@@ -272,7 +272,7 @@ function SanXuatERPContent() {
                                     : "bg-white/20 text-white"
                               }`}
                             >
-                              <Bell className={`w-2.5 h-2.5 ${hasUnread ? "animate-bounce" : ""}`} />
+                              <Bell className={`w-4 h-4 ${hasUnread ? "animate-bounce" : ""}`} />
                               <span>{count}</span>
                             </span>
                           )}
@@ -294,7 +294,7 @@ function SanXuatERPContent() {
                             setHeaderSeenTick((v) => v + 1);
                             setDetSub(s.k);
                           }}
-                          className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm rounded-xl flex items-center gap-1.5 font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          className={`shrink-0 px-4 py-2.5 text-sm sm:text-[15px] rounded-xl flex items-center gap-2 font-bold transition-all whitespace-nowrap cursor-pointer ${
                             isAct
                               ? "bg-white text-teal-800 shadow-md"
                               : "text-white/85 hover:text-white hover:bg-white/10"
@@ -303,7 +303,7 @@ function SanXuatERPContent() {
                           <span>{s.l}</span>
                           {count > 0 && (
                             <span
-                              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-black leading-none ${
                                 hasUnread
                                   ? "bg-rose-500 text-white shadow-sm animate-pulse"
                                   : isAct
@@ -311,7 +311,7 @@ function SanXuatERPContent() {
                                     : "bg-white/20 text-white"
                               }`}
                             >
-                              <Bell className={`w-2.5 h-2.5 ${hasUnread ? "animate-bounce" : ""}`} />
+                              <Bell className={`w-4 h-4 ${hasUnread ? "animate-bounce" : ""}`} />
                               <span>{count}</span>
                             </span>
                           )}
@@ -371,7 +371,7 @@ function SanXuatERPContent() {
                     key={item.k}
                     type="button"
                     onClick={() => onPick(item.k, item.count)}
-                    className={`flex-1 shrink-0 rounded-xl py-2 px-3 text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                    className={`flex-1 shrink-0 rounded-xl py-2.5 px-3.5 text-sm sm:text-[15px] font-bold transition-all cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
                       isAct
                         ? "bg-teal-700 text-white shadow-sm"
                         : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -381,7 +381,7 @@ function SanXuatERPContent() {
                     {item.count > 0 && (
                       <span
                         title={hasUnread ? `Có ${item.count - seen} lệnh mới — bấm để xem` : `${item.count} mục`}
-                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-black leading-none ${
                           hasUnread
                             ? "bg-rose-500 text-white shadow-sm ring-2 ring-rose-200 animate-pulse"
                             : isAct
@@ -389,7 +389,7 @@ function SanXuatERPContent() {
                               : "bg-slate-200/90 text-slate-700"
                         }`}
                       >
-                        <Bell className={`w-2.5 h-2.5 ${hasUnread ? "animate-bounce" : ""}`} />
+                        <Bell className={`w-4 h-4 ${hasUnread ? "animate-bounce" : ""}`} />
                         <span>{item.count}</span>
                       </span>
                     )}
