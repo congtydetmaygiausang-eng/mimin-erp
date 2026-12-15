@@ -31,7 +31,7 @@ import {
 
 export type OrderGroupMode = "auto" | "day" | "month" | "flat";
 export type PaymentFilterMode = "all" | TrangThaiThanhToan | "con-no";
-export type OrderSortBy = "date_desc" | "date_asc" | "deadline_asc" | "amount_desc" | "debt_desc";
+export type OrderSortBy = "created_desc" | "date_desc" | "date_asc" | "deadline_asc" | "amount_desc" | "debt_desc";
 
 export interface OrderScopedAmounts {
   revenue: number;
@@ -334,6 +334,43 @@ export function getOrderFinancialBreakdown(
   };
 }
 
+function extractMaDhDateIso(maDH?: string | null): string {
+  const match = (maDH || "").trim().match(/^DH-(\d{4})-(\d{2})-(\d{2})(?:-|$)/i);
+  if (!match) return "";
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+function getOrderCreatedTimestamp(order: Order): number {
+  if (order.createdAt) {
+    const parsed = Date.parse(order.createdAt);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const maDhIso = extractMaDhDateIso(order.maDH);
+  if (maDhIso) {
+    const parsed = Date.parse(`${maDhIso}T00:00:00.000Z`);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const ngayDatIso = parseOrderDateParts(order.ngayDat)?.isoDate;
+  if (ngayDatIso) {
+    const parsed = Date.parse(`${ngayDatIso}T00:00:00.000Z`);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function compareOrderCreatedDesc(a: Order, b: Order): number {
+  const tsDiff = getOrderCreatedTimestamp(b) - getOrderCreatedTimestamp(a);
+  if (tsDiff !== 0) return tsDiff;
+
+  const maDhDateA = extractMaDhDateIso(a.maDH);
+  const maDhDateB = extractMaDhDateIso(b.maDH);
+  if (maDhDateA !== maDhDateB) return maDhDateB.localeCompare(maDhDateA);
+
+  const seqDiff = extractOrderSeq(b.maDH) - extractOrderSeq(a.maDH);
+  if (seqDiff !== 0) return seqDiff;
+  return (b.maDH || "").localeCompare(a.maDH || "");
+}
+
 function getOrderSearchText(order: Order): string {
   const itemText = (order.items || [])
     .map((it) => `${it.spTen || ""} ${it.spId || ""} ${it.sku || ""} ${it.mauTen || ""}`)
@@ -428,7 +465,11 @@ export function filterAndSortOrders(params: OrderListFilterParams): Order[] {
       return db.localeCompare(da);
     }
 
-    // Default: "date_desc"
+    if (sortBy === "created_desc") {
+      return compareOrderCreatedDesc(a, b);
+    }
+
+    // "date_desc"
     if (da !== db) {
       if (!da) return 1;
       if (!db) return -1;
@@ -445,9 +486,11 @@ export function filterAndSortOrders(params: OrderListFilterParams): Order[] {
 export function resolveEffectiveGroupMode(
   groupMode: OrderGroupMode,
   granularity: TimeGranularity,
-  listAllPeriods: boolean
+  listAllPeriods: boolean,
+  sortBy?: OrderSortBy
 ): "day" | "month" | "flat" {
   if (groupMode !== "auto") return groupMode;
+  if (sortBy === "created_desc") return "flat";
   return !listAllPeriods && granularity === "day" ? "day" : "month";
 }
 
@@ -514,7 +557,7 @@ export function groupOrdersByPeriod(params: {
     todayIso = new Date().toISOString().slice(0, 10),
   } = params;
 
-  const resolvedMode = resolveEffectiveGroupMode(groupMode, granularity, listAllPeriods);
+  const resolvedMode = resolveEffectiveGroupMode(groupMode, granularity, listAllPeriods, sortBy);
   const groupMap = new Map<string, OrderDateGroup>();
 
   for (const order of orders) {
