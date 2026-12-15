@@ -40,6 +40,7 @@ import { USER_ACCOUNTS_SECURE } from "./user-accounts-secure";
 import { verifyPasswordHash } from "./password-hash";
 import { getModuleForPath } from "./route-permissions";
 import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, ALL_MODULES, ALL_ROLES, ROLE_LABELS, type Role } from "./permissions";
+import { buildReauthLoginUrl, getSafeRedirectPath, isAuthExpiredError, normalizeApiUrl } from "./auth-reauth";
 
 const TS = "2026-11-12T00:00:00.000Z";
 
@@ -929,4 +930,26 @@ test("5 vai tro nhan vien bo phan moi co nhan dung, phan quyen dung bo phan + ch
   assert.equal(healed.packaging_staff["to-dong-goi"], "rcu");
   assert.equal(healed.folding_staff["to-dong-goi"], "rcu");
   assert.equal(healed.folding_staff["cham-cong"], "rcu");
+});
+
+test("normalizeApiUrl, getSafeRedirectPath, buildReauthLoginUrl va isAuthExpiredError hoat dong chinh xac", () => {
+  assert.equal(normalizeApiUrl("/api/admin/users"), "/api/admin/users/");
+  assert.equal(normalizeApiUrl("/api/admin/users/123?foo=bar"), "/api/admin/users/123/?foo=bar");
+  assert.equal(normalizeApiUrl("/api/admin/users/123/"), "/api/admin/users/123/");
+  assert.equal(normalizeApiUrl("/quan-ly-tai-khoan"), "/quan-ly-tai-khoan");
+
+  assert.equal(getSafeRedirectPath("/quan-ly-tai-khoan/"), "/quan-ly-tai-khoan/");
+  assert.equal(getSafeRedirectPath("//evil.com/phish"), null);
+  assert.equal(getSafeRedirectPath("https://evil.com"), null);
+  assert.equal(getSafeRedirectPath("/login/?reauth=1"), null);
+
+  assert.equal(
+    buildReauthLoginUrl("sang@mimin.vn", "/quan-ly-tai-khoan/"),
+    "/login/?reauth=1&email=sang%40mimin.vn&redirect=%2Fquan-ly-tai-khoan%2F"
+  );
+  assert.equal(buildReauthLoginUrl(null, "https://evil.com"), "/login/?reauth=1");
+
+  assert.equal(isAuthExpiredError(new Error("Token không hợp lệ hoặc đã hết hạn - vui lòng đăng nhập lại")), true);
+  assert.equal(isAuthExpiredError("Thiếu access token"), true);
+  assert.equal(isAuthExpiredError("Lỗi mạng tạm thời"), false);
 });

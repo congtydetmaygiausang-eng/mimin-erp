@@ -1,7 +1,10 @@
 "use client";
 
 import { authFetch, getFreshAccessToken } from "./auth-fetch";
+import { buildReauthLoginUrl, getSafeRedirectPath, isAuthExpiredError } from "./auth-reauth";
 import { isSupabaseEnabled, supabase } from "./supabase/client";
+
+export { buildReauthLoginUrl, getSafeRedirectPath, isAuthExpiredError };
 
 export interface AdminUserUpdatePayload {
   name?: string;
@@ -11,17 +14,6 @@ export interface AdminUserUpdatePayload {
   maNV?: string | null;
   isActive?: boolean;
   password?: string;
-}
-
-export function isAuthExpiredError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
-  return (
-    msg.includes("token") ||
-    msg.includes("hết hạn") ||
-    msg.includes("đăng nhập lại") ||
-    msg.includes("expired") ||
-    msg.includes("jwt")
-  );
 }
 
 function shouldTryDirectSupabaseFallback(status: number, message: string): boolean {
@@ -50,7 +42,7 @@ export async function updateAdminUser(
   userId: string,
   payload: AdminUserUpdatePayload
 ): Promise<{ warning?: string }> {
-  const res = await authFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+  const res = await authFetch(`/api/admin/users/${encodeURIComponent(userId)}/`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -95,7 +87,7 @@ export async function updateAdminUser(
  * cho admin đã xác thực nếu route server không khả dụng.
  */
 export async function deleteAdminUser(userId: string): Promise<{ warning?: string }> {
-  const res = await authFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+  const res = await authFetch(`/api/admin/users/${encodeURIComponent(userId)}/`, {
     method: "DELETE",
   });
   const json = (await res.json().catch(() => ({}))) as { error?: string };

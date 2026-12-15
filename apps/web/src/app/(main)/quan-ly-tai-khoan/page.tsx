@@ -25,7 +25,7 @@ import {
   type Module
 } from "@/lib/permissions";
 import { authFetch } from "@/lib/auth-fetch";
-import { deleteAdminUser, isAuthExpiredError, updateAdminUser } from "@/lib/admin-users-client";
+import { buildReauthLoginUrl, deleteAdminUser, isAuthExpiredError, updateAdminUser } from "@/lib/admin-users-client";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import type { NhanSuExt } from "@/app/(main)/nhan-su/data";
 import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
@@ -149,6 +149,7 @@ function LiveAccountManager() {
   const [filterType, setFilterType] = useState<UserType>("all");
   const [filterStatus, setFilterStatus] = useState<"all" | "active" | "disabled">("all");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [authSessionInvalid, setAuthSessionInvalid] = useState(false);
 
   // Modals
   const [editing, setEditing] = useState<UserRow | null>(null);
@@ -177,13 +178,16 @@ function LiveAccountManager() {
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await authFetch("/api/admin/users", { cache: "no-store" });
+      const res = await authFetch("/api/admin/users/", { cache: "no-store" });
       const json = await res.json();
       if (!res.ok || json.error) {
         throw new Error(json.error || `Tải danh sách thất bại (${res.status})`);
       }
+      setAuthSessionInvalid(false);
       setList(json.users || []);
     } catch (e) {
+      const authExpired = isAuthExpiredError(e);
+      setAuthSessionInvalid(authExpired);
       if (isSupabaseEnabled && supabase) {
         try {
           const { data: directData, error: directErr } = await supabase
@@ -193,19 +197,23 @@ function LiveAccountManager() {
             .order("email", { ascending: true });
           if (!directErr && directData && directData.length > 0) {
             setList(directData as UserRow[]);
-            toast.warning("Đã tải dữ liệu qua kết nối trực tiếp Supabase");
+            if (!authExpired) {
+              toast.warning("Đã tải dữ liệu qua kết nối trực tiếp Supabase");
+            }
             return;
           }
         } catch {
           // Ignore fallback error
         }
       }
-      toast.error("Không tải được danh sách tài khoản: " + (e as Error).message);
+      toast.error("Không tải được danh sách tài khoản: " + (e as Error).message, authExpired
+        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(user?.email, "/quan-ly-tai-khoan/"); } } }
+        : undefined);
       setList([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user?.email]);
 
   useEffect(() => {
     fetchUsers();
@@ -429,6 +437,27 @@ function LiveAccountManager() {
           </button>
         </div>
       </div>
+
+      {authSessionInvalid && (
+        <div className="card p-3.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl shadow-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+            <div>
+              <b>Phiên xác thực Supabase đã hết hạn hoặc bị đăng xuất ở thiết bị khác:</b> Danh sách đang xem ở chế độ chỉ đọc. Anh vui lòng bấm{" "}
+              <b>Đăng nhập lại</b> để cấp token mới trước khi Sửa/Xóa tài khoản.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href = buildReauthLoginUrl(user?.email, "/quan-ly-tai-khoan/");
+            }}
+            className="shrink-0 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition"
+          >
+            Đăng nhập lại
+          </button>
+        </div>
+      )}
 
       {/* Cảnh báo chế độ demo nếu có */}
       {authSource === "demo" && (
@@ -1175,7 +1204,7 @@ function ToggleUserBtn({ u, onToggled }: { u: UserRow; onToggled: () => void }) 
       onToggled();
     } catch (e) {
       toast.error("Lỗi: " + (e as Error).message, isAuthExpiredError(e)
-        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = "/login/"; } } }
+        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(undefined, "/quan-ly-tai-khoan/"); } } }
         : undefined);
     } finally {
       setBusy(false);
@@ -1212,7 +1241,7 @@ function DeleteUserBtn({ u, onDeleted }: { u: UserRow; onDeleted: () => void }) 
       onDeleted();
     } catch (e) {
       toast.error("Lỗi: " + (e as Error).message, isAuthExpiredError(e)
-        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = "/login/"; } } }
+        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(undefined, "/quan-ly-tai-khoan/"); } } }
         : undefined);
     } finally {
       setBusy(false);
@@ -1268,21 +1297,14 @@ function ResetPasswordModal({
     }
     setSaving(true);
     try {
-      const res = await authFetch(`/api/admin/users/${user.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        toast.error("Lỗi đổi mật khẩu: " + (json.error || `Lỗi ${res.status}`));
-        return;
-      }
+      await updateAdminUser(user.id, { password });
       navigator.clipboard.writeText(password);
       toast.success(`Đã đổi mật khẩu cho ${user.email} thành công! Mật khẩu đã được copy.`);
       onSuccess();
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error("Lỗi đổi mật khẩu: " + (e as Error).message, isAuthExpiredError(e)
+        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(undefined, "/quan-ly-tai-khoan/"); } } }
+        : undefined);
     } finally {
       setSaving(false);
     }
@@ -1398,7 +1420,7 @@ function EditUserModal({
       onSaved();
     } catch (e) {
       toast.error("Lỗi: " + (e as Error).message, isAuthExpiredError(e)
-        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = "/login/"; } } }
+        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(undefined, "/quan-ly-tai-khoan/"); } } }
         : undefined);
     } finally {
       setSaving(false);
@@ -1559,7 +1581,7 @@ function CreateUserModal({
     }
     setSaving(true);
     try {
-      const res = await authFetch("/api/admin/users", {
+      const res = await authFetch("/api/admin/users/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -1568,7 +1590,7 @@ function CreateUserModal({
       if (!res.ok || json.error) {
         const msg = json.error || `Tạo tài khoản thất bại (${res.status})`;
         toast.error("Lỗi: " + msg, isAuthExpiredError(msg)
-          ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = "/login/"; } } }
+          ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(undefined, "/quan-ly-tai-khoan/"); } } }
           : undefined);
         return;
       }
