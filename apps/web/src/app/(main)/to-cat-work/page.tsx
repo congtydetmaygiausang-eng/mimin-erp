@@ -26,6 +26,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
 import { useSession } from "@/components/session-provider";
+import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
 import { localActiveAccount } from "@/lib/local-account-store";
 import { canAccessStage } from "@/lib/account-access";
@@ -48,19 +49,18 @@ export default function CongViecCatPage() {
     let pcCat = lc.phanCong?.find((pc: any) => {
       const isCat = pc.id === "cat" || pc.tenCongDoan?.toLowerCase().includes("cắt");
       if (LOCAL_ACCOUNT_MODE) return isCat && canAccessStage(localActiveAccount(), pc, "view", can);
-      if (user?.laCongNhan && isCat) {
-        if (pc.nguoiMa && pc.nguoiMa !== user.id && pc.nguoiMa !== user.maNV && !pc.nguoiTen?.includes(user.name)) {
-          return false;
-        }
-        return true;
+      if (shouldFilterByAssignedUser(user) && isCat) {
+        return isStageAssignedToUser(pc, user);
       }
       return isCat;
     });
 
     if (!pcCat) {
       if (LOCAL_ACCOUNT_MODE) return undefined;
-      if (user?.laCongNhan && lc.phuTrachCat && lc.phuTrachCat !== user.id && lc.phuTrachCat !== user.maNV) {
-        return undefined;
+      if (shouldFilterByAssignedUser(user)) {
+        if (!lc.phuTrachCat || (lc.phuTrachCat !== user?.id && lc.phuTrachCat !== user?.maNV)) {
+          return undefined;
+        }
       }
       pcCat = {
         id: "cat",
@@ -77,11 +77,8 @@ export default function CongViecCatPage() {
   const isPhanCongCatAccessible = (pc: any) => {
     const isCat = pc.id === "cat" || pc.tenCongDoan?.toLowerCase().includes("cắt");
     if (LOCAL_ACCOUNT_MODE) return isCat && canAccessStage(localActiveAccount(), pc, "view", can);
-    if (user?.laCongNhan && isCat) {
-      if (pc.nguoiMa && pc.nguoiMa !== user.id && pc.nguoiMa !== user.maNV && !pc.nguoiTen?.includes(user.name)) {
-        return false;
-      }
-      return true;
+    if (shouldFilterByAssignedUser(user) && isCat) {
+      return isStageAssignedToUser(pc, user);
     }
     return isCat;
   };
@@ -90,7 +87,11 @@ export default function CongViecCatPage() {
     if (!isLenhCatVisibleInToCat(lc)) return false;
     const pcCat = lc.phanCong?.find(isPhanCongCatAccessible) || (
       // Fallback for missing pcCat if legacy order
-      (LOCAL_ACCOUNT_MODE ? undefined : (user?.laCongNhan && lc.phuTrachCat && lc.phuTrachCat !== user.id && lc.phuTrachCat !== user.maNV) ? undefined : true)
+      (LOCAL_ACCOUNT_MODE
+        ? undefined
+        : shouldFilterByAssignedUser(user)
+          ? (lc.phuTrachCat && (lc.phuTrachCat === user?.id || lc.phuTrachCat === user?.maNV) ? true : undefined)
+          : true)
     );
     return pcCat !== undefined;
   });

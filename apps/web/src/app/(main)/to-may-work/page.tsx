@@ -31,6 +31,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
+import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { SanLuongGiaCongTab } from "./components/SanLuongGiaCongTab";
 
 const MAY_KEYS = ["mayAo", "mayQuan", "may"];
@@ -53,9 +54,8 @@ export default function UiMayPage() {
       // Quản lý/tổ trưởng thấy tất cả
 
       if (LOCAL_ACCOUNT_MODE) return isMay && canAccessStage(localActiveAccount(), pc, "view", can);
-      if (user?.laCongNhan) {
-        const isMyTask = pc.nguoiMa === user.id || pc.nguoiMa === user.maNV || pc.nguoiTen?.includes(user.name);
-        return isMay && isMyTask;
+      if (shouldFilterByAssignedUser(user)) {
+        return isMay && isStageAssignedToUser(pc, user);
       }
       return isMay;
     }) || [];
