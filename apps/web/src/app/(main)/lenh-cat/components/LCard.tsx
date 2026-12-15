@@ -2,7 +2,9 @@
 // Tach tu page.tsx (2026-08-05 - toi uu B.7)
 
 import React, { ReactNode } from "react";
-import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy, Eye, EyeOff, CheckSquare } from "lucide-react";
+import { Package, Shirt, Calendar, Calculator, AlertCircle, Edit3, Trash2, CheckCircle2, ArrowRight, UsersRound, Image as ImageIcon, Wallet, Printer, Copy, Eye, EyeOff, CheckSquare, MessageSquare } from "lucide-react";
+import { LenhCatCommentPanel } from "@/components/ui/LenhCatCommentPanel";
+import { useLenhCatComments } from "@/lib/use-lenh-cat-comments";
 import { formatVND } from "@/lib/data/real-data";
 import { DateDisplay } from "@/components/ui";
 import { TRANG_THAI_LC_LABELS, TRANG_THAI_LC_STYLE, LOAI_SP_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
@@ -91,6 +93,9 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
   const [modalTyLeMauIdx, setModalTyLeMauIdx] = useState<number | null>(null);
   const [summaryView, setSummaryView] = useState<LenhCatSummaryView | null>(null);
   const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [showComments, setShowComments] = useState(false);
+  const { commentsByOrder } = useLenhCatComments();
+  const commentCount = (commentsByOrder[lc.id] || []).length;
 
   // Kiểm tra khâu Cắt đã có số liệu chưa (dựa vào tyLeSizeChiTiet của tất cả màu)
   // Nếu cắt chưa nhập: khoá nút Gia Công và TyLeSize các khâu sau
@@ -430,8 +435,28 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
               {!catDaNhap && "🔒 "} Gia công quần
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowComments((v) => !v)}
+            className={`flex-1 sm:flex-none justify-center px-4 py-2.5 border rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 ${
+              showComments
+                ? "bg-teal-600 border-teal-600 text-white"
+                : commentCount > 0
+                ? "bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100"
+                : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Bình luận ({commentCount})</span>
+          </button>
         </div>
       </div>
+
+      {showComments && (
+        <div className="px-4 sm:px-6 pb-4 bg-slate-50/90 border-t border-slate-200/70 pt-3">
+          <LenhCatCommentPanel lc={lc} stage="lenh-cat" onClose={() => setShowComments(false)} />
+        </div>
+      )}
 
       {/* Modals */}
       {modalGiaCong && (

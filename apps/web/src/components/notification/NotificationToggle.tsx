@@ -1,30 +1,55 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Bell, BellOff, Loader2 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
+import { authFetch } from "@/lib/auth-fetch";
+import { useSession } from "@/components/session-provider";
+import { VAPID_PUBLIC_KEY } from "@/lib/push-vapid";
 import { toast } from "sonner";
 
-// Use the VAPID_PUBLIC_KEY we generated
-const VAPID_PUBLIC_KEY = "BLxrje5fHlOUOWYTQTlsEZbQvr1unmu86pJu522Xr0lyUrhECLFe4KXuz7PszOphkF8ODQ9iklk58SyrJYWHnKg";
-
 export function NotificationToggle() {
+  const { user } = useSession();
   const [isSupported, setIsSupported] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    checkSubscriptionStatus();
+  const syncSubscriptionToServer = useCallback(
+    async (pushSubscription: PushSubscription) => {
+      const subscriptionJson = pushSubscription.toJSON();
+      const endpoint = subscriptionJson.endpoint || pushSubscription.endpoint;
+      const authKey = subscriptionJson.keys?.auth || "";
+      const p256dhKey = subscriptionJson.keys?.p256dh || "";
+      if (!endpoint || !authKey || !p256dhKey) return;
 
-    const onToggle = () => {
-      if (isSubscribed) unsubscribeFromPush();
-      else subscribeToPush();
-    };
-    window.addEventListener("mimin_trigger_push_toggle", onToggle);
-    return () => window.removeEventListener("mimin_trigger_push_toggle", onToggle);
-  }, [isSubscribed]);
+      const res = await authFetch("/api/notifications/subscribe/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint, authKey, p256dhKey }),
+      }).catch(() => null);
 
-  const checkSubscriptionStatus = async () => {
+      if (res && res.ok) return;
+
+      // Fallback trực tiếp Supabase nếu phiên chưa có Bearer token
+      if (supabase) {
+        await supabase.from("push_subscriptions").upsert(
+          {
+            user_name: user?.name || user?.email || "user",
+            user_id: user?.id || null,
+            user_email: user?.email?.toLowerCase() || null,
+            ma_nv: user?.maNV || null,
+            endpoint,
+            auth_key: authKey,
+            p256dh_key: p256dhKey,
+          } as any,
+          { onConflict: "endpoint" }
+        );
+      }
+    },
+    [user?.id, user?.email, user?.maNV, user?.name]
+  );
+
+  const checkSubscriptionStatus = useCallback(async () => {
     try {
       if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
         setIsSupported(false);
@@ -32,19 +57,35 @@ export function NotificationToggle() {
         return;
       }
       setIsSupported(true);
-      
+
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
       const isEnabledLocal = localStorage.getItem("mimin_notifications_enabled") === "true";
       const active = !!subscription || isEnabledLocal;
       setIsSubscribed(active);
+      if (subscription && user?.id) {
+        void syncSubscriptionToServer(subscription);
+      }
       window.dispatchEvent(new CustomEvent("mimin_push_state_changed", { detail: { isSubscribed: active } }));
     } catch (err) {
       console.error("Lỗi khi kiểm tra thông báo:", err);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user?.id, syncSubscriptionToServer]);
+
+  useEffect(() => {
+    void checkSubscriptionStatus();
+  }, [checkSubscriptionStatus]);
+
+  useEffect(() => {
+    const onToggle = () => {
+      if (isSubscribed) void unsubscribeFromPush();
+      else void subscribeToPush();
+    };
+    window.addEventListener("mimin_trigger_push_toggle", onToggle);
+    return () => window.removeEventListener("mimin_trigger_push_toggle", onToggle);
+  });
 
   const urlBase64ToUint8Array = (base64String: string) => {
     const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -74,7 +115,7 @@ export function NotificationToggle() {
       }
 
       const registration = await navigator.serviceWorker.ready;
-      
+
       // Clear old subscription if it exists to avoid VAPID key conflict
       const existingSub = await registration.pushManager.getSubscription();
       if (existingSub) {
@@ -87,35 +128,12 @@ export function NotificationToggle() {
       };
 
       const pushSubscription = await registration.pushManager.subscribe(subscribeOptions);
-      
-      // Save subscription to Supabase
-      const subscriptionJson = pushSubscription.toJSON();
-      
-      // Lấy username hiện tại
-      let userName = "guest";
-      try {
-        const session = localStorage.getItem('session');
-        if (session) {
-          const s = JSON.parse(session);
-          userName = s.name || s.user?.name || s.user?.email || s.user?.phone || "user";
-        }
-      } catch (e) {}
-
-      if (supabase) {
-        const { error } = await supabase.from('push_subscriptions').upsert({
-          user_name: userName,
-          endpoint: subscriptionJson.endpoint,
-          auth_key: subscriptionJson.keys?.auth,
-          p256dh_key: subscriptionJson.keys?.p256dh,
-        }, { onConflict: 'endpoint' });
-
-        if (error) throw error;
-      }
+      await syncSubscriptionToServer(pushSubscription);
 
       localStorage.setItem("mimin_notifications_enabled", "true");
       setIsSubscribed(true);
       window.dispatchEvent(new CustomEvent("mimin_push_state_changed", { detail: { isSubscribed: true } }));
-      toast.success("Đã bật thông báo thành công!");
+      toast.success("Đã bật thông báo về thiết bị thành công!");
     } catch (err: any) {
       console.error("Lỗi đăng ký:", err);
       toast.error(`Không thể bật thông báo: ${err?.message || JSON.stringify(err)}`);
@@ -129,18 +147,19 @@ export function NotificationToggle() {
       setIsLoading(true);
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
-      
+
       if (subscription) {
-        // 1. XOÁ TRÊN SUPABASE ĐỂ SERVER QUÊN MÁY NÀY
+        await authFetch("/api/notifications/subscribe/", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
+        }).catch(() => null);
         if (supabase) {
-          const { error } = await supabase.from('push_subscriptions').delete().eq('endpoint', subscription.endpoint);
-          if (error) console.error("Lỗi xoá trên DB:", error);
+          await supabase.from("push_subscriptions").delete().eq("endpoint", subscription.endpoint);
         }
-        
-        // 2. XOÁ ĐĂNG KÝ NGẦM CỦA TRÌNH DUYỆT
         await subscription.unsubscribe();
       }
-      
+
       localStorage.setItem("mimin_notifications_enabled", "false");
       setIsSubscribed(false);
       window.dispatchEvent(new CustomEvent("mimin_push_state_changed", { detail: { isSubscribed: false } }));

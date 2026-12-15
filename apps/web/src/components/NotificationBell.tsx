@@ -23,6 +23,7 @@ import {
   Sparkles,
   Scissors,
   ShoppingCart,
+  AtSign,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
@@ -30,12 +31,14 @@ import { type CanhBao, type MucDoCanhBao, type LoaiCanhBao } from "@/lib/canh-ba
 import type { Module } from "@/lib/permissions";
 import { useNotification } from "@/lib/notification-store";
 import { useRealtimeAlerts } from "@/lib/use-realtime-alerts";
+import { useUserNotifications } from "@/lib/use-user-notifications";
+import { STAGE_COMMENT_LABELS } from "@/lib/lenh-cat-comments";
 
 export type NotificationCategory = "all" | "unread" | "p0" | "san_xuat" | "kho_finance";
 
 export interface UnifiedNotification {
   id: string;
-  loai: LoaiCanhBao | "thu-chi" | "he-thong";
+  loai: LoaiCanhBao | "thu-chi" | "he-thong" | "mention";
   mucDo: MucDoCanhBao;
   tieuDe: string;
   noiDung: string;
@@ -43,7 +46,7 @@ export interface UnifiedNotification {
   lienKet?: string;
   thoiGian: string;
   daDoc: boolean;
-  nguon: "engine" | "user";
+  nguon: "engine" | "user" | "db";
   module?: Module;
 }
 
@@ -79,6 +82,12 @@ export function NotificationBell() {
     refresh,
   } = useRealtimeAlerts();
   const { notifications: userNotis, markAsRead: markUserNotiAsRead, markAllAsRead: markAllUserNotiAsRead } = useNotification();
+  const {
+    dbNotifications,
+    refreshDbNotifications,
+    markDbNotificationRead,
+    markAllDbNotificationsRead,
+  } = useUserNotifications();
 
   const readStorageKey = `${READ_STORAGE_PREFIX}_${user?.id || "guest"}`;
 
@@ -156,9 +165,25 @@ export function NotificationBell() {
       nguon: "user",
     }));
 
+    // Thông báo Realtime từ Supabase (nhắc tên @ trong bình luận lệnh cắt)
+    const liveDbNotis: UnifiedNotification[] = dbNotifications.map((dn) => ({
+      id: dn.id,
+      loai: dn.type === "mention" ? "mention" : "he-thong",
+      mucDo: dn.type === "mention" ? "cao" : "trung-binh",
+      tieuDe: dn.title,
+      noiDung: dn.body || "",
+      doiTuong: dn.lenh_cat_id
+        ? `${dn.lenh_cat_id}${dn.stage ? ` · ${STAGE_COMMENT_LABELS[dn.stage] || dn.stage}` : ""}`
+        : undefined,
+      lienKet: dn.link || undefined,
+      thoiGian: dn.created_at,
+      daDoc: Boolean(dn.read_at) || readIds.has(dn.id),
+      nguon: "db",
+    }));
+
     // Gộp và loại trùng ID
     const mergedMap = new Map<string, UnifiedNotification>();
-    for (const item of [...engineNotis, ...storedUserNotis]) {
+    for (const item of [...engineNotis, ...storedUserNotis, ...liveDbNotis]) {
       mergedMap.set(item.id, item);
     }
 
@@ -170,7 +195,7 @@ export function NotificationBell() {
       }
       return new Date(b.thoiGian).getTime() - new Date(a.thoiGian).getTime();
     });
-  }, [canhBaos, userNotis, readIds]);
+  }, [canhBaos, userNotis, dbNotifications, readIds]);
 
   // Thống kê phân loại
   const unreadList = useMemo(() => allNotifications.filter((n) => !n.daDoc), [allNotifications]);
@@ -186,7 +211,7 @@ export function NotificationBell() {
         return allNotifications.filter((n) => n.mucDo === "cao");
       case "san_xuat":
         return allNotifications.filter(
-          (n) => n.loai === "lsx-qua-han" || n.loai === "cn-tre-sl" || n.loai === "don-hang"
+          (n) => n.loai === "mention" || n.loai === "lsx-qua-han" || n.loai === "cn-tre-sl" || n.loai === "don-hang"
         );
       case "kho_finance":
         return allNotifications.filter(
@@ -207,6 +232,9 @@ export function NotificationBell() {
       localStorage.setItem(readStorageKey, JSON.stringify(Array.from(updated)));
     } catch {}
     markUserNotiAsRead(id);
+    if (dbNotifications.some((dn) => dn.id === id)) {
+      void markDbNotificationRead(id);
+    }
   };
 
   // Đánh dấu tất cả là đã đọc
@@ -218,6 +246,7 @@ export function NotificationBell() {
       localStorage.setItem(readStorageKey, JSON.stringify(Array.from(updated)));
     } catch {}
     markAllUserNotiAsRead();
+    void markAllDbNotificationsRead();
     toast.success("Đã đánh dấu đã đọc tất cả thông báo");
   };
 
@@ -232,7 +261,7 @@ export function NotificationBell() {
 
   // Làm mới cảnh báo từ Supabase & kho live
   const handleRefresh = async () => {
-    await refresh();
+    await Promise.all([refresh(), refreshDbNotifications()]);
     toast.success("Đã đồng bộ thông báo & dữ liệu real-time mới nhất");
   };
 
@@ -245,6 +274,12 @@ export function NotificationBell() {
   const renderIcon = (loai: UnifiedNotification["loai"], mucDo: MucDoCanhBao) => {
     const isP0 = mucDo === "cao";
     switch (loai) {
+      case "mention":
+        return (
+          <div className="w-8 h-8 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 flex items-center justify-center shrink-0">
+            <AtSign className="w-4 h-4" />
+          </div>
+        );
       case "lsx-qua-han":
         return (
           <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${isP0 ? "bg-rose-100 dark:bg-rose-950/60 text-rose-600" : "bg-amber-100 dark:bg-amber-950/60 text-amber-600"}`}>
