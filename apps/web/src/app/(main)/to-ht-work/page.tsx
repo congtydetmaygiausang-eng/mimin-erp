@@ -21,6 +21,7 @@ import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
 import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { useSession } from "@/components/session-provider";
+import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { DoiSoatModal } from "@/components/DoiSoatModal";
 import { supabaseUpsertRaw } from "@/lib/supabase/sync-helper";
 import { toSupabaseRow, type SanPhamTP, KHO_TP_CHANGED_EVENT } from "../kho-thanh-pham/data";
@@ -45,9 +46,8 @@ export default function UiHoanThienPage() {
                    tc.includes("hoàn thiện");
 
       if (LOCAL_ACCOUNT_MODE) return isHT && canAccessStage(localActiveAccount(), pc, "view", can);
-      if (user?.laCongNhan) {
-        const isMyTask = pc.nguoiMa === user.id || pc.nguoiMa === user.maNV || pc.nguoiTen?.includes(user.name);
-        return isHT && isMyTask;
+      if (shouldFilterByAssignedUser(user)) {
+        return isHT && isStageAssignedToUser(pc, user);
       }
       return isHT;
     }) || [];

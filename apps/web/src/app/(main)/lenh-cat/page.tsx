@@ -8,6 +8,7 @@ import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
 import { useLenhCat, generateLenhCatId, TRANG_THAI_LC_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useSession } from "@/components/session-provider";
+import { isOrderAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { ConfirmDialog, EmptyState, LenhCatTableView } from "@/components/ui";
 import { shouldConfirmForwardToToCat } from "@/lib/to-cat-visibility";
 import { syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
@@ -168,8 +169,12 @@ export default function LenhCatPage() {
     }
   }, []);
 
-  const activeLenhCat = useMemo(() => dsLenhCat.filter((l) => !l.daAn), [dsLenhCat]);
-  const hiddenLenhCat = useMemo(() => dsLenhCat.filter((l) => Boolean(l.daAn)), [dsLenhCat]);
+  const scopedLenhCat = useMemo(
+    () => (shouldFilterByAssignedUser(user) ? dsLenhCat.filter((l) => isOrderAssignedToUser(l, user)) : dsLenhCat),
+    [dsLenhCat, user]
+  );
+  const activeLenhCat = useMemo(() => scopedLenhCat.filter((l) => !l.daAn), [scopedLenhCat]);
+  const hiddenLenhCat = useMemo(() => scopedLenhCat.filter((l) => Boolean(l.daAn)), [scopedLenhCat]);
 
   // KPIs (chỉ tính trên các lệnh cắt đang hiển thị, không tính lệnh đã ẩn)
   const stats = {

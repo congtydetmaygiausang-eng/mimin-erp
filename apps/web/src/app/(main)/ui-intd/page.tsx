@@ -38,6 +38,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
+import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { SanLuongGiaCongTab } from "../to-may-work/components/SanLuongGiaCongTab";
 
 const INTD_KEYS = ["in", "theu", "dap", "inAo", "theuAo", "in_theu", "in_theu_ao", "in_theu_quan"];
@@ -59,9 +60,8 @@ export default function UiInTheuPage() {
       // Còn quản lý/tổ trưởng thì thấy hết (cả những việc chưa phân cho ai)
 
       if (LOCAL_ACCOUNT_MODE) return isIntd && canAccessStage(localActiveAccount(), pc, "view", can);
-      if (user?.laCongNhan) {
-        const isMyTask = pc.nguoiMa === user.id || pc.nguoiMa === user.maNV || pc.nguoiTen?.includes(user.name);
-        return isIntd && isMyTask;
+      if (shouldFilterByAssignedUser(user)) {
+        return isIntd && isStageAssignedToUser(pc, user);
       }
       return isIntd;
     }) || [];

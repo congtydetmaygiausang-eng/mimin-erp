@@ -29,6 +29,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
+import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import React from "react";
 
 export default function UiUiPage() {
@@ -53,8 +54,8 @@ export default function UiUiPage() {
       // Nếu là công nhân thì chỉ thấy việc của mình
       // Quản lý/tổ trưởng thấy tất cả
       if (LOCAL_ACCOUNT_MODE) return canAccessStage(localActiveAccount(), pc, "view", can);
-      if (user?.laCongNhan) {
-        return pc.nguoiMa === user.id || pc.nguoiMa === user.maNV || pc.nguoiTen?.includes(user.name);
+      if (shouldFilterByAssignedUser(user)) {
+        return isStageAssignedToUser(pc, user);
       }
       return true;
     });
