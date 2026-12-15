@@ -3820,6 +3820,8 @@ function MaSoiChiTietModal({
   const [rolls, setRolls] = useState<CayMocItem[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNote, setAiNote] = useState("");
+  const [textRollInput, setTextRollInput] = useState("");
+  const [textAiLoading, setTextAiLoading] = useState(false);
   const [vaiSku, setVaiSku] = useState("");
   const [tenMau, setTenMau] = useState("");
   const [hexMau, setHexMau] = useState("#90a4ae");
@@ -4333,12 +4335,100 @@ function MaSoiChiTietModal({
         : [];
       setRolls(parsedRolls);
       setAiNote(json.ghiChu || "");
+      const mauAi = String((json as { mauVai?: string }).mauVai || "").trim();
+      if (mauAi && !tenMau.trim()) {
+        const up = mauAi.toUpperCase();
+        const hitKho = khoVai.find(
+          (k) =>
+            String(k.ten_vt || "").trim().toUpperCase() === up ||
+            String(k.mau_sac || "").trim().toUpperCase() === up ||
+            up.includes(String(k.ten_vt || "").trim().toUpperCase()) ||
+            String(k.ten_vt || "").trim().toUpperCase().includes(up)
+        );
+        if (hitKho) {
+          setVaiSku(hitKho.sku);
+          setTenMau(hitKho.ten_vt || mauAi);
+          setHexMau(guessHex(hitKho.ten_vt || mauAi));
+        } else {
+          setTenMau(mauAi);
+          setHexMau(guessHex(mauAi));
+        }
+      }
       const sum = Math.round(parsedRolls.reduce((s, r) => s + r.kg, 0) * 100) / 100;
-      toast.success(`AI đã đọc ${parsedRolls.length} cây · Tổng ${sum.toLocaleString("vi-VN")} kg`);
+      toast.success(`✨ AI đã đọc ${parsedRolls.length} cây · Tổng ${sum.toLocaleString("vi-VN")} kg`);
+      const warnMsg = (json as { canhBaoLech?: string }).canhBaoLech;
+      if (warnMsg) toast.warning(warnMsg, { duration: 7000 });
     } catch {
       toast.error("Không kết nối được dịch vụ AI đọc phiếu cân");
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const docPhieuTuVanBan = async () => {
+    const cleanText = textRollInput.trim();
+    if (!cleanText) {
+      toast.error("Vui lòng nhập hoặc dán nội dung số cây / số kg trước");
+      return;
+    }
+    setTextAiLoading(true);
+    try {
+      const res = await fetch("/api/v1/ai/parse-weaving-rolls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ textInput: cleanText }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        danhSachCay?: Array<{ stt: number; kg: number }>;
+        mauVai?: string;
+        ghiChu?: string;
+      };
+      if (!res.ok || !json.ok) {
+        toast.error(json.error || "AI chưa tách được số cây từ văn bản này");
+        return;
+      }
+      const parsedRolls: CayMocItem[] = Array.isArray(json.danhSachCay)
+        ? json.danhSachCay
+          .filter((r) => r && Number(r.kg) > 0)
+          .map((r, i) => ({
+            maCay: formatMaCay(i),
+            stt: i + 1,
+            kg: Math.round(Number(r.kg) * 100) / 100,
+          }))
+        : [];
+      if (parsedRolls.length === 0) {
+        toast.error("Không tìm thấy số kg cây vải hợp lệ trong văn bản");
+        return;
+      }
+      setRolls(parsedRolls);
+      if (json.ghiChu) setAiNote(json.ghiChu);
+      if (json.mauVai && !tenMau.trim()) {
+        const up = json.mauVai.trim().toUpperCase();
+        const hitKho = khoVai.find(
+          (k) =>
+            String(k.ten_vt || "").trim().toUpperCase() === up ||
+            String(k.mau_sac || "").trim().toUpperCase() === up ||
+            up.includes(String(k.ten_vt || "").trim().toUpperCase()) ||
+            String(k.ten_vt || "").trim().toUpperCase().includes(up)
+        );
+        if (hitKho) {
+          setVaiSku(hitKho.sku);
+          setTenMau(hitKho.ten_vt || json.mauVai);
+          setHexMau(guessHex(hitKho.ten_vt || json.mauVai));
+        } else {
+          setTenMau(json.mauVai);
+          setHexMau(guessHex(json.mauVai));
+        }
+      }
+      const sum = Math.round(parsedRolls.reduce((s, r) => s + r.kg, 0) * 100) / 100;
+      toast.success(`✨ AI đã nhập ${parsedRolls.length} cây · Tổng ${sum.toLocaleString("vi-VN")} kg từ văn bản!`);
+      setTextRollInput("");
+    } catch {
+      toast.error("Không kết nối được dịch vụ AI nhập văn bản");
+    } finally {
+      setTextAiLoading(false);
     }
   };
 
@@ -5077,9 +5167,41 @@ function MaSoiChiTietModal({
                       }
                     }}
                     title="Úp ảnh phiếu cân từng cây mộc (AI tự nhập)"
-                    subTitle="Kéo thả / chụp / dán (Ctrl+V) — AI tự đếm số cây & cộng kg"
+                    subTitle="Kéo thả / chụp / dán (Ctrl+V) — AI tự đếm số cây & cộng kg (hỗ trợ phiếu Hải Dương 10 cột)"
                     themeColor="violet"
                   />
+
+                  {/* 4b. Khung chat nhập văn bản (AI tự tách cây & cộng kg) */}
+                  <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-teal-800">
+                      <span>💬 Nhập bằng văn bản (AI tự tách cây &amp; cộng kg)</span>
+                      <span className="text-[10px] font-normal text-slate-500">Enter để AI tự nhập</span>
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <textarea
+                        rows={2}
+                        value={textRollInput}
+                        onChange={(e) => setTextRollInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            void docPhieuTuVanBan();
+                          }
+                        }}
+                        placeholder="VD: 21,4 21,5 21,6... hoặc '10 cây 21,5kg và 6 cây 21,6kg màu đỏ đô' (dán tin nhắn Zalo)"
+                        className="flex-1 rounded-xl border border-teal-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none resize-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={textAiLoading || !textRollInput.trim()}
+                        onClick={() => void docPhieuTuVanBan()}
+                        className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:from-teal-700 hover:to-emerald-700 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        {textAiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                        <span>{textAiLoading ? "Đang nhập..." : "AI tự nhập"}</span>
+                      </button>
+                    </div>
+                  </div>
 
                   {/* 5. Danh sách cây (gắn liền tên màu & Mã màu PTN trên từng cây vải) */}
                   {(() => {
