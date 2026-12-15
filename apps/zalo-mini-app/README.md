@@ -8,12 +8,12 @@ Mini App bán hàng chính thức của xưởng may **POLOMIMIN**, cài đặt 
   - `GET /products` — sản phẩm, giá sỉ/lẻ, size và bảng màu đồng bộ từ Supabase (`san_pham` & `kho_thanh_pham`).
   - `GET /banners` — ảnh nổi bật hiển thị ở trang chủ.
 - **Đặt hàng (`POST https://mimin.vn/api/mini-app/orders/`)**: gửi thẳng đơn từ Giỏ hàng Mini App về tab **Đơn hàng** trong MIMIN ERP (`kenh_ban = zalo-mini-app`, `ma_dh = DH-ZMA-...`).
-- **Zalo OA (`template.oaIDtoOpenChat`)**: `42662655612853279` (POLOMIMIN).
+- **Zalo OA (`template.oaIDtoOpenChat`)**: `426626555612853279` (POLOMIMIN).
 
 ## Chạy và Build
 ```bash
 npm install
 npm start       # Khởi chạy Zalo Mini App Studio / Dev Server
 npm run build   # Build bản production ra thư mục www/
-npm run deploy  # Deploy lên Zalo Mini App (App ID: 4158462787311644250)
+npm run deploy  # Deploy lên Zalo Mini App (App ID: 3466272548227350582)
 ```
