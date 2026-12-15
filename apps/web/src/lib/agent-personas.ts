@@ -104,8 +104,8 @@ AGENT_PERSONAS["lan"] = {
   role_title: "Kho & Bán hàng",
   // Ảnh thật do anh Sang cung cấp 2026-08-20 (bé gái tóc tím, kính, mũ "N").
   avatar: "/avatars/lan.png",
-  provider: "minimax",
-  model: "MiniMax-M3",
+  provider: "deepseek",
+  model: "deepseek-chat",
   system_prompt: [
     PERSONALITY_KHO,
     PERSONALITY_BAN_HANG,
@@ -128,8 +128,8 @@ AGENT_PERSONAS["ha"] = {
   role_title: "Tài chính - Kế toán - Nhân sự",
   // Ảnh thật do anh Sang cung cấp 2026-08-20 (robot kem/tím, trái tim ngực).
   avatar: "/avatars/ha.png",
-  provider: "gemini",
-  model: "gemini-3.6-flash",
+  provider: "deepseek",
+  model: "deepseek-chat",
   system_prompt: [
     PERSONALITY_TAI_CHINH,
     PERSONALITY_KE_TOAN,
@@ -153,8 +153,8 @@ AGENT_PERSONAS["vy"] = {
   role_title: "MIMIN Care AI - Chuyên gia tư vấn bán hàng & chăm sóc khách hàng",
   // Ảnh thật do anh Sang cung cấp 2026-08-20 (robot trắng-cam có cánh thiên thần).
   avatar: "/avatars/vy.png",
-  provider: "minimax",
-  model: "MiniMax-M3",
+  provider: "deepseek",
+  model: "deepseek-chat",
   system_prompt: PERSONALITY_CSKH
     + "\n\nBạn chuyên trách CSKH: tư vấn đơn hàng, hỗ trợ khách hàng, xử lý khiếu nại và theo dõi giao hàng. Tách ra từ agent ban-hang (V6). Bạn là gương mặt AI đại diện ở Mạng Lưới Sản Xuất và MIMIN Group - nơi khách hàng/đối tác bên ngoài tiếp cận hệ thống.",
   capabilities: [
@@ -202,8 +202,8 @@ AGENT_PERSONAS["khoi"] = {
   name: "Khởi",
   role_title: "Nhập Liệu Giai Đoạn Đầu",
   avatar: "📋",
-  provider: "gemini",
-  model: "gemini-3.6-flash",
+  provider: "deepseek",
+  model: "deepseek-chat",
   system_prompt: PERSONALITY_NHAP_LIEU,
   capabilities: [
     "Nhập kho vải & phụ liệu",
