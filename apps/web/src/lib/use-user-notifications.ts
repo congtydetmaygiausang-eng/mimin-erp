@@ -82,10 +82,11 @@ export function useUserNotifications() {
             seenToastIdsRef.current.add(row.id);
             toast.info(row.title, {
               description: row.body || undefined,
-              duration: 7000,
+              duration: 5500,
+              className: "!max-w-[calc(100vw-24px)] sm:!max-w-md !py-2.5 !px-3 !text-xs",
               action: row.link
                 ? {
-                    label: "Xem ngay",
+                    label: "Xem",
                     onClick: () => router.push(row.link!),
                   }
                 : undefined,

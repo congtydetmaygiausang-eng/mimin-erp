@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
 import * as webpush from "web-push";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   buildCommentDeepLink,
   extractUniqueMentions,
+  formatMentionNotificationCopy,
   fromDbCommentRow,
-  STAGE_COMMENT_LABELS,
   type CommentMention,
 } from "@/lib/lenh-cat-comments";
 import { VAPID_PUBLIC_KEY } from "@/lib/push-vapid";
@@ -92,6 +92,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = (await req.json()) as {
+      id?: string;
       lenhCatId?: string;
       maSP?: string;
       tenSP?: string;
@@ -113,25 +114,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Nội dung bình luận tối đa 2000 ký tự" }, { status: 400 });
     }
 
-    const { data: authorProfile } = await supabaseAdmin
-      .from("users")
-      .select('id,email,name,"maNV"')
-      .eq("id", auth.caller.id)
-      .maybeSingle();
-
-    const authorName = authorProfile?.name || auth.caller.email || "Nhân sự";
-    const authorEmail = normEmail(authorProfile?.email || auth.caller.email);
-
     const rawMentions = Array.isArray(body.mentions) ? body.mentions : [];
     const verifiedMentions = extractUniqueMentions(content, rawMentions);
+    const hasMentions = verifiedMentions.length > 0;
 
-    // Đối chiếu danh sách users thực tế trên Supabase để lấy đúng userId / email / maNV
-    const { data: allUsers } = await supabaseAdmin
-      .from("users")
-      .select('id,email,name,"maNV","isActive"');
+    // Chạy song song các truy vấn đọc để phản hồi cực nhanh (<150ms)
+    const [authorRes, allUsersRes, pushSubsRes] = await Promise.all([
+      supabaseAdmin
+        .from("users")
+        .select('id,email,name,"maNV"')
+        .eq("id", auth.caller.id)
+        .maybeSingle(),
+      hasMentions
+        ? supabaseAdmin.from("users").select('id,email,name,"maNV","isActive"')
+        : Promise.resolve({ data: null }),
+      hasMentions
+        ? supabaseAdmin.from("push_subscriptions").select("*")
+        : Promise.resolve({ data: null }),
+    ]);
+
+    const authorProfile = authorRes.data;
+    const authorName = authorProfile?.name || auth.caller.email || "Nhân sự";
+    const authorEmail = normEmail(authorProfile?.email || auth.caller.email);
+    const allUsers = allUsersRes.data || [];
 
     const resolvedMentions: CommentMention[] = verifiedMentions.map((m) => {
-      const target = (allUsers || []).find((u: any) => {
+      const target = allUsers.find((u: any) => {
         if (m.userId && u.id === m.userId) return true;
         if (m.email && normEmail(u.email) === normEmail(m.email)) return true;
         if (m.maNV && u.maNV && normCode(u.maNV) === normCode(m.maNV)) return true;
@@ -146,7 +154,10 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    const commentId = `CMT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const requestedId = String(body.id || "").trim();
+    const commentId = /^CMT-[A-Za-z0-9_-]{6,48}$/.test(requestedId)
+      ? requestedId
+      : `CMT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const nowIso = new Date().toISOString();
 
     const insertRow = {
@@ -162,9 +173,46 @@ export async function POST(req: NextRequest) {
       updated_at: nowIso,
     };
 
-    const { error: insertErr } = await supabaseAdmin.from("lenh_cat_comments").insert(insertRow);
-    if (insertErr) {
-      if (isMissingTableError(insertErr.message)) {
+    const deepLink = buildCommentDeepLink(stage, lenhCatId);
+    const { title: notiTitle, body: notiBody } = formatMentionNotificationCopy({
+      authorName,
+      stage,
+      lenhCatId,
+      maSP,
+      tenSP,
+      content,
+      mentions: resolvedMentions,
+    });
+
+    const commentInsertPromise = supabaseAdmin.from("lenh_cat_comments").insert(insertRow);
+    const notificationInsertPromise = hasMentions
+      ? supabaseAdmin.from("notifications").insert(
+          resolvedMentions.map((m) => ({
+            id: crypto.randomUUID(),
+            user_id: m.userId || null,
+            type: "mention",
+            title: notiTitle,
+            body: notiBody,
+            link: deepLink,
+            recipient_email: m.email || null,
+            recipient_ma_nv: m.maNV || null,
+            sender_name: authorName,
+            sender_email: authorEmail,
+            lenh_cat_id: lenhCatId,
+            stage,
+            comment_id: commentId,
+            created_at: nowIso,
+          }))
+        )
+      : Promise.resolve({ error: null });
+
+    const [commentResult, notiResult] = await Promise.all([
+      commentInsertPromise,
+      notificationInsertPromise,
+    ]);
+
+    if (commentResult.error) {
+      if (isMissingTableError(commentResult.error.message)) {
         return NextResponse.json(
           {
             error: "Bảng lenh_cat_comments chưa được tạo trên Supabase. Vui lòng chạy file SQL migration 20261215134500_lenh_cat_comments_and_mentions.sql.",
@@ -173,61 +221,32 @@ export async function POST(req: NextRequest) {
           { status: 503 }
         );
       }
-      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+      return NextResponse.json({ error: commentResult.error.message }, { status: 500 });
     }
 
-    const stageLabel = STAGE_COMMENT_LABELS[stage] || stage;
-    const orderLabel = maSP ? `${lenhCatId} (${maSP})` : lenhCatId;
-    const deepLink = buildCommentDeepLink(stage, lenhCatId);
-    const previewBody = `${authorName}: ${content.length > 140 ? `${content.slice(0, 140)}…` : content}`;
-    const notiTitle = `💬 ${authorName} nhắc bạn ở ${stageLabel} · ${orderLabel}`;
-
-    let notificationsCreated = 0;
-    let pushedCount = 0;
-    const missingPushRecipients: CommentMention[] = [];
-
-    if (resolvedMentions.length > 0) {
-      // 1. Tạo thông báo trên Chuông cho từng nhân sự được tag
-      const extendedRows = resolvedMentions.map((m) => ({
+    let notificationsCreated = hasMentions ? resolvedMentions.length : 0;
+    if (hasMentions && notiResult.error) {
+      // Fallback schema cơ bản nếu bảng notifications thiếu cột mở rộng
+      const baseRows = resolvedMentions.map((m) => ({
         id: crypto.randomUUID(),
         user_id: m.userId || null,
         type: "mention",
         title: notiTitle,
-        body: tenSP ? `${tenSP} — ${previewBody}` : previewBody,
+        body: notiBody,
         link: deepLink,
-        recipient_email: m.email || null,
-        recipient_ma_nv: m.maNV || null,
-        sender_name: authorName,
-        sender_email: authorEmail,
-        lenh_cat_id: lenhCatId,
-        stage,
-        comment_id: commentId,
         created_at: nowIso,
       }));
+      const { error: baseNotiErr } = await supabaseAdmin.from("notifications").insert(baseRows);
+      notificationsCreated = baseNotiErr ? 0 : baseRows.length;
+    }
 
-      const { error: notiErr } = await supabaseAdmin.from("notifications").insert(extendedRows);
-      if (notiErr) {
-        // Fallback nếu bảng notifications chưa chạy migration thêm các cột mở rộng
-        const baseRows = resolvedMentions.map((m) => ({
-          id: crypto.randomUUID(),
-          user_id: m.userId || null,
-          type: "mention",
-          title: notiTitle,
-          body: tenSP ? `${tenSP} — ${previewBody}` : previewBody,
-          link: deepLink,
-          created_at: nowIso,
-        }));
-        const { error: baseNotiErr } = await supabaseAdmin.from("notifications").insert(baseRows);
-        if (!baseNotiErr) notificationsCreated = baseRows.length;
-      } else {
-        notificationsCreated = extendedRows.length;
-      }
+    let expectedPushCount = 0;
+    const missingPushRecipients: CommentMention[] = [];
 
-      // 2. Gửi Web Push trực tiếp về điện thoại đã bật thông báo
+    if (hasMentions) {
       const pushReady = configureWebPush();
-      const { data: pushSubs } = await supabaseAdmin.from("push_subscriptions").select("*");
-      const allSubs = (pushSubs || []) as Array<Record<string, any>>;
-      const staleEndpoints: string[] = [];
+      const allSubs = (pushSubsRes.data || []) as Array<Record<string, any>>;
+      const dispatchTargets: Array<{ endpoint: string; authKey: string; p256dhKey: string }> = [];
 
       for (const m of resolvedMentions) {
         const matchedSubs = allSubs.filter((sub) => {
@@ -246,9 +265,26 @@ export async function POST(req: NextRequest) {
           continue;
         }
 
+        let validSubForRecipient = 0;
+        for (const sub of matchedSubs) {
+          const authKey = String(sub.auth_key || sub.auth || "");
+          const p256dhKey = String(sub.p256dh_key || sub.p256dh || "");
+          if (!sub.endpoint || !authKey || !p256dhKey) continue;
+          validSubForRecipient += 1;
+          dispatchTargets.push({ endpoint: String(sub.endpoint), authKey, p256dhKey });
+        }
+        expectedPushCount += validSubForRecipient;
+        if (validSubForRecipient === 0) {
+          missingPushRecipients.push(m);
+        }
+      }
+
+      // Bắn Web Push song song ngay sau khi trả response (không làm khựng UI khi bấm Gửi)
+      if (dispatchTargets.length > 0 && supabaseAdmin) {
+        const adminClient = supabaseAdmin;
         const payloadStr = JSON.stringify({
           title: notiTitle,
-          body: previewBody,
+          body: notiBody,
           icon: "/icons/icon-192.png",
           badge: "/icons/badge-96.png",
           tag: `mention-${lenhCatId}-${stage}`,
@@ -256,38 +292,31 @@ export async function POST(req: NextRequest) {
           data: { link: deepLink, lenhCatId, stage, commentId },
         });
 
-        let recipientDelivered = 0;
-        for (const sub of matchedSubs) {
-          const authKey = String(sub.auth_key || sub.auth || "");
-          const p256dhKey = String(sub.p256dh_key || sub.p256dh || "");
-          if (!sub.endpoint || !authKey || !p256dhKey) continue;
-          try {
-            await webpush.sendNotification(
-              {
-                endpoint: sub.endpoint,
-                keys: { auth: authKey, p256dh: p256dhKey },
-              },
-              payloadStr
-            );
-            recipientDelivered += 1;
-            pushedCount += 1;
-          } catch (pushErr: any) {
-            const statusCode = Number(pushErr?.statusCode || 0);
-            if (statusCode === 404 || statusCode === 410) {
-              staleEndpoints.push(String(sub.endpoint));
-            }
+        after(async () => {
+          const staleEndpoints: string[] = [];
+          await Promise.allSettled(
+            dispatchTargets.map(async (target) => {
+              try {
+                await webpush.sendNotification(
+                  {
+                    endpoint: target.endpoint,
+                    keys: { auth: target.authKey, p256dh: target.p256dhKey },
+                  },
+                  payloadStr,
+                  { timeout: 5000 }
+                );
+              } catch (pushErr: any) {
+                const statusCode = Number(pushErr?.statusCode || 0);
+                if (statusCode === 404 || statusCode === 410) {
+                  staleEndpoints.push(target.endpoint);
+                }
+              }
+            })
+          );
+          if (staleEndpoints.length > 0) {
+            await adminClient.from("push_subscriptions").delete().in("endpoint", staleEndpoints);
           }
-        }
-        if (recipientDelivered === 0) {
-          missingPushRecipients.push(m);
-        }
-      }
-
-      if (staleEndpoints.length > 0) {
-        await supabaseAdmin
-          .from("push_subscriptions")
-          .delete()
-          .in("endpoint", staleEndpoints);
+        });
       }
     }
 
@@ -295,7 +324,7 @@ export async function POST(req: NextRequest) {
       ok: true,
       comment: fromDbCommentRow(insertRow as unknown as Record<string, unknown>),
       notificationsCreated,
-      pushedCount,
+      pushedCount: expectedPushCount,
       missingPushRecipients,
     });
   } catch (e) {

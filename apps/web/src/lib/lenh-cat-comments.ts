@@ -163,6 +163,50 @@ export function buildCommentDeepLink(stage: string, lenhCatId: string): string {
 }
 
 /**
+ * Rút gọn nội dung bình luận để hiển thị thông báo ngắn gọn, chuyên nghiệp:
+ * bỏ các @Tên lặp thừa ở đầu/trong câu nếu đã ghi người nhắc ở tiêu đề.
+ */
+export function stripMentionTokensForPreview(
+  content: string,
+  mentions: Array<Pick<CommentMention, "name">>
+): string {
+  let cleaned = String(content || "").trim();
+  const sortedNames = [...mentions]
+    .map((m) => String(m.name || "").trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+
+  for (const name of sortedNames) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    cleaned = cleaned.replace(new RegExp(`@${escaped}\\b`, "gi"), "");
+  }
+  cleaned = cleaned.replace(/\s+/g, " ").trim();
+  if (cleaned.length > 90) {
+    return `${cleaned.slice(0, 90).trimEnd()}…`;
+  }
+  return cleaned;
+}
+
+export function formatMentionNotificationCopy(params: {
+  authorName: string;
+  stage: string;
+  lenhCatId: string;
+  maSP?: string;
+  tenSP?: string;
+  content: string;
+  mentions: Array<Pick<CommentMention, "name">>;
+}): { title: string; body: string } {
+  const stageLabel = STAGE_COMMENT_LABELS[params.stage] || params.stage;
+  const orderRef = params.maSP ? `${params.maSP} · ${params.lenhCatId}` : params.lenhCatId;
+  const title = `🔔 Nhắc việc · ${stageLabel} · ${orderRef}`;
+  const snippet = stripMentionTokensForPreview(params.content, params.mentions);
+  const body = snippet
+    ? `${params.authorName}: ${snippet}`
+    : `${params.authorName} mời bạn vào xem lệnh cắt này`;
+  return { title, body };
+}
+
+/**
  * Xây dựng danh sách gợi ý tag `@` cho 1 lệnh cắt ở 1 khâu cụ thể:
  * 1. Nhân sự phụ trách chính của khâu đang đứng (lên đầu, gắn badge "Phụ trách ...").
  * 2. Nhân sự phụ trách các khâu khác trong cùng lệnh cắt.

@@ -5,7 +5,9 @@ import {
   buildMentionCandidates,
   doesNotificationBelongToUser,
   extractUniqueMentions,
+  formatMentionNotificationCopy,
   STAGE_COMMENT_ROUTES,
+  stripMentionTokensForPreview,
 } from "./lenh-cat-comments";
 
 const MOCK_LC = {
@@ -97,4 +99,32 @@ test("buildCommentDeepLink va doesNotificationBelongToUser dinh tuyen dung nguoi
   assert.equal(doesNotificationBelongToUser(noti, { id: "other", email: "KHUONG@MIMIN.VN", maNV: "" }), true);
   assert.equal(doesNotificationBelongToUser(noti, { id: "other", email: "", maNV: "nv020" }), true);
   assert.equal(doesNotificationBelongToUser(noti, { id: "other", email: "chi@mimin.vn", maNV: "NV-011" }), false);
+});
+
+test("formatMentionNotificationCopy va stripMentionTokensForPreview tao noi dung ngan gon dung kieu nhac viec", () => {
+  const mentions = [{ name: "Lương Hoàng Phi" }];
+  assert.equal(stripMentionTokensForPreview("@Lương Hoàng Phi   Test gấp nhé", mentions), "Test gấp nhé");
+  assert.equal(stripMentionTokensForPreview("@Lương Hoàng Phi", mentions), "");
+
+  const withNote = formatMentionNotificationCopy({
+    authorName: "Anh Sang",
+    stage: "lenh-cat",
+    lenhCatId: "LC-2026-0404",
+    maSP: "M37",
+    tenSP: "BỘ TRỤ TRÒN ĐI IN",
+    content: "@Lương Hoàng Phi Test",
+    mentions,
+  });
+  assert.equal(withNote.title, "🔔 Nhắc việc · Lệnh cắt · M37 · LC-2026-0404");
+  assert.equal(withNote.body, "Anh Sang: Test");
+
+  const emptyAfterStrip = formatMentionNotificationCopy({
+    authorName: "Anh Sang",
+    stage: "may",
+    lenhCatId: "LC-2026-0404",
+    content: "@Lương Hoàng Phi",
+    mentions,
+  });
+  assert.equal(emptyAfterStrip.title, "🔔 Nhắc việc · Tổ May · LC-2026-0404");
+  assert.equal(emptyAfterStrip.body, "Anh Sang mời bạn vào xem lệnh cắt này");
 });

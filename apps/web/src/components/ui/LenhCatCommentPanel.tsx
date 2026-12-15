@@ -198,8 +198,15 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
   const handleSend = async () => {
     const trimmed = content.trim();
     if (!trimmed || sending) return;
-    setSending(true);
+    const savedContent = content;
+    const savedMentions = pickedMentions;
+
+    // Xóa ô nhập ngay lập tức (0ms) để bấm gửi mượt mà không phải chờ API
+    setContent("");
+    setPickedMentions([]);
+    setMentionQuery(null);
     setZaloFallbackTargets([]);
+    setSending(true);
 
     const result = await submitComment({
       lenhCatId: lc.id,
@@ -207,32 +214,31 @@ export function LenhCatCommentPanel({ lc, stage, onClose }: Props) {
       tenSP: lc.tenSP,
       stage,
       content: trimmed,
-      mentions: pickedMentions,
+      mentions: savedMentions,
+      authorId: user?.id,
+      authorName: user?.name || user?.email || "Bạn",
+      authorEmail: user?.email,
     });
 
     setSending(false);
     if (!result.ok) {
+      setContent(savedContent);
+      setPickedMentions(savedMentions);
       toast.error(result.error || "Không gửi được bình luận");
       return;
     }
-
-    setContent("");
-    setPickedMentions([]);
-    setMentionQuery(null);
 
     const mentionCount = result.comment?.mentions?.length || 0;
     const pushedCount = result.pushedCount || 0;
     if (mentionCount > 0) {
       toast.success(
         pushedCount > 0
-          ? `Đã gửi bình luận & bắn chuông + ${pushedCount} thông báo về điện thoại`
-          : "Đã gửi bình luận & chuông thông báo real-time tới nhân sự được tag"
+          ? `Đã nhắc tên & gửi thông báo về điện thoại (${pushedCount})`
+          : "Đã nhắc tên & gửi chuông thông báo real-time"
       );
       if (result.missingPushRecipients && result.missingPushRecipients.length > 0) {
         setZaloFallbackTargets(result.missingPushRecipients.filter((r) => Boolean(r.phone)));
       }
-    } else {
-      toast.success("Đã lưu bình luận lên Supabase");
     }
   };
 
