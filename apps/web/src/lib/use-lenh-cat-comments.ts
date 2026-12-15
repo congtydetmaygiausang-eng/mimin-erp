@@ -205,28 +205,75 @@ export function useLenhCatComments() {
       stage: string;
       content: string;
       mentions: CommentMention[];
+      authorId?: string;
+      authorName?: string;
+      authorEmail?: string;
     }): Promise<SubmitCommentResult> => {
-      const res = await authFetch("/api/lenh-cat-comments/", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const json = (await res.json().catch(() => ({}))) as SubmitCommentResult & { missingTable?: boolean };
-      if (!res.ok || json.error || !json.comment) {
-        if (json.missingTable) {
-          setState((prev) => ({ ...prev, missingTable: true }));
-        }
-        return {
-          ok: false,
-          error: json.error || `Không gửi được bình luận (${res.status})`,
-        };
-      }
+      const optimisticId = `CMT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const optimisticComment: LenhCatComment = {
+        id: optimisticId,
+        lenhCatId: payload.lenhCatId,
+        stage: payload.stage,
+        authorId: payload.authorId || "",
+        authorName: payload.authorName || "Bạn",
+        authorEmail: payload.authorEmail || "",
+        content: payload.content,
+        mentions: payload.mentions,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Cập nhật giao diện tức thì (0ms) trước khi API trả về
       setState((prev) => ({
         ...prev,
         missingTable: false,
-        comments: mergeComments([...prev.comments, json.comment!]),
+        comments: mergeComments([...prev.comments, optimisticComment]),
       }));
-      return json;
+
+      try {
+        const res = await authFetch("/api/lenh-cat-comments/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: optimisticId,
+            lenhCatId: payload.lenhCatId,
+            maSP: payload.maSP,
+            tenSP: payload.tenSP,
+            stage: payload.stage,
+            content: payload.content,
+            mentions: payload.mentions,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as SubmitCommentResult & { missingTable?: boolean };
+        if (!res.ok || json.error || !json.comment) {
+          setState((prev) => ({
+            ...prev,
+            missingTable: Boolean(json.missingTable) || prev.missingTable,
+            comments: prev.comments.filter((c) => c.id !== optimisticId),
+          }));
+          return {
+            ok: false,
+            error: json.error || `Không gửi được bình luận (${res.status})`,
+          };
+        }
+        setState((prev) => ({
+          ...prev,
+          missingTable: false,
+          comments: mergeComments([
+            ...prev.comments.filter((c) => c.id !== optimisticId),
+            json.comment!,
+          ]),
+        }));
+        return json;
+      } catch (err) {
+        setState((prev) => ({
+          ...prev,
+          comments: prev.comments.filter((c) => c.id !== optimisticId),
+        }));
+        return {
+          ok: false,
+          error: (err as Error)?.message || "Không gửi được bình luận",
+        };
+      }
     },
     []
   );

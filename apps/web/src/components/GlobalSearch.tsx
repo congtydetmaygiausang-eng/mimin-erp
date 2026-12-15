@@ -94,14 +94,14 @@ export default function GlobalSearch() {
   return (
     <>
       {/* TRIGGER BUTTON (Thay thế ô input cũ) */}
-      <div className="flex-1 max-w-md px-2 sm:px-4 flex items-center justify-end sm:justify-start">
+      <div className="shrink-0 sm:flex-1 sm:max-w-md px-0 sm:px-4 flex items-center justify-end sm:justify-start">
         {/* Mobile trigger */}
         <button
           onClick={() => setOpen(true)}
-          className="sm:hidden w-10 h-10 flex items-center justify-center rounded-full bg-white/10 border border-white/20 hover:bg-white/20 text-white shadow-lg backdrop-blur-sm transition-all"
+          className="sm:hidden w-8 h-8 flex items-center justify-center rounded-full bg-white/10 border border-white/20 hover:bg-white/20 text-white shadow-sm backdrop-blur-sm transition-all"
           aria-label="Tìm kiếm"
         >
-          <Search className="w-5 h-5" />
+          <Search className="w-4 h-4" />
         </button>
 
         {/* Desktop trigger */}

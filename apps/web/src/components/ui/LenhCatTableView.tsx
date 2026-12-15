@@ -771,16 +771,16 @@ export function LenhCatListView({
 
     const actionColWidth =
       stage === "lenh-cat"
-        ? 236
+        ? 264
         : hasExtraAction && hasReceiveOrTransfer
-        ? 368
+        ? 392
         : hasExtraAction
-        ? 298
+        ? 322
         : hasBoBadge && hasStagePrimaryActions
-        ? 294
+        ? 318
         : hasStagePrimaryActions
-        ? 294
-        : 236;
+        ? 318
+        : 264;
 
     if (stage === "lenh-cat") {
       return [
@@ -2516,11 +2516,13 @@ export function LenhCatListView({
                     {isCommentOpen && (
                       <tr className="bg-teal-50/25 border-b border-teal-200/70">
                         <td colSpan={colCount} className="px-4 py-3">
-                          <LenhCatCommentPanel
-                            lc={lc}
-                            stage={stage}
-                            onClose={() => setCommentRowId(null)}
-                          />
+                          <div className="sticky left-3 w-full max-w-[min(960px,calc(100vw-250px))]">
+                            <LenhCatCommentPanel
+                              lc={lc}
+                              stage={stage}
+                              onClose={() => setCommentRowId(null)}
+                            />
+                          </div>
                         </td>
                       </tr>
                     )}
