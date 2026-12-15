@@ -41,7 +41,8 @@ export const SWATCH_IMAGES = {
   VAI_31_XAM_XANH_111: `${SWATCH_STORAGE_BASE}/swatch_VAI-31.jpg`,
   VAI_32_XAM_MON_109: `${SWATCH_STORAGE_BASE}/swatch_VAI-32.jpg`,
   VAI_33_DAU_XANH_114: `${SWATCH_STORAGE_BASE}/swatch_VAI-33.jpg`,
-  VAI_34_DO_112: `${SWATCH_STORAGE_BASE}/swatch_VAI-34.jpg`,
+  VAI_34_DO_112: "/swatches/vai-do-do-bm45.jpg",
+  VAI_34_DO_DO_BM45: "/swatches/vai-do-do-bm45.jpg",
   VAI_38_2DA_DEN: `${SWATCH_STORAGE_BASE}/swatch_VAI-38.jpg`,
   VAI_39_XANH_BICH: `${SWATCH_STORAGE_BASE}/swatch_VAI-39.jpg`,
   VAI_40_XANH_NGOC: `${SWATCH_STORAGE_BASE}/swatch_VAI-40.jpg`,
@@ -87,7 +88,7 @@ export const VAI_28_SWATCH_MAP: Record<string, string> = {
   "VAI-31": SWATCH_IMAGES.VAI_31_XAM_XANH_111,     // XÁM XANH 111
   "VAI-32": SWATCH_IMAGES.VAI_32_XAM_MON_109,      // XÁM MÔN 109
   "VAI-33": SWATCH_IMAGES.VAI_33_DAU_XANH_114,     // ĐẬU XANH 114
-  "VAI-34": SWATCH_IMAGES.VAI_34_DO_112,           // ĐỎ 112
+  "VAI-34": SWATCH_IMAGES.VAI_34_DO_DO_BM45,       // ĐỎ ĐÔ - BM45
   "VAI-38": SWATCH_IMAGES.VAI_38_2DA_DEN,          // 2DA ĐEN
   "VAI-39": SWATCH_IMAGES.VAI_39_XANH_BICH,        // XANH BÍCH
   "VAI-40": SWATCH_IMAGES.VAI_40_XANH_NGOC,        // XANH NGỌC
@@ -102,6 +103,11 @@ export const VAI_28_SWATCH_MAP: Record<string, string> = {
 export function matchFabricSwatchByColorText(colorNameOrText?: string): string | null {
   const c = (colorNameOrText || "").toLowerCase().trim();
   if (!c) return null;
+
+  // Nhóm Đỏ đô - BM45 (VAI-34)
+  if (c.includes("đỏ đô") || c.includes("do do") || c.includes("đò đô") || c.includes("bm45") || c.includes("bm 45")) {
+    return SWATCH_IMAGES.VAI_34_DO_DO_BM45;
+  }
 
   // Nhóm Xanh lá (kiểm tra rõ trước Xanh đá / Xanh nhớt / Xanh đen)
   if (c.includes("xanh lá") || c.includes("xanh la") || c === "green") {

@@ -6687,7 +6687,7 @@ function MaSoiDangDetTab({
         const row = ensure(s, l.ten_soi);
         if (!row) continue;
         row.soLenh += 1;
-        if (l.trang_thai === "Dang_det") row.soLenhDangDet += 1;
+        if (l.trang_thai === "Dang_det" || l.trang_thai === "Da_det") row.soLenhDangDet += 1;
         row.daDetMoc += kgFromOrder;
         row.soCay += cayPerSku;
         for (const m of mausList) {
@@ -6721,8 +6721,8 @@ function MaSoiDangDetTab({
   const isCompletedRow = (r: (typeof rows)[number]) => {
     if (r.tonKho > 0.01 || r.soLenhDangDet > 0) return false;
     if (manuallyCompleted.has(r.sku.trim().toUpperCase())) return true;
-    // Chưa dệt đủ số kg đã xuất thì vẫn giữ ở "Mã sợi đang dệt"
-    return r.tongXuat > 0 && r.daDetMoc >= r.tongXuat - 0.5;
+    // Đã xuất hết 100% sợi (tồn kho = 0), không còn lệnh đang dệt/chờ ký xuất mộc và đã ra mộc đủ (tính cả hao hụt dệt thực tế)
+    return r.soLenh > 0 && r.daDetMoc > 0 && (r.tongXuat <= 0 || r.daDetMoc >= r.tongXuat * 0.85);
   };
   const dangDetCount = rows.filter((r) => !isCompletedRow(r)).length;
   const hoanThanhCount = rows.filter((r) => isCompletedRow(r)).length;
