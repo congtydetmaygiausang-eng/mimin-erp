@@ -199,11 +199,17 @@ export default function KhoVaiPage() {
         "VAI-02": { maMau: "MVA-D0-GY-0-01-00-0129", maMauPTN: "D0-GY-0-01-00-0129", phanLoai: "MAN PJ" },
         "VAI-03": { maMau: "GSA-D0-YL-0-01-00-0013", maMauPTN: "D0-YL-0-01-00-0013", phanLoai: "POLOMIMIN" },
         "VAI-04": { maMau: "GSA-D0-YL-0-01-00-0005", maMauPTN: "D0-YL-0-01-00-0005", phanLoai: "POLOMIMIN" },
+        "VAI-06": { maMau: "", maMauPTN: "D0-GY-0-01-00-0132", phanLoai: "POLOMIMIN" },
         "VAI-08": { maMau: "MVA-D0-GR-0-01-00-0066", maMauPTN: "D0-GR-0-01-00-0066", phanLoai: "MAN PJ" },
         "VAI-09": { maMau: "GSA-D0-GY-0-02-00-0018", maMauPTN: "D0-GY-0-02-00-0018", phanLoai: "POLOMIMIN" },
         "VAI-10": { maMau: "GSA-D0-GY-0-01-00-0017", maMauPTN: "D0-GY-0-01-00-0017", phanLoai: "POLOMIMIN" },
         "VAI-11": { maMau: "GSA-D0-BL-0-03-00-0017", maMauPTN: "D0-BL-0-03-00-0017", phanLoai: "POLOMIMIN" },
+        "VAI-12": { maMau: "GSA-D0-BL-0-06-00-0018", maMauPTN: "D0-BL-0-06-00-0018", phanLoai: "POLOMIMIN" },
+        "VAI-13": { maMau: "", maMauPTN: "D0-BK-0-11-00-0014", phanLoai: "POLOMIMIN" },
+        "VAI-14": { maMau: "MVA-D0-BK-0-12-00-0104", maMauPTN: "D0-BK-0-12-00-0104", phanLoai: "POLOMIMIN" },
+        "VAI-15": { maMau: "MVA-D0-BL-0-05-00-0111", maMauPTN: "D0-BL-0-05-00-0111", phanLoai: "POLOMIMIN" },
         "VAI-16": { maMau: "MVA-D0-BL-0-01-00-0117", maMauPTN: "D0-BL-0-01-00-0117", phanLoai: "MAN PJ" },
+        "VAI-17": { maMau: "MVA-D0-BR-0-01-00-0068", maMauPTN: "D0-BR-0-01-00-0068", phanLoai: "POLOMIMIN" },
         "VAI-18": { maMau: "GSA-D0-BR-0-01-00-0016", maMauPTN: "D0-BR-0-01-00-0016", phanLoai: "POLOMIMIN" },
         "VAI-20": { maMau: "GSA-D0-GY-0-01-00-0019", maMauPTN: "D0-GY-0-01-00-0019", phanLoai: "POLOMIMIN" },
         "VAI-22": { maMau: "GSA-D0-BR-0-02-00-0017", maMauPTN: "D0-BR-0-02-00-0017", phanLoai: "POLOMIMIN" },
@@ -211,6 +217,8 @@ export default function KhoVaiPage() {
         "VAI-26": { maMau: "MVA-D0-BR-0-02-00-0069", maMauPTN: "D0-BR-0-02-00-0069", phanLoai: "MAN PJ" },
         "VAI-28": { maMau: "GSA-D0-WH-0-01-00-0011", maMauPTN: "D0-WH-0-01-00-0011", phanLoai: "POLOMIMIN" },
         "VAI-32": { maMau: "GSA-D0-YL-0-01-00-0019", maMauPTN: "D0-YL-0-01-00-0019", phanLoai: "POLOMIMIN" },
+        "VAI-33": { maMau: "GSA-D0-GY-0-01-00-0039", maMauPTN: "D0-GY-0-01-00-0039", phanLoai: "POLOMIMIN" },
+        "VAI-34": { maMau: "", maMauPTN: "D0-RD0-09-00-0081", phanLoai: "POLOMIMIN" },
       };
       const merged = { ...saved };
       for (const [sku, def] of Object.entries(defaults)) {
@@ -1743,49 +1751,18 @@ export default function KhoVaiPage() {
                               </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <div className="text-[10px] font-bold text-slate-400 mb-0.5">Mã màu</div>
-                                <input
-                                  type="text"
-                                  value={maMauVal}
-                                  disabled={isSavingCode}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setDraftMauCodes((prev) => ({
-                                      ...prev,
-                                      [v.maVT]: {
-                                        maMau: val,
-                                        maMauPtn: prev[v.maVT]?.maMauPtn ?? baseMaMauPtn,
-                                      },
-                                    }));
-                                  }}
-                                  onBlur={() => void handleSaveMauCode(v)}
-                                  placeholder={autoMaMau || "VD: 063"}
-                                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-2 py-1 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 focus:bg-white focus:border-teal-500 focus:outline-none"
-                                />
-                              </div>
-                              <div>
-                                <div className="text-[10px] font-bold text-slate-400 mb-0.5">Mã màu (PTN)</div>
-                                <input
-                                  type="text"
-                                  value={maMauPTNVal}
-                                  disabled={isSavingCode}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setDraftMauCodes((prev) => ({
-                                      ...prev,
-                                      [v.maVT]: {
-                                        maMau: prev[v.maVT]?.maMau ?? baseMaMau,
-                                        maMauPtn: val,
-                                      },
-                                    }));
-                                  }}
-                                  onBlur={() => void handleSaveMauCode(v)}
-                                  placeholder="VD: PTN-063"
-                                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-2 py-1 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-300 focus:bg-white focus:border-violet-500 focus:outline-none"
-                                />
-                              </div>
+                            <div>
+                              <div className="text-[10px] font-bold text-slate-400 mb-0.5">Mã màu (PTN)</div>
+                              {maMauPTNVal ? (
+                                <span
+                                  style={{ fontFeatureSettings: '"zero" 0' }}
+                                  className="inline-block rounded-md border border-violet-200 bg-violet-50/80 dark:bg-violet-950/40 dark:border-violet-800 px-2.5 py-1 text-xs font-sans font-bold tracking-wide text-violet-800 dark:text-violet-200"
+                                >
+                                  {maMauPTNVal}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
                             </div>
 
                             <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
@@ -1836,7 +1813,6 @@ export default function KhoVaiPage() {
                             <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Mã vải</th>
                             <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Tên vải</th>
                             <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Màu</th>
-                            <th className="py-2.5 px-2.5 text-left whitespace-nowrap min-w-[165px]">Mã màu</th>
                             <th className="py-2.5 px-2.5 text-left whitespace-nowrap min-w-[155px]">Mã màu (PTN)</th>
                             <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Đơn giá</th>
                             <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Phân loại</th>
@@ -1868,76 +1844,25 @@ export default function KhoVaiPage() {
                             return (
                               <tr key={v.maVT} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors">
                                 <td className="py-2.5 px-2.5 font-mono text-xs text-teal-700 dark:text-teal-400 font-bold whitespace-nowrap align-middle">{v.maVT}</td>
-                                <td className="py-2.5 px-2.5 font-semibold text-xs text-slate-800 dark:text-slate-100 align-middle">{v.tenVT}</td>
+                                <td className="py-2.5 px-2.5 font-semibold text-xs text-slate-800 dark:text-slate-100 align-middle whitespace-nowrap">Cá sấu poly</td>
                                 <td className="py-2.5 px-2.5 text-xs whitespace-nowrap align-middle">
                                   <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
                                     <span className="w-3 h-3 rounded-full border border-slate-300/80 shrink-0" style={{ backgroundColor: getColorHex(v.mauSac) }} />
-                                    {v.mauSac}
+                                    {v.mauSac || v.tenVT}
                                   </span>
                                 </td>
-                                <td className="py-2 px-2.5 align-middle">
-                                  <input
-                                    type="text"
-                                    value={maMauVal}
-                                    disabled={isSavingCode}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setDraftMauCodes((prev) => ({
-                                        ...prev,
-                                        [v.maVT]: {
-                                          maMau: val,
-                                          maMauPtn: prev[v.maVT]?.maMauPtn ?? baseMaMauPtn,
-                                        },
-                                      }));
-                                    }}
-                                    onBlur={() => {
-                                      void handleSaveMauCode(v);
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        void handleSaveMauCode(v, {
-                                          maMau: (e.currentTarget as HTMLInputElement).value,
-                                          maMauPtn: maMauPTNVal,
-                                        });
-                                      }
-                                    }}
-                                    placeholder={autoMaMau || "VD: 063"}
-                                    className="w-full min-w-[150px] rounded-lg border border-slate-200/90 hover:border-slate-300 dark:border-slate-700 bg-slate-50/60 focus:bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:opacity-60 transition-colors"
-                                    title={maMauVal || "Nhập mã màu (Enter hoặc rời ô để lưu Supabase)"}
-                                  />
-                                </td>
-                                <td className="py-2 px-2.5 align-middle">
-                                  <input
-                                    type="text"
-                                    value={maMauPTNVal}
-                                    disabled={isSavingCode}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setDraftMauCodes((prev) => ({
-                                        ...prev,
-                                        [v.maVT]: {
-                                          maMau: prev[v.maVT]?.maMau ?? baseMaMau,
-                                          maMauPtn: val,
-                                        },
-                                      }));
-                                    }}
-                                    onBlur={() => {
-                                      void handleSaveMauCode(v);
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        void handleSaveMauCode(v, {
-                                          maMau: maMauVal,
-                                          maMauPtn: (e.currentTarget as HTMLInputElement).value,
-                                        });
-                                      }
-                                    }}
-                                    placeholder="VD: PTN-063"
-                                    className="w-full min-w-[140px] rounded-lg border border-slate-200/90 hover:border-slate-300 dark:border-slate-700 bg-slate-50/60 focus:bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-300 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 disabled:opacity-60 transition-colors"
-                                    title={maMauPTNVal || "Nhập mã màu PTN / nhà nhuộm (Enter hoặc rời ô để lưu Supabase)"}
-                                  />
+                                <td className="py-2.5 px-2.5 align-middle whitespace-nowrap">
+                                  {maMauPTNVal ? (
+                                    <span
+                                      style={{ fontFeatureSettings: '"zero" 0' }}
+                                      title="Đồng bộ từ Danh mục mã màu vải — bấm Sửa để chỉnh"
+                                      className="inline-block rounded-md border border-violet-200 bg-violet-50/80 dark:bg-violet-950/40 dark:border-violet-800 px-2.5 py-1 text-xs font-sans font-bold tracking-wide text-violet-800 dark:text-violet-200 select-all"
+                                    >
+                                      {maMauPTNVal}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-slate-400">—</span>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-2.5 text-right font-mono text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap tabular-nums align-middle">{v.donGia.toLocaleString("vi-VN")}đ</td>
                                 <td className="py-2.5 px-2.5 text-center whitespace-nowrap align-middle">
