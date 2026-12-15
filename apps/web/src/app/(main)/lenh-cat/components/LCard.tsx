@@ -268,7 +268,7 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
              </div>
           </div>
           <div>
-             <LenhCatColorCards lc={lc} onClickColor={(idx) => setModalTyLeMauIdx(idx)} />
+             <LenhCatColorCards lc={lc} compact onClickColor={(idx) => setModalTyLeMauIdx(idx)} />
           </div>
         </div>
 

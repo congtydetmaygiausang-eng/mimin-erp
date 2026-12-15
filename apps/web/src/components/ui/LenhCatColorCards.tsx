@@ -7,6 +7,7 @@ import { resolveSpCode, isChuyenNhietOrder } from "@/components/ui/LenhCatTableV
 
 interface Props {
   lc: LenhCat;
+  compact?: boolean;
   onClickColor?: (mauIdx: number) => void;
 }
 
@@ -488,7 +489,7 @@ function LogoInTheuCard({
   );
 }
 
-export function LenhCatColorCards({ lc, onClickColor }: Props) {
+export function LenhCatColorCards({ lc, compact = false, onClickColor }: Props) {
   const [zoomImg, setZoomImg] = useState<{ url: string; title: string; badge?: string } | null>(null);
   const spCode = resolveSpCode(lc) || lc.maSP || "";
   const isChuyenNhiet = isChuyenNhietOrder(lc, spCode);
@@ -521,7 +522,13 @@ export function LenhCatColorCards({ lc, onClickColor }: Props) {
 
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 px-0 sm:px-3 pb-3 pt-1">
+      <div
+        className={
+          compact
+            ? "grid grid-cols-2 sm:grid-cols-3 gap-2.5 px-1 pb-2 pt-1"
+            : "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 px-0 sm:px-3 pb-3 pt-1"
+        }
+      >
         {/* Render từng thẻ màu sản phẩm */}
         {lc.dsMau.map((mau, idx) => (
           <ColorCardItem

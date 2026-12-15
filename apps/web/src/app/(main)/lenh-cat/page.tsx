@@ -1073,22 +1073,24 @@ export default function LenhCatPage() {
           description={filterTrangThai === "DA_AN" ? "Chọn lệnh cắt ở tab Tất cả và bấm Ẩn để chuyển vào đây" : "Bấm 'Tạo lệnh cắt' để bắt đầu"}
         />
       ) : viewMode === "card" ? (
-        <div className="flex flex-col gap-4">
-          {filteredLC.map((lc) => (
-            <LenhCatCard
-              key={lc.id}
-              lc={lc}
-              selected={selectedIdSet.has(lc.id)}
-              onToggleSelect={() => handleToggleSelect(lc.id)}
-              onToggleHide={() => handleToggleHideOne(lc)}
-              onEdit={() => handleEdit(lc)}
-              onDelete={() => handleDelete(lc.id)}
-              onDuplicate={() => handleDuplicate(lc)}
-              onChangeStatus={(tt) => handleChangeOrderStatus(lc, tt)}
-              onSaveTyLe={(mauIdx, newTyLe, _tongDuCat, fixedPhanCong) => handleSaveTyLeOrder(lc, mauIdx, newTyLe, fixedPhanCong)}
-              onSaveGiaCong={(slThucTe, dsPhanCong, newDsMau) => handleSaveGiaCongOrder(lc, slThucTe, dsPhanCong, newDsMau)}
-            />
-          ))}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            {filteredLC.map((lc) => (
+              <LenhCatCard
+                key={lc.id}
+                lc={lc}
+                selected={selectedIdSet.has(lc.id)}
+                onToggleSelect={() => handleToggleSelect(lc.id)}
+                onToggleHide={() => handleToggleHideOne(lc)}
+                onEdit={() => handleEdit(lc)}
+                onDelete={() => handleDelete(lc.id)}
+                onDuplicate={() => handleDuplicate(lc)}
+                onChangeStatus={(tt) => handleChangeOrderStatus(lc, tt)}
+                onSaveTyLe={(mauIdx, newTyLe, _tongDuCat, fixedPhanCong) => handleSaveTyLeOrder(lc, mauIdx, newTyLe, fixedPhanCong)}
+                onSaveGiaCong={(slThucTe, dsPhanCong, newDsMau) => handleSaveGiaCongOrder(lc, slThucTe, dsPhanCong, newDsMau)}
+              />
+            ))}
+          </div>
           {filteredLC.length > 0 && (() => {
             const tongKH = filteredLC.reduce((s, l) => s + (l.tongSL || 0), 0);
             const tongTT = filteredLC.reduce((s, l) => s + (l.tongSLThucTe || 0), 0);
