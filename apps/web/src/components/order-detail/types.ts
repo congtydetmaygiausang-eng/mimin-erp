@@ -157,6 +157,10 @@ export type Order = import("@/lib/data/account-access").RecordAssignment & {
    * sang "Đã giao" để không trừ kho lần thứ hai nếu đơn được sửa/đổi trạng thái lại.
    */
   daTruKho?: boolean;
+  /** Thời điểm tạo đơn trên hệ thống (ISO 8601) để sắp xếp đơn mới tạo lên đầu chính xác */
+  createdAt?: string;
+  /** Thời điểm cập nhật gần nhất trên hệ thống (ISO 8601) */
+  updatedAt?: string;
 };
 
 export function calcTotalQty(items: OrderItem[]): number {

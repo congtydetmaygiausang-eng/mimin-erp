@@ -59,7 +59,7 @@ export default function DonHangPage() {
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilterMode>("all");
   const [loaiFilter, setLoaiFilter] = useState<"all" | LoaiDonHang>("all");
   const [salesFilter, setSalesFilter] = useState<"all" | string>("all");
-  const [sortBy, setSortBy] = useState<OrderSortBy>("date_desc");
+  const [sortBy, setSortBy] = useState<OrderSortBy>("created_desc");
   // Mặc định luôn hiển thị những đơn mới nhất ở Bảng quản lý đơn hàng;
   // Kỳ thống kê phía trên luôn neo đúng Tháng hiện tại (có thể chuyển sang "Theo kỳ đang chọn" 1 chạm).
   const [listAllPeriods, setListAllPeriods] = useState(true);
@@ -313,7 +313,7 @@ export default function DonHangPage() {
     setPaymentFilter("all");
     setLoaiFilter("all");
     setSalesFilter("all");
-    setSortBy("date_desc");
+    setSortBy("created_desc");
     setSpecificDate(null);
     setListAllPeriods(false);
   };

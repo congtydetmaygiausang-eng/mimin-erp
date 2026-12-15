@@ -411,3 +411,60 @@ test("VAT split (6% customer / 2% company) & subsequent order credit deduction p
   const clearedNote = upsertOrderVatAutoNote(note2, { ...orderA, vatCongTyChiu: 0, tienVatCongTyChiu: 0 });
   assert.equal(clearedNote, "Giao giờ hành chính");
 });
+
+test("sortBy created_desc places newly created orders at the top regardless of backdated ngayDat", () => {
+  const olderOrderWithDecDate = makeTestOrder({
+    id: "old-1",
+    maDH: "DH-2026-12-10-015",
+    ngayDat: "2026-12-10",
+    createdAt: "2026-12-10T08:39:03.000Z",
+  });
+  const newerBackdatedOrder = makeTestOrder({
+    id: "new-1",
+    maDH: "DH-2026-12-12-016",
+    ngayDat: "2026-11-12",
+    createdAt: "2026-12-12T07:48:59.000Z",
+  });
+  const newestLocalOrderNoSeqGap = makeTestOrder({
+    id: "new-2",
+    maDH: "DH-2026-12-14-017",
+    ngayDat: "2026-11-28",
+    createdAt: "2026-12-14T11:30:00.000Z",
+  });
+
+  const sorted = filterAndSortOrders({
+    orders: [olderOrderWithDecDate, newerBackdatedOrder, newestLocalOrderNoSeqGap],
+    brandFilter: "Polomimin",
+    listAllPeriods: true,
+    granularity: "day",
+    year: 2026,
+    month: 12,
+    tepFilter: "all",
+    statusFilter: "all",
+    paymentFilter: "all",
+    loaiFilter: "all",
+    salesFilter: "all",
+    search: "",
+    sortBy: "created_desc",
+  });
+
+  assert.deepEqual(
+    sorted.map((o) => o.maDH),
+    ["DH-2026-12-14-017", "DH-2026-12-12-016", "DH-2026-12-10-015"]
+  );
+
+  // In auto group mode with created_desc, returns a single top-ordered flat group
+  // so backdated newly created orders are not pushed below older December orders.
+  const groups = groupOrdersByPeriod({
+    orders: sorted,
+    groupMode: "auto",
+    granularity: "day",
+    listAllPeriods: true,
+    brandFilter: "Polomimin",
+    sortBy: "created_desc",
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].mode, "flat");
+  assert.equal(groups[0].orders[0].maDH, "DH-2026-12-14-017");
+  assert.equal(groups[0].orders[1].maDH, "DH-2026-12-12-016");
+});
