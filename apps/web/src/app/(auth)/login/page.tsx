@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { logAudit } from "@/lib/audit-log";
 import { getDefaultLandingRoute } from "@/lib/permissions";
 import { DEMO_USERS } from "@/lib/supabase/client";
+import { getSafeRedirectPath } from "@/lib/admin-users-client";
 import { useEffect } from "react";
 const BACKGROUNDS = [
   { id: "teal", src: "/bg/login-teal.jpg", label: "Teal" },
@@ -107,6 +108,8 @@ export default function LoginPage() {
   const searchParams = useSearchParams();
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
+  const isReauth = searchParams.get("reauth") === "1";
+  const redirectTarget = getSafeRedirectPath(searchParams.get("redirect"));
   const [email, setEmail] = useState(searchParams.get("email") || "");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
@@ -114,10 +117,15 @@ export default function LoginPage() {
   const [bgIndex, setBgIndex] = useState(0);
   useEffect(() => setMounted(true), []);
   useEffect(() => {
-    if (!sessionLoading && user) {
-      router.replace(getDefaultLandingRoute(user.role));
+    if (!email && user?.email && isReauth) {
+      setEmail(user.email);
     }
-  }, [user, sessionLoading, router]);
+  }, [email, user?.email, isReauth]);
+  useEffect(() => {
+    if (!sessionLoading && user && !isReauth) {
+      router.replace(redirectTarget || getDefaultLandingRoute(user.role));
+    }
+  }, [user, sessionLoading, router, isReauth, redirectTarget]);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -135,7 +143,7 @@ export default function LoginPage() {
       });
       toast.dismiss();
       toast.success("Đăng nhập thành công", { id: "auth-toast", duration: 2000 });
-      router.replace(getDefaultLandingRoute(res.user?.role || user?.role));
+      router.replace(redirectTarget || getDefaultLandingRoute(res.user?.role || user?.role));
     } else {
       logAudit({
         user: { id: email, email, name: email, role: "guest", title: "Khách", source: "demo" },
@@ -206,6 +214,11 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
+            {isReauth && (
+              <div className="mb-4 rounded-xl border border-amber-300/60 bg-amber-50/90 dark:bg-amber-950/40 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                Phiên xác thực đã hết hạn. Anh/chị vui lòng nhập lại mật khẩu để cấp token mới và quay lại trang đang thao tác.
+              </div>
+            )}
             <form onSubmit={handleSubmit} className="space-y-3">
               <div>
                 <label className="block text-sm font-medium mb-1">Email</label>

@@ -12,6 +12,8 @@ import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
 import { localActiveAccount, readLocalAccounts, selectLocalAccount, useLocalAccountRevision } from "@/lib/local-account-store";
 import { LocalAccountBar } from "@/components/local-account-bar";
 import { useAccountDisplayProfile } from "@/lib/use-account-display-profile";
+import { getFreshAccessToken } from "@/lib/auth-fetch";
+import { getSafeRedirectPath } from "@/lib/admin-users-client";
 
 export type AppUser = {
   id: string;
@@ -106,6 +108,11 @@ const ROLE_TITLES: Record<string, string> = {
   attendance: "Nhân viên Chấm công",
   sales: "Nhân viên Bán hàng",
   outsource_checker: "Kiểm đếm Gia công",
+  cutting_staff: "Nhân viên xưởng cắt",
+  buttoning_staff: "Nhân viên khuy nút",
+  ironing_staff: "Nhân viên ủi",
+  packaging_staff: "Nhân viên đóng gói",
+  folding_staff: "Nhân viên gấp xếp",
 };
 
 async function buildAppUserFromSupabase(
@@ -266,8 +273,8 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
           // Chỉ thử refresh nếu session là từ Supabase Auth GoTrue
           if (currentUserSource === "supabase") {
             try {
-              const { data: refreshed, error: refreshErr } = await client.auth.refreshSession();
-              if (refreshErr || !refreshed.session) {
+              const refreshedToken = await getFreshAccessToken(true);
+              if (!refreshedToken) {
                 console.warn("[session] Token Supabase hết hạn hoặc không kết nối được");
               } else {
                 console.log("[session] Token được refresh thành công tự động");
@@ -310,7 +317,9 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
                 window.location.href = "/setup-password";
               } else if (hasSetPassword && path.includes("/login")) {
                 await loadSharedPermissionMatrix().catch(() => {});
-                const target = getDefaultLandingRoute(u.role);
+                const params = new URLSearchParams(window.location.search);
+                const safeRedirect = getSafeRedirectPath(params.get("redirect"));
+                const target = safeRedirect || getDefaultLandingRoute(u.role);
                 window.location.href = target;
               }
             }
@@ -500,7 +509,8 @@ function LiveSessionProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     if (isSupabaseEnabled && supabase) {
-      try { await supabase.auth.signOut(); } catch {}
+      // Chỉ đăng xuất trên trình duyệt hiện tại, tránh thu hồi refresh token của các máy khác dùng chung tài khoản.
+      try { await supabase.auth.signOut({ scope: "local" }); } catch {}
     }
     try {
       await fetch("/api/auth/login", { method: "DELETE" });

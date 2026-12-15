@@ -37,8 +37,8 @@ import {
   type Module,
 } from "@/lib/permissions";
 import { logAudit } from "@/lib/audit-log";
-import { authFetch } from "@/lib/auth-fetch";
-import { isAuthExpiredError, updateAdminUser } from "@/lib/admin-users-client";
+import { authFetch, getFreshAccessToken } from "@/lib/auth-fetch";
+import { buildReauthLoginUrl, isAuthExpiredError, updateAdminUser } from "@/lib/admin-users-client";
 import { supabase, supabaseUpsert, isSupabaseEnabled } from "@/lib/supabase/client";
 import { useState as useReactState } from "react";
 type Matrix = Record<Role, Record<Module, string>>;
@@ -216,17 +216,14 @@ export default function PhanQuyenTuyChinhPage() {
         // Tự động refresh token và retry 1 lần
         try {
           toast.loading("🔄 Đang làm mới phiên đăng nhập...", { id: "session-refresh" });
-          const { supabase: sb } = await import("@/lib/supabase/client");
-          if (sb) {
-            const { error: refreshErr } = await sb.auth.refreshSession();
-            if (refreshErr) throw refreshErr;
-          }
+          const refreshedToken = await getFreshAccessToken(true);
+          if (!refreshedToken) throw new Error("Không làm mới được phiên");
           toast.dismiss("session-refresh");
           await trySave(); // retry sau khi refresh
         } catch {
           toast.dismiss("session-refresh");
           toast.error("Phiên đăng nhập đã hết hạn. Đang chuyển về trang đăng nhập...", { duration: 3000 });
-          setTimeout(() => { window.location.href = "/login"; }, 3000);
+          setTimeout(() => { window.location.href = buildReauthLoginUrl(user?.email, "/phan-quyen-tuy-chinh/"); }, 1500);
         }
       } else {
         toast.error(`Không đồng bộ được phân quyền: ${msg}`);
@@ -1090,7 +1087,7 @@ function UserRoleManager({
       toast.success(`Đã đổi role ${email} → ${ROLE_LABELS[newRole] || newRole}`);
     } catch (e) {
       toast.error(`Lỗi: ${(e as Error).message}`, isAuthExpiredError(e)
-        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = "/login/"; } } }
+        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(user?.email, "/phan-quyen-tuy-chinh/"); } } }
         : undefined);
     } finally {
       setSavingUser(null);

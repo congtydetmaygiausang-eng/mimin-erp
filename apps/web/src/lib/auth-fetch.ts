@@ -5,9 +5,36 @@
 // do client tự khai.
 import { supabase } from "@/lib/supabase/client";
 import { LOCAL_ACCOUNT_MODE } from "./local-account-mode";
+import { normalizeApiUrl } from "./auth-reauth";
+
+export { normalizeApiUrl };
+
+let refreshInFlight: Promise<string> | null = null;
+
+async function runSingleRefresh(): Promise<string> {
+  if (!supabase) return "";
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const { data: refreshed, error } = await supabase.auth.refreshSession();
+      if (!error && refreshed.session?.access_token) {
+        return refreshed.session.access_token;
+      }
+    } catch {
+      // Bỏ qua nếu không refresh được
+    } finally {
+      refreshInFlight = null;
+    }
+    return "";
+  })();
+
+  return refreshInFlight;
+}
 
 /**
- * Lấy access token Supabase Auth còn hiệu lực (tự động refresh nếu sắp/đã hết hạn).
+ * Lấy access token Supabase Auth còn hiệu lực (tự động refresh có chống đua token
+ * giữa nhiều request đồng thời nếu sắp/đã hết hạn).
  */
 export async function getFreshAccessToken(forceRefresh = false): Promise<string> {
   if (!supabase) return "";
@@ -27,40 +54,38 @@ export async function getFreshAccessToken(forceRefresh = false): Promise<string>
     }
   }
 
-  try {
-    const { data: refreshed, error } = await supabase.auth.refreshSession();
-    if (!error && refreshed.session?.access_token) {
-      return refreshed.session.access_token;
-    }
-  } catch {
-    // Bỏ qua nếu không refresh được
-  }
-  return "";
+  return runSingleRefresh();
 }
 
 export async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
   if (LOCAL_ACCOUNT_MODE) return Response.json({ error: "Chế độ test local không gọi API dữ liệu thật" }, { status: 503 });
+  const targetUrl = normalizeApiUrl(url);
   const token = await getFreshAccessToken(false);
-
-  if (!token) {
-    return Response.json(
-      { error: "Phiên đăng nhập đã hết hạn hoặc chưa đăng nhập bằng mật khẩu Supabase. Vui lòng đăng nhập lại." },
-      { status: 401 }
-    );
-  }
 
   const buildHeaders = (accessToken: string) => {
     const headers = new Headers(options.headers);
     headers.delete("X-Demo-Fallback");
-    headers.set("Authorization", `Bearer ${accessToken}`);
+    if (accessToken) {
+      headers.set("Authorization", `Bearer ${accessToken}`);
+    } else {
+      headers.delete("Authorization");
+    }
     return headers;
   };
 
-  const res = await fetch(url, { ...options, headers: buildHeaders(token) });
-  if (res.status === 401) {
+  const res = await fetch(targetUrl, {
+    ...options,
+    credentials: options.credentials ?? "same-origin",
+    headers: buildHeaders(token),
+  });
+  if (res.status === 401 && token) {
     const freshToken = await getFreshAccessToken(true);
     if (freshToken && freshToken !== token) {
-      return fetch(url, { ...options, headers: buildHeaders(freshToken) });
+      return fetch(targetUrl, {
+        ...options,
+        credentials: options.credentials ?? "same-origin",
+        headers: buildHeaders(freshToken),
+      });
     }
   }
   return res;
