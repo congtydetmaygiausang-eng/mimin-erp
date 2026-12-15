@@ -224,6 +224,8 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       });
       const mapped = {
         ...row,
+        createdAt: row.createdAt || row.created_at || undefined,
+        updatedAt: row.updatedAt || row.updated_at || undefined,
         shipping,
         diaChi,
         thueVAT: thueVAT !== undefined ? Number(thueVAT) : undefined,
@@ -374,6 +376,7 @@ export function DonHangProvider({ children }: { children: ReactNode }) {
       const conNo = calcConLai(orderToSave);
       orderToSave = {
         ...orderToSave,
+        createdAt: orderToSave.createdAt || new Date().toISOString(),
         tongTien: orderTotal,
         tienCuoiKy: conNo,
       };

@@ -952,7 +952,7 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
   } = props;
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const effectiveGroupMode = resolveEffectiveGroupMode(groupMode, granularity, listAllPeriods);
+  const effectiveGroupMode = resolveEffectiveGroupMode(groupMode, granularity, listAllPeriods, sortBy);
 
   const toggleGroupCollapse = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -967,7 +967,7 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
     loaiFilter !== "all" ||
     salesFilter !== "all" ||
     listAllPeriods ||
-    sortBy !== "date_desc";
+    sortBy !== "created_desc";
 
   const activePeriodLabel = listAllPeriods
     ? "Tất cả các tháng"
@@ -1197,6 +1197,7 @@ export function DonHangOrderList(props: DonHangOrderListProps) {
                 onChange={(e) => onChangeSortBy(e.target.value as OrderSortBy)}
                 className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
               >
+                <option value="created_desc">Đơn mới tạo nhất ↓</option>
                 <option value="date_desc">Ngày đặt mới nhất ↓</option>
                 <option value="date_asc">Ngày đặt cũ nhất ↑</option>
                 <option value="deadline_asc">Hạn giao gần nhất</option>
