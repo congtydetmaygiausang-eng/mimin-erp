@@ -7,8 +7,10 @@ import {
   AlertTriangle, AlertCircle, Eye, EyeOff, Users, ChevronDown, ChevronUp,
   Sparkles, ShieldCheck, Shirt, Palette, Wind, ClipboardList,
   ExternalLink, Layers, Printer, Edit2, Building2, UserCheck, CheckSquare, List, Maximize2, User,
-  Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search, RotateCcw
+  Trash2, ArrowRight, Play, Copy, UsersRound, Calculator, Wallet, Search, RotateCcw, MessageSquare
 } from "lucide-react";
+import { LenhCatCommentPanel } from "./LenhCatCommentPanel";
+import { useLenhCatComments } from "@/lib/use-lenh-cat-comments";
 import { canRevertForwardToLenhCat, hasLenhCatDeductedStock } from "@/lib/lenh-cat-stock-sync";
 import { RowActionMenu, type RowActionMenuItem } from "./RowActionMenu";
 import ImageLightbox from "@/components/ui/ImageLightbox";
@@ -532,6 +534,32 @@ export function LenhCatListView({
 
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const [commentRowId, setCommentRowId] = useState<string | null>(null);
+  const { commentsByOrder } = useLenhCatComments();
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncHighlightFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      const targetId = params.get("highlight");
+      const openComment = params.get("comment") === "1";
+      if (!targetId) return;
+      setHighlightedId(targetId);
+      if (openComment) {
+        setCommentRowId(targetId);
+      }
+      requestAnimationFrame(() => {
+        const el =
+          document.getElementById(`lenh-cat-row-${targetId}`) ||
+          document.getElementById(`lenh-cat-mobile-${targetId}`);
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    };
+    syncHighlightFromUrl();
+    window.addEventListener("popstate", syncHighlightFromUrl);
+    return () => window.removeEventListener("popstate", syncHighlightFromUrl);
+  }, [list.length]);
   const [printModalLC, setPrintModalLC] = useState<LenhCat | null>(null);
   const [summaryModal, setSummaryModal] = useState<{ lc: LenhCat; view: LenhCatSummaryView } | null>(null);
   let dsNhanSu: any[] = [];
@@ -743,16 +771,16 @@ export function LenhCatListView({
 
     const actionColWidth =
       stage === "lenh-cat"
-        ? 172
+        ? 236
         : hasExtraAction && hasReceiveOrTransfer
-        ? 304
+        ? 368
         : hasExtraAction
-        ? 234
+        ? 298
         : hasBoBadge && hasStagePrimaryActions
-        ? 228
+        ? 294
         : hasStagePrimaryActions
-        ? 228
-        : 172;
+        ? 294
+        : 236;
 
     if (stage === "lenh-cat") {
       return [
@@ -829,6 +857,8 @@ export function LenhCatListView({
             const nhapSlUi = getNhapSlButtonProps(colorProgress, missingSupplement);
 
             const isSelected = selectable && selectedIds!.has(lc.id);
+            const isCommentOpen = commentRowId === lc.id;
+            const commentCount = (commentsByOrder[lc.id] || []).length;
 
             // Danh sách Lệnh Cắt trên PWA Mobile: chuẩn hóa bố cục gọn khít, đồng bộ trạng thái LC,
             // đủ Hạn giao / Kế hoạch / Cắt TT / Đạt / Lỗi / Màu sắc / Thao tác, không thừa khoảng trắng.
@@ -836,7 +866,13 @@ export function LenhCatListView({
               const giaVon1SP = lc.bangCOGS?.giaVon1SP ?? lc.bangCOGS?.giaVonBinhQuan ?? 0;
               const lcStyle = TRANG_THAI_LC_STYLE[lc.trangThai] || { bg: "bg-slate-100", color: "text-slate-700" };
               return (
-                <div key={lc.id} className={`p-2.5 sm:p-3 space-y-2 transition-colors ${isSelected ? "bg-teal-50/50" : "bg-white"}`}>
+                <div
+                  key={lc.id}
+                  id={`lenh-cat-mobile-${lc.id}`}
+                  className={`p-2.5 sm:p-3 space-y-2 transition-colors ${
+                    highlightedId === lc.id ? "ring-2 ring-teal-500 bg-teal-50/40" : isSelected ? "bg-teal-50/50" : "bg-white"
+                  }`}
+                >
                   {/* Row 1: Checkbox + STT + Mã LC + Mã SP + Thương hiệu + Trạng thái chuẩn LC */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap min-w-0">
@@ -1087,12 +1123,33 @@ export function LenhCatListView({
                       {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
                       <span>{nhapSlUi.label}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
+                      className={`px-2 py-1.5 rounded-lg border font-bold text-[11px] flex items-center gap-1 whitespace-nowrap transition-colors ${
+                        isCommentOpen
+                          ? "bg-teal-600 text-white border-teal-600"
+                          : commentCount > 0
+                          ? "bg-teal-50 hover:bg-teal-100 text-teal-700 border-teal-200"
+                          : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
+                      title="Mở bình luận & tag @ nhân sự"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>({commentCount})</span>
+                    </button>
                     <RowActionMenu
                       items={buildOrderRowMenuItems(lc)}
                       buttonLabel="Thao tác"
                       buttonTitle={`Mở menu thao tác cho ${lc.id}`}
                     />
                   </div>
+
+                  {isCommentOpen && (
+                    <div className="pt-1.5">
+                      <LenhCatCommentPanel lc={lc} stage={stage} onClose={() => setCommentRowId(null)} />
+                    </div>
+                  )}
 
                   {/* "Xem chi tiết" bung ra: tổng số lượng ĐÃ CẮT theo từng màu + tiến trình */}
                   {isExpanded && (
@@ -1134,7 +1191,13 @@ export function LenhCatListView({
             }
 
             return (
-              <div key={lc.id} className={`p-3 space-y-2.5 transition-colors ${isSelected ? "bg-teal-50/50" : "bg-white"}`}>
+              <div
+                key={lc.id}
+                id={`lenh-cat-mobile-${lc.id}`}
+                className={`p-3 space-y-2.5 transition-colors ${
+                  highlightedId === lc.id ? "ring-2 ring-teal-500 bg-teal-50/40" : isSelected ? "bg-teal-50/50" : "bg-white"
+                }`}
+              >
                 {/* Row 1: Checkbox + STT + Mã LC + Cột Mã SP riêng + Loại SP riêng + Trạng Thái */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap min-w-0">
@@ -1410,6 +1473,21 @@ export function LenhCatListView({
                         </button>
                       );
                     })()}
+                    <button
+                      type="button"
+                      onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
+                      className={`px-2 py-1.5 rounded-lg border font-bold text-xs flex items-center gap-1 whitespace-nowrap transition-colors ${
+                        isCommentOpen
+                          ? "bg-teal-600 text-white border-teal-600"
+                          : commentCount > 0
+                          ? "bg-teal-50 hover:bg-teal-100 text-teal-700 border-teal-200"
+                          : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
+                      title="Mở bình luận & tag @ nhân sự"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>({commentCount})</span>
+                    </button>
                     <RowActionMenu
                       items={buildOrderRowMenuItems(lc)}
                       buttonTitle={`Mở menu thao tác cho ${lc.id}`}
@@ -1422,6 +1500,12 @@ export function LenhCatListView({
                     </button>
                   </div>
                 </div>
+
+                {isCommentOpen && (
+                  <div className="pt-1.5">
+                    <LenhCatCommentPanel lc={lc} stage={stage} onClose={() => setCommentRowId(null)} />
+                  </div>
+                )}
 
                 {/* Expanded Details on Mobile */}
                 {isExpanded && (
@@ -1588,6 +1672,8 @@ export function LenhCatListView({
                 const workflowProgress =
                   stage === "lenh-cat" ? summarizeLenhCatWorkflowProgress(lc) : null;
                 const isExpanded = expandedRowId === lc.id;
+                const isCommentOpen = commentRowId === lc.id;
+                const commentCount = (commentsByOrder[lc.id] || []).length;
                 const isOverdue = lc.hanHoanThanh && lc.hanHoanThanh < todayStr && metrics.tt !== "hoan_thanh";
                 const boCards = buildBoComponentTableCards({ lc, stage, nhanSuList: dsNhanSu });
                 const sharedRowSpan = boCards ? 2 : undefined;
@@ -1644,8 +1730,11 @@ export function LenhCatListView({
                 return (
                   <React.Fragment key={lc.id}>
                     <tr
+                      id={`lenh-cat-row-${lc.id}`}
                       className={`hover:bg-teal-50/25 transition-colors ${
-                        isSelected
+                        highlightedId === lc.id
+                          ? "bg-teal-50/60 ring-2 ring-inset ring-teal-500"
+                          : isSelected
                           ? "bg-teal-50/45"
                           : isExpanded
                           ? "bg-teal-50/20"
@@ -2223,6 +2312,23 @@ export function LenhCatListView({
                             );
                           })()}
 
+                          {/* Mở bình luận & tag @ nhân sự phụ trách */}
+                          <button
+                            type="button"
+                            onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
+                            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors shrink-0 whitespace-nowrap ${
+                              isCommentOpen
+                                ? "bg-teal-600 text-white border-teal-600 shadow-xs"
+                                : commentCount > 0
+                                ? "bg-teal-50 hover:bg-teal-100 text-teal-800 border-teal-200"
+                                : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                            title="Mở bình luận & tag @ nhân sự phụ trách khâu này"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>Bình luận ({commentCount})</span>
+                          </button>
+
                           {/* Menu chọn gom gọn (Sửa, Nhân bản, In, Hoàn chuyển, Ẩn/Hiện, Xóa) */}
                           <RowActionMenu
                             items={buildOrderRowMenuItems(lc)}
@@ -2402,6 +2508,19 @@ export function LenhCatListView({
                               </div>
                             )}
                           </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* KHUNG BÌNH LUẬN & TAG @ NHÂN SỰ (BẤM "BÌNH LUẬN (X)" ĐỂ MỞ GỌN DƯỚI LỆNH) */}
+                    {isCommentOpen && (
+                      <tr className="bg-teal-50/25 border-b border-teal-200/70">
+                        <td colSpan={colCount} className="px-4 py-3">
+                          <LenhCatCommentPanel
+                            lc={lc}
+                            stage={stage}
+                            onClose={() => setCommentRowId(null)}
+                          />
                         </td>
                       </tr>
                     )}

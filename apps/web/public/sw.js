@@ -1,8 +1,8 @@
 // MIMIN ERP Service Worker
 // Handles: caching, offline, push notifications
 
-const CACHE_NAME = "mimin-erp-v1797306171387";
-const VAPID_PUBLIC_KEY = "BLc4xRzKlKORKG0LZ4W3c-OMmFhbS3rRnZYzLgJs1aL9MVp1EihP4o2jAgMTxb5-B6h0QFyTbApdRRG3eFcALXs";
+const CACHE_NAME = "mimin-erp-v1797316735187";
+const VAPID_PUBLIC_KEY = "BFhU0LGu19lZu_KHREYlvJeVgm-GFcafL0LfCiiyfy1C9lG4wm4BsoMjWBBjy6DhM1dmqTY5aKocT4zAMhNruOo";
 
 // Static assets to pre-cache
 const STATIC_ASSETS = [

@@ -1,7 +1,9 @@
 "use client";
 
 import React, { createContext, useContext, useState } from "react";
-import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2, Eye, EyeOff, Edit2, Printer, CheckSquare, CheckCircle2, AlertTriangle, Play, ArrowRight, Trash2, ClipboardList, Calculator, Wallet } from "lucide-react";
+import { Calendar, Package, Shirt, Hash, Users, WalletCards, Maximize2, Eye, EyeOff, Edit2, Printer, CheckSquare, CheckCircle2, AlertTriangle, Play, ArrowRight, Trash2, ClipboardList, Calculator, Wallet, MessageSquare } from "lucide-react";
+import { LenhCatCommentPanel } from "./LenhCatCommentPanel";
+import { useLenhCatComments } from "@/lib/use-lenh-cat-comments";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan } from "@/lib/data/lenh-cat-store";
 import { LOAI_SP_LABELS } from "@/lib/data/lenh-cat-store";
@@ -55,6 +57,9 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
   const { list: dsNhanSu } = useNhanSu();
   const { giaoDich } = useKho();
   const [summaryView, setSummaryView] = useState<LenhCatSummaryView | null>(null);
+  const [showComments, setShowComments] = useState(false);
+  const { commentsByOrder } = useLenhCatComments();
+  const commentCount = (commentsByOrder[lc.id] || []).length;
   const mainImg = resolveLenhCatImage(lc);
   const spCode = resolveSpCode(lc);
   const isChuyenNhiet = isChuyenNhietOrder(lc, spCode);
@@ -176,6 +181,21 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                     title="In phiếu A4 (Lệnh Cắt / Kiểm Đếm)"
                   >
                     <Printer className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowComments((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                      showComments
+                        ? "bg-teal-600 text-white border-teal-600"
+                        : commentCount > 0
+                        ? "bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100"
+                        : "bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200"
+                    }`}
+                    title="Mở bình luận & tag @ nhân sự"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Bình luận ({commentCount})</span>
                   </button>
                   {(stageActions.onNhapSLClick || (lc.dsMau?.[0] && onColorClick)) && (() => {
                     const { status, enteredColorsCount, totalColors, firstUnenteredIdx } = colorProgress;
@@ -632,6 +652,16 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
       {children && (
         <div className="px-6 py-5 bg-white">
           {children}
+        </div>
+      )}
+
+      {showComments && (
+        <div className="px-6 py-4 bg-slate-50/70 border-t border-slate-200/80">
+          <LenhCatCommentPanel
+            lc={lc}
+            stage={stageActions?.stage || "lenh-cat"}
+            onClose={() => setShowComments(false)}
+          />
         </div>
       )}
 
