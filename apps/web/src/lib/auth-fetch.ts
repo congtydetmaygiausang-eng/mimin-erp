@@ -6,22 +6,62 @@
 import { supabase } from "@/lib/supabase/client";
 import { LOCAL_ACCOUNT_MODE } from "./local-account-mode";
 
+/**
+ * Lấy access token Supabase Auth còn hiệu lực (tự động refresh nếu sắp/đã hết hạn).
+ */
+export async function getFreshAccessToken(forceRefresh = false): Promise<string> {
+  if (!supabase) return "";
+  if (!forceRefresh) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const session = data.session;
+      const isFresh =
+        Boolean(session?.access_token) &&
+        (typeof session?.expires_at !== "number" ||
+          session.expires_at * 1000 > Date.now() + 60_000);
+      if (isFresh && session?.access_token) {
+        return session.access_token;
+      }
+    } catch {
+      // Fallback sang refreshSession bên dưới
+    }
+  }
+
+  try {
+    const { data: refreshed, error } = await supabase.auth.refreshSession();
+    if (!error && refreshed.session?.access_token) {
+      return refreshed.session.access_token;
+    }
+  } catch {
+    // Bỏ qua nếu không refresh được
+  }
+  return "";
+}
+
 export async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
   if (LOCAL_ACCOUNT_MODE) return Response.json({ error: "Chế độ test local không gọi API dữ liệu thật" }, { status: 503 });
-  let token = "";
+  const token = await getFreshAccessToken(false);
 
-  if (supabase) {
-    const { data } = await supabase.auth.getSession();
-    token = data.session?.access_token || "";
-  }
-  
-  if (!token) return Response.json({ error: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." }, { status: 401 });
-
-  const headers = new Headers(options.headers);
-  headers.delete("X-Demo-Fallback");
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
+  if (!token) {
+    return Response.json(
+      { error: "Phiên đăng nhập đã hết hạn hoặc chưa đăng nhập bằng mật khẩu Supabase. Vui lòng đăng nhập lại." },
+      { status: 401 }
+    );
   }
 
-  return fetch(url, { ...options, headers });
+  const buildHeaders = (accessToken: string) => {
+    const headers = new Headers(options.headers);
+    headers.delete("X-Demo-Fallback");
+    headers.set("Authorization", `Bearer ${accessToken}`);
+    return headers;
+  };
+
+  const res = await fetch(url, { ...options, headers: buildHeaders(token) });
+  if (res.status === 401) {
+    const freshToken = await getFreshAccessToken(true);
+    if (freshToken && freshToken !== token) {
+      return fetch(url, { ...options, headers: buildHeaders(freshToken) });
+    }
+  }
+  return res;
 }

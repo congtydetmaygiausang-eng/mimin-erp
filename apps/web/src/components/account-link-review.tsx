@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CrudModal } from "@/components/ui/CrudModal";
 import { useSession } from "@/components/session-provider";
 import { authFetch } from "@/lib/auth-fetch";
+import { updateAdminUser } from "@/lib/admin-users-client";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import { ALL_MODULES, ALL_ROLES, MODULE_LABELS, ROLE_LABELS, getFullMatrix, loadSharedPermissionMatrix, subscribeSharedPermissionMatrix, type Role } from "@/lib/permissions";
 import { normalizeEmployeeCode, reviewAccountLink, validateAccountLink, type AccountLinkProfile, type EmployeeLinkProfile } from "@/lib/data/account-link-review";
@@ -66,11 +67,7 @@ export function AccountLinkReview({ onSaved }: { onSaved: () => void }) {
     const current = freshAccounts.find(account => account.id === editing.id);
     if (!current || current.maNV !== editing.maNV) throw new Error("Liên kết đã thay đổi. Đóng hộp thoại và tải lại trước khi sửa.");
     validateAccountLink(editing.id, values.maNV, freshAccounts, freshEmployees);
-    const response = await authFetch(`/api/admin/users/${encodeURIComponent(editing.id)}`, {
-      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maNV: values.maNV }),
-    });
-    const result = await response.json();
-    if (!response.ok || result.error) throw new Error(result.error || "Không lưu được liên kết.");
+    await updateAdminUser(editing.id, { maNV: values.maNV });
     const verified = await readAccounts();
     setAccounts(verified);
     setEmployees(freshEmployees);
