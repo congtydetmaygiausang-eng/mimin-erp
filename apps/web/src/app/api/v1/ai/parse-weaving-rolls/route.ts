@@ -9,27 +9,46 @@ export interface ParsedWeavingRollsResult {
   danhSachCay: ParsedWeavingRollItem[];
   soCayMoc: number;
   tongKgMoc: number;
+  tongKgGhiTrenPhieu?: number;
+  canhBaoLech?: string;
+  nhaCungCap?: string;
+  matHang?: string;
+  ngayGiao?: string;
   ghiChu: string;
 }
 
-const EXTRACTION_PROMPT = `Bạn là AI đọc phiếu cân / bảng kê từng cây vải mộc hoặc danh sách xuất sợi / nhập mộc ngành dệt may Việt Nam.
-Hãy đọc kỹ hình ảnh phiếu đính kèm (có thể có nhiều cột, bảng viết tay hoặc phiếu in cân điện tử) và TRẢ VỀ DUY NHẤT 1 JSON hợp lệ (không bọc markdown, không giải thích thêm) theo cấu trúc sau:
+const EXTRACTION_PROMPT = `Bạn là AI chuyên đọc phiếu giao hàng / phiếu cân / bảng kê từng cây vải mộc, vải nhuộm thành phẩm hoặc phiếu xuất sợi trong quy trình Sợi - Dệt - Nhuộm ngành dệt may Việt Nam.
+Hãy đọc kỹ hình ảnh phiếu đính kèm (phiếu viết tay nhiều cột kiểu Công ty Hải Dương, phiếu in nhiều cột máy kiểu Trung Hiếu, hoặc phiếu cân điện tử) và TRẢ VỀ DUY NHẤT 1 JSON hợp lệ (không bọc markdown, không giải thích thêm) theo cấu trúc sau:
 {
   "danhSachCay": [
-    { "stt": 1, "kg": 20.5 },
-    { "stt": 2, "kg": 19.8 }
+    { "stt": 1, "kg": 21.5 },
+    { "stt": 2, "kg": 21.6 }
   ],
   "soCayMoc": 2,
-  "tongKgMoc": 40.3,
-  "ghiChu": "ghi chú ngắn gọn nếu thấy (ví dụ mã lô, ngày cân, xưởng dệt)"
+  "tongKgMoc": 43.1,
+  "tongKgGhiTrenPhieu": 43.1,
+  "nhaCungCap": "Tên công ty / xưởng dệt / xưởng nhuộm trên đầu phiếu (nếu có)",
+  "matHang": "Tên loại vải / sợi / màu sắc (nếu có)",
+  "ngayGiao": "YYYY-MM-DD hoặc ngày ghi trên phiếu (nếu có)",
+  "ghiChu": "ghi chú ngắn gọn: tên xưởng, mặt hàng, người giao/nhận nếu thấy"
 }
 Quy tắc bắt buộc:
-- Đọc ĐẦY ĐỦ TẤT CẢ các cây/cuộn trên phiếu theo thứ tự từ trái sang phải, trên xuống dưới (kể cả khi trên ảnh có nhiều khung bảng tách rời nhau hoặc 1 bảng chia nhiều cột máy song song như "M2 - 14 cây" | "M10 - 14 cây": đọc hết toàn bộ cột M2 rồi đọc tiếp toàn bộ cột M10). KHÔNG bỏ sót cây nào.
-- Nhận diện bảng ô lưới số lượng: mỗi ô chứa cụm số thập phân 3 chữ số dạng ~10,0 đến ~40,0 (ví dụ: 19,4, 21,4, 21,3, 21,2, 20.1, 20.5...) — hoặc viết liền 3 chữ số kiểu 194, 214 trong cột cân nặng — CHÍNH LÀ 1 cây vải với số kg tương ứng (19.4 kg, 21.4 kg...). KHÔNG nhầm cột STT (01, 02... 14), tên máy (M2, M10), SĐT, năm (2026) hay ngày tháng vào danhSachCay. Bỏ qua các ô trống.
-- Số thập phân luôn xuất ra dạng dấu chấm (ví dụ "19,4" -> 19.4, "21,4" -> 21.4, "21,3" -> 21.3). Nếu viết liền 3 chữ số trong ô cân cây vải (ví dụ "194", "214") thì quy đổi thành 19.4, 21.4.
-- Nếu phiếu ghi cả tổng từng cột hoặc tổng cộng (Tổng, TỔNG, Cộng, Total, 298,1 kg, 297,0 kg, 595,1 kg) ở cuối hàng/cột thì KHÔNG đưa số tổng cộng đó vào danhSachCay.
-- Tính soCayMoc = số phần tử trong danhSachCay (nếu không liệt kê từng cây mà chỉ ghi tổng số cây trên phiếu thì điền số đó).
-- Tính tongKgMoc = tổng kg của toàn bộ danhSachCay (làm tròn 2 chữ số thập phân; nếu không có danhSachCay thì điền tổng kg ghi trên phiếu).`;
+1. MẪU BẢNG 10 CỘT STT | SỐ KÝ (1..100) VIẾT TAY (VD: PHIẾU GIAO HÀNG CÔNG TY HẢI DƯƠNG):
+   - Phiếu in sẵn các cặp cột "STT | Số ký" từ 1..10, 11..20, 21..30 ... đến 91..100.
+   - CHỈ đọc các ô "Số ký" CÓ GHI SỐ CÂN (viết tay hoặc in).
+   - TUYỆT ĐỐI BỎ QUA các cột trống và KHÔNG BAO GIỜ lấy số thứ tự in sẵn ở cột STT (1, 2, ..., 21, 22, ..., 100) đưa vào danhSachCay!
+   - Đọc đúng thứ tự STT tăng dần (hết cột 1..10 rồi sang cột 11..20, tiếp 21..30...).
+2. MẪU BẢNG NHIỀU CỘT MÁY SONG SONG (VD: "M2 - 14 cây" | "M10 - 14 cây"):
+   - Đọc hết toàn bộ cột máy đầu tiên rồi đọc tiếp toàn bộ cột máy tiếp theo. KHÔNG bỏ sót dòng nào.
+   - KHÔNG nhầm cột STT (01..14), tên máy (M2, M10), SĐT, năm (2026), ngày tháng vào danhSachCay.
+3. CHUẨN HOÁ SỐ CÂN TỪNG CÂY:
+   - Mỗi cây vải thường nặng khoảng ~10.0 đến ~40.0 kg, hay viết 3 chữ số thập phân kiểu Việt Nam (21,5 / 21,6 / 21,7 / 21,4 / 19,4 / 20,1) hoặc viết liền 3 chữ số (194, 214, 215).
+   - Luôn xuất dấu chấm thập phân (21,5 -> 21.5; 194 -> 19.4; 214 -> 21.4).
+4. ĐỐI SOÁT DÒNG TỔNG CỘNG:
+   - KHÔNG đưa dòng "Tổng cộng" / "TỔNG" / tổng từng cột (vd: 298,1 kg, 297,0 kg, 431,8 kg, 595,1 kg) vào danhSachCay.
+   - Ghi riêng số tổng kg in/viết tay ở dòng "Tổng cộng" vào trường "tongKgGhiTrenPhieu" để hệ thống tự đối soát chênh lệch.
+   - Tính soCayMoc = số phần tử trong danhSachCay (nếu không liệt kê từng cây mà chỉ ghi tổng số cây trên phiếu thì điền số đó).
+   - Tính tongKgMoc = tổng kg thực tế cộng lại từ danhSachCay (làm tròn 2 chữ số thập phân).`;
 
 function stripBase64Prefix(raw: string, fallbackMime = "image/jpeg"): { base64: string; mimeType: string } {
   const trimmed = String(raw || "").trim();
@@ -68,6 +87,10 @@ function normalizeParsedJson(rawText: string): ParsedWeavingRollsResult | null {
     danhSachCay?: unknown[];
     soCayMoc?: unknown;
     tongKgMoc?: unknown;
+    tongKgGhiTrenPhieu?: unknown;
+    nhaCungCap?: unknown;
+    matHang?: unknown;
+    ngayGiao?: unknown;
     ghiChu?: unknown;
   };
 
@@ -101,17 +124,35 @@ function normalizeParsedJson(rawText: string): ParsedWeavingRollsResult | null {
   const sumKg = Math.round(danhSachCay.reduce((s, item) => s + item.kg, 0) * 100) / 100;
   const fallbackCay = Math.max(0, Math.round(toNum(parsed.soCayMoc, 0)));
   const fallbackTong = Math.round(Math.max(0, toNum(parsed.tongKgMoc, 0)) * 100) / 100;
+  const tongPhieu = Math.round(Math.max(0, toNum(parsed.tongKgGhiTrenPhieu, 0)) * 100) / 100;
 
   const soCayMoc = danhSachCay.length > 0 ? danhSachCay.length : fallbackCay;
   const tongKgMoc = danhSachCay.length > 0 ? sumKg : fallbackTong;
 
   if (soCayMoc <= 0 && tongKgMoc <= 0) return null;
 
+  let canhBaoLech = "";
+  if (danhSachCay.length > 0 && tongPhieu > 0) {
+    const diff = Math.round((tongPhieu - sumKg) * 100) / 100;
+    if (Math.abs(diff) >= 0.05) {
+      const sign = diff > 0 ? "+" : "";
+      canhBaoLech = `⚠️ Lệch tổng trên phiếu: cộng ${soCayMoc} cây = ${sumKg.toLocaleString("vi-VN")} kg, nhưng phiếu ghi ${tongPhieu.toLocaleString("vi-VN")} kg (chênh ${sign}${diff.toLocaleString("vi-VN")} kg)`;
+    }
+  }
+
+  const baseGhiChu = String(parsed.ghiChu || "").trim();
+  const ghiChu = [baseGhiChu, canhBaoLech].filter(Boolean).join(" · ");
+
   return {
     danhSachCay,
     soCayMoc,
     tongKgMoc,
-    ghiChu: String(parsed.ghiChu || "").trim(),
+    tongKgGhiTrenPhieu: tongPhieu > 0 ? tongPhieu : undefined,
+    canhBaoLech: canhBaoLech || undefined,
+    nhaCungCap: String(parsed.nhaCungCap || "").trim() || undefined,
+    matHang: String(parsed.matHang || "").trim() || undefined,
+    ngayGiao: String(parsed.ngayGiao || "").trim() || undefined,
+    ghiChu,
   };
 }
 
