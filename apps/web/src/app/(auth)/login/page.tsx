@@ -76,6 +76,7 @@ const ALL_USERS = [
   { email: "tu@mimin.vn",        name: "Nguyễn Tuấn Tú (NV-014 - Chấm công)",   role: "attendance" },
   { email: "vi@mimin.vn",        name: "Phạm Quốc Vĩ (NV-017 - Chấm công)",      role: "attendance" },
   { email: "camthu@mimin.vn",    name: "Nguyễn Thị Cẩm Thu (NV-019 - Chấm công)", role: "attendance" },
+  { email: "khuong@mimin.vn",    name: "Lê Hoàng Khương (NV-020 - Chấm công)",    role: "attendance" },
   // Kiểm đếm Gia công (Outsource Checker)
   { email: "chi@mimin.vn",       name: "Lục Thị Kim Chi (NV-011 - Kiểm đếm GC)", role: "outsource_checker" },
   // Bán hàng (Sales)

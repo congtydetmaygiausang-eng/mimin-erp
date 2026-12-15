@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Users, Plus, Edit, Trash2, Lock, Unlock, Search, X,
   Shield, Key, Mail, Phone, Building2, UserCheck, UserX,
@@ -143,6 +143,8 @@ function LiveAccountManager() {
   const [activeTab, setActiveTab] = useState<TabKey>("accounts");
   const [list, setList] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedOnceRef = useRef(false);
   const [search, setSearch] = useState("");
   const [filterRole, setFilterRole] = useState<string>("Tất cả");
   const [filterPhongBan, setFilterPhongBan] = useState<string>("Tất cả");
@@ -175,8 +177,13 @@ function LiveAccountManager() {
     };
   }, []);
 
-  const fetchUsers = useCallback(async () => {
-    setLoading(true);
+  const fetchUsers = useCallback(async (opts?: { silent?: boolean }) => {
+    const isSilent = Boolean(opts?.silent || hasLoadedOnceRef.current);
+    if (isSilent) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
       const res = await authFetch("/api/admin/users/", { cache: "no-store" });
       const json = await res.json();
@@ -184,6 +191,7 @@ function LiveAccountManager() {
         throw new Error(json.error || `Tải danh sách thất bại (${res.status})`);
       }
       setAuthSessionInvalid(false);
+      hasLoadedOnceRef.current = true;
       setList(json.users || []);
     } catch (e) {
       const authExpired = isAuthExpiredError(e);
@@ -196,8 +204,9 @@ function LiveAccountManager() {
             .order("role", { ascending: true })
             .order("email", { ascending: true });
           if (!directErr && directData && directData.length > 0) {
+            hasLoadedOnceRef.current = true;
             setList(directData as UserRow[]);
-            if (!authExpired) {
+            if (!authExpired && !isSilent) {
               toast.warning("Đã tải dữ liệu qua kết nối trực tiếp Supabase");
             }
             return;
@@ -206,17 +215,35 @@ function LiveAccountManager() {
           // Ignore fallback error
         }
       }
-      toast.error("Không tải được danh sách tài khoản: " + (e as Error).message, authExpired
-        ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(user?.email, "/quan-ly-tai-khoan/"); } } }
-        : undefined);
-      setList([]);
+      if (!isSilent) {
+        toast.error("Không tải được danh sách tài khoản: " + (e as Error).message, authExpired
+          ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(user?.email, "/quan-ly-tai-khoan/"); } } }
+          : undefined);
+        setList([]);
+      }
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user?.email]);
 
   useEffect(() => {
-    fetchUsers();
+    void fetchUsers();
+  }, [fetchUsers]);
+
+  const handleUserUpdated = useCallback((updated: UserRow) => {
+    setList((prev) => prev.map((item) => (item.id === updated.id ? { ...item, ...updated, updated_at: new Date().toISOString() } : item)));
+    void fetchUsers({ silent: true });
+  }, [fetchUsers]);
+
+  const handleUserToggled = useCallback((userId: string, nextActive: boolean) => {
+    setList((prev) => prev.map((item) => (item.id === userId ? { ...item, isActive: nextActive, updated_at: new Date().toISOString() } : item)));
+    void fetchUsers({ silent: true });
+  }, [fetchUsers]);
+
+  const handleUserDeleted = useCallback((userId: string) => {
+    setList((prev) => prev.filter((item) => item.id !== userId));
+    void fetchUsers({ silent: true });
   }, [fetchUsers]);
 
   // Phân tích bảo mật & rà soát
@@ -348,12 +375,12 @@ function LiveAccountManager() {
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={fetchUsers}
-              disabled={loading}
+              onClick={() => void fetchUsers({ silent: hasLoadedOnceRef.current })}
+              disabled={loading || refreshing}
               className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-100 text-xs font-semibold flex items-center gap-1.5 transition border border-white/10 backdrop-blur-xs shadow-xs"
               title="Làm mới danh sách"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${(loading || refreshing) ? "animate-spin" : ""}`} />
               <span>Làm mới</span>
             </button>
             <button
@@ -751,8 +778,8 @@ function LiveAccountManager() {
                             >
                               <Edit className="w-3.5 h-3.5" />
                             </button>
-                            <ToggleUserBtn u={u} onToggled={fetchUsers} />
-                            <DeleteUserBtn u={u} onDeleted={fetchUsers} />
+                            <ToggleUserBtn u={u} onToggled={(nextActive) => handleUserToggled(u.id, nextActive)} />
+                            <DeleteUserBtn u={u} onDeleted={() => handleUserDeleted(u.id)} />
                           </div>
                         </td>
                       </tr>
@@ -770,8 +797,8 @@ function LiveAccountManager() {
                   u={u}
                   onEdit={() => setEditing(u)}
                   onResetPassword={() => setResettingPw(u)}
-                  onDeleted={fetchUsers}
-                  onToggled={fetchUsers}
+                  onDeleted={() => handleUserDeleted(u.id)}
+                  onToggled={(nextActive) => handleUserToggled(u.id, nextActive)}
                 />
               ))}
             </div>
@@ -1010,7 +1037,7 @@ function LiveAccountManager() {
                         >
                           Sửa
                         </button>
-                        <DeleteUserBtn u={u} onDeleted={fetchUsers} />
+                        <DeleteUserBtn u={u} onDeleted={() => handleUserDeleted(u.id)} />
                       </div>
                     </div>
                   ))}
@@ -1031,7 +1058,7 @@ function LiveAccountManager() {
           onClose={() => setResettingPw(null)}
           onSuccess={() => {
             setResettingPw(null);
-            fetchUsers();
+            void fetchUsers({ silent: true });
           }}
         />
       )}
@@ -1041,9 +1068,9 @@ function LiveAccountManager() {
         <EditUserModal
           user={editing}
           onClose={() => setEditing(null)}
-          onSaved={() => {
+          onSaved={(updatedUser) => {
             setEditing(null);
-            fetchUsers();
+            handleUserUpdated(updatedUser);
           }}
         />
       )}
@@ -1056,7 +1083,7 @@ function LiveAccountManager() {
           onClose={() => setCreating(false)}
           onCreated={() => {
             setCreating(false);
-            fetchUsers();
+            void fetchUsers({ silent: true });
           }}
         />
       )}
@@ -1076,7 +1103,7 @@ function UserCard({
   onEdit: () => void;
   onResetPassword: () => void;
   onDeleted: () => void;
-  onToggled: () => void;
+  onToggled: (nextActive: boolean) => void;
 }) {
   return (
     <div className="card p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-teal-500/50 dark:hover:border-teal-500/50 transition-all shadow-xs flex flex-col justify-between">
@@ -1194,14 +1221,15 @@ function CopyEmailBtn({ email }: { email: string }) {
 }
 
 // Button Toggle Lock/Unlock
-function ToggleUserBtn({ u, onToggled }: { u: UserRow; onToggled: () => void }) {
+function ToggleUserBtn({ u, onToggled }: { u: UserRow; onToggled: (nextActive: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   const handleToggle = async () => {
     setBusy(true);
     try {
-      await updateAdminUser(u.id, { isActive: !u.isActive });
+      const nextActive = !u.isActive;
+      await updateAdminUser(u.id, { isActive: nextActive });
       toast.success(u.isActive ? `Đã khóa tài khoản ${u.email}` : `Đã mở khóa tài khoản ${u.email}`);
-      onToggled();
+      onToggled(nextActive);
     } catch (e) {
       toast.error("Lỗi: " + (e as Error).message, isAuthExpiredError(e)
         ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(undefined, "/quan-ly-tai-khoan/"); } } }
@@ -1391,7 +1419,7 @@ function EditUserModal({
 }: {
   user: UserRow;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (updated: UserRow) => void;
 }) {
   const [data, setData] = useState({ ...user });
   const [newPassword, setNewPassword] = useState("");
@@ -1417,7 +1445,14 @@ function EditUserModal({
       }
       await updateAdminUser(user.id, payload);
       toast.success("Đã cập nhật thông tin tài khoản" + (newPassword ? " và mật khẩu mới" : ""));
-      onSaved();
+      onSaved({
+        ...user,
+        name: data.name,
+        role: data.role,
+        chucVu: data.chucVu,
+        phongBan: data.phongBan,
+        isActive: data.isActive,
+      });
     } catch (e) {
       toast.error("Lỗi: " + (e as Error).message, isAuthExpiredError(e)
         ? { action: { label: "Đăng nhập lại", onClick: () => { window.location.href = buildReauthLoginUrl(undefined, "/quan-ly-tai-khoan/"); } } }
