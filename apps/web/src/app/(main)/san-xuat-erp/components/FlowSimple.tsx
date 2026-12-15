@@ -1231,6 +1231,88 @@ function matchesHaiDuongLenh(l: any): boolean {
     note.includes("hai duong")
   );
 }
+
+function matchesThaiThanhLenh(l: any): boolean {
+  if (!l) return false;
+  const nccId = String(l.ncc_nhuom_id || "").toUpperCase();
+  const ten = String(l.ten_ncc_nhuom || l.xuong_nhuom || "").toLowerCase();
+  const note = String(l.ghi_chu || "").toLowerCase();
+  return (
+    nccId === "NCC-004" ||
+    ten.includes("thái thành") ||
+    ten.includes("thai thanh") ||
+    ten.includes("tân thái thành") ||
+    note.includes("thái thành") ||
+    note.includes("thai thanh")
+  );
+}
+
+/**
+ * Quyền xoá lệnh theo đúng khâu hiện tại & đúng user nhà cung cấp phụ trách:
+ * - Khâu Dệt: chỉ xoá được khi lệnh đang nằm ở khâu Dệt (Dang_det / Da_det) và thuộc NCC Dệt đó (hoặc Admin).
+ * - Khâu Nhuộm: chỉ xoá được khi lệnh đang nằm ở khâu Nhuộm (Dang_nhuom, hoặc lô nhập mộc NCC trực tiếp) và thuộc NCC Nhuộm đó (hoặc Admin).
+ * - Khâu khác / NCC khác KHÔNG thể xoá được.
+ */
+function canUserDeleteLenhAtStage(
+  user: any,
+  lenh: LenhDN | null | undefined,
+  currentStage: "det" | "nhuom"
+): boolean {
+  if (!user || !lenh) return false;
+  const isHaiDuong = isHaiDuongUser(user);
+  const isThaiThanh = isThaiThanhUser(user);
+  const isFullAdmin = user.role === "admin" && !isHaiDuong && !isThaiThanh;
+  if (isFullAdmin) return true;
+
+  const st = String(lenh.trang_thai || "");
+  const isDirectMoc = String(lenh.ma_lo_soi || "").trim().toUpperCase().startsWith("MOCNCC-");
+
+  if (currentStage === "det") {
+    const inDetStage = st === "Dang_det" || st === "Da_det";
+    if (!inDetStage) return false;
+    if (isHaiDuong) return matchesHaiDuongLenh(lenh);
+    if (isThaiThanh) return false;
+    // Các tài khoản NCC dệt khác: khớp mã NCC / tên xưởng dệt
+    const uCode = String(user.maNV || user.ma_nv || "").trim().toUpperCase();
+    const uName = String(user.name || "").trim().toLowerCase();
+    const detCode = String(lenh.ncc_det_id || "").trim().toUpperCase();
+    const detName = String(lenh.ten_ncc_det || lenh.xuong_det || "").trim().toLowerCase();
+    if (uCode && detCode && uCode === detCode) return true;
+    if (uName && detName && (detName.includes(uName) || uName.includes(detName))) return true;
+    return false;
+  }
+
+  // currentStage === "nhuom"
+  const inNhuomStage = st === "Dang_nhuom" || (st === "Da_det" && isDirectMoc);
+  if (!inNhuomStage) return false;
+  if (isThaiThanh) return matchesThaiThanhLenh(lenh);
+  if (isHaiDuong) return false;
+  const uCode = String(user.maNV || user.ma_nv || "").trim().toUpperCase();
+  const uName = String(user.name || "").trim().toLowerCase();
+  const nhuomCode = String(lenh.ncc_nhuom_id || "").trim().toUpperCase();
+  const nhuomName = String(lenh.ten_ncc_nhuom || lenh.xuong_nhuom || "").trim().toLowerCase();
+  if (uCode && nhuomCode && uCode === nhuomCode) return true;
+  if (uName && nhuomName && (nhuomName.includes(uName) || uName.includes(nhuomName))) return true;
+  return false;
+}
+
+function canUserDeleteSkuAtStage(
+  user: any,
+  matchedLenhs: LenhDN[],
+  currentStage: "det" | "nhuom"
+): boolean {
+  if (!user) return false;
+  const isHaiDuong = isHaiDuongUser(user);
+  const isThaiThanh = isThaiThanhUser(user);
+  const isFullAdmin = user.role === "admin" && !isHaiDuong && !isThaiThanh;
+  if (isFullAdmin) return true;
+
+  if (matchedLenhs.length === 0) {
+    if (currentStage === "det") return isHaiDuong;
+    return isThaiThanh;
+  }
+  return matchedLenhs.every((l) => canUserDeleteLenhAtStage(user, l, currentStage));
+}
 export type SoiSubTab = "danhap" | "kehoach" | "hoanthanh";
 export type DetSubTab = "kehoach" | "masoi" | "dadett" | "hoanthanh" | "loidet" | "congnodet";
 export type NhuomSubTab = "danhmucmau" | "masoinhuom" | "dangnhuom" | "xuatgiao" | "hoanthanh" | "loinhuom" | "congnonhuom";
@@ -2896,6 +2978,27 @@ function inPhieuXuatMoc(lenh: LenhDN, nccList: any[] = []) {
     })()
     : `<p style="padding:12px;border:1px dashed #cbd5e1;border-radius:6px;text-align:center;color:#64748b">Chưa có chi tiết từng cây (Tổng: <b>${soCay} cây</b> · <b>${tongKgMoc.toLocaleString("vi-VN")} kg</b>)</p>`;
 
+  let attachedVouchers: UploadedFile[] = [];
+  if (typeof window !== "undefined") {
+    try {
+      const rawV = localStorage.getItem(`mimin_phieu_xuat_moc_${lenh.id}`);
+      if (rawV) {
+        const arr = JSON.parse(rawV);
+        if (Array.isArray(arr)) attachedVouchers = arr;
+      }
+    } catch { /* ignore */ }
+  }
+  const voucherImagesHtml = attachedVouchers
+    .filter((f) => f && (String(f.type || "").startsWith("image/") || String(f.dataUrl || "").startsWith("data:image/")))
+    .map(
+      (f, idx) =>
+        `<div style="border:1px solid #cbd5e1;border-radius:8px;padding:6px;background:#fff;page-break-inside:avoid">
+          <img src="${esc(f.dataUrl)}" alt="${esc(f.name || `Chứng từ ${idx + 1}`)}" style="width:100%;max-height:360px;object-fit:contain;border-radius:4px;display:block" />
+          <div style="margin-top:4px;font-size:10px;color:#475569;text-align:center">${esc(f.name || `Phiếu chứng từ ${idx + 1}`)}</div>
+        </div>`
+    )
+    .join("");
+
   win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phiếu xuất mộc ${esc(lenh.id)} · CÔNG TY TNHH DỆT MAY GIÀU SANG</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -3007,6 +3110,8 @@ function inPhieuXuatMoc(lenh: LenhDN, nccList: any[] = []) {
     <div class="note-box">
       <b>Ghi chú:</b> ${esc(ghiChuText)}
     </div>
+
+    ${voucherImagesHtml ? `<div style="margin-top:14px"><div class="sec-title">Chứng từ / Phiếu đính kèm (${attachedVouchers.length})</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">${voucherImagesHtml}</div></div>` : ""}
 
     <div class="signs">
       <div>
@@ -3256,6 +3361,44 @@ function PhieuXuatMocViewModal({
             <b>Ghi chú:</b> {ghiChuText}
           </div>
 
+          {/* Attached voucher images */}
+          {(() => {
+            if (typeof window === "undefined") return null;
+            let files: UploadedFile[] = [];
+            try {
+              const rawV = localStorage.getItem(`mimin_phieu_xuat_moc_${lenh.id}`);
+              if (rawV) {
+                const parsed = JSON.parse(rawV);
+                if (Array.isArray(parsed)) files = parsed;
+              }
+            } catch { /* ignore */ }
+            const imgFiles = files.filter(
+              (f) => f && (String(f.type || "").startsWith("image/") || String(f.dataUrl || "").startsWith("data:image/"))
+            );
+            if (imgFiles.length === 0) return null;
+            return (
+              <div className="space-y-2">
+                <div className="border-l-4 border-teal-700 pl-2 text-xs font-extrabold uppercase text-slate-800">
+                  Chứng từ / Phiếu đính kèm ({imgFiles.length})
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {imgFiles.map((f, idx) => (
+                    <div key={f.id || idx} className="rounded-xl border border-slate-200 bg-slate-50 p-2">
+                      <img
+                        src={f.dataUrl}
+                        alt={f.name || `Chứng từ ${idx + 1}`}
+                        className="w-full max-h-64 object-contain rounded-lg bg-white"
+                      />
+                      <div className="mt-1 text-center text-[10px] text-slate-500 truncate">
+                        {f.name || `Phiếu chứng từ ${idx + 1}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Signatures */}
           <div className="grid grid-cols-3 gap-4 pt-2 pb-1 text-center">
             <div>
@@ -3361,6 +3504,7 @@ function MaSoiChiTietModal({
   onRefresh?: () => void | Promise<void>;
   onClose: () => void;
 }) {
+  const { user } = useSession();
   const { list: nccList } = useNhaCungCap();
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
 
@@ -3386,9 +3530,20 @@ function MaSoiChiTietModal({
   const [editTenMau, setEditTenMau] = useState("");
   const [editRolls, setEditRolls] = useState<CayMocItem[]>([]);
   const [editAnhPhieu, setEditAnhPhieu] = useState<UploadedFile[]>([]);
+  const [editChungTuFiles, setEditChungTuFiles] = useState<UploadedFile[]>([]);
   const [editAiLoading, setEditAiLoading] = useState(false);
   const [editAiNote, setEditAiNote] = useState("");
   const [savingColor, setSavingColor] = useState(false);
+  const [thanhPhanSoiNext, setThanhPhanSoiNext] = useState("96% Polyester · 4% Spandex");
+  const vaiImagesMap = useMemo(() => {
+    if (typeof window === "undefined") return {} as Record<string, string>;
+    try {
+      const raw = localStorage.getItem("mimin_kho_vai_images");
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {} as Record<string, string>;
+    }
+  }, []);
   const [giaSoiKho, setGiaSoiKho] = useState(0);
   const [confirmingNhuomId, setConfirmingNhuomId] = useState<string | null>(null);
   const nhuomDoneIds = useMemo(() => {
@@ -3439,6 +3594,17 @@ function MaSoiChiTietModal({
     setEditRolls(initialRolls);
     setEditAnhPhieu([]);
     setEditAiNote("");
+    if (typeof window !== "undefined") {
+      try {
+        const rawCT = localStorage.getItem(`mimin_phieu_xuat_moc_${l.id}`);
+        const parsedCT = rawCT ? JSON.parse(rawCT) : [];
+        setEditChungTuFiles(Array.isArray(parsedCT) ? parsedCT : []);
+      } catch {
+        setEditChungTuFiles([]);
+      }
+    } else {
+      setEditChungTuFiles([]);
+    }
   };
 
   const docEditPhieuAI = async (fileArg?: UploadedFile) => {
@@ -3472,8 +3638,10 @@ function MaSoiChiTietModal({
         }));
         const sumKg = Math.round(mapped.reduce((s: number, r: any) => s + (Number(r.kg) || 0), 0) * 100) / 100;
         setEditRolls(mapped);
-        setEditAiNote(`✨ AI đã đọc ${mapped.length} cây · Tổng ${sumKg.toLocaleString("vi-VN")} kg`);
+        const warnText = json.canhBaoLech ? ` · ${json.canhBaoLech}` : "";
+        setEditAiNote(`✨ AI đã đọc ${mapped.length} cây · Tổng ${sumKg.toLocaleString("vi-VN")} kg${warnText}`);
         toast.success(`✨ AI đã tự điền ${mapped.length} cây (${sumKg.toLocaleString("vi-VN")} kg)!`, { id: tid, duration: 5000 });
+        if (json.canhBaoLech) toast.warning(json.canhBaoLech, { duration: 8000 });
       } else {
         toast.warning("AI chưa tìm thấy danh sách cây trong ảnh.", { id: tid });
       }
@@ -3548,6 +3716,15 @@ function MaSoiChiTietModal({
           .eq("id", first.id);
       }
       toast.success(`Đã cập nhật lệnh ${editingColorLenh.id} (${newName} · ${totalCay} cây · ${totalKg.toLocaleString("vi-VN")} kg)`);
+      if (typeof window !== "undefined") {
+        try {
+          if (editChungTuFiles.length > 0) {
+            localStorage.setItem(`mimin_phieu_xuat_moc_${editingColorLenh.id}`, JSON.stringify(editChungTuFiles));
+          } else {
+            localStorage.removeItem(`mimin_phieu_xuat_moc_${editingColorLenh.id}`);
+          }
+        } catch { /* ignore */ }
+      }
       setEditingColorLenh(null);
       try {
         window.dispatchEvent(new Event("mimin:nhuom-started"));
@@ -4259,19 +4436,21 @@ function MaSoiChiTietModal({
                         <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
                           {l.trang_thai !== "Hoan_thanh" && !nhuomDoneIds[l.id] && (
                             <>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const ok = await deleteLenhDetNhuomClean(l.id);
-                                  if (ok) {
-                                    toast.success(`Đã xoá lệnh ${l.id}`);
-                                    if (onRefresh) await onRefresh();
-                                  }
-                                }}
-                                className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-                              >
-                                🗑️ Xoá lệnh
-                              </button>
+                              {canUserDeleteLenhAtStage(user, l, mode) && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const ok = await deleteLenhDetNhuomClean(l.id);
+                                    if (ok) {
+                                      toast.success(`Đã xoá lệnh ${l.id}`);
+                                      if (onRefresh) await onRefresh();
+                                    }
+                                  }}
+                                  className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                                >
+                                  🗑️ Xoá lệnh
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openEditColor(l)}
@@ -4358,136 +4537,131 @@ function MaSoiChiTietModal({
                     </button>
                   </div>
 
-                  <ChungTuUploaderCompact
-                    files={anhPhieu}
-                    onChange={(nextFiles) => {
-                      const prevLen = anhPhieu.length;
-                      setAnhPhieu(nextFiles);
-                      if (nextFiles.length > prevLen) {
-                        const newest = nextFiles[nextFiles.length - 1];
-                        if (newest && (newest.type.startsWith("image/") || newest.dataUrl.startsWith("data:image/"))) {
-                          void docPhieuAI(newest);
-                        }
-                      }
-                    }}
-                    title="Úp ảnh phiếu cân từng cây mộc (AI tự nhập)"
-                    subTitle="Kéo thả / chụp / dán (Ctrl+V) — AI tự đếm số cây & cộng kg"
-                    themeColor="violet"
-                  />
-
-                  {/* Danh sách cây */}
-                  <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-2.5 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-violet-800">
-                        Số cây: <b>{rolls.length} cây</b> · Tổng:{" "}
-                        <b className="text-violet-900">{tongKgPhieuMoi.toLocaleString("vi-VN")} kg</b>
-                      </span>
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setRolls((p) => [...p, { maCay: formatMaCay(p.length), stt: p.length + 1, kg: 0 }])}
-                          className="rounded border border-violet-200 bg-white px-2 py-0.5 text-[11px] font-bold text-violet-700 hover:bg-violet-100"
-                        >
-                          + Thêm cây
-                        </button>
-                        {rolls.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setRolls([])}
-                            className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-bold text-rose-600 hover:bg-rose-50"
-                          >
-                            Xóa hết
-                          </button>
-                        )}
-                      </div>
+                  {/* 1. Thông tin sợi & % sợi */}
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="font-bold text-emerald-900">🧵 Thông tin sợi:</span>
+                      <span className="font-mono font-extrabold text-teal-800">{sku} · {tenSoi}</span>
                     </div>
-                    {aiNote && <div className="text-[11px] text-slate-600 italic">{aiNote}</div>}
-                    {rolls.length > 0 && (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5 max-h-60 overflow-y-auto pr-1">
-                        {rolls.map((c, idx) => (
-                          <div key={`inline-roll-${idx}`} className="flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-1.5 py-1 text-xs shadow-xs min-w-0">
-                            <input
-                              type="text"
-                              value={c.maCay}
-                              onChange={(e) => setRolls((p) => p.map((r, i) => (i === idx ? { ...r, maCay: e.target.value } : r)))}
-                              className="w-11 shrink-0 rounded bg-violet-50 border border-violet-200 px-1 py-0.5 font-mono text-[11px] font-bold text-violet-800"
-                            />
-                            <input
-                              type="number"
-                              min={0}
-                              step={0.1}
-                              value={c.kg || ""}
-                              onChange={(e) => {
-                                const kg = Math.max(0, parseFloat(e.target.value) || 0);
-                                setRolls((p) => p.map((r, i) => (i === idx ? { ...r, kg } : r)));
-                              }}
-                              className="w-full min-w-0 rounded border border-slate-300 px-1.5 py-0.5 text-right font-mono text-xs font-bold text-slate-900 focus:border-violet-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                            <span className="text-[10px] font-semibold text-slate-500 shrink-0">kg</span>
-                            <button
-                              type="button"
-                              onClick={() => setRolls((p) => p.filter((_, i) => i !== idx).map((r, i) => ({ ...r, stt: i + 1 })))}
-                              className="text-slate-400 hover:text-rose-600 shrink-0"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <label className="flex items-center gap-2">
+                      <span className="shrink-0 text-[11px] font-bold text-emerald-800">% Thành phần sợi:</span>
+                      <input
+                        type="text"
+                        value={thanhPhanSoiNext}
+                        onChange={(e) => setThanhPhanSoiNext(e.target.value)}
+                        placeholder="VD: 96% Polyester · 4% Spandex"
+                        className="flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-emerald-900 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </label>
                   </div>
 
-                  {/* Chọn màu sắc cho phiếu này */}
+                  {/* 2. Chọn màu sắc cho phiếu này (đưa lên trên trước khi úp phiếu & nhập cây) */}
                   <div className="space-y-2 text-xs">
                     <div className="font-bold text-slate-700">Màu sắc của phiếu này *</div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={hexMau}
-                        onChange={(e) => setHexMau(e.target.value)}
-                        className="h-9 w-9 shrink-0 cursor-pointer rounded-lg border border-slate-200 p-0.5"
-                      />
-                      <select
-                        className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
-                        value={vaiSku}
-                        onChange={(e) => {
-                          const item = khoVai.find((k) => k.sku === e.target.value);
-                          setVaiSku(e.target.value);
-                          if (item) {
-                            setTenMau(item.ten_vt);
-                            setHexMau(item.mau_sac || item.hex_mau || guessHex(item.ten_vt));
-                            if (item.don_gia) setGiaNhuom(String(item.don_gia));
-                          }
-                        }}
-                      >
-                        <option value="">— Chọn mã màu vải (kho) —</option>
-                        {khoVai.map((k) => (
-                          <option key={k.sku} value={k.sku}>{k.sku} · {k.ten_vt}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-semibold"
-                        placeholder="Hoặc nhập tên màu..."
-                        value={tenMau}
-                        onChange={(e) => {
-                          setTenMau(e.target.value);
-                          setHexMau(guessHex(e.target.value));
-                        }}
-                      />
-                      <input
-                        type="number"
-                        min={0}
-                        className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-                        placeholder="Giá nhuộm đ/kg"
-                        value={giaNhuom}
-                        onChange={(e) => setGiaNhuom(e.target.value)}
-                      />
-                    </div>
+                    {(() => {
+                      const matchedSkuForImg =
+                        vaiSku ||
+                        khoVai.find(
+                          (k) =>
+                            tenMau.trim() &&
+                            (String(k.ten_vt || "").trim().toUpperCase() === tenMau.trim().toUpperCase() ||
+                              String(k.mau_sac || "").trim().toUpperCase() === tenMau.trim().toUpperCase())
+                        )?.sku ||
+                        "";
+                      const swatchImg = matchedSkuForImg ? vaiImagesMap[matchedSkuForImg] : "";
+                      const cc = matchedSkuForImg ? colorCodesMap[matchedSkuForImg] : undefined;
+                      return (
+                        <>
+                          <div className="flex items-start gap-3">
+                            <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border-2 border-slate-200 bg-slate-100 shadow-sm">
+                              {swatchImg ? (
+                                <img
+                                  src={swatchImg}
+                                  alt={tenMau || matchedSkuForImg}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="h-full w-full" style={{ backgroundColor: hexMau }} />
+                              )}
+                              <input
+                                type="color"
+                                value={hexMau}
+                                onChange={(e) => setHexMau(e.target.value)}
+                                title="Chọn mã màu"
+                                className="absolute bottom-1 right-1 h-6 w-6 cursor-pointer rounded-md border border-white/80 bg-white/90 p-0.5 shadow"
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0 space-y-2">
+                              <select
+                                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white font-semibold"
+                                value={vaiSku}
+                                onChange={(e) => {
+                                  const item = khoVai.find((k) => k.sku === e.target.value);
+                                  setVaiSku(e.target.value);
+                                  if (item) {
+                                    setTenMau(item.ten_vt);
+                                    setHexMau(item.mau_sac || item.hex_mau || guessHex(item.ten_vt));
+                                    if (item.don_gia) setGiaNhuom(String(item.don_gia));
+                                  }
+                                }}
+                              >
+                                <option value="">— Chọn mã màu vải (kho) —</option>
+                                {khoVai.map((k) => {
+                                  const kcc = colorCodesMap[k.sku] || {};
+                                  return (
+                                    <option key={k.sku} value={k.sku}>
+                                      {k.sku} · {k.ten_vt}{kcc.maMau ? ` (${kcc.maMau})` : ""}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              <div className="grid grid-cols-2 gap-2">
+                                <input
+                                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-semibold"
+                                  placeholder="Hoặc nhập tên màu..."
+                                  value={tenMau}
+                                  onChange={(e) => {
+                                    setTenMau(e.target.value);
+                                    setHexMau(guessHex(e.target.value));
+                                  }}
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                                  placeholder="Giá nhuộm đ/kg"
+                                  value={giaNhuom}
+                                  onChange={(e) => setGiaNhuom(e.target.value)}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          {matchedSkuForImg && (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-violet-200 bg-violet-50/60 p-2.5 text-[11px]">
+                              <div>
+                                <div className="text-[10px] font-bold uppercase text-slate-500">Mã vải</div>
+                                <div className="font-mono font-extrabold text-teal-700">{matchedSkuForImg}</div>
+                              </div>
+                              <div>
+                                <div className="text-[10px] font-bold uppercase text-slate-500">Mã màu</div>
+                                <div className="font-mono font-bold text-slate-800 break-all">
+                                  {cc?.maMau || "Chưa có mã màu"}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[10px] font-bold uppercase text-slate-500">Mã màu (PTN)</div>
+                                <div className="font-mono font-bold text-violet-700 break-all">
+                                  {cc?.maMauPTN || "Chưa có mã PTN"}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
-                  {/* Xuất thêm sợi từ kho (tùy chọn) + xưởng */}
+                  {/* 3. Xuất thêm sợi từ kho (tùy chọn) + xưởng */}
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <label className="text-slate-600 font-medium">
                       Xuất thêm sợi từ kho (kg)
@@ -4535,6 +4709,116 @@ function MaSoiChiTietModal({
                       ))}
                     </select>
                   </label>
+
+                  {/* 4. Úp ảnh phiếu cân từng cây mộc (AI tự nhập) */}
+                  <ChungTuUploaderCompact
+                    files={anhPhieu}
+                    onChange={(nextFiles) => {
+                      const prevLen = anhPhieu.length;
+                      setAnhPhieu(nextFiles);
+                      if (nextFiles.length > prevLen) {
+                        const newest = nextFiles[nextFiles.length - 1];
+                        if (newest && (newest.type.startsWith("image/") || newest.dataUrl.startsWith("data:image/"))) {
+                          void docPhieuAI(newest);
+                        }
+                      }
+                    }}
+                    title="Úp ảnh phiếu cân từng cây mộc (AI tự nhập)"
+                    subTitle="Kéo thả / chụp / dán (Ctrl+V) — AI tự đếm số cây & cộng kg"
+                    themeColor="violet"
+                  />
+
+                  {/* 5. Danh sách cây (gắn liền tên màu & Mã màu PTN trên từng cây vải) */}
+                  {(() => {
+                    const matchedSkuRoll =
+                      vaiSku ||
+                      khoVai.find(
+                        (k) =>
+                          tenMau.trim() &&
+                          (String(k.ten_vt || "").trim().toUpperCase() === tenMau.trim().toUpperCase() ||
+                            String(k.mau_sac || "").trim().toUpperCase() === tenMau.trim().toUpperCase())
+                      )?.sku ||
+                      "";
+                    const rollPtnCode = matchedSkuRoll ? (colorCodesMap[matchedSkuRoll]?.maMauPTN || "") : "";
+                    const rollColorName = tenMau.trim();
+                    return (
+                      <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-violet-800">
+                            Số cây: <b>{rolls.length} cây</b> · Tổng:{" "}
+                            <b className="text-violet-900">{tongKgPhieuMoi.toLocaleString("vi-VN")} kg</b>
+                          </span>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setRolls((p) => [...p, { maCay: formatMaCay(p.length), stt: p.length + 1, kg: 0 }])}
+                              className="rounded border border-violet-200 bg-white px-2 py-0.5 text-[11px] font-bold text-violet-700 hover:bg-violet-100"
+                            >
+                              + Thêm cây
+                            </button>
+                            {rolls.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setRolls([])}
+                                className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-bold text-rose-600 hover:bg-rose-50"
+                              >
+                                Xóa hết
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {aiNote && <div className="text-[11px] text-slate-600 italic">{aiNote}</div>}
+                        {rolls.length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 max-h-60 overflow-y-auto pr-1">
+                            {rolls.map((c, idx) => (
+                              <div key={`inline-roll-${idx}`} className="rounded-lg border border-violet-200 bg-white px-1.5 py-1 text-xs shadow-xs min-w-0 space-y-1">
+                                <div className="flex items-center gap-1 min-w-0">
+                                  <input
+                                    type="text"
+                                    value={c.maCay}
+                                    onChange={(e) => setRolls((p) => p.map((r, i) => (i === idx ? { ...r, maCay: e.target.value } : r)))}
+                                    className="w-11 shrink-0 rounded bg-violet-50 border border-violet-200 px-1 py-0.5 font-mono text-[11px] font-bold text-violet-800"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={0.1}
+                                    value={c.kg || ""}
+                                    onChange={(e) => {
+                                      const kg = Math.max(0, parseFloat(e.target.value) || 0);
+                                      setRolls((p) => p.map((r, i) => (i === idx ? { ...r, kg } : r)));
+                                    }}
+                                    className="w-full min-w-0 rounded border border-slate-300 px-1.5 py-0.5 text-right font-mono text-xs font-bold text-slate-900 focus:border-violet-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                  />
+                                  <span className="text-[10px] font-semibold text-slate-500 shrink-0">kg</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setRolls((p) => p.filter((_, i) => i !== idx).map((r, i) => ({ ...r, stt: i + 1 })))}
+                                    className="text-slate-400 hover:text-rose-600 shrink-0"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                                {(rollColorName || rollPtnCode) && (
+                                  <div
+                                    className="rounded bg-violet-50/80 px-1.5 py-0.5 text-[9px] leading-tight text-violet-900 truncate"
+                                    title={`${rollColorName}${rollPtnCode ? ` · ${rollPtnCode}` : ""}`}
+                                  >
+                                    {rollColorName && <span className="font-bold">{rollColorName}</span>}
+                                    {rollPtnCode && (
+                                      <span className="font-mono text-violet-700">
+                                        {rollColorName ? " · " : ""}{rollPtnCode}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Live balance after this slip */}
                   <div className={`rounded-xl border px-3 py-2 text-xs flex items-center justify-between ${mocConLaiSauPhieu <= 0.01 ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-orange-200 bg-orange-50 text-orange-800"}`}>
@@ -4681,6 +4965,21 @@ function MaSoiChiTietModal({
                 {editAiNote && <div className="text-xs font-bold text-violet-700">{editAiNote}</div>}
               </div>
 
+              {/* Úp phiếu chứng từ đính kèm (hiển thị khi xem & in phiếu) */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
+                <div className="font-bold text-emerald-900">
+                  📎 Phiếu chứng từ đính kèm (hiển thị khi xem &amp; in phiếu xuất mộc)
+                </div>
+                <ChungTuUploaderCompact
+                  files={editChungTuFiles}
+                  onChange={setEditChungTuFiles}
+                  title="Úp ảnh phiếu chứng từ / phiếu giao hàng"
+                  subTitle="Kéo thả / chụp / dán ảnh — ảnh sẽ hiển thị kèm khi xem & in phiếu"
+                  themeColor="emerald"
+                  compact
+                />
+              </div>
+
               {/* Nhập lại số cây & số kg từng cây */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4746,22 +5045,28 @@ function MaSoiChiTietModal({
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={savingColor}
-                onClick={async () => {
-                  const targetId = editingColorLenh.id;
-                  const ok = await deleteLenhDetNhuomClean(targetId);
-                  if (ok) {
-                    toast.success(`Đã xoá lệnh ${targetId}`);
-                    setEditingColorLenh(null);
-                    if (onRefresh) await onRefresh();
-                  }
-                }}
-                className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
-              >
-                🗑️ Xoá lệnh này
-              </button>
+              {canUserDeleteLenhAtStage(user, editingColorLenh, mode) ? (
+                <button
+                  type="button"
+                  disabled={savingColor}
+                  onClick={async () => {
+                    const targetId = editingColorLenh.id;
+                    const ok = await deleteLenhDetNhuomClean(targetId);
+                    if (ok) {
+                      toast.success(`Đã xoá lệnh ${targetId}`);
+                      setEditingColorLenh(null);
+                      if (onRefresh) await onRefresh();
+                    }
+                  }}
+                  className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                >
+                  🗑️ Xoá lệnh này
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400 italic">
+                  Chỉ nhà cung cấp đúng khâu hiện tại mới có quyền xoá
+                </span>
+              )}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -4962,6 +5267,7 @@ function MaSoiDangDetTab({
   onJumpCompleted?: () => void;
   onCreateNextOrder?: (sku: string, tonKho: number) => void;
 }) {
+  const { user } = useSession();
   const [khoSoi, setKhoSoi] = useState<KhoItem[]>([]);
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [gds, setGds] = useState<Array<{ ma_vt: string; loai: string; so_luong: number }>>([]);
@@ -5034,6 +5340,10 @@ function MaSoiDangDetTab({
     if (!sb) return;
     const skuUpper = r.sku.trim().toUpperCase();
     const matched = getMatchedLenhsForSku(skuUpper);
+    if (!canUserDeleteSkuAtStage(user, matched, "nhuom")) {
+      toast.error("Chỉ nhà cung cấp Nhuộm phụ trách khi lệnh đang ở khâu Nhuộm mới có quyền xoá.");
+      return;
+    }
     const hasKhoRow = khoSoi.some((k) => String(k.sku || "").trim().toUpperCase() === skuUpper);
     const msg = `Xoá mã "${r.sku}" (${r.tenSoi})?\n\nThao tác này sẽ xoá ${matched.length} lệnh sản xuất liên quan (công nợ & màu nhuộm)${hasKhoRow ? " và bản ghi tồn kho sợi" : ""}. Không thể hoàn tác.`;
     if (!window.confirm(msg)) return;
@@ -5069,15 +5379,26 @@ function MaSoiDangDetTab({
 
   useEffect(() => { void load(); }, [load]);
 
+  const getDetMatchedLenhs = useCallback(
+    (skuRaw: string) => {
+      const skuUpper = skuRaw.trim().toUpperCase();
+      return lenhs.filter((l) =>
+        String(l.ma_lo_soi || "")
+          .split(",")
+          .map((s) => s.trim().toUpperCase())
+          .includes(skuUpper)
+      );
+    },
+    [lenhs]
+  );
+
   const handleDeleteDetSku = async (r: { sku: string; tenSoi: string }) => {
     if (!sb) return;
-    const skuUpper = r.sku.trim().toUpperCase();
-    const matched = lenhs.filter((l) =>
-      String(l.ma_lo_soi || "")
-        .split(",")
-        .map((s) => s.trim().toUpperCase())
-        .includes(skuUpper)
-    );
+    const matched = getDetMatchedLenhs(r.sku);
+    if (!canUserDeleteSkuAtStage(user, matched, "det")) {
+      toast.error("Chỉ nhà cung cấp Dệt phụ trách khi lệnh còn ở khâu Dệt mới có quyền xoá.");
+      return;
+    }
     const msg = `Xoá mã sợi "${r.sku}" (${r.tenSoi})?\n\nThao tác này sẽ xoá mã sợi khỏi kho, ${matched.length} lệnh sản xuất liên quan và lịch sử giao dịch của mã sợi này. Không thể hoàn tác.`;
     if (!window.confirm(msg)) return;
 
@@ -5346,14 +5667,16 @@ function MaSoiDangDetTab({
                   >
                     Xem chi tiết mã sợi
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
-                    className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition cursor-pointer"
-                    title="Xoá mã sợi này"
-                  >
-                    🗑️ Xoá
-                  </button>
+                  {canUserDeleteSkuAtStage(user, getDetMatchedLenhs(r.sku), "det") && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
+                      className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition cursor-pointer"
+                      title="Xoá mã sợi này"
+                    >
+                      🗑️ Xoá
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -5452,14 +5775,16 @@ function MaSoiDangDetTab({
                         >
                           Xem chi tiết
                         </button>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
-                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                          title="Xoá mã sợi này"
-                        >
-                          Xoá
-                        </button>
+                        {canUserDeleteSkuAtStage(user, getDetMatchedLenhs(r.sku), "det") && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); void handleDeleteDetSku(r); }}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                            title="Xoá mã sợi này"
+                          >
+                            Xoá
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -7051,8 +7376,10 @@ function DetMocDaDet({ user }: { user: any }) {
         setWaveRolls(mapped);
         setWaveSoKgThucTe(String(sumKg));
         setWaveSoCayMoc(String(mapped.length));
-        setWaveAiNote(`AI đã đọc ${mapped.length} cây · Tổng ${sumKg.toLocaleString("vi-VN")} kg`);
+        const warnText = json.canhBaoLech ? ` · ${json.canhBaoLech}` : "";
+        setWaveAiNote(`AI đã đọc ${mapped.length} cây · Tổng ${sumKg.toLocaleString("vi-VN")} kg${warnText}`);
         toast.success(`✨ AI đã tự điền ${mapped.length} cây (${sumKg.toLocaleString("vi-VN")} kg)!`, { id: tid, duration: 5000 });
+        if (json.canhBaoLech) toast.warning(json.canhBaoLech, { duration: 8000 });
       } else {
         toast.warning("AI chưa tìm thấy danh sách cây trong ảnh.", { id: tid });
       }
@@ -9403,6 +9730,7 @@ function NhuomXuatKhoGiaoHangTab() {
 }
 
 function MaSoiDangNhuomTab() {
+  const { user } = useSession();
   const [khoSoi, setKhoSoi] = useState<KhoItem[]>([]);
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [loading, setLoading] = useState(true);
@@ -9474,6 +9802,10 @@ function MaSoiDangNhuomTab() {
     if (!sb) return;
     const skuUpper = r.sku.trim().toUpperCase();
     const matched = getMatchedLenhsForSku(skuUpper);
+    if (!canUserDeleteSkuAtStage(user, matched, "nhuom")) {
+      toast.error("Chỉ nhà cung cấp Nhuộm phụ trách khi lệnh đang ở khâu Nhuộm mới có quyền xoá.");
+      return;
+    }
     const hasKhoRow = khoSoi.some((k) => String(k.sku || "").trim().toUpperCase() === skuUpper);
     const msg = `Xoá mã "${r.sku}" (${r.tenSoi})?\n\nThao tác này sẽ xoá ${matched.length} lệnh sản xuất liên quan (công nợ & màu nhuộm)${hasKhoRow ? " và bản ghi tồn kho sợi" : ""}. Không thể hoàn tác.`;
     if (!window.confirm(msg)) return;
@@ -9743,14 +10075,16 @@ function MaSoiDangNhuomTab() {
                   >
                     ✏️ Sửa
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
-                    className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition"
-                    title="Xoá mã sợi & lệnh liên quan"
-                  >
-                    🗑️ Xoá
-                  </button>
+                  {canUserDeleteSkuAtStage(user, getMatchedLenhsForSku(r.sku.trim().toUpperCase()), "nhuom") && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
+                      className="rounded-xl bg-rose-500/90 hover:bg-rose-500 px-3 py-2 text-xs font-bold text-white transition"
+                      title="Xoá mã sợi & lệnh liên quan"
+                    >
+                      🗑️ Xoá
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -9861,14 +10195,16 @@ function MaSoiDangNhuomTab() {
                         >
                           Sửa
                         </button>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
-                          className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
-                          title="Xoá"
-                        >
-                          Xoá
-                        </button>
+                        {canUserDeleteSkuAtStage(user, getMatchedLenhsForSku(r.sku.trim().toUpperCase()), "nhuom") && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); void handleDeleteSku(r); }}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                            title="Xoá"
+                          >
+                            Xoá
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -14427,8 +14763,10 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
         setRolls(mapped);
         setSoCayDuKien(String(mapped.length));
         setSoKgDuKien(String(sumKg));
-        setAiNote(`AI đã đọc ${mapped.length} cây · Tổng ${sumKg.toLocaleString("vi-VN")} kg`);
+        const warnText = json.canhBaoLech ? ` · ${json.canhBaoLech}` : "";
+        setAiNote(`AI đã đọc ${mapped.length} cây · Tổng ${sumKg.toLocaleString("vi-VN")} kg${warnText}`);
         toast.success(`✨ AI đã tự điền ${mapped.length} cây mộc (${sumKg.toLocaleString("vi-VN")} kg)!`, { id: toastId, duration: 6000 });
+        if (json.canhBaoLech) toast.warning(json.canhBaoLech, { duration: 8000 });
       } else {
         toast.warning("AI chưa tìm thấy danh sách cây trong ảnh.", { id: toastId });
       }
