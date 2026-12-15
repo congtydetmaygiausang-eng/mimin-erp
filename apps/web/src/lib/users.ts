@@ -10,7 +10,8 @@ export const MODULE_SX_INFO: Record<ModuleSX, { name: string; icon: string; colo
   "ui":       { name: "Ủi/Đóng gói", icon: "♨️", color: "cyan" },
   "dong-goi": { name: "Đóng gói",    icon: "📦", color: "emerald" },
 };
-export type Role = "admin" | "admin_restricted" | "supplier" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "attendance" | "sales" | "outsource_checker";
+import type { Role } from "./permissions";
+export type { Role };
 export interface UserAccount {
   id: string;
   maNV: string;

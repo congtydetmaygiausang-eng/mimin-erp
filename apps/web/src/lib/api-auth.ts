@@ -14,6 +14,7 @@
 import "server-only";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { getFallbackSessionFromRequest } from "@/lib/server-session";
 
 export interface VerifiedCaller {
   id: string;
@@ -29,31 +30,47 @@ function unauthorized(message: string, status: 401 | 403) {
   return { ok: false as const, response: NextResponse.json({ error: message }, { status }) };
 }
 
-async function verifyCaller(req: NextRequest): Promise<AuthResult> {
+async function resolveVerifiedProfile(userId: string, email: string): Promise<AuthResult> {
   if (!supabaseAdmin) {
     return unauthorized("Supabase Admin chưa cấu hình", 401);
   }
-  const authHeader = req.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) {
-    return unauthorized("Thiếu access token - vui lòng đăng nhập lại", 401);
-  }
-
-  const { data, error } = await supabaseAdmin.auth.getUser(token);
-  if (error || !data.user) {
-    return unauthorized("Token không hợp lệ hoặc đã hết hạn - vui lòng đăng nhập lại", 401);
-  }
-
   const { data: profile, error: profileError } = await supabaseAdmin
-    .from("users").select('role,"isActive"').eq("id", data.user.id).maybeSingle();
+    .from("users").select('role,"isActive"').eq("id", userId).maybeSingle();
   if (profileError || !profile || profile.isActive !== true) {
     return unauthorized("Tài khoản không hoạt động hoặc chưa được cấp quyền ERP", 403);
   }
   const role = typeof profile.role === "string" ? profile.role : "";
   return {
     ok: true,
-    caller: { id: data.user.id, email: data.user.email || "", role },
+    caller: { id: userId, email, role },
   };
+}
+
+async function verifyCaller(req: NextRequest): Promise<AuthResult> {
+  if (!supabaseAdmin) {
+    return unauthorized("Supabase Admin chưa cấu hình", 401);
+  }
+  const authHeader = req.headers.get("authorization") || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+  if (token) {
+    const { data, error } = await supabaseAdmin.auth.getUser(token);
+    if (!error && data.user) {
+      return resolveVerifiedProfile(data.user.id, data.user.email || "");
+    }
+  }
+
+  // Fallback đã xác thực server-side: chỉ chấp nhận cookie HMAC HttpOnly do /api/auth/login cấp
+  // và luôn đối chiếu lại role + isActive trực tiếp trong bảng public.users.
+  const fallback = getFallbackSessionFromRequest(req);
+  if (fallback) {
+    return resolveVerifiedProfile(fallback.id, fallback.email);
+  }
+
+  if (!token) {
+    return unauthorized("Thiếu access token - vui lòng đăng nhập lại", 401);
+  }
+  return unauthorized("Token không hợp lệ hoặc đã hết hạn - vui lòng đăng nhập lại", 401);
 }
 
 // Dùng cho route chỉ admin được gọi (tạo/sửa/xoá tài khoản, xoá hàng loạt dữ liệu nhân sự...)

@@ -6,12 +6,13 @@
  * Plain text KHÔNG còn tồn tại trong source code
  */
 import { PRECOMPUTED_HASHES } from "./password-hash";
+import type { Role } from "./permissions";
 export interface UserAccount {
   id: string;
   email: string;
   passwordHash: string;     // ✅ Hash, không phải plain text
   name: string;
-  role: "admin" | "admin_restricted" | "supplier" | "planner" | "warehouse" | "sewing" | "qc" | "finishing" | "accountant" | "attendance" | "sales" | "outsource_checker";
+  role: Role;
   nhom: string;
   phongBan?: string;
   maNV?: string;

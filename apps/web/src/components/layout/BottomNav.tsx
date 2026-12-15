@@ -79,14 +79,19 @@ export function BottomNav({ onMenuClick }: { onMenuClick: () => void }) {
       case "attendance":
         return [{ href: "/cham-cong", label: "Chấm công", icon: CalendarDays, perm: "cham-cong" }];
       case "cutting":
+      case "cutting_staff":
         return [{ href: "/to-cat-work", label: "Cắt", icon: Scissors, perm: "to-cat" }];
       case "printing":
         return [{ href: "/ui-intd", label: "In/Thêu", icon: Palette, perm: "to-in-theu" }];
       case "buttoning":
+      case "buttoning_staff":
         return [{ href: "/ui-khuy-nut", label: "Khuy nút", icon: CheckCircle2, perm: "to-khuy-nut" }];
       case "ironing":
+      case "ironing_staff":
         return [{ href: "/ui-ui", label: "Ủi", icon: ClipboardList, perm: "to-ui" }];
       case "packaging":
+      case "packaging_staff":
+      case "folding_staff":
         return [{ href: "/ui-dong-goi", label: "Đóng gói", icon: Package, perm: "to-dong-goi" }];
       case "supplier":
         return [{ href: "/san-xuat-erp/?tab=flow&step=detmoc", label: "Dệt mộc", icon: Factory, perm: "soi-det-nhuom" }];

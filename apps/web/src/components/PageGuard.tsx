@@ -170,7 +170,15 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
           <Lock className="w-12 h-12 mx-auto text-amber-500 mb-3" />
           <h2 className="text-lg font-bold mb-1">Cần đăng nhập</h2>
           <p className="text-sm text-slate-500 mb-3">Vui lòng đăng nhập để tiếp tục.</p>
-          <button onClick={() => router.replace("/login")} className="px-4 py-2 bg-blue-500 text-white rounded-lg text-sm font-semibold">Đăng nhập</button>
+          <button
+            onClick={() => {
+              const target = pathname && pathname !== "/" ? `/login/?redirect=${encodeURIComponent(pathname)}` : "/login/";
+              router.replace(target);
+            }}
+            className="px-4 py-2 bg-blue-500 text-white rounded-lg text-sm font-semibold"
+          >
+            Đăng nhập
+          </button>
         </div>
       </div>
     );
