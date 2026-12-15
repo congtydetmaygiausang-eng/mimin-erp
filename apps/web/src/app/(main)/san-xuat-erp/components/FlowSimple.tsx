@@ -794,157 +794,404 @@ function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh, viewOnly, nccList }: 
 
   const summaryGroup = summaryGroupSku ? (groupedBySku.find((g) => g.sku === summaryGroupSku) || null) : null;
 
-  const inPhieuTongMaSoi = (grp: (typeof groupedBySku)[number], printKind: "tong" | "nhuom" = "tong") => {
+  const inPhieuTongMaSoi = async (grp: (typeof groupedBySku)[number], printKind: "tong" | "nhuom" = "tong") => {
+    const win = window.open("", "_blank", "width=1060,height=820");
+    if (!win) {
+      toast.error("Trình duyệt đang chặn cửa sổ in — vui lòng cho phép popup.");
+      return;
+    }
+    win.document.write(`<!DOCTYPE html><html><body style="font-family:sans-serif;padding:40px;text-align:center;color:#0f766e"><h3>⏳ Đang tổng hợp dữ liệu lô sợi &amp; ảnh chứng từ...</h3></body></html>`);
+    win.document.close();
+
     const esc = (s: unknown) =>
       String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const todayStr = new Date().toLocaleDateString("vi-VN");
     const isPhieuNhuom = printKind === "nhuom";
+    const originBase = typeof window !== "undefined" ? window.location.origin : "";
+    const toAbsUrl = (u: string) => {
+      if (!u) return "";
+      if (u.startsWith("data:") || u.startsWith("http://") || u.startsWith("https://") || u.startsWith("blob:")) return u;
+      return originBase + (u.startsWith("/") ? u : "/" + u);
+    };
+
     let savedCodesMap: Record<string, { maMau?: string; maMauPTN?: string; phanLoai?: string }> = {};
-    let savedSpecsMap: Record<string, { loaiVai?: string; thanhPhan?: string; khoVaiThamChieu?: string }> = {};
+    let savedImagesMap: Record<string, string> = {};
     if (typeof window !== "undefined") {
       try {
         const rawC = localStorage.getItem("mimin_kho_vai_color_codes");
         if (rawC) savedCodesMap = JSON.parse(rawC);
       } catch { /* ignore */ }
       try {
-        const rawS = localStorage.getItem("mimin_kho_vai_specs_v1");
-        if (rawS) savedSpecsMap = JSON.parse(rawS);
+        const rawI = localStorage.getItem("mimin_kho_vai_images");
+        if (rawI) savedImagesMap = JSON.parse(rawI);
       } catch { /* ignore */ }
     }
 
-    const rowsHtml = grp.items
+    // 1. Query tổng kg sợi & chi tiết 2 loại sợi (Polyester / Spandex) từ giao_dich_kho
+    let tongKgSoi = grp.tongKgSoi || 0;
+    let soiChinhKg = 0;
+    let soiSpandexKg = 0;
+    let soiChinhPct = 96;
+    let soiSpandexPct = 4;
+    try {
+      if (sb && grp.sku && grp.sku !== "CHƯA GẮN MÃ SỢI") {
+        const { data: gdRows } = await sb
+          .from("giao_dich_kho")
+          .select("id,loai,ma_vt,so_luong,ghi_chu")
+          .ilike("ma_vt", grp.sku);
+        const nhapRows = (gdRows || []).filter((g: any) => String(g.loai || "").toUpperCase() === "NHAP" && Number(g.so_luong) > 0);
+        const xuatRows = (gdRows || []).filter((g: any) => String(g.loai || "").toUpperCase() === "XUAT" && Number(g.so_luong) > 0);
+        const sumNhap = Math.round(nhapRows.reduce((s: number, g: any) => s + (Number(g.so_luong) || 0), 0) * 100) / 100;
+        const sumXuat = Math.round(xuatRows.reduce((s: number, g: any) => s + (Number(g.so_luong) || 0), 0) * 100) / 100;
+        if (sumXuat > 0) tongKgSoi = sumXuat;
+        else if (sumNhap > 0) tongKgSoi = sumNhap;
+
+        if (nhapRows.length >= 2) {
+          const sorted = [...nhapRows].sort((a: any, b: any) => (Number(b.so_luong) || 0) - (Number(a.so_luong) || 0));
+          soiChinhKg = Math.round((Number(sorted[0].so_luong) || 0) * 100) / 100;
+          soiSpandexKg = Math.round(sorted.slice(1).reduce((s: number, g: any) => s + (Number(g.so_luong) || 0), 0) * 100) / 100;
+          const total2 = soiChinhKg + soiSpandexKg;
+          if (total2 > 0) {
+            if (tongKgSoi <= 0) tongKgSoi = Math.round(total2 * 100) / 100;
+            soiChinhPct = Math.round((soiChinhKg / total2) * 10000) / 100;
+            soiSpandexPct = Math.round((soiSpandexKg / total2) * 10000) / 100;
+          }
+        }
+      }
+    } catch { /* ignore */ }
+    if (tongKgSoi > 0 && soiChinhKg <= 0) {
+      soiChinhKg = Math.round(tongKgSoi * 0.96 * 100) / 100;
+      soiSpandexKg = Math.round((tongKgSoi - soiChinhKg) * 100) / 100;
+      soiChinhPct = 96;
+      soiSpandexPct = 4;
+    }
+    const haoHutKg = tongKgSoi > 0 ? Math.round((tongKgSoi - grp.tongKgMoc) * 100) / 100 : 0;
+    const haoHutPct = tongKgSoi > 0 ? Math.round((haoHutKg / tongKgSoi) * 10000) / 100 : 0;
+
+    // 2. Load ảnh chứng từ xuất mộc của từng đợt (IndexedDB + RAM cache)
+    const voucherGroups = await Promise.all(
+      grp.items.map(async (l, idx) => {
+        const files = await loadVoucherFiles(l.id).catch(() => getVoucherFilesSync(l.id) || []);
+        const imgs = (files || []).filter((f) => f && f.dataUrl && String(f.type || "").startsWith("image/"));
+        return {
+          dot: idx + 1,
+          lenhId: l.id,
+          mau: l.mau_nhuom || "—",
+          imgs,
+        };
+      })
+    );
+    const allVoucherItems = voucherGroups.flatMap((vg) =>
+      vg.imgs.map((img, i) => ({
+        dot: vg.dot,
+        lenhId: vg.lenhId,
+        mau: vg.mau,
+        name: img.name || `Chứng từ ${i + 1}`,
+        dataUrl: img.dataUrl,
+      }))
+    );
+
+    const isHaiDuong = /h[aả]i\s*d[ưu][oơ]ng/i.test(grp.tenDet || "");
+    const isTanThaiThanh = /t[aâ]n\s*th[aá]i\s*th[aà]nh/i.test(grp.tenNhuom || "");
+    const detMeta = isHaiDuong
+      ? "Đ/c: Hải Dương · SĐT: 0901024690 · MST: 0312456815"
+      : "Xưởng dệt gia công";
+    const nhuomMeta = isTanThaiThanh
+      ? "Đ/c: B7/33 Liên ấp 2-6, Vĩnh Lộc A, Bình Chánh, TP.HCM · SĐT: 0901037035 · MST: 0312456828"
+      : "Nhà cung cấp nhuộm vải";
+
+    const accentColor = isPhieuNhuom ? "#9f1239" : "#0f766e";
+    const headerGrad = isPhieuNhuom
+      ? "linear-gradient(135deg,#0f4c5c 0%,#115e59 55%,#881337 100%)"
+      : "linear-gradient(135deg,#0b3b49 0%,#115e59 60%,#0f766e 100%)";
+    const accentBg = isPhieuNhuom ? "#fff1f2" : "#f0fdfa";
+    const accentBorder = isPhieuNhuom ? "#fecdd3" : "#99f6e4";
+
+    const batchesHtml = grp.items
       .map((l, idx) => {
         const meta = parseCayMocMeta(l.ghi_chu);
         const cay = meta.cay.length > 0 ? meta.cay.length : (Number(l.so_cay_moc) || 0);
         const kg = Number(l.so_kg_det_thuc_te) || 0;
-        const rollsStr = meta.cay.map((c) => `${c.maCay} (${c.kg}kg)`).join(", ");
         const dtStr = l.ngay_xuat_moc || l.ngay_tao ? new Date(l.ngay_xuat_moc || l.ngay_tao || "").toLocaleDateString("vi-VN") : "—";
         const itemMau = (mauMap?.[l.id] || [])[0];
         const skuVai = resolveVaiSkuFromNameOrSku(itemMau?.vai_sku, l.mau_nhuom);
         const ex = skuVai ? EXCEL_VAI_SPECS_26[skuVai] : undefined;
         const cc = skuVai ? savedCodesMap[skuVai] : undefined;
-        const sp = skuVai ? savedSpecsMap[skuVai] : undefined;
-        const maMauFull = cc?.maMau || ex?.maMau || "—";
         const maMauPTN = cc?.maMauPTN || ex?.maMauPTN || "—";
         const phanLoai = cc?.phanLoai || ex?.phanLoai || "POLOMIMIN";
-        const khoVai = sp?.khoVaiThamChieu || ex?.khoVaiThamChieu || "184–185 cm (TK)";
-        return `<tr>
-          <td style="text-align:center;font-weight:700">Lần ${idx + 1}</td>
-          <td style="font-family:monospace;font-weight:700">${esc(l.id)}<div style="font-size:10px;color:#64748b;font-weight:500">${esc(dtStr)}</div></td>
-          <td>
-            <div style="font-weight:800;color:#0f766e">${esc(l.mau_nhuom || "—")}</div>
-            <div style="font-size:10px;color:#475569;margin-top:2px">Mã vải: <b>${esc(skuVai || "—")}</b> · <span style="color:#047857;font-weight:700">${esc(phanLoai)}</span></div>
-            <div style="font-size:10px;font-family:monospace;color:#334155">Mã màu: ${esc(maMauFull)}</div>
-            <div style="font-size:10px;font-family:monospace;color:#6d28d9;font-weight:700">PTN: ${esc(maMauPTN)}</div>
-          </td>
-          <td style="font-size:10.5px;color:#334155">${esc(khoVai)}</td>
-          <td style="text-align:right;font-weight:700;white-space:nowrap">${cay} cây</td>
-          <td style="text-align:right;font-weight:800;color:#1d4ed8;white-space:nowrap">${kg.toLocaleString("vi-VN")} kg</td>
-          <td style="font-size:10px;color:#475569">${esc(rollsStr || "—")}</td>
-        </tr>`;
+        const hexDot = guessHex(l.mau_nhuom || "");
+        const swatchRaw = (skuVai && savedImagesMap[skuVai]) || getFabricSwatchImage(l.mau_nhuom || "", skuVai || "") || "";
+        const swatchUrl = toAbsUrl(swatchRaw);
+
+        const rollsGridHtml = meta.cay.length > 0
+          ? `<div class="roll-grid">${meta.cay
+              .map(
+                (c, i) =>
+                  `<div class="roll-cell"><span class="roll-id">${esc(c.maCay || `C${String(i + 1).padStart(2, "0")}`)}</span><b class="roll-kg">${Number(c.kg).toLocaleString("vi-VN")} kg</b></div>`
+              )
+              .join("")}</div>`
+          : `<div class="roll-empty">Chưa có bảng kê từng cây mộc (Tổng: ${cay} cây · ${kg.toLocaleString("vi-VN")} kg)</div>`;
+
+        const swatchBlock = isPhieuNhuom && swatchUrl
+          ? `<div class="swatch-box"><img src="${esc(swatchUrl)}" alt="${esc(l.mau_nhuom || "")}" /></div>`
+          : "";
+
+        return `<div class="batch-card">
+          <div class="batch-head">
+            <div class="batch-left">
+              ${swatchBlock}
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+                <span class="batch-idx">Đợt ${idx + 1}</span>
+                <span class="batch-code">${esc(l.id)}</span>
+                <span class="batch-date">${esc(dtStr)}</span>
+                <span class="batch-color">
+                  <span class="dot" style="background:${hexDot}"></span>
+                  <b>${esc(l.mau_nhuom || "—")}</b>
+                </span>
+                <span class="sku-pill">${esc(skuVai || "—")}</span>
+                <span class="ptn-pill">${esc(maMauPTN)}</span>
+                <span class="brand-tag" style="${phanLoai === "MAN PJ" ? "background:#eef2ff;color:#3730a3;border-color:#c7d2fe" : "background:#f0fdfa;color:#115e59;border-color:#99f6e4"}">${esc(phanLoai)}</span>
+              </div>
+            </div>
+            <div class="batch-right">
+              <span class="batch-cay">${cay} cây</span>
+              <span class="batch-kg" style="color:${accentColor}">${kg.toLocaleString("vi-VN")} kg</span>
+            </div>
+          </div>
+          ${rollsGridHtml}
+        </div>`;
       })
       .join("");
 
     const docTitle = isPhieuNhuom
-      ? `Phiếu nhuộm vải ${esc(grp.sku)}`
-      : `Phiếu tổng hợp xuất mộc ${esc(grp.sku)}`;
+      ? `Phiếu đặt nhuộm vải — ${esc(grp.sku)}`
+      : `Phiếu tổng hợp xuất mộc — ${esc(grp.sku)}`;
     const mainHeading = isPhieuNhuom
-      ? "PHIẾU ĐẶT NHUỘM VẢI THEO MÃ SỢI"
+      ? "PHIẾU ĐẶT NHUỘM & BÀN GIAO MỘC NHUỘM"
       : "PHIẾU TỔNG HỢP XUẤT MỘC THEO MÃ SỢI";
-    const accentColor = isPhieuNhuom ? "#be123c" : "#0f766e";
-    const accentBg = isPhieuNhuom ? "#fff1f2" : "#f0fdfa";
+
+    const partiesHtml = isPhieuNhuom
+      ? `<div class="parties">
+          <div class="party-card">
+            <div class="party-tag" style="color:#0f766e">👕 BÊN ĐẶT NHUỘM (CHỦ HÀNG)</div>
+            <div class="party-name">CÔNG TY TNHH DỆT MAY GIÀU SANG — POLOMIMIN</div>
+            <div class="party-info">Đ/c: 13/4e2, Ấp 3, Xuân Thới Sơn 31, Xã Xuân Thới Sơn, Hóc Môn, TP.HCM</div>
+            <div class="party-info">Nguồn mộc giao từ xưởng dệt: <b>${esc(grp.tenDet)}</b></div>
+          </div>
+          <div class="party-card" style="border-color:#fecdd3;background:#fffafa">
+            <div class="party-tag" style="color:#be123c">🎨 BÊN NHẬN NHUỘM (XƯỞNG NHUỘM)</div>
+            <div class="party-name">${esc(grp.tenNhuom)}</div>
+            <div class="party-info">${esc(nhuomMeta)}</div>
+            <div class="party-info">Yêu cầu: Nhuộm chuẩn theo <b>Ảnh mẫu vải &amp; Mã màu (PTN)</b> bên dưới</div>
+          </div>
+        </div>`
+      : `<div class="parties">
+          <div class="party-card" style="border-color:#99f6e4;background:#f7fffe">
+            <div class="party-tag" style="color:#0f766e">🏭 BÊN XUẤT MỘC (CÔNG TY DỆT)</div>
+            <div class="party-name">${esc(grp.tenDet)}</div>
+            <div class="party-info">${esc(detMeta)}</div>
+            <div class="party-info">Đặt dệt gia công: <b>CÔNG TY TNHH DỆT MAY GIÀU SANG (POLOMIMIN)</b></div>
+          </div>
+          <div class="party-card">
+            <div class="party-tag" style="color:#be123c">🎨 BÊN NHẬN MỘC (CÔNG TY NHUỘM)</div>
+            <div class="party-name">${esc(grp.tenNhuom)}</div>
+            <div class="party-info">${esc(nhuomMeta)}</div>
+            <div class="party-info">Chủ hàng: <b>POLOMIMIN</b> — 13/4e2, Ấp 3, Xuân Thới Sơn, Hóc Môn, TP.HCM</div>
+          </div>
+        </div>`;
+
+    // Khối tổng hợp Sợi — Mộc — Hao hụt cho Phiếu Tổng Xuất Mộc
+    const kpisHtml = !isPhieuNhuom
+      ? `<div class="yarn-summary">
+          <div class="ys-card">
+            <b>Tổng số kg sợi lô</b>
+            <span class="ys-val" style="color:#0f172a">${tongKgSoi > 0 ? `${tongKgSoi.toLocaleString("vi-VN")} kg` : "—"}</span>
+            <small>Lô sợi ${esc(grp.sku)}</small>
+          </div>
+          <div class="ys-card" style="grid-column:span 2;background:#f8fafc">
+            <b>Thành phần &amp; tỷ lệ 2 loại sợi</b>
+            <div class="fiber-split">
+              <div class="fiber-item">
+                <span class="fiber-label">Sợi chính (Polyester)</span>
+                <strong style="color:#0f766e">${soiChinhKg > 0 ? `${soiChinhKg.toLocaleString("vi-VN")} kg` : "—"} <em>(${soiChinhPct.toLocaleString("vi-VN")}%)</em></strong>
+              </div>
+              <div class="fiber-item">
+                <span class="fiber-label">Sợi Spandex</span>
+                <strong style="color:#6d28d9">${soiSpandexKg > 0 ? `${soiSpandexKg.toLocaleString("vi-VN")} kg` : "—"} <em>(${soiSpandexPct.toLocaleString("vi-VN")}%)</em></strong>
+              </div>
+            </div>
+          </div>
+          <div class="ys-card" style="border-color:#99f6e4;background:#f0fdfa">
+            <b>Tổng mộc xuất cả lô</b>
+            <span class="ys-val" style="color:#0f766e">${grp.tongKgMoc.toLocaleString("vi-VN")} kg</span>
+            <small><b>${grp.tongCay} cây</b> · ${grp.items.length} đợt xuất</small>
+          </div>
+          <div class="ys-card" style="border-color:#fed7aa;background:#fff7ed">
+            <b>Hao hụt dệt (%)</b>
+            <span class="ys-val" style="color:#c2410c">${tongKgSoi > 0 ? `${haoHutPct.toLocaleString("vi-VN")}%` : "—"}</span>
+            <small>${tongKgSoi > 0 ? `Chênh ${haoHutKg.toLocaleString("vi-VN")} kg` : "Chưa có kg sợi"}</small>
+          </div>
+        </div>`
+      : `<div class="kpis">
+          <div class="kpi"><b>Tổng số đợt / màu nhuộm</b><span>${grp.items.length} đợt</span></div>
+          <div class="kpi"><b>Tổng số cây mộc giao</b><span>${grp.tongCay} cây</span></div>
+          <div class="kpi"><b>Tổng khối lượng mộc</b><span style="color:${accentColor}">${grp.tongKgMoc.toLocaleString("vi-VN")} kg</span></div>
+        </div>`;
+
+    // Khối hình ảnh chứng từ phiếu xuất mộc (hiển thị cho CẢ 2 phiếu)
+    const vouchersHtml = allVoucherItems.length > 0
+      ? `<div class="voucher-section">
+          <div class="section-title">📎 HÌNH ẢNH CHỨNG TỪ PHIẾU XUẤT MỘC (${allVoucherItems.length} ẢNH)</div>
+          <div class="voucher-grid">
+            ${allVoucherItems
+              .map(
+                (v) => `<div class="voucher-card">
+                  <div class="voucher-cap">Đợt ${v.dot} · <b>${esc(v.lenhId)}</b> · ${esc(v.mau)}</div>
+                  <img src="${esc(v.dataUrl)}" alt="${esc(v.name)}" />
+                </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+      : `<div class="voucher-empty">📎 Chứng từ xuất mộc: Chưa có ảnh chứng từ đính kèm trên trình duyệt này (úp ảnh chứng từ trong phần Chỉnh sửa / Ký xác nhận xuất mộc để hiển thị tự động khi in).</div>`;
 
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
       <title>${docTitle}</title>
       <style>
-        *{box-sizing:border-box;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-        body{margin:0;padding:22px 26px;color:#0f172a;font-size:12px}
-        .company{border-bottom:2.5px solid #0f172a;padding-bottom:10px;margin-bottom:12px}
-        .company-name{font-size:16px;font-weight:800;text-transform:uppercase}
-        .title-wrap{text-align:center;margin:10px 0 12px}
-        .title{font-size:20px;font-weight:900;margin:0;letter-spacing:0.6px;color:${accentColor}}
-        .sub{font-size:12px;color:#475569;margin-top:4px}
-        .spec-box{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:8px;background:#f8fafc;margin-bottom:12px}
-        .spec-item b{display:block;font-size:9.5px;color:#64748b;text-transform:uppercase;margin-bottom:2px}
-        .spec-item span{font-size:11.5px;font-weight:800;color:#0f172a}
-        .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 14px}
-        .kpi{border:1.5px solid ${accentColor};border-radius:8px;padding:8px 12px;background:${accentBg};text-align:center}
-        .kpi b{display:block;font-size:10px;color:${accentColor};text-transform:uppercase;margin-bottom:2px}
-        .kpi span{font-size:17px;font-weight:900}
-        table{width:100%;border-collapse:collapse;font-size:11px}
-        th{background:#f1f5f9;border:1px solid #cbd5e1;padding:6px 7px;text-align:left;font-size:10px;text-transform:uppercase}
-        td{border:1px solid #e2e8f0;padding:6px 7px;vertical-align:top}
-        .tfoot td{background:${accentBg};font-weight:800;border-top:2px solid ${accentColor}}
-        .signs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:28px;text-align:center}
-        .btn{border:none;border-radius:6px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer}
-        @media print{.no-print{display:none!important}body{padding:10px}}
+        *{box-sizing:border-box;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-feature-settings:"zero" 0}
+        body{margin:0;padding:16px 22px;color:#0f172a;font-size:12px;background:#fff}
+        .sheet{max-width:980px;margin:0 auto}
+        .banner{background:${headerGrad};color:#fff;border-radius:12px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:12px}
+        .brand-pill{display:inline-block;background:rgba(255,255,255,0.16);border:1px solid rgba(255,255,255,0.3);border-radius:999px;padding:2px 10px;font-size:10px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;margin-bottom:5px}
+        .banner h1{margin:0;font-size:18px;font-weight:900;letter-spacing:0.4px}
+        .banner-sub{font-size:11.5px;opacity:0.92;margin-top:3px}
+        .lot-box{background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.3);border-radius:10px;padding:7px 14px;text-align:right;white-space:nowrap}
+        .lot-box small{display:block;font-size:9.5px;text-transform:uppercase;opacity:0.85}
+        .lot-box b{display:block;font-size:15px;font-weight:900;margin-top:2px}
+        .parties{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+        .party-card{border:1.5px solid #cbd5e1;border-radius:10px;padding:9px 12px;background:#f8fafc}
+        .party-tag{font-size:10px;font-weight:900;letter-spacing:0.4px;text-transform:uppercase;margin-bottom:3px}
+        .party-name{font-size:12.5px;font-weight:900;color:#0f172a;margin-bottom:2px}
+        .party-info{font-size:10.5px;color:#334155;line-height:1.4}
+        .spec-box{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;padding:8px 12px;border:1.5px solid #cbd5e1;border-radius:10px;background:#f8fafc;margin-bottom:10px}
+        .spec-item b{display:block;font-size:9px;color:#64748b;text-transform:uppercase;margin-bottom:2px}
+        .spec-item span{font-size:11px;font-weight:800;color:#0f172a}
+        .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+        .kpi{border:1.5px solid ${accentBorder};border-radius:10px;padding:8px 12px;background:${accentBg};text-align:center}
+        .kpi b{display:block;font-size:9.5px;color:${accentColor};text-transform:uppercase;letter-spacing:0.4px;margin-bottom:2px}
+        .kpi span{font-size:17px;font-weight:900;color:#0f172a}
+        .yarn-summary{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:12px}
+        .ys-card{border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 10px;background:#fff;text-align:center;display:flex;flex-direction:column;justify-content:center}
+        .ys-card b{display:block;font-size:9px;color:#475569;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px}
+        .ys-val{display:block;font-size:16px;font-weight:900;line-height:1.15}
+        .ys-card small{display:block;font-size:10px;color:#64748b;margin-top:2px}
+        .fiber-split{display:flex;flex-direction:column;gap:4px;text-align:left;margin-top:2px}
+        .fiber-item{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;padding:3px 7px;border-radius:6px;background:#fff;border:1px solid #e2e8f0}
+        .fiber-label{color:#334155;font-weight:700}
+        .fiber-item em{font-style:normal;font-weight:700;color:#475569}
+        .section-title{font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:0.5px;color:#0f172a;margin:0 0 8px 0;padding-left:8px;border-left:4px solid ${accentColor}}
+        .batch-card{border:1.5px solid #cbd5e1;border-radius:10px;margin-bottom:10px;overflow:hidden;page-break-inside:avoid}
+        .batch-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#f1f5f9;border-bottom:1px solid #cbd5e1}
+        .batch-left{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+        .swatch-box{width:54px;height:54px;border-radius:8px;overflow:hidden;border:2px solid #0f766e;background:#fff;flex-shrink:0;box-shadow:0 1px 3px rgba(0,0,0,0.12)}
+        .swatch-box img{width:100%;height:100%;object-fit:cover;display:block}
+        .batch-idx{background:#0f172a;color:#fff;font-size:10px;font-weight:800;padding:2px 8px;border-radius:6px}
+        .batch-code{font-weight:800;font-size:11.5px;color:#0f172a}
+        .batch-date{font-size:10.5px;color:#64748b}
+        .batch-color{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#0f172a;margin-left:2px}
+        .dot{display:inline-block;width:10px;height:10px;border-radius:999px;border:1px solid #94a3b8}
+        .sku-pill{font-size:10px;font-weight:800;color:#0f766e;background:#fff;border:1px solid #99f6e4;padding:1px 6px;border-radius:5px}
+        .ptn-pill{font-size:10.5px;font-weight:800;color:#5b21b6;background:#f5f3ff;border:1px solid #ddd6fe;padding:1px 7px;border-radius:5px;letter-spacing:0.3px;font-feature-settings:"zero" 0}
+        .brand-tag{font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;border:1px solid #cbd5e1}
+        .batch-right{display:flex;align-items:center;gap:10px;white-space:nowrap}
+        .batch-cay{font-size:12px;font-weight:800;color:#0f172a;background:#fff;border:1px solid #cbd5e1;padding:2px 8px;border-radius:6px}
+        .batch-kg{font-size:14px;font-weight:900}
+        .roll-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;padding:8px 10px;background:#fff}
+        .roll-cell{display:flex;justify-content:space-between;align-items:center;border:1px solid #e2e8f0;border-radius:6px;padding:4px 7px;background:#f8fafc;font-size:10.5px}
+        .roll-id{color:#475569;font-weight:700}
+        .roll-kg{color:#0f172a;font-weight:800}
+        .roll-empty{padding:8px 12px;font-size:11px;color:#64748b;font-style:italic}
+        .grand-total{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border:2px solid ${accentColor};border-radius:10px;background:${accentBg};font-size:13px;font-weight:900;margin-top:6px}
+        .voucher-section{margin-top:16px;page-break-inside:avoid}
+        .voucher-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+        .voucher-card{border:1.5px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#f8fafc;page-break-inside:avoid}
+        .voucher-cap{padding:6px 10px;font-size:10.5px;color:#0f172a;background:#f1f5f9;border-bottom:1px solid #cbd5e1}
+        .voucher-card img{width:100%;max-height:360px;object-fit:contain;background:#fff;display:block}
+        .voucher-empty{margin-top:12px;padding:8px 12px;border:1px dashed #cbd5e1;border-radius:8px;font-size:10.5px;color:#64748b;background:#f8fafc}
+        .signs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px;text-align:center;page-break-inside:avoid}
+        .sign-title{font-weight:900;font-size:11px;color:#0f172a;text-transform:uppercase}
+        .sign-sub{font-size:10px;color:#64748b;font-style:italic;margin-top:2px}
+        .sign-space{height:54px}
+        .btn{border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:800;cursor:pointer}
+        @media print{
+          .no-print{display:none!important}
+          body{padding:4px;background:#fff}
+          *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+        }
       </style>
     </head><body>
-      <div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px">
-        <button class="btn" style="background:${accentColor};color:#fff" onclick="window.print()">${isPhieuNhuom ? "🎨 In phiếu nhuộm" : "🖨 In phiếu tổng"}</button>
-        <button class="btn" style="background:#64748b;color:#fff" onclick="window.close()">Đóng</button>
-      </div>
-      <div class="company">
-        <div class="company-name">CÔNG TY TNHH DỆT MAY GIÀU SANG — POLOMIMIN</div>
-        <div style="font-size:11.5px;color:#334155;margin-top:3px">
-          13/4e2, Ấp 3, Xuân Thới Sơn 31, Xã Xuân Thới Sơn, Hóc Môn, TP.HCM
+      <div class="sheet">
+        <div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px">
+          <button class="btn" style="background:${accentColor};color:#fff" onclick="window.print()">${isPhieuNhuom ? "🎨 In phiếu nhuộm" : "🖨 In phiếu tổng xuất mộc"}</button>
+          <button class="btn" style="background:#475569;color:#fff" onclick="window.close()">✕ Đóng</button>
         </div>
-        <div style="font-size:11.5px;color:#0f172a;margin-top:4px">
-          🏭 Xưởng dệt: <b>${esc(grp.tenDet)}</b> &nbsp;·&nbsp; 🎨 Xưởng nhuộm: <b>${esc(grp.tenNhuom)}</b>
+
+        <div class="banner">
+          <div>
+            <div class="brand-pill">POLOMIMIN ERP · QUẢN LÝ SỢI — DỆT — NHUỘM</div>
+            <h1>${mainHeading}</h1>
+            <div class="banner-sub">Ngày lập phiếu: <b>${todayStr}</b> · Loại sợi: <b>${esc(grp.tenSoi)}</b></div>
+          </div>
+          <div class="lot-box">
+            <small>Mã lot sợi</small>
+            <b>${esc(grp.sku)}</b>
+          </div>
         </div>
-      </div>
-      <div class="title-wrap">
-        <h1 class="title">${mainHeading}</h1>
-        <div class="sub">Mã lot sợi: <b style="color:#6d28d9">${esc(grp.sku)}</b> · Loại sợi: <b>${esc(grp.tenSoi)}</b> · Ngày in: ${todayStr}</div>
-      </div>
-      <div class="spec-box">
-        <div class="spec-item"><b>Loại vải</b><span>Cá sấu Polyester 4 chiều</span></div>
-        <div class="spec-item"><b>Thành phần sợi</b><span>Polyester 96% – Spandex 4%</span></div>
-        <div class="spec-item"><b>Khổ vải tham chiếu</b><span>184–185 cm (TK)</span></div>
-        <div class="spec-item"><b>Xưởng nhận nhuộm</b><span style="color:#be123c">${esc(grp.tenNhuom)}</span></div>
-      </div>
-      <div class="kpis">
-        <div class="kpi"><b>Tổng số lần / màu</b><span>${grp.items.length} đợt</span></div>
-        <div class="kpi"><b>Tổng số cây mộc</b><span>${grp.tongCay} cây</span></div>
-        <div class="kpi"><b>Tổng số kg mộc</b><span>${grp.tongKgMoc.toLocaleString("vi-VN")} kg</span></div>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th style="width:46px;text-align:center">Đợt</th>
-            <th style="width:128px">Mã lệnh / Ngày</th>
-            <th style="width:200px">Thông tin màu vải &amp; mã PTN</th>
-            <th style="width:105px">Khổ vải</th>
-            <th style="width:58px;text-align:right">Số cây</th>
-            <th style="width:76px;text-align:right">Tổng kg</th>
-            <th>Chi tiết từng cây mộc</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml}</tbody>
-        <tfoot>
-          <tr class="tfoot">
-            <td colspan="4">TỔNG CỘNG MÃ SỢI ${esc(grp.sku)} (${grp.items.length} lần xuất)</td>
-            <td style="text-align:right">${grp.tongCay} cây</td>
-            <td style="text-align:right;color:${accentColor}">${grp.tongKgMoc.toLocaleString("vi-VN")} kg</td>
-            <td></td>
-          </tr>
-        </tfoot>
-      </table>
-      <div class="signs">
-        <div><b>NGƯỜI LẬP PHIẾU</b><div style="font-size:10px;color:#64748b;font-style:italic">(Ký, ghi rõ họ tên)</div></div>
-        <div><b>${isPhieuNhuom ? "ĐẠI DIỆN CTY GIÀU SANG" : "BÊN XUẤT MỘC (DỆT)"}</b><div style="font-size:10px;color:#64748b;font-style:italic">(Ký, ghi rõ họ tên)</div></div>
-        <div><b>${isPhieuNhuom ? "XƯỞNG NHUỘM XÁC NHẬN" : "BÊN NHẬN MỘC (NHUỘM)"}</b><div style="font-size:10px;color:#64748b;font-style:italic">(Ký, ghi rõ họ tên)</div></div>
+
+        ${partiesHtml}
+
+        <div class="spec-box">
+          <div class="spec-item"><b>Tên vải</b><span>Cá sấu poly</span></div>
+          <div class="spec-item"><b>Loại vải</b><span>Cá sấu Polyester 4 chiều</span></div>
+          <div class="spec-item"><b>Thành phần sợi</b><span>Polyester 96% – Spandex 4%</span></div>
+          <div class="spec-item"><b>Khổ vải tham chiếu</b><span>184–185 cm (TK)</span></div>
+          <div class="spec-item"><b>Loại sợi dệt</b><span>${esc(grp.tenSoi)}</span></div>
+        </div>
+
+        ${kpisHtml}
+
+        <div class="section-title">CHI TIẾT TỪNG ĐỢT XUẤT MỘC &amp; SỐ KG TỪNG CÂY (${grp.items.length} ĐỢT · ${grp.tongCay} CÂY)</div>
+        ${batchesHtml}
+
+        <div class="grand-total">
+          <span>TỔNG CỘNG LÔ SỢI ${esc(grp.sku)} (${grp.items.length} ĐỢT${!isPhieuNhuom && tongKgSoi > 0 ? ` · SỢI ${tongKgSoi.toLocaleString("vi-VN")} KG · HAO HỤT ${haoHutPct.toLocaleString("vi-VN")}%` : ""})</span>
+          <span style="color:${accentColor}">${grp.tongCay} cây &nbsp;·&nbsp; ${grp.tongKgMoc.toLocaleString("vi-VN")} kg</span>
+        </div>
+
+        ${vouchersHtml}
+
+        <div class="signs">
+          <div>
+            <div class="sign-title">NGƯỜI LẬP PHIẾU</div>
+            <div class="sign-sub">(Ký, ghi rõ họ tên)</div>
+            <div class="sign-space"></div>
+          </div>
+          <div>
+            <div class="sign-title">${isPhieuNhuom ? "ĐẠI DIỆN CTY GIÀU SANG (POLOMIMIN)" : "BÊN XUẤT MỘC (XƯỞNG DỆT)"}</div>
+            <div class="sign-sub">(Ký, ghi rõ họ tên &amp; đóng dấu)</div>
+            <div class="sign-space"></div>
+          </div>
+          <div>
+            <div class="sign-title">${isPhieuNhuom ? "BÊN NHẬN NHUỘM (XƯỞNG NHUỘM)" : "BÊN NHẬN MỘC (XƯỞNG NHUỘM)"}</div>
+            <div class="sign-sub">(Ký, ghi rõ họ tên &amp; đóng dấu)</div>
+            <div class="sign-space"></div>
+          </div>
+        </div>
       </div>
     </body></html>`;
-    const win = window.open("", "_blank", "width=1020,height=760");
-    if (win) {
-      win.document.open();
-      win.document.write(html);
-      win.document.close();
-      setTimeout(() => { try { win.focus(); } catch { /* ignore */ } }, 200);
-    } else {
-      toast.error("Trình duyệt đang chặn cửa sổ in. Vui lòng cho phép pop-up!");
-    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
   };
 
   const openEdit = (lenh: LenhDN) => {
@@ -9784,15 +10031,43 @@ function NhuomDanhMucMauVaiTab() {
     setSavingSku(editModal.sku);
     try {
       if (sb) {
+        const { data: curKho } = await sb.from("kho").select("ghi_chu").eq("sku", editModal.sku).maybeSingle();
+        let gcObj: Record<string, unknown> = {};
+        try {
+          if (curKho?.ghi_chu && String(curKho.ghi_chu).trim().startsWith("{")) gcObj = JSON.parse(curKho.ghi_chu);
+          else if (curKho?.ghi_chu) gcObj = { note: curKho.ghi_chu };
+        } catch { /* ignore */ }
+        const nextGc = {
+          ...gcObj,
+          tenVai: editModal.ten_vt.trim() || "Cá sấu poly",
+          maMauPtn: editModal.maMauPTN.trim(),
+          thuongHieu: editModal.phanLoai === "MAN PJ" ? "manpj" : "polomimin",
+          phanLoai: editModal.phanLoai,
+          loaiVai: editModal.loaiVai.trim() || "Cá sấu Polyester 4 chiều",
+          thanhPhan: editModal.thanhPhan.trim() || "Polyester 96% – Spandex 4%",
+          khoVaiThamChieu: editModal.khoVaiThamChieu.trim() || "184–185 cm (TK) – tham chiếu",
+          giaNhuomCu: Number(editModal.giaNhuomCu) || 0,
+          giaNhuomMoi: Number(editModal.donGiaNhuom) || 0,
+        };
         const { error } = await sb
           .from("kho")
           .update({
             mau_sac: editModal.mau_sac.trim(),
+            loai_chi_tiet: `${editModal.ten_vt.trim() || "Cá sấu poly"} · ${editModal.thanhPhan.trim() || "Polyester 96% – Spandex 4%"} · Khổ 184–185 cm`,
+            ghi_chu: JSON.stringify(nextGc),
           })
           .eq("sku", editModal.sku);
         if (error) {
           toast.error(`Lỗi lưu Supabase: ${error.message}`);
           return;
+        }
+        // Tự động đồng bộ tên màu & đơn giá nhuộm vào tất cả lệnh nhuộm đang gắn mã vải này
+        const giaMoiNum = Number(editModal.donGiaNhuom) || 0;
+        const mauPatch: Record<string, unknown> = {};
+        if (editModal.mau_sac.trim()) mauPatch.ten_mau = editModal.mau_sac.trim();
+        if (giaMoiNum > 0) mauPatch.gia_nhuom = giaMoiNum;
+        if (Object.keys(mauPatch).length > 0) {
+          await sb.from("lenh_nhuom_mau").update(mauPatch).eq("vai_sku", editModal.sku);
         }
       }
       const nextCodes = {
@@ -9847,6 +10122,86 @@ function NhuomDanhMucMauVaiTab() {
     });
   }, [items, search, colorCodes, brandFilter]);
 
+  const [syncingAll, setSyncingAll] = useState(false);
+  const handleSyncAllOrdersFromCatalog = async () => {
+    if (!sb) {
+      toast.error("Chưa kết nối Supabase");
+      return;
+    }
+    setSyncingAll(true);
+    try {
+      let khoCount = 0;
+      let mauCount = 0;
+      let lenhCount = 0;
+      const skuToMau: Record<string, string> = {};
+      for (const v of items) {
+        const c = colorCodes[v.sku] || {};
+        const spec = vaiSpecsMap[v.sku] || {};
+        const ex = EXCEL_VAI_SPECS_26[v.sku];
+        const pl = getPhanLoai(v.sku);
+        const tenVai = spec.tenVai || "Cá sấu poly";
+        const mauName = (v.mau_sac || v.ten_vt || "").trim();
+        const giaMoi = Number(donGiaNhuomMap[v.sku] ?? ex?.giaNhuomMoi ?? 0) || 0;
+        const giaCu = Number(spec.giaNhuomCu ?? ex?.giaNhuomCu ?? giaMoi) || 0;
+        skuToMau[v.sku.toUpperCase()] = mauName;
+        let gcObj: Record<string, unknown> = {};
+        try {
+          if ((v as any).ghi_chu && String((v as any).ghi_chu).trim().startsWith("{")) {
+            gcObj = JSON.parse((v as any).ghi_chu);
+          }
+        } catch { /* ignore */ }
+        const nextGc = {
+          ...gcObj,
+          tenVai,
+          maMauPtn: c.maMauPTN || "",
+          thuongHieu: pl === "MAN PJ" ? "manpj" : "polomimin",
+          phanLoai: pl,
+          loaiVai: spec.loaiVai || ex?.loaiVai || "Cá sấu Polyester 4 chiều",
+          thanhPhan: spec.thanhPhan || ex?.thanhPhan || "Polyester 96% – Spandex 4%",
+          khoVaiThamChieu: spec.khoVaiThamChieu || ex?.khoVaiThamChieu || "184–185 cm (TK) – tham chiếu",
+          giaNhuomCu: giaCu,
+          giaNhuomMoi: giaMoi,
+        };
+        await sb.from("kho").update({
+          mau_sac: mauName,
+          loai_chi_tiet: `${tenVai} · ${nextGc.thanhPhan} · Khổ 184–185 cm`,
+          ghi_chu: JSON.stringify(nextGc),
+        }).eq("sku", v.sku);
+        khoCount++;
+      }
+      const { data: allMaus } = await sb.from("lenh_nhuom_mau").select("id,lenh_id,vai_sku,ten_mau").limit(500);
+      const lenhColors = new Map<string, string[]>();
+      for (const m of allMaus || []) {
+        const sku = String(m.vai_sku || "").trim().toUpperCase();
+        const ex = EXCEL_VAI_SPECS_26[sku];
+        const mauChuan = skuToMau[sku] || m.ten_mau || "";
+        const giaChuan = Number(donGiaNhuomMap[sku] ?? ex?.giaNhuomMoi ?? 0) || 0;
+        if (mauChuan || giaChuan > 0) {
+          const patch: Record<string, unknown> = {};
+          if (mauChuan) patch.ten_mau = mauChuan;
+          if (giaChuan > 0) patch.gia_nhuom = giaChuan;
+          await sb.from("lenh_nhuom_mau").update(patch).eq("id", m.id);
+          mauCount++;
+        }
+        if (m.lenh_id && mauChuan) {
+          const arr = lenhColors.get(m.lenh_id) || [];
+          if (!arr.includes(mauChuan)) arr.push(mauChuan);
+          lenhColors.set(m.lenh_id, arr);
+        }
+      }
+      for (const [lenhId, cols] of lenhColors.entries()) {
+        await sb.from("lenh_det_nhuom").update({ mau_nhuom: cols.join(", ") }).eq("id", lenhId);
+        lenhCount++;
+      }
+      toast.success(`🔄 Đã đồng bộ chuẩn Danh mục mã màu: ${khoCount} mã kho vải · ${mauCount} dòng màu nhuộm · ${lenhCount} lệnh Dệt/Nhuộm`);
+      await load();
+    } catch (err) {
+      toast.error("Lỗi đồng bộ: " + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
   const poloCount = items.filter((v) => getPhanLoai(v.sku) === "POLOMIMIN").length;
   const manpjCount = items.filter((v) => getPhanLoai(v.sku) === "MAN PJ").length;
 
@@ -9860,6 +10215,15 @@ function NhuomDanhMucMauVaiTab() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={syncingAll}
+            onClick={() => void handleSyncAllOrdersFromCatalog()}
+            className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-teal-800 disabled:opacity-60 transition cursor-pointer"
+            title="Đồng bộ chuẩn Tên vải, Mã màu (PTN), Phân loại & Đơn giá nhuộm sang toàn bộ lệnh Dệt/Nhuộm và Kho vải"
+          >
+            {syncingAll ? "⏳ Đang đồng bộ..." : "🔄 Đồng bộ lệnh & Kho"}
+          </button>
           <button
             type="button"
             onClick={handleExportMauVaiExcel}
@@ -14114,27 +14478,44 @@ function KhoTPTonKho() {
             const giaNhuomGoiY = !item.don_gia
               ? getChiTietGia3Khau(item.sku, undefined, item.ten_vt).giaNhuom
               : 0;
+            let customImg = "";
+            let savedCodes: Record<string, { maMauPTN?: string; phanLoai?: string }> = {};
+            try {
+              const rawImgs = localStorage.getItem("mimin_kho_vai_images");
+              if (rawImgs) customImg = (JSON.parse(rawImgs) as Record<string, string>)[item.sku] || "";
+              const rawCodes = localStorage.getItem("mimin_kho_vai_color_codes");
+              savedCodes = mergeDefaultVaiColorCodes(rawCodes ? JSON.parse(rawCodes) : {});
+            } catch { savedCodes = mergeDefaultVaiColorCodes({}); }
+            const cc = savedCodes[item.sku] || {};
+            const isManPJ = String(cc.phanLoai || "").toUpperCase().includes("MAN");
+            const cardImg = customImg || getFabricSwatchImage(item.mau_sac || item.ten_vt, item.sku);
             return (
               <div key={item.sku} className={`rounded-2xl border border-slate-200/90 bg-white overflow-hidden p-0 shadow-sm hover:shadow-md hover:border-teal-400 transition-all ${het ? "opacity-50" : ""}`}>
-                {/* Ảnh mẫu màu vải thật (lấy từ thư viện swatch Kho Vải Thành Phẩm) */}
+                {/* Ảnh mẫu màu vải thật (đồng bộ từ Danh mục mã màu vải) */}
                 <div className="relative h-20 w-full border-b border-slate-100 bg-slate-100">
-                  <img src={getFabricSwatchImage(item.ten_vt, item.sku)} alt={item.ten_vt}
+                  <img src={cardImg} alt={item.mau_sac || item.ten_vt}
                     className="h-full w-full object-cover" loading="lazy" />
+                  <span className={`absolute left-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-bold shadow-xs ${isManPJ ? "bg-indigo-600/90 text-white" : "bg-teal-600/90 text-white"}`}>
+                    {isManPJ ? "👔 MAN PJ" : "👕 POLOMIMIN"}
+                  </span>
                   {het && (
                     <span className="absolute right-2 top-2 rounded bg-slate-800/70 px-1.5 py-0.5 text-[10px] font-bold text-white">Hết hàng</span>
                   )}
                 </div>
                 <div className="p-3">
                   <div className="flex items-start justify-between gap-1">
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        {item.mau_sac && (
-                          <span style={{ background: item.mau_sac }} className="inline-block h-3 w-3 rounded-full border border-white shadow-sm shrink-0" title={item.mau_sac} />
-                        )}
+                        <span style={{ backgroundColor: guessHex(item.mau_sac || item.ten_vt || "") }} className="inline-block h-3 w-3 rounded-full border border-slate-300 shadow-sm shrink-0" />
                         <span className={`font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</span>
                       </div>
-                      <div className="truncate text-sm text-slate-600">{item.ten_vt}</div>
-                      {item.loai_chi_tiet && <div className="text-[11px] text-slate-400">{item.loai_chi_tiet}</div>}
+                      <div className="truncate text-sm font-bold text-slate-800">{item.mau_sac || item.ten_vt}</div>
+                      <div className="text-[11px] font-semibold text-slate-500">Cá sấu poly</div>
+                      {cc.maMauPTN && (
+                        <div style={{ fontFeatureSettings: '"zero" 0' }} className="mt-0.5 inline-block rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 font-sans text-[10px] font-bold text-violet-800">
+                          {cc.maMauPTN}
+                        </div>
+                      )}
                     </div>
                     <div className="flex gap-1 shrink-0">
                       <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item, ton_kho: item.ton_kho, don_gia: item.don_gia } })}
@@ -14191,6 +14572,8 @@ function KhoTPTonKho() {
                 <th className="px-3 py-2">Mã SKU</th>
                 <th className="px-3 py-2">Tên vải</th>
                 <th className="px-3 py-2">Màu</th>
+                <th className="px-3 py-2">Mã màu (PTN)</th>
+                <th className="px-3 py-2 text-center">Phân loại</th>
                 <th className="px-3 py-2 text-right">Đơn giá</th>
                 <th className="px-3 py-2 text-right">Tồn kho</th>
                 <th className="px-3 py-2 text-right">Tồn cây</th>
@@ -14201,24 +14584,45 @@ function KhoTPTonKho() {
             <tbody>
               {kho.map((item) => {
                 const het = item.ton_kho <= 0;
+                let customImg = "";
+                let savedCodes: Record<string, { maMauPTN?: string; phanLoai?: string }> = {};
+                try {
+                  const rawImgs = localStorage.getItem("mimin_kho_vai_images");
+                  if (rawImgs) customImg = (JSON.parse(rawImgs) as Record<string, string>)[item.sku] || "";
+                  const rawCodes = localStorage.getItem("mimin_kho_vai_color_codes");
+                  savedCodes = mergeDefaultVaiColorCodes(rawCodes ? JSON.parse(rawCodes) : {});
+                } catch { savedCodes = mergeDefaultVaiColorCodes({}); }
+                const cc = savedCodes[item.sku] || {};
+                const isManPJ = String(cc.phanLoai || "").toUpperCase().includes("MAN");
+                const rowImg = customImg || getFabricSwatchImage(item.mau_sac || item.ten_vt, item.sku);
                 return (
                   <tr key={item.sku} className={`border-b border-slate-50 last:border-0 ${het ? "opacity-50" : "hover:bg-emerald-50/40"}`}>
                     <td className="px-3 py-2.5">
-                      <img src={getFabricSwatchImage(item.ten_vt, item.sku)} alt={item.ten_vt} loading="lazy"
+                      <img src={rowImg} alt={item.mau_sac || item.ten_vt} loading="lazy"
                         className="h-9 w-9 rounded-lg border-2 border-white object-cover shadow ring-1 ring-slate-200" />
                     </td>
-                    <td className={`px-3 py-2.5 font-mono font-bold ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</td>
-                    <td className="px-3 py-2.5 text-slate-600">
-                      <div>{item.ten_vt}</div>
-                      {item.loai_chi_tiet && <div className="text-[11px] text-slate-400">{item.loai_chi_tiet}</div>}
+                    <td className={`px-3 py-2.5 font-mono font-bold whitespace-nowrap ${het ? "text-slate-400" : "text-emerald-700"}`}>{item.sku}</td>
+                    <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">
+                      <div className="font-bold">Cá sấu poly</div>
+                      <div className="text-[11px] text-slate-400">Polyester 96% – Spandex 4%</div>
                     </td>
-                    <td className="px-3 py-2.5">
-                      {item.mau_sac ? (
-                        <div className="flex items-center gap-1.5">
-                          <span style={{ background: item.mau_sac }} className="inline-block h-4 w-4 rounded-full border border-slate-200 shadow-sm shrink-0" />
-                          <span className="text-xs text-slate-500 font-mono">{item.mau_sac}</span>
-                        </div>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <span style={{ backgroundColor: guessHex(item.mau_sac || item.ten_vt || "") }} className="inline-block h-3.5 w-3.5 rounded-full border border-slate-300 shadow-sm shrink-0" />
+                        <span className="text-xs font-bold text-slate-800">{item.mau_sac || item.ten_vt || "—"}</span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      {cc.maMauPTN ? (
+                        <span style={{ fontFeatureSettings: '"zero" 0' }} className="inline-block rounded-md border border-violet-200 bg-violet-50/80 px-2 py-0.5 font-sans text-xs font-bold tracking-wide text-violet-800">
+                          {cc.maMauPTN}
+                        </span>
                       ) : <span className="text-slate-300">—</span>}
+                    </td>
+                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${isManPJ ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-teal-50 text-teal-700 border-teal-200"}`}>
+                        {isManPJ ? "👔 MAN PJ" : "👕 POLOMIMIN"}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
                       {item.don_gia ? `${item.don_gia.toLocaleString()}đ` : "—"}
