@@ -298,6 +298,20 @@ test("role attendance chi vao duoc cham-cong va redirect mac dinh ve /cham-cong"
   assert.equal(canEdit(camThuByEmail?.role, "cham-cong"), true);
   assert.equal(canDelete(camThuByEmail?.role, "cham-cong"), false);
   assert.equal(getDefaultLandingRoute(camThuByEmail?.role).replace(/\/$/, ""), "/cham-cong");
+
+  // Tai khoan Le Hoang Khuong (NV-020) dung role attendance: chi vao cham-cong & bao cao cong viec hang ngay
+  const khuongByEmail = findUserByEmail("khuong@mimin.vn");
+  const khuongByMa = findUserByMaNV("NV-020");
+  assert.ok(khuongByEmail);
+  assert.equal(khuongByEmail?.id, khuongByMa?.id);
+  assert.equal(khuongByEmail?.maNV, "NV-020");
+  assert.equal(khuongByEmail?.role, "attendance");
+  assert.deepEqual(getAccessibleModules(khuongByEmail?.role), ["cham-cong"]);
+  assert.equal(canView(khuongByEmail?.role, "cham-cong"), true);
+  assert.equal(canCreate(khuongByEmail?.role, "cham-cong"), true);
+  assert.equal(canEdit(khuongByEmail?.role, "cham-cong"), true);
+  assert.equal(canDelete(khuongByEmail?.role, "cham-cong"), false);
+  assert.equal(getDefaultLandingRoute(khuongByEmail?.role).replace(/\/$/, ""), "/cham-cong");
 });
 
 test("role sales (Yen Hoa NV-018) chi truy cap dung 4 phan he: cham-cong, don-hang, kho-thanh-pham, danh-muc-sp", () => {

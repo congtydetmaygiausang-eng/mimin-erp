@@ -180,6 +180,18 @@ export const USERS: UserAccount[] = [
     sdt: "123456789",
   },
   {
+    id: "khuong",
+    maNV: "NV-020",
+    email: "khuong@mimin.vn",
+    name: "Lê Hoàng Khương",
+    role: "attendance",
+    chucVu: "Nhân Viên Ủi",
+    phongBan: "Sản xuất",
+    nhom: "cham-cong",
+    laCongNhan: false,
+    sdt: "0932332790",
+  },
+  {
     id: "ctyhaiduong",
     maNV: "NCC-003",
     email: "ctyhaiduong@mimin.vn",
