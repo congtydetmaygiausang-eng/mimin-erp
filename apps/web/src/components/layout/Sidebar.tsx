@@ -120,6 +120,15 @@ function cardStyle(chipFrom: string, chipTo: string, subFrom: string, subTo: str
 
 const NAV: NavItem[] = [
   {
+    href: "/thong-tin-cong-ty",
+    label: "Thông tin công ty",
+    icon: Building2,
+    permModule: "cai-dat",
+    color: "border-emerald-400",
+    iconColor: "text-emerald-300",
+    ...cardStyle("from-emerald-500", "to-teal-600", "from-emerald-50", "to-teal-50", "text-emerald-900"),
+  },
+  {
     label: "Tổng Quan", icon: LayoutDashboard, isGroup: true,
     color: "border-cyan-400", iconColor: "text-cyan-300",
     ...cardStyle("from-cyan-500", "to-blue-600", "from-cyan-50", "to-blue-50", "text-cyan-900"),
@@ -249,7 +258,6 @@ const NAV: NavItem[] = [
     color: "border-rose-400", iconColor: "text-rose-300",
     ...cardStyle("from-rose-500", "to-pink-600", "from-rose-50", "to-pink-50", "text-rose-900"),
     subItems: [
-      { href: "/thong-tin-cong-ty", label: "Thông tin công ty", icon: Building2, iconColor: "text-teal-400", permModule: "cai-dat" },
       { href: "/quan-ly-tai-khoan", label: "Quản lý tài khoản", icon: Users, iconColor: "text-rose-400", permModule: "cai-dat" },
       { href: "/phan-quyen-tuy-chinh", label: "Phân quyền tùy chỉnh", icon: Sliders, iconColor: "text-orange-400", permModule: "phan-quyen-tuy-chinh" },
       { href: "/ai-assistant", label: "AI Assistant", icon: Bot, iconColor: "text-violet-400", permModule: "cai-dat" },
