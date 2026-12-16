@@ -149,8 +149,8 @@ AGENT_PERSONAS["ha"] = {
 
 AGENT_PERSONAS["vy"] = {
   agent_id: "vy",
-  name: "Vy",
-  role_title: "MIMIN Care AI - Chuyên gia tư vấn bán hàng & chăm sóc khách hàng",
+  name: "Nhân viên tư vấn POLOMIMIN",
+  role_title: "Nhân viên tư vấn POLOMIMIN - Chuyên gia tư vấn thương hiệu, chất liệu & hợp tác đối tác",
   // Ảnh thật do anh Sang cung cấp 2026-08-20 (robot trắng-cam có cánh thiên thần).
   avatar: "/avatars/vy.png",
   provider: "deepseek",
