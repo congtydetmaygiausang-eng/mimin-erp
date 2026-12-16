@@ -71,7 +71,7 @@ export default function ThongTinCongTyPage() {
   const [activeTab, setActiveTab] = useState<InternalTab>("overview");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [qrCodeInput, setQrCodeInput] = useState("POLOMIMIN-CSPL-0318507560");
-  const [qrHostMode, setQrHostMode] = useState<"lan" | "online">("lan");
+  const [qrHostMode, setQrHostMode] = useState<"mimin" | "vercel" | "lan">("mimin");
   const [previewImg, setPreviewImg] = useState<string | null>(null);
 
   const copyText = async (label: string, text: string) => {
@@ -90,15 +90,16 @@ export default function ThongTinCongTyPage() {
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 
   const qrOrigin =
-    typeof window === "undefined"
-      ? "https://mimin-erp.vercel.app"
-      : isLocalHost
-        ? qrHostMode === "lan"
+    qrHostMode === "mimin"
+      ? "https://mimin.vn"
+      : qrHostMode === "vercel"
+        ? "https://mimin-erp.vercel.app"
+        : isLocalHost
           ? "http://192.168.1.56:3000"
-          : "https://mimin-erp.vercel.app"
-        : window.location.origin;
+          : window.location.origin;
 
   const qrTargetUrl = `${qrOrigin}/brand?code=${encodeURIComponent(qrCodeInput || "POLOMIMIN-CSPL-0318507560")}`;
+  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(qrTargetUrl)}`;
 
   const featuredProducts = (dsSanPham || [])
     .filter((sp) => Boolean(resolveProductDisplayMedia(sp).coverImage))
@@ -573,10 +574,28 @@ export default function ThongTinCongTyPage() {
           {activeTab === "qr_docs" && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
               <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-                <h2 className="text-sm font-black text-slate-900">📱 Mã QR Truy xuất Khách hàng</h2>
-                <p className="text-slate-500">Khi khách quét mã QR bằng Zalo / Camera điện thoại, sẽ mở thẳng trang <b>/brand</b> (không cần đăng nhập).</p>
-                {isLocalHost && (
-                  <div className="flex flex-wrap gap-1.5">
+                <h2 className="text-sm font-black text-slate-900">📱 Mã QR Truy xuất Công khai (mimin.vn)</h2>
+                <p className="text-slate-500">Khi khách quét mã QR bằng Zalo / Camera điện thoại, sẽ mở thẳng trang <b>/brand</b> trên <b>mimin.vn</b> (không cần đăng nhập).</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setQrHostMode("mimin")}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                      qrHostMode === "mimin" ? "bg-[#0A4F3C] text-white border-[#0A4F3C]" : "bg-slate-50 text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    🌐 Công khai (mimin.vn)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQrHostMode("vercel")}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                      qrHostMode === "vercel" ? "bg-[#0A4F3C] text-white border-[#0A4F3C]" : "bg-slate-50 text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    ☁️ Link Vercel
+                  </button>
+                  {isLocalHost && (
                     <button
                       type="button"
                       onClick={() => setQrHostMode("lan")}
@@ -584,19 +603,10 @@ export default function ThongTinCongTyPage() {
                         qrHostMode === "lan" ? "bg-[#0A4F3C] text-white border-[#0A4F3C]" : "bg-slate-50 text-slate-700 border-slate-200"
                       }`}
                     >
-                      📶 Quét qua Wi-Fi (192.168.1.56:3000)
+                      📶 Wi-Fi nội bộ
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setQrHostMode("online")}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
-                        qrHostMode === "online" ? "bg-[#0A4F3C] text-white border-[#0A4F3C]" : "bg-slate-50 text-slate-700 border-slate-200"
-                      }`}
-                    >
-                      🌐 Link Online (Vercel)
-                    </button>
-                  </div>
-                )}
+                  )}
+                </div>
                 <input
                   type="text"
                   value={qrCodeInput}
@@ -606,13 +616,31 @@ export default function ThongTinCongTyPage() {
                 <div className="flex flex-col items-center rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <div className="aspect-square w-44 rounded-xl bg-white p-2 border border-slate-200">
                     <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrTargetUrl)}`}
-                      alt="QR Code"
+                      src={qrImageUrl}
+                      alt="QR Code mimin.vn"
                       className="w-full h-full object-contain"
                     />
                   </div>
                   <div className="mt-2 font-mono font-bold text-slate-700">{qrCodeInput}</div>
-                  <div className="mt-1 text-[10px] font-mono text-slate-500 break-all text-center">{qrTargetUrl}</div>
+                  <div className="mt-1 text-[10px] font-mono text-[#0A4F3C] font-bold break-all text-center">{qrTargetUrl}</div>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void copyText("Link QR công khai", qrTargetUrl)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" /> Copy link
+                    </button>
+                    <a
+                      href={qrImageUrl}
+                      download={`QR-POLOMIMIN-${qrCodeInput}.png`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0A4F3C] hover:bg-[#083F30] px-2.5 py-1 text-[11px] font-bold text-white"
+                    >
+                      <Download className="w-3 h-3" /> Tải ảnh QR
+                    </a>
+                  </div>
                   <Link href={`/brand?code=${encodeURIComponent(qrCodeInput)}`} target="_blank" className="mt-2 text-[#0A4F3C] font-bold hover:underline">
                     Mở thử trang khách quét QR →
                   </Link>
