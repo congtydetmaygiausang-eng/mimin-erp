@@ -231,6 +231,8 @@ export const DEFAULT_AGENT_BY_ROLE: Record<string, AgentIdV6> = {
   accountant: "ha",
   content: "mavis",
   partner: "vy",
+  printing_partner: "minh",
+  sewing_partner: "minh",
   cutting: "minh",
   cutting_staff: "minh",
   printing: "minh",

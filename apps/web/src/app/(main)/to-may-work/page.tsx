@@ -31,7 +31,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
-import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
+import { isOutsourcePartnerUser, isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { SanLuongGiaCongTab } from "./components/SanLuongGiaCongTab";
 
 const MAY_KEYS = ["mayAo", "mayQuan", "may"];
@@ -226,7 +226,7 @@ export default function UiMayPage() {
         }}
         getTransferCheckPCs={(lc) => getMayPC(lc)}
         onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
-        onActionClick={(lc) => setViewDetailId(lc.id)}
+        onActionClick={can(user?.role, "lenh-cat", "view") ? (lc) => setViewDetailId(lc.id) : undefined}
         onReceiveStageClick={(lc) => {
           const pending = getMayPC(lc).filter(
             (p: any) => sanSangChoCongDoan(lc, p) && (!p.trangThaiCD || p.trangThaiCD === "cho_giao" || p.trangThaiCD === "chua_bat_dau")
@@ -239,14 +239,18 @@ export default function UiMayPage() {
         }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         emptyMessage="Chưa có việc may nào được giao"
-        extraTabs={[
-          {
-            key: "san_luong_gia_cong",
-            label: "Sản lượng gia công",
-            icon: <BarChart3 className="w-4 h-4" />,
-            content: <SanLuongGiaCongTab dsLenhCat={dsLenhCat} scope="MAY_ONLY" defaultGroup="MAY" />,
-          },
-        ]}
+        extraTabs={
+          isOutsourcePartnerUser(user)
+            ? []
+            : [
+                {
+                  key: "san_luong_gia_cong",
+                  label: "Sản lượng gia công",
+                  icon: <BarChart3 className="w-4 h-4" />,
+                  content: <SanLuongGiaCongTab dsLenhCat={dsLenhCat} scope="MAY_ONLY" defaultGroup="MAY" />,
+                },
+              ]
+        }
         renderCard={(lc) => {
 
             const catTT = getCatTT(lc);
@@ -258,7 +262,7 @@ export default function UiMayPage() {
                 key={lc.id} 
                 lc={lc}
                 onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
-                onXemChiTiet={() => setViewDetailId(lc.id)}
+                onXemChiTiet={can(user?.role, "lenh-cat", "view") ? () => setViewDetailId(lc.id) : undefined}
                 renderStatus={
                   <div className="flex flex-wrap items-center gap-2">
                     {!catDone && (

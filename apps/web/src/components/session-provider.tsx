@@ -108,6 +108,8 @@ const ROLE_TITLES: Record<string, string> = {
   attendance: "Nhân viên Chấm công",
   sales: "Nhân viên Bán hàng",
   outsource_checker: "Kiểm đếm Gia công",
+  printing_partner: "Gia công In / Thêu",
+  sewing_partner: "Gia công Tổ May",
   cutting_staff: "Nhân viên xưởng cắt",
   buttoning_staff: "Nhân viên khuy nút",
   ironing_staff: "Nhân viên ủi",
@@ -129,7 +131,7 @@ async function buildAppUserFromSupabase(
   const userMeta = (authUser.user_metadata as Record<string, unknown>) || {};
   let role = String(appMeta.role || userMeta.role || "");
   let name = String(userMeta.full_name || authUser.email?.split("@")[0] || "User");
-  let maNV = userMeta.maNV as string | undefined;
+  let maNV = (userMeta.maNV || userMeta.ma_nv || appMeta.ma_nv) as string | undefined;
   let phongBan = userMeta.phongBan as string | undefined;
   let donGia = userMeta.donGia as number | undefined;
   let laCongNhan = userMeta.laCongNhan as boolean | undefined;

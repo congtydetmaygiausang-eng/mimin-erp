@@ -18,6 +18,7 @@ import {
   ALL_ROLES,
   ALL_MODULES,
   MODULE_LABELS,
+  isOutsourcePartnerRole,
   getFullMatrix,
   loadSharedPermissionMatrix,
   subscribeSharedPermissionMatrix,
@@ -279,7 +280,7 @@ function LiveAccountManager() {
       }
 
       // Thiếu mã nhân viên liên kết
-      if (!u.maNV && u.role !== "partner" && u.role !== "supplier") {
+      if (!u.maNV && !isOutsourcePartnerRole(u.role) && u.role !== "supplier") {
         issues.push({
           user: u,
           reason: "Chưa liên kết với hồ sơ nhân sự (thiếu mã NV)",
@@ -306,8 +307,8 @@ function LiveAccountManager() {
     }
     if (filterRole !== "Tất cả") f = f.filter((u) => u.role === filterRole);
     if (filterPhongBan !== "Tất cả") f = f.filter((u) => u.phongBan === filterPhongBan);
-    if (filterType === "noi-bo") f = f.filter((u) => u.role !== "partner" && u.role !== "supplier" && u.email.endsWith("@mimin.vn"));
-    if (filterType === "ncc") f = f.filter((u) => u.role === "partner" || u.role === "supplier");
+    if (filterType === "noi-bo") f = f.filter((u) => !isOutsourcePartnerRole(u.role) && u.role !== "supplier" && u.email.endsWith("@mimin.vn"));
+    if (filterType === "ncc") f = f.filter((u) => isOutsourcePartnerRole(u.role) || u.role === "supplier");
     if (filterType === "can-kiem-tra") f = f.filter((u) => !u.maNV || !u.email.endsWith("@mimin.vn"));
     if (filterStatus === "active") f = f.filter((u) => u.isActive);
     if (filterStatus === "disabled") f = f.filter((u) => !u.isActive);
@@ -319,7 +320,7 @@ function LiveAccountManager() {
     const tong = list.length;
     const active = list.filter((u) => u.isActive).length;
     const disabled = tong - active;
-    const partner = list.filter((u) => u.role === "partner").length;
+    const partner = list.filter((u) => isOutsourcePartnerRole(u.role)).length;
     const linked = list.filter((u) => Boolean(u.maNV)).length;
     const unlinked = tong - linked;
     const pbSet = new Set(list.map((u) => u.phongBan).filter(Boolean));

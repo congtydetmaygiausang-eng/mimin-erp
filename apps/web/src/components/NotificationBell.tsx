@@ -92,6 +92,7 @@ export function NotificationBell() {
   const readStorageKey = `${READ_STORAGE_PREFIX}_${user?.id || "guest"}`;
 
   const [open, setOpen] = useState(false);
+  const [mobileTop, setMobileTop] = useState<number>(64);
   const [activeTab, setActiveTab] = useState<NotificationCategory>("all");
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
   const [isPushSubscribed, setIsPushSubscribed] = useState(false);
@@ -123,17 +124,28 @@ export function NotificationBell() {
     return () => window.removeEventListener("mimin_push_state_changed", handlePushChange);
   }, []);
 
-  // Đóng dropdown khi click ra ngoài
+  // Đóng dropdown khi click ra ngoài & cập nhật vị trí neo trên mobile
   useEffect(() => {
+    const updateMobileAnchor = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect) {
+        setMobileTop(Math.max(52, Math.round(rect.bottom + 8)));
+      }
+    };
     const handleClickOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
     if (open) {
+      updateMobileAnchor();
       document.addEventListener("mousedown", handleClickOutside);
+      window.addEventListener("resize", updateMobileAnchor);
     }
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("resize", updateMobileAnchor);
+    };
   }, [open]);
 
   // Quét dữ liệu thực tế theo tháng hiện tại từ hook realtime dùng chung
@@ -331,7 +343,13 @@ export function NotificationBell() {
       {/* NÚT CHUÔNG TRÊN THANH HEADER */}
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          const rect = containerRef.current?.getBoundingClientRect();
+          if (rect) {
+            setMobileTop(Math.max(52, Math.round(rect.bottom + 8)));
+          }
+          setOpen((prev) => !prev);
+        }}
         className="relative p-2 rounded-xl text-white hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-white/20 transition-all duration-200"
         title={
           unreadCount > 0
@@ -361,142 +379,151 @@ export function NotificationBell() {
 
       {/* DROPDOWN DANH SÁCH THÔNG BÁO */}
       {open && (
-        <div className="absolute right-0 mt-2 w-[360px] sm:w-[440px] max-w-[calc(100vw-20px)] rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-white/10 shadow-2xl overflow-hidden z-[100] animate-fade-in text-slate-800 dark:text-slate-100">
-          {/* Header Panel */}
-          <div className="px-4 py-3.5 border-b border-slate-100 dark:border-white/5 bg-slate-50/70 dark:bg-slate-800/40">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-xl bg-gradient-to-br from-[#0B4D5D] to-teal-600 text-white shadow-xs">
-                  <Bell className="w-4 h-4" />
+        <>
+          <div
+            className="fixed inset-0 bg-slate-900/25 sm:hidden z-[90]"
+            onClick={() => setOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            style={{ "--noti-top": `${mobileTop}px` } as React.CSSProperties}
+            className="fixed inset-x-2.5 top-[var(--noti-top,64px)] sm:inset-auto sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[440px] max-w-none rounded-2xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-white/10 shadow-2xl overflow-hidden z-[100] text-slate-800 dark:text-slate-100"
+          >
+            {/* Header Panel */}
+            <div className="px-3.5 sm:px-4 py-3 sm:py-3.5 border-b border-slate-100 dark:border-white/5 bg-slate-50/70 dark:bg-slate-800/40">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <div className="p-1.5 rounded-xl bg-gradient-to-br from-[#0B4D5D] to-teal-600 text-white shadow-xs shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-bold text-[13px] sm:text-sm text-slate-900 dark:text-white leading-tight flex items-center gap-1.5">
+                      <span className="truncate">Thông Báo &amp; Cảnh Báo</span>
+                      {unreadCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500 text-white shadow-xs whitespace-nowrap shrink-0">
+                          {unreadCount} mới
+                        </span>
+                      )}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                      Dữ liệu T{currentMonth}/{currentYear} · Kho &amp; SX real-time
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-bold text-sm text-slate-900 dark:text-white leading-tight flex items-center gap-1.5">
-                    <span>Thông Báo & Cảnh Báo</span>
-                    {unreadCount > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-500 text-white shadow-xs">
-                        {unreadCount} mới
-                      </span>
-                    )}
-                  </h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Dữ liệu T{currentMonth}/{currentYear} · Kho &amp; SX real-time
-                  </p>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-1">
-                {unreadCount > 0 && (
+                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllAsRead}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
+                      title="Đánh dấu đã đọc tất cả"
+                    >
+                      <CheckCheck className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={handleMarkAllAsRead}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
-                    title="Đánh dấu đã đọc tất cả"
+                    onClick={handleRefresh}
+                    disabled={isRefreshing}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 transition"
+                    title="Làm mới cảnh báo"
                   >
-                    <CheckCheck className="w-4 h-4" />
+                    <RefreshCw className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRefresh}
-                  disabled={isRefreshing}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 transition"
-                  title="Làm mới cảnh báo"
-                >
-                  <RefreshCw className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                  title="Đóng"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    title="Đóng"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Dải trạng thái Thông báo đẩy Web Push */}
-          <div className="px-4 py-2 border-b border-slate-100 dark:border-white/5 bg-slate-100/50 dark:bg-slate-800/20 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className={`inline-block w-2 h-2 rounded-full ${isPushSubscribed ? "bg-emerald-500 shadow-emerald-500/50 shadow-sm" : "bg-amber-400"}`} />
-              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                {isPushSubscribed ? "Thông báo đẩy: Đang bật trên máy" : "Thông báo đẩy: Chưa bật"}
-              </span>
+            {/* Dải trạng thái Thông báo đẩy Web Push */}
+            <div className="px-3.5 sm:px-4 py-2 border-b border-slate-100 dark:border-white/5 bg-slate-100/50 dark:bg-slate-800/20 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${isPushSubscribed ? "bg-emerald-500 shadow-emerald-500/50 shadow-sm" : "bg-amber-400"}`} />
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 truncate">
+                  {isPushSubscribed ? "Thông báo đẩy: Đang bật trên máy" : "Thông báo đẩy: Chưa bật"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleTogglePush}
+                className={`text-[11px] font-semibold underline underline-offset-2 whitespace-nowrap shrink-0 transition ${
+                  isPushSubscribed ? "text-slate-500 hover:text-rose-600" : "text-sky-600 hover:text-sky-700"
+                }`}
+              >
+                {isPushSubscribed ? "Tắt" : "Bật ngay"}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleTogglePush}
-              className={`text-[11px] font-semibold underline underline-offset-2 transition ${
-                isPushSubscribed ? "text-slate-500 hover:text-rose-600" : "text-sky-600 hover:text-sky-700"
-              }`}
-            >
-              {isPushSubscribed ? "Tắt" : "Bật ngay"}
-            </button>
-          </div>
 
-          {/* Filter Tabs */}
-          <div className="flex items-center gap-1 px-3 py-2 border-b border-slate-100 dark:border-white/5 overflow-x-auto text-xs font-semibold scrollbar-none">
-            <button
-              type="button"
-              onClick={() => setActiveTab("all")}
-              className={`px-2.5 py-1 rounded-xl whitespace-nowrap transition ${
-                activeTab === "all"
-                  ? "bg-[#0B4D5D] text-white shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              Tất cả ({allNotifications.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("unread")}
-              className={`px-2.5 py-1 rounded-xl whitespace-nowrap transition ${
-                activeTab === "unread"
-                  ? "bg-[#0B4D5D] text-white shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              Chưa đọc ({unreadCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("p0")}
-              className={`px-2.5 py-1 rounded-xl whitespace-nowrap transition flex items-center gap-1 ${
-                activeTab === "p0"
-                  ? "bg-rose-600 text-white shadow-xs"
-                  : "text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-              }`}
-            >
-              <span>🚨 P0 Khẩn</span>
-              <span>({allNotifications.filter((n) => n.mucDo === "cao").length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("san_xuat")}
-              className={`px-2.5 py-1 rounded-xl whitespace-nowrap transition ${
-                activeTab === "san_xuat"
-                  ? "bg-[#0B4D5D] text-white shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              Sản xuất & QC
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("kho_finance")}
-              className={`px-2.5 py-1 rounded-xl whitespace-nowrap transition ${
-                activeTab === "kho_finance"
-                  ? "bg-[#0B4D5D] text-white shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              Kho & Tiền
-            </button>
-          </div>
+            {/* Filter Tabs */}
+            <div className="flex items-center gap-1.5 px-3 py-2 border-b border-slate-100 dark:border-white/5 overflow-x-auto text-[11px] sm:text-xs font-semibold scrollbar-none">
+              <button
+                type="button"
+                onClick={() => setActiveTab("all")}
+                className={`px-2.5 py-1 rounded-xl whitespace-nowrap shrink-0 transition ${
+                  activeTab === "all"
+                    ? "bg-[#0B4D5D] text-white shadow-xs"
+                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                Tất cả ({allNotifications.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("unread")}
+                className={`px-2.5 py-1 rounded-xl whitespace-nowrap shrink-0 transition ${
+                  activeTab === "unread"
+                    ? "bg-[#0B4D5D] text-white shadow-xs"
+                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                Chưa đọc ({unreadCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("p0")}
+                className={`px-2.5 py-1 rounded-xl whitespace-nowrap shrink-0 transition flex items-center gap-1 ${
+                  activeTab === "p0"
+                    ? "bg-rose-600 text-white shadow-xs"
+                    : "text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                }`}
+              >
+                <span>🚨 P0 Khẩn</span>
+                <span>({allNotifications.filter((n) => n.mucDo === "cao").length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("san_xuat")}
+                className={`px-2.5 py-1 rounded-xl whitespace-nowrap shrink-0 transition ${
+                  activeTab === "san_xuat"
+                    ? "bg-[#0B4D5D] text-white shadow-xs"
+                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                Sản xuất &amp; QC
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("kho_finance")}
+                className={`px-2.5 py-1 rounded-xl whitespace-nowrap shrink-0 transition ${
+                  activeTab === "kho_finance"
+                    ? "bg-[#0B4D5D] text-white shadow-xs"
+                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                Kho &amp; Tiền
+              </button>
+            </div>
 
-          {/* Danh sách thông báo */}
-          <div className="max-h-[380px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
+            {/* Danh sách thông báo */}
+            <div className="max-h-[min(52vh,360px)] sm:max-h-[380px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
             {filteredNotifications.length === 0 ? (
               <div className="py-12 px-4 text-center">
                 <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 flex items-center justify-center mb-2.5 shadow-xs">
@@ -516,7 +543,7 @@ export function NotificationBell() {
                   <div
                     key={n.id}
                     onClick={() => handleItemClick(n)}
-                    className={`p-3.5 flex items-start gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition group ${
+                    className={`p-3 sm:p-3.5 flex items-start gap-2.5 sm:gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition group ${
                       !n.daDoc ? "bg-sky-50/40 dark:bg-sky-950/15" : ""
                     }`}
                   >
@@ -528,7 +555,7 @@ export function NotificationBell() {
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {/* Priority Badge */}
                         <span
-                          className={`text-[9px] font-black uppercase px-1.5 py-0.2 rounded ${
+                          className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded whitespace-nowrap ${
                             isP0
                               ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-300/60"
                               : n.mucDo === "trung-binh"
@@ -540,7 +567,7 @@ export function NotificationBell() {
                         </span>
 
                         {n.doiTuong && (
-                          <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded truncate max-w-[150px]">
+                          <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded truncate max-w-[130px] sm:max-w-[160px]">
                             {n.doiTuong}
                           </span>
                         )}
@@ -592,24 +619,26 @@ export function NotificationBell() {
             )}
           </div>
 
-          {/* Footer chuyển sang Trung tâm cảnh báo rủi ro */}
-          <div className="p-3 border-t border-slate-100 dark:border-white/5 bg-slate-50/80 dark:bg-slate-800/40 flex items-center justify-between text-xs">
-            <span className="text-[11px] text-slate-400">
-              Tổng {allNotifications.length} cảnh báo vận hành
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                router.push("/canh-bao");
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-white bg-gradient-to-r from-[#0B4D5D] to-teal-600 hover:from-teal-700 hover:to-teal-800 shadow-sm transition"
-            >
-              <span>Xem Trung Tâm Cảnh Báo</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
+            {/* Footer chuyển sang Trung tâm cảnh báo rủi ro */}
+            <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-t border-slate-100 dark:border-white/5 bg-slate-50/80 dark:bg-slate-800/40 flex items-center justify-between gap-2 text-xs">
+              <span className="text-[11px] text-slate-400 whitespace-nowrap truncate">
+                Tổng {allNotifications.length} cảnh báo<span className="hidden sm:inline"> vận hành</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  router.push("/canh-bao");
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-[11px] sm:text-xs text-white bg-gradient-to-r from-[#0B4D5D] to-teal-600 hover:from-teal-700 hover:to-teal-800 shadow-sm transition whitespace-nowrap shrink-0"
+              >
+                <span className="sm:hidden">Trung Tâm Cảnh Báo</span>
+                <span className="hidden sm:inline">Xem Trung Tâm Cảnh Báo</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   );
