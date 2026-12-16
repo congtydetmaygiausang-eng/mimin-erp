@@ -161,19 +161,28 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
 
   const replyAsConsultant = (question: string): string => {
     const q = question.toLowerCase();
-    if (q.includes("chất liệu") || q.includes("vải") || q.includes("màu") || q.includes("poly")) {
-      return "Vải chủ lực của POLOMIMIN® là Cá sấu Polyester 4 chiều (96% Polyester – 4% Spandex, 260–275 GSM, khổ 183–185 cm), thấm hút mồ hôi, mềm mượt, mát da khi mặc, với 26 mã màu chuẩn & mã PTN riêng biệt.";
+    if (q.includes("quy mô") || q.includes("xưởng") || q.includes("năng lực") || q.includes("quy trình") || q.includes("sản xuất")) {
+      return "Giàu Sang vận hành xưởng Cắt – Kiểm – Ủi – Hoàn thiện – Đóng gói tại Hóc Môn, TP.HCM cùng chuỗi đối tác Dệt – Nhuộm – May chuyên môn hóa theo quy trình 8 bước khép kín (Mua sợi → Dệt → Nhuộm → Cắt → May → Ủi/Hoàn thiện → Đóng gói → Phân phối), quản trị số hóa thời gian thực trên hệ thống MIMIN ERP để đảm bảo đúng tiến độ cho mọi đơn hàng sỉ, đồng phục và OEM/ODM.";
     }
-    if (q.includes("chứng nhận") || q.includes("hợp quy") || q.includes("vtri") || q.includes("tiêu chuẩn") || q.includes("iso")) {
-      return "Sản phẩm đạt Chứng nhận Hợp quy VTRI số CR 14526089 (QCVN 01:2017/BCT), an toàn cho da theo OEKO-TEX® Standard 100 (Nhóm II) và kiểm nghiệm theo ISO 1833, AATCC 61, ISO 5077, ISO 12945-2.";
+    if (q.includes("chất liệu") || q.includes("vải") || q.includes("màu") || q.includes("poly") || q.includes("gsm") || q.includes("spandex")) {
+      return "Vải chủ lực của POLOMIMIN® là Cá sấu Polyester 4 chiều (96% Polyester – 4% Spandex, định lượng 260–275 GSM, khổ 183–185 cm), bề mặt mềm mượt, co giãn 4 chiều, thấm hút mồ hôi và giữ form cực tốt. Hệ thống có sẵn 26 mã màu chuẩn & mã PTN riêng biệt (Trắng 003, Xanh đen 097, Cỏ úa 044, Xám chì 035, Bò 068...).";
     }
-    if (q.includes("hợp tác") || q.includes("sỉ") || q.includes("đại lý") || q.includes("oem") || q.includes("odm") || q.includes("giá")) {
-      return "Giàu Sang hỗ trợ 6 hình thức hợp tác: Đại lý thương hiệu, Khách hàng bán sỉ, Đồng phục doanh nghiệp, Sản xuất OEM, Phát triển ODM và Cung ứng vải. Anh/chị có thể điền ngay biểu mẫu 'TRỞ THÀNH ĐỐI TÁC CỦA GIÀU SANG' trên trang hoặc gọi Hotline 0774.480.916 để nhận báo giá & mẫu vải ạ!";
+    if (q.includes("chứng nhận") || q.includes("hợp quy") || q.includes("vtri") || q.includes("tiêu chuẩn") || q.includes("iso") || q.includes("oeko") || q.includes("an toàn")) {
+      return "Sản phẩm đạt Chứng nhận Hợp quy VTRI số CR 14526089 theo Quy chuẩn Kỹ thuật Quốc gia QCVN 01:2017/BCT (Bộ Công Thương), an toàn cho da theo OEKO-TEX® Standard 100 (Nhóm II — tiếp xúc trực tiếp với da) và kiểm soát theo các chuẩn ISO 1833 (hàm lượng sợi), AATCC 61 (độ bền màu), ISO 5077 (độ co rút), ISO 12945-2 (độ xù lông).";
     }
-    if (q.includes("công ty") || q.includes("thương hiệu") || q.includes("văn bằng") || q.includes("địa chỉ") || q.includes("liên hệ")) {
-      return "CÔNG TY TNHH DỆT MAY GIÀU SANG (MST: 0318507560, thành lập 12/06/2024) sở hữu 2 thương hiệu bảo hộ độc quyền: POLOMIMIN® (GCN 556672) và MAN PJ® (GCN 557116). Trụ sở: 12/39 Xuân Thới Thượng 58C, Ấp 7, Xã Bà Điểm, TP.HCM · ĐT: 0774.480.916.";
+    if (q.includes("hợp tác") || q.includes("sỉ") || q.includes("đại lý") || q.includes("oem") || q.includes("odm") || q.includes("đồng phục") || q.includes("giá") || q.includes("chiết khấu")) {
+      return "Giàu Sang triển khai 6 mô hình hợp tác: Đại lý thương hiệu (hỗ trợ hình ảnh & nguồn hàng ổn định), Khách hàng bán sỉ (giá đối tác tốt, cập nhật mẫu mới), Đồng phục doanh nghiệp (thiết kế & in/thêu logo riêng), Sản xuất OEM, Phát triển ODM và Cung ứng vải 26 màu. Anh/chị điền biểu mẫu 'TRỞ THÀNH ĐỐI TÁC CỦA GIÀU SANG' trên trang hoặc gọi 0774.480.916 để nhận bảng giá & mẫu thử ngay ạ!";
     }
-    return "Dạ em đã ghi nhận câu hỏi của anh/chị! Để được báo giá chi tiết và gửi mẫu vải/sản phẩm thực tế, anh/chị vui lòng liên hệ trực tiếp Hotline 0774.480.916 hoặc điền thông tin ở mục 'Trở thành đối tác của Giàu Sang' ngay bên dưới ạ.";
+    if (q.includes("sản phẩm") || q.includes("polo") || q.includes("áo") || q.includes("bộ") || q.includes("quần") || q.includes("size")) {
+      return "Hai thương hiệu POLOMIMIN® (New Generation Fabric) và MAN PJ® (Menswear Collection) cung cấp các dòng chủ lực: Áo Polo cổ trụ phối/viền, Áo thun cổ tròn, Bộ Polo thể thao và Quần short nam với đầy đủ size S – M – L – XL – XXL – XXXL, gắn tem nhãn Satin, thẻ treo QR truy xuất nguồn gốc và túi zip chống ẩm.";
+    }
+    if (q.includes("giặt") || q.includes("bảo quản") || q.includes("ủi")) {
+      return "Hướng dẫn bảo quản chuẩn trên nhãn sườn POLOMIMIN®: Giặt máy hoặc giặt tay ở nhiệt độ ≤ 30°C–40°C, không dùng thuốc tẩy mạnh, không giặt khô, phơi nơi thoáng mát tránh nắng gắt trực tiếp và ủi ở nhiệt độ ≤ 110°C để giữ độ bền màu & co giãn 4 chiều.";
+    }
+    if (q.includes("công ty") || q.includes("thương hiệu") || q.includes("văn bằng") || q.includes("địa chỉ") || q.includes("liên hệ") || q.includes("mst") || q.includes("uy tín")) {
+      return "CÔNG TY TNHH DỆT MAY GIÀU SANG (MST: 0318507560, thành lập 12/06/2024, Đại diện PL: Ông Hồ Minh Sang) sở hữu 2 nhãn hiệu bảo hộ độc quyền tại Cục SHTT Việt Nam: POLOMIMIN® (GCN 556672) và MAN PJ® (GCN 557116). Trụ sở: 12/39 Xuân Thới Thượng 58C, Ấp 7, Xã Bà Điểm, TP.HCM · Hotline: 0774.480.916. Anh/chị có thể bấm 'Xem văn bằng (PDF)' ngay trên trang để kiểm chứng bản gốc ạ!";
+    }
+    return "Dạ em là Nhân viên tư vấn POLOMIMIN! Anh/chị có thể hỏi em về: (1) Uy tín pháp lý & Văn bằng bảo hộ, (2) Quy mô xưởng & Quy trình 8 bước, (3) Chất liệu 96% Poly - 4% Spandex & 26 mã màu, (4) Chứng nhận VTRI CR 14526089, hoặc (5) Chính sách Sỉ / Đại lý / OEM-ODM. Hotline hỗ trợ trực tiếp: 0774.480.916 ạ.";
   };
 
   const handleSendChat = (textToSend?: string) => {
@@ -410,6 +419,38 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
             </a>
           </div>
         </div>
+      </div>
+
+      {/* 3B. UY TÍN THƯƠNG HIỆU, QUY MÔ & NĂNG LỰC CỐT LÕI */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+        {[
+          {
+            badge: "PHÁP LÝ & SỞ HỮU TRÍ TUỆ",
+            title: "Bảo hộ Độc quyền Quốc gia",
+            desc: "CÔNG TY TNHH DỆT MAY GIÀU SANG (MST 0318507560) sở hữu 2 văn bằng bảo hộ Cục SHTT: POLOMIMIN® (556672) & MAN PJ® (557116), hiệu lực 10 năm.",
+          },
+          {
+            badge: "QUY MÔ NHÀ XƯỞNG",
+            title: "Xưởng Hóc Môn & Chuỗi Liên kết",
+            desc: "Vận hành xưởng Cắt – Kiểm – Ủi – Hoàn thiện – Đóng gói tại Hóc Môn, TP.HCM cùng hệ thống đối tác Dệt – Nhuộm – May chuyên môn hóa.",
+          },
+          {
+            badge: "QUẢN TRỊ SỐ HÓA",
+            title: "Kiểm soát 10 Khâu ERP Thời gian thực",
+            desc: "Theo dõi xuyên suốt từ Sợi → Dệt Mộc → Nhuộm → Cắt → May → QC → Ủi → Đóng gói, truy xuất nguồn gốc từng lô vải & mẻ nhuộm.",
+          },
+          {
+            badge: "CHUẨN MỰC CHẤT LƯỢNG",
+            title: "Hợp quy VTRI & OEKO-TEX®",
+            desc: "Đạt dấu Hợp quy VTRI CR 14526089 (QCVN 01:2017/BCT), an toàn tiếp xúc da (Nhóm II), kiểm định bền màu, co rút & hàm lượng sợi.",
+          },
+        ].map((pillar) => (
+          <div key={pillar.badge} className="rounded-2xl border border-emerald-200/80 bg-white p-4 shadow-xs space-y-1.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-[#0A4F3C]">{pillar.badge}</div>
+            <div className="text-sm font-black text-slate-900">{pillar.title}</div>
+            <p className="text-slate-600 leading-relaxed">{pillar.desc}</p>
+          </div>
+        ))}
       </div>
 
       {/* 4. QUY TRÌNH 08 CÔNG ĐOẠN + NHÀ XƯỞNG THỰC TẾ */}
@@ -756,10 +797,12 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
               ))}
               <div className="flex flex-wrap gap-1 pt-1">
                 {[
+                  "Uy tín pháp lý & Văn bằng",
+                  "Quy mô xưởng & Quy trình 8 bước",
                   "Chất liệu vải & 26 mã màu",
                   "Chứng nhận VTRI CR 14526089",
                   "Chính sách Sỉ & Đại lý OEM",
-                  "Thông tin công ty & Liên hệ",
+                  "Hướng dẫn giặt bảo quản",
                 ].map((chip) => (
                   <button
                     key={chip}
