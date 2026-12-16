@@ -31,7 +31,9 @@ export type Role =
   | "folding_staff"
   | "attendance"
   | "sales"
-  | "outsource_checker";
+  | "outsource_checker"
+  | "printing_partner"
+  | "sewing_partner";
 export type Action = "view" | "create" | "edit" | "delete";
 
 export type Module =
@@ -113,6 +115,8 @@ export const ROLE_LABELS: Record<Role, string> = {
   attendance: "Nhân viên Chấm công",
   sales: "Nhân viên Bán hàng",
   outsource_checker: "Kiểm đếm Gia công",
+  printing_partner: "Gia công In / Thêu",
+  sewing_partner: "Gia công Tổ May",
 };
 
 export const ROLE_COLORS: Record<Role, string> = {
@@ -142,6 +146,8 @@ export const ROLE_COLORS: Record<Role, string> = {
   attendance: "from-teal-500 to-cyan-500",
   sales: "from-emerald-500 to-teal-600",
   outsource_checker: "from-emerald-600 to-teal-700",
+  printing_partner: "from-violet-500 to-purple-500",
+  sewing_partner: "from-sky-500 to-cyan-500",
 };
 
 export const MODULE_LABELS: Record<Module, string> = {
@@ -638,6 +644,14 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "cham-cong": "rcu",
     "kiem-dem-gia-cong": "rcu",
   },
+  // Đối tác gia công In / Thêu: CHỈ xem & cập nhật đúng khâu Tổ In / Thêu cho các lệnh giao cho xưởng mình.
+  printing_partner: {
+    "to-in-theu": "rcu",
+  },
+  // Đối tác gia công May: CHỈ xem & cập nhật đúng khâu Tổ May cho các lệnh giao cho xưởng mình.
+  sewing_partner: {
+    "to-may": "rcu",
+  },
 };
 
 /** Quyền cho các phân hệ dùng chung và tài khoản ngoài hệ thống. */
@@ -807,6 +821,24 @@ function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
     }
   }
 
+  // Khóa role đối tác gia công chuyên khâu (printing_partner -> chỉ to-in-theu, sewing_partner -> chỉ to-may)
+  const lockedPartnerStages: Array<{ role: "printing_partner" | "sewing_partner"; module: Module }> = [
+    { role: "printing_partner", module: "to-in-theu" },
+    { role: "sewing_partner", module: "to-may" },
+  ];
+  for (const { role: partnerRole, module: allowedModule } of lockedPartnerStages) {
+    if (
+      matrix[partnerRole]?.[allowedModule] === undefined ||
+      (Object.keys(MODULE_LABELS) as Module[]).some(
+        (module) => module !== allowedModule && Boolean(matrix[partnerRole]?.[module]),
+      )
+    ) {
+      (Object.keys(MODULE_LABELS) as Module[]).forEach((module) => {
+        base[partnerRole][module] = module === allowedModule ? "rcu" : "";
+      });
+    }
+  }
+
   return base;
 }
 
@@ -960,13 +992,21 @@ export function getFullMatrix(): Record<Role, Partial<Record<Module, string>>> {
 }
 
 export const ALL_ROLES: Role[] = [
-  "admin", "admin_restricted", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "supplier", "workshop_customer", "buyer_customer",
+  "admin", "admin_restricted", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "printing_partner", "sewing_partner", "supplier", "workshop_customer", "buyer_customer",
   "cutting", "cutting_staff", "printing", "buttoning", "buttoning_staff", "ironing", "ironing_staff", "packaging", "packaging_staff", "folding_staff", "attendance", "sales", "outsource_checker"
 ];
+
+/** Kiểm tra role có thuộc nhóm đối tác gia công ngoài hay không. */
+export function isOutsourcePartnerRole(role?: string | null): boolean {
+  const r = String(role || "").trim().toLowerCase();
+  return r === "partner" || r === "printing_partner" || r === "sewing_partner";
+}
 
 /** Tuyến mặc định sau khi đăng nhập hoặc quay về trang chính theo vai trò. */
 export function getDefaultLandingRoute(role?: string | null): string {
   if (!role) return "/login/";
+  if (role === "printing_partner") return "/ui-intd/";
+  if (role === "sewing_partner") return "/to-may-work/";
   if (role === "partner") return "/trang-chu-gia-cong/";
   if (role === "supplier" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/?tab=flow&step=detmoc";
   if (role === "admin_restricted" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/";

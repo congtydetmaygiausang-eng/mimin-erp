@@ -50,6 +50,8 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
   attendance: "Nhân viên Chấm công - Chỉ vào trang chấm công Vào làm / Kết thúc",
   sales: "Bán hàng & Kho thành phẩm - Chấm công, Đơn hàng, Kho thành phẩm, Danh mục SP",
   outsource_checker: "Kiểm đếm Gia công - Chấm công & Kiểm đếm, ký nhận hàng gia công",
+  printing_partner: "Gia công In / Thêu - Chỉ xem và cập nhật công việc Tổ In / Thêu được giao cho xưởng",
+  sewing_partner: "Gia công Tổ May - Chỉ xem và cập nhật công việc Tổ May được giao cho xưởng",
 };
 
 export default function PhanQuenCuaToiPage() {

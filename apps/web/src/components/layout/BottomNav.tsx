@@ -82,7 +82,10 @@ export function BottomNav({ onMenuClick }: { onMenuClick: () => void }) {
       case "cutting_staff":
         return [{ href: "/to-cat-work", label: "Cắt", icon: Scissors, perm: "to-cat" }];
       case "printing":
+      case "printing_partner":
         return [{ href: "/ui-intd", label: "In/Thêu", icon: Palette, perm: "to-in-theu" }];
+      case "sewing_partner":
+        return [{ href: "/to-may-work", label: "Tổ May", icon: Shirt, perm: "to-may" }];
       case "buttoning":
       case "buttoning_staff":
         return [{ href: "/ui-khuy-nut", label: "Khuy nút", icon: CheckCircle2, perm: "to-khuy-nut" }];

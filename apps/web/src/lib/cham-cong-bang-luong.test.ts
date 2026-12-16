@@ -39,7 +39,8 @@ import { findUserByEmail, findUserByMaNV } from "./users";
 import { USER_ACCOUNTS_SECURE } from "./user-accounts-secure";
 import { verifyPasswordHash } from "./password-hash";
 import { getModuleForPath } from "./route-permissions";
-import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, normalizeMatrix, ALL_MODULES, ALL_ROLES, ROLE_LABELS, type Role } from "./permissions";
+import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, isOutsourcePartnerRole, normalizeMatrix, ALL_MODULES, ALL_ROLES, ROLE_LABELS, type Role } from "./permissions";
+import { isOutsourcePartnerUser, isStageAssignedToUser, shouldFilterByAssignedUser } from "./stage-user-filter";
 import { buildReauthLoginUrl, getSafeRedirectPath, isAuthExpiredError, normalizeApiUrl } from "./auth-reauth";
 
 const TS = "2026-11-12T00:00:00.000Z";
@@ -966,4 +967,68 @@ test("normalizeApiUrl, getSafeRedirectPath, buildReauthLoginUrl va isAuthExpired
   assert.equal(isAuthExpiredError(new Error("Token không hợp lệ hoặc đã hết hạn - vui lòng đăng nhập lại")), true);
   assert.equal(isAuthExpiredError("Thiếu access token"), true);
   assert.equal(isAuthExpiredError("Lỗi mạng tạm thời"), false);
+});
+
+test("doi tac gia cong (printing_partner va sewing_partner) chi thay dung khau phu trach va chi xem lenh cua xuong minh", () => {
+  assert.equal(ALL_ROLES.includes("printing_partner"), true);
+  assert.equal(ALL_ROLES.includes("sewing_partner"), true);
+  assert.equal(ROLE_LABELS.printing_partner, "Gia công In / Thêu");
+  assert.equal(ROLE_LABELS.sewing_partner, "Gia công Tổ May");
+  assert.equal(isOutsourcePartnerRole("printing_partner"), true);
+  assert.equal(isOutsourcePartnerRole("sewing_partner"), true);
+  assert.equal(isOutsourcePartnerRole("admin"), false);
+
+  assert.deepEqual(getAccessibleModules("printing_partner"), ["to-in-theu"]);
+  assert.deepEqual(getAccessibleModules("sewing_partner"), ["to-may"]);
+  assert.equal(canEdit("printing_partner", "to-in-theu"), true);
+  assert.equal(canView("printing_partner", "to-may"), false);
+  assert.equal(canView("printing_partner", "dashboard"), false);
+  assert.equal(canView("printing_partner", "nhan-su"), false);
+  assert.equal(canView("printing_partner", "cong-no-tong"), false);
+  assert.equal(canView("printing_partner", "cham-cong"), false);
+  assert.equal(getDefaultLandingRoute("printing_partner"), "/ui-intd/");
+
+  assert.equal(canEdit("sewing_partner", "to-may"), true);
+  assert.equal(canView("sewing_partner", "to-in-theu"), false);
+  assert.equal(canView("sewing_partner", "dashboard"), false);
+  assert.equal(canView("sewing_partner", "lenh-cat"), false);
+  assert.equal(canView("sewing_partner", "cham-cong"), false);
+  assert.equal(getDefaultLandingRoute("sewing_partner"), "/to-may-work/");
+
+  const stale = structuredClone(getEffectivePermissions());
+  delete (stale as Record<string, unknown>).printing_partner;
+  (stale as Record<string, unknown>).sewing_partner = { dashboard: "rcud", "to-may": "r" };
+  const healed = normalizeMatrix(stale);
+  assert.equal(healed.printing_partner["to-in-theu"], "rcu");
+  assert.equal(healed.printing_partner.dashboard, "");
+  assert.equal(healed.sewing_partner["to-may"], "rcu");
+  assert.equal(healed.sewing_partner.dashboard, "");
+
+  const printUser = {
+    id: "u-in-001",
+    email: "gcbaongan@mimin.vn",
+    name: "Xưởng in/thêu/dập Bảo Ngân (GC-IN-001)",
+    role: "printing_partner",
+    title: "Gia công In / Thêu",
+    source: "supabase" as const,
+    maNV: "GC-IN-001",
+  };
+  const sewLongUser = {
+    id: "u-all-01",
+    email: "gcanhlong@mimin.vn",
+    name: "Xưởng may anh Long (GC-ALL-01)",
+    role: "sewing_partner",
+    title: "Gia công Tổ May",
+    source: "supabase" as const,
+    maNV: "GC-ALL-01",
+  };
+
+  assert.equal(isOutsourcePartnerUser(printUser), true);
+  assert.equal(shouldFilterByAssignedUser(printUser), true);
+  assert.equal(shouldFilterByAssignedUser(sewLongUser), true);
+
+  assert.equal(isStageAssignedToUser({ nguoiMa: "GC-IN-001", nguoiTen: "Xưởng In Bảo Ngân" }, printUser), true);
+  assert.equal(isStageAssignedToUser({ nguoiMa: "GC-IN-002", nguoiTen: "Xưởng thêu chị Hạnh" }, printUser), false);
+  assert.equal(isStageAssignedToUser({ maXuong: "GC-ALL-01", nguoiTen: "Xưởng may anh Long" }, sewLongUser), true);
+  assert.equal(isStageAssignedToUser({ nguoiMa: "NV-016", nguoiTen: "Dương Hoàng Long" }, sewLongUser), false);
 });

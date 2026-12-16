@@ -38,7 +38,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
-import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
+import { isOutsourcePartnerUser, isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { SanLuongGiaCongTab } from "../to-may-work/components/SanLuongGiaCongTab";
 
 const INTD_KEYS = ["in", "theu", "dap", "inAo", "theuAo", "in_theu", "in_theu_ao", "in_theu_quan"];
@@ -211,18 +211,22 @@ export default function UiInTheuPage() {
         getStagePC={(lc) => pickPrimaryInTheuPC(lc, getIntdPC(lc))}
         getTransferCheckPCs={(lc) => getIntdPC(lc)}
         onColorClick={(lc, mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
-        onActionClick={(lc) => setViewDetailId(lc.id)}
+        onActionClick={can(user?.role, "lenh-cat", "view") ? (lc) => setViewDetailId(lc.id) : undefined}
         onReceiveStageClick={(lc) => { void handleNhanHang(lc); }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         emptyMessage="Tuyệt vời! Bạn đã hoàn thành tất cả công việc In / Thêu"
-        extraTabs={[
-          {
-            key: "san_luong_gia_cong",
-            label: "Sản lượng gia công",
-            icon: <BarChart3 className="w-4 h-4" />,
-            content: <SanLuongGiaCongTab dsLenhCat={dsLenhCat} scope="IN_THEU_ONLY" defaultGroup="ALL_IN_THEU" />,
-          },
-        ]}
+        extraTabs={
+          isOutsourcePartnerUser(user)
+            ? []
+            : [
+                {
+                  key: "san_luong_gia_cong",
+                  label: "Sản lượng gia công",
+                  icon: <BarChart3 className="w-4 h-4" />,
+                  content: <SanLuongGiaCongTab dsLenhCat={dsLenhCat} scope="IN_THEU_ONLY" defaultGroup="ALL_IN_THEU" />,
+                },
+              ]
+        }
         renderCard={(lc) => {
 
             const intdPCs = getIntdPC(lc);
@@ -236,7 +240,7 @@ export default function UiInTheuPage() {
                 key={lc.id}
                 lc={lc}
                 onColorClick={(mau, mauIdx) => setSelectedMau({ lc, mau, mauIdx })}
-                onXemChiTiet={() => setViewDetailId(lc.id)}
+                onXemChiTiet={can(user?.role, "lenh-cat", "view") ? () => setViewDetailId(lc.id) : undefined}
                 renderStatus={
                   <div className="flex flex-wrap items-center gap-2">
                     {!catDone && (
