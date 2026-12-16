@@ -72,6 +72,7 @@ const ROUTE_TO_MODULE: { match: string; module: Module }[] = [
   { match: "/phan-quyen-tuy-chinh", module: "phan-quyen-tuy-chinh" },
   { match: "/phan-quen-cua-toi", module: "cai-dat" },
   { match: "/quan-ly-tai-khoan", module: "cai-dat" },
+  { match: "/thong-tin-cong-ty", module: "cai-dat" },
   { match: "/mohinh-phan-quyen-chuan", module: "cai-dat" },
   { match: "/kien-truc-phan-quyen", module: "cai-dat" },
   { match: "/seed-data",       module: "cai-dat" },

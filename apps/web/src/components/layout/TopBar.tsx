@@ -12,6 +12,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { RoleSwitcher } from "@/components/RoleSwitcher";
 import { InstallPWAButton } from "@/components/InstallPWAButton";
 import { NotificationToggle } from "@/components/notification/NotificationToggle";
+import { UserAssignmentTicker } from "@/components/notification/UserAssignmentTicker";
 import { Avatar } from "@/components/Avatar";
 
 export function TopBar({ user, onSignOut, onMenuClick }: { user: AppUser; onSignOut: () => Promise<void>; onMenuClick?: () => void }) {
@@ -42,8 +43,9 @@ export function TopBar({ user, onSignOut, onMenuClick }: { user: AppUser; onSign
         
         <GlobalSearch />
         
-        {/* Đẩy các nút sang phải */}
-        <div className="flex-1 min-w-0" />
+        {/* Thanh thông báo thời gian thực theo người phụ trách các khâu bộ phận */}
+        <UserAssignmentTicker user={user} />
+        <div className="flex-1 md:hidden min-w-0" />
         
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <InstallPWAButton />

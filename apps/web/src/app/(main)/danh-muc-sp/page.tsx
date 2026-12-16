@@ -7,7 +7,8 @@
 
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send } from "lucide-react";
+import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send, Eye, Trash2, FileText } from "lucide-react";
+import { resolveProductDisplayMedia } from "@/components/danh-muc-sp/product-media-utils";
 import { useDanhMucSP, type SanPham, getDeletedDanhMucSPIds, addDeletedDanhMucSPId } from "@/lib/data/danh-muc-sp-store";
 import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
 import { useGioHang } from "@/lib/data/gio-hang-store";
@@ -46,14 +47,14 @@ const FILTER_TABS = [
 const getStrictPhanLoaiKey = (phanLoai: string): SanPham["loaiSP"] => {
   if (!phanLoai) return "BoTru";
   if (Object.keys(LOAI_SP_LABELS).includes(phanLoai)) return phanLoai as SanPham["loaiSP"];
-  
+
   const plLower = phanLoai.toLowerCase();
   if (plLower.includes("bộ polo") || plLower.includes("bo polo") || plLower.includes("bộ trụ") || plLower.includes("bo tru")) return "BoTru";
   if (plLower.includes("áo polo") || plLower.includes("ao polo") || plLower.includes("áo trụ") || plLower.includes("ao tru") || plLower.includes("cổ trụ") || plLower.includes("co tru")) return "AoTru";
   if (plLower.includes("bộ tròn") || plLower.includes("bộ cổ tròn") || plLower.includes("bo tron") || plLower.includes("bo co tron")) return "BoCoTron";
   if (plLower.includes("áo tròn") || plLower.includes("áo cổ tròn") || plLower.includes("cổ tròn") || plLower.includes("co tron") || plLower.includes("áo thun") || plLower.includes("áo") || plLower.includes("ao")) return "AoCoTron";
   if (plLower.includes("phụ kiện") || plLower.includes("quần") || plLower.includes("quan")) return "PhuKien";
-  
+
   return "BoTru";
 };
 
@@ -83,6 +84,29 @@ export default function DanhMucSanPhamPage() {
   const [filterThuongHieu, setFilterThuongHieu] = useState<"all" | "Man PJ" | "Polomimin">("all");
   const [filterTonKho, setFilterTonKho] = useState<"all" | "con-hang" | "het-hang">("all");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [wholesaleSelectMode, setWholesaleSelectMode] = useState(false);
+  const [selectedSpIds, setSelectedSpIds] = useState<string[]>([]);
+  const toggleSelectSp = (id: string) => {
+    setSelectedSpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+  const toggleWholesaleSelectMode = () => {
+    setWholesaleSelectMode((prev) => {
+      if (prev) setSelectedSpIds([]);
+      return !prev;
+    });
+  };
+  const [cardLayout, setCardLayout] = useState<"large" | "medium" | "compact" | "gallery" | "table">(() => {
+    if (typeof window === "undefined") return "compact";
+    const saved = localStorage.getItem("mimin_danh_muc_sp_card_layout");
+    if (saved === "large" || saved === "medium" || saved === "compact" || saved === "gallery" || saved === "table") return saved;
+    return "compact";
+  });
+  const handleChangeCardLayout = (next: "large" | "medium" | "compact" | "gallery" | "table") => {
+    setCardLayout(next);
+    try {
+      localStorage.setItem("mimin_danh_muc_sp_card_layout", next);
+    } catch { /* ignore */ }
+  };
   const [selectedProduct, setSelectedProduct] = useState<SanPham | null>(null);
   const [showProductForm, setShowProductForm] = useState(false);
   const [productToEdit, setProductToEdit] = useState<SanPham | null>(null);
@@ -108,7 +132,7 @@ export default function DanhMucSanPhamPage() {
     fetch("/api/zalo/status", { cache: "no-store" })
       .then((r) => r.json())
       .then((d: { connected?: boolean }) => setZaloConnected(Boolean(d?.connected)))
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -260,24 +284,24 @@ export default function DanhMucSanPhamPage() {
         dsMau: (() => {
           if (current?.dsMau?.length) {
             let base = [...current.dsMau];
-            
+
             // Lọc trùng trong base (đề phòng dữ liệu cũ bị lỗi duplicate)
             const uniqueBase = new Map<string, any>();
             for (const m of base) {
-                const k = (m.ten || "").trim().toLowerCase();
-                if (!uniqueBase.has(k)) uniqueBase.set(k, m);
+              const k = (m.ten || "").trim().toLowerCase();
+              if (!uniqueBase.has(k)) uniqueBase.set(k, m);
             }
             base = Array.from(uniqueBase.values());
-            
+
             // Đồng bộ số lượng tồn kho và ảnh từ kho thành phẩm vào từng màu (so khớp case-insensitive)
             // TUYỆT ĐỐI KHÔNG tự ý push màu lạ từ kho vào sản phẩm đã có dsMau chuẩn để tránh nhảy màu.
             colors.forEach(c => {
               const cNorm = (c.ten || "").trim().toLowerCase();
               const idx = base.findIndex(x => (x.ten || "").trim().toLowerCase() === cNorm);
               if (idx !== -1) {
-                 if (c.img && !base[idx].img) base[idx].img = c.img;
-                 base[idx].soLuongKho = c.soLuongKho;
-                 if (!base[idx].maSKU && c.maSKU) base[idx].maSKU = c.maSKU;
+                if (c.img && !base[idx].img) base[idx].img = c.img;
+                base[idx].soLuongKho = c.soLuongKho;
+                if (!base[idx].maSKU && c.maSKU) base[idx].maSKU = c.maSKU;
               }
             });
             return base;
@@ -307,9 +331,9 @@ export default function DanhMucSanPhamPage() {
         })(),
       });
     }
-    
+
     const result = Array.from(map.values());
-    
+
     return result;
   }, [dsSanPham, danhMucKho]);
 
@@ -331,16 +355,16 @@ export default function DanhMucSanPhamPage() {
       } else {
         const rawSearchNoAccent = search.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
         const qTokensNoAccent = rawSearchNoAccent.split(/\s+/);
-        
+
         result = result.filter((sp) => {
           const id = (sp.id || "").toLowerCase();
           const tenNoAccent = (sp.tenSP || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
           const loai = LOAI_SP_LABELS[sp.loaiSP as LoaiSP] || "";
           const loaiNoAccent = loai.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-          
+
           if (id.startsWith(rawSearchNoAccent)) return true;
           if (id.includes(rawSearchNoAccent) || tenNoAccent.includes(rawSearchNoAccent) || loaiNoAccent.includes(rawSearchNoAccent)) return true;
-          
+
           return qTokensNoAccent.every(token => id.includes(token) || tenNoAccent.includes(token) || loaiNoAccent.includes(token));
         });
       }
@@ -349,7 +373,7 @@ export default function DanhMucSanPhamPage() {
       result = result.filter((sp) => {
         // Return true if explicitly in kenhBan array
         if (sp.kenhBan?.includes(activeFilter as KenhBanKho)) return true;
-        
+
         // OR return true if it has a price configured for this channel
         switch (activeFilter) {
           case "ban-le": return (sp.giaBanLe && sp.giaBanLe > 0) || (sp.giaBanDuKien && sp.giaBanDuKien > 0);
@@ -415,10 +439,10 @@ export default function DanhMucSanPhamPage() {
     setShowCustomerAddToCart(sp);
   };
 
-  const handleConfirmAddToCart = (data: { 
-    mode: "si" | "le", 
-    mau: string, 
-    ri?: number, 
+  const handleConfirmAddToCart = (data: {
+    mode: "si" | "le",
+    mau: string,
+    ri?: number,
     sizes?: Record<string, number>,
     khachHang: string,
     thue: number,
@@ -431,26 +455,26 @@ export default function DanhMucSanPhamPage() {
     const sp = productForCart;
     const variants = generateVariants(sp.id, sp.dsMau || [], sp.bangSize);
     const colorVariants = variants.filter(v => (v.mauTen === data.mau || (v.mauTen === undefined && sp.dsMau?.[0]?.ten === data.mau)));
-    
+
     const newItems: OrderItem[] = [];
     const unitPrice = data.donGia ?? (data.mode === "si" ? (sp.giaBanSi || sp.giaBanDuKien) : (sp.giaBanLe || sp.giaBanDuKien));
-    
+
     if (data.mode === "si" && data.ri) {
       const ratios = sp.bangSize?.ratios || [];
       sp.bangSize?.sizes.forEach((s, idx) => {
         const variant = colorVariants.find(v => v.size === s);
         const qty = (ratios[idx] || 0) * data.ri!;
         if (qty > 0 && variant) {
-            const oi = createOrderItemFromVariant({
-              spId: sp.id,
-              spTen: sp.tenSP,
-              mauCode: variant.mauCode,
-              mauTen: variant.mauTen || data.mau,
-              mauImg: variant.img,
-              size: variant.size,
-              sku: variant.maSKU,
-              donGia: unitPrice,
-            });
+          const oi = createOrderItemFromVariant({
+            spId: sp.id,
+            spTen: sp.tenSP,
+            mauCode: variant.mauCode,
+            mauTen: variant.mauTen || data.mau,
+            mauImg: variant.img,
+            size: variant.size,
+            sku: variant.maSKU,
+            donGia: unitPrice,
+          });
           oi.soLuong = qty;
           oi.thanhTien = oi.soLuong * oi.donGia;
           newItems.push(oi);
@@ -478,35 +502,35 @@ export default function DanhMucSanPhamPage() {
         }
       });
     }
-    
+
     if (newItems.length > 0) {
       const newOrder = createEmptyOrder(dsMaDaCo);
       newOrder.khachHang = data.khachHang;
       newOrder.loaiDonHang = data.mode === "si" ? "ban-si" : "ban-le";
       newOrder.items = newItems;
-      
+
       const subtotal = calcOrderTotal(newItems);
       const total = subtotal + (subtotal * data.thue / 100);
-      
+
       newOrder.soLuong = calcOrderQty(newItems);
       newOrder.thanhTien = total;
       newOrder.trangThaiThanhToan = data.thanhToan === "tien-mat" ? "thanh-toan-du" : "chua-thanh-toan";
-      
+
       if (data.thanhToan === "tien-mat") {
         const pm = createEmptyPayment("tien-mat");
         pm.soTien = total;
         newOrder.payments = [pm];
       }
-      
+
       themOrder(newOrder);
-      
+
       let msg = `Đã tạo thành công đơn hàng ${newOrder.maDH}.`;
       if (data.inPhieu) msg += " Đang kết nối máy in...";
       if (data.xuatHD) msg += " Đã gọi API xuất hoá đơn điện tử thành công!";
-      
+
       toast.success(msg, { duration: 5000 });
     }
-    
+
     setProductForCart(null);
   };
 
@@ -629,10 +653,49 @@ export default function DanhMucSanPhamPage() {
     setShowGioHang(false);
   };
 
+  const handleCreateOrderFromSelected = () => {
+    const picked = dsSanPham.filter((sp) => selectedSpIds.includes(sp.id));
+    if (picked.length === 0) {
+      toast.error("Vui lòng chọn ít nhất 1 sản phẩm để tạo đơn hàng");
+      return;
+    }
+    const order = createEmptyOrder();
+    order.maDH = generateMaDH(dsMaDaCo);
+    order.items = picked.map((sp) => {
+      const firstMau = (sp.dsMau && sp.dsMau[0]) || { ten: "Mặc định", maSKU: sp.id, img: "" };
+      const firstSize = (sp.bangSize?.sizes && sp.bangSize.sizes[0]) || "L";
+      const media = resolveProductDisplayMedia(sp);
+      const price =
+        wholesaleSelectMode
+          ? (sp.giaBanSi || sp.giaBanLe || sp.giaBanDuKien || 0)
+          : activeFilter === "ban-le" ? (sp.giaBanLe || sp.giaBanDuKien || 0)
+            : activeFilter === "ban-si" ? (sp.giaBanSi || sp.giaBanDuKien || 0)
+              : activeFilter === "ban-lo" ? (sp.giaBanLo || sp.giaBanDuKien || 0)
+                : activeFilter === "tiktok" ? (sp.giaTikTok || sp.giaBanDuKien || 0)
+                  : activeFilter === "shopee" ? (sp.giaShopee || sp.giaBanDuKien || 0)
+                    : (sp.giaBanLe || sp.giaBanSi || sp.giaBanLo || sp.giaTikTok || sp.giaShopee || sp.giaBanDuKien || 0);
+      const item = createOrderItemFromVariant({
+        spId: sp.id,
+        spTen: sp.tenSP,
+        mauCode: firstMau.maSKU || firstMau.ten || "DEFAULT",
+        mauTen: firstMau.ten || "Mặc định",
+        mauImg: firstMau.img || media?.coverImage || "",
+        size: firstSize,
+        sku: `${sp.id}-${firstMau.maSKU || firstMau.ten || "MD"}-${firstSize}`,
+        donGia: price,
+      });
+      return { ...item, soLuong: 1, thanhTien: price };
+    });
+    setOrderFromCart(false);
+    setOrderFormInitial(order);
+  };
+
   const handleSaveOrderForm = (order: Order) => {
     themOrder(order);
     toast.success(`Đã tạo đơn hàng: ${order.maDH}`);
     if (orderFromCart) xoaGio();
+    setSelectedSpIds([]);
+    setWholesaleSelectMode(false);
     setOrderFormInitial(null);
     setOrderFromCart(false);
   };
@@ -690,7 +753,7 @@ export default function DanhMucSanPhamPage() {
         const [stock, catalog] = await Promise.all([layTonKhoTheoSanPham(), layDanhMucKhoThanhPham()]);
         setTonKho(stock);
         setDanhMucKho(catalog);
-      } catch {}
+      } catch { }
 
       setShowProductForm(false);
       setProductToEdit(null);
@@ -740,9 +803,9 @@ export default function DanhMucSanPhamPage() {
                   className="w-full pl-12 pr-4 py-3 rounded-2xl border-2 border-white/30 bg-white/95 backdrop-blur-md text-sm focus:ring-2 focus:ring-white focus:border-white outline-none shadow-xl"
                 />
               </div>
-              
-  
-  
+
+
+
               {/* B2C Cart Header Button + Create Button (Side by side on mobile) */}
               <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center">
                 <button
@@ -760,26 +823,25 @@ export default function DanhMucSanPhamPage() {
                   onClick={() => setShowProductForm(true)}
                   className="flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 bg-white text-cyan-700 font-extrabold rounded-xl md:rounded-2xl shadow-lg hover:bg-cyan-50 transition-colors whitespace-nowrap text-sm"
                 >
-                  <Plus className="w-4 h-4 md:w-5 md:h-5"/> Tạo Mới
+                  <Plus className="w-4 h-4 md:w-5 md:h-5" /> Tạo Mới
                 </button>
                 <a
                   href="/api/zalo/connect"
-                  className={`col-span-2 flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 text-white font-extrabold rounded-xl md:rounded-2xl shadow-lg transition-colors whitespace-nowrap text-sm ${
-                    zaloConnected
+                  className={`col-span-2 flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 text-white font-extrabold rounded-xl md:rounded-2xl shadow-lg transition-colors whitespace-nowrap text-sm ${zaloConnected
                       ? "bg-emerald-600 hover:bg-emerald-500"
                       : "bg-sky-600 hover:bg-sky-500"
-                  }`}
+                    }`}
                 >
                   <Send className="w-4 h-4 md:w-5 md:h-5" />
                   {zaloConnected ? "Zalo OA: Đã kết nối" : "Kết Nối Zalo OA"}
                 </a>
               </div>
             </div>
-            
+
             {/* Gợi ý tìm kiếm (Swipeable on mobile) */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile w-full md:w-96 px-1 pb-1">
               {["Áo Trụ", "Áo Cổ Tròn", "Bộ Trụ", "Bộ Cổ Tròn", "Phụ Kiện"].map(tag => (
-                <button 
+                <button
                   key={tag}
                   onClick={() => setSearch(tag)}
                   className="px-2.5 py-1 text-xs font-semibold bg-white/10 hover:bg-white/20 text-cyan-50 rounded-full transition-colors border border-white/20 shrink-0 whitespace-nowrap"
@@ -802,11 +864,10 @@ export default function DanhMucSanPhamPage() {
                   <button
                     key={tab.id}
                     onClick={() => setActiveFilter(tab.id)}
-                    className={`px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition whitespace-nowrap shadow-md shrink-0 ${
-                      active
+                    className={`px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition whitespace-nowrap shadow-md shrink-0 ${active
                         ? "bg-white text-cyan-700"
                         : "bg-white/20 backdrop-blur text-white hover:bg-white/30"
-                    }`}
+                      }`}
                   >
                     <Icon className="w-4 h-4" />
                     {tab.label}
@@ -837,11 +898,10 @@ export default function DanhMucSanPhamPage() {
                     <button
                       key={th}
                       onClick={() => setFilterThuongHieu(th)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-                        active
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${active
                           ? "bg-white text-cyan-800 shadow-sm"
                           : "text-white/80 hover:text-white hover:bg-white/10"
-                      }`}
+                        }`}
                     >
                       {th === "all" ? "Tất cả" : th}
                     </button>
@@ -860,11 +920,10 @@ export default function DanhMucSanPhamPage() {
                     <button
                       key={tt}
                       onClick={() => setFilterTonKho(tt)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                        active
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${active
                           ? "bg-white text-cyan-800 shadow-sm"
                           : "text-white/80 hover:text-white hover:bg-white/10"
-                      }`}
+                        }`}
                     >
                       {tt === "con-hang" && <span className="w-2 h-2 rounded-full bg-emerald-400"></span>}
                       {tt === "het-hang" && <span className="w-2 h-2 rounded-full bg-rose-400"></span>}
@@ -875,20 +934,129 @@ export default function DanhMucSanPhamPage() {
               </div>
             </div>
 
-            {/* Reset nút nếu đang lọc */}
-            {(filterThuongHieu !== "all" || filterTonKho !== "all" || activeFilter !== "all" || search) && (
+            {/* Bên phải: Reset lọc + Nút Tạo đơn hàng sỉ + Thanh chọn chế độ xem */}
+            <div className="flex items-center gap-2.5 ml-auto flex-wrap">
+              {(filterThuongHieu !== "all" || filterTonKho !== "all" || activeFilter !== "all" || search) && (
+                <button
+                  onClick={() => {
+                    setFilterThuongHieu("all");
+                    setFilterTonKho("all");
+                    setActiveFilter("all");
+                    setSearch("");
+                  }}
+                  className="text-xs text-white/80 hover:text-white underline font-semibold flex items-center gap-1 transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Đặt lại lọc
+                </button>
+              )}
+
+              {/* Nút Tạo đơn hàng sỉ (bật/tắt chế độ chọn nhiều sản phẩm) */}
               <button
-                onClick={() => {
-                  setFilterThuongHieu("all");
-                  setFilterTonKho("all");
-                  setActiveFilter("all");
-                  setSearch("");
-                }}
-                className="text-xs text-white/80 hover:text-white underline font-semibold flex items-center gap-1 transition-colors"
+                type="button"
+                onClick={toggleWholesaleSelectMode}
+                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shadow-sm border ${
+                  wholesaleSelectMode
+                    ? "bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-300"
+                    : "bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/60"
+                }`}
               >
-                <RotateCcw className="w-3.5 h-3.5" /> Đặt lại lọc
+                <FileText className="w-3.5 h-3.5" />
+                <span>{wholesaleSelectMode ? "Đang chọn đơn sỉ (Huỷ)" : "Tạo đơn hàng sỉ"}</span>
               </button>
-            )}
+
+              {/* Thanh chọn chế độ xem 4 kiểu (Lớn / Vừa / Tiêu chuẩn / Lưới nhỏ) */}
+              <div
+                className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-xl border border-white/25 shadow-xs"
+                role="group"
+                aria-label="Chế độ hiển thị danh mục sản phẩm"
+              >
+                {(
+                  [
+                    {
+                      id: "large" as const,
+                      label: "Lớn",
+                      title: "Xem thẻ lớn (2–3 cột)",
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="4" y="3.5" width="16" height="13.5" rx="2.5" />
+                          <line x1="6.5" y1="20.5" x2="17.5" y2="20.5" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      id: "medium" as const,
+                      label: "Vừa",
+                      title: "Xem thẻ vừa (4 cột)",
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="5" y="4.5" width="14" height="11.5" rx="2.2" />
+                          <line x1="5.5" y1="19.5" x2="18.5" y2="19.5" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      id: "compact" as const,
+                      label: "Chuẩn",
+                      title: "Xem tiêu chuẩn (5 cột)",
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="6" y="4" width="12" height="9.5" rx="2" />
+                          <line x1="6.5" y1="17" x2="17.5" y2="17" />
+                          <line x1="6.5" y1="20" x2="17.5" y2="20" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      id: "gallery" as const,
+                      label: "Lưới",
+                      title: "Xem lưới nhỏ gọn (7–8 cột)",
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="4" y="4" width="6.5" height="6.5" rx="1.6" />
+                          <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" />
+                          <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" />
+                          <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      id: "table" as const,
+                      label: "Bảng",
+                      title: "Xem dạng danh sách bảng",
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <line x1="8" y1="6" x2="20" y2="6" />
+                          <line x1="8" y1="12" x2="20" y2="12" />
+                          <line x1="8" y1="18" x2="20" y2="18" />
+                          <circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none" />
+                          <circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none" />
+                          <circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none" />
+                        </svg>
+                      ),
+                    },
+                  ]
+                ).map((mode) => {
+                  const active = cardLayout === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => handleChangeCardLayout(mode.id)}
+                      title={mode.title}
+                      aria-label={mode.title}
+                      aria-pressed={active}
+                      className={`relative px-2.5 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap ${active
+                          ? "bg-white text-cyan-900 shadow-sm"
+                          : "text-white/85 hover:text-white hover:bg-white/15"
+                        }`}
+                    >
+                      {mode.icon}
+                      <span>{mode.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -904,24 +1072,319 @@ export default function DanhMucSanPhamPage() {
           <Shirt className="w-16 h-16 mx-auto text-white/40 mb-4" />
           <p className="text-white font-semibold text-lg">Không tìm thấy sản phẩm nào</p>
         </div>
+      ) : cardLayout === "table" ? (
+        <div className="w-full px-2 md:px-6 space-y-3">
+          {/* Thanh hành động khi đang ở chế độ chọn đơn hàng sỉ & đã chọn sản phẩm */}
+          {wholesaleSelectMode && selectedSpIds.length > 0 && (
+            <div className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-teal-900 via-teal-800 to-emerald-900 px-4 py-3 text-white shadow-xl">
+              <div className="flex items-center gap-2.5 text-sm font-extrabold">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-slate-950 font-black">
+                  {selectedSpIds.length}
+                </span>
+                <span>Đã chọn {selectedSpIds.length} sản phẩm cho đơn hàng sỉ</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCreateOrderFromSelected}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 px-4 py-2 text-xs font-black text-slate-950 shadow-md transition cursor-pointer"
+                >
+                  <FileText className="w-4 h-4" />
+                  Tạo đơn hàng ({selectedSpIds.length} SP)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSpIds([])}
+                  className="inline-flex items-center gap-1 rounded-xl bg-white/15 hover:bg-white/25 px-3 py-2 text-xs font-bold text-white transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Bỏ chọn
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <table className="w-full min-w-[1160px] text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-left text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                  {wholesaleSelectMode && (
+                    <th className="py-3 px-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Chọn tất cả sản phẩm"
+                        checked={filtered.length > 0 && filtered.every((sp) => selectedSpIds.includes(sp.id))}
+                        onChange={(e) => {
+                          if (e.target.checked) setSelectedSpIds(filtered.map((sp) => sp.id));
+                          else setSelectedSpIds([]);
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 accent-teal-600 cursor-pointer"
+                      />
+                    </th>
+                  )}
+                  <th className="py-3 px-3 w-16">Ảnh</th>
+                  <th className="py-3 px-3">Mã SP</th>
+                  <th className="py-3 px-3">Tên sản phẩm</th>
+                  <th className="py-3 px-3 text-center">Thương hiệu</th>
+                  <th className="py-3 px-3">Màu sắc</th>
+                  <th className="py-3 px-3 text-right">Tồn kho</th>
+                  <th className="py-3 px-3 text-right">Giá bán</th>
+                  <th className="py-3 px-3 text-center">Trạng thái</th>
+                  <th className="py-3 px-3 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/90">
+                {filtered.map((sp) => {
+                  const isChecked = selectedSpIds.includes(sp.id);
+                  const tonMap = tonKho[sp.id] || (sp.maSP ? tonKho[sp.maSP] : undefined) || (sp.id ? tonKho[sp.id.toUpperCase()] : undefined);
+                  let tongTon = 0;
+                  for (const mau of sp.dsMau || []) {
+                    const mauNorm = (mau.ten || "").trim().toLowerCase();
+                    let tonMau = tonMap?.[mau.ten];
+                    if (!tonMau && tonMap) {
+                      const entry = Object.entries(tonMap).find(([k]) => k.trim().toLowerCase() === mauNorm);
+                      if (entry) tonMau = entry[1];
+                    }
+                    let slMau = (Array.isArray(tonMau) ? tonMau : []).reduce((s, x) => s + (x.sl || 0), 0);
+                    if (slMau === 0 && mau.soLuongKho !== undefined && Number(mau.soLuongKho) > 0) {
+                      slMau = Number(mau.soLuongKho);
+                    }
+                    tongTon += slMau;
+                  }
+                  const media = resolveProductDisplayMedia(sp);
+                  const imgSrc = media?.coverImage || "";
+                  const isManPJ = String(sp.thuongHieu || "").toLowerCase().includes("man") || String(sp.id || "").toUpperCase().startsWith("PJ");
+                  const brandLabel = isManPJ ? "Man PJ" : "Polomimin";
+                  const price =
+                    activeFilter === "ban-le" ? (sp.giaBanLe || sp.giaBanDuKien || 0)
+                      : activeFilter === "ban-si" ? (sp.giaBanSi || sp.giaBanDuKien || 0)
+                        : activeFilter === "ban-lo" ? (sp.giaBanLo || sp.giaBanDuKien || 0)
+                          : activeFilter === "tiktok" ? (sp.giaTikTok || sp.giaBanDuKien || 0)
+                            : activeFilter === "shopee" ? (sp.giaShopee || sp.giaBanDuKien || 0)
+                              : (sp.giaBanLe || sp.giaBanSi || sp.giaBanLo || sp.giaTikTok || sp.giaShopee || sp.giaBanDuKien || 0);
+                  const isHetHang = sp.trangThai === "het-hang" || (tongTon <= 0 && sp.trangThai !== "sap-ve");
+                  const soSize = (sp.bangSize?.sizes || []).length;
+                  return (
+                    <tr
+                      key={sp.id}
+                      onClick={() => (wholesaleSelectMode ? toggleSelectSp(sp.id) : setSelectedProduct(sp))}
+                      className={`cursor-pointer transition-colors ${wholesaleSelectMode && isChecked ? "bg-teal-50/90 hover:bg-teal-100/70" : "odd:bg-white even:bg-slate-50/50 hover:bg-cyan-50/60"}`}
+                    >
+                      {wholesaleSelectMode && (
+                        <td className="py-2.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Chọn ${sp.tenSP}`}
+                            checked={isChecked}
+                            onChange={() => toggleSelectSp(sp.id)}
+                            className="h-4 w-4 rounded border-slate-300 accent-teal-600 cursor-pointer"
+                          />
+                        </td>
+                      )}
+                      <td className="py-2.5 px-3">
+                        <div className="h-14 w-11 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0">
+                          {imgSrc ? (
+                            <img src={imgSrc} alt={sp.tenSP} className="h-full w-full object-cover" loading="lazy" />
+                          ) : (
+                            <div className="h-full w-full flex items-center justify-center text-slate-300">
+                              <Shirt className="w-5 h-5" />
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-extrabold text-cyan-700 whitespace-nowrap">
+                        {sp.id}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-extrabold text-slate-900 text-sm">{sp.tenSP}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {sp.loaiSP || "Sản phẩm"} · {soSize} size · {(sp.dsMau || []).length} màu
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${isManPJ ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+                          {brandLabel}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="flex flex-wrap items-start gap-2">
+                          {(sp.dsMau || []).map((m, i) => (
+                            <div
+                              key={`${m.ten}-${i}`}
+                              className="group/clr relative flex flex-col items-center gap-1 w-12"
+                              title={m.ten}
+                            >
+                              {m.img ? (
+                                <>
+                                  <div className="h-14 w-11 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shadow-xs group-hover/clr:border-teal-400 transition">
+                                    <img src={m.img} alt={m.ten} loading="lazy" className="h-full w-full object-cover" />
+                                  </div>
+                                  <div className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 hidden -translate-x-1/2 rounded-xl border-4 border-white bg-white p-1 shadow-2xl group-hover/clr:block">
+                                    <img src={m.img} alt={m.ten} className="h-44 w-36 max-w-none rounded-lg object-cover" />
+                                  </div>
+                                </>
+                              ) : (
+                                <div
+                                  className="h-14 w-11 rounded-lg border border-slate-200 shadow-xs flex items-center justify-center"
+                                  style={{ backgroundColor: m.ten === "Đen" ? "#1f2937" : m.ten === "Trắng" ? "#f9fafb" : m.ten?.toLowerCase().includes("xanh") ? "#0891b2" : m.ten?.toLowerCase().includes("đỏ") || m.ten?.toLowerCase().includes("hồng") ? "#dc2626" : m.ten?.toLowerCase().includes("vàng") || m.ten?.toLowerCase().includes("be") ? "#d97706" : "#cbd5e1" }}
+                                />
+                              )}
+                              <span className="text-[10px] font-bold text-slate-700 leading-tight text-center truncate w-full">
+                                {m.ten}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-extrabold whitespace-nowrap">
+                        <span className={tongTon > 0 ? "text-emerald-700 text-sm" : "text-rose-500"}>
+                          {tongTon.toLocaleString("vi-VN")}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-extrabold text-slate-900 whitespace-nowrap">
+                        {price > 0 ? `${price.toLocaleString("vi-VN")}đ` : "—"}
+                      </td>
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isHetHang ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700"}`}>
+                          {isHetHang ? "Hết hàng" : "Còn hàng"}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedProduct(sp)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-cyan-100 text-slate-700 hover:text-cyan-800 text-[11px] font-bold transition cursor-pointer"
+                            title="Xem chi tiết"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Xem</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAddToCart(sp)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200 text-[11px] font-bold transition cursor-pointer"
+                            title="Thêm vào giỏ"
+                          >
+                            <ShoppingCart className="w-3.5 h-3.5" />
+                            <span>Giỏ</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCreateOrder(sp)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition cursor-pointer"
+                            title="Lên đơn hàng"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Lên đơn</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleProduceOrder(sp)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold transition cursor-pointer"
+                            title="Đặt sản xuất"
+                          >
+                            <Package className="w-3.5 h-3.5" />
+                            <span>SX</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(sp)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold transition cursor-pointer"
+                            title="Xoá sản phẩm"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Xoá</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
-        <div className="w-full px-2 md:px-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6 lg:gap-8">
-            {filtered.map((sp) => (
-              <ProductLibraryCard
-                key={sp.id}
-                sp={sp}
-                tonKhoTheoMau={tonKho[sp.id] || (sp.maSP ? tonKho[sp.maSP] : undefined) || (sp.id ? tonKho[sp.id.toUpperCase()] : undefined)}
-                activeFilter={activeFilter}
-                onAddToCart={handleAddToCart}
-                onCreateOrder={handleCreateOrder}
-                onProduceOrder={handleProduceOrder}
-                onFavorite={handleFavorite}
-                onDelete={handleDeleteProduct}
-                isFavorite={favoriteIds.includes(sp.id)}
-                onClick={(product) => setSelectedProduct(product)}
-              />
-            ))}
+        <div className="w-full px-2 md:px-6 space-y-3">
+          {/* Thanh hành động khi đang chọn đơn hàng sỉ trên chế độ Thẻ */}
+          {wholesaleSelectMode && selectedSpIds.length > 0 && (
+            <div className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-teal-900 via-teal-800 to-emerald-900 px-4 py-3 text-white shadow-xl">
+              <div className="flex items-center gap-2.5 text-sm font-extrabold">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-slate-950 font-black">
+                  {selectedSpIds.length}
+                </span>
+                <span>Đã chọn {selectedSpIds.length} sản phẩm cho đơn hàng sỉ</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCreateOrderFromSelected}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 px-4 py-2 text-xs font-black text-slate-950 shadow-md transition cursor-pointer"
+                >
+                  <FileText className="w-4 h-4" />
+                  Tạo đơn hàng ({selectedSpIds.length} SP)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSpIds([])}
+                  className="inline-flex items-center gap-1 rounded-xl bg-white/15 hover:bg-white/25 px-3 py-2 text-xs font-bold text-white transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Bỏ chọn
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div
+            className={
+              cardLayout === "large"
+                ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-6 lg:gap-8"
+                : cardLayout === "medium"
+                  ? "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 lg:gap-6"
+                  : cardLayout === "gallery"
+                    ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-2.5 md:gap-3.5"
+                    : "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6 lg:gap-8"
+            }
+          >
+            {filtered.map((sp) => {
+              const isChecked = selectedSpIds.includes(sp.id);
+              return (
+                <div
+                  key={sp.id}
+                  className={`relative rounded-2xl transition-all ${wholesaleSelectMode && isChecked ? "ring-4 ring-amber-400 shadow-2xl" : ""}`}
+                >
+                  {wholesaleSelectMode && (
+                    <label
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute top-2.5 left-2.5 z-30 flex items-center gap-1.5 rounded-lg bg-white/95 px-2 py-1 shadow-md border border-teal-300 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleSelectSp(sp.id)}
+                        className="h-4 w-4 rounded border-slate-300 accent-teal-600 cursor-pointer"
+                      />
+                      <span className="text-[10px] font-extrabold text-teal-900">Chọn</span>
+                    </label>
+                  )}
+                  <ProductLibraryCard
+                    sp={sp}
+                    tonKhoTheoMau={tonKho[sp.id] || (sp.maSP ? tonKho[sp.maSP] : undefined) || (sp.id ? tonKho[sp.id.toUpperCase()] : undefined)}
+                    activeFilter={activeFilter}
+                    compactGallery={cardLayout === "gallery"}
+                    onAddToCart={handleAddToCart}
+                    onCreateOrder={handleCreateOrder}
+                    onProduceOrder={handleProduceOrder}
+                    onFavorite={handleFavorite}
+                    onDelete={handleDeleteProduct}
+                    isFavorite={favoriteIds.includes(sp.id)}
+                    onClick={(product) => (wholesaleSelectMode ? toggleSelectSp(product.id) : setSelectedProduct(product))}
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1008,15 +1471,15 @@ export default function DanhMucSanPhamPage() {
 
       {/* CUSTOMER (B2C) MODALS */}
       {showCustomerAddToCart && (
-        <CustomerAddToCartModal 
-          sp={showCustomerAddToCart} 
-          onClose={() => setShowCustomerAddToCart(null)} 
+        <CustomerAddToCartModal
+          sp={showCustomerAddToCart}
+          onClose={() => setShowCustomerAddToCart(null)}
         />
       )}
 
       {showCustomerCheckout && (
-        <CustomerCheckoutModal 
-          onClose={() => setShowCustomerCheckout(false)} 
+        <CustomerCheckoutModal
+          onClose={() => setShowCustomerCheckout(false)}
         />
       )}
 

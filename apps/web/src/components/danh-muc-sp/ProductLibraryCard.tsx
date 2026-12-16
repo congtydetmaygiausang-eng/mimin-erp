@@ -21,6 +21,7 @@ interface ProductLibraryCardProps {
   isFavorite?: boolean;
   onClick?: (sp: SanPham) => void;
   activeFilter?: string;
+  compactGallery?: boolean;
 }
 
 // Helper: render label trang thai
@@ -52,6 +53,7 @@ export default function ProductLibraryCard({
   isFavorite = false,
   onClick,
   activeFilter = "all",
+  compactGallery = false,
 }: ProductLibraryCardProps) {
   const [mauMoRong, setMauMoRong] = useState<string | null>(null);
   const topColors = (sp.dsMau || []).slice(0, 3);
@@ -209,6 +211,25 @@ export default function ProductLibraryCard({
       </div>
 
       {/* === INFO === */}
+      {compactGallery ? (
+        <div className="p-2.5 flex flex-col gap-0.5 bg-white">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-mono font-bold text-cyan-700 uppercase truncate">{sp.id}</span>
+            <span className={`px-1.5 py-0.5 text-[9px] font-bold rounded shrink-0 ${brand === "Man PJ" ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"}`}>
+              {brand}
+            </span>
+          </div>
+          <h3 className="text-xs font-extrabold text-slate-900 truncate" title={sp.tenSP}>
+            {sp.tenSP}
+          </h3>
+          <div className="flex items-center justify-between text-[10px] text-slate-500 mt-0.5">
+            <span>Tồn: <b className="text-emerald-700 font-mono">{tongTonKho.toLocaleString("vi-VN")}</b></span>
+            {displayPrice > 0 && (
+              <span className="font-bold text-cyan-800">{formatVNDShort(displayPrice)}</span>
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="p-3 md:p-4 flex flex-col flex-1">
         {/* Row 1: Ma SP + Brand + Loai SP chip */}
         <div className="relative flex items-center justify-between gap-1.5 mb-1.5 pr-20 flex-wrap">
@@ -530,6 +551,7 @@ export default function ProductLibraryCard({
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

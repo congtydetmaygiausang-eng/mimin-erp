@@ -7,7 +7,7 @@ export const ROUTE_MODULES: ReadonlyArray<readonly [string, Module]> = [
   ["/nha-cung-cap/cong-no-tong", "cong-no-tong"], ["/mang-luoi-san-xuat", "nha-cung-cap"], ["/nha-cung-cap", "nha-cung-cap"], ["/doi-tac-gia-cong", "nha-cung-cap"], ["/cong-nhan-gia-cong", "nha-cung-cap"], ["/master-data", "nha-cung-cap"], ["/kham-pha", "nha-cung-cap"],
   ["/hoa-don-dien-tu", "hoa-don"], ["/thanh-toan-misa-mock", "hoa-don"], ["/thanh-toan-thanh-cong", "hoa-don"],
   ["/role-workspaces", "workspace"], ["/phan-quen-cua-toi", "workspace"], ["/huong-dan-vai-tro", "workspace"],
-  ["/quan-ly-tai-khoan", "cai-dat"], ["/phan-quyen-tuy-chinh", "phan-quyen-tuy-chinh"], ["/mohinh-phan-quyen-chuan", "cai-dat"], ["/kien-truc-phan-quyen", "cai-dat"],
+  ["/quan-ly-tai-khoan", "cai-dat"], ["/thong-tin-cong-ty", "cai-dat"], ["/phan-quyen-tuy-chinh", "phan-quyen-tuy-chinh"], ["/mohinh-phan-quyen-chuan", "cai-dat"], ["/kien-truc-phan-quyen", "cai-dat"],
   ["/bang-dieu-hanh-sx", "bang-dieu-hanh-sx"], ["/doi-soat-tien-cong", "doi-soat-tien-cong"], ["/doi-soat", "doi-soat-tien-cong"], ["/tong-hop-cong-doan", "bao-cao"],
   ["/ke-hoach-san-xuat", "ke-hoach-sx"], ["/lenh-tong", "ke-hoach-sx"], ["/san-xuat-erp", "soi-det-nhuom"], ["/lsx-m758-demo", "ke-hoach-sx"],
   ["/kho-vai-tinhmann", "kho-vai"], ["/kho-soi-day-chuyen", "kho-vai"], ["/so-det-nhuom", "kho-vai"], ["/soi-det-nhuom-erp", "kho-vai"], ["/mini-soi-det", "kho-vai"], ["/det-nhuom-flow", "kho-vai"], ["/flow-tong-quan", "kho-vai"],
