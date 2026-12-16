@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Building2,
@@ -222,6 +222,14 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
       setIsTyping(false);
     }, 420);
   };
+
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (chatOpen) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [chatMsgs, isTyping, chatOpen]);
 
   useEffect(() => {
     if (paused) return;
@@ -801,38 +809,38 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
       {/* FLOATING NHÂN VIÊN TƯ VẤN POLOMIMIN (GÓC DƯỚI PHẢI) */}
       <div className="fixed bottom-5 right-5 z-[9990] flex flex-col items-end gap-2">
         {chatOpen && (
-          <div className="w-80 sm:w-96 rounded-2xl border border-emerald-200 bg-white shadow-2xl overflow-hidden flex flex-col text-xs">
-            <div className="bg-gradient-to-r from-[#062E22] to-[#0A4F3C] px-4 py-3 text-white flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <img src="/avatars/vy.png" alt="Nhân viên tư vấn POLOMIMIN" className="h-9 w-9 rounded-full border-2 border-emerald-300 object-cover bg-white" />
+          <div className="w-[92vw] sm:w-[460px] md:w-[520px] rounded-2xl border border-emerald-200 bg-white shadow-2xl overflow-hidden flex flex-col text-sm">
+            <div className="bg-gradient-to-r from-[#062E22] to-[#0A4F3C] px-4 py-3.5 text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <img src="/avatars/vy.png" alt="Nhân viên tư vấn POLOMIMIN" className="h-10 w-10 rounded-full border-2 border-emerald-300 object-cover bg-white" />
                 <div>
-                  <div className="font-black text-xs">Nhân viên tư vấn POLOMIMIN</div>
-                  <div className="text-[10px] text-emerald-200 flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 inline-block" /> Trực tuyến · Hỗ trợ đối tác &amp; khách hàng
+                  <div className="font-black text-sm">Nhân viên tư vấn POLOMIMIN</div>
+                  <div className="text-[11px] text-emerald-200 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 inline-block" /> Trực tuyến · Hỗ trợ đối tác &amp; khách hàng
                   </div>
                 </div>
               </div>
-              <button type="button" onClick={() => setChatOpen(false)} className="rounded-lg bg-white/15 p-1 text-white hover:bg-white/25 cursor-pointer">
+              <button type="button" onClick={() => setChatOpen(false)} className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3 space-y-2.5 max-h-72 overflow-y-auto bg-slate-50">
+            <div className="p-4 space-y-3 h-[380px] sm:h-[440px] max-h-[65vh] overflow-y-auto bg-slate-50">
               {chatMsgs.map((m, idx) => (
                 <div key={idx} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3 py-2 leading-relaxed ${m.role === "user" ? "bg-[#0A4F3C] text-white" : "bg-white border border-slate-200 text-slate-800"}`}>
+                  <div className={`max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${m.role === "user" ? "bg-[#0A4F3C] text-white" : "bg-white border border-slate-200 text-slate-800 shadow-xs"}`}>
                     {m.text}
                   </div>
                 </div>
               ))}
               {isTyping && (
                 <div className="flex justify-start">
-                  <div className="rounded-2xl bg-white border border-slate-200 px-3 py-2 text-[11px] text-slate-500 italic">
+                  <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2 text-xs text-slate-500 italic">
                     Nhân viên tư vấn POLOMIMIN đang trả lời...
                   </div>
                 </div>
               )}
-              <div className="flex flex-wrap gap-1 pt-1">
+              <div className="flex flex-wrap gap-1.5 pt-1">
                 {[
                   "Giá trị của POLOMIMIN & MAN PJ",
                   "Mặc có mát & bị xù lông không?",
@@ -843,12 +851,13 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     key={chip}
                     type="button"
                     onClick={() => handleSendChat(chip)}
-                    className="rounded-full border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-[#0A4F3C] cursor-pointer"
+                    className="rounded-full border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-[#0A4F3C] cursor-pointer transition"
                   >
                     {chip}
                   </button>
                 ))}
               </div>
+              <div ref={chatEndRef} />
             </div>
 
             <form
@@ -856,17 +865,17 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                 e.preventDefault();
                 handleSendChat();
               }}
-              className="border-t border-slate-200 bg-white p-2 flex items-center gap-1.5"
+              className="border-t border-slate-200 bg-white p-3 flex items-center gap-2"
             >
               <input
                 type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Nhập câu hỏi tư vấn..."
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:border-[#0A4F3C] focus:outline-none"
+                placeholder="Nhập câu hỏi tư vấn về POLOMIMIN & MAN PJ..."
+                className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2 text-[13px] focus:border-[#0A4F3C] focus:outline-none"
               />
-              <button type="submit" className="rounded-xl bg-[#0A4F3C] hover:bg-[#083F30] p-2 text-white cursor-pointer">
-                <Send className="w-3.5 h-3.5" />
+              <button type="submit" className="rounded-xl bg-[#0A4F3C] hover:bg-[#083F30] p-2.5 text-white cursor-pointer">
+                <Send className="w-4 h-4" />
               </button>
             </form>
           </div>
