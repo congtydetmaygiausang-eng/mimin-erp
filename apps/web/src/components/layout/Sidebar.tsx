@@ -249,6 +249,7 @@ const NAV: NavItem[] = [
     color: "border-rose-400", iconColor: "text-rose-300",
     ...cardStyle("from-rose-500", "to-pink-600", "from-rose-50", "to-pink-50", "text-rose-900"),
     subItems: [
+      { href: "/thong-tin-cong-ty", label: "Thông tin công ty", icon: Building2, iconColor: "text-teal-400", permModule: "cai-dat" },
       { href: "/quan-ly-tai-khoan", label: "Quản lý tài khoản", icon: Users, iconColor: "text-rose-400", permModule: "cai-dat" },
       { href: "/phan-quyen-tuy-chinh", label: "Phân quyền tùy chỉnh", icon: Sliders, iconColor: "text-orange-400", permModule: "phan-quyen-tuy-chinh" },
       { href: "/ai-assistant", label: "AI Assistant", icon: Bot, iconColor: "text-violet-400", permModule: "cai-dat" },

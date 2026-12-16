@@ -120,6 +120,7 @@ const NAV_GROUPS: NavGroup[] = [
     color: "from-slate-500 to-slate-700",
     iconColor: "text-slate-400",
     items: [
+      { href: "/thong-tin-cong-ty", label: "Thông tin công ty" },
       { href: "/quan-ly-tai-khoan", label: "Quản lý tài khoản" },
       { href: "/phan-quyen-tuy-chinh", label: "Phân quyền tùy chỉnh" },
       { href: "/ai-assistant", label: "AI Assistant" },

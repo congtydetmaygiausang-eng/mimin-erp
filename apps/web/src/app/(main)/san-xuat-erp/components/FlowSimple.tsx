@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { toPng } from "html-to-image";
 import * as XLSX from "xlsx";
 import { createPortal } from "react-dom";
@@ -1958,6 +1958,41 @@ function matchesThaiThanhLenh(l: any): boolean {
  * - Khâu Nhuộm: chỉ xoá được khi lệnh đang nằm ở khâu Nhuộm (Dang_nhuom, hoặc lô nhập mộc NCC trực tiếp) và thuộc NCC Nhuộm đó (hoặc Admin).
  * - Khâu khác / NCC khác KHÔNG thể xoá được.
  */
+/**
+ * Kiểm tra xem một lệnh Dệt/Nhuộm/Nhập mộc NCC có thuộc phạm vi tài khoản user đang đăng nhập hay không.
+ * Những lệnh không gắn thông tin tài khoản NCC đó sẽ KHÔNG hiển thị.
+ */
+function isLenhVisibleToUser(user: any, lenh: LenhDN | null | undefined): boolean {
+  if (!lenh) return false;
+  if (!user) return true;
+  const isHaiDuong = isHaiDuongUser(user);
+  const isThaiThanh = isThaiThanhUser(user);
+  const roleStr = String(user.role || "").toLowerCase();
+  const titleStr = String(user.title || "").toLowerCase();
+  const isSupplierAccount =
+    isHaiDuong ||
+    isThaiThanh ||
+    roleStr.includes("ncc") ||
+    roleStr.includes("supplier") ||
+    roleStr.includes("nha_cung_cap") ||
+    titleStr.includes("nhà cung cấp") ||
+    titleStr.includes("gia công");
+
+  if (!isSupplierAccount) return true;
+  if (isHaiDuong) return matchesHaiDuongLenh(lenh);
+  if (isThaiThanh) return matchesThaiThanhLenh(lenh);
+
+  const uCode = String(user.maNV || user.ma_nv || "").trim().toUpperCase();
+  const uName = String(user.name || "").trim().toLowerCase();
+  const codes = [lenh.ncc_det_id, lenh.ncc_nhuom_id].map((x) => String(x || "").trim().toUpperCase()).filter(Boolean);
+  const names = [lenh.ten_ncc_det, lenh.xuong_det, lenh.ten_ncc_nhuom, lenh.xuong_nhuom, lenh.ghi_chu]
+    .map((x) => String(x || "").trim().toLowerCase())
+    .filter(Boolean);
+  if (uCode && codes.some((c) => c === uCode)) return true;
+  if (uName && names.some((n) => n.includes(uName) || uName.includes(n))) return true;
+  return false;
+}
+
 function canUserDeleteLenhAtStage(
   user: any,
   lenh: LenhDN | null | undefined,
@@ -1970,7 +2005,7 @@ function canUserDeleteLenhAtStage(
   if (isFullAdmin) return true;
 
   const st = String(lenh.trang_thai || "");
-  const isDirectMoc = String(lenh.ma_lo_soi || "").trim().toUpperCase().startsWith("MOCNCC-");
+  const isDirectMoc = String(lenh.ma_lo_soi || "").trim().toUpperCase().startsWith("MOCNCC-") || String(lenh.ma_lo_soi || "").trim().toUpperCase().startsWith("MOC-");
 
   if (currentStage === "det") {
     const inDetStage = st === "Dang_det" || st === "Da_det";
@@ -6674,6 +6709,12 @@ function MaSoiDangDetTab({
     }
 
     for (const l of lenhs) {
+      if (
+        String(l.id || "").startsWith("MOCLOT-") ||
+        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") || String(l.ma_lo_soi || "").toUpperCase().startsWith("MOC-") ||
+        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")
+      ) continue;
+      if (!isLenhVisibleToUser(user, l)) continue;
       const skus = String(l.ma_lo_soi || "").split(",").map((s) => s.trim()).filter(Boolean);
       const count = skus.length || 1;
       const meta = parseCayMocMeta(l.ghi_chu);
@@ -11667,6 +11708,8 @@ function MaSoiDangNhuomTab() {
     }
 
     for (const l of lenhs) {
+      if (String(l.id || "").startsWith("MOCLOT-")) continue;
+      if (!isLenhVisibleToUser(user, l)) continue;
       const skus = String(l.ma_lo_soi || "").split(",").map((s) => s.trim()).filter(Boolean);
       const count = skus.length || 1;
       const kgSoi = (Number(l.so_kg_soi) || 0) / count;
@@ -16673,8 +16716,44 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
 
 export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: () => void }) {
   const { list: nccList } = useNhaCungCap();
+  const [subTab, setSubTab] = useState<"ke_hoach" | "kho_moc" | "hoan_thanh" | "thanh_toan" | "cong_no_nhuom">("kho_moc");
   const [khoVai, setKhoVai] = useState<KhoItem[]>([]);
-  const [submittedLots, setSubmittedLots] = useState<LenhDN[]>([]);
+  const [allMocRows, setAllMocRows] = useState<LenhDN[]>([]);
+  const [completeModalLot, setCompleteModalLot] = useState<LenhDN | null>(null);
+  const [completeKgTP, setCompleteKgTP] = useState("");
+  const [completeGiaNhuom, setCompleteGiaNhuom] = useState("");
+  const [completing, setCompleting] = useState(false);
+
+  // Modal Chi tiết lô mộc & Lên màu tiếp theo (giống Chi tiết mã sợi)
+  const [activeLotCode, setActiveLotCode] = useState<string | null>(null);
+  const [previewVoucherUrl, setPreviewVoucherUrl] = useState<string | null>(null);
+  const [waveVaiSku, setWaveVaiSku] = useState("");
+  const [waveMauName, setWaveMauName] = useState("");
+  const [waveSoCay, setWaveSoCay] = useState<string>("20");
+  const [waveGiaNhuom, setWaveGiaNhuom] = useState<string>("");
+  const [waveGhiChu, setWaveGhiChu] = useState<string>("");
+  const [creatingWave, setCreatingWave] = useState(false);
+
+  type PaymentTx = { id: string; amount: number; date: string; method: "CK" | "TM"; note?: string; createdAt: string; xuatHoaDon?: boolean; vatPct?: number };
+  const [paymentsMap, setPaymentsMap] = useState<Record<string, { daTraMoc: number; daTraNhuom: number; updatedAt?: string; history?: PaymentTx[]; nhuomHistory?: PaymentTx[] }>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = localStorage.getItem("mimin_moc_ncc_payments_v1");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [payModalLot, setPayModalLot] = useState<LenhDN | null>(null);
+  const [payMocInput, setPayMocInput] = useState("");
+  const [payNhuomInput, setPayNhuomInput] = useState("");
+
+  const persistPayments = (next: typeof paymentsMap) => {
+    setPaymentsMap(next);
+    try {
+      localStorage.setItem("mimin_moc_ncc_payments_v1", JSON.stringify(next));
+    } catch { /* ignore */ }
+  };
 
   const loadSubmittedLots = useCallback(async () => {
     if (!sb) return;
@@ -16683,25 +16762,186 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
         .from("lenh_det_nhuom")
         .select("*")
         .order("ngay_tao", { ascending: false })
-        .limit(100);
+        .limit(200);
       const list = (data || []).filter((l: LenhDN) =>
-        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") ||
-        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")
+        (String(l.id || "").startsWith("MOCLOT-") ||
+        String(l.ma_lo_soi || "").toUpperCase().startsWith("MOCNCC-") || String(l.ma_lo_soi || "").toUpperCase().startsWith("MOC-") ||
+        String(l.ghi_chu || "").includes("Nhập mộc trực tiếp NCC")) &&
+        isLenhVisibleToUser(user, l)
       );
-      setSubmittedLots(list);
+      setAllMocRows(list);
+      // Merge payments stored inside MOCLOT-* [[MOC_LOT_JSON]] from Supabase
+      const lotPayUpdates: Record<string, { daTraMoc: number; daTraNhuom: number; updatedAt?: string; history?: PaymentTx[]; nhuomHistory?: PaymentTx[] }> = {};
+      for (const row of list) {
+        if (!String(row.id || "").startsWith("MOCLOT-")) continue;
+        const raw = String(row.ghi_chu || "");
+        const PREFIX = "[[MOC_LOT_JSON]]";
+        if (!raw.startsWith(PREFIX)) continue;
+        try {
+          const meta = JSON.parse(raw.slice(PREFIX.length));
+          if (Array.isArray(meta.payments) && meta.payments.length > 0) {
+            const lotCode = String(row.ma_lo_soi || row.id.replace(/^MOCLOT-/, "")).trim().toUpperCase();
+            const key = `MOCLOT_PAY_${lotCode}`;
+            const totalPaid = meta.payments.reduce((s: number, t: any) => s + (Number(t.amount) || 0), 0);
+            lotPayUpdates[key] = {
+              daTraMoc: totalPaid,
+              daTraNhuom: 0,
+              updatedAt: meta.payments[meta.payments.length - 1]?.createdAt || new Date().toISOString(),
+              history: meta.payments,
+            };
+          }
+        } catch { /* ignore */ }
+      }
+      if (Object.keys(lotPayUpdates).length > 0) {
+        setPaymentsMap((prev) => {
+          const merged = { ...prev };
+          for (const [k, v] of Object.entries(lotPayUpdates)) {
+            const curH = Array.isArray(merged[k]?.history) ? merged[k].history! : [];
+            const sbH = Array.isArray(v.history) ? v.history : [];
+            const mapById = new Map<string, PaymentTx>();
+            for (const tx of sbH) mapById.set(tx.id, tx);
+            for (const tx of curH) mapById.set(tx.id, tx);
+            const combined = Array.from(mapById.values());
+            const sum = combined.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+            merged[k] = {
+              ...merged[k],
+              daTraMoc: Math.max(sum, Number(merged[k]?.daTraMoc) || 0),
+              daTraNhuom: merged[k]?.daTraNhuom || 0,
+              history: combined,
+              updatedAt: v.updatedAt,
+            };
+          }
+          try {
+            localStorage.setItem("mimin_moc_ncc_payments_v1", JSON.stringify(merged));
+          } catch { /* ignore */ }
+          return merged;
+        });
+      }
     } catch { /* ignore */ }
   }, []);
 
   useEffect(() => { void loadSubmittedLots(); }, [loadSubmittedLots]);
+
+  const masterLotsRaw = useMemo(
+    () => allMocRows.filter((l) => String(l.id || "").startsWith("MOCLOT-")),
+    [allMocRows]
+  );
+  const submittedLots = useMemo(
+    () => allMocRows.filter((l) => !String(l.id || "").startsWith("MOCLOT-")),
+    [allMocRows]
+  );
+
+  const parseMasterLotMeta = (l: LenhDN): {
+    tongCay: number;
+    tongKg: number;
+    giaMuaMoc: number;
+    note: string;
+    rolls: Array<{ stt: number; maCay: string; kg: number }>;
+    vouchers: string[];
+  } => {
+    const raw = String(l.ghi_chu || "");
+    const LOT_PREFIX = "[[MOC_LOT_JSON]]";
+    if (raw.startsWith(LOT_PREFIX)) {
+      try {
+        const p = JSON.parse(raw.slice(LOT_PREFIX.length));
+        return {
+          tongCay: Number(p.tongCay) || Number(l.so_cay_moc) || 0,
+          tongKg: Number(p.tongKg) || Number(l.so_kg_soi) || 0,
+          giaMuaMoc: Number(p.giaMuaMoc) || 0,
+          note: String(p.note || ""),
+          rolls: Array.isArray(p.rolls) ? p.rolls : [],
+          vouchers: Array.isArray(p.vouchers) ? p.vouchers.map(String) : [],
+        };
+      } catch { /* ignore */ }
+    }
+    return {
+      tongCay: Number(l.so_cay_moc) || 0,
+      tongKg: Number(l.so_kg_soi) || 0,
+      giaMuaMoc: 0,
+      note: raw,
+      rolls: [],
+      vouchers: [],
+    };
+  };
+
+  // Build grouped master lot summaries with waves + remaining rolls
+  const masterLotCards = useMemo(() => {
+    return masterLotsRaw.map((ml) => {
+      const lotCode = String(ml.ma_lo_soi || ml.id.replace(/^MOCLOT-/, "")).trim().toUpperCase();
+      const meta = parseMasterLotMeta(ml);
+      const waves = submittedLots
+        .filter((w) => String(w.ma_lo_soi || "").trim().toUpperCase() === lotCode)
+        .sort((a, b) => new Date(a.ngay_tao || 0).getTime() - new Date(b.ngay_tao || 0).getTime());
+
+      const usedRollKeys = new Set<string>();
+      let daXuatCay = 0;
+      let daXuatKg = 0;
+      const colorStats = new Map<string, { mau: string; cay: number; kg: number }>();
+
+      for (const w of waves) {
+        const wMeta = parseCayMocMeta(w.ghi_chu);
+        const wCay = wMeta.cay.length > 0 ? wMeta.cay.length : (Number(w.so_cay_moc) || 0);
+        const wKg = Number(w.so_kg_det_thuc_te) || 0;
+        daXuatCay += wCay;
+        daXuatKg = Math.round((daXuatKg + wKg) * 100) / 100;
+        for (const c of wMeta.cay) usedRollKeys.add(String(c.maCay || "").trim());
+        const mauKey = String(w.mau_nhuom || "Chưa chọn màu").trim();
+        const cur = colorStats.get(mauKey) || { mau: mauKey, cay: 0, kg: 0 };
+        cur.cay += wCay;
+        cur.kg = Math.round((cur.kg + wKg) * 100) / 100;
+        colorStats.set(mauKey, cur);
+      }
+
+      const remainingRolls = meta.rolls.length > 0
+        ? meta.rolls.filter((r) => !usedRollKeys.has(String(r.maCay || "").trim()))
+        : [];
+      const conLaiCay = Math.max(0, meta.tongCay - daXuatCay);
+      const conLaiKg = Math.max(0, Math.round((meta.tongKg - daXuatKg) * 100) / 100);
+      const pct = meta.tongKg > 0 ? Math.min(100, Math.round((daXuatKg / meta.tongKg) * 100)) : 0;
+
+      return {
+        master: ml,
+        lotCode,
+        meta,
+        waves,
+        daXuatCay,
+        daXuatKg,
+        conLaiCay,
+        conLaiKg,
+        remainingRolls,
+        colorStats: Array.from(colorStats.values()),
+        pct,
+      };
+    });
+  }, [masterLotsRaw, submittedLots]);
+
+  const activeLotCard = useMemo(
+    () => (activeLotCode ? masterLotCards.find((c) => c.lotCode === activeLotCode) || null : null),
+    [activeLotCode, masterLotCards]
+  );
+
+  // Preview rolls & kg when allocating next wave in modal
+  const previewWaveSlice = useMemo(() => {
+    if (!activeLotCard) return { rolls: [] as Array<{ stt: number; maCay: string; kg: number }>, cay: 0, kg: 0 };
+    const n = Math.max(0, Math.min(activeLotCard.conLaiCay, parseInt(waveSoCay, 10) || 0));
+    if (activeLotCard.remainingRolls.length >= n && n > 0) {
+      const sliced = activeLotCard.remainingRolls.slice(0, n);
+      const sumKg = Math.round(sliced.reduce((s, r) => s + (Number(r.kg) || 0), 0) * 100) / 100;
+      return { rolls: sliced, cay: sliced.length, kg: sumKg };
+    }
+    const avg = activeLotCard.conLaiCay > 0 ? activeLotCard.conLaiKg / activeLotCard.conLaiCay : 21.25;
+    return { rolls: [], cay: n, kg: Math.round(n * avg * 100) / 100 };
+  }, [activeLotCard, waveSoCay]);
+
   const [nccMocId, setNccMocId] = useState("");
   const [nccMocCustom, setNccMocCustom] = useState("");
   const [nccNhuomId, setNccNhuomId] = useState("");
-  const [maLotMoc, setMaLotMoc] = useState(() => `MOCNCC-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}`);
-  const [tenLoaiVaiMoc, setTenLoaiVaiMoc] = useState("Vải mộc Cá sấu 4 chiều");
+  const [maLotMoc, setMaLotMoc] = useState(() => `MOC-TRUNGHIEU-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}`);
+  const [tenLoaiVaiMoc, setTenLoaiVaiMoc] = useState("Cá sấu poly");
   const [vaiSku, setVaiSku] = useState("");
   const [mauNhuom, setMauNhuom] = useState("");
   const [testMauStatus, setTestMauStatus] = useState<"chua_test" | "dang_test" | "da_test">("chua_test");
-  const [giaMuaMoc, setGiaMuaMoc] = useState<string>("");
+  const [giaMuaMoc, setGiaMuaMoc] = useState<string>("54000");
   const [soCayDuKien, setSoCayDuKien] = useState<string>("");
   const [soKgDuKien, setSoKgDuKien] = useState<string>("");
   const [ghiChu, setGhiChu] = useState("");
@@ -16713,7 +16953,7 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
   const [aiNote, setAiNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
-  const [colorCodesMap, setColorCodesMap] = useState<Record<string, { maMau?: string; maMauPTN?: string }>>(() => {
+  const [colorCodesMap] = useState<Record<string, { maMau?: string; maMauPTN?: string }>>(() => {
     if (typeof window === "undefined") return {};
     try {
       const raw = localStorage.getItem("mimin_kho_vai_color_codes");
@@ -16755,11 +16995,14 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
   }, []);
 
   useEffect(() => {
-    if (!nccNhuomId && nccList.length > 0) {
-      const tt = nccList.find((n: any) => String(n.ten_ncc || "").toLowerCase().includes("thái thành"));
-      if (tt) setNccNhuomId(tt.id);
+    if (nccList.length > 0) {
+      const tt = nccList.find((n: any) => n.ma_ncc === "NCC-004" || String(n.ten_ncc || "").toLowerCase().includes("thái thành"));
+      if (tt) {
+        if (!nccNhuomId) setNccNhuomId(tt.id);
+        if (!nccMocId) setNccMocId(tt.id);
+      }
     }
-  }, [nccList, nccNhuomId]);
+  }, [nccList, nccNhuomId, nccMocId]);
 
   const selectedColorInfo = vaiSku ? (colorCodesMap[vaiSku] || {}) : {};
   const TEST_MAU_LABEL: Record<string, string> = {
@@ -16778,6 +17021,59 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
   );
   const tongKgDisplay = validRollsKg > 0 ? validRollsKg : (parseFloat(soKgDuKien) || 0);
   const tongCayDisplay = validRollsCount > 0 ? validRollsCount : (parseInt(soCayDuKien, 10) || 0);
+
+  const extractGiaMuaMoc = (l: LenhDN): number => {
+    const raw = String(l.ghi_chu || "");
+    const m = raw.match(/Giá mua mộc:\s*([\d.,]+)\s*đ/i);
+    if (!m) return 54000;
+    return Number(m[1].replace(/\./g, "").replace(/,/g, ".")) || 0;
+  };
+  const extractGiaNhuomFromLot = (l: LenhDN): number => {
+    const raw = String(l.ghi_chu || "");
+    const m = raw.match(/Giá nhuộm:\s*([\d.,]+)\s*đ/i);
+    if (m) return Number(m[1].replace(/\./g, "").replace(/,/g, ".")) || 0;
+    const sku = resolveVaiSkuFromNameOrSku("", l.mau_nhuom);
+    return getDonGiaNhuomChuan(sku, l.mau_nhuom, 0);
+  };
+
+  const activeLots = useMemo(
+    () => submittedLots.filter((l) => l.trang_thai !== "Hoan_thanh"),
+    [submittedLots]
+  );
+  const completedLots = useMemo(
+    () => submittedLots.filter((l) => l.trang_thai === "Hoan_thanh"),
+    [submittedLots]
+  );
+
+  const paymentSummary = useMemo(() => {
+    let tongTienMoc = 0;
+    let tongTienNhuom = 0;
+    let tongDaTra = 0;
+    const rows = submittedLots.map((l) => {
+      const kgMoc = Number(l.so_kg_det_thuc_te) || 0;
+      const kgTP = Number(l.so_kg_vai_tp) || 0;
+      const giaMoc = extractGiaMuaMoc(l);
+      const giaNhuom = extractGiaNhuomFromLot(l);
+      const tienMoc = Math.round(kgMoc * giaMoc);
+      const tienNhuom = Math.round((kgTP > 0 ? kgTP : kgMoc) * giaNhuom);
+      const tongCong = tienMoc + tienNhuom;
+      const p = paymentsMap[l.id] || { daTraMoc: 0, daTraNhuom: 0 };
+      const daTra = (Number(p.daTraMoc) || 0) + (Number(p.daTraNhuom) || 0);
+      const conLai = Math.max(0, tongCong - daTra);
+      tongTienMoc += tienMoc;
+      tongTienNhuom += tienNhuom;
+      tongDaTra += daTra;
+      return { l, kgMoc, kgTP, giaMoc, giaNhuom, tienMoc, tienNhuom, tongCong, daTraMoc: Number(p.daTraMoc) || 0, daTraNhuom: Number(p.daTraNhuom) || 0, daTra, conLai };
+    });
+    return {
+      rows,
+      tongTienMoc,
+      tongTienNhuom,
+      tongPhaiTra: tongTienMoc + tongTienNhuom,
+      tongDaTra,
+      tongConLai: Math.max(0, tongTienMoc + tongTienNhuom - tongDaTra),
+    };
+  }, [submittedLots, paymentsMap]);
 
   const persistDrafts = (next: typeof drafts) => {
     setDrafts(next);
@@ -16820,16 +17116,17 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
       : [entry, ...drafts];
     persistDrafts(next);
     setEditingDraftId(null);
-    toast.success(`💾 Đã lưu nháp lô mộc "${entry.maLotMoc}" (${tenNccMoc}). Khi mộc về chỉ cần mở lại & úp ảnh phiếu cân!`);
+    toast.success(`💾 Đã lưu kế hoạch nhuộm lô "${entry.maLotMoc}" (${tenNccMoc}).`);
   };
 
   const loadDraftIntoForm = (d: (typeof drafts)[number]) => {
+    setSubTab("ke_hoach");
     setEditingDraftId(d.id);
     setNccMocId(d.nccMocId || "");
     setNccMocCustom(d.nccMocCustom || "");
     setNccNhuomId(d.nccNhuomId || "");
     setMaLotMoc(d.maLotMoc || "");
-    setTenLoaiVaiMoc(d.tenLoaiVaiMoc || "Vải mộc Cá sấu 4 chiều");
+    setTenLoaiVaiMoc(d.tenLoaiVaiMoc || "Cá sấu poly");
     setVaiSku(d.vaiSku || "");
     setMauNhuom(d.mauNhuom || "");
     setTestMauStatus(d.testMauStatus || "chua_test");
@@ -16840,7 +17137,7 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
     setRolls([{ maCay: "M01", stt: 1, kg: 0 }]);
     setAnhPhieu([]);
     setAiNote("");
-    toast.info(`Đã nạp thông tin lô "${d.maLotMoc}". Anh úp ảnh phiếu cân để AI tự nhập số cây & kg rồi chuyển sang Đã nhận mộc.`);
+    toast.info(`Đã nạp kế hoạch lô "${d.maLotMoc}".`);
   };
 
   const docPhieuAI = async (fileArg?: UploadedFile) => {
@@ -16920,56 +17217,51 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
 
     const pickedNhuom = nccList.find((n: any) => n.id === nccNhuomId || n.ma_ncc === nccNhuomId);
     const now = new Date();
-    const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
-    const rand = String(Math.floor(100 + Math.random() * 899));
-    const lenhId = `IDLSXV-${ymd}-${rand}`;
+    const lotCode = maLotMoc.trim().toUpperCase();
     const giaNum = parseFloat(giaMuaMoc) || 0;
-    const cleanNoteText = [
-      ghiChu.trim(),
-      `[Nhập mộc trực tiếp NCC: ${tenNccMoc}]`,
-      vaiSku ? `[Test màu: ${TEST_MAU_LABEL[testMauStatus]}]` : "",
-      giaNum > 0 ? `[Giá mua mộc: ${giaNum.toLocaleString("vi-VN")}đ/kg]` : "",
-    ].filter(Boolean).join(" ");
-    const noteParts = validRolls.length > 0
-      ? encodeCayMocMeta(validRolls, cleanNoteText)
-      : cleanNoteText;
+    const masterId = `MOCLOT-${lotCode}`;
 
     setSaving(true);
     try {
-      const { error } = await sb.from("lenh_det_nhuom").insert({
-        id: lenhId,
-        ma_lo_soi: maLotMoc.trim().toUpperCase(),
-        ten_soi: tenLoaiVaiMoc.trim() || "Vải mộc NCC",
-        so_kg_soi: 0,
-        so_kg_det_thuc_te: finalKg,
+      // Lưu Lô mộc tổng vào Kho mộc NCC để chia nhiều đợt nhuộm màu
+      const masterMeta = {
+        nccMocId: pickedNccMoc?.id || null,
+        nccMocName: tenNccMoc,
+        nccNhuomId: pickedNhuom?.id || null,
+        nccNhuomName: pickedNhuom?.ten_ncc || tenNccMoc,
+        loaiVai: tenLoaiVaiMoc.trim() || "Cá sấu poly",
+        tongCay: finalCay,
+        tongKg: finalKg,
+        giaMuaMoc: giaNum,
+        note: ghiChu.trim() || `Nhập mộc trực tiếp NCC: ${tenNccMoc}`,
+        rolls: validRolls,
+      };
+      const { error } = await sb.from("lenh_det_nhuom").upsert({
+        id: masterId,
+        ma_lo_soi: lotCode,
+        ten_soi: tenLoaiVaiMoc.trim() || "Cá sấu poly",
+        so_kg_soi: finalKg,
+        so_kg_det_thuc_te: 0,
         so_cay_moc: finalCay,
-        mau_nhuom: mauNhuom.trim() || null,
+        mau_nhuom: null,
         ncc_det_id: pickedNccMoc?.id || null,
         ten_ncc_det: tenNccMoc,
         xuong_det: tenNccMoc,
         ncc_nhuom_id: pickedNhuom?.id || null,
-        ten_ncc_nhuom: pickedNhuom?.ten_ncc || null,
-        xuong_nhuom: pickedNhuom?.ten_ncc || null,
+        ten_ncc_nhuom: pickedNhuom?.ten_ncc || tenNccMoc,
+        xuong_nhuom: pickedNhuom?.ten_ncc || tenNccMoc,
         trang_thai: "Da_det",
         ngay_tao: now.toISOString(),
         ngay_xuat_moc: now.toISOString(),
-        ghi_chu: noteParts,
+        ghi_chu: "[[MOC_LOT_JSON]]" + JSON.stringify(masterMeta),
       });
       if (error) {
-        toast.error(`Lỗi lưu phiếu nhập mộc NCC: ${error.message}`);
+        toast.error(`Lỗi lưu lô mộc NCC: ${error.message}`);
         return;
       }
 
-      if (mauNhuom.trim()) {
-        await sb.from("lenh_nhuom_mau").insert({
-          id: `NM-${ymd}-${rand}`,
-          lenh_id: lenhId,
-          vai_sku: vaiSku || "",
-          ten_mau: mauNhuom.trim(),
-          so_kg_du_kien: finalKg,
-          trang_thai: "ChuaNhuom",
-          ngay_tao: now.toISOString(),
-        });
+      if (anhPhieu.length > 0) {
+        await saveVoucherFiles(masterId, anhPhieu);
       }
 
       if (editingDraftId) {
@@ -16979,437 +17271,3192 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
 
       window.dispatchEvent(new Event("mimin:flow-updated"));
       await loadSubmittedLots();
-      toast.success(`✅ Đã nhập ${finalCay} cây (${finalKg.toLocaleString("vi-VN")} kg) mộc từ NCC "${tenNccMoc}" → Đã chuyển sang Đã nhận mộc!`);
+      toast.success(`✅ Đã nhập lô mộc ${lotCode} (${finalCay} cây · ${finalKg.toLocaleString("vi-VN")} kg) vào Kho mộc! Bấm vào lô để lên từng đợt màu nhuộm.`);
+      setSubTab("kho_moc");
+      setActiveLotCode(lotCode);
       if (onSuccess) onSuccess();
     } finally {
       setSaving(false);
     }
   };
 
+  const handleCreateWaveFromLot = async () => {
+    if (!sb || !activeLotCard) return;
+    if (!waveMauName.trim()) {
+      toast.error("Vui lòng chọn màu cần nhuộm");
+      return;
+    }
+    if (previewWaveSlice.cay <= 0 || previewWaveSlice.kg <= 0) {
+      toast.error("Vui lòng nhập số cây hợp lệ (trong giới hạn số cây mộc còn lại)");
+      return;
+    }
+    setCreatingWave(true);
+    try {
+      const now = new Date();
+      const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
+      const rand = String(Math.floor(100 + Math.random() * 899));
+      const lenhId = `IDLSXV-${ymd}-${rand}`;
+      const waveIdx = activeLotCard.waves.length + 1;
+      const giaNhuomNum = parseFloat(waveGiaNhuom) || getDonGiaNhuomChuan(waveVaiSku, waveMauName, 0);
+      const giaMocNum = activeLotCard.meta.giaMuaMoc || 54000;
+      const cleanNote = [
+        `Đợt ${waveIdx} (${previewWaveSlice.cay} cây ${waveMauName.trim()} = ${previewWaveSlice.kg.toLocaleString("vi-VN")} kg)`,
+        waveGhiChu.trim(),
+        activeLotCard.meta.note ? `· ${activeLotCard.meta.note.split("·")[0].trim()}` : "",
+        `[Nhập mộc trực tiếp NCC: ${activeLotCard.master.ten_ncc_det || "Tân Thai Thành"}]`,
+        giaMocNum > 0 ? `[Giá mua mộc: ${giaMocNum.toLocaleString("vi-VN")}đ/kg]` : "",
+        giaNhuomNum > 0 ? `[Giá nhuộm: ${giaNhuomNum.toLocaleString("vi-VN")}đ/kg]` : "",
+      ].filter(Boolean).join(" ");
+
+      const encodedNote = previewWaveSlice.rolls.length > 0
+        ? encodeCayMocMeta(previewWaveSlice.rolls, cleanNote)
+        : cleanNote;
+
+      const { error } = await sb.from("lenh_det_nhuom").insert({
+        id: lenhId,
+        ma_lo_soi: activeLotCard.lotCode,
+        ten_soi: activeLotCard.master.ten_soi || "Cá sấu poly",
+        so_kg_soi: 0,
+        so_kg_det_thuc_te: previewWaveSlice.kg,
+        so_cay_moc: previewWaveSlice.cay,
+        mau_nhuom: waveMauName.trim(),
+        ncc_det_id: activeLotCard.master.ncc_det_id || null,
+        ten_ncc_det: activeLotCard.master.ten_ncc_det || null,
+        xuong_det: activeLotCard.master.xuong_det || null,
+        ncc_nhuom_id: activeLotCard.master.ncc_nhuom_id || null,
+        ten_ncc_nhuom: activeLotCard.master.ten_ncc_nhuom || null,
+        xuong_nhuom: activeLotCard.master.xuong_nhuom || null,
+        trang_thai: "Dang_nhuom",
+        ngay_tao: now.toISOString(),
+        ngay_xuat_moc: now.toISOString(),
+        ghi_chu: encodedNote,
+      });
+      if (error) {
+        toast.error(`Lỗi tạo đợt nhuộm: ${error.message}`);
+        return;
+      }
+
+      await sb.from("lenh_nhuom_mau").insert({
+        id: `NM-${ymd}-${rand}`,
+        lenh_id: lenhId,
+        vai_sku: waveVaiSku || "",
+        ten_mau: waveMauName.trim(),
+        so_kg_du_kien: previewWaveSlice.kg,
+        gia_nhuom: giaNhuomNum,
+        trang_thai: "ChuaNhuom",
+        ngay_tao: now.toISOString(),
+      });
+
+      toast.success(`🎨 Đã tạo đợt ${waveIdx}: ${previewWaveSlice.cay} cây ${waveMauName.trim()} (${previewWaveSlice.kg.toLocaleString("vi-VN")} kg)!`);
+      setWaveVaiSku("");
+      setWaveMauName("");
+      setWaveGiaNhuom("");
+      setWaveGhiChu("");
+      await loadSubmittedLots();
+    } finally {
+      setCreatingWave(false);
+    }
+  };
+
+  const handleConfirmCompleteLot = async () => {
+    if (!sb || !completeModalLot) return;
+    const kgTP = parseFloat(completeKgTP) || Number(completeModalLot.so_kg_det_thuc_te) || 0;
+    const giaNhuom = parseFloat(completeGiaNhuom) || 0;
+    setCompleting(true);
+    try {
+      const meta = parseCayMocMeta(completeModalLot.ghi_chu);
+      const nextNote = [
+        (meta.note || "").replace(/\[Giá nhuộm:[^\]]*\]/g, "").trim(),
+        giaNhuom > 0 ? `[Giá nhuộm: ${giaNhuom.toLocaleString("vi-VN")}đ/kg]` : "",
+      ].filter(Boolean).join(" ");
+      const encoded = meta.cay.length > 0 ? encodeCayMocMeta(meta.cay, nextNote, meta.kyXuat) : nextNote;
+      const { error } = await sb
+        .from("lenh_det_nhuom")
+        .update({
+          trang_thai: "Hoan_thanh",
+          so_kg_vai_tp: kgTP,
+          ghi_chu: encoded,
+        })
+        .eq("id", completeModalLot.id);
+      if (error) {
+        toast.error(`Lỗi hoàn thành đơn: ${error.message}`);
+        return;
+      }
+      await sb
+        .from("lenh_nhuom_mau")
+        .update({
+          trang_thai: "HoanThanh",
+          so_kg_thuc_te: kgTP,
+          ...(giaNhuom > 0 ? { gia_nhuom: giaNhuom } : {}),
+        })
+        .eq("lenh_id", completeModalLot.id);
+      toast.success(`✅ Đã hoàn thành đơn ${completeModalLot.id} (${kgTP.toLocaleString("vi-VN")} kg vải TP)!`);
+      setCompleteModalLot(null);
+      await loadSubmittedLots();
+    } finally {
+      setCompleting(false);
+    }
+  };
+
+  const [payLotFilter, setPayLotFilter] = useState<string>("all");
+  const [bulkPayModal, setBulkPayModal] = useState<{
+    mode: "moc" | "nhuom";
+    items: Array<{
+      id: string;
+      code: string;
+      subLabel: string;
+      partner: string;
+      tongTien: number;
+      daTra: number;
+      conLai: number;
+    }>;
+  } | null>(null);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
+  const [bulkPayAmount, setBulkPayAmount] = useState<string>("");
+  const [bulkPayMethod, setBulkPayMethod] = useState<"CK" | "TM">("CK");
+  const [bulkPayDate, setBulkPayDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [bulkPayNote, setBulkPayNote] = useState<string>("");
+  const [bulkXuatHoaDon, setBulkXuatHoaDon] = useState<boolean>(false);
+  const [bulkVatPct, setBulkVatPct] = useState<number>(8);
+  const [bulkPayReceipt, setBulkPayReceipt] = useState<{
+    title: string;
+    code: string;
+    subCode?: string;
+    partner: string;
+    tongTien: number;
+    daTraTruoc: number;
+    traDotNay: number;
+    conLai: number;
+    date: string;
+    method: "CK" | "TM";
+    note?: string;
+    xuatHoaDon?: boolean;
+    vatPct?: number;
+  } | null>(null);
+
+  const openCreateMocPaymentModal = () => {
+    const items = masterLotCards.map((c) => {
+      const giaMoc = c.meta.giaMuaMoc || 54000;
+      const tongTien = Math.round(c.meta.tongKg * giaMoc);
+      const daTra = Number(paymentsMap[`MOCLOT_PAY_${c.lotCode}`]?.daTraMoc) || 0;
+      const conLai = Math.max(0, tongTien - daTra);
+      return {
+        id: c.lotCode,
+        code: c.lotCode,
+        subLabel: `${c.meta.tongKg.toLocaleString("vi-VN")} kg (${c.meta.tongCay} cây)`,
+        partner: c.master.ten_ncc_det || "NCC Mộc",
+        tongTien,
+        daTra,
+        conLai,
+      };
+    });
+    const unpaid = items.filter((i) => i.conLai > 0);
+    const initialIds = (unpaid.length > 0 ? unpaid : items).map((i) => i.id);
+    const sumCon = (unpaid.length > 0 ? unpaid : items).reduce((s, i) => s + i.conLai, 0);
+    setBulkSelectedIds(initialIds);
+    setBulkPayAmount(sumCon > 0 ? String(sumCon) : "");
+    setBulkPayMethod("CK");
+    setBulkPayDate(new Date().toISOString().slice(0, 10));
+    setBulkPayNote("");
+    setBulkPayReceipt(null);
+    setBulkPayModal({ mode: "moc", items });
+  };
+
+  const openCreateNhuomPaymentModal = (targetRows: typeof paymentSummary.rows) => {
+    const items = targetRows.map((r) => {
+      const conLai = Math.max(0, r.tienNhuom - r.daTraNhuom);
+      return {
+        id: r.l.id,
+        code: r.l.id,
+        subLabel: `${r.l.ma_lo_soi || "—"} · ${r.l.mau_nhuom || "—"}`,
+        partner: r.l.ten_ncc_nhuom || r.l.xuong_nhuom || "Xưởng nhuộm",
+        tongTien: r.tienNhuom,
+        daTra: r.daTraNhuom,
+        conLai,
+      };
+    });
+    const unpaid = items.filter((i) => i.conLai > 0);
+    const initialIds = (unpaid.length > 0 ? unpaid : items).map((i) => i.id);
+    const sumCon = (unpaid.length > 0 ? unpaid : items).reduce((s, i) => s + i.conLai, 0);
+    setBulkSelectedIds(initialIds);
+    setBulkPayAmount(sumCon > 0 ? String(sumCon) : "");
+    setBulkPayMethod("CK");
+    setBulkPayDate(new Date().toISOString().slice(0, 10));
+    setBulkPayNote("");
+    setBulkPayReceipt(null);
+    setBulkPayModal({ mode: "nhuom", items });
+  };
+
+  const handleConfirmBulkPayment = () => {
+    if (!bulkPayModal) return;
+    const selectedItems = bulkPayModal.items.filter((i) => bulkSelectedIds.includes(i.id) && i.conLai > 0);
+    if (selectedItems.length === 0) {
+      toast.error("Vui lòng chọn ít nhất 1 lô/lệnh còn công nợ để thanh toán.");
+      return;
+    }
+    const rawAmt = Math.round(Number(String(bulkPayAmount).replace(/[^0-9.]/g, "")) || 0);
+    if (rawAmt <= 0) {
+      toast.error("Vui lòng nhập số tiền thanh toán (> 0).");
+      return;
+    }
+    const totalConTruoc = selectedItems.reduce((s, i) => s + i.conLai, 0);
+    const totalTong = selectedItems.reduce((s, i) => s + i.tongTien, 0);
+    const totalDaTraTruoc = selectedItems.reduce((s, i) => s + i.daTra, 0);
+    const payTotal = Math.min(rawAmt, totalConTruoc);
+    let remainingToAllocate = payTotal;
+    const nowIso = new Date().toISOString();
+    const dateStr = bulkPayDate || nowIso.slice(0, 10);
+    const next = { ...paymentsMap };
+    const paidCodes: string[] = [];
+
+    for (const item of selectedItems) {
+      if (remainingToAllocate <= 0) break;
+      const alloc = Math.min(item.conLai, remainingToAllocate);
+      remainingToAllocate -= alloc;
+      paidCodes.push(item.code);
+
+      if (bulkPayModal.mode === "moc") {
+        const key = `MOCLOT_PAY_${item.code}`;
+        const cur = next[key] || { daTraMoc: 0, daTraNhuom: 0, history: [] };
+        const curH = Array.isArray(cur.history) ? cur.history : [];
+        const tx: PaymentTx = {
+          id: `TX-${Date.now()}-${item.code}-${Math.random().toString(36).slice(2, 5)}`,
+          amount: alloc,
+          date: dateStr,
+          method: bulkPayMethod,
+          note: bulkPayNote.trim() || "Tạo thanh toán tiền mộc",
+          createdAt: nowIso,
+          xuatHoaDon: bulkXuatHoaDon,
+          vatPct: bulkXuatHoaDon ? bulkVatPct : 0,
+        };
+        const nextH = [...curH, tx];
+        next[key] = {
+          ...cur,
+          daTraMoc: (Number(cur.daTraMoc) || 0) + alloc,
+          updatedAt: nowIso,
+          history: nextH,
+        };
+        void syncMocLotPaymentsToSb(item.code, nextH);
+      } else {
+        const cur = next[item.id] || { daTraMoc: 0, daTraNhuom: 0, nhuomHistory: [] };
+        const curH = Array.isArray(cur.nhuomHistory) ? cur.nhuomHistory : [];
+        const tx: PaymentTx = {
+          id: `TXN-${Date.now()}-${item.id.slice(-6)}-${Math.random().toString(36).slice(2, 5)}`,
+          amount: alloc,
+          date: dateStr,
+          method: bulkPayMethod,
+          note: bulkPayNote.trim() || "Tạo thanh toán công nợ nhuộm",
+          createdAt: nowIso,
+          xuatHoaDon: bulkXuatHoaDon,
+          vatPct: bulkXuatHoaDon ? bulkVatPct : 0,
+        };
+        next[item.id] = {
+          ...cur,
+          daTraNhuom: (Number(cur.daTraNhuom) || 0) + alloc,
+          updatedAt: nowIso,
+          nhuomHistory: [...curH, tx],
+        };
+      }
+    }
+
+    persistPayments(next);
+    const conLaiSau = Math.max(0, totalConTruoc - payTotal);
+    const nextReceipt = {
+      title: bulkPayModal.mode === "moc" ? "PHIẾU THANH TOÁN TIỀN MỘC" : "PHIẾU THANH TOÁN GIA CÔNG NHUỘM",
+      code: paidCodes.join(", "),
+      partner: Array.from(new Set(selectedItems.map((i) => i.partner))).join(" · "),
+      tongTien: totalTong,
+      daTraTruoc: totalDaTraTruoc,
+      traDotNay: payTotal,
+      conLai: conLaiSau,
+      date: dateStr,
+      method: bulkPayMethod,
+      note: bulkPayNote.trim() || `Thanh toán ${paidCodes.length} mục`,
+      xuatHoaDon: bulkXuatHoaDon,
+      vatPct: bulkXuatHoaDon ? bulkVatPct : 0,
+    };
+    setBulkPayReceipt(nextReceipt);
+    toast.success(`✅ Đã xác nhận thanh toán ${payTotal.toLocaleString("vi-VN")}đ! Còn lại: ${conLaiSau.toLocaleString("vi-VN")}đ`);
+    printPaymentReceipt(nextReceipt);
+  };
+  const [mocLotPayModal, setMocLotPayModal] = useState<{ lotCode: string; tenNcc: string; tongTien: number; tongKg: number; giaMoc: number } | null>(null);
+  const [mocLotPayInput, setMocLotPayInput] = useState<string>("");
+  const [mocLotPayDate, setMocLotPayDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [mocLotPayMethod, setMocLotPayMethod] = useState<"CK" | "TM">("CK");
+  const [mocLotPayNote, setMocLotPayNote] = useState<string>("");
+  const [mocXuatHoaDon, setMocXuatHoaDon] = useState<boolean>(false);
+  const [mocVatPct, setMocVatPct] = useState<number>(8);
+  const [expandedMocPayLot, setExpandedMocPayLot] = useState<string | null>(null);
+
+  const [lastMocReceipt, setLastMocReceipt] = useState<{
+    title: string;
+    code: string;
+    subCode?: string;
+    partner: string;
+    tongTien: number;
+    daTraTruoc: number;
+    traDotNay: number;
+    conLai: number;
+    date: string;
+    method: "CK" | "TM";
+    note?: string;
+    xuatHoaDon?: boolean;
+    vatPct?: number;
+  } | null>(null);
+
+  const [nhuomPayInput, setNhuomPayInput] = useState<string>("");
+  const [nhuomPayDate, setNhuomPayDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [nhuomPayMethod, setNhuomPayMethod] = useState<"CK" | "TM">("CK");
+  const [nhuomPayNote, setNhuomPayNote] = useState<string>("");
+  const [nhuomXuatHoaDon, setNhuomXuatHoaDon] = useState<boolean>(false);
+  const [nhuomVatPct, setNhuomVatPct] = useState<number>(8);
+  const [lastNhuomReceipt, setLastNhuomReceipt] = useState<{
+    title: string;
+    code: string;
+    subCode?: string;
+    partner: string;
+    tongTien: number;
+    daTraTruoc: number;
+    traDotNay: number;
+    conLai: number;
+    date: string;
+    method: "CK" | "TM";
+    note?: string;
+    xuatHoaDon?: boolean;
+    vatPct?: number;
+  } | null>(null);
+
+  const syncMocLotPaymentsToSb = async (lotCode: string, history: PaymentTx[]) => {
+    if (!sb) return;
+    const masterRow = masterLotsRaw.find(
+      (ml) => String(ml.ma_lo_soi || ml.id.replace(/^MOCLOT-/, "")).trim().toUpperCase() === lotCode.trim().toUpperCase()
+    );
+    if (!masterRow) return;
+    const PREFIX = "[[MOC_LOT_JSON]]";
+    const raw = String(masterRow.ghi_chu || "");
+    if (!raw.startsWith(PREFIX)) return;
+    try {
+      const meta = JSON.parse(raw.slice(PREFIX.length));
+      meta.payments = history;
+      await sb.from("lenh_det_nhuom").update({ ghi_chu: PREFIX + JSON.stringify(meta) }).eq("id", masterRow.id);
+    } catch { /* ignore */ }
+  };
+
+  const printPaymentReceipt = (rc: {
+    title: string;
+    code: string;
+    subCode?: string;
+    partner: string;
+    tongTien: number;
+    daTraTruoc: number;
+    traDotNay: number;
+    conLai: number;
+    date: string;
+    method: "CK" | "TM";
+    note?: string;
+    xuatHoaDon?: boolean;
+    vatPct?: number;
+  }) => {
+    const win = window.open("", "_blank", "width=860,height=780");
+    if (!win) {
+      toast.error("Trình duyệt đang chặn cửa sổ in. Vui lòng cho phép popup.");
+      return;
+    }
+    const methodLabel = rc.method === "TM" ? "Tiền mặt (TM)" : "Chuyển khoản (CK)";
+    const nccInfo: any = nccList.find((n: any) =>
+      String(n.ten_ncc || "").toLowerCase().includes(rc.partner.toLowerCase().slice(0, 12)) ||
+      rc.partner.toLowerCase().includes(String(n.ten_ncc || "").toLowerCase().slice(0, 12))
+    );
+    const vatPctNum = rc.xuatHoaDon ? (Number(rc.vatPct) || 0) : 0;
+    const vatMoney = rc.xuatHoaDon && vatPctNum > 0 ? Math.round((rc.traDotNay * vatPctNum) / 100) : 0;
+    const totalWithVat = rc.traDotNay + vatMoney;
+    const invoiceStatusHtml = rc.xuatHoaDon
+      ? `<span style="display:inline-block;background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:6px;padding:2px 8px;font-weight:800;">✅ CÓ XUẤT HOÁ ĐƠN VAT${vatPctNum > 0 ? ` (${vatPctNum}% = +${vatMoney.toLocaleString("vi-VN")}đ)` : ""}</span>`
+      : `<span style="color:#64748b;">Không xuất hoá đơn</span>`;
+
+    const html = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>${rc.title} - ${rc.code}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #0f172a; }
+  .box { max-width: 780px; margin: 0 auto; border: 2px solid #0f172a; border-radius: 12px; padding: 22px; }
+  .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #cbd5e1; padding-bottom: 12px; margin-bottom: 14px; gap: 16px; }
+  .brand { font-size: 16px; font-weight: 900; color: #0f172a; text-transform: uppercase; }
+  .title { font-size: 20px; font-weight: 900; text-align: center; margin: 8px 0 14px; color: #92400e; text-transform: uppercase; }
+  .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .party { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; font-size: 12px; line-height: 1.5; }
+  .party-title { font-size: 11px; font-weight: 800; text-transform: uppercase; color: #0f766e; margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { border: 1px solid #cbd5e1; padding: 8px 12px; font-size: 13px; text-align: left; }
+  th { background: #f8fafc; width: 44%; color: #475569; }
+  .num { font-weight: 800; text-align: right; font-family: monospace; font-size: 14px; }
+  .remain { background: #fef2f2; color: #b91c1c; font-size: 16px; }
+  .paidNow { background: #ecfdf5; color: #047857; font-size: 15px; }
+  .sigs { display: flex; justify-content: space-between; margin-top: 28px; text-align: center; font-size: 12px; }
+  .sigs > div { width: 31%; }
+  .sigs b { display: block; margin-bottom: 52px; }
+  @media print { body { padding: 0; } .no-print { display: none; } }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="hdr">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <img src="${window.location.origin}/company/logo-polomimin.jpg" style="width:52px;height:52px;border-radius:10px;object-fit:cover;border:1px solid #cbd5e1;" />
+        <div>
+          <div class="brand">CÔNG TY TNHH DỆT MAY GIÀU SANG (POLOMIMIN)</div>
+          <div style="font-size:11px;color:#334155;margin-top:2px;">MST: <b>0318507560</b> · ĐT: <b>0774480916</b> · Ký hiệu HĐ: <b>1C26MTS</b></div>
+          <div style="font-size:11px;color:#475569;">ĐC: 13/4E2, ấp 3, Đường Xuân Thới Sơn 19, Xã Xuân Thới Sơn, TP.HCM</div>
+        </div>
+      </div>
+      <div style="text-align:right;font-size:12px;white-space:nowrap;">
+        <div><b>Số phiếu:</b> PT-${rc.date.replace(/-/g, "")}</div>
+        <div><b>Ngày lập:</b> ${rc.date}</div>
+        <div><b>Hình thức:</b> ${methodLabel}</div>
+      </div>
+    </div>
+
+    <div class="title">${rc.title}</div>
+
+    <div class="parties">
+      <div class="party">
+        <div class="party-title">🏢 Bên thanh toán (Công ty)</div>
+        <div><b>CÔNG TY TNHH DỆT MAY GIÀU SANG</b></div>
+        <div>MST: <b>0318507560</b> · ĐT: <b>0774480916</b></div>
+        <div>ĐC: 13/4E2, ấp 3, Đường Xuân Thới Sơn 19, Xã Xuân Thới Sơn, TP.HCM</div>
+        <div>Thương hiệu: <b>POLOMIMIN</b> · ĐDPL: <b>HỒ MINH SANG</b></div>
+      </div>
+      <div class="party">
+        <div class="party-title">🏭 Bên nhận tiền (NCC / Xưởng)</div>
+        <div><b>${rc.partner}</b></div>
+        ${nccInfo?.mst ? `<div>MST: <b>${nccInfo.mst}</b></div>` : ""}
+        ${nccInfo?.sdt || nccInfo?.dien_thoai ? `<div>ĐT: <b>${nccInfo.sdt || nccInfo.dien_thoai}</b></div>` : ""}
+        ${nccInfo?.dia_chi ? `<div>ĐC: ${nccInfo.dia_chi}</div>` : ""}
+        ${nccInfo?.so_tai_khoan ? `<div>STK: <b>${nccInfo.so_tai_khoan}</b>${nccInfo.ngan_hang ? ` (${nccInfo.ngan_hang})` : ""}</div>` : ""}
+      </div>
+    </div>
+
+    <table>
+      <tr><th>Mã lô / Mã lệnh thanh toán</th><td><b>${rc.code}</b>${rc.subCode ? ` (${rc.subCode})` : ""}</td></tr>
+      <tr><th>Tổng giá trị công nợ</th><td class="num">${rc.tongTien.toLocaleString("vi-VN")}đ</td></tr>
+      <tr><th>Đã thanh toán các đợt trước</th><td class="num">${rc.daTraTruoc.toLocaleString("vi-VN")}đ</td></tr>
+      <tr><th>Số tiền trừ công nợ đợt này (${methodLabel})</th><td class="num paidNow">-${rc.traDotNay.toLocaleString("vi-VN")}đ</td></tr>
+      <tr><th>Xuất hoá đơn VAT</th><td>${invoiceStatusHtml}</td></tr>
+      ${rc.xuatHoaDon && vatPctNum > 0 ? `<tr><th>Tổng tiền thực chi gồm VAT (${vatPctNum}%)</th><td class="num" style="color:#0f766e;">${totalWithVat.toLocaleString("vi-VN")}đ</td></tr>` : ""}
+      <tr><th>Số tiền công nợ còn lại phải trả</th><td class="num remain">${rc.conLai.toLocaleString("vi-VN")}đ</td></tr>
+      <tr><th>Ghi chú</th><td>${rc.note || "—"}</td></tr>
+    </table>
+
+    <div class="sigs">
+      <div><b>Người lập phiếu</b>(Ký, ghi rõ họ tên)</div>
+      <div><b>Kế toán / Giám đốc</b>(Ký, duyệt chi)</div>
+      <div><b>Người nhận tiền / NCC</b>(Ký, ghi rõ họ tên)</div>
+    </div>
+  </div>
+  <div class="no-print" style="text-align:center;margin-top:16px;">
+    <button onclick="window.print()" style="padding:10px 22px;font-weight:bold;background:#d97706;color:#fff;border:none;border-radius:8px;cursor:pointer;">🖨️ In phiếu ngay</button>
+  </div>
+</body>
+</html>`;
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    setTimeout(() => { try { win.print(); } catch { /* ignore */ } }, 350);
+  };
+
+  const printMasterLotSlip = (card: (typeof masterLotCards)[number]) => {
+    const win = window.open("", "_blank", "width=900,height=780");
+    if (!win) {
+      toast.error("Trình duyệt đang chặn cửa sổ in. Vui lòng cho phép popup.");
+      return;
+    }
+    const wavesRows = card.waves
+      .map((w, i) => {
+        const kgM = Number(w.so_kg_det_thuc_te) || 0;
+        const kgT = Number(w.so_kg_vai_tp) || 0;
+        return `<tr>
+          <td style="text-align:center;">${i + 1}</td>
+          <td><b>${w.id}</b></td>
+          <td><b>${w.mau_nhuom || "—"}</b></td>
+          <td style="text-align:right;">${w.so_cay_moc || 0} cây</td>
+          <td style="text-align:right;">${kgM.toLocaleString("vi-VN")} kg</td>
+          <td style="text-align:right;">${kgT > 0 ? kgT.toLocaleString("vi-VN") + " kg" : "—"}</td>
+          <td style="text-align:center;">${w.trang_thai === "Hoan_thanh" ? "Hoàn thành" : "Đang nhuộm"}</td>
+        </tr>`;
+      })
+      .join("");
+    const vouchersHtml = card.meta.vouchers.length
+      ? `<div style="margin-top:16px;">
+          <div style="font-weight:800;font-size:13px;margin-bottom:8px;">📄 ẢNH CHỨNG TỪ NCC MỘC (${card.meta.vouchers.length} ảnh)</div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;">
+            ${card.meta.vouchers.map((v, idx) => `<div style="border:1px solid #cbd5e1;border-radius:8px;padding:4px;"><img src="${window.location.origin}${v.startsWith("/") ? v : "/" + v}" style="width:100%;max-height:320px;object-fit:contain;" /><div style="text-align:center;font-size:11px;color:#475569;margin-top:4px;">Chứng từ ${idx + 1}</div></div>`).join("")}
+          </div>
+        </div>`
+      : "";
+    const html = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>Phiếu chi tiết lô mộc ${card.lotCode}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #0f172a; }
+  .box { max-width: 840px; margin: 0 auto; border: 2px solid #0f172a; border-radius: 12px; padding: 20px; }
+  h2 { margin: 0 0 4px; font-size: 18px; color: #115e59; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+  th, td { border: 1px solid #cbd5e1; padding: 7px 9px; }
+  th { background: #f1f5f9; text-align: left; }
+  @media print { body { padding: 0; } .no-print { display: none; } }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #cbd5e1;padding-bottom:10px;">
+      <div>
+        <h2>PHIẾU CHI TIẾT LÔ MỘC NCC — ${card.lotCode}</h2>
+        <div style="font-size:12px;color:#334155;">Loại vải: <b>${card.master.ten_soi || "Cá sấu poly"}</b> · NCC: <b>${card.master.ten_ncc_det || "—"}</b></div>
+        ${card.meta.note ? `<div style="font-size:12px;color:#92400e;margin-top:4px;">📝 ${card.meta.note}</div>` : ""}
+      </div>
+      <div style="text-align:right;font-size:12px;">
+        <div><b>Tổng nhập:</b> ${card.meta.tongCay} cây · ${card.meta.tongKg.toLocaleString("vi-VN")} kg</div>
+        <div><b>Đã xuất nhuộm:</b> ${card.daXuatCay} cây · ${card.daXuatKg.toLocaleString("vi-VN")} kg</div>
+        <div><b>Còn lại:</b> ${card.conLaiCay} cây · ${card.conLaiKg.toLocaleString("vi-VN")} kg</div>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="text-align:center;">Đợt</th>
+          <th>Mã lệnh</th>
+          <th>Màu nhuộm</th>
+          <th style="text-align:right;">Số cây</th>
+          <th style="text-align:right;">Kg mộc vào</th>
+          <th style="text-align:right;">Kg TP ra</th>
+          <th style="text-align:center;">Trạng thái</th>
+        </tr>
+      </thead>
+      <tbody>${wavesRows}</tbody>
+    </table>
+    ${vouchersHtml}
+  </div>
+  <div class="no-print" style="text-align:center;margin-top:14px;">
+    <button onclick="window.print()" style="padding:10px 22px;font-weight:bold;background:#0f766e;color:#fff;border:none;border-radius:8px;cursor:pointer;">🖨️ In phiếu ngay</button>
+  </div>
+</body>
+</html>`;
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    setTimeout(() => { try { win.print(); } catch { /* ignore */ } }, 400);
+  };
+
+  const shareMasterLotZalo = async (card: (typeof masterLotCards)[number]) => {
+    const colorLines = card.colorStats
+      .map((c) => `• ${c.mau}: ${c.cay} cây (${c.kg.toLocaleString("vi-VN")} kg)`)
+      .join("\n");
+    const msg = [
+      `📦 LÔ MỘC NCC: ${card.lotCode}`,
+      `🏭 NCC: ${card.master.ten_ncc_det || "—"}`,
+      `🧵 Vải: ${card.master.ten_soi || "Cá sấu poly"}`,
+      `📊 Tổng nhập: ${card.meta.tongCay} cây · ${card.meta.tongKg.toLocaleString("vi-VN")} kg`,
+      `🎨 Đã xuất nhuộm: ${card.daXuatCay} cây · ${card.daXuatKg.toLocaleString("vi-VN")} kg (${card.waves.length} đợt)`,
+      `📦 Còn lại: ${card.conLaiCay} cây · ${card.conLaiKg.toLocaleString("vi-VN")} kg`,
+      colorLines ? `Màu đã chia:\n${colorLines}` : "",
+      card.meta.note ? `📝 ${card.meta.note}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(msg);
+      toast.success("💬 Đã copy thông tin lô mộc! Đang mở Zalo để anh dán gửi nhóm...");
+    } catch {
+      toast.info("Đang mở Zalo...");
+    }
+    window.open("https://zalo.me/g/oiillt3pdvnmbui6z2xd", "_blank", "noopener,noreferrer");
+  };
+
+  const handleExportMocExcel = (rows: Array<{ card: any; giaMoc: number; tongTien: number; daTra: number; conLai: number; history: PaymentTx[] }>) => {
+    const data = rows.map((r, idx) => ({
+      STT: idx + 1,
+      "Mã lô mộc": r.card.lotCode,
+      "NCC mộc": r.card.master.ten_ncc_det || "—",
+      "Số cây": r.card.meta.tongCay,
+      "Tổng kg": r.card.meta.tongKg,
+      "Đơn giá (đ/kg)": r.giaMoc,
+      "Thành tiền mộc (đ)": r.tongTien,
+      "Đã thanh toán (đ)": r.daTra,
+      "Còn lại phải trả (đ)": r.conLai,
+      "Số lần trả": r.history.length,
+      "Ghi chú": r.card.meta.note || "",
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "ThanhToanTienMoc");
+    XLSX.writeFile(wb, `Thanh_toan_tien_moc_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast.success("📥 Đã tải xuống file Excel thanh toán tiền mộc!");
+  };
+
+  const handleExportNhuomExcel = (rows: typeof paymentSummary.rows) => {
+    const data = rows.map((r, idx) => {
+      const conNhuom = Math.max(0, r.tienNhuom - r.daTraNhuom);
+      return {
+        STT: idx + 1,
+        "Mã lệnh": r.l.id,
+        "Lô mộc": r.l.ma_lo_soi || "—",
+        "Xưởng nhuộm": r.l.ten_ncc_nhuom || r.l.xuong_nhuom || "—",
+        "Màu nhuộm": r.l.mau_nhuom || "—",
+        "Số cây": r.l.so_cay_moc || 0,
+        "Kg tính tiền": r.kgTP > 0 ? r.kgTP : r.kgMoc,
+        "Đơn giá nhuộm (đ/kg)": r.giaNhuom,
+        "Tiền nhuộm (đ)": r.tienNhuom,
+        "Đã thanh toán (đ)": r.daTraNhuom,
+        "Còn lại (đ)": conNhuom,
+        "Trạng thái": conNhuom <= 0 ? "Đã trả đủ" : "Còn công nợ",
+      };
+    });
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "CongNoNhuom");
+    XLSX.writeFile(wb, `Cong_no_nhuom_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast.success("📥 Đã tải xuống file Excel công nợ nhuộm!");
+  };
+
+  const handleAddNhuomInstallment = (targetLot: LenhDN, tongTienNhuom: number) => {
+    const amount = Math.round(Number(String(nhuomPayInput).replace(/[^0-9.]/g, "")) || 0);
+    if (amount <= 0) {
+      toast.error("Vui lòng nhập số tiền thanh toán nhuộm (> 0)");
+      return;
+    }
+    const cur = paymentsMap[targetLot.id] || { daTraMoc: 0, daTraNhuom: 0, nhuomHistory: [] };
+    const curDaTraTruoc = Number(cur.daTraNhuom) || 0;
+    const curHistory = Array.isArray(cur.nhuomHistory) ? cur.nhuomHistory : [];
+    const tx: PaymentTx = {
+      id: `TXN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      amount,
+      date: nhuomPayDate || new Date().toISOString().slice(0, 10),
+      method: nhuomPayMethod,
+      note: nhuomPayNote.trim() || `Đợt ${curHistory.length + 1}`,
+      createdAt: new Date().toISOString(),
+      xuatHoaDon: nhuomXuatHoaDon,
+      vatPct: nhuomXuatHoaDon ? nhuomVatPct : 0,
+    };
+    const nextDaTra = curDaTraTruoc + amount;
+    const conLaiSau = Math.max(0, tongTienNhuom - nextDaTra);
+    const next = {
+      ...paymentsMap,
+      [targetLot.id]: {
+        ...cur,
+        daTraNhuom: nextDaTra,
+        updatedAt: tx.createdAt,
+        nhuomHistory: [...curHistory, tx],
+      },
+    };
+    persistPayments(next);
+    setLastNhuomReceipt({
+      title: "PHIẾU THANH TOÁN GIA CÔNG NHUỘM",
+      code: targetLot.id,
+      subCode: targetLot.ma_lo_soi || undefined,
+      partner: targetLot.ten_ncc_nhuom || targetLot.xuong_nhuom || "Xưởng nhuộm",
+      tongTien: tongTienNhuom,
+      daTraTruoc: curDaTraTruoc,
+      traDotNay: amount,
+      conLai: conLaiSau,
+      date: tx.date,
+      method: tx.method,
+      note: tx.note,
+      xuatHoaDon: tx.xuatHoaDon,
+      vatPct: tx.vatPct,
+    });
+    toast.success(`🎨 Đã thanh toán ${amount.toLocaleString("vi-VN")}đ cho lệnh ${targetLot.id} (Còn lại: ${conLaiSau.toLocaleString("vi-VN")}đ)`);
+    setNhuomPayInput("");
+    setNhuomPayNote("");
+  };
+
+  const handleDeleteNhuomInstallment = (lotId: string, txId: string) => {
+    const cur = paymentsMap[lotId];
+    if (!cur || !Array.isArray(cur.nhuomHistory)) return;
+    const target = cur.nhuomHistory.find((t) => t.id === txId);
+    if (!target) return;
+    if (!window.confirm(`Xoá đợt thanh toán ${target.amount.toLocaleString("vi-VN")}đ ngày ${target.date}?`)) return;
+    const nextHistory = cur.nhuomHistory.filter((t) => t.id !== txId);
+    const nextDaTra = Math.max(0, (Number(cur.daTraNhuom) || 0) - target.amount);
+    persistPayments({
+      ...paymentsMap,
+      [lotId]: {
+        ...cur,
+        daTraNhuom: nextDaTra,
+        updatedAt: new Date().toISOString(),
+        nhuomHistory: nextHistory,
+      },
+    });
+    toast.success(`Đã hoàn lại ${target.amount.toLocaleString("vi-VN")}đ vào công nợ nhuộm ${lotId}`);
+  };
+
+  const handleAddMocLotInstallment = () => {
+    if (!mocLotPayModal) return;
+    const amount = Math.round(Number(String(mocLotPayInput).replace(/[^0-9.]/g, "")) || 0);
+    if (amount <= 0) {
+      toast.error("Vui lòng nhập số tiền thanh toán đợt này (> 0)");
+      return;
+    }
+    const key = `MOCLOT_PAY_${mocLotPayModal.lotCode}`;
+    const cur = paymentsMap[key] || { daTraMoc: 0, daTraNhuom: 0, history: [] };
+    const curHistory = Array.isArray(cur.history) ? cur.history : [];
+    const tx: PaymentTx = {
+      id: `TX-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      amount,
+      date: mocLotPayDate || new Date().toISOString().slice(0, 10),
+      method: mocLotPayMethod,
+      note: mocLotPayNote.trim() || `Đợt ${curHistory.length + 1}`,
+      createdAt: new Date().toISOString(),
+      xuatHoaDon: mocXuatHoaDon,
+      vatPct: mocXuatHoaDon ? mocVatPct : 0,
+    };
+    const curDaTraTruoc = Number(cur.daTraMoc) || 0;
+    const nextHistory = [...curHistory, tx];
+    const nextDaTra = curDaTraTruoc + amount;
+    const next = {
+      ...paymentsMap,
+      [key]: {
+        ...cur,
+        daTraMoc: nextDaTra,
+        updatedAt: tx.createdAt,
+        history: nextHistory,
+      },
+    };
+    persistPayments(next);
+    void syncMocLotPaymentsToSb(mocLotPayModal.lotCode, nextHistory);
+    const conLaiSau = Math.max(0, mocLotPayModal.tongTien - nextDaTra);
+    setLastMocReceipt({
+      title: "PHIẾU THANH TOÁN TIỀN MỘC",
+      code: mocLotPayModal.lotCode,
+      partner: mocLotPayModal.tenNcc,
+      tongTien: mocLotPayModal.tongTien,
+      daTraTruoc: curDaTraTruoc,
+      traDotNay: amount,
+      conLai: conLaiSau,
+      date: tx.date,
+      method: tx.method,
+      note: tx.note,
+      xuatHoaDon: tx.xuatHoaDon,
+      vatPct: tx.vatPct,
+    });
+    toast.success(
+      `💰 Đã trừ ${amount.toLocaleString("vi-VN")}đ cho lô ${mocLotPayModal.lotCode} (Còn lại: ${conLaiSau.toLocaleString("vi-VN")}đ)`
+    );
+    setMocLotPayInput("");
+    setMocLotPayNote("");
+  };
+
+  const handleDeleteMocLotInstallment = (lotCode: string, txId: string) => {
+    const key = `MOCLOT_PAY_${lotCode}`;
+    const cur = paymentsMap[key];
+    if (!cur || !Array.isArray(cur.history)) return;
+    const target = cur.history.find((t) => t.id === txId);
+    if (!target) return;
+    if (!window.confirm(`Xoá đợt thanh toán ${target.amount.toLocaleString("vi-VN")}đ ngày ${target.date}?`)) return;
+    const nextHistory = cur.history.filter((t) => t.id !== txId);
+    const nextDaTra = Math.max(0, (Number(cur.daTraMoc) || 0) - target.amount);
+    const next = {
+      ...paymentsMap,
+      [key]: {
+        ...cur,
+        daTraMoc: nextDaTra,
+        updatedAt: new Date().toISOString(),
+        history: nextHistory,
+      },
+    };
+    persistPayments(next);
+    void syncMocLotPaymentsToSb(lotCode, nextHistory);
+    toast.success(`Đã hoàn lại ${target.amount.toLocaleString("vi-VN")}đ vào công nợ lô ${lotCode}`);
+  };
+
+  const handlePayAllMocLots = () => {
+    const unpaid = masterLotCards.filter((c) => {
+      const tongTien = Math.round(c.meta.tongKg * (c.meta.giaMuaMoc || 54000));
+      const daTra = Number(paymentsMap[`MOCLOT_PAY_${c.lotCode}`]?.daTraMoc) || 0;
+      return tongTien - daTra > 0;
+    });
+    if (unpaid.length === 0) {
+      toast.info("Tất cả các lô mộc đã được thanh toán đủ.");
+      return;
+    }
+    const sumConLai = unpaid.reduce((s, c) => {
+      const tongTien = Math.round(c.meta.tongKg * (c.meta.giaMuaMoc || 54000));
+      const daTra = Number(paymentsMap[`MOCLOT_PAY_${c.lotCode}`]?.daTraMoc) || 0;
+      return s + Math.max(0, tongTien - daTra);
+    }, 0);
+    if (!window.confirm(`Xác nhận tất toán toàn bộ tiền mộc còn lại cho ${unpaid.length} lô?\nTổng số tiền: ${sumConLai.toLocaleString("vi-VN")}đ`)) return;
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.slice(0, 10);
+    const next = { ...paymentsMap };
+    for (const c of unpaid) {
+      const key = `MOCLOT_PAY_${c.lotCode}`;
+      const tongTien = Math.round(c.meta.tongKg * (c.meta.giaMuaMoc || 54000));
+      const cur = next[key] || { daTraMoc: 0, daTraNhuom: 0, history: [] };
+      const curDaTra = Number(cur.daTraMoc) || 0;
+      const remaining = Math.max(0, tongTien - curDaTra);
+      if (remaining <= 0) continue;
+      const curHistory = Array.isArray(cur.history) ? cur.history : [];
+      next[key] = {
+        ...cur,
+        daTraMoc: tongTien,
+        updatedAt: nowIso,
+        history: [
+          ...curHistory,
+          {
+            id: `TX-${Date.now()}-${c.lotCode}`,
+            amount: remaining,
+            date: todayStr,
+            method: "CK",
+            note: "Tất toán toàn bộ còn lại",
+            createdAt: nowIso,
+          },
+        ],
+      };
+    }
+    persistPayments(next);
+    toast.success(`✅ Đã tất toán tổng tiền mộc ${sumConLai.toLocaleString("vi-VN")}đ!`);
+  };
+
+  const handlePayAllNhuomVisible = (targetRows: typeof paymentSummary.rows) => {
+    const unpaid = targetRows.filter((r) => Math.max(0, r.tienNhuom - r.daTraNhuom) > 0);
+    if (unpaid.length === 0) {
+      toast.info("Tất cả các đơn nhuộm đang hiển thị đã được thanh toán đủ.");
+      return;
+    }
+    const sumConLai = unpaid.reduce((s, r) => s + Math.max(0, r.tienNhuom - r.daTraNhuom), 0);
+    const label = payLotFilter === "all" ? `tất cả ${unpaid.length} đơn nhuộm` : `lô ${payLotFilter} (${unpaid.length} đơn nhuộm)`;
+    if (!window.confirm(`Xác nhận thanh toán đủ công nợ nhuộm cho ${label}?\nTổng số tiền: ${sumConLai.toLocaleString("vi-VN")}đ`)) return;
+    const nowIso = new Date().toISOString();
+    const next = { ...paymentsMap };
+    for (const r of unpaid) {
+      const cur = next[r.l.id] || { daTraMoc: 0, daTraNhuom: 0 };
+      next[r.l.id] = { ...cur, daTraNhuom: r.tienNhuom, updatedAt: nowIso };
+    }
+    persistPayments(next);
+    toast.success(`✅ Đã thanh toán công nợ nhuộm ${sumConLai.toLocaleString("vi-VN")}đ!`);
+  };
+
+  const handleSavePayment = () => {
+    if (!payModalLot) return;
+    const daTraMoc = Math.max(0, Number(payMocInput) || 0);
+    const daTraNhuom = Math.max(0, Number(payNhuomInput) || 0);
+    const next = {
+      ...paymentsMap,
+      [payModalLot.id]: {
+        daTraMoc,
+        daTraNhuom,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    persistPayments(next);
+    toast.success(`💰 Đã cập nhật thanh toán cho đơn ${payModalLot.id}`);
+    setPayModalLot(null);
+  };
+
+  const handlePayAllVisible = (targetRows: typeof paymentSummary.rows) => {
+    const unpaid = targetRows.filter((r) => r.conLai > 0);
+    if (unpaid.length === 0) {
+      toast.info("Tất cả các đơn đang hiển thị đã được thanh toán đủ.");
+      return;
+    }
+    const sumConLai = unpaid.reduce((s, r) => s + r.conLai, 0);
+    const label = payLotFilter === "all" ? `tất cả ${unpaid.length} đơn` : `lô ${payLotFilter} (${unpaid.length} đơn)`;
+    if (!window.confirm(`Xác nhận thanh toán đủ cho ${label}?\nTổng số tiền thanh toán: ${sumConLai.toLocaleString("vi-VN")}đ`)) {
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const next = { ...paymentsMap };
+    for (const r of unpaid) {
+      next[r.l.id] = {
+        daTraMoc: r.tienMoc,
+        daTraNhuom: r.tienNhuom,
+        updatedAt: nowIso,
+      };
+    }
+    persistPayments(next);
+    toast.success(`✅ Đã thanh toán tổng ${sumConLai.toLocaleString("vi-VN")}đ cho ${label}!`);
+  };
+
+  const SUB_TABS = [
+    { id: "ke_hoach" as const, label: "🎨 Kế hoạch nhuộm màu", count: drafts.length, activeCls: "bg-teal-700 text-white shadow-sm" },
+    { id: "kho_moc" as const, label: "📦 Kho mộc đã nhập", count: masterLotCards.length || activeLots.length, activeCls: "bg-teal-700 text-white shadow-sm" },
+    { id: "hoan_thanh" as const, label: "✅ Đơn nhuộm hoàn thành", count: completedLots.length, activeCls: "bg-emerald-700 text-white shadow-sm" },
+    { id: "thanh_toan" as const, label: "💰 Thanh toán tiền mộc", count: masterLotCards.length, activeCls: "bg-amber-600 text-white shadow-sm" },
+    { id: "cong_no_nhuom" as const, label: "🎨 Công nợ nhuộm", count: paymentSummary.rows.length, activeCls: "bg-rose-600 text-white shadow-sm" },
+  ];
+
   return (
     <div className="space-y-4">
-      <form onSubmit={handleSubmit} className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-5 text-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div>
-            <h2 className="text-lg sm:text-xl font-black text-teal-800">
-              📦 Nhập mộc trực tiếp từ Nhà cung cấp
-              {editingDraftId && <span className="ml-2 rounded-lg bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">Đang hoàn tất lô lưu nháp</span>}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Có thể lưu nháp trước thông tin NCC, màu &amp; số cây/kg dự kiến; khi mộc về chỉ cần bấm vào lô đã lưu, úp ảnh phiếu cân để AI tự điền rồi chuyển sang <b>Đã nhận mộc</b> để nhuộm.
-            </p>
-          </div>
-          <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50 px-4 py-2.5 text-right shadow-2xs">
-            <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Tổng mộc nhập</div>
-            <div className="text-lg sm:text-xl font-black text-emerald-800 tabular-nums">
-              {tongKgDisplay.toLocaleString("vi-VN")} kg · {tongCayDisplay} cây
-            </div>
-          </div>
-        </div>
-
-        {/* CARD 1: THÔNG TIN NHÀ CUNG CẤP & LÔ MỘC */}
-        <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
-          <div className="text-xs font-black uppercase tracking-wider text-slate-500">
-            1. Thông tin Nhà cung cấp &amp; Lô mộc
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Nhà cung cấp mộc *</label>
-              <select
-                value={nccMocId}
-                onChange={(e) => setNccMocId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-              >
-                <option value="">— Chọn NCC mộc (hoặc nhập tay) —</option>
-                {nccList.map((n: any) => (
-                  <option key={n.id} value={n.id}>
-                    {n.ma_ncc ? `${n.ma_ncc} — ` : ""}{n.ten_ncc}
-                  </option>
-                ))}
-              </select>
-              {!nccMocId && (
-                <input
-                  type="text"
-                  value={nccMocCustom}
-                  onChange={(e) => setNccMocCustom(e.target.value)}
-                  placeholder="Nhập tên nhà cung cấp mộc..."
-                  className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-                />
-              )}
-            </div>
-
-            <div>
-              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Mã lô / Mã lot mộc *</label>
-              <input
-                type="text"
-                required
-                value={maLotMoc}
-                onChange={(e) => setMaLotMoc(e.target.value)}
-                placeholder="VD: MOCNCC-261214"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-bold text-violet-700 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Loại vải mộc *</label>
-              <input
-                type="text"
-                required
-                value={tenLoaiVaiMoc}
-                onChange={(e) => setTenLoaiVaiMoc(e.target.value)}
-                placeholder="VD: Vải mộc Cá sấu 4 chiều"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Xưởng nhuộm nhận</label>
-              <select
-                value={nccNhuomId}
-                onChange={(e) => setNccNhuomId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-              >
-                <option value="">— Chọn xưởng nhuộm —</option>
-                {nccList.map((n: any) => (
-                  <option key={n.id} value={n.id}>{n.ten_ncc}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Màu dự kiến nhuộm</label>
-              <select
-                value={vaiSku}
-                onChange={(e) => {
-                  const s = e.target.value;
-                  setVaiSku(s);
-                  const hit = khoVai.find((v) => v.sku === s);
-                  if (hit) setMauNhuom(hit.mau_sac || hit.ten_vt || "");
-                }}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-              >
-                <option value="">— Chọn màu vải (tùy chọn) —</option>
-                {khoVai.map((v) => (
-                  <option key={v.sku} value={v.sku}>{v.sku} — {v.mau_sac || v.ten_vt}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Đơn giá mua mộc (đ/kg)</label>
-              <input
-                type="number"
-                min={0}
-                value={giaMuaMoc}
-                onChange={(e) => setGiaMuaMoc(e.target.value)}
-                placeholder="VD: 54000"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-bold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* CARD 2: THÔNG TIN VẢI & MÀU NHUỘM */}
-        <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <span
-                className="inline-block h-6 w-6 rounded-full border-2 border-white shadow-sm shrink-0"
-                style={{ backgroundColor: guessHex(mauNhuom || tenLoaiVaiMoc || "") }}
-              />
-              <div>
-                <div className="text-xs font-black uppercase tracking-wider text-teal-800">
-                  2. Thông tin Vải &amp; Mã màu
-                </div>
-                <div className="text-sm font-bold text-slate-800">
-                  {tenLoaiVaiMoc || "Vải mộc"} {mauNhuom ? `· Màu: ${mauNhuom}` : ""} {vaiSku ? `(${vaiSku})` : ""}
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
-              <div className="text-[11px] font-bold uppercase text-slate-400">Mã màu</div>
-              <div className="text-sm sm:text-base font-bold text-slate-800 mt-0.5 break-all">
-                {selectedColorInfo.maMau || "Chưa gán mã màu"}
-              </div>
-            </div>
-            <div className="rounded-xl border border-violet-200 bg-white px-3.5 py-2.5">
-              <div className="text-[11px] font-bold uppercase text-violet-600">Mã màu (PTN)</div>
-              <div className="text-sm sm:text-base font-bold text-violet-800 mt-0.5 break-all">
-                {selectedColorInfo.maMauPTN || "Chưa có mã PTN"}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2">
-              <div className="text-[11px] font-bold uppercase text-slate-400 mb-1">Trạng thái test màu</div>
-              <select
-                value={testMauStatus}
-                onChange={(e) => setTestMauStatus(e.target.value as any)}
-                className={`w-full rounded-lg border px-3 py-1.5 text-sm font-bold focus:outline-none cursor-pointer ${
-                  testMauStatus === "da_test"
-                    ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                    : testMauStatus === "dang_test"
-                      ? "border-amber-300 bg-amber-50 text-amber-800"
-                      : "border-rose-200 bg-rose-50 text-rose-700"
+      {/* Thanh 4 tab chuyên biệt cho Nhập mộc NCC → Nhuộm trực tiếp */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-2 shadow-sm flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {SUB_TABS.map((t) => {
+            const active = subTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                  active
+                    ? t.activeCls
+                    : "text-slate-700 hover:bg-slate-100"
                 }`}
               >
-                <option value="chua_test">Chưa test màu</option>
-                <option value="dang_test">Đang test màu</option>
-                <option value="da_test">Đã test màu</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* CARD 3: CHI TIẾT TỪNG CÂY MỘC & AI ĐỌC PHIẾU CÂN */}
-        <div className="rounded-2xl border border-violet-200 bg-violet-50/30 p-4 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs font-black uppercase tracking-wider text-violet-800">
-                3. Chi tiết từng cây mộc (AI đọc phiếu cân)
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="text-xs sm:text-sm font-bold text-slate-600">Số cây:</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={validRollsCount > 0 ? validRollsCount : soCayDuKien}
-                  onChange={(e) => setSoCayDuKien(e.target.value)}
-                  placeholder="0"
-                  className="w-24 rounded-xl border-2 border-violet-300 bg-white px-3 py-2 text-center text-base font-black text-violet-800 focus:border-violet-500 focus:outline-none"
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs sm:text-sm font-bold text-slate-600">Tổng kg:</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  value={validRollsKg > 0 ? validRollsKg : soKgDuKien}
-                  onChange={(e) => setSoKgDuKien(e.target.value)}
-                  placeholder="0 kg"
-                  className="w-32 rounded-xl border-2 border-emerald-300 bg-white px-3 py-2 text-right text-base font-black text-emerald-800 focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={aiLoading || anhPhieu.length === 0}
-                onClick={() => void docPhieuAI()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 cursor-pointer"
-              >
-                {aiLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                <span>{aiLoading ? "AI đang đọc..." : "AI đọc phiếu cân"}</span>
+                <span>{t.label}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-mono font-bold ${active ? "bg-white/20 text-white" : "bg-slate-200/80 text-slate-700"}`}>
+                  {t.count}
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() => setRolls((p) => [...p, { maCay: `M${String(p.length + 1).padStart(2, "0")}`, stt: p.length + 1, kg: 0 }])}
-                className="rounded-xl border border-violet-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-violet-700 hover:bg-violet-50 cursor-pointer"
-              >
-                + Thêm cây
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <ChungTuUploaderCompact
-              files={anhPhieu}
-              onChange={handleAnhPhieuChange}
-              title="Ảnh phiếu cân mộc NCC (AI tự đọc)"
-              subTitle="Úp / kéo thả phiếu cân mộc — AI tự đếm số cây & cộng kg"
-              themeColor="emerald"
-              compact
-            />
-            {anhPhieu.some((f) => f.type.startsWith("image/") || f.dataUrl.startsWith("data:image/")) && (
-              <button
-                type="button"
-                disabled={aiLoading}
-                onClick={() => void docPhieuAI()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-teal-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
-              >
-                {aiLoading ? "⏳ Đang đọc phiếu..." : "✨ AI đọc lại phiếu"}
-              </button>
-            )}
-          </div>
-          {aiNote && <div className="text-xs font-bold text-emerald-700">{aiNote}</div>}
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5">
-            {rolls.map((c, idx) => (
-              <div key={`mocncc-r-${idx}`} className="flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50/30 px-2.5 py-2 shadow-2xs">
-                <input
-                  type="text"
-                  value={c.maCay}
-                  onChange={(e) => setRolls((p) => p.map((r, i) => (i === idx ? { ...r, maCay: e.target.value } : r)))}
-                  className="w-14 shrink-0 rounded-lg bg-violet-100 border border-violet-200 px-1.5 py-1 text-center text-xs sm:text-sm font-bold text-violet-800"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  value={c.kg || ""}
-                  onChange={(e) => {
-                    const kg = Math.max(0, parseFloat(e.target.value) || 0);
-                    setRolls((p) => p.map((r, i) => (i === idx ? { ...r, kg } : r)));
-                  }}
-                  placeholder="kg"
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right text-sm sm:text-base font-bold focus:border-violet-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                />
-                {rolls.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setRolls((p) => p.filter((_, i) => i !== idx))}
-                    className="text-rose-500 hover:text-rose-700 text-base font-bold px-1 cursor-pointer"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+            );
+          })}
         </div>
-
-        <label className="block">
-          <span className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Ghi chú phiếu nhập mộc</span>
-          <input
-            type="text"
-            value={ghiChu}
-            onChange={(e) => setGhiChu(e.target.value)}
-            placeholder="Ghi chú thêm về lô mộc từ nhà cung cấp..."
-            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-          />
-        </label>
-        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
-          <button
-            type="button"
-            onClick={handleSaveDraft}
-            className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-2.5 text-sm font-bold text-amber-900 hover:bg-amber-100"
-          >
-            💾 {editingDraftId ? "Cập nhật lưu nháp" : "Lưu trước (Chờ mộc về)"}
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-xl bg-teal-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-700 disabled:opacity-50"
-          >
-            {saving ? "Đang lưu..." : "✓ Nhập mộc NCC → Chuyển sang Đã nhận mộc"}
-          </button>
-        </div>
-      </form>
-
-      {/* Danh sách các lô mộc NCC đã lưu trước chờ mộc về */}
-      <div className="rounded-2xl border border-amber-200 bg-white/95 p-4 shadow-sm space-y-3 text-xs">
-        <div className="flex items-center justify-between">
-          <h3 className="font-bold text-amber-900">📋 Lô mộc NCC đã lưu trước — Chờ mộc về ({drafts.length})</h3>
-          <span className="text-[11px] text-slate-500">Khi mộc về, bấm <b>Úp ảnh &amp; Nhận mộc</b> để AI tự điền kg và chuyển sang Đã nhận mộc</span>
-        </div>
-        {drafts.length === 0 ? (
-          <p className="py-4 text-center text-slate-400">Chưa có lô nào đang lưu chờ mộc về.</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {drafts.map((d) => (
-              <div key={d.id} className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-bold text-violet-700">{d.maLotMoc}</span>
-                  <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                    ⏳ Chờ mộc về
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-700 space-y-0.5">
-                  <div>NCC: <b>{d.tenNccMoc}</b></div>
-                  <div>Loại vải: <b>{d.tenLoaiVaiMoc}</b> {d.mauNhuom ? `· Màu: ${d.mauNhuom}` : ""}</div>
-                  {d.vaiSku && (
-                    <div>
-                      Mã màu: <b className="font-mono">{colorCodesMap[d.vaiSku]?.maMau || "—"}</b> · PTN: <b className="font-mono text-violet-700">{colorCodesMap[d.vaiSku]?.maMauPTN || "—"}</b>
-                      {d.testMauStatus && ` · ${TEST_MAU_LABEL[d.testMauStatus] || ""}`}
-                    </div>
-                  )}
-                  <div>
-                    Dự kiến: <b>{d.soCayDuKien || "—"} cây</b> · <b>{d.soKgDuKien || "—"} kg</b>
-                    {d.giaMuaMoc ? ` · ${Number(d.giaMuaMoc).toLocaleString("vi-VN")}đ/kg` : ""}
-                  </div>
-                </div>
-                <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-amber-200/60">
-                  <button
-                    type="button"
-                    onClick={() => persistDrafts(drafts.filter((x) => x.id !== d.id))}
-                    className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50"
-                  >
-                    Xóa
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => loadDraftIntoForm(d)}
-                    className="rounded-lg bg-teal-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-teal-700"
-                  >
-                    📸 Úp ảnh &amp; Nhận mộc
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => void loadSubmittedLots()}
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+        >
+          ↻ Tải lại
+        </button>
       </div>
 
-      {/* Danh sách các lô mộc NCC đã nhập kho thành công */}
-      <div className="rounded-2xl border border-teal-200 bg-white/95 p-4 shadow-sm space-y-3 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="font-bold text-teal-800">📦 Lô mộc NCC đã nhập — Đã chuyển sang Đã nhận mộc ({submittedLots.length})</h3>
-          <button
-            type="button"
-            onClick={() => void loadSubmittedLots()}
-            className="rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-700 hover:bg-teal-50 cursor-pointer"
-          >
-            ↻ Tải lại
-          </button>
-        </div>
-        {submittedLots.length === 0 ? (
-          <p className="py-4 text-center text-slate-400">Chưa có lô mộc NCC nào được nhập.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full min-w-[760px] text-xs">
-              <thead className="bg-slate-50 text-slate-600 font-bold">
-                <tr>
-                  <th className="px-3 py-2 text-left">Mã lệnh</th>
-                  <th className="px-3 py-2 text-left">Mã lô mộc</th>
-                  <th className="px-3 py-2 text-left">NCC mộc</th>
-                  <th className="px-3 py-2 text-left">Loại vải / Màu</th>
-                  <th className="px-3 py-2 text-right">Số cây</th>
-                  <th className="px-3 py-2 text-right">Tổng kg</th>
-                  <th className="px-3 py-2 text-center">Trạng thái</th>
-                  <th className="px-3 py-2 text-center">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {submittedLots.map((l) => (
-                  <tr key={`ncc-lot-${l.id}`} className="hover:bg-slate-50/70">
-                    <td className="px-3 py-2 font-mono font-bold text-slate-800 whitespace-nowrap">{l.id}</td>
-                    <td className="px-3 py-2 font-mono font-bold text-violet-700 whitespace-nowrap">{l.ma_lo_soi || "—"}</td>
-                    <td className="px-3 py-2 text-slate-700">{l.ten_ncc_det || l.xuong_det || "—"}</td>
-                    <td className="px-3 py-2">
-                      <div className="font-semibold text-slate-800">{l.ten_soi || "—"}</div>
-                      {l.mau_nhuom && <div className="text-[11px] text-slate-500">Màu: {l.mau_nhuom}</div>}
-                    </td>
-                    <td className="px-3 py-2 text-right font-bold">{l.so_cay_moc || 0} cây</td>
-                    <td className="px-3 py-2 text-right font-bold text-teal-700">{(Number(l.so_kg_det_thuc_te) || 0).toLocaleString("vi-VN")} kg</td>
-                    <td className="px-3 py-2 text-center"><Badge status={l.trang_thai} /></td>
-                    <td className="px-3 py-2 text-center">
+      {/* ================= TAB 1: KẾ HOẠCH NHUỘM MÀU (NHẬP LÔ MỘC MỚI TỪ NCC) ================= */}
+      {subTab === "ke_hoach" && (
+        <div className="space-y-4">
+          <form onSubmit={handleSubmit} className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-5 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-lg sm:text-xl font-black text-teal-800">
+                  🎨 Kế hoạch nhuộm màu &amp; Nhập lô mộc trực tiếp NCC
+                  {editingDraftId && <span className="ml-2 rounded-lg bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">Đang hoàn tất kế hoạch lưu nháp</span>}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  Nhập lô mộc tổng trực tiếp từ nhà cung cấp (không qua sợi/dệt), sau đó vào <b>Kho mộc đã nhập</b> để chia từng đợt màu nhuộm (trừ dần số cây &amp; số kg còn lại).
+                </p>
+              </div>
+              <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50 px-4 py-2.5 text-right shadow-2xs">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-700">Tổng mộc nhập</div>
+                <div className="text-lg sm:text-xl font-black text-emerald-800 tabular-nums">
+                  {tongKgDisplay.toLocaleString("vi-VN")} kg · {tongCayDisplay} cây
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
+              <div className="text-xs font-black uppercase tracking-wider text-slate-500">
+                1. Thông tin Nhà cung cấp mộc &amp; Công ty nhuộm
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div>
+                  <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Nhà cung cấp mộc *</label>
+                  <select
+                    value={nccMocId}
+                    onChange={(e) => setNccMocId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                  >
+                    <option value="">— Chọn NCC mộc (hoặc nhập tay) —</option>
+                    {nccList.map((n: any) => (
+                      <option key={n.id} value={n.id}>
+                        {n.ma_ncc ? `${n.ma_ncc} — ` : ""}{n.ten_ncc}
+                      </option>
+                    ))}
+                  </select>
+                  {!nccMocId && (
+                    <input
+                      type="text"
+                      value={nccMocCustom}
+                      onChange={(e) => setNccMocCustom(e.target.value)}
+                      placeholder="Nhập tên nhà cung cấp mộc..."
+                      className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-teal-500 focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Mã lô / Mã lot mộc *</label>
+                  <input
+                    type="text"
+                    required
+                    value={maLotMoc}
+                    onChange={(e) => setMaLotMoc(e.target.value)}
+                    placeholder="VD: MOC-TRUNGHIEU-261216"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-bold text-violet-700 focus:border-teal-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Loại vải mộc *</label>
+                  <input
+                    type="text"
+                    required
+                    value={tenLoaiVaiMoc}
+                    onChange={(e) => setTenLoaiVaiMoc(e.target.value)}
+                    placeholder="VD: Cá sấu poly"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Công ty / Xưởng nhuộm nhận</label>
+                  <select
+                    value={nccNhuomId}
+                    onChange={(e) => setNccNhuomId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                  >
+                    <option value="">— Chọn xưởng nhuộm —</option>
+                    {nccList.map((n: any) => (
+                      <option key={n.id} value={n.id}>{n.ten_ncc}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Màu dự kiến nhuộm</label>
+                  <select
+                    value={vaiSku}
+                    onChange={(e) => {
+                      const s = e.target.value;
+                      setVaiSku(s);
+                      const hit = khoVai.find((v) => v.sku === s);
+                      if (hit) setMauNhuom(hit.mau_sac || hit.ten_vt || "");
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                  >
+                    <option value="">— Chọn màu vải (tùy chọn) —</option>
+                    {khoVai.map((v) => (
+                      <option key={v.sku} value={v.sku}>{v.sku} — {v.mau_sac || v.ten_vt}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Đơn giá mua mộc (đ/kg)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={giaMuaMoc}
+                    onChange={(e) => setGiaMuaMoc(e.target.value)}
+                    placeholder="VD: 54000"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-violet-200 bg-violet-50/30 p-4 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-black uppercase tracking-wider text-violet-800">
+                    2. Chi tiết từng cây mộc (AI đọc phiếu cân)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-bold text-slate-600">Số cây:</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={validRollsCount > 0 ? validRollsCount : soCayDuKien}
+                      onChange={(e) => setSoCayDuKien(e.target.value)}
+                      placeholder="0"
+                      className="w-24 rounded-xl border-2 border-violet-300 bg-white px-3 py-2 text-center text-base font-black text-violet-800 focus:border-violet-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-bold text-slate-600">Tổng kg:</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.1}
+                      value={validRollsKg > 0 ? validRollsKg : soKgDuKien}
+                      onChange={(e) => setSoKgDuKien(e.target.value)}
+                      placeholder="0 kg"
+                      className="w-32 rounded-xl border-2 border-emerald-300 bg-white px-3 py-2 text-right text-base font-black text-emerald-800 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={aiLoading || anhPhieu.length === 0}
+                    onClick={() => void docPhieuAI()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {aiLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    <span>{aiLoading ? "AI đang đọc..." : "AI đọc phiếu cân"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRolls((p) => [...p, { maCay: `M${String(p.length + 1).padStart(2, "0")}`, stt: p.length + 1, kg: 0 }])}
+                    className="rounded-xl border border-violet-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-violet-700 hover:bg-violet-50 cursor-pointer"
+                  >
+                    + Thêm cây
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <ChungTuUploaderCompact
+                  files={anhPhieu}
+                  onChange={handleAnhPhieuChange}
+                  title="Ảnh phiếu cân mộc NCC (AI tự đọc)"
+                  subTitle="Úp / kéo thả phiếu cân mộc — AI tự đếm số cây & cộng kg"
+                  themeColor="emerald"
+                  compact
+                />
+              </div>
+              {aiNote && <div className="text-xs font-bold text-emerald-700">{aiNote}</div>}
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 max-h-60 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5">
+                {rolls.map((c, idx) => (
+                  <div key={`mocncc-r-${idx}`} className="flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50/30 px-2.5 py-2 shadow-2xs">
+                    <input
+                      type="text"
+                      value={c.maCay}
+                      onChange={(e) => setRolls((p) => p.map((r, i) => (i === idx ? { ...r, maCay: e.target.value } : r)))}
+                      className="w-14 shrink-0 rounded-lg bg-violet-100 border border-violet-200 px-1.5 py-1 text-center text-xs sm:text-sm font-bold text-violet-800"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.1}
+                      value={c.kg || ""}
+                      onChange={(e) => {
+                        const kg = Math.max(0, parseFloat(e.target.value) || 0);
+                        setRolls((p) => p.map((r, i) => (i === idx ? { ...r, kg } : r)));
+                      }}
+                      placeholder="kg"
+                      className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right text-sm sm:text-base font-bold focus:border-violet-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    {rolls.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => void deleteLenhDetNhuomClean(l.id, () => void loadSubmittedLots())}
-                        className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        onClick={() => setRolls((p) => p.filter((_, i) => i !== idx))}
+                        className="text-rose-500 hover:text-rose-700 text-base font-bold px-1 cursor-pointer"
                       >
-                        🗑️ Xóa
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <label className="block">
+              <span className="text-xs sm:text-sm font-bold text-slate-700 block mb-1.5">Ghi chú nguồn mộc (VD: Mộc nhà Trung Hiếu)</span>
+              <input
+                type="text"
+                value={ghiChu}
+                onChange={(e) => setGhiChu(e.target.value)}
+                placeholder="VD: Mộc nhà Trung Hiếu..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm sm:text-base focus:border-teal-500 focus:outline-none"
+              />
+            </label>
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={handleSaveDraft}
+                className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-2.5 text-sm font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              >
+                💾 {editingDraftId ? "Cập nhật lưu nháp" : "Lưu kế hoạch (Chờ mộc về)"}
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-xl bg-teal-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? "Đang lưu..." : "✓ Nhập lô mộc vào Kho → Lên màu nhuộm"}
+              </button>
+            </div>
+          </form>
+
+          {drafts.length > 0 && (
+            <div className="rounded-2xl border border-amber-200 bg-white/95 p-4 shadow-sm space-y-3 text-xs">
+              <h3 className="font-bold text-amber-900">📋 Kế hoạch nhuộm màu đã lưu — Chờ mộc về ({drafts.length})</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {drafts.map((d) => (
+                  <div key={d.id} className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-violet-700">{d.maLotMoc}</span>
+                      <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-800">⏳ Chờ mộc về</span>
+                    </div>
+                    <div className="text-[11px] text-slate-700 space-y-0.5">
+                      <div>NCC: <b>{d.tenNccMoc}</b></div>
+                      <div>Loại vải: <b>{d.tenLoaiVaiMoc}</b> {d.mauNhuom ? `· Màu: ${d.mauNhuom}` : ""}</div>
+                      <div>Dự kiến: <b>{d.soCayDuKien || "—"} cây</b> · <b>{d.soKgDuKien || "—"} kg</b></div>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-amber-200/60">
+                      <button type="button" onClick={() => persistDrafts(drafts.filter((x) => x.id !== d.id))} className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer">Xóa</button>
+                      <button type="button" onClick={() => loadDraftIntoForm(d)} className="rounded-lg bg-teal-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-teal-700 cursor-pointer">📸 Úp ảnh &amp; Nhận mộc</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= TAB 2: KHO MỘC ĐÃ NHẬP (THẺ LÔ MỘC + CHIA MÀU NHUỘM) ================= */}
+      {subTab === "kho_moc" && (
+        <div className="rounded-2xl border border-teal-200 bg-white/95 p-5 shadow-sm space-y-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-black text-teal-800">📦 Kho mộc đã nhập từ NCC ({masterLotCards.length} lô mộc)</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Bấm vào từng lô mộc để xem chi tiết số cây/kg còn lại và lên từng đợt màu nhuộm tiếp theo.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubTab("ke_hoach")}
+              className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-teal-700 cursor-pointer"
+            >
+              + Nhập lô mộc mới
+            </button>
+          </div>
+
+          {masterLotCards.length === 0 ? (
+            <p className="py-8 text-center text-slate-400">Chưa có lô mộc NCC nào. Vào tab <b>Kế hoạch nhuộm màu</b> để nhập lô mộc mới.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {masterLotCards.map((card) => (
+                <div
+                  key={card.lotCode}
+                  onClick={() => {
+                    setActiveLotCode(card.lotCode);
+                    setWaveSoCay(String(Math.min(20, card.conLaiCay || 0)));
+                  }}
+                  className="cursor-pointer rounded-2xl border border-teal-700/70 bg-gradient-to-br from-teal-900 via-teal-800 to-cyan-900 p-4 text-white shadow-md hover:shadow-xl hover:border-cyan-400 transition-all space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-mono font-bold text-xs bg-white/15 px-2.5 py-0.5 rounded-md text-cyan-100 border border-white/20">
+                      {card.lotCode}
+                    </span>
+                    {card.conLaiCay <= 0 ? (
+                      <span className="rounded-full bg-emerald-400/25 border border-emerald-300/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
+                        ✅ Đã xuất hết nhuộm
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-amber-400/25 border border-amber-300/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-100">
+                        📦 Còn {card.conLaiCay} cây
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="text-sm font-black text-white">{card.master.ten_soi || "Cá sấu poly"}</div>
+                    <div className="text-[11px] text-cyan-200 mt-0.5">NCC Mộc &amp; Nhuộm: <b className="text-white">{card.master.ten_ncc_det || "—"}</b></div>
+                    {card.meta.note && (
+                      <div className="text-[11px] text-amber-200 font-semibold mt-0.5">📝 {card.meta.note}</div>
+                    )}
+                    {card.meta.vouchers.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        {card.meta.vouchers.map((vUrl, vi) => (
+                          <button
+                            key={`card-v-${vi}`}
+                            type="button"
+                            onClick={() => setPreviewVoucherUrl(vUrl)}
+                            className="group inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-black/25 hover:bg-black/45 px-2 py-1 text-[10px] font-bold text-cyan-100 cursor-pointer transition"
+                          >
+                            <img src={vUrl} alt={`Chứng từ ${vi + 1}`} className="h-5 w-5 rounded object-cover border border-white/30" />
+                            <span>Chứng từ {vi + 1}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded-full bg-white/15 border border-white/20 px-2 py-0.5 font-bold text-cyan-100">{card.waves.length} đợt nhuộm</span>
+                      <span className="rounded-full bg-white/15 border border-white/20 px-2 py-0.5 font-bold text-white">{card.meta.tongCay} cây tổng</span>
+                      <span className="rounded-full bg-white/15 border border-white/20 px-2 py-0.5 font-bold text-amber-200">{card.colorStats.length} màu</span>
+                    </div>
+                    {card.colorStats.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {card.colorStats.map((c) => (
+                          <span key={c.mau} className="rounded-md bg-black/25 border border-white/15 px-1.5 py-0.5 text-[10px] text-teal-100">
+                            <b className="text-white">{c.mau}</b>: {c.cay} cây · {c.kg.toLocaleString("vi-VN")} kg
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs border-t border-white/15 pt-2.5">
+                    <div>
+                      <div className="text-[10px] text-teal-200/80">Tổng mộc đã nhập</div>
+                      <div className="font-mono font-bold text-white">{card.meta.tongKg.toLocaleString("vi-VN")} kg ({card.meta.tongCay} cây)</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] text-teal-200/80">Đã xuất nhuộm</div>
+                      <div className="font-mono font-bold text-cyan-200">{card.daXuatKg.toLocaleString("vi-VN")} kg ({card.daXuatCay} cây)</div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-teal-200/90">Tiến độ chia màu nhuộm</span>
+                      <span className="font-mono font-bold text-white">{card.pct}%</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-white/15 overflow-hidden">
+                      <div className="h-full rounded-full bg-emerald-400" style={{ width: `${card.pct}%` }} />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-300/30 bg-emerald-500/15 px-3 py-2 flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-100">Mộc còn lại trong kho</span>
+                    <span className="text-base font-black font-mono text-white">
+                      {card.conLaiCay} cây · {card.conLaiKg.toLocaleString("vi-VN")} kg
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveLotCode(card.lotCode);
+                      setWaveSoCay(String(Math.min(20, card.conLaiCay || 0)));
+                    }}
+                    className="w-full rounded-xl bg-white/95 py-2.5 text-xs font-extrabold text-teal-900 hover:bg-white transition cursor-pointer"
+                  >
+                    🎨 Chi tiết lô &amp; Lên màu nhuộm tiếp theo
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Bảng nhanh các đợt đang nhuộm */}
+          {activeLots.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="font-bold text-slate-700 text-xs uppercase tracking-wider">📋 Danh sách các đợt đã xuất nhuộm ({activeLots.length} đợt)</div>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[860px] text-xs">
+                  <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Mã lệnh / Lô mộc</th>
+                      <th className="px-3 py-2 text-left">Màu nhuộm &amp; PTN</th>
+                      <th className="px-3 py-2 text-right">Số cây</th>
+                      <th className="px-3 py-2 text-right">Kg mộc</th>
+                      <th className="px-3 py-2 text-center">Trạng thái</th>
+                      <th className="px-3 py-2 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {activeLots.map((l) => {
+                      const skuVai = resolveVaiSkuFromNameOrSku("", l.mau_nhuom);
+                      const ptn = (skuVai && (colorCodesMap[skuVai]?.maMauPTN || EXCEL_VAI_SPECS_26[skuVai]?.maMauPTN)) || "";
+                      const giaNhuomGoiY = extractGiaNhuomFromLot(l);
+                      return (
+                        <tr key={`ncc-w-${l.id}`} className="hover:bg-teal-50/40">
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className="font-mono font-bold text-slate-900">{l.id}</span>
+                            <span className="ml-2 font-mono text-[11px] font-bold text-violet-700">{l.ma_lo_soi}</span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className="font-bold text-slate-900">{l.mau_nhuom || "—"}</span>
+                            {ptn && (
+                              <span style={{ fontFeatureSettings: '"zero" 0' }} className="ml-2 inline-block rounded bg-violet-50 border border-violet-200 px-1.5 py-0.5 font-sans text-[10px] font-bold text-violet-800">
+                                {ptn}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right font-bold">{l.so_cay_moc || 0} cây</td>
+                          <td className="px-3 py-2 text-right font-mono font-extrabold text-teal-700">{(Number(l.so_kg_det_thuc_te) || 0).toLocaleString("vi-VN")} kg</td>
+                          <td className="px-3 py-2 text-center"><Badge status={l.trang_thai} /></td>
+                          <td className="px-3 py-2 text-right whitespace-nowrap space-x-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCompleteModalLot(l);
+                                setCompleteKgTP(String(Number(l.so_kg_det_thuc_te) || ""));
+                                setCompleteGiaNhuom(String(giaNhuomGoiY || ""));
+                              }}
+                              className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                            >
+                              ✅ Hoàn thành nhuộm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void deleteLenhDetNhuomClean(l.id, () => void loadSubmittedLots())}
+                              className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            >
+                              🗑️ Xóa
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= TAB 3: ĐƠN NHUỘM HOÀN THÀNH ================= */}
+      {subTab === "hoan_thanh" && (() => {
+        const tongCayHT = completedLots.reduce((s, l) => s + (Number(l.so_cay_moc) || 0), 0);
+        const tongMocHT = Math.round(completedLots.reduce((s, l) => s + (Number(l.so_kg_det_thuc_te) || 0), 0) * 100) / 100;
+        const tongTPHT = Math.round(completedLots.reduce((s, l) => s + (Number(l.so_kg_vai_tp) || Number(l.so_kg_det_thuc_te) || 0), 0) * 100) / 100;
+        const tongHHKg = Math.round((tongMocHT - tongTPHT) * 100) / 100;
+        const tongHHPct = tongMocHT > 0 ? Math.round((tongHHKg / tongMocHT) * 10000) / 100 : 0;
+        return (
+        <div className="rounded-2xl border border-emerald-200 bg-white/95 p-5 shadow-sm space-y-4 text-xs">
+          <div>
+            <h3 className="text-base font-black text-emerald-800">✅ Đơn nhuộm hoàn thành ({completedLots.length} đơn · {tongCayHT} cây)</h3>
+            <p className="text-xs text-slate-500 mt-0.5">Các đợt mộc NCC đã nhuộm xong thành phẩm và chốt tỷ lệ hao hụt nhuộm thực tế.</p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[10px] font-bold uppercase text-slate-500">Tổng mộc vào nhuộm</div>
+              <div className="text-lg font-black text-slate-900 mt-0.5">{tongMocHT.toLocaleString("vi-VN")} kg</div>
+              <div className="text-[11px] text-slate-500 font-bold">{tongCayHT} cây</div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+              <div className="text-[10px] font-bold uppercase text-emerald-700">Tổng vải TP nhận về</div>
+              <div className="text-lg font-black text-emerald-800 mt-0.5">{tongTPHT.toLocaleString("vi-VN")} kg</div>
+              <div className="text-[11px] text-emerald-700 font-bold">{completedLots.length} mẻ hoàn thành</div>
+            </div>
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
+              <div className="text-[10px] font-bold uppercase text-amber-800">Tổng hao hụt nhuộm (kg)</div>
+              <div className="text-lg font-black text-amber-900 mt-0.5">{tongHHKg.toLocaleString("vi-VN")} kg</div>
+              <div className="text-[11px] text-amber-700 font-bold">Mộc vào − Vải TP ra</div>
+            </div>
+            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+              <div className="text-[10px] font-bold uppercase text-rose-700">Tỷ lệ hao hụt TB (%)</div>
+              <div className="text-lg font-black text-rose-800 mt-0.5">{tongHHPct.toLocaleString("vi-VN")}%</div>
+              <div className="text-[11px] text-rose-600 font-bold">Chuẩn đối soát nhuộm</div>
+            </div>
+          </div>
+          {completedLots.length === 0 ? (
+            <p className="py-8 text-center text-slate-400">Chưa có đơn nhuộm hoàn thành. Bấm <b>✅ Hoàn thành nhuộm</b> ở tab <b>Kho mộc đã nhập</b> khi nhận vải thành phẩm.</p>
+          ) : (() => {
+            const grouped = new Map<string, LenhDN[]>();
+            for (const l of completedLots) {
+              const key = String(l.ma_lo_soi || "KHAC").trim().toUpperCase();
+              const arr = grouped.get(key) || [];
+              arr.push(l);
+              grouped.set(key, arr);
+            }
+            return (
+              <div className="space-y-4">
+                {Array.from(grouped.entries()).map(([lotCode, items]) => {
+                  const lotCay = items.reduce((s, x) => s + (Number(x.so_cay_moc) || 0), 0);
+                  const lotMoc = Math.round(items.reduce((s, x) => s + (Number(x.so_kg_det_thuc_te) || 0), 0) * 100) / 100;
+                  const lotTP = Math.round(items.reduce((s, x) => s + (Number(x.so_kg_vai_tp) || Number(x.so_kg_det_thuc_te) || 0), 0) * 100) / 100;
+                  const lotHHKg = Math.round((lotMoc - lotTP) * 100) / 100;
+                  const lotHHPct = lotMoc > 0 ? Math.round((lotHHKg / lotMoc) * 10000) / 100 : 0;
+                  const nccName = items[0]?.ten_ncc_det || items[0]?.xuong_det || "—";
+                  return (
+                    <div key={`done-grp-${lotCode}`} className="overflow-hidden rounded-2xl border-2 border-emerald-200 bg-white shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white px-4 py-3 border-b border-emerald-200">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-lg bg-violet-700 px-2.5 py-1 font-mono text-xs font-black text-white shadow-2xs">
+                            📦 {lotCode}
+                          </span>
+                          <span className="font-bold text-slate-800">{nccName}</span>
+                          <span className="rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                            {items.length} mẻ hoàn thành · {lotCay} cây
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                          <span className="text-slate-600">Mộc vào: <b className="text-slate-900">{lotMoc.toLocaleString("vi-VN")} kg</b></span>
+                          <span className="text-emerald-700">Vải TP: <b className="font-black">{lotTP.toLocaleString("vi-VN")} kg</b></span>
+                          <span className="rounded-lg bg-amber-100 border border-amber-300 px-2 py-0.5 font-black text-amber-900">
+                            Hao hụt: {lotHHKg.toLocaleString("vi-VN")} kg ({lotHHPct}%)
+                          </span>
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[840px] text-xs">
+                          <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                            <tr>
+                              <th className="px-3 py-2 text-left">Mã lệnh</th>
+                              <th className="px-3 py-2 text-left">NCC mộc / Xưởng nhuộm</th>
+                              <th className="px-3 py-2 text-left">Màu nhuộm &amp; Mã PTN</th>
+                              <th className="px-3 py-2 text-right">Số cây</th>
+                              <th className="px-3 py-2 text-right">Kg mộc vào</th>
+                              <th className="px-3 py-2 text-right">Kg vải TP ra</th>
+                              <th className="px-3 py-2 text-right">Hao hụt nhuộm</th>
+                              <th className="px-3 py-2 text-center">Trạng thái</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {items.map((l) => {
+                              const kgMoc = Number(l.so_kg_det_thuc_te) || 0;
+                              const kgTP = Number(l.so_kg_vai_tp) || kgMoc;
+                              const hhKg = Math.round((kgMoc - kgTP) * 100) / 100;
+                              const hhPct = kgMoc > 0 ? Math.round((hhKg / kgMoc) * 10000) / 100 : 0;
+                              const skuVai = resolveVaiSkuFromNameOrSku("", l.mau_nhuom);
+                              const ptn = (skuVai && (colorCodesMap[skuVai]?.maMauPTN || EXCEL_VAI_SPECS_26[skuVai]?.maMauPTN)) || "";
+                              return (
+                                <tr key={`ncc-done-${l.id}`} className="hover:bg-emerald-50/40">
+                                  <td className="px-3 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">{l.id}</td>
+                                  <td className="px-3 py-2.5 text-slate-700 font-medium">{l.ten_ncc_det || l.xuong_det || "—"}</td>
+                                  <td className="px-3 py-2.5">
+                                    <div className="font-bold text-slate-900">{l.mau_nhuom || "—"}</div>
+                                    {ptn && (
+                                      <span style={{ fontFeatureSettings: '"zero" 0' }} className="mt-0.5 inline-block rounded bg-violet-50 border border-violet-200 px-1.5 py-0.5 font-sans text-[10px] font-bold text-violet-800">
+                                        {ptn}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right font-bold">{l.so_cay_moc || 0} cây</td>
+                                  <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-700">{kgMoc.toLocaleString("vi-VN")} kg</td>
+                                  <td className="px-3 py-2.5 text-right font-mono font-black text-emerald-700">{kgTP.toLocaleString("vi-VN")} kg</td>
+                                  <td className="px-3 py-2.5 text-right font-mono font-bold text-amber-700">
+                                    {hhKg > 0 ? `${hhKg.toLocaleString("vi-VN")} kg (${hhPct}%)` : "0%"}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center">
+                                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">✅ Hoàn thành</span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                          <tfoot>
+                            <tr className="bg-emerald-50/90 border-t-2 border-emerald-300 font-black text-slate-900">
+                              <td colSpan={3} className="px-3 py-2.5 uppercase text-emerald-900">
+                                TỔNG LÔ {lotCode} ({items.length} mẻ)
+                              </td>
+                              <td className="px-3 py-2.5 text-right">{lotCay} cây</td>
+                              <td className="px-3 py-2.5 text-right font-mono">{lotMoc.toLocaleString("vi-VN")} kg</td>
+                              <td className="px-3 py-2.5 text-right font-mono text-emerald-800">{lotTP.toLocaleString("vi-VN")} kg</td>
+                              <td className="px-3 py-2.5 text-right font-mono text-amber-800">
+                                {lotHHKg.toLocaleString("vi-VN")} kg ({lotHHPct}%)
+                              </td>
+                              <td />
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+        );
+      })()}
+
+      {/* ================= TAB 4: THANH TOÁN TIỀN MỘC (THEO LÔ MỘC NHẬP) ================= */}
+      {subTab === "thanh_toan" && (() => {
+        const mocRows = masterLotCards.map((c) => {
+          const giaMoc = c.meta.giaMuaMoc || 54000;
+          const tongTien = Math.round(c.meta.tongKg * giaMoc);
+          const rec = paymentsMap[`MOCLOT_PAY_${c.lotCode}`];
+          const daTra = Number(rec?.daTraMoc) || 0;
+          const history = Array.isArray(rec?.history) ? rec.history : [];
+          const conLai = Math.max(0, tongTien - daTra);
+          return { card: c, giaMoc, tongTien, daTra, conLai, history };
+        });
+        const sumKg = Math.round(mocRows.reduce((s, r) => s + r.card.meta.tongKg, 0) * 100) / 100;
+        const sumCay = mocRows.reduce((s, r) => s + r.card.meta.tongCay, 0);
+        const sumTien = mocRows.reduce((s, r) => s + r.tongTien, 0);
+        const sumDaTra = mocRows.reduce((s, r) => s + r.daTra, 0);
+        const sumConLai = Math.max(0, sumTien - sumDaTra);
+        return (
+        <div className="rounded-2xl border border-amber-200 bg-white/95 p-5 shadow-sm space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-black text-amber-900">💰 Thanh toán tiền mộc theo lô nhập ({mocRows.length} lô)</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Tính tiền mua mộc trực tiếp trên tổng số kg mộc thực nhận của từng lô (đã trừ cây lỗi nếu có).</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openCreateMocPaymentModal}
+                className="rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-black text-white shadow-xs cursor-pointer transition"
+              >
+                ➕ Tạo thanh toán
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportMocExcel(mocRows)}
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-black text-white shadow-xs cursor-pointer transition"
+              >
+                📥 Xuất Excel
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="text-[10px] font-bold uppercase text-slate-500">Tổng mộc đã nhập</div>
+              <div className="text-base sm:text-lg font-black text-slate-900 mt-1 tabular-nums">{sumKg.toLocaleString("vi-VN")} kg</div>
+              <div className="text-[11px] text-slate-500 font-bold">{sumCay} cây · {mocRows.length} lô</div>
+            </div>
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5">
+              <div className="text-[10px] font-bold uppercase text-amber-800">Tổng tiền mua mộc</div>
+              <div className="text-base sm:text-lg font-black text-amber-950 mt-1 tabular-nums">{sumTien.toLocaleString("vi-VN")}đ</div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+              <div className="text-[10px] font-bold uppercase text-emerald-700">Đã thanh toán tiền mộc</div>
+              <div className="text-base sm:text-lg font-black text-emerald-800 mt-1 tabular-nums">{sumDaTra.toLocaleString("vi-VN")}đ</div>
+            </div>
+            <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+              <div className="text-[10px] font-bold uppercase text-red-700">Còn lại phải trả mộc</div>
+              <div className="text-base sm:text-lg font-black text-red-700 mt-1 tabular-nums">{sumConLai.toLocaleString("vi-VN")}đ</div>
+            </div>
+          </div>
+
+          {mocRows.length === 0 ? (
+            <p className="py-8 text-center text-slate-400">Chưa có lô mộc nhập nào.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[920px] text-xs">
+                <thead className="bg-amber-50/80 text-amber-950 font-bold border-b border-amber-200">
+                  <tr>
+                    <th className="px-3 py-2.5 text-left">Mã lô mộc</th>
+                    <th className="px-3 py-2.5 text-left">NCC mộc &amp; Ghi chú</th>
+                    <th className="px-3 py-2.5 text-right">Số cây / Tổng kg</th>
+                    <th className="px-3 py-2.5 text-right">Đơn giá mộc</th>
+                    <th className="px-3 py-2.5 text-right">Thành tiền mộc</th>
+                    <th className="px-3 py-2.5 text-right">Đã thanh toán</th>
+                    <th className="px-3 py-2.5 text-right">Còn lại</th>
+                    <th className="px-3 py-2.5 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {mocRows.map((r) => {
+                    const isExpanded = expandedMocPayLot === r.card.lotCode;
+                    return (
+                      <Fragment key={`moc-lot-pay-${r.card.lotCode}`}>
+                        <tr className="hover:bg-amber-50/30">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span className="rounded-lg bg-violet-100 border border-violet-200 px-2 py-0.5 font-mono font-black text-violet-800">
+                              {r.card.lotCode}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-bold text-slate-900">{r.card.master.ten_ncc_det || "—"}</div>
+                            {r.card.meta.note && <div className="text-[11px] text-slate-500 mt-0.5">{r.card.meta.note}</div>}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap">
+                            <div className="font-black text-slate-900">{r.card.meta.tongKg.toLocaleString("vi-VN")} kg</div>
+                            <div className="text-[10px] text-slate-500">{r.card.meta.tongCay} cây</div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-700 whitespace-nowrap">{r.giaMoc.toLocaleString("vi-VN")}đ/kg</td>
+                          <td className="px-3 py-2.5 text-right font-mono font-black text-amber-950 whitespace-nowrap">{r.tongTien.toLocaleString("vi-VN")}đ</td>
+                          <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap">
+                            <div className="font-bold text-emerald-700">{r.daTra.toLocaleString("vi-VN")}đ</div>
+                            {r.history.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedMocPayLot(isExpanded ? null : r.card.lotCode)}
+                                className="mt-0.5 inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              >
+                                {r.history.length} lần trả {isExpanded ? "▲" : "▼"}
+                              </button>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-black text-red-600 whitespace-nowrap">{r.conLai.toLocaleString("vi-VN")}đ</td>
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMocLotPayModal({
+                                  lotCode: r.card.lotCode,
+                                  tenNcc: r.card.master.ten_ncc_det || "NCC Mộc",
+                                  tongTien: r.tongTien,
+                                  tongKg: r.card.meta.tongKg,
+                                  giaMoc: r.giaMoc,
+                                });
+                                setLastMocReceipt(null);
+                                setMocLotPayInput("");
+                                setMocLotPayDate(new Date().toISOString().slice(0, 10));
+                                setMocLotPayMethod("CK");
+                                setMocLotPayNote("");
+                              }}
+                              className={`rounded-lg px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer ${r.conLai <= 0 ? "bg-emerald-600 hover:bg-emerald-700" : "bg-teal-700 hover:bg-teal-800"}`}
+                            >
+                              🔍 Xem chi tiết
+                            </button>
+                          </td>
+                        </tr>
+                        {isExpanded && r.history.length > 0 && (
+                          <tr className="bg-emerald-50/40">
+                            <td colSpan={8} className="px-4 py-2.5">
+                              <div className="text-[11px] font-bold text-emerald-900 mb-1.5">
+                                📋 Lịch sử thanh toán lô {r.card.lotCode} ({r.history.length} đợt):
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {r.history.map((tx, idx) => (
+                                  <div
+                                    key={tx.id}
+                                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] shadow-xs"
+                                  >
+                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800">Lần {idx + 1}</span>
+                                    <span className="text-slate-500">{tx.date}</span>
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-bold text-slate-700">{tx.method}</span>
+                                    <span className="font-mono font-black text-emerald-700">-{tx.amount.toLocaleString("vi-VN")}đ</span>
+                                    {tx.note && <span className="text-slate-600">· {tx.note}</span>}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteMocLotInstallment(r.card.lotCode, tx.id)}
+                                      className="ml-1 text-rose-500 hover:text-rose-700 font-bold cursor-pointer"
+                                      title="Xoá đợt thanh toán này"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-amber-100/80 border-t-2 border-amber-400 font-black text-slate-900">
+                    <td colSpan={2} className="px-3 py-3 uppercase text-amber-950">TỔNG CỘNG TIỀN MỘC ({mocRows.length} LÔ)</td>
+                    <td className="px-3 py-3 text-right font-mono whitespace-nowrap">{sumKg.toLocaleString("vi-VN")} kg ({sumCay} cây)</td>
+                    <td />
+                    <td className="px-3 py-3 text-right font-mono text-sm text-amber-950 whitespace-nowrap">{sumTien.toLocaleString("vi-VN")}đ</td>
+                    <td className="px-3 py-3 text-right font-mono text-emerald-800 whitespace-nowrap">{sumDaTra.toLocaleString("vi-VN")}đ</td>
+                    <td className="px-3 py-3 text-right font-mono text-sm text-red-700 whitespace-nowrap">{sumConLai.toLocaleString("vi-VN")}đ</td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={openCreateMocPaymentModal}
+                        className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-black text-white shadow-sm cursor-pointer transition"
+                      >
+                        {sumConLai <= 0 ? "✅ Đã trả đủ (Xem / Tạo)" : "➕ Tạo thanh toán"}
                       </button>
                     </td>
                   </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+        );
+      })()}
+
+      {/* ================= TAB 5: CÔNG NỢ NHUỘM (TIỀN GIA CÔNG NHUỘM) ================= */}
+      {subTab === "cong_no_nhuom" && (() => {
+        const distinctLots = Array.from(new Set(paymentSummary.rows.map((r) => String(r.l.ma_lo_soi || "").trim()).filter(Boolean)));
+        const visibleRows = payLotFilter === "all"
+          ? paymentSummary.rows
+          : paymentSummary.rows.filter((r) => String(r.l.ma_lo_soi || "").trim() === payLotFilter);
+        const visTienNhuom = visibleRows.reduce((s, r) => s + r.tienNhuom, 0);
+        const visDaTraNhuom = visibleRows.reduce((s, r) => s + r.daTraNhuom, 0);
+        const visConLaiNhuom = Math.max(0, visTienNhuom - visDaTraNhuom);
+        return (
+        <div className="rounded-2xl border border-rose-200 bg-white/95 p-5 shadow-sm space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-black text-rose-900">🎨 Công nợ gia công nhuộm ({visibleRows.length} mẻ)</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Theo dõi riêng công nợ gia công nhuộm theo từng lô &amp; đơn giá chuẩn từ Danh mục mã màu vải.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openCreateNhuomPaymentModal(visibleRows)}
+                className="rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 py-1.5 text-xs font-black text-white shadow-xs cursor-pointer transition"
+              >
+                ➕ Tạo thanh toán
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportNhuomExcel(visibleRows)}
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-1.5 text-xs font-black text-white shadow-xs cursor-pointer transition"
+              >
+                📥 Xuất Excel
+              </button>
+            {distinctLots.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPayLotFilter("all")}
+                  className={`rounded-lg px-3 py-1.5 text-[11px] font-extrabold border transition cursor-pointer ${payLotFilter === "all" ? "bg-rose-600 text-white border-rose-600" : "bg-white text-slate-600 border-slate-200 hover:bg-rose-50"}`}
+                >
+                  Tất cả ({paymentSummary.rows.length})
+                </button>
+                {distinctLots.map((lot) => (
+                  <button
+                    key={lot}
+                    type="button"
+                    onClick={() => setPayLotFilter(lot)}
+                    className={`rounded-lg px-3 py-1.5 text-[11px] font-mono font-extrabold border transition cursor-pointer ${payLotFilter === lot ? "bg-violet-700 text-white border-violet-700" : "bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100"}`}
+                  >
+                    {lot}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            )}
+            </div>
           </div>
-        )}
-      </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5">
+              <div className="text-[10px] font-bold uppercase text-rose-700">Tổng tiền gia công nhuộm</div>
+              <div className="text-base sm:text-lg font-black text-rose-900 mt-1 tabular-nums">{visTienNhuom.toLocaleString("vi-VN")}đ</div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+              <div className="text-[10px] font-bold uppercase text-emerald-700">Đã thanh toán nhuộm</div>
+              <div className="text-base sm:text-lg font-black text-emerald-800 mt-1 tabular-nums">{visDaTraNhuom.toLocaleString("vi-VN")}đ</div>
+            </div>
+            <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+              <div className="text-[10px] font-bold uppercase text-red-700">Còn lại công nợ nhuộm</div>
+              <div className="text-base sm:text-lg font-black text-red-700 mt-1 tabular-nums">{visConLaiNhuom.toLocaleString("vi-VN")}đ</div>
+            </div>
+          </div>
+
+          {visibleRows.length === 0 ? (
+            <p className="py-8 text-center text-slate-400">Chưa có phát sinh công nợ nhuộm nào.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[900px] text-xs">
+                <thead className="bg-rose-50/80 text-rose-950 font-bold border-b border-rose-200">
+                  <tr>
+                    <th className="px-3 py-2.5 text-left">Mã lệnh / Lô mộc</th>
+                    <th className="px-3 py-2.5 text-left">Xưởng nhuộm &amp; Màu</th>
+                    <th className="px-3 py-2.5 text-right">Kg × Đơn giá nhuộm</th>
+                    <th className="px-3 py-2.5 text-right">Tiền nhuộm</th>
+                    <th className="px-3 py-2.5 text-right">Đã thanh toán</th>
+                    <th className="px-3 py-2.5 text-right">Còn lại</th>
+                    <th className="px-3 py-2.5 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleRows.map((r) => {
+                    const conNhuom = Math.max(0, r.tienNhuom - r.daTraNhuom);
+                    return (
+                      <tr key={`nhuom-debt-${r.l.id}`} className="hover:bg-rose-50/30">
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <div className="font-mono font-bold text-slate-900">{r.l.id}</div>
+                          <div className="font-mono text-[11px] font-bold text-violet-700">{r.l.ma_lo_soi || "—"}</div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-slate-800">{r.l.ten_ncc_nhuom || r.l.xuong_nhuom || "—"}</div>
+                          <div className="text-[11px] text-slate-500">Màu: <b>{r.l.mau_nhuom || "—"}</b></div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
+                          {(r.kgTP > 0 ? r.kgTP : r.kgMoc).toLocaleString("vi-VN")} kg × {r.giaNhuom.toLocaleString("vi-VN")}đ
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-black text-rose-800 whitespace-nowrap">{r.tienNhuom.toLocaleString("vi-VN")}đ</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">{r.daTraNhuom.toLocaleString("vi-VN")}đ</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-black text-red-600 whitespace-nowrap">{conNhuom.toLocaleString("vi-VN")}đ</td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPayModalLot(r.l);
+                              setLastNhuomReceipt(null);
+                              setNhuomPayInput("");
+                              setNhuomPayDate(new Date().toISOString().slice(0, 10));
+                              setNhuomPayMethod("CK");
+                              setNhuomPayNote("");
+                            }}
+                            className={`rounded-lg px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer ${conNhuom <= 0 ? "bg-emerald-600 hover:bg-emerald-700" : "bg-teal-700 hover:bg-teal-800"}`}
+                          >
+                            🔍 Xem chi tiết
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-rose-100/80 border-t-2 border-rose-400 font-black text-slate-900">
+                    <td colSpan={3} className="px-3 py-3 uppercase text-rose-950">
+                      TỔNG CÔNG NỢ NHUỘM ({visibleRows.length} mẻ{payLotFilter !== "all" ? ` · ${payLotFilter}` : ""})
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-sm text-rose-900 whitespace-nowrap">{visTienNhuom.toLocaleString("vi-VN")}đ</td>
+                    <td className="px-3 py-3 text-right font-mono text-emerald-800 whitespace-nowrap">{visDaTraNhuom.toLocaleString("vi-VN")}đ</td>
+                    <td className="px-3 py-3 text-right font-mono text-sm text-red-700 whitespace-nowrap">{visConLaiNhuom.toLocaleString("vi-VN")}đ</td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openCreateNhuomPaymentModal(visibleRows)}
+                        className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-black text-white shadow-sm cursor-pointer transition"
+                      >
+                        {visConLaiNhuom <= 0 ? "✅ Đã trả đủ (Xem / Tạo)" : "➕ Tạo thanh toán"}
+                      </button>
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+        );
+      })()}
+
+      {/* ================= MODAL CHI TIẾT LÔ MỘC & LÊN MÀU NHUỘM TIẾP THEO ================= */}
+      {activeLotCard && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[99990] flex items-center justify-center bg-slate-900/65 p-3 sm:p-5 backdrop-blur-xs"
+          onClick={() => setActiveLotCode(null)}
+        >
+          <div
+            className="w-full max-w-6xl max-h-[92vh] rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="bg-gradient-to-r from-teal-900 via-teal-800 to-emerald-900 px-5 py-4 text-white flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
+                  📦 Chi tiết lô mộc {activeLotCard.lotCode} — {activeLotCard.master.ten_soi || "Cá sấu poly"}
+                </h3>
+                <div className="text-xs text-teal-100 mt-0.5">
+                  NCC Mộc &amp; Nhuộm: <b>{activeLotCard.master.ten_ncc_det || "—"}</b>
+                  {activeLotCard.meta.note ? ` · 📝 ${activeLotCard.meta.note}` : ""}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => printMasterLotSlip(activeLotCard)}
+                  className="rounded-xl bg-amber-500 hover:bg-amber-600 px-3 py-1.5 text-xs font-black text-white shadow-xs cursor-pointer"
+                >
+                  🖨️ In phiếu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void shareMasterLotZalo(activeLotCard)}
+                  className="rounded-xl bg-sky-500 hover:bg-sky-600 px-3 py-1.5 text-xs font-black text-white shadow-xs cursor-pointer"
+                >
+                  💬 Chia sẻ Zalo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveLotCode(null)}
+                  className="rounded-xl bg-white/15 hover:bg-white/25 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                >
+                  ✕ Đóng
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* 5 ô KPI giống Chi tiết mã sợi */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Tổng mộc đã nhập</div>
+                  <div className="text-lg font-black text-slate-900 mt-0.5">{activeLotCard.meta.tongKg.toLocaleString("vi-VN")} kg</div>
+                  <div className="text-[11px] text-slate-500 font-bold">{activeLotCard.meta.tongCay} cây</div>
+                </div>
+                <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-3">
+                  <div className="text-[10px] font-bold uppercase text-blue-700">Đã xuất nhuộm</div>
+                  <div className="text-lg font-black text-blue-900 mt-0.5">{activeLotCard.daXuatKg.toLocaleString("vi-VN")} kg</div>
+                  <div className="text-[11px] text-blue-700 font-bold">{activeLotCard.daXuatCay} cây · {activeLotCard.waves.length} đợt</div>
+                </div>
+                <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-emerald-700">Số mộc còn lại</div>
+                  <div className="text-lg font-black text-emerald-800 mt-0.5">{activeLotCard.conLaiKg.toLocaleString("vi-VN")} kg</div>
+                  <div className="text-[11px] text-emerald-700 font-black">{activeLotCard.conLaiCay} cây chưa nhuộm</div>
+                </div>
+                <div className="rounded-2xl border border-violet-200 bg-violet-50/60 p-3">
+                  <div className="text-[10px] font-bold uppercase text-violet-700">Số màu đã lên</div>
+                  <div className="text-lg font-black text-violet-900 mt-0.5">{activeLotCard.colorStats.length} màu</div>
+                  <div className="text-[11px] text-violet-700">{activeLotCard.waves.length} lần xuất</div>
+                </div>
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
+                  <div className="text-[10px] font-bold uppercase text-amber-800">Trạng thái lô</div>
+                  <div className="text-sm font-black text-amber-900 mt-1">
+                    {activeLotCard.conLaiCay <= 0 ? "✅ Đã xuất hết nhuộm" : "⏳ Còn mộc để lên màu"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Split 2 cột giống màn Chi tiết mã sợi */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Cột trái: Form lên màu + Thông tin tổng hợp + Ảnh chứng từ NCC Mộc */}
+                <div className="lg:col-span-5 space-y-4">
+                <div className="rounded-2xl border border-teal-200 bg-teal-50/30 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-black text-teal-900">+ Lên màu nhuộm tiếp theo</h4>
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      Còn {activeLotCard.conLaiCay} cây · {activeLotCard.conLaiKg.toLocaleString("vi-VN")} kg
+                    </span>
+                  </div>
+
+                  {activeLotCard.conLaiCay <= 0 ? (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center text-emerald-800 font-bold">
+                      ✅ Toàn bộ {activeLotCard.meta.tongCay} cây ({activeLotCard.meta.tongKg.toLocaleString("vi-VN")} kg) của lô này đã được xuất nhuộm hết!
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="font-bold text-slate-700 block mb-1">Chọn màu vải cần nhuộm *</label>
+                        <select
+                          value={waveVaiSku}
+                          onChange={(e) => {
+                            const s = e.target.value;
+                            setWaveVaiSku(s);
+                            const hit = khoVai.find((v) => v.sku === s);
+                            const mName = hit ? (hit.mau_sac || hit.ten_vt || "") : "";
+                            setWaveMauName(mName);
+                            const g = getDonGiaNhuomChuan(s, mName, 0);
+                            setWaveGiaNhuom(g > 0 ? String(g) : "");
+                          }}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                        >
+                          <option value="">— Chọn màu từ Danh mục mã màu vải —</option>
+                          {khoVai.map((v) => (
+                            <option key={v.sku} value={v.sku}>{v.sku} — {v.mau_sac || v.ten_vt}</option>
+                          ))}
+                        </select>
+                        {waveVaiSku && (
+                          <div className="mt-1.5 flex items-center gap-2 text-[11px]">
+                            <span className="text-slate-500">Mã PTN:</span>
+                            <span style={{ fontFeatureSettings: '"zero" 0' }} className="rounded bg-violet-100 border border-violet-200 px-2 py-0.5 font-sans font-bold text-violet-800">
+                              {colorCodesMap[waveVaiSku]?.maMauPTN || EXCEL_VAI_SPECS_26[waveVaiSku]?.maMauPTN || "—"}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="font-bold text-slate-700 block mb-1">Số cây xuất nhuộm *</label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={1}
+                              max={activeLotCard.conLaiCay}
+                              value={waveSoCay}
+                              onChange={(e) => setWaveSoCay(e.target.value)}
+                              className="w-full rounded-xl border-2 border-teal-400 bg-white px-3 py-2 text-sm font-black text-teal-900 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setWaveSoCay(String(activeLotCard.conLaiCay))}
+                              className="shrink-0 rounded-xl bg-teal-100 hover:bg-teal-200 px-2.5 py-2 text-[11px] font-extrabold text-teal-800 cursor-pointer"
+                            >
+                              Hết
+                            </button>
+                          </div>
+                        </div>
+                        <div>
+                          <label className="font-bold text-slate-700 block mb-1">Đơn giá nhuộm (đ/kg)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            value={waveGiaNhuom}
+                            onChange={(e) => setWaveGiaNhuom(e.target.value)}
+                            placeholder="Tự động"
+                            className="w-full rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-black text-amber-900 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-1">
+                        <div className="flex justify-between text-xs font-bold text-slate-700">
+                          <span>Tự trích từ mộc còn lại:</span>
+                          <span className="text-emerald-700 font-black">{previewWaveSlice.cay} cây · {previewWaveSlice.kg.toLocaleString("vi-VN")} kg</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Sau khi tạo đợt này, còn lại: <b>{Math.max(0, activeLotCard.conLaiCay - previewWaveSlice.cay)} cây · {Math.max(0, Math.round((activeLotCard.conLaiKg - previewWaveSlice.kg) * 100) / 100).toLocaleString("vi-VN")} kg</b>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="font-bold text-slate-700 block mb-1">Ghi chú đợt nhuộm</label>
+                        <input
+                          type="text"
+                          value={waveGhiChu}
+                          onChange={(e) => setWaveGhiChu(e.target.value)}
+                          placeholder="Ghi chú thêm cho xưởng nhuộm..."
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-teal-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={creatingWave || !waveMauName.trim() || previewWaveSlice.cay <= 0}
+                        onClick={() => void handleCreateWaveFromLot()}
+                        className="w-full rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 py-2.5 text-xs font-black text-white shadow-sm cursor-pointer transition"
+                      >
+                        {creatingWave ? "⏳ Đang tạo đợt nhuộm..." : `🎨 Tạo đợt nhuộm (${previewWaveSlice.cay} cây · ${previewWaveSlice.kg.toLocaleString("vi-VN")} kg)`}
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                  {/* Box 1: Thông tin chi tiết lô mộc & màu đã chia */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+                    <h4 className="font-black text-slate-800 text-xs uppercase tracking-wider">
+                      📋 Thông tin lô mộc &amp; Tổng hợp màu
+                    </h4>
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1 text-[11px]">
+                      <div><b>NCC Mộc &amp; Nhuộm:</b> {activeLotCard.master.ten_ncc_det || "—"}</div>
+                      <div><b>Loại vải:</b> {activeLotCard.master.ten_soi || "Cá sấu poly"}</div>
+                      <div><b>Đơn giá nhập mộc:</b> {(activeLotCard.meta.giaMuaMoc || 54000).toLocaleString("vi-VN")}đ/kg</div>
+                      {activeLotCard.meta.note && (
+                        <div className="text-amber-800 font-semibold pt-1">📝 {activeLotCard.meta.note}</div>
+                      )}
+                    </div>
+                    {activeLotCard.colorStats.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-bold text-slate-600">Phân bổ màu đã xuất ({activeLotCard.colorStats.length} màu):</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeLotCard.colorStats.map((c) => (
+                            <span key={`sum-c-${c.mau}`} className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-900">
+                              {c.mau}: {c.cay} cây · {c.kg.toLocaleString("vi-VN")} kg
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Box 2: Ảnh chứng từ NCC Mộc */}
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-2.5">
+                    <h4 className="font-black text-amber-900 text-xs uppercase tracking-wider">
+                      📄 Ảnh chứng từ NCC Mộc ({activeLotCard.meta.vouchers.length} ảnh)
+                    </h4>
+                    {activeLotCard.meta.vouchers.length === 0 ? (
+                      <p className="py-4 text-center text-[11px] text-slate-400">Chưa có ảnh chứng từ đính kèm cho lô này.</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {activeLotCard.meta.vouchers.map((vUrl, vi) => (
+                          <button
+                            key={`left-v-${vi}`}
+                            type="button"
+                            onClick={() => setPreviewVoucherUrl(vUrl)}
+                            className="group relative overflow-hidden rounded-xl border border-amber-300 bg-white shadow-xs hover:shadow-md transition cursor-pointer text-left"
+                          >
+                            <img src={vUrl} alt={`Chứng từ NCC mộc ${vi + 1}`} className="h-36 w-full object-cover group-hover:scale-105 transition" />
+                            <div className="bg-amber-900/90 px-2 py-1 text-[10px] font-bold text-white text-center">
+                              🔍 Phóng to chứng từ {vi + 1}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Cột phải: Các đợt màu đã xuất & Cây mộc còn lại */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+                    <h4 className="font-black text-slate-800 text-xs uppercase tracking-wider">
+                      🎨 Các đợt màu đã lên từ lô {activeLotCard.lotCode} ({activeLotCard.waves.length} đợt)
+                    </h4>
+                    {activeLotCard.waves.length === 0 ? (
+                      <p className="py-4 text-center text-slate-400">Chưa có đợt màu nào.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {activeLotCard.waves.map((w, idx) => {
+                          const skuVai = resolveVaiSkuFromNameOrSku("", w.mau_nhuom);
+                          const ptn = (skuVai && (colorCodesMap[skuVai]?.maMauPTN || EXCEL_VAI_SPECS_26[skuVai]?.maMauPTN)) || "";
+                          const wMeta = parseCayMocMeta(w.ghi_chu);
+                          return (
+                            <div key={w.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="rounded-md bg-teal-700 px-2 py-0.5 text-[10px] font-black text-white">Đợt {idx + 1}</span>
+                                  <span className="font-mono font-bold text-slate-900">{w.id}</span>
+                                  <span className="font-black text-teal-800">{w.mau_nhuom || "—"}</span>
+                                  {ptn && (
+                                    <span style={{ fontFeatureSettings: '"zero" 0' }} className="rounded bg-violet-50 border border-violet-200 px-1.5 py-0.5 font-sans text-[10px] font-bold text-violet-800">
+                                      {ptn}
+                                    </span>
+                                  )}
+                                  <Badge status={w.trang_thai} />
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono font-black text-blue-700">{w.so_cay_moc || 0} cây · {(Number(w.so_kg_det_thuc_te) || 0).toLocaleString("vi-VN")} kg</span>
+                                  {w.trang_thai !== "Hoan_thanh" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCompleteModalLot(w);
+                                        setCompleteKgTP(String(Number(w.so_kg_det_thuc_te) || ""));
+                                        setCompleteGiaNhuom(String(extractGiaNhuomFromLot(w) || ""));
+                                      }}
+                                      className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                    >
+                                      ✅ Hoàn thành
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => void deleteLenhDetNhuomClean(w.id, () => void loadSubmittedLots())}
+                                    className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  >
+                                    🗑️ Xoá
+                                  </button>
+                                </div>
+                              </div>
+                              {wMeta.cay.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-1">
+                                  {wMeta.cay.map((c, ci) => (
+                                    <span key={`wc-${ci}`} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-mono text-slate-700">
+                                      <b className="text-violet-700">{c.maCay}</b> {c.kg}kg
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Danh sách các cây mộc còn lại */}
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-black text-emerald-900 text-xs uppercase tracking-wider">
+                        📦 Cây mộc còn lại trong kho ({activeLotCard.conLaiCay} cây · {activeLotCard.conLaiKg.toLocaleString("vi-VN")} kg)
+                      </h4>
+                    </div>
+                    {activeLotCard.remainingRolls.length === 0 ? (
+                      <p className="text-[11px] text-slate-500 italic">Đã xuất hết toàn bộ các cây mộc trong lô này.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1 max-h-44 overflow-y-auto pr-1">
+                        {activeLotCard.remainingRolls.map((r, ri) => (
+                          <span key={`rem-${ri}`} className="rounded border border-emerald-200 bg-white px-1.5 py-0.5 text-[10px] font-mono text-slate-700">
+                            <b className="text-emerald-800">{r.maCay}</b> {r.kg}kg
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Lightbox xem ảnh chứng từ NCC Mộc */}
+      {previewVoucherUrl && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[100000] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-xs"
+          onClick={() => setPreviewVoucherUrl(null)}
+        >
+          <div className="relative max-w-4xl max-h-[92vh] rounded-2xl bg-white p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setPreviewVoucherUrl(null)}
+              className="absolute right-3 top-3 z-10 rounded-full bg-slate-900/80 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-900 cursor-pointer"
+            >
+              ✕ Đóng
+            </button>
+            <img src={previewVoucherUrl} alt="Ảnh chứng từ NCC Mộc" className="max-h-[86vh] w-auto rounded-xl object-contain" />
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Modal Hoàn thành nhuộm */}
+      {completeModalLot && (
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs" onClick={() => setCompleteModalLot(null)}>
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="bg-emerald-800 px-5 py-3.5 text-white flex items-center justify-between">
+              <h3 className="text-sm font-black">✅ Xác nhận hoàn thành nhuộm — {completeModalLot.id}</h3>
+              <button type="button" onClick={() => setCompleteModalLot(null)} className="rounded-lg bg-white/15 p-1 text-white hover:bg-white/25 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1">
+                <div>Lô mộc: <b className="text-violet-700">{completeModalLot.ma_lo_soi}</b> · Màu: <b>{completeModalLot.mau_nhuom || "—"}</b></div>
+                <div>Kg mộc nhập: <b className="text-teal-700">{(Number(completeModalLot.so_kg_det_thuc_te) || 0).toLocaleString("vi-VN")} kg</b> ({completeModalLot.so_cay_moc || 0} cây)</div>
+              </div>
+              <label className="block">
+                <span className="font-bold text-slate-700 block mb-1">Số kg vải thành phẩm thực tế sau nhuộm *</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={completeKgTP}
+                  onChange={(e) => setCompleteKgTP(e.target.value)}
+                  className="w-full rounded-xl border border-emerald-300 px-3 py-2 text-sm font-black text-emerald-800 focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="font-bold text-slate-700 block mb-1">Đơn giá nhuộm thực tế (đ/kg)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={500}
+                  value={completeGiaNhuom}
+                  onChange={(e) => setCompleteGiaNhuom(e.target.value)}
+                  className="w-full rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-black text-amber-900 focus:border-amber-500 focus:outline-none"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setCompleteModalLot(null)} className="rounded-xl border border-slate-300 px-4 py-2 font-bold text-slate-600 hover:bg-slate-50 cursor-pointer">
+                  Hủy
+                </button>
+                <button type="button" disabled={completing} onClick={() => void handleConfirmCompleteLot()} className="rounded-xl bg-emerald-600 px-5 py-2 font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer">
+                  {completing ? "Đang lưu..." : "✓ Lưu hoàn thành"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Thanh toán tiền mộc theo lô (Nhiều đợt — Trừ tiền trực tiếp) */}
+      {mocLotPayModal && (() => {
+        const key = `MOCLOT_PAY_${mocLotPayModal.lotCode}`;
+        const rec = paymentsMap[key] || { daTraMoc: 0, daTraNhuom: 0, history: [] };
+        const daTra = Number(rec.daTraMoc) || 0;
+        const conLai = Math.max(0, mocLotPayModal.tongTien - daTra);
+        const history = Array.isArray(rec.history) ? rec.history : [];
+        const traDotNay = Math.round(Number(String(mocLotPayInput).replace(/[^0-9.]/g, "")) || 0);
+        const conLaiSauDot = Math.max(0, conLai - traDotNay);
+        return (
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs" onClick={() => setMocLotPayModal(null)}>
+          <div className="w-full max-w-xl max-h-[92vh] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="bg-gradient-to-r from-amber-700 to-amber-800 px-5 py-3.5 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">💰 Thanh toán tiền mộc theo đợt — {mocLotPayModal.lotCode}</h3>
+                <div className="text-[11px] text-amber-100 mt-0.5">
+                  {mocLotPayModal.tenNcc} · {mocLotPayModal.tongKg.toLocaleString("vi-VN")} kg × {mocLotPayModal.giaMoc.toLocaleString("vi-VN")}đ
+                </div>
+              </div>
+              <button type="button" onClick={() => setMocLotPayModal(null)} className="rounded-lg bg-white/15 p-1 text-white hover:bg-white/25 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* 3 ô tổng hợp */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-amber-800">Tổng tiền lô mộc</div>
+                  <div className="text-sm sm:text-base font-black text-amber-950 mt-0.5 tabular-nums">{mocLotPayModal.tongTien.toLocaleString("vi-VN")}đ</div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-emerald-700">Đã trả ({history.length} lần)</div>
+                  <div className="text-sm sm:text-base font-black text-emerald-800 mt-0.5 tabular-nums">{daTra.toLocaleString("vi-VN")}đ</div>
+                </div>
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-red-700">Còn lại phải trả</div>
+                  <div className="text-sm sm:text-base font-black text-red-700 mt-0.5 tabular-nums">{conLai.toLocaleString("vi-VN")}đ</div>
+                </div>
+              </div>
+
+              {/* Form trừ tiền đợt mới */}
+              {conLai > 0 ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-3">
+                  <div className="font-black text-amber-950 text-xs uppercase tracking-wide">
+                    ➕ Thêm đợt thanh toán mới (Lần {history.length + 1} — Trừ vào công nợ)
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">Số tiền trả đợt này (đ) *</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100000}
+                      value={mocLotPayInput}
+                      onChange={(e) => setMocLotPayInput(e.target.value)}
+                      placeholder="Nhập số tiền muốn trừ, VD: 30000000"
+                      className="w-full rounded-xl border-2 border-amber-400 bg-white px-3 py-2 text-base font-black text-amber-950 focus:border-amber-600 focus:outline-none tabular-nums"
+                    />
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setMocLotPayInput(String(conLai))}
+                        className="rounded-lg bg-emerald-100 hover:bg-emerald-200 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800 cursor-pointer"
+                      >
+                        Trả hết còn lại ({conLai.toLocaleString("vi-VN")}đ)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMocLotPayInput(String(Math.round(conLai / 2)))}
+                        className="rounded-lg bg-amber-100 hover:bg-amber-200 px-2.5 py-1 text-[11px] font-bold text-amber-900 cursor-pointer"
+                      >
+                        50% ({Math.round(conLai / 2).toLocaleString("vi-VN")}đ)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMocLotPayInput("30000000")}
+                        className="rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700 cursor-pointer"
+                      >
+                        30.000.000đ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMocLotPayInput("50000000")}
+                        className="rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700 cursor-pointer"
+                      >
+                        50.000.000đ
+                      </button>
+                    </div>
+                  </div>
+
+                  {traDotNay > 0 && (
+                    <div className={`rounded-xl border px-3 py-2 flex items-center justify-between font-bold ${conLaiSauDot <= 0 ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-white text-slate-800"}`}>
+                      <span>
+                        {conLai.toLocaleString("vi-VN")}đ − {traDotNay.toLocaleString("vi-VN")}đ =
+                      </span>
+                      <span className={`font-mono text-sm font-black ${conLaiSauDot <= 0 ? "text-emerald-700" : "text-red-600"}`}>
+                        {conLaiSauDot <= 0 ? "✅ 0đ (Trả đủ lô)" : `Còn lại ${conLaiSauDot.toLocaleString("vi-VN")}đ`}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="font-bold text-slate-700 block mb-1">Ngày thanh toán</span>
+                      <input
+                        type="date"
+                        value={mocLotPayDate}
+                        onChange={(e) => setMocLotPayDate(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-amber-500 focus:outline-none"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="font-bold text-slate-700 block mb-1">Hình thức</span>
+                      <select
+                        value={mocLotPayMethod}
+                        onChange={(e) => setMocLotPayMethod(e.target.value as "CK" | "TM")}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value="CK">🏦 Chuyển khoản (CK)</option>
+                        <option value="TM">💵 Tiền mặt (TM)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-indigo-950">
+                      <input
+                        type="checkbox"
+                        checked={mocXuatHoaDon}
+                        onChange={(e) => setMocXuatHoaDon(e.target.checked)}
+                        className="h-4 w-4 rounded accent-indigo-600"
+                      />
+                      <span>🧾 Xuất hoá đơn (VAT)</span>
+                    </label>
+                    {mocXuatHoaDon && (
+                      <div className="flex items-center gap-1.5">
+                        {[0, 8, 10].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => setMocVatPct(v)}
+                            className={`rounded-lg px-2 py-0.5 text-[11px] font-bold border cursor-pointer ${mocVatPct === v ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-indigo-800 border-indigo-200"}`}
+                          >
+                            {v === 0 ? "Chỉ ghi nhận HĐ" : `VAT ${v}%`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="block">
+                    <span className="font-bold text-slate-700 block mb-1">Ghi chú đợt thanh toán</span>
+                    <input
+                      type="text"
+                      value={mocLotPayNote}
+                      onChange={(e) => setMocLotPayNote(e.target.value)}
+                      placeholder="VD: Đợt 1 chuyển khoản nhà Trung Hiếu..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-amber-500 focus:outline-none"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={traDotNay <= 0}
+                    onClick={handleAddMocLotInstallment}
+                    className="w-full rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-45 py-2.5 text-xs font-black text-white shadow-sm cursor-pointer transition"
+                  >
+                    💳 Thanh toán &amp; Trừ {traDotNay > 0 ? `${traDotNay.toLocaleString("vi-VN")}đ` : "tiền"}
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-center font-black text-emerald-800">
+                  ✅ Lô mộc {mocLotPayModal.lotCode} đã thanh toán đủ 100%!
+                </div>
+              )}
+
+              {lastMocReceipt && (
+                <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-black text-emerald-900">
+                      ✅ Đã thanh toán {lastMocReceipt.traDotNay.toLocaleString("vi-VN")}đ ({lastMocReceipt.method === "TM" ? "Tiền mặt" : "Chuyển khoản"})
+                    </div>
+                    <div className="text-[11px] text-emerald-800 mt-0.5">
+                      Số tiền còn lại phải trả: <b className="text-red-700 text-xs">{lastMocReceipt.conLai.toLocaleString("vi-VN")}đ</b>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => printPaymentReceipt(lastMocReceipt)}
+                    className="rounded-xl bg-emerald-700 hover:bg-emerald-800 px-3.5 py-2 text-xs font-black text-white shadow-xs cursor-pointer"
+                  >
+                    🖨️ In phiếu thanh toán
+                  </button>
+                </div>
+              )}
+
+              {/* Lịch sử các lần thanh toán */}
+              <div className="space-y-2">
+                <div className="font-black text-slate-800 text-xs uppercase tracking-wide">
+                  📋 Lịch sử trừ tiền lô {mocLotPayModal.lotCode} ({history.length} lần)
+                </div>
+                {history.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-200 py-4 text-center text-slate-400">
+                    Chưa có đợt thanh toán nào cho lô này.
+                  </p>
+                ) : (
+                  <div className="overflow-hidden rounded-xl border border-slate-200">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Đợt</th>
+                          <th className="px-3 py-2 text-left">Ngày</th>
+                          <th className="px-3 py-2 text-left">HT</th>
+                          <th className="px-3 py-2 text-right">Số tiền trừ</th>
+                          <th className="px-3 py-2 text-left">Ghi chú</th>
+                          <th className="px-2 py-2 text-right" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {history.map((tx, idx) => (
+                          <tr key={tx.id} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 font-bold text-emerald-800">Lần {idx + 1}</td>
+                            <td className="px-3 py-2 font-mono text-slate-600 whitespace-nowrap">{tx.date}</td>
+                            <td className="px-3 py-2">
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{tx.method}</span>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-black text-emerald-700 whitespace-nowrap">
+                              -{tx.amount.toLocaleString("vi-VN")}đ
+                            </td>
+                            <td className="px-3 py-2 text-slate-600">{tx.note || "—"}</td>
+                            <td className="px-2 py-2 text-right whitespace-nowrap space-x-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const paidUpToHere = history.slice(0, idx + 1).reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                                  printPaymentReceipt({
+                                    title: "PHIẾU THANH TOÁN TIỀN MỘC",
+                                    code: mocLotPayModal.lotCode,
+                                    partner: mocLotPayModal.tenNcc,
+                                    tongTien: mocLotPayModal.tongTien,
+                                    daTraTruoc: Math.max(0, paidUpToHere - tx.amount),
+                                    traDotNay: tx.amount,
+                                    conLai: Math.max(0, mocLotPayModal.tongTien - paidUpToHere),
+                                    date: tx.date,
+                                    method: tx.method,
+                                    note: tx.note,
+                                  });
+                                }}
+                                className="rounded bg-slate-100 hover:bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700 cursor-pointer"
+                              >
+                                🖨️ In
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMocLotInstallment(mocLotPayModal.lotCode, tx.id)}
+                                className="rounded bg-rose-50 hover:bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-600 cursor-pointer"
+                              >
+                                Xoá
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button type="button" onClick={() => setMocLotPayModal(null)} className="rounded-xl border border-slate-300 px-5 py-2 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* Modal Tạo thanh toán tổng (Chọn lô/lệnh, TM/CK, Xác nhận & In phiếu) */}
+      {bulkPayModal && (() => {
+        const selectedUnpaid = bulkPayModal.items.filter((i) => bulkSelectedIds.includes(i.id) && i.conLai > 0);
+        const sumSelectedConLai = selectedUnpaid.reduce((s, i) => s + i.conLai, 0);
+        const amtNum = Math.round(Number(String(bulkPayAmount).replace(/[^0-9.]/g, "")) || 0);
+        const effectivePay = Math.min(amtNum, sumSelectedConLai);
+        const conSau = Math.max(0, sumSelectedConLai - effectivePay);
+        return (
+          <div
+            className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            onClick={() => setBulkPayModal(null)}
+          >
+            <div
+              className="w-full max-w-2xl max-h-[92vh] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col text-xs"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className={`px-5 py-3.5 text-white flex items-center justify-between ${bulkPayModal.mode === "moc" ? "bg-gradient-to-r from-amber-700 to-amber-800" : "bg-gradient-to-r from-rose-700 to-rose-800"}`}>
+                <div>
+                  <h3 className="text-sm font-black">
+                    {bulkPayModal.mode === "moc" ? "➕ Tạo phiếu thanh toán tiền mộc" : "➕ Tạo phiếu thanh toán công nợ nhuộm"}
+                  </h3>
+                  <div className="text-[11px] text-white/85 mt-0.5">
+                    Chọn lô/lệnh cần trả, nhập số tiền &amp; hình thức → Xác nhận &amp; In phiếu
+                  </div>
+                </div>
+                <button type="button" onClick={() => setBulkPayModal(null)} className="rounded-lg bg-white/15 p-1 text-white hover:bg-white/25 cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4">
+                {bulkPayReceipt ? (
+                  <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-4 space-y-3">
+                    <div className="text-sm font-black text-emerald-900">
+                      ✅ Đã xác nhận thanh toán thành công!
+                    </div>
+                    <div className="rounded-xl bg-white border border-emerald-200 p-3 space-y-1.5">
+                      <div><b>Mã thanh toán:</b> {bulkPayReceipt.code}</div>
+                      <div><b>Đối tác:</b> {bulkPayReceipt.partner}</div>
+                      <div><b>Hình thức:</b> {bulkPayReceipt.method === "TM" ? "💵 Tiền mặt (TM)" : "🏦 Chuyển khoản (CK)"} · Ngày {bulkPayReceipt.date}</div>
+                      <div><b>Số tiền thanh toán đợt này:</b> <span className="font-mono font-black text-emerald-700 text-sm">-{bulkPayReceipt.traDotNay.toLocaleString("vi-VN")}đ</span></div>
+                      <div><b>Số tiền còn lại phải trả:</b> <span className="font-mono font-black text-red-700 text-sm">{bulkPayReceipt.conLai.toLocaleString("vi-VN")}đ</span></div>
+                      {bulkPayReceipt.note && <div><b>Ghi chú:</b> {bulkPayReceipt.note}</div>}
+                    </div>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => printPaymentReceipt(bulkPayReceipt)}
+                        className="rounded-xl bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-xs font-black text-white shadow-xs cursor-pointer"
+                      >
+                        🖨️ In phiếu thanh toán
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkPayModal(null)}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Đóng
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* Danh sách chọn lô / lệnh */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-slate-800 uppercase text-[11px]">
+                          1. Chọn lô / lệnh thanh toán ({selectedUnpaid.length} mục còn nợ)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const unpaidIds = bulkPayModal.items.filter((i) => i.conLai > 0).map((i) => i.id);
+                            if (selectedUnpaid.length === unpaidIds.length) {
+                              setBulkSelectedIds([]);
+                              setBulkPayAmount("0");
+                            } else {
+                              setBulkSelectedIds(unpaidIds);
+                              const sum = bulkPayModal.items.filter((i) => unpaidIds.includes(i.id)).reduce((s, i) => s + i.conLai, 0);
+                              setBulkPayAmount(String(sum));
+                            }
+                          }}
+                          className="text-[11px] font-bold text-teal-700 hover:underline cursor-pointer"
+                        >
+                          {selectedUnpaid.length === bulkPayModal.items.filter((i) => i.conLai > 0).length ? "Bỏ chọn tất cả" : "Chọn tất cả còn nợ"}
+                        </button>
+                      </div>
+                      <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                        {bulkPayModal.items.map((item) => {
+                          const checked = bulkSelectedIds.includes(item.id);
+                          return (
+                            <label
+                              key={item.id}
+                              className={`flex items-center justify-between gap-3 px-3 py-2 cursor-pointer hover:bg-slate-50 ${item.conLai <= 0 ? "opacity-50" : ""}`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  disabled={item.conLai <= 0}
+                                  checked={checked && item.conLai > 0}
+                                  onChange={(e) => {
+                                    const nextIds = e.target.checked
+                                      ? [...bulkSelectedIds, item.id]
+                                      : bulkSelectedIds.filter((x) => x !== item.id);
+                                    setBulkSelectedIds(nextIds);
+                                    const nextSum = bulkPayModal.items
+                                      .filter((x) => nextIds.includes(x.id) && x.conLai > 0)
+                                      .reduce((s, x) => s + x.conLai, 0);
+                                    setBulkPayAmount(String(nextSum));
+                                  }}
+                                  className="h-4 w-4 rounded accent-amber-600"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-mono font-bold text-slate-900 truncate">{item.code}</div>
+                                  <div className="text-[11px] text-slate-500 truncate">{item.partner} · {item.subLabel}</div>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0 font-mono">
+                                {item.conLai <= 0 ? (
+                                  <span className="text-emerald-700 font-bold">✅ Đã trả đủ</span>
+                                ) : (
+                                  <div>
+                                    <div className="font-black text-red-600">{item.conLai.toLocaleString("vi-VN")}đ</div>
+                                    <div className="text-[10px] text-slate-400">Tổng: {item.tongTien.toLocaleString("vi-VN")}đ</div>
+                                  </div>
+                                )}
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Thông tin thanh toán */}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                      <div className="font-black text-slate-800 uppercase text-[11px]">
+                        2. Nhập thông tin thanh toán
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBulkPayMethod("TM")}
+                          className={`rounded-xl border py-2 font-black text-xs cursor-pointer transition ${bulkPayMethod === "TM" ? "bg-amber-600 text-white border-amber-600" : "bg-white text-slate-700 border-slate-300"}`}
+                        >
+                          💵 Tiền mặt (TM)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBulkPayMethod("CK")}
+                          className={`rounded-xl border py-2 font-black text-xs cursor-pointer transition ${bulkPayMethod === "CK" ? "bg-teal-700 text-white border-teal-700" : "bg-white text-slate-700 border-slate-300"}`}
+                        >
+                          🏦 Chuyển khoản (CK)
+                        </button>
+                      </div>
+
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-indigo-950">
+                          <input
+                            type="checkbox"
+                            checked={bulkXuatHoaDon}
+                            onChange={(e) => setBulkXuatHoaDon(e.target.checked)}
+                            className="h-4 w-4 rounded accent-indigo-600"
+                          />
+                          <span>🧾 Xuất hoá đơn (VAT) cho phần đã tạo</span>
+                        </label>
+                        {bulkXuatHoaDon && (
+                          <div className="flex items-center gap-1.5">
+                            {[0, 8, 10].map((v) => (
+                              <button
+                                key={v}
+                                type="button"
+                                onClick={() => setBulkVatPct(v)}
+                                className={`rounded-lg px-2 py-0.5 text-[11px] font-bold border cursor-pointer ${bulkVatPct === v ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-indigo-800 border-indigo-200"}`}
+                              >
+                                {v === 0 ? "Chỉ ghi nhận HĐ" : `VAT ${v}%`}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="font-bold text-slate-700 block mb-1">Số tiền thanh toán đợt này (đ) *</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={100000}
+                          value={bulkPayAmount}
+                          onChange={(e) => setBulkPayAmount(e.target.value)}
+                          className="w-full rounded-xl border-2 border-amber-400 bg-white px-3 py-2 text-base font-black text-slate-900 focus:outline-none tabular-nums"
+                        />
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setBulkPayAmount(String(sumSelectedConLai))}
+                            className="rounded-lg bg-emerald-100 hover:bg-emerald-200 px-2.5 py-1 text-[11px] font-bold text-emerald-800 cursor-pointer"
+                          >
+                            Trả hết ({sumSelectedConLai.toLocaleString("vi-VN")}đ)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBulkPayAmount("50000000")}
+                            className="rounded-lg bg-slate-200 hover:bg-slate-300 px-2.5 py-1 text-[11px] font-bold text-slate-800 cursor-pointer"
+                          >
+                            50.000.000đ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBulkPayAmount("100000000")}
+                            className="rounded-lg bg-slate-200 hover:bg-slate-300 px-2.5 py-1 text-[11px] font-bold text-slate-800 cursor-pointer"
+                          >
+                            100.000.000đ
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-amber-200 bg-white px-3 py-2 flex items-center justify-between font-bold">
+                        <span>{sumSelectedConLai.toLocaleString("vi-VN")}đ − {effectivePay.toLocaleString("vi-VN")}đ =</span>
+                        <span className={`font-mono text-sm font-black ${conSau <= 0 ? "text-emerald-700" : "text-red-600"}`}>
+                          {conSau <= 0 ? "✅ 0đ (Trả đủ)" : `Còn lại ${conSau.toLocaleString("vi-VN")}đ`}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="block">
+                          <span className="font-bold text-slate-700 block mb-1">Ngày thanh toán</span>
+                          <input
+                            type="date"
+                            value={bulkPayDate}
+                            onChange={(e) => setBulkPayDate(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="font-bold text-slate-700 block mb-1">Ghi chú / Nội dung</span>
+                          <input
+                            type="text"
+                            value={bulkPayNote}
+                            onChange={(e) => setBulkPayNote(e.target.value)}
+                            placeholder="VD: Chuyển khoản thanh toán đợt..."
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBulkPayModal(null)}
+                        className="rounded-xl border border-slate-300 px-4 py-2 font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedUnpaid.length === 0 || effectivePay <= 0}
+                        onClick={handleConfirmBulkPayment}
+                        className="rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 px-5 py-2 text-xs font-black text-white shadow-sm cursor-pointer transition"
+                      >
+                        ✅ Xác nhận thanh toán &amp; In phiếu
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Xem chi tiết lệnh nhuộm & Thanh toán công nợ nhuộm */}
+      {payModalLot && (() => {
+        const row = paymentSummary.rows.find((x) => x.l.id === payModalLot.id);
+        const kgMoc = row?.kgMoc ?? (Number(payModalLot.so_kg_det_thuc_te) || 0);
+        const kgTP = row?.kgTP ?? (Number(payModalLot.so_kg_vai_tp) || 0);
+        const giaNhuom = row?.giaNhuom ?? extractGiaNhuomFromLot(payModalLot);
+        const tienNhuom = row?.tienNhuom ?? Math.round((kgTP > 0 ? kgTP : kgMoc) * giaNhuom);
+        const rec = paymentsMap[payModalLot.id] || { daTraMoc: 0, daTraNhuom: 0, nhuomHistory: [] };
+        const daTraNhuom = Number(rec.daTraNhuom) || 0;
+        const conLaiNhuom = Math.max(0, tienNhuom - daTraNhuom);
+        const nHistory = Array.isArray(rec.nhuomHistory) ? rec.nhuomHistory : [];
+        const traDotNay = Math.round(Number(String(nhuomPayInput).replace(/[^0-9.]/g, "")) || 0);
+        const conLaiSau = Math.max(0, conLaiNhuom - traDotNay);
+        const skuVai = resolveVaiSkuFromNameOrSku("", payModalLot.mau_nhuom);
+        const ptn = (skuVai && (colorCodesMap[skuVai]?.maMauPTN || EXCEL_VAI_SPECS_26[skuVai]?.maMauPTN)) || "";
+        return (
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs" onClick={() => setPayModalLot(null)}>
+          <div className="w-full max-w-xl max-h-[92vh] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="bg-gradient-to-r from-teal-900 to-rose-900 px-5 py-3.5 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">🎨 Chi tiết lệnh nhuộm &amp; Công nợ — {payModalLot.id}</h3>
+                <div className="text-[11px] text-teal-100 mt-0.5">
+                  Lô mộc: <b>{payModalLot.ma_lo_soi || "—"}</b> · Xưởng: <b>{payModalLot.ten_ncc_nhuom || payModalLot.xuong_nhuom || "—"}</b>
+                </div>
+              </div>
+              <button type="button" onClick={() => setPayModalLot(null)} className="rounded-lg bg-white/15 p-1 text-white hover:bg-white/25 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* Thẻ thông tin lệnh nhuộm */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Màu nhuộm</div>
+                  <div className="font-black text-slate-900 mt-0.5">{payModalLot.mau_nhuom || "—"}</div>
+                  {ptn && <div className="text-[10px] font-bold text-violet-700">{ptn}</div>}
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Số cây / Kg mộc</div>
+                  <div className="font-black text-slate-900 mt-0.5">{payModalLot.so_cay_moc || 0} cây · {kgMoc.toLocaleString("vi-VN")} kg</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Kg TP thực tế</div>
+                  <div className="font-black text-emerald-700 mt-0.5">{kgTP > 0 ? `${kgTP.toLocaleString("vi-VN")} kg` : "Chưa chốt"}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Đơn giá nhuộm</div>
+                  <div className="font-black text-rose-800 mt-0.5">{giaNhuom.toLocaleString("vi-VN")}đ/kg</div>
+                </div>
+              </div>
+
+              {/* 3 ô tổng hợp công nợ nhuộm */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-rose-700">Tổng tiền nhuộm</div>
+                  <div className="text-sm sm:text-base font-black text-rose-950 mt-0.5 tabular-nums">{tienNhuom.toLocaleString("vi-VN")}đ</div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-emerald-700">Đã thanh toán</div>
+                  <div className="text-sm sm:text-base font-black text-emerald-800 mt-0.5 tabular-nums">{daTraNhuom.toLocaleString("vi-VN")}đ</div>
+                </div>
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+                  <div className="text-[10px] font-bold uppercase text-red-700">Còn lại phải trả</div>
+                  <div className="text-sm sm:text-base font-black text-red-700 mt-0.5 tabular-nums">{conLaiNhuom.toLocaleString("vi-VN")}đ</div>
+                </div>
+              </div>
+
+              {/* Card thanh toán (Tiền mặt / Chuyển khoản) */}
+              {conLaiNhuom > 0 ? (
+                <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 space-y-3">
+                  <div className="font-black text-rose-950 text-xs uppercase tracking-wide">
+                    💳 Thanh toán công nợ nhuộm (Tiền mặt / Chuyển khoản)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNhuomPayMethod("TM")}
+                      className={`rounded-xl border py-2 font-black text-xs cursor-pointer transition ${nhuomPayMethod === "TM" ? "bg-amber-600 text-white border-amber-600" : "bg-white text-slate-700 border-slate-300"}`}
+                    >
+                      💵 Tiền mặt (TM)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNhuomPayMethod("CK")}
+                      className={`rounded-xl border py-2 font-black text-xs cursor-pointer transition ${nhuomPayMethod === "CK" ? "bg-teal-700 text-white border-teal-700" : "bg-white text-slate-700 border-slate-300"}`}
+                    >
+                      🏦 Chuyển khoản (CK)
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">Số tiền thanh toán đợt này (đ) *</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={50000}
+                      value={nhuomPayInput}
+                      onChange={(e) => setNhuomPayInput(e.target.value)}
+                      placeholder="Nhập số tiền thanh toán..."
+                      className="w-full rounded-xl border-2 border-rose-300 bg-white px-3 py-2 text-base font-black text-rose-950 focus:border-rose-500 focus:outline-none tabular-nums"
+                    />
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setNhuomPayInput(String(conLaiNhuom))}
+                        className="rounded-lg bg-emerald-100 hover:bg-emerald-200 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800 cursor-pointer"
+                      >
+                        Trả hết còn lại ({conLaiNhuom.toLocaleString("vi-VN")}đ)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNhuomPayInput(String(Math.round(conLaiNhuom / 2)))}
+                        className="rounded-lg bg-rose-100 hover:bg-rose-200 px-2.5 py-1 text-[11px] font-bold text-rose-900 cursor-pointer"
+                      >
+                        50% ({Math.round(conLaiNhuom / 2).toLocaleString("vi-VN")}đ)
+                      </button>
+                    </div>
+                  </div>
+
+                  {traDotNay > 0 && (
+                    <div className={`rounded-xl border px-3 py-2 flex items-center justify-between font-bold ${conLaiSau <= 0 ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-rose-300 bg-white text-slate-800"}`}>
+                      <span>{conLaiNhuom.toLocaleString("vi-VN")}đ − {traDotNay.toLocaleString("vi-VN")}đ =</span>
+                      <span className={`font-mono text-sm font-black ${conLaiSau <= 0 ? "text-emerald-700" : "text-red-600"}`}>
+                        {conLaiSau <= 0 ? "✅ 0đ (Trả đủ)" : `Còn lại ${conLaiSau.toLocaleString("vi-VN")}đ`}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="font-bold text-slate-700 block mb-1">Ngày thanh toán</span>
+                      <input
+                        type="date"
+                        value={nhuomPayDate}
+                        onChange={(e) => setNhuomPayDate(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="font-bold text-slate-700 block mb-1">Ghi chú</span>
+                      <input
+                        type="text"
+                        value={nhuomPayNote}
+                        onChange={(e) => setNhuomPayNote(e.target.value)}
+                        placeholder="Ghi chú đợt trả..."
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-indigo-950">
+                      <input
+                        type="checkbox"
+                        checked={nhuomXuatHoaDon}
+                        onChange={(e) => setNhuomXuatHoaDon(e.target.checked)}
+                        className="h-4 w-4 rounded accent-indigo-600"
+                      />
+                      <span>🧾 Xuất hoá đơn (VAT)</span>
+                    </label>
+                    {nhuomXuatHoaDon && (
+                      <div className="flex items-center gap-1.5">
+                        {[0, 8, 10].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => setNhuomVatPct(v)}
+                            className={`rounded-lg px-2 py-0.5 text-[11px] font-bold border cursor-pointer ${nhuomVatPct === v ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-indigo-800 border-indigo-200"}`}
+                          >
+                            {v === 0 ? "Chỉ ghi nhận HĐ" : `VAT ${v}%`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={traDotNay <= 0}
+                    onClick={() => handleAddNhuomInstallment(payModalLot, tienNhuom)}
+                    className="w-full rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-45 py-2.5 text-xs font-black text-white shadow-sm cursor-pointer transition"
+                  >
+                    💳 Xác nhận thanh toán {traDotNay > 0 ? `${traDotNay.toLocaleString("vi-VN")}đ` : ""}
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-emerald-800">✅ Lệnh nhuộm {payModalLot.id} đã thanh toán đủ 100%!</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      printPaymentReceipt({
+                        title: "PHIẾU THANH TOÁN GIA CÔNG NHUỘM",
+                        code: payModalLot.id,
+                        subCode: payModalLot.ma_lo_soi || undefined,
+                        partner: payModalLot.ten_ncc_nhuom || payModalLot.xuong_nhuom || "Xưởng nhuộm",
+                        tongTien: tienNhuom,
+                        daTraTruoc: 0,
+                        traDotNay: daTraNhuom,
+                        conLai: 0,
+                        date: nHistory[nHistory.length - 1]?.date || new Date().toISOString().slice(0, 10),
+                        method: nHistory[nHistory.length - 1]?.method || "CK",
+                        note: nHistory[nHistory.length - 1]?.note || "Đã thanh toán đủ",
+                      })
+                    }
+                    className="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    🖨️ In phiếu thanh toán
+                  </button>
+                </div>
+              )}
+
+              {lastNhuomReceipt && (
+                <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-black text-emerald-900">
+                      ✅ Đã thanh toán {lastNhuomReceipt.traDotNay.toLocaleString("vi-VN")}đ ({lastNhuomReceipt.method === "TM" ? "Tiền mặt" : "Chuyển khoản"})
+                    </div>
+                    <div className="text-[11px] text-emerald-800 mt-0.5">
+                      Số tiền còn lại phải trả: <b className="text-red-700 text-xs">{lastNhuomReceipt.conLai.toLocaleString("vi-VN")}đ</b>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => printPaymentReceipt(lastNhuomReceipt)}
+                    className="rounded-xl bg-emerald-700 hover:bg-emerald-800 px-3.5 py-2 text-xs font-black text-white shadow-xs cursor-pointer"
+                  >
+                    🖨️ In phiếu thanh toán
+                  </button>
+                </div>
+              )}
+
+              {nHistory.length > 0 && (
+                <div className="space-y-2">
+                  <div className="font-black text-slate-800 text-xs uppercase tracking-wide">
+                    📋 Lịch sử thanh toán nhuộm ({nHistory.length} lần)
+                  </div>
+                  <div className="overflow-hidden rounded-xl border border-slate-200">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Đợt</th>
+                          <th className="px-3 py-2 text-left">Ngày</th>
+                          <th className="px-3 py-2 text-left">HT</th>
+                          <th className="px-3 py-2 text-right">Số tiền</th>
+                          <th className="px-3 py-2 text-left">Ghi chú</th>
+                          <th className="px-2 py-2 text-right" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {nHistory.map((tx, idx) => (
+                          <tr key={tx.id}>
+                            <td className="px-3 py-2 font-bold text-emerald-800">Lần {idx + 1}</td>
+                            <td className="px-3 py-2 font-mono text-slate-600">{tx.date}</td>
+                            <td className="px-3 py-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold">{tx.method}</span></td>
+                            <td className="px-3 py-2 text-right font-mono font-black text-emerald-700">-{tx.amount.toLocaleString("vi-VN")}đ</td>
+                            <td className="px-3 py-2 text-slate-600">{tx.note || "—"}</td>
+                            <td className="px-2 py-2 text-right whitespace-nowrap space-x-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const paidUp = nHistory.slice(0, idx + 1).reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                                  printPaymentReceipt({
+                                    title: "PHIẾU THANH TOÁN GIA CÔNG NHUỘM",
+                                    code: payModalLot.id,
+                                    subCode: payModalLot.ma_lo_soi || undefined,
+                                    partner: payModalLot.ten_ncc_nhuom || payModalLot.xuong_nhuom || "Xưởng nhuộm",
+                                    tongTien: tienNhuom,
+                                    daTraTruoc: Math.max(0, paidUp - tx.amount),
+                                    traDotNay: tx.amount,
+                                    conLai: Math.max(0, tienNhuom - paidUp),
+                                    date: tx.date,
+                                    method: tx.method,
+                                    note: tx.note,
+                                  });
+                                }}
+                                className="rounded bg-slate-100 hover:bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700 cursor-pointer"
+                              >
+                                🖨️ In
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteNhuomInstallment(payModalLot.id, tx.id)}
+                                className="rounded bg-rose-50 hover:bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-600 cursor-pointer"
+                              >
+                                Xoá
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-1">
+                <button type="button" onClick={() => setPayModalLot(null)} className="rounded-xl border border-slate-300 px-5 py-2 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        );
+      })()}
     </div>
   );
 }
-
