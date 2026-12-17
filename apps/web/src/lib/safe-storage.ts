@@ -25,6 +25,8 @@ const MIMIN_CACHE_KEYS_TRIMMABLE = [
   "mimin_thu_chi_noi_bo",
   "mimin_lo_soi",
   "mimin_lo_moc",
+  "mimin_mau_cong_doan",
+  "mimin_mau_chi_phi",
 ];
 
 function clearOldCaches() {
@@ -48,21 +50,14 @@ function tryFreeSpace() {
 }
 
 function nukeLargestCaches() {
-  // Last resort: remove entire caches for stores that re-sync from Supabase anyway
-  const removable = ["mimin_lo_soi", "mimin_lo_moc", "mimin_audit_log_v1", "mimin_notified_keys_v1"];
-  for (const key of removable) {
+  // Last resort: remove ALL caches — they all re-sync from Supabase on mount
+  for (const key of MIMIN_CACHE_KEYS_TRIMMABLE) {
     try { localStorage.removeItem(key); } catch {}
   }
-  // Trim the main stores down to 50 items
-  for (const key of MIMIN_CACHE_KEYS_TRIMMABLE) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 50) {
-        localStorage.setItem(key, JSON.stringify(parsed.slice(0, 50)));
-      }
-    } catch {}
+  const alsoRemove = ["mimin_audit_log_v1", "mimin_notified_keys_v1", "mimin_lenh_cat_deleted_v4",
+    "mimin_lenh_cat_hidden_v4", "mimin_lenh_cat_deleted_ids"];
+  for (const key of alsoRemove) {
+    try { localStorage.removeItem(key); } catch {}
   }
 }
 

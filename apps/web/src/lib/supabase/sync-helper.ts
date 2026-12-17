@@ -20,6 +20,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { supabase, isSupabaseEnabled } from "./client";
+import { safeSet } from "@/lib/safe-storage";
 import {
   applyRealtimeRowMutation,
   reconcileAuthoritativeRemote,
@@ -509,9 +510,7 @@ export function useSupabaseSync<T extends { id: string }>(
               const missing = init.filter((item: any) => item?.id && !existingIds.has(item.id) && !isItemDeleted(item, deletedSet));
               if (missing.length > 0) {
                 const combined = [...missing, ...cleanParsed];
-                try {
-                  localStorage.setItem(localStorageKey, JSON.stringify(combined));
-                } catch { }
+                safeSet(localStorageKey, JSON.stringify(combined));
                 return combined;
               }
             }
@@ -765,7 +764,7 @@ export function useSupabaseSync<T extends { id: string }>(
               delSet.add(id);
               delSet.add(id.toUpperCase());
             });
-            localStorage.setItem(`${localStorageKey}_deleted_ids`, JSON.stringify(Array.from(delSet)));
+            safeSet(`${localStorageKey}_deleted_ids`, JSON.stringify(Array.from(delSet)));
           } catch { }
         }
 
@@ -788,7 +787,7 @@ export function useSupabaseSync<T extends { id: string }>(
                 if (delSet.has(idUpper)) { delSet.delete(idUpper); changed = true; }
               });
               if (changed) {
-                localStorage.setItem(`${localStorageKey}_deleted_ids`, JSON.stringify(Array.from(delSet)));
+                safeSet(`${localStorageKey}_deleted_ids`, JSON.stringify(Array.from(delSet)));
               }
             }
           } catch { }
@@ -877,9 +876,7 @@ export function useSupabaseRealtime<T>(
 
             // Persist realtime update to localStorage if requested
             if (currentOpts?.localStorageKey) {
-              try {
-                localStorage.setItem(currentOpts.localStorageKey, JSON.stringify(next));
-              } catch { }
+              safeSet(currentOpts.localStorageKey, JSON.stringify(next));
             }
             return next;
           });
