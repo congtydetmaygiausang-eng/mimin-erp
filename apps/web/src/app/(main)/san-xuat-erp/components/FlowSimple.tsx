@@ -867,6 +867,10 @@ function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh, viewOnly, nccList }: 
     }
     const haoHutKg = tongKgSoi > 0 ? Math.round((tongKgSoi - grp.tongKgMoc) * 100) / 100 : 0;
     const haoHutPct = tongKgSoi > 0 ? Math.round((haoHutKg / tongKgSoi) * 10000) / 100 : 0;
+    // Hao hụt nhuộm: Mộc → Vải TP (chỉ hiện nếu có dữ liệu vải TP)
+    const tongKgVaiTP = grp.items.reduce((s, l) => s + (Number(l.so_kg_vai_tp) || 0), 0);
+    const haoHutNhuomKg = tongKgVaiTP > 0 ? Math.round((grp.tongKgMoc - tongKgVaiTP) * 100) / 100 : 0;
+    const haoHutNhuomPct = tongKgVaiTP > 0 && grp.tongKgMoc > 0 ? Math.round((haoHutNhuomKg / grp.tongKgMoc) * 10000) / 100 : null;
 
     // 2. Load ảnh chứng từ xuất mộc của từng đợt (IndexedDB + RAM cache)
     const voucherGroups = await Promise.all(
@@ -1164,8 +1168,8 @@ function LichSuLenh({ lenhs, mauMap, congNoMap, onRefresh, viewOnly, nccList }: 
         ${batchesHtml}
 
         <div class="grand-total">
-          <span>TỔNG CỘNG LÔ SỢI ${esc(grp.sku)} (${grp.items.length} ĐỢT${!isPhieuNhuom && tongKgSoi > 0 ? ` · SỢI ${tongKgSoi.toLocaleString("vi-VN")} KG · HAO HỤT ${haoHutPct.toLocaleString("vi-VN")}%` : ""})</span>
-          <span style="color:${accentColor}">${grp.tongCay} cây &nbsp;·&nbsp; ${grp.tongKgMoc.toLocaleString("vi-VN")} kg</span>
+          <span>TỔNG CỘNG LÔ SỢI ${esc(grp.sku)} (${grp.items.length} ĐỢT${tongKgSoi > 0 ? ` · SỢI ${tongKgSoi.toLocaleString("vi-VN")} KG · HH DỆT ${haoHutPct.toLocaleString("vi-VN")}%` : ""}${haoHutNhuomPct !== null ? ` · HH NHUỘM ${haoHutNhuomPct.toLocaleString("vi-VN")}%` : ""})</span>
+          <span style="color:${accentColor}">${grp.tongCay} cây &nbsp;·&nbsp; ${grp.tongKgMoc.toLocaleString("vi-VN")} kg${haoHutNhuomPct !== null ? ` &nbsp;→&nbsp; Vải TP ${tongKgVaiTP.toLocaleString("vi-VN")} kg` : ""}</span>
         </div>
 
         ${vouchersHtml}
@@ -6492,6 +6496,7 @@ function MaSoiChiTietModal({
             maVai={appliedQr?.maVai || swQr.matchedSku || ""}
             nhaDet={qrModalTarget.lenh.ten_ncc_det || qrModalTarget.lenh.xuong_det || ""}
             nhaNhuom={qrModalTarget.lenh.ten_ncc_nhuom || qrModalTarget.lenh.xuong_nhuom || ""}
+            donGia={qrModalTarget.lenh.gia_soi_binh_quan || undefined}
             rolls={metaQr.cay.map((c) => ({ maCay: c.maCay, kg: Number(c.kg) || 0 }))}
             excludedRollCodes={qrModalTarget.excluded || []}
             onClose={() => setQrModalTarget(null)}
@@ -9755,7 +9760,7 @@ function NhuomPanel({
       {sub === "danhmucmau" && <NhuomDanhMucMauVaiTab />}
       {sub === "masoinhuom" && <MaSoiDangNhuomTab />}
       {sub === "dangnhuom" && <NhuomDangNhuom user={user} />}
-      {sub === "xuatgiao" && <NhuomXuatKhoGiaoHangTab />}
+      {sub === "xuatgiao" && <NhuomXuatKhoGiaoHangTab user={user} />}
       {sub === "hoanthanh" && <LenhHoanThanh user={user} />}
       {sub === "loinhuom" && <KhoVaiLoi loai="VaiLoiNhuom" title="Danh sách lỗi nhuộm" color="orange" />}
       {sub === "congnonhuom" && <CongNoKhauTab khau="nhuom" />}
@@ -10991,7 +10996,10 @@ function inPhieuGiaoHang(
   win.document.close();
 }
 
-function NhuomXuatKhoGiaoHangTab() {
+function NhuomXuatKhoGiaoHangTab({ user }: { user?: any }) {
+  const isThaiThanh = isThaiThanhUser(user);
+  const isHaiDuong = isHaiDuongUser(user);
+  const isNccUser = isThaiThanh || isHaiDuong;
   const { list: nccList } = useNhaCungCap();
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
   const [mauMap, setMauMap] = useState<Record<string, NhuomMau[]>>({});
@@ -11049,7 +11057,10 @@ function NhuomXuatKhoGiaoHangTab() {
         .in("trang_thai", ["Dang_nhuom", "Hoan_thanh"])
         .order("ngay_tao", { ascending: false })
         .limit(100);
-      const ls: LenhDN[] = data || [];
+      const rawLs: LenhDN[] = data || [];
+      const ls = isThaiThanh ? rawLs.filter(matchesThaiThanhLenh)
+        : isHaiDuong ? rawLs.filter(matchesHaiDuongLenh)
+        : rawLs;
       setLenhs(ls);
       if (ls.length > 0) {
         const ids = ls.map((l) => l.id);
@@ -11067,7 +11078,7 @@ function NhuomXuatKhoGiaoHangTab() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isThaiThanh, isHaiDuong]);
 
   useEffect(() => {
     void load();
@@ -11296,14 +11307,16 @@ function NhuomXuatKhoGiaoHangTab() {
                   >
                     Xem phiếu giao hàng
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void deleteLenhDetNhuomClean(l.id, () => void load())}
-                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50 cursor-pointer"
-                    title="Xóa lệnh nhuộm"
-                  >
-                    🗑️ Xóa
-                  </button>
+                  {!isNccUser && (
+                    <button
+                      type="button"
+                      onClick={() => void deleteLenhDetNhuomClean(l.id, () => void load())}
+                      className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50 cursor-pointer"
+                      title="Xóa lệnh nhuộm"
+                    >
+                      🗑️ Xóa
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -12887,6 +12900,7 @@ function TongChiTietLenhNhuomModal({
         maVai={appliedColorGiao?.maVai || primaryVaiSkuGiao}
         nhaDet={tenDet}
         nhaNhuom={tenNhuom}
+        donGia={lenh.gia_soi_binh_quan || undefined}
         rolls={tpDisplayRolls}
         onClose={() => setShowQrGiao(false)}
       />
@@ -12911,8 +12925,11 @@ function NhuomDangNhuom({ user }: { user: any }) {
     const { data: lData } = await sb.from("lenh_det_nhuom").select("*")
       .in("trang_thai", ["Dang_nhuom", "Hoan_thanh"])
       .order("ngay_tao", { ascending: false }).limit(100);
-    const ls = lData || [];
-    setLenhs(isHaiDuongUser(user) ? ls.filter(matchesHaiDuongLenh) : ls);
+    const rawLsND = lData || [];
+    const ls = isHaiDuongUser(user) ? rawLsND.filter(matchesHaiDuongLenh)
+      : isThaiThanhUser(user) ? rawLsND.filter(matchesThaiThanhLenh)
+      : rawLsND;
+    setLenhs(ls);
     if (ls.length > 0) {
       const ids = ls.map((l) => l.id);
       const [mRes, cnRes] = await Promise.all([
@@ -14278,6 +14295,7 @@ function NhapSoLuongHoanThanhNhuomModal({
           maVai={vaiSku || ""}
           nhaDet={lenh.ten_ncc_det || lenh.xuong_det || ""}
           nhaNhuom={lenh.ten_ncc_nhuom || lenh.xuong_nhuom || ""}
+          donGia={lenh.gia_soi_binh_quan || undefined}
           rolls={qrRolls}
           onClose={() => setShowQrTP(false)}
         />
@@ -14298,8 +14316,11 @@ function LenhHoanThanh({ user }: { user: any }) {
   const load = useCallback(async () => {
     if (!sb) return;
     const { data } = await sb.from("lenh_det_nhuom").select("*").eq("trang_thai", "Hoan_thanh").order("ngay_tao", { ascending: false });
-    const rawLs = data || []; const ls = isHaiDuongUser(user) ? rawLs.filter(matchesHaiDuongLenh) : rawLs;
-    setLenhs(isHaiDuongUser(user) ? ls.filter(matchesHaiDuongLenh) : ls);
+    const rawLs = data || [];
+    const ls = isHaiDuongUser(user) ? rawLs.filter(matchesHaiDuongLenh)
+      : isThaiThanhUser(user) ? rawLs.filter(matchesThaiThanhLenh)
+      : rawLs;
+    setLenhs(ls);
     if (ls.length > 0) {
       const ids = ls.map((l) => l.id);
       const [mRes, cnRes] = await Promise.all([
@@ -17674,6 +17695,94 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
       ? `<span style="display:inline-block;background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:6px;padding:2px 8px;font-weight:800;">✅ CÓ XUẤT HOÁ ĐƠN VAT${vatPctNum > 0 ? ` (${vatPctNum}% = +${vatMoney.toLocaleString("vi-VN")}đ)` : ""}</span>`
       : `<span style="color:#64748b;">Không xuất hoá đơn</span>`;
 
+    // Tổng hợp thông tin chi tiết lô mộc + lịch sử thanh toán + ảnh chứng từ từ masterLotCards
+    const codeTokens = rc.code.split(",").map((s) => s.trim()).filter(Boolean);
+    const matchedLots = masterLotCards.filter((c) => codeTokens.includes(c.lotCode));
+    const lotSummaryHtml = matchedLots.length > 0
+      ? matchedLots.map((card) => {
+          const lotPayHist = paymentsMap[`MOCLOT_PAY_${card.lotCode}`]?.history || [];
+          const tongDaTraLot = lotPayHist.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+          const wavesHtml = card.waves.length > 0
+            ? `<table style="margin-top:8px;">
+                <thead>
+                  <tr>
+                    <th style="width:6%;text-align:center;">Đợt</th>
+                    <th style="width:28%;">Mã lệnh</th>
+                    <th style="width:20%;">Màu nhuộm</th>
+                    <th style="width:12%;text-align:right;">Số cây</th>
+                    <th style="width:14%;text-align:right;">Kg mộc vào</th>
+                    <th style="width:12%;text-align:right;">Kg TP ra</th>
+                    <th style="width:12%;text-align:center;">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${card.waves.map((w, idx) => {
+                    const kgM = Number(w.so_kg_det_thuc_te) || 0;
+                    const kgT = Number(w.so_kg_vai_tp) || 0;
+                    return `<tr>
+                      <td style="text-align:center;">${idx + 1}</td>
+                      <td><b>${w.id}</b></td>
+                      <td><b>${w.mau_nhuom || "—"}</b></td>
+                      <td style="text-align:right;">${w.so_cay_moc || 0} cây</td>
+                      <td style="text-align:right;">${kgM.toLocaleString("vi-VN")} kg</td>
+                      <td style="text-align:right;">${kgT > 0 ? kgT.toLocaleString("vi-VN") + " kg" : "—"}</td>
+                      <td style="text-align:center;">${w.trang_thai === "Hoan_thanh" ? "Hoàn thành" : "Đang nhuộm"}</td>
+                    </tr>`;
+                  }).join("")}
+                </tbody>
+              </table>`
+            : "";
+
+          const payHistoryHtml = lotPayHist.length > 0
+            ? `<div style="margin-top:10px;">
+                <div style="font-size:11px;font-weight:800;color:#0f766e;text-transform:uppercase;margin-bottom:4px;">💳 Lịch sử các đợt thanh toán (${lotPayHist.length} lần · Tổng đã trả: ${tongDaTraLot.toLocaleString("vi-VN")}đ)</div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width:10%;text-align:center;">Đợt</th>
+                      <th style="width:18%;">Ngày trả</th>
+                      <th style="width:16%;">Hình thức</th>
+                      <th style="width:22%;text-align:right;">Số tiền đã trả</th>
+                      <th>Ghi chú</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${lotPayHist.map((tx, idx) => `<tr>
+                      <td style="text-align:center;">#${idx + 1}</td>
+                      <td>${tx.date}</td>
+                      <td>${tx.method === "TM" ? "Tiền mặt" : "Chuyển khoản"}</td>
+                      <td style="text-align:right;font-family:monospace;font-weight:800;color:#047857;">-${Number(tx.amount || 0).toLocaleString("vi-VN")}đ</td>
+                      <td>${tx.note || "—"}</td>
+                    </tr>`).join("")}
+                  </tbody>
+                </table>
+              </div>`
+            : "";
+
+          const vouchersHtml = card.meta.vouchers.length > 0
+            ? `<div style="margin-top:10px;">
+                <div style="font-size:11px;font-weight:800;color:#0f766e;text-transform:uppercase;margin-bottom:6px;">📄 Ảnh chứng từ NCC Mộc (${card.meta.vouchers.length} ảnh)</div>
+                <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+                  ${card.meta.vouchers.map((v, idx) => `<div style="border:1px solid #cbd5e1;border-radius:8px;padding:4px;background:#fff;"><img src="${window.location.origin}${v.startsWith("/") ? v : "/" + v}" style="width:100%;max-height:240px;object-fit:contain;" /><div style="text-align:center;font-size:10px;color:#475569;margin-top:3px;">Chứng từ ${idx + 1}</div></div>`).join("")}
+                </div>
+              </div>`
+            : "";
+
+          return `<div style="margin-top:14px;border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#f8fafc;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:12px;font-weight:900;color:#0f766e;text-transform:uppercase;">📦 TỔNG THÔNG TIN LÔ MỘC — ${card.lotCode}</div>
+                <div style="font-size:12px;color:#334155;margin-top:2px;">Loại vải: <b>${card.master.ten_soi || "Cá sấu poly"}</b> · Tổng nhập: <b>${card.meta.tongCay} cây · ${card.meta.tongKg.toLocaleString("vi-VN")} kg</b> · Đã xuất nhuộm: <b>${card.daXuatCay} cây (${card.daXuatKg.toLocaleString("vi-VN")} kg)</b></div>
+                ${card.meta.note ? `<div style="font-size:11px;color:#92400e;margin-top:3px;">📝 ${card.meta.note}</div>` : ""}
+              </div>
+            </div>
+            ${wavesHtml}
+            ${payHistoryHtml}
+            ${vouchersHtml}
+          </div>`;
+        }).join("")
+      : "";
+
     const html = `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -17748,6 +17857,7 @@ export function NhapMocNccPanel({ user, onSuccess }: { user?: any; onSuccess?: (
       <tr><th>Số tiền công nợ còn lại phải trả</th><td class="num remain">${rc.conLai.toLocaleString("vi-VN")}đ</td></tr>
       <tr><th>Ghi chú</th><td>${rc.note || "—"}</td></tr>
     </table>
+    ${lotSummaryHtml}
 
     <div class="sigs">
       <div><b>Người lập phiếu</b>(Ký, ghi rõ họ tên)</div>

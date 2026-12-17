@@ -51,13 +51,9 @@ export function TopBar({ user, onSignOut, onMenuClick }: { user: AppUser; onSign
           <InstallPWAButton />
           
           <button
-            className="p-2 rounded-lg hover:bg-white/10 transition-colors text-white hidden sm:block"
-            onClick={() => {
-              localStorage.removeItem("mimin_hide_ai");
-              window.dispatchEvent(new Event("mimin_restore_ai"));
-              toast.success("Đã bật lại MIMIN AI!");
-            }}
-            title="Bật lại MIMIN AI (nếu đã ẩn)"
+            className="p-2 rounded-lg hover:bg-white/10 transition-colors text-white hidden sm:block relative"
+            onClick={() => window.dispatchEvent(new Event("mimin_toggle_agent_panel"))}
+            title="Bật/tắt AI Agent Panel"
           >
             <Sparkles className="w-5 h-5 text-amber-300" />
           </button>

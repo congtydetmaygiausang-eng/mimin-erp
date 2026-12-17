@@ -31,7 +31,7 @@ export const COMPANY_INFO = {
   ngaySinhDaiDien: "27/06/1994",
   cccdDaiDien: "051094015433",
   diaChiLienLacDaiDien: "Thôn Quang Trung, Xã Bình Sơn, Tỉnh Quảng Ngãi, Việt Nam",
-  diaChiTruSoChinh: "12/39 Đường Xuân Thới Thượng 58C, Ấp 7, Xã Bà Điểm, Thành phố Hồ Chí Minh, Việt Nam",
+  diaChiTruSoChinh: "13/4E2, ấp 3, Đường Xuân Thới Sơn 19, Xã Xuân Thới Sơn, Thành phố Hồ Chí Minh, Việt Nam",
   diaChiHoaDon: "13/4E2, ấp 3, Đường Xuân Thới Sơn 19, Xã Xuân Thới Sơn, Thành phố Hồ Chí Minh, Việt Nam",
   kyHieuHoaDon: "1C26MTS",
   dienThoai: "0774480916",
@@ -66,7 +66,7 @@ export const COMPANY_INFO = {
     },
   ] as CompanyTrademark[],
   productionSteps: [
-    { step: "01", stage: "MUA SỢI", desc: "Mua nguyên liệu sợi theo yêu cầu sản phẩm" },
+    { step: "01", stage: "CHỌN SỢI", desc: "Tuyển chọn chỉ số sợi và nguyên liệu đạt chuẩn theo yêu cầu sản phẩm" },
     { step: "02", stage: "DỆT GIA CÔNG", desc: "Chuyển sợi đến đơn vị gia công dệt thành vải" },
     { step: "03", stage: "NHUỘM", desc: "Vải được chuyển đi nhuộm theo màu và yêu cầu sản xuất" },
     { step: "04", stage: "CẮT", desc: "Vải sau nhuộm đưa về, kiểm tra và cắt theo rập" },

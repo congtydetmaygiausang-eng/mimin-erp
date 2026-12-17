@@ -484,13 +484,11 @@ export function useSupabaseSync<T extends { id: string }>(
     (row: T) => (mapOut ? supabaseUpsertRaw(table, mapOut(row), onConflict) : supabaseUpsert(table, row, onConflict)),
     [table, mapOut, onConflict]
   );
-  // Helper: lưu localStorage
+  // Helper: lưu localStorage — dùng safeSet để xử lý quota exceeded
   const saveLocal = useCallback((rows: T[]) => {
-    try {
-      localStorage.setItem(localStorageKey, JSON.stringify(rows));
-    } catch (err) {
-      console.error(`[LocalStorage] save error:`, err);
-    }
+    import("@/lib/safe-storage").then(({ safeSet }) => {
+      safeSet(localStorageKey, JSON.stringify(rows));
+    });
   }, [localStorageKey]);
 
   // Helper: đọc localStorage (không phụ thuộc tham chiếu array initialData mới)

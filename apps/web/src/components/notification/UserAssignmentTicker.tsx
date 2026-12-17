@@ -22,21 +22,21 @@ export interface LiveTickerItem {
 }
 
 const STAGE_ROUTES: Record<string, { label: string; route: string; color: string }> = {
-  ke_hoach: { label: "Kế hoạch SX", route: "/ke-hoach-sx", color: "bg-sky-500/25 text-sky-100 border-sky-300/40" },
-  cho_cat: { label: "Tổ Cắt", route: "/viec-cua-toi?tab=cat", color: "bg-cyan-500/25 text-cyan-100 border-cyan-300/40" },
-  dang_cat: { label: "Tổ Cắt", route: "/viec-cua-toi?tab=cat", color: "bg-cyan-500/25 text-cyan-100 border-cyan-300/40" },
-  cat: { label: "Tổ Cắt", route: "/viec-cua-toi?tab=cat", color: "bg-cyan-500/25 text-cyan-100 border-cyan-300/40" },
-  in_theu: { label: "In / Thêu", route: "/viec-cua-toi?tab=in-theu", color: "bg-violet-500/25 text-violet-100 border-violet-300/40" },
-  dang_in_theu: { label: "In / Thêu", route: "/viec-cua-toi?tab=in-theu", color: "bg-violet-500/25 text-violet-100 border-violet-300/40" },
-  may: { label: "Tổ May", route: "/viec-cua-toi?tab=may", color: "bg-amber-500/25 text-amber-100 border-amber-300/40" },
-  dang_may: { label: "Tổ May", route: "/viec-cua-toi?tab=may", color: "bg-amber-500/25 text-amber-100 border-amber-300/40" },
-  qc: { label: "QC Kiểm hàng", route: "/viec-cua-toi?tab=qc", color: "bg-rose-500/25 text-rose-100 border-rose-300/40" },
-  dang_qc: { label: "QC Kiểm hàng", route: "/viec-cua-toi?tab=qc", color: "bg-rose-500/25 text-rose-100 border-rose-300/40" },
-  khuy_nut: { label: "Khuy nút", route: "/ui-khuy-nut", color: "bg-fuchsia-500/25 text-fuchsia-100 border-fuchsia-300/40" },
-  ui: { label: "Tổ Ủi", route: "/viec-cua-toi?tab=ui", color: "bg-orange-500/25 text-orange-100 border-orange-300/40" },
-  dang_ui: { label: "Tổ Ủi", route: "/viec-cua-toi?tab=ui", color: "bg-orange-500/25 text-orange-100 border-orange-300/40" },
-  dong_goi: { label: "Đóng gói", route: "/viec-cua-toi?tab=dong-goi", color: "bg-emerald-500/25 text-emerald-100 border-emerald-300/40" },
-  hoan_thien: { label: "Hoàn thiện", route: "/hoan-thien", color: "bg-teal-500/25 text-teal-100 border-teal-300/40" },
+  ke_hoach: { label: "Kế hoạch SX", route: "/ke-hoach-san-xuat", color: "bg-sky-600 text-white border-sky-700" },
+  cho_cat: { label: "Tổ Cắt", route: "/to-cat-work", color: "bg-cyan-700 text-white border-cyan-800" },
+  dang_cat: { label: "Tổ Cắt", route: "/to-cat-work", color: "bg-cyan-700 text-white border-cyan-800" },
+  cat: { label: "Tổ Cắt", route: "/to-cat-work", color: "bg-cyan-700 text-white border-cyan-800" },
+  in_theu: { label: "In / Thêu", route: "/san-xuat-erp", color: "bg-violet-600 text-white border-violet-700" },
+  dang_in_theu: { label: "In / Thêu", route: "/san-xuat-erp", color: "bg-violet-600 text-white border-violet-700" },
+  may: { label: "Tổ May", route: "/to-may-work", color: "bg-amber-500 text-slate-950 border-amber-600" },
+  dang_may: { label: "Tổ May", route: "/to-may-work", color: "bg-amber-500 text-slate-950 border-amber-600" },
+  qc: { label: "QC Kiểm hàng", route: "/to-qc-work", color: "bg-rose-600 text-white border-rose-700" },
+  dang_qc: { label: "QC Kiểm hàng", route: "/to-qc-work", color: "bg-rose-600 text-white border-rose-700" },
+  khuy_nut: { label: "Khuy nút", route: "/ui-khuy-nut", color: "bg-fuchsia-600 text-white border-fuchsia-700" },
+  ui: { label: "Tổ Ủi", route: "/ui-ui", color: "bg-orange-600 text-white border-orange-700" },
+  dang_ui: { label: "Tổ Ủi", route: "/ui-ui", color: "bg-orange-600 text-white border-orange-700" },
+  dong_goi: { label: "Đóng gói", route: "/ui-dong-goi", color: "bg-emerald-600 text-white border-emerald-700" },
+  hoan_thien: { label: "Hoàn thiện", route: "/to-ht-work", color: "bg-teal-700 text-white border-teal-800" },
 };
 
 function norm(v: unknown): string {
@@ -96,7 +96,7 @@ function resolveStageMeta(statusRaw: unknown): { label: string; route: string; c
   for (const [k, meta] of Object.entries(STAGE_ROUTES)) {
     if (s === k || s.includes(k)) return meta;
   }
-  return { label: "Lệnh SX", route: "/lenh-cat", color: "bg-cyan-500/25 text-cyan-100 border-cyan-300/40" };
+  return { label: "Lệnh SX", route: "/lenh-cat", color: "bg-cyan-700 text-white border-cyan-800" };
 }
 
 function formatDeadline(dateStr?: unknown): string {
@@ -179,8 +179,8 @@ export function UserAssignmentTicker({ user }: { user: AppUser }) {
           category: "det_nhuom",
           stageLabel: isNhuom ? "Đang nhuộm" : st === "Da_det" ? "Chờ nhận mộc" : "Đang dệt",
           stageColor: isNhuom
-            ? "bg-rose-500/25 text-rose-100 border-rose-300/40"
-            : "bg-teal-500/25 text-teal-100 border-teal-300/40",
+            ? "bg-rose-600 text-white border-rose-700"
+            : "bg-teal-700 text-white border-teal-800",
           title: `${idStr}${mau ? ` · ${mau}` : ""}`,
           subtitle: `${cay} cây · ${kg.toLocaleString("vi-VN")} kg${partner ? ` · ${partner}` : ""}`,
           assignee: partner || undefined,
@@ -228,8 +228,8 @@ export function UserAssignmentTicker({ user }: { user: AppUser }) {
       category: "thong_bao",
       stageLabel: n.read_at ? "Thông báo" : "Mới phân công",
       stageColor: n.read_at
-        ? "bg-slate-500/25 text-slate-100 border-slate-300/30"
-        : "bg-amber-400/30 text-amber-100 border-amber-300/60",
+        ? "bg-slate-600 text-white border-slate-700"
+        : "bg-amber-500 text-slate-950 border-amber-600",
       title: n.title || "Thông báo mới",
       subtitle: n.body || "",
       link: n.link || "/viec-cua-toi",
@@ -315,11 +315,11 @@ export function UserAssignmentTicker({ user }: { user: AppUser }) {
             <span className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold whitespace-nowrap ${currentItem.stageColor}`}>
               {currentItem.stageLabel}
             </span>
-            <span className="truncate text-xs font-bold text-slate-900">
+            <span className="truncate text-xs font-extrabold text-slate-900">
               {currentItem.title}
             </span>
             {currentItem.subtitle && (
-              <span className="hidden xl:inline truncate text-[11px] text-slate-500">
+              <span className="hidden xl:inline truncate text-[11px] font-semibold text-slate-600">
                 · {currentItem.subtitle}
               </span>
             )}
