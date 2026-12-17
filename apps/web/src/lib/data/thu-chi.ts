@@ -3,6 +3,7 @@
 
 import * as XLSX from "xlsx";
 import { supabase, isSupabaseEnabled } from "../supabase/client";
+import { safeSet } from "@/lib/safe-storage";
 
 export type LoaiThuChi = "chi" | "thu";
 
@@ -443,7 +444,7 @@ export function getDanhSachThuChi(): GiaoDichThuChi[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     // Chỉ nạp MOCK_THU_CHI lần đầu tiên khi chưa có key trong storage
     if (raw === null) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(MOCK_THU_CHI));
+      safeSet(STORAGE_KEY, JSON.stringify(MOCK_THU_CHI));
       return MOCK_THU_CHI;
     }
     const parsed = JSON.parse(raw);
@@ -463,29 +464,15 @@ export function getDanhSachThuChi(): GiaoDichThuChi[] {
 /** Lưu toàn bộ danh sách giao dịch vào localStorage (có bảo vệ chống tràn Quota) */
 export function luuDanhSachThuChi(danhSach: GiaoDichThuChi[]): void {
   if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(danhSach));
-    // Phát sự kiện để Bảng Lương và các module khác đồng bộ realtime
-    window.dispatchEvent(new CustomEvent("mimin_thu_chi_updated", { detail: { count: danhSach.length } }));
-  } catch (err: any) {
-    console.error("Lỗi ghi danh sách thu chi vào localStorage:", err);
-    // Nếu gặp QuotaExceededError, tự động dọn dẹp các tệp ảnh quá cũ để lưu được
-    if (err?.name === "QuotaExceededError" || err?.code === 22) {
-      try {
-        const pruned = danhSach.map((item, index) => {
-          if (index >= 15 && item.hinhAnh && item.hinhAnh.length > 0) {
-            // Với các phiếu cũ hơn 15 giao dịch, rút gọn bớt ảnh phụ
-            return { ...item, hinhAnh: [item.hinhAnh[0]] };
-          }
-          return item;
-        });
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(pruned));
-        window.dispatchEvent(new CustomEvent("mimin_thu_chi_updated", { detail: { count: pruned.length } }));
-      } catch (retryErr) {
-        console.warn("Không thể lưu localStorage cả sau khi prune ảnh:", retryErr);
-      }
+  // Strip old photo data from older entries to reduce payload size
+  const pruned = danhSach.map((item, index) => {
+    if (index >= 15 && item.hinhAnh && item.hinhAnh.length > 1) {
+      return { ...item, hinhAnh: [item.hinhAnh[0]] };
     }
-  }
+    return item;
+  });
+  safeSet(STORAGE_KEY, JSON.stringify(pruned));
+  window.dispatchEvent(new CustomEvent("mimin_thu_chi_updated", { detail: { count: pruned.length } }));
 }
 
 /** Tải dữ liệu từ Supabase và merge hai chiều vào localStorage */

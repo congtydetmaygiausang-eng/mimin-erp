@@ -22,6 +22,7 @@ const MIMIN_CACHE_KEYS_TRIMMABLE = [
   "mimin_kho_vai_v2",
   "mimin_khach_hang_v2",
   "mimin_kho_vai_inventory",
+  "mimin_thu_chi_noi_bo",
   "mimin_lo_soi",
   "mimin_lo_moc",
 ];
