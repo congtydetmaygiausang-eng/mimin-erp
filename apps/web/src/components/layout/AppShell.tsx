@@ -7,11 +7,27 @@ import { Sidebar, MobileMenu as MobileSidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { BottomNav } from "./BottomNav";
 import { FloatingAI } from "@/components/FloatingAI";
+import { AgentSidePanel } from "./AgentSidePanel";
+import { VoiceConfigPanel } from "@/components/VoiceConfigPanel";
 
 export function AppShell({ children, moduleClass = "bg-module-default" }: { children: React.ReactNode; moduleClass?: string }) {
   const { user, loading, signOut } = useSession();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [voiceConfigOpen, setVoiceConfigOpen] = useState(false);
+
+  useEffect(() => {
+    const toggle = () => setVoiceConfigOpen((o) => !o);
+    window.addEventListener("mimin_toggle_voice_config", toggle);
+    return () => window.removeEventListener("mimin_toggle_voice_config", toggle);
+  }, []);
+
+  // Dọn cache localStorage cũ khi khởi động để tránh quota exceeded
+  useEffect(() => {
+    import("@/lib/safe-storage").then(({ clearStaleCaches }) => {
+      clearStaleCaches();
+    });
+  }, []);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -21,11 +37,16 @@ export function AppShell({ children, moduleClass = "bg-module-default" }: { chil
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-        <div className="animate-pulse text-muted-foreground flex items-center gap-2 font-medium">
-          <span className="w-2 h-2 rounded-full bg-teal-500 animate-ping"></span>
-          Đang tải dữ liệu MIMIN ERP…
+      <div className="min-h-screen flex flex-col items-center justify-center bg-black gap-6">
+        <img src="/logos/polomimin.png" alt="POLOMIMIN" className="w-24 h-24 opacity-90" />
+        <div className="flex flex-col items-center gap-1">
+          <span className="text-white font-black tracking-widest" style={{ fontSize: "3.5rem", lineHeight: 1 }}>MIMIN</span>
+          <span className="text-white/60 text-sm font-light tracking-[0.3em]">ERP</span>
         </div>
+        <div className="w-40 h-0.5 bg-white/10 rounded-full overflow-hidden mt-2">
+          <div className="h-full bg-white/70 rounded-full animate-[loading-bar_1.4s_ease-in-out_infinite]" style={{ width: "60%" }} />
+        </div>
+        <style>{`@keyframes loading-bar { 0%{transform:translateX(-100%)} 100%{transform:translateX(200%)} }`}</style>
       </div>
     );
   }
@@ -71,6 +92,16 @@ export function AppShell({ children, moduleClass = "bg-module-default" }: { chil
       <div className="print:hidden">
         <FloatingAI />
       </div>
+      <div className="print:hidden">
+        <AgentSidePanel user={user} />
+      </div>
+
+      {/* Voice Config Modal */}
+      {voiceConfigOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm print:hidden">
+          <VoiceConfigPanel onClose={() => setVoiceConfigOpen(false)} />
+        </div>
+      )}
     </div>
   );
 }

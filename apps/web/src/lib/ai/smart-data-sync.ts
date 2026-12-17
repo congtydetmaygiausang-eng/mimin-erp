@@ -1,0 +1,266 @@
+import "server-only";
+import { supabaseAdmin, supabaseRead } from "@/lib/supabase/admin";
+import type { LiveSyncSource } from "./agent-defaults";
+
+export interface SmartSyncOutput {
+  sourcesQueried: LiveSyncSource[];
+  totalRecords: number;
+  warnings: string[];
+  needHuman: boolean;
+  systemMessageJson: string;
+}
+
+const ALL_SOURCES: LiveSyncSource[] = [
+  "live_inventory",
+  "live_qc_errors",
+  "live_finance",
+  "live_customers",
+  "live_production_orders",
+  "knowledge_base",
+];
+
+function normalizeText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function normalizeDate(value: unknown): string | undefined {
+  if (!value) return undefined;
+  const d = new Date(String(value));
+  if (Number.isNaN(d.getTime())) return undefined;
+  return d.toISOString().slice(0, 10);
+}
+
+function normalizeMoney(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return undefined;
+  return Math.round(num);
+}
+
+function cleanRecord(row: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (v === null || v === undefined || v === "") continue;
+    // Bỏ qua các trường ảnh base64 hoặc JSON blob quá nặng
+    if (/^(anh|hinh|image|img|avatar|vouchers|chung_tu|chi_tiet|ty_le_size|lich_su|logs|payload)/i.test(k)) {
+      continue;
+    }
+    if (typeof v === "string") {
+      if (v.startsWith("data:image") || v.length > 300) continue;
+    }
+    if (typeof v === "object") {
+      const s = JSON.stringify(v);
+      if (s.length > 300) continue;
+    }
+    if (/^(ngay_|han_|updated_at|created_at)/.test(k)) {
+      const iso = normalizeDate(v);
+      if (iso) cleaned[k] = iso;
+      continue;
+    }
+    if (/^(gia_|so_tien|da_thanh_toan|con_no|cong_no|tong_doanh_so)/.test(k)) {
+      const m = normalizeMoney(v);
+      if (m !== undefined) cleaned[k] = m;
+      continue;
+    }
+    cleaned[k] = v;
+  }
+  return cleaned;
+}
+
+function dedupeAndTop10(rows: Record<string, unknown>[], keyField: string): Record<string, unknown>[] {
+  const seen = new Set<string>();
+  const out: Record<string, unknown>[] = [];
+  for (const r of rows) {
+    const cleaned = cleanRecord(r);
+    const dedupeKey = String(cleaned[keyField] ?? cleaned.id ?? JSON.stringify(cleaned));
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push(cleaned);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+/**
+ * Bước 1: Intent Router -> Xác định các bảng cần truy vấn dựa trên câu hỏi & quyền nguồn của Agent.
+ */
+export function routeIntentToSources(query: string, allowedSources: LiveSyncSource[]): LiveSyncSource[] {
+  const allowed = new Set<LiveSyncSource>(allowedSources.length > 0 ? allowedSources : ALL_SOURCES);
+  const q = normalizeText(query);
+  const picked = new Set<LiveSyncSource>();
+
+  if (/ton kho|kho vai|kho thanh pham|ma sp|mau vai|size|ban hang|san pham|ao polo/.test(q)) {
+    picked.add("live_inventory");
+  }
+  if (/qc|loi|hong|sua|phe pham|kiem hang|chat luong/.test(q)) {
+    picked.add("live_qc_errors");
+  }
+  if (/tien|cong no|thanh toan|thu chi|tam ung|gia von|doanh thu|loi nhuan|duyet chi/.test(q)) {
+    picked.add("live_finance");
+  }
+  if (/khach hang|dai ly|khach si|doi tac|don vi/.test(q)) {
+    picked.add("live_customers");
+  }
+  if (/lenh|san xuat|cat|may|in|theu|ui|dong goi|tien do|ke hoach|tre han|lc-|lsx-/.test(q)) {
+    picked.add("live_production_orders");
+  }
+  if (/polomimin|man pj|thuong hieu|chung nhan|vtri|oeko|van bang|chat lieu|mat|xu long|giat/.test(q)) {
+    picked.add("knowledge_base");
+  }
+
+  const filtered = Array.from(picked).filter((s) => allowed.has(s));
+  if (filtered.length > 0) return filtered;
+  return Array.from(allowed).slice(0, 3);
+}
+
+async function queryTableWithFallback(
+  source: LiveSyncSource
+): Promise<{ rows: Record<string, unknown>[]; usedFallback: boolean }> {
+  const db = supabaseAdmin || supabaseRead;
+  const orderCol = source === "live_qc_errors" ? "ngay_bao" : "updated_at";
+
+  const primary = await db
+    .from(source)
+    .select("*")
+    .order(orderCol, { ascending: false })
+    .limit(15);
+
+  if (!primary.error && Array.isArray(primary.data) && primary.data.length > 0) {
+    return { rows: primary.data as Record<string, unknown>[], usedFallback: false };
+  }
+
+  // Fallback đọc từ các bảng ERP thật nếu bảng live_* chưa được đồng bộ
+  const fallbackMap: Partial<Record<LiveSyncSource, string>> = {
+    live_production_orders: "lenh_cat",
+    live_inventory: "kho_thanh_pham",
+    live_customers: "don_hang",
+  };
+  const fbTable = fallbackMap[source];
+  if (fbTable) {
+    const fb = await db.from(fbTable).select("*").limit(15);
+    if (!fb.error && Array.isArray(fb.data) && fb.data.length > 0) {
+      return { rows: fb.data as Record<string, unknown>[], usedFallback: true };
+    }
+  }
+
+  return { rows: [], usedFallback: false };
+}
+
+/**
+ * Pipeline 4 bước Smart Data Sync:
+ * 1. Intent Router
+ * 2. Truy vấn DB, làm sạch trùng/rỗng, chuẩn hóa tiền/ngày, lấy top 10
+ * 3. Đóng gói JSON nhãn LIVE_SYNC_DATA
+ * 4. Kiểm tra thiếu dữ liệu / mâu thuẫn -> đặt needHuman=true & ghi agent_tasks
+ */
+export async function runSmartDataSync(params: {
+  agentId: string;
+  query: string;
+  allowedSources: LiveSyncSource[];
+}): Promise<SmartSyncOutput> {
+  const sources = routeIntentToSources(params.query, params.allowedSources);
+  const dataBySource: Record<string, Record<string, unknown>[]> = {};
+  const warnings: string[] = [];
+  let totalRecords = 0;
+
+  const keyFieldMap: Record<LiveSyncSource, string> = {
+    live_inventory: "ma_sp",
+    live_qc_errors: "id",
+    live_finance: "ma_chung_tu",
+    live_customers: "ma_kh",
+    live_production_orders: "ma_lenh",
+    knowledge_base: "id",
+  };
+
+  await Promise.all(
+    sources.map(async (src) => {
+      try {
+        const { rows, usedFallback } = await queryTableWithFallback(src);
+        const top10 = dedupeAndTop10(rows, keyFieldMap[src]);
+        dataBySource[src] = top10;
+        totalRecords += top10.length;
+        if (usedFallback) {
+          warnings.push(`Bảng ${src} đang lấy dữ liệu dự phòng từ bảng ERP gốc.`);
+        }
+      } catch (err) {
+        dataBySource[src] = [];
+        warnings.push(`Lỗi truy vấn ${src}: ${err instanceof Error ? err.message : "unknown"}`);
+      }
+    })
+  );
+
+  // Bước 4: Phát hiện thiếu dữ liệu / mâu thuẫn
+  let needHuman = false;
+  const conflictNotes: string[] = [];
+
+  // Kiểm tra người dùng hỏi đích danh mã lệnh / mã SP nhưng không có trong dữ liệu
+  const codeMatch = params.query.match(/\b(LC-\d{4}-\d+|LSX-\d+|MOC[A-Z0-9-]+|POLO-[A-Z0-9-]+)\b/i);
+  if (codeMatch) {
+    const codeUpper = codeMatch[1].toUpperCase();
+    const jsonBlob = JSON.stringify(dataBySource).toUpperCase();
+    if (!jsonBlob.includes(codeUpper)) {
+      needHuman = true;
+      conflictNotes.push(`Không tìm thấy mã ${codeUpper} trong dữ liệu Live Sync.`);
+    }
+  }
+
+  // Kiểm tra mâu thuẫn số liệu (tồn âm, công nợ âm, thực tế vượt kế hoạch bất thường)
+  for (const row of dataBySource.live_inventory || []) {
+    if (typeof row.so_luong_ton === "number" && row.so_luong_ton < 0) {
+      needHuman = true;
+      conflictNotes.push(`Tồn kho âm tại mã ${String(row.ma_sp || row.id)}`);
+    }
+  }
+  for (const row of dataBySource.live_production_orders || []) {
+    const kh = Number(row.so_luong_ke_hoach || 0);
+    const tt = Number(row.so_luong_thuc_te || 0);
+    if (kh > 0 && tt > kh * 1.25) {
+      needHuman = true;
+      conflictNotes.push(`Sản lượng thực tế vượt >25% kế hoạch tại lệnh ${String(row.ma_lenh || row.id)}`);
+    }
+  }
+
+  if (totalRecords === 0 && sources.some((s) => s !== "knowledge_base")) {
+    needHuman = true;
+    conflictNotes.push("Chưa có dữ liệu Live Sync cho câu hỏi nghiệp vụ hiện tại.");
+  }
+
+  if (needHuman && supabaseAdmin) {
+    try {
+      await supabaseAdmin.from("agent_tasks").insert({
+        agent_id: params.agentId,
+        loai_task: conflictNotes.length > 0 ? "missing_or_conflicting_data" : "need_human",
+        tieu_de: `Cần kiểm tra dữ liệu (${params.agentId})`,
+        noi_dung: `${conflictNotes.join(" | ")} — Câu hỏi: ${params.query.slice(0, 240)}`,
+        do_uu_tien: "high",
+        trang_thai: "pending",
+      });
+    } catch {
+      // Không làm sập luồng chat nếu ghi task gặp lỗi tạm thời
+    }
+  }
+
+  const allWarnings = [...warnings, ...conflictNotes];
+
+  // Bước 3: Đóng gói vào system message dạng JSON nhãn LIVE_SYNC_DATA
+  const payload = {
+    label: "LIVE_SYNC_DATA",
+    synced_at: new Date().toISOString(),
+    intent_sources: sources,
+    total_records: totalRecords,
+    warnings: allWarnings,
+    data: dataBySource,
+  };
+
+  return {
+    sourcesQueried: sources,
+    totalRecords,
+    warnings: allWarnings,
+    needHuman,
+    systemMessageJson: `LIVE_SYNC_DATA:\n${JSON.stringify(payload, null, 2)}`,
+  };
+}

@@ -665,16 +665,7 @@ const DUMMY_ORDER_IDS = new Set(DUMMY_DATA.map((item) => item.id));
 function saveLenhCatCache(items: LenhCat[]): void {
   if (typeof window === "undefined") return;
   const serialized = serializeCompactLenhCatCache(items, DUMMY_ORDER_IDS);
-  try {
-    localStorage.setItem(STORAGE_KEY, serialized);
-  } catch {
-    try {
-      localStorage.removeItem("mimin_lenh_cat_v3");
-      localStorage.removeItem("mimin_lenh_cat_v2");
-      localStorage.removeItem("mimin_lenh_cat");
-      localStorage.setItem(STORAGE_KEY, serialized);
-    } catch {}
-  }
+  import("@/lib/safe-storage").then(({ safeSet }) => safeSet(STORAGE_KEY, serialized));
 }
 
 export const normalizeDateStr = (val: any): string => {

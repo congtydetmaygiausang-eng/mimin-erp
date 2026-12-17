@@ -1,12 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Send, Bot, User, Sparkles, MessageSquare, ArrowLeft, CheckCircle2, Trash2, Volume2, VolumeX } from "lucide-react";
+import { Send, Bot, User, Sparkles, MessageSquare, ArrowLeft, CheckCircle2, Trash2, Volume2, VolumeX, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AGENT_PERSONAS, AgentPersona, getDefaultAgentIdForRole } from "@/lib/agent-personas";
 import { useSession } from "@/components/session-provider";
 import { AgentCuttingOrderButtons, AgentStagesHeaderBar } from "@/components/AgentCuttingOrderButtons";
+import { speakWithConfig, loadTtsConfig, saveTtsConfig } from "@/lib/tts-config";
 
 interface Message {
   id: string;
@@ -202,7 +203,10 @@ export default function AgentsChatPage() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [autoRead, setAutoRead] = useState(false);
+  const [autoRead, setAutoRead] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return loadTtsConfig().autoRead;
+  });
   const [metAgents, setMetAgents] = useState<Set<string>>(() => loadMetAgents());
   // Lời chào tier 3 (theo dữ liệu thật) - KHÔNG persist, phải gọi lại mỗi
   // lần mở chat theo đúng yêu cầu, không lưu vĩnh viễn như lịch sử hội thoại.
@@ -219,13 +223,13 @@ export default function AgentsChatPage() {
       setSpeakingId(null);
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(stripMarkdownForSpeech(text));
-    utterance.lang = "vi-VN";
-    utterance.rate = 1;
-    utterance.onend = () => setSpeakingId(null);
-    utterance.onerror = () => setSpeakingId(null);
     setSpeakingId(messageId);
-    window.speechSynthesis.speak(utterance);
+    speakWithConfig(
+      text,
+      undefined,
+      () => setSpeakingId(null),
+      () => setSpeakingId(null)
+    );
   };
 
   // Tắt trang/đổi agent thì phải dừng giọng đọc đang phát dở, không để nó
@@ -502,7 +506,9 @@ export default function AgentsChatPage() {
             <button
               onClick={() => {
                 if (autoRead && typeof window !== "undefined") window.speechSynthesis?.cancel();
-                setAutoRead((v) => !v);
+                const next = !autoRead;
+                setAutoRead(next);
+                saveTtsConfig({ autoRead: next });
               }}
               title={autoRead ? "Đang tự động đọc câu trả lời - bấm để tắt" : "Bật tự động đọc câu trả lời bằng giọng nói"}
               className={`ml-auto xl:ml-0 shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition ${
@@ -511,6 +517,13 @@ export default function AgentsChatPage() {
             >
               {autoRead ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
               {autoRead ? "Đang đọc tự động" : "Đọc tự động"}
+            </button>
+            <button
+              onClick={() => window.dispatchEvent(new Event("mimin_toggle_voice_config"))}
+              title="Cài đặt giọng đọc AI"
+              className="shrink-0 flex items-center gap-1 px-2 py-1.5 rounded-full text-xs font-semibold transition bg-white/50 text-slate-700 hover:bg-white/70"
+            >
+              <Settings2 className="w-3.5 h-3.5" />
             </button>
           </div>
           <div className="xl:hidden mt-2.5 pt-2 border-t border-white/30">
