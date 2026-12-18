@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Building2,
@@ -22,6 +22,7 @@ import {
   MessageCircle,
 } from "lucide-react";
 import { COMPANY_INFO } from "@/lib/company-info";
+import { supabase } from "@/lib/supabase/client";
 
 const HERO_SLIDES = [
   {
@@ -59,6 +60,14 @@ const HERO_SLIDES = [
 ];
 
 const FEATURED_PRODUCTS = [
+  { code: "POLO-DEN-GOLD", name: "Áo Polo Đen MIMIN Viền Vàng Gold", img: "/company/products/polo-den-vien-vang.jpg" },
+  { code: "POLO-TRANG-NAVY", name: "Áo Polo Trắng Cổ Phối Xanh Đen", img: "/company/products/polo-trang-co-xanh-den.jpg" },
+  { code: "POLO-BST-3MAU", name: "Bộ Sưu Tập Áo Polo POLOMIMIN", img: "/company/products/bo-suu-tap-polomimin-3mau.jpg" },
+  { code: "POLO-TENNIS-CB", name: "Áo Polo Tennis POLOMIMIN Kẻ Sọc", img: "/company/products/polo-tennis-trang-xanh.jpg" },
+  { code: "POLO-SPORT-BLUE", name: "Áo Polo Thể Thao MIMIN Xanh Trắng", img: "/company/products/polo-the-thao-xanh-trang.jpg" },
+  { code: "POLO-SPORT-CAM", name: "Áo Polo Thể Thao MIMIN Cam Trắng", img: "/company/products/polo-the-thao-cam-trang.jpg" },
+  { code: "POLO-NAVY-VIP", name: "Áo Polo Xanh Đen Cổ Dệt Cao Cấp", img: "/company/products/polo-xanh-den-can-canh.jpg" },
+  { code: "POLO-TRANG-LUX", name: "Áo Polo Trắng Viền Cổ Gấp Chuẩn", img: "/company/products/polo-trang-gap-gon.jpg" },
   { code: "POLO-TENNIS", name: "Bộ Polo Thể Thao Raglan", img: "/company/products/polo-tennis-trang-den.jpg" },
   { code: "POLO-KEM", name: "Áo Polo Kem Viền Cổ", img: "/company/products/polo-kem-co-vien.jpg" },
   { code: "POLO-TRANG", name: "Áo Polo Trắng Kẻ Vai", img: "/company/products/polo-trang-ke-vai.jpg" },
@@ -135,10 +144,34 @@ const COMMITMENTS = [
   { title: "Trách nhiệm sau bán hàng", desc: "Tiếp nhận và xử lý vấn đề kịp thời theo thỏa thuận." },
 ];
 
+const RI_RATIO = { S: 1, M: 2, L: 2, XL: 2, XXL: 1 }; // 1 ri = 8 pcs
+const RI_TOTAL_PCS = Object.values(RI_RATIO).reduce((a, b) => a + b, 0);
+const FALLBACK_COLORS = ["Trắng", "Đen", "Xanh đen", "Xám chì", "Cỏ úa", "Nâu bò", "Đỏ đô", "Navy", "Vàng gold", "Cam đất"];
+
+type WsProduct = { code: string; name: string; img: string; gia: number; colors: string[]; soLuong: number };
+type WsColorLine = { color: string; ri: number };
+type WsCartItem = { code: string; name: string; img: string; gia: number; colors: string[]; lines: WsColorLine[] };
+
+function fmtVnd(n: number) {
+  return n.toLocaleString("vi-VN") + "đ";
+}
+
 export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
   const [slideIdx, setSlideIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"gioi-thieu" | "dat-hang-si">("gioi-thieu");
+
+  // Wholesale order state
+  const [wsProducts, setWsProducts] = useState<WsProduct[]>([]);
+  const [wsLoading, setWsLoading] = useState(false);
+  const [wsName, setWsName] = useState("");
+  const [wsPhone, setWsPhone] = useState("");
+  const [wsCongTy, setWsCongTy] = useState("");
+  const [wsCart, setWsCart] = useState<WsCartItem[]>([]);
+  const [wsExpanded, setWsExpanded] = useState<string | null>(null);
+  const [wsSubmitted, setWsSubmitted] = useState(false);
+  const [wsOrderId, setWsOrderId] = useState("");
 
   // Partner registration form state
   const [partnerCompany, setPartnerCompany] = useState("");
@@ -156,72 +189,113 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
   const [chatMsgs, setChatMsgs] = useState<Array<{ role: "bot" | "user"; text: string }>>([
     {
       role: "bot",
-      text: "Dạ em chào anh/chị ạ! Em là nhân viên tư vấn của POLOMIMIN® & MAN PJ® (Công ty Dệt May Giàu Sang). Anh/chị đang muốn tìm hiểu về chất liệu vải mặc có mát không, giá trị thương hiệu, hay chính sách nhập sỉ / may đồng phục để em hỗ trợ mình kỹ hơn nhé?",
+      text: "Dạ em chào anh/chị ạ! Em là Mia, nhân viên tư vấn của POLOMIMIN & MAN PJ đây nha. Anh/chị đang muốn tìm áo mặc đi làm, đi chơi hay đang tìm nguồn hàng sỉ và đồng phục để em hỗ trợ mình nhé?",
     },
   ]);
 
   const replyAsConsultant = (question: string): string => {
     const q = question.toLowerCase().trim();
 
-    if (/^(chào|hi|hello|alo|shop|ad|em ơi|bạn ơi)/.test(q) && q.length < 30) {
-      return "Dạ em chào anh/chị ạ! Rất vui được kết nối với mình. Không biết hôm nay anh/chị đang quan tâm sản phẩm mặc hàng ngày của POLOMIMIN® / MAN PJ®, hay đang tìm nguồn hàng sỉ / đối tác sản xuất đồng phục – OEM ạ?";
+    if (/chính trị|tôn giáo|đảng|bầu cử|sex|18\+|khiêu dâm/.test(q)) {
+      return "Dạ vấn đề này ngoài phạm vi tư vấn thời trang bên em mất rồi ạ. Anh/chị cần em hỗ trợ về chất liệu vải, chọn size áo POLOMIMIN & MAN PJ hay hợp tác nhập hàng thì nhắn em nha!";
+    }
+
+    if (/bực|khó chịu|tệ|chậm|lừa|khiếu nại|bắt đền|không hài lòng|dở/.test(q)) {
+      return "Dạ em thật sự xin lỗi nếu có điều gì làm anh/chị chưa hài lòng ạ. Em ghi nhận ngay để hỗ trợ mình cho trọn vẹn nha. Anh/chị cho em xin số điện thoại hoặc gọi giúp em Hotline 0774.480.916 để bạn phụ trách bên em xử lý trực tiếp cho mình liền nhé!";
+    }
+
+    if (/^(chào|hi|hello|alo|shop|ad|em ơi|bạn ơi|mia)/.test(q) && q.length < 30) {
+      return "Dạ em Mia chào anh/chị ạ! Rất vui được nói chuyện với mình nè. Hôm nay anh/chị đang quan tâm áo Polo mặc hàng ngày hay muốn tìm hiểu nguồn hàng sỉ bên em ạ?";
+    }
+
+    if (q.includes("cao") || q.includes("đắt") || q.includes("mắc") || q.includes("giảm giá") || q.includes("rẻ hơn")) {
+      return "Dạ em hiểu mà, nhưng chất lượng xứng đáng lắm anh/chị ơi. Vải bên em bền, form chuẩn, giặt máy thoải mái không xù lông đâu á. Anh/chị mặc thử một lần là thích liền nha. Mình đang quan tâm mẫu nào hoặc số lượng khoảng bao nhiêu để em tư vấn kỹ hơn cho mình nhé?";
     }
 
     if (q.includes("giá trị") || q.includes("câu chuyện") || q.includes("triết lý") || q.includes("khác biệt") || q.includes("ý nghĩa")) {
-      return "Dạ giá trị cốt lõi mà Giàu Sang gửi gắm vào 2 thương hiệu rất rõ ràng ạ:\n• POLOMIMIN® (New Generation Fabric – GCN 556672): hướng đến trải nghiệm mặc thế hệ mới — chạm vào mềm mượt, co giãn 4 chiều thoáng mát, giữ form lâu và an toàn cho làn da.\n• MAN PJ® (Menswear Collection – GCN 557116): tôn vinh phong cách nam giới hiện đại, lịch lãm nhưng vẫn cực kỳ thoải mái khi vận động.\nCả hai đều được kiểm soát từ sợi đến thành phẩm tại xưởng Giàu Sang với phương châm: Uy tín tạo niềm tin – Chất lượng tạo giá trị!";
+      return "Dạ tụi em gửi gắm tâm huyết vào cả 2 thương hiệu luôn á anh/chị. POLOMIMIN hướng tới vải thế hệ mới mặc mềm mát, co giãn 4 chiều và an toàn cho da, còn MAN PJ thì tôn lên dáng vẻ nam tính lịch lãm mà vẫn thoải mái khi vận động. Cả hai đều được Giàu Sang bảo hộ độc quyền và kiểm soát kỹ từ khâu chọn sợi luôn ạ. Anh/chị thích phong cách trẻ trung hay lịch lãm hơn ạ?";
     }
 
-    if (q.includes("man pj") || q.includes("polomimin") && (q.includes("là gì") || q.includes("khác") || q.includes("thương hiệu"))) {
-      return "Dạ Giàu Sang phát triển song song 2 thương hiệu đã được Cục Sở Hữu Trí Tuệ bảo hộ độc quyền:\n1️⃣ POLOMIMIN® (GCN 556672): mạnh về công nghệ vải thế hệ mới (96% Polyester – 4% Spandex), áo Polo, áo thun, bộ thể thao mặc mát nhẹ, bền màu.\n2️⃣ MAN PJ® (GCN 557116): bộ sưu tập thời trang nam (Menswear Collection) chú trọng form dáng đứng, thanh lịch cho công sở lẫn dạo phố.\nAnh/chị có thể bấm 'Xem văn bằng (PDF)' ngay trên trang để xem bản gốc của cả 2 thương hiệu luôn ạ!";
+    if (q.includes("man pj") || (q.includes("polomimin") && (q.includes("là gì") || q.includes("khác") || q.includes("thương hiệu")))) {
+      return "Dạ bên em có 2 thương hiệu đã được bảo hộ chính thức là POLOMIMIN (GCN 556672) chuyên về dòng vải thế hệ mới mặc nhẹ mát, và MAN PJ (GCN 557116) tập trung vào thời trang nam phom đứng lịch sự ạ. Anh/chị có thể bấm xem bản gốc văn bằng ngay trên trang luôn nha. Mình đang tìm hiểu cho nam mặc hay đặt hàng cho shop vậy ạ?";
     }
 
     if (q.includes("mát") || q.includes("nóng") || q.includes("xù") || q.includes("ra màu") || q.includes("nhăn") || q.includes("mặc")) {
-      return "Dạ anh/chị yên tâm tuyệt đối ạ! Vải Cá sấu Polyester 4 chiều (96% Poly – 4% Spandex, 260–275 GSM) bên em dệt theo cấu trúc mắt lưới thoáng khí nên mặc rất mát da, thấm hút mồ hôi nhanh và cực kỳ ít nhăn. Đặc biệt vải đã kiểm định độ bền màu (AATCC 61), độ co rút (ISO 5077) và chống xù lông (ISO 12945-2), giặt máy thoải mái không lo bai nhão hay ra màu đâu ạ.";
+      return "Dạ áo POLOMIMIN mặc mát lắm anh/chị ơi, vải Cá sấu 4 chiều (GCN 556672) thoáng khí nên mặc cả ngày không bí đâu ạ. Giặt máy thoải mái cũng không xù lông hay ra màu nha. Anh/chị đang tìm áo mặc đi làm hay đi chơi ạ?";
     }
 
     if (q.includes("quy mô") || q.includes("xưởng") || q.includes("năng lực") || q.includes("quy trình") || q.includes("sản xuất")) {
-      return "Dạ bên em vận hành xưởng Cắt – Kiểm – Ủi – Hoàn thiện – Đóng gói trực tiếp tại Hóc Môn, TP.HCM, kết nối chặt chẽ với các đơn vị Dệt – Nhuộm – May chuyên môn hóa theo quy trình 8 bước khép kín. Toàn bộ tiến độ và chất lượng từng lô vải đều được quản lý theo thời gian thực trên hệ thống ERP nên đảm bảo giao hàng chuẩn hẹn cho cả đơn sỉ lẫn đơn OEM số lượng lớn ạ.";
+      return "Dạ xưởng bên em ở Hóc Môn, TP.HCM, tự chủ khâu cắt, kiểm định, ủi hoàn thiện đến đóng gói theo quy trình 8 bước khép kín luôn ạ. Nhờ quản lý chặt từng lô vải nên hàng ra rất đều tay và đúng hẹn. Anh/chị có muốn ghé xưởng xem mẫu trực tiếp không ạ?";
     }
 
     if (q.includes("chất liệu") || q.includes("vải") || q.includes("màu") || q.includes("poly") || q.includes("gsm") || q.includes("spandex")) {
-      return "Dạ dòng vải chủ lực bên em là Cá sấu Polyester 4 chiều (96% Polyester – 4% Spandex, 260–275 GSM, khổ 183–185 cm), bề mặt mịn, co giãn 4 chiều thoải mái. Hiện bên em có 26 mã màu chuẩn & mã PTN riêng (như Trắng 003, Xanh đen 097, Cỏ úa 044, Xám chì 035, Bò 068...). Anh/chị muốn em tư vấn màu nào hợp cho đồng phục hay bán shop ạ?";
+      return "Dạ vải chủ lực bên em là Cá sấu Polyester 4 chiều (96% Poly, 4% Spandex, 260-275 GSM), sờ mịn tay và co giãn dễ chịu lắm ạ. Bên em có sẵn 26 màu chuẩn như Trắng, Xanh đen, Cỏ úa, Xám chì, Bò... Anh/chị đang thích tông màu nào để em gợi ý cho mình nha?";
     }
 
     if (q.includes("chứng nhận") || q.includes("hợp quy") || q.includes("vtri") || q.includes("tiêu chuẩn") || q.includes("iso") || q.includes("oeko") || q.includes("an toàn") || q.includes("thật")) {
-      return "Dạ sản phẩm của POLOMIMIN® & MAN PJ® đạt Chứng nhận Hợp quy VTRI số CR 14526089 theo Quy chuẩn Quốc gia QCVN 01:2017/BCT (Bộ Công Thương) và chuẩn OEKO-TEX® Standard 100 (Nhóm II – an toàn khi tiếp xúc trực tiếp với da). Mỗi sản phẩm đều có tem nhãn Satin, dấu CR và mã QR để khách kiểm tra nguồn gốc chính hãng ngay lập tức ạ.";
+      return "Dạ anh/chị yên tâm nha, sản phẩm bên em đạt chứng nhận Hợp quy VTRI số CR 14526089 và chuẩn OEKO-TEX an toàn cho da á. Trên mỗi áo đều có tem nhãn và mã QR để mình quét kiểm tra hàng chính hãng ngay lập tức luôn ạ. Anh/chị muốn xem giấy chứng nhận bản gốc ở ngay phía trên trang không ạ?";
     }
 
     if (q.includes("hợp tác") || q.includes("sỉ") || q.includes("đại lý") || q.includes("oem") || q.includes("odm") || q.includes("đồng phục") || q.includes("giá") || q.includes("chiết khấu") || q.includes("báo giá")) {
-      return "Dạ Giàu Sang rất trân trọng cơ hội đồng hành cùng anh/chị! Bên em có chính sách riêng cho: Đại lý thương hiệu, Khách sỉ, Đồng phục doanh nghiệp (có in/thêu logo), Sản xuất OEM/ODM và Cung ứng vải 26 màu.\nAnh/chị chỉ cần điền nhanh thông tin vào khung 'TRỞ THÀNH ĐỐI TÁC CỦA GIÀU SANG' ngay trên trang hoặc nhắn Zalo/gọi Hotline 0774.480.916, bên em sẽ gửi bảng giá & mẫu vải thực tế tận nơi ạ!";
+      return "Dạ bên em rất vui nếu được đồng hành cùng anh/chị ạ! Hiện tụi em có chính sách cho khách sỉ, đại lý, may đồng phục và gia công OEM. Vì giá sẽ tùy theo số lượng và mẫu mình chọn nên anh/chị cho em biết mình dự kiến lấy khoảng bao nhiêu cái, hoặc nhắn giúp em số điện thoại vào khung đăng ký để bên em báo giá chính xác nhất nha!";
     }
 
     if (q.includes("sản phẩm") || q.includes("polo") || q.includes("áo") || q.includes("bộ") || q.includes("quần") || q.includes("size")) {
-      return "Dạ bên em chuyên các dòng áo Polo cổ trụ phối viền, áo thun cổ tròn, bộ thể thao Polo và quần short nam mang thương hiệu POLOMIMIN® & MAN PJ®, đủ size từ S đến XXXL. Form áo được thiết kế vừa vặn vóc dáng người Việt, mặc đi làm, đi chơi hay chơi thể thao đều rất lịch sự và thoải mái ạ.";
+      return "Dạ bên em có áo Polo cổ trụ, áo cổ tròn, bộ thể thao và quần short đủ size từ S đến XXXL luôn ạ. Form áo cắt chuẩn dáng người Việt nên mặc lên rất gọn và tôn dáng á. Anh/chị cao và nặng khoảng bao nhiêu để em nhắm size giúp mình nhé?";
     }
 
     if (q.includes("giặt") || q.includes("bảo quản") || q.includes("ủi")) {
-      return "Dạ để áo luôn bền đẹp như mới, anh/chị chỉ cần giặt ở nhiệt độ ≤ 30°C–40°C, tránh thuốc tẩy mạnh, không giặt khô, phơi nơi thoáng mát và ủi nhẹ dưới 110°C là áo giữ form cực lâu luôn ạ!";
+      return "Dạ áo dễ chăm lắm anh/chị ơi, mình cứ giặt nước mát dưới 40 độ, hạn chế thuốc tẩy mạnh và ủi nhẹ dưới 110 độ là áo giữ form bền đẹp lâu lắm á. Anh/chị đang dùng mẫu nào bên em rồi ạ?";
     }
 
     if (q.includes("công ty") || q.includes("văn bằng") || q.includes("địa chỉ") || q.includes("liên hệ") || q.includes("mst") || q.includes("uy tín")) {
-      return "Dạ thông tin pháp lý chính thức của bên em: CÔNG TY TNHH DỆT MAY GIÀU SANG (MST: 0318507560, thành lập 12/06/2024, Giám đốc: Ông Hồ Minh Sang). Trụ sở: 12/39 Xuân Thới Thượng 58C, Ấp 7, Xã Bà Điểm, TP.HCM · Xưởng tại Hóc Môn · Hotline: 0774.480.916. Rất hân hạnh được đón tiếp anh/chị ghé xưởng xem mẫu trực tiếp ạ!";
+      return "Dạ bên em là Công ty TNHH Dệt May Giàu Sang (MST 0318507560), trụ sở chính tại 13/4E2, ấp 3, Đường Xuân Thới Sơn 19, Xã Xuân Thới Sơn, TP.HCM ạ. Nếu cần trao đổi nhanh anh/chị cứ gọi Hotline 0774.480.916 nha. Không biết anh/chị đang quan tâm mảng nào để em hỗ trợ tiếp ạ?";
     }
 
-    return "Dạ cảm ơn anh/chị đã nhắn cho em! Để em tư vấn đúng nhu cầu nhất cho mình, anh/chị đang muốn hỏi về cảm giác chất liệu & sản phẩm của POLOMIMIN® / MAN PJ®, hay đang cần báo giá sỉ / may đồng phục / hợp tác đại lý ạ? (Hotline hỗ trợ nhanh: 0774.480.916)";
+    return "Dạ em chưa nghe rõ ý mình lắm, anh/chị nói thêm giúp em chút nha để em tư vấn cho chuẩn á! Mình đang muốn hỏi về chất liệu mặc mát, chọn size áo hay chính sách nhập sỉ bên em ạ?";
   };
 
-  const handleSendChat = (textToSend?: string) => {
+  const [chatSessionId] = useState(() => `brand-vy-${Date.now()}`);
+
+  const handleSendChat = async (textToSend?: string) => {
     const q = (textToSend ?? chatInput).trim();
     if (!q || isTyping) return;
-    setChatMsgs((prev) => [...prev, { role: "user", text: q }]);
+    const nextMsgs = [...chatMsgs, { role: "user" as const, text: q }];
+    setChatMsgs(nextMsgs);
     if (!textToSend) setChatInput("");
     setIsTyping(true);
-    setTimeout(() => {
+    try {
+      const last10 = nextMsgs.slice(-10).map((m) => ({
+        role: m.role === "bot" ? ("assistant" as const) : ("user" as const),
+        content: m.text,
+      }));
+      const res = await fetch("/api/gateway/chat/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agentId: "vy",
+          sessionId: chatSessionId,
+          messages: last10,
+        }),
+      });
+      const json = await res.json();
+      const ans = json?.ok && json.reply ? String(json.reply) : replyAsConsultant(q);
+      setChatMsgs((prev) => [...prev, { role: "bot", text: ans }]);
+    } catch {
       const ans = replyAsConsultant(q);
       setChatMsgs((prev) => [...prev, { role: "bot", text: ans }]);
+    } finally {
       setIsTyping(false);
-    }, 420);
+    }
   };
+
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (chatOpen) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [chatMsgs, isTyping, chatOpen]);
 
   useEffect(() => {
     if (paused) return;
@@ -230,6 +304,129 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
     }, 4800);
     return () => clearInterval(t);
   }, [paused]);
+
+  // Fetch real products from kho_thanh_pham when wholesale tab is opened
+  useEffect(() => {
+    if (activeTab !== "dat-hang-si" || wsProducts.length > 0 || !supabase) return;
+    setWsLoading(true);
+    supabase
+      .from("kho_thanh_pham")
+      .select("ma_sp, ten_sp, mau, so_luong, gia_ban_si, don_gia, hinh_anh, trang_thai")
+      .eq("trang_thai", "con")
+      .gt("so_luong", 0)
+      .then(({ data, error }) => {
+        if (error || !data) { setWsLoading(false); return; }
+        // Group by ma_sp
+        const map = new Map<string, WsProduct>();
+        for (const r of data) {
+          const code = r.ma_sp ?? "?";
+          const gia = Number(r.gia_ban_si ?? r.don_gia ?? 0);
+          const imgs: string[] = Array.isArray(r.hinh_anh) ? r.hinh_anh : (r.hinh_anh ? [r.hinh_anh] : []);
+          if (!map.has(code)) {
+            map.set(code, { code, name: r.ten_sp ?? code, img: imgs[0] ?? "", gia, colors: [], soLuong: 0 });
+          }
+          const p = map.get(code)!;
+          if (gia > 0 && p.gia === 0) p.gia = gia;
+          p.soLuong += Number(r.so_luong ?? 0);
+          const color = (r.mau ?? "").trim();
+          if (color && !p.colors.includes(color)) p.colors.push(color);
+          if (!p.img && imgs[0]) p.img = imgs[0];
+        }
+        setWsProducts([...map.values()].filter((p) => p.gia > 0));
+        setWsLoading(false);
+      });
+  }, [activeTab, wsProducts.length]);
+
+  // Wholesale helpers
+  const wsAddProduct = (prod: WsProduct) => {
+    if (wsCart.some((x) => x.code === prod.code)) return;
+    setWsCart((prev) => [...prev, { code: prod.code, name: prod.name, img: prod.img, gia: prod.gia, colors: prod.colors, lines: [] }]);
+    setWsExpanded(prod.code);
+  };
+  const wsRemoveProduct = (code: string) => setWsCart((prev) => prev.filter((x) => x.code !== code));
+  const wsToggleColor = (code: string, color: string) => {
+    setWsCart((prev) =>
+      prev.map((item) =>
+        item.code !== code ? item :
+        item.lines.some((l) => l.color === color)
+          ? { ...item, lines: item.lines.filter((l) => l.color !== color) }
+          : { ...item, lines: [...item.lines, { color, ri: 1 }] }
+      )
+    );
+  };
+  const wsSetRi = (code: string, color: string, ri: number) => {
+    setWsCart((prev) =>
+      prev.map((item) =>
+        item.code !== code ? item :
+        { ...item, lines: item.lines.map((l) => l.color === color ? { ...l, ri: Math.max(1, ri) } : l) }
+      )
+    );
+  };
+  const wsGrandTotal = wsCart.reduce((sum, item) =>
+    sum + item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * item.gia, 0), 0
+  );
+  const wsHandleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsName.trim() || !wsPhone.trim()) { toast.error("Vui lòng nhập Họ tên và Số điện thoại"); return; }
+    if (wsCart.length === 0) { toast.error("Chưa chọn sản phẩm nào"); return; }
+    if (wsCart.some((item) => item.lines.length === 0)) { toast.error("Mỗi sản phẩm cần chọn ít nhất 1 màu"); return; }
+
+    const orderId = `SI-${Date.now().toString(36).toUpperCase()}`;
+
+    // Build items array with ri → size breakdown
+    const orderItems = wsCart.flatMap((item) =>
+      item.lines.map((line) => ({
+        ma_sp: item.code,
+        sp_ten: item.name,
+        mau_ten: line.color,
+        ri: line.ri,
+        so_luong: line.ri * RI_TOTAL_PCS,
+        don_gia: item.gia,
+        thanh_tien: line.ri * RI_TOTAL_PCS * item.gia,
+        size_s: RI_RATIO.S * line.ri,
+        size_m: RI_RATIO.M * line.ri,
+        size_l: RI_RATIO.L * line.ri,
+        size_xl: RI_RATIO.XL * line.ri,
+        size_xxl: RI_RATIO.XXL * line.ri,
+      }))
+    );
+
+    const payload = {
+      id: orderId,
+      ma_dh: orderId,
+      ngay_dat: new Date().toISOString().slice(0, 10),
+      khach_hang: wsName.trim(),
+      sdt: wsPhone.trim(),
+      loai_don: "ban-si",
+      loai_don_hang: "si",
+      kenh_ban: "kho-si-qr",
+      ghi_chu: wsCongTy.trim() ? `Cửa hàng: ${wsCongTy.trim()}` : null,
+      tong_tien: wsGrandTotal,
+      thanh_tien: wsGrandTotal,
+      trang_thai: "moi",
+      tien_coc: 0,
+      giam_gia: 0,
+      da_tru_kho: false,
+      items: orderItems,
+    };
+
+    // Insert into Supabase
+    const { error } = await (supabase?.from("don_hang").insert(payload) ?? Promise.resolve({ error: null }));
+    if (error) {
+      console.error("[WholesaleOrder] Supabase insert error:", error);
+      // Fallback: save locally only
+    }
+
+    // Also save locally as backup
+    try {
+      const prev = JSON.parse(localStorage.getItem("mimin_don_hang_si_v1") || "[]");
+      localStorage.setItem("mimin_don_hang_si_v1", JSON.stringify([payload, ...prev].slice(0, 50)));
+    } catch { /* ignore */ }
+
+    setWsOrderId(orderId);
+    setWsSubmitted(true);
+    toast.success("Đã gửi đơn hàng sỉ! Bộ phận kinh doanh sẽ liên hệ sớm nhất.");
+  };
 
   const buildPartnerText = () =>
     [
@@ -282,7 +479,304 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
   };
 
   return (
-    <div className="space-y-6 text-slate-900">
+    <div className="space-y-0 text-slate-900">
+      {/* TAB NAVIGATION */}
+      <div className="flex gap-0 border-b-2 border-slate-200 mb-6 bg-white sticky top-0 z-30 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setActiveTab("gioi-thieu")}
+          className={`px-5 py-3 text-sm font-bold tracking-wide border-b-2 transition-all cursor-pointer ${
+            activeTab === "gioi-thieu"
+              ? "border-[#0A4F3C] text-[#0A4F3C] bg-emerald-50"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          🏭 Giới thiệu
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("dat-hang-si")}
+          className={`px-5 py-3 text-sm font-bold tracking-wide border-b-2 transition-all cursor-pointer flex items-center gap-1.5 ${
+            activeTab === "dat-hang-si"
+              ? "border-amber-500 text-amber-700 bg-amber-50"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          🛒 Kho Sỉ POLOMIMIN &amp; MAN PJ
+        </button>
+      </div>
+
+      {/* WHOLESALE ORDER TAB */}
+      {activeTab === "dat-hang-si" && (
+        <div className="space-y-6 pb-10">
+          {wsSubmitted ? (
+            /* SUCCESS SCREEN */
+            <div className="flex flex-col items-center gap-5 py-14 text-center">
+              <div className="w-20 h-20 rounded-full bg-emerald-100 flex items-center justify-center text-4xl">✅</div>
+              <div>
+                <div className="text-2xl font-black text-[#0A4F3C]">Đặt hàng thành công!</div>
+                <div className="text-sm text-slate-500 mt-1">Mã đơn: <span className="font-bold text-amber-600">{wsOrderId}</span></div>
+              </div>
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 max-w-sm text-sm text-amber-800 leading-relaxed">
+                Bộ phận kinh doanh POLOMIMIN sẽ liên hệ <strong>{wsPhone}</strong> sớm nhất để xác nhận đơn hàng và thông báo lịch giao hàng.
+              </div>
+              <div className="text-lg font-black text-[#0A4F3C]">Tổng tiền: {fmtVnd(wsGrandTotal)}</div>
+              <button
+                type="button"
+                onClick={() => { setWsSubmitted(false); setWsCart([]); setWsName(""); setWsPhone(""); setWsCongTy(""); setWsOrderId(""); }}
+                className="rounded-xl bg-[#0A4F3C] text-white px-6 py-2.5 font-bold hover:bg-[#083F30] cursor-pointer"
+              >
+                Tạo đơn mới
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* HEADER */}
+              <div className="rounded-2xl bg-gradient-to-r from-black via-slate-900 to-slate-800 text-white p-6 flex items-center gap-4">
+                <img src="/logos/polomimin.png" alt="POLOMIMIN" className="w-14 h-14 shrink-0" />
+                <div>
+                  <div className="text-xs font-bold tracking-widest text-amber-400 uppercase">Kho Sỉ Chính Hãng</div>
+                  <div className="text-2xl font-black tracking-wide">POLOMIMIN &amp; MAN PJ</div>
+                  <div className="text-xs text-slate-300 mt-0.5">Giá sỉ trực tiếp từ nhà máy · Chất lượng kiểm định VTRI</div>
+                </div>
+              </div>
+
+              {/* CUSTOMER INFO */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <div className="font-bold text-slate-800 text-sm">📋 Thông tin người đặt hàng</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-xs text-slate-500 mb-1 block">Họ tên *</label>
+                    <input
+                      value={wsName} onChange={(e) => setWsName(e.target.value)}
+                      placeholder="Nguyễn Văn A"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#0A4F3C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-slate-500 mb-1 block">Số điện thoại / Zalo *</label>
+                    <input
+                      value={wsPhone} onChange={(e) => setWsPhone(e.target.value)}
+                      placeholder="0912 345 678"
+                      type="tel"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#0A4F3C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-slate-500 mb-1 block">Cửa hàng / Doanh nghiệp</label>
+                    <input
+                      value={wsCongTy} onChange={(e) => setWsCongTy(e.target.value)}
+                      placeholder="Shop thời trang XYZ"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#0A4F3C] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-400 bg-slate-50 rounded-lg p-2">
+                  ℹ️ <strong>Hệ thống Ri:</strong> 1 ri = S×1 + M×2 + L×2 + XL×2 + XXL×1 = {RI_TOTAL_PCS} cái · Đơn tối thiểu từ 1 ri/màu
+                </div>
+              </div>
+
+              {/* PRODUCT CATALOG */}
+              <div>
+                <div className="font-bold text-slate-800 mb-3">🛍️ Chọn sản phẩm</div>
+                {wsLoading ? (
+                  <div className="flex flex-col items-center gap-3 py-10 text-slate-400">
+                    <div className="w-8 h-8 border-2 border-[#0A4F3C] border-t-transparent rounded-full animate-spin" />
+                    <div className="text-sm">Đang tải danh sách sản phẩm…</div>
+                  </div>
+                ) : wsProducts.length === 0 ? (
+                  <div className="text-center py-10 text-slate-400 text-sm">
+                    Hiện chưa có sản phẩm trong kho. Vui lòng liên hệ <strong>0774.480.916</strong> để đặt hàng.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {wsProducts.map((prod) => {
+                      const inCart = wsCart.some((x) => x.code === prod.code);
+                      return (
+                        <div
+                          key={prod.code}
+                          className={`rounded-xl border-2 overflow-hidden transition ${inCart ? "border-[#0A4F3C] shadow-md" : "border-slate-200 hover:border-slate-300"}`}
+                        >
+                          <div className="aspect-square bg-slate-100 overflow-hidden">
+                            {prod.img ? (
+                              <img src={prod.img} alt={prod.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-4xl">👕</div>
+                            )}
+                          </div>
+                          <div className="p-2.5 space-y-1.5">
+                            <div className="text-[10px] text-slate-400 font-mono">{prod.code}</div>
+                            <div className="text-[11px] font-bold text-slate-700 leading-tight">{prod.name}</div>
+                            <div className="text-xs text-[#0A4F3C] font-black">{fmtVnd(prod.gia)}/cái</div>
+                            <div className="text-[10px] text-slate-400">{fmtVnd(prod.gia * RI_TOTAL_PCS)}/ri</div>
+                            {prod.colors.length > 0 && (
+                              <div className="text-[10px] text-slate-500">{prod.colors.length} màu · {prod.soLuong} cái kho</div>
+                            )}
+                            {inCart ? (
+                              <button
+                                type="button"
+                                onClick={() => wsRemoveProduct(prod.code)}
+                                className="w-full rounded-lg bg-red-50 border border-red-200 text-red-600 text-[11px] font-bold py-1.5 cursor-pointer hover:bg-red-100"
+                              >
+                                ✕ Bỏ chọn
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => wsAddProduct(prod)}
+                                className="w-full rounded-lg bg-[#0A4F3C] text-white text-[11px] font-bold py-1.5 cursor-pointer hover:bg-[#083F30]"
+                              >
+                                + Thêm vào đơn
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* CART ITEMS */}
+              {wsCart.length > 0 && (
+                <div className="space-y-4">
+                  <div className="font-bold text-slate-800">📦 Đơn hàng của bạn ({wsCart.length} mã hàng)</div>
+                  {wsCart.map((item) => {
+                    const isOpen = wsExpanded === item.code;
+                    const itemTotal = item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * item.gia, 0);
+                    return (
+                      <div key={item.code} className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden">
+                        {/* ITEM HEADER */}
+                        <div
+                          className="flex items-center gap-3 p-3 cursor-pointer hover:bg-slate-50"
+                          onClick={() => setWsExpanded(isOpen ? null : item.code)}
+                        >
+                          <img src={item.img} alt={item.name} className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-bold text-slate-800 truncate">{item.name}</div>
+                            <div className="text-[11px] text-slate-500">{item.code} · {fmtVnd(item.gia)}/cái</div>
+                            {item.lines.length > 0 && (
+                              <div className="text-xs text-[#0A4F3C] font-bold">
+                                {item.lines.map((l) => `${l.color}×${l.ri}ri`).join(" · ")} = {fmtVnd(itemTotal)}
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-slate-400 text-lg">{isOpen ? "▲" : "▼"}</div>
+                        </div>
+
+                        {/* COLOR + RI SELECTOR */}
+                        {isOpen && (
+                          <div className="border-t border-slate-100 p-4 space-y-4 bg-slate-50">
+                            <div>
+                              <div className="text-xs font-bold text-slate-600 mb-2">Chọn màu (có thể chọn nhiều màu):</div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {(item.colors.length > 0 ? item.colors : FALLBACK_COLORS).map((color) => {
+                                  const sel = item.lines.some((l) => l.color === color);
+                                  return (
+                                    <button
+                                      key={color}
+                                      type="button"
+                                      onClick={() => wsToggleColor(item.code, color)}
+                                      className={`rounded-full px-3 py-1 text-[11px] font-bold border cursor-pointer transition ${
+                                        sel
+                                          ? "bg-[#0A4F3C] text-white border-[#0A4F3C]"
+                                          : "bg-white text-slate-600 border-slate-300 hover:border-[#0A4F3C]"
+                                      }`}
+                                    >
+                                      {color}
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                  type="button"
+                                  onClick={() => wsToggleColor(item.code, "Màu khác")}
+                                  className={`rounded-full px-3 py-1 text-[11px] font-bold border cursor-pointer transition ${
+                                    item.lines.some((l) => l.color === "Màu khác")
+                                      ? "bg-amber-500 text-white border-amber-500"
+                                      : "bg-white text-slate-400 border-dashed border-slate-300"
+                                  }`}
+                                >
+                                  + Màu khác
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* RI INPUT PER COLOR */}
+                            {item.lines.length > 0 && (
+                              <div className="space-y-2">
+                                <div className="text-xs font-bold text-slate-600">Số lượng ri theo màu:</div>
+                                {item.lines.map((line) => {
+                                  const linePcs = line.ri * RI_TOTAL_PCS;
+                                  const lineTotal = linePcs * item.gia;
+                                  return (
+                                    <div key={line.color} className="flex items-center gap-2 bg-white rounded-xl border border-slate-200 p-2.5">
+                                      <div className="w-20 text-xs font-bold text-slate-700 shrink-0">{line.color}</div>
+                                      <div className="flex items-center gap-1">
+                                        <button type="button" onClick={() => wsSetRi(item.code, line.color, line.ri - 1)} className="w-7 h-7 rounded-lg border border-slate-200 text-slate-600 font-bold hover:bg-slate-100 cursor-pointer">-</button>
+                                        <input
+                                          type="number" min={1} value={line.ri}
+                                          onChange={(e) => wsSetRi(item.code, line.color, parseInt(e.target.value) || 1)}
+                                          className="w-12 text-center border border-slate-200 rounded-lg py-1 text-sm font-bold focus:outline-none focus:border-[#0A4F3C]"
+                                        />
+                                        <button type="button" onClick={() => wsSetRi(item.code, line.color, line.ri + 1)} className="w-7 h-7 rounded-lg border border-slate-200 text-slate-600 font-bold hover:bg-slate-100 cursor-pointer">+</button>
+                                        <span className="text-[11px] text-slate-400 ml-1">ri</span>
+                                      </div>
+                                      <div className="ml-auto text-right">
+                                        <div className="text-[10px] text-slate-400">S×{RI_RATIO.S * line.ri} M×{RI_RATIO.M * line.ri} L×{RI_RATIO.L * line.ri} XL×{RI_RATIO.XL * line.ri} XXL×{RI_RATIO.XXL * line.ri}</div>
+                                        <div className="text-xs font-bold text-[#0A4F3C]">{linePcs} cái = {fmtVnd(lineTotal)}</div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                                <div className="text-right text-sm font-black text-slate-800 pt-1">
+                                  Tổng mã này: {fmtVnd(itemTotal)}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* ORDER SUMMARY + SUBMIT */}
+                  <form onSubmit={wsHandleSubmit} className="bg-black text-white rounded-2xl p-5 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <img src="/logos/polomimin.png" alt="POLOMIMIN" className="w-10 h-10" />
+                      <div className="text-lg font-black tracking-wide">Tổng đơn hàng</div>
+                    </div>
+                    <div className="space-y-1.5 border-t border-white/20 pt-3">
+                      {wsCart.map((item) => {
+                        const t = item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * item.gia, 0);
+                        return t > 0 ? (
+                          <div key={item.code} className="flex justify-between text-xs text-white/80">
+                            <span>{item.name.substring(0, 28)}…</span>
+                            <span className="font-bold">{fmtVnd(t)}</span>
+                          </div>
+                        ) : null;
+                      })}
+                    </div>
+                    <div className="flex justify-between items-center border-t border-white/20 pt-3">
+                      <span className="text-sm text-white/70">Tổng cộng</span>
+                      <span className="text-2xl font-black text-amber-400">{fmtVnd(wsGrandTotal)}</span>
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black py-3 text-base cursor-pointer transition"
+                    >
+                      🛒 Gửi đơn hàng về POLOMIMIN
+                    </button>
+                    <div className="text-[10px] text-white/40 text-center">Hotline xác nhận: 0774.480.916</div>
+                  </form>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* GIOI THIEU TAB — existing content */}
+      <div className={`space-y-6 ${activeTab !== "gioi-thieu" ? "hidden" : ""}`}>
       {/* 1. LUXURY AUTO-SLIDING HORIZONTAL HERO */}
       <div
         className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#062E22] via-[#0A4F3C] to-[#0D4D3A] text-white shadow-xl"
@@ -493,11 +987,84 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
           <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-[#0A4F3C]">Kiểm soát QC toàn chuỗi</span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-          {COMPANY_INFO.productionSteps.map((s) => (
-            <div key={s.step} className="rounded-xl border border-emerald-200/80 bg-emerald-50/35 p-3 space-y-1">
-              <div className="inline-block rounded-md bg-[#0A4F3C] px-2 py-0.5 font-mono text-[10px] font-black text-white">Bước {s.step}</div>
-              <div className="font-black text-xs text-slate-900">{s.stage}</div>
-              <div className="text-[10px] text-slate-600 leading-snug">{s.desc}</div>
+          {COMPANY_INFO.productionSteps.map((s) => {
+            const stepImgMap: Record<string, string> = {
+              "01": "/company/process/buoc-01-chon-soi.jpg",
+              "02": "/company/process/buoc-02-det-gia-cong.jpg",
+              "03": "/company/process/buoc-03-nhuom.jpg",
+              "04": "/company/process/buoc-04-cat.jpg",
+              "05": "/company/process/buoc-05-gia-cong-may.jpg",
+              "06": "/company/factory/xuong-ui-hoan-thien.jpg",
+              "07": "/company/factory/xuong-cat-2.jpg",
+              "08": "/company/products/polo-tennis-trang-den.jpg",
+            };
+            const stepImg = stepImgMap[s.step];
+            return (
+              <button
+                key={s.step}
+                type="button"
+                onClick={() => stepImg && setPreviewImg(stepImg)}
+                className="group rounded-xl border border-emerald-200/80 bg-emerald-50/35 overflow-hidden text-left cursor-pointer hover:shadow-md transition flex flex-col"
+              >
+                {stepImg && (
+                  <div className="aspect-square w-full overflow-hidden bg-white">
+                    <img src={stepImg} alt={s.stage} className="w-full h-full object-cover group-hover:scale-105 transition" />
+                  </div>
+                )}
+                <div className="p-2.5 space-y-1">
+                  <div className="inline-block rounded-md bg-[#0A4F3C] px-2 py-0.5 font-mono text-[10px] font-black text-white">Bước {s.step}</div>
+                  <div className="font-black text-xs text-slate-900">{s.stage}</div>
+                  <div className="text-[10px] text-slate-600 leading-snug">{s.desc}</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* VIDEO QUY TRÌNH CHUỖI CUNG ỨNG: TỪ SỢI ĐẾN THÀNH PHẨM THƯƠNG MẠI */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-widest text-[#0A4F3C]">
+              Video thực tế quy trình sản xuất
+            </div>
+            <h2 className="text-base sm:text-lg font-black text-slate-900">
+              Chuỗi Cung Ứng Khép Kín: Từ Sợi Đến Thành Phẩm Thương Mại
+            </h2>
+          </div>
+          <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-[#0A4F3C]">
+            6 Video công đoạn thực tế
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {[
+            { step: "01", title: "Tuyển chọn Sợi nguyên liệu", src: "/company/videos/pin-867646684488261785.mp4" },
+            { step: "02", title: "Dệt vải kim & Kiểm định mộc", src: "/company/videos/khau-det.mp4" },
+            { step: "03", title: "Trải vải tự động & Cắt rập chính xác", src: "/company/videos/may-tria-vai-tu-dong.mp4" },
+            { step: "04", title: "Chuyền may gia công chuyên môn", src: "/company/videos/pin-1136736762215177806.mp4" },
+            { step: "05", title: "Kiểm soát chất lượng QC", src: "/company/videos/pin-1136736762217928166.mp4" },
+            { step: "06", title: "Ủi hơi, Đóng gói & Tem QR", src: "/company/videos/pin-1136736762218390816.mp4" },
+          ].map((v) => (
+            <div
+              key={v.src}
+              className="rounded-2xl border border-slate-200 bg-slate-50 overflow-hidden flex flex-col"
+            >
+              <div className="aspect-square w-full bg-slate-900 overflow-hidden">
+                <video
+                  src={v.src}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="p-2.5 flex items-center gap-2">
+                <span className="rounded-md bg-[#0A4F3C] px-1.5 py-0.5 font-mono text-[10px] font-black text-white shrink-0">
+                  {v.step}
+                </span>
+                <span className="text-xs font-bold text-slate-800 truncate">{v.title}</span>
+              </div>
             </div>
           ))}
         </div>
@@ -674,7 +1241,7 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
       </div>
 
       {/* Bảng 20 danh mục thông tin đối tác (Gọn có thể mở xem) */}
-      <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs text-xs">
+      <details open className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs text-xs">
         <summary className="text-sm font-black text-slate-900 cursor-pointer">
           📋 Bảng 20 Danh mục thông tin công khai dành cho Đối tác (bấm xem chi tiết)
         </summary>
@@ -801,38 +1368,38 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
       {/* FLOATING NHÂN VIÊN TƯ VẤN POLOMIMIN (GÓC DƯỚI PHẢI) */}
       <div className="fixed bottom-5 right-5 z-[9990] flex flex-col items-end gap-2">
         {chatOpen && (
-          <div className="w-80 sm:w-96 rounded-2xl border border-emerald-200 bg-white shadow-2xl overflow-hidden flex flex-col text-xs">
-            <div className="bg-gradient-to-r from-[#062E22] to-[#0A4F3C] px-4 py-3 text-white flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <img src="/avatars/vy.png" alt="Nhân viên tư vấn POLOMIMIN" className="h-9 w-9 rounded-full border-2 border-emerald-300 object-cover bg-white" />
+          <div className="w-[92vw] sm:w-[460px] md:w-[520px] rounded-2xl border border-emerald-200 bg-white shadow-2xl overflow-hidden flex flex-col text-sm">
+            <div className="bg-gradient-to-r from-[#062E22] to-[#0A4F3C] px-4 py-3.5 text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <img src="/avatars/mia-polomimin.jpg" alt="Nhân viên tư vấn POLOMIMIN" className="h-10 w-10 rounded-full border-2 border-emerald-300 object-cover bg-white" />
                 <div>
-                  <div className="font-black text-xs">Nhân viên tư vấn POLOMIMIN</div>
-                  <div className="text-[10px] text-emerald-200 flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 inline-block" /> Trực tuyến · Hỗ trợ đối tác &amp; khách hàng
+                  <div className="font-black text-sm">Mia · Tư vấn POLOMIMIN</div>
+                  <div className="text-[11px] text-emerald-200 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 inline-block" /> Trực tuyến · Hỗ trợ đối tác &amp; khách hàng
                   </div>
                 </div>
               </div>
-              <button type="button" onClick={() => setChatOpen(false)} className="rounded-lg bg-white/15 p-1 text-white hover:bg-white/25 cursor-pointer">
+              <button type="button" onClick={() => setChatOpen(false)} className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3 space-y-2.5 max-h-72 overflow-y-auto bg-slate-50">
+            <div className="p-4 space-y-3 h-[380px] sm:h-[440px] max-h-[65vh] overflow-y-auto bg-slate-50">
               {chatMsgs.map((m, idx) => (
                 <div key={idx} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3 py-2 leading-relaxed ${m.role === "user" ? "bg-[#0A4F3C] text-white" : "bg-white border border-slate-200 text-slate-800"}`}>
+                  <div className={`max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${m.role === "user" ? "bg-[#0A4F3C] text-white" : "bg-white border border-slate-200 text-slate-800 shadow-xs"}`}>
                     {m.text}
                   </div>
                 </div>
               ))}
               {isTyping && (
                 <div className="flex justify-start">
-                  <div className="rounded-2xl bg-white border border-slate-200 px-3 py-2 text-[11px] text-slate-500 italic">
-                    Nhân viên tư vấn POLOMIMIN đang trả lời...
+                  <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2 text-xs text-slate-500 italic">
+                    Mia đang trả lời...
                   </div>
                 </div>
               )}
-              <div className="flex flex-wrap gap-1 pt-1">
+              <div className="flex flex-wrap gap-1.5 pt-1">
                 {[
                   "Giá trị của POLOMIMIN & MAN PJ",
                   "Mặc có mát & bị xù lông không?",
@@ -843,12 +1410,13 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     key={chip}
                     type="button"
                     onClick={() => handleSendChat(chip)}
-                    className="rounded-full border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-[#0A4F3C] cursor-pointer"
+                    className="rounded-full border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-[#0A4F3C] cursor-pointer transition"
                   >
                     {chip}
                   </button>
                 ))}
               </div>
+              <div ref={chatEndRef} />
             </div>
 
             <form
@@ -856,17 +1424,17 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                 e.preventDefault();
                 handleSendChat();
               }}
-              className="border-t border-slate-200 bg-white p-2 flex items-center gap-1.5"
+              className="border-t border-slate-200 bg-white p-3 flex items-center gap-2"
             >
               <input
                 type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Nhập câu hỏi tư vấn..."
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:border-[#0A4F3C] focus:outline-none"
+                placeholder="Nhập câu hỏi tư vấn về POLOMIMIN & MAN PJ..."
+                className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2 text-[13px] focus:border-[#0A4F3C] focus:outline-none"
               />
-              <button type="submit" className="rounded-xl bg-[#0A4F3C] hover:bg-[#083F30] p-2 text-white cursor-pointer">
-                <Send className="w-3.5 h-3.5" />
+              <button type="submit" className="rounded-xl bg-[#0A4F3C] hover:bg-[#083F30] p-2.5 text-white cursor-pointer">
+                <Send className="w-4 h-4" />
               </button>
             </form>
           </div>
@@ -878,17 +1446,18 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
           className="inline-flex items-center gap-2.5 rounded-full border-2 border-white bg-gradient-to-r from-[#062E22] to-[#0A4F3C] hover:from-[#0A4F3C] hover:to-[#0E5E48] pl-2 pr-4 py-1.5 text-white shadow-2xl cursor-pointer transition hover:scale-105"
         >
           <span className="relative">
-            <img src="/avatars/vy.png" alt="Nhân viên tư vấn POLOMIMIN" className="h-9 w-9 rounded-full object-cover bg-white border border-emerald-300" />
+            <img src="/avatars/mia-polomimin.jpg" alt="Nhân viên tư vấn POLOMIMIN" className="h-9 w-9 rounded-full object-cover bg-white border border-emerald-300" />
             <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-400 border-2 border-white" />
           </span>
           <div className="text-left">
-            <div className="text-[11px] font-black leading-tight">Nhân viên tư vấn POLOMIMIN</div>
+            <div className="text-[11px] font-black leading-tight">Mia · Tư vấn POLOMIMIN</div>
             <div className="text-[9px] text-emerald-200 flex items-center gap-1">
               <MessageCircle className="w-2.5 h-2.5" /> Bấm để chat tư vấn ngay
             </div>
           </div>
         </button>
       </div>
+      </div>{/* end gioi-thieu wrapper */}
     </div>
   );
 }

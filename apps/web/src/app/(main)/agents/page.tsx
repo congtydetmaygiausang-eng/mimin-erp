@@ -34,6 +34,9 @@ import {
 import Link from "next/link";
 import { AGENT_PERSONAS, AGENT_IDS_V6, type AgentPersona, type AgentIdV6 } from "@/lib/agent-personas";
 import { getAgentSummaryToday, type AgentSummary } from "@/lib/agent-usage-tracker";
+import { AgentConfigModal } from "./components/AgentConfigModal";
+import { MoneyRequestsPanel } from "./components/MoneyRequestsPanel";
+import { AgentChatModal } from "./components/AgentChatModal";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useKho } from "@/lib/data/kho-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
@@ -180,26 +183,50 @@ export default function AgentsDashboardPage() {
   const { dsOrder } = useDonHang();
   const { list: khachHangList } = useKhachHang();
 
-  // Nạp log sử dụng API từ Supabase
+  // Nạp log sử dụng API từ Supabase (/api/agents/metrics/ + fallback getAgentSummaryToday)
   const [agentSummaries, setAgentSummaries] = useState<Record<string, AgentSummary | null>>({});
+  const [pendingTasksMap, setPendingTasksMap] = useState<Record<string, number>>({});
+  const [activeChatAgent, setActiveChatAgent] = useState<AgentPersona | null>(null);
+
+  const loadMetrics = async () => {
+    try {
+      const [metricsRes, legacyEntries] = await Promise.all([
+        fetch("/api/agents/metrics/").then((r) => r.json()).catch(() => null),
+        Promise.all(
+          AGENT_IDS_V6.map(async (id) => {
+            const s = await getAgentSummaryToday(id).catch(() => null);
+            return [id, s] as const;
+          })
+        ),
+      ]);
+      const baseMap: Record<string, AgentSummary | null> = Object.fromEntries(legacyEntries);
+      const tasksMap: Record<string, number> = {};
+      if (metricsRes?.ok && metricsRes.metrics) {
+        for (const id of AGENT_IDS_V6) {
+          const m = metricsRes.metrics[id];
+          if (m) {
+            tasksMap[id] = Number(m.pending_tasks || 0);
+            if ((m.calls_today || 0) > 0 || !baseMap[id]) {
+              baseMap[id] = {
+                agentId: id,
+                callsToday: Number(m.calls_today || 0),
+                avgLatencyMs: Number(m.avg_latency_ms || 0),
+                costToday: Number(m.cost_today_usd || 0),
+                errorCount: baseMap[id]?.errorCount || 0,
+              } as AgentSummary;
+            }
+          }
+        }
+      }
+      setAgentSummaries(baseMap);
+      setPendingTasksMap(tasksMap);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    let active = true;
-    (async () => {
-      const summaryEntries = await Promise.all(
-        AGENT_IDS_V6.map(async (id) => {
-          const s = await getAgentSummaryToday(id).catch(() => null);
-          return [id, s] as const;
-        })
-      );
-      if (active) {
-        setAgentSummaries(Object.fromEntries(summaryEntries));
-        setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
+    void loadMetrics();
   }, []);
 
   // 1. Quét dữ liệu kho thực tế
@@ -547,6 +574,11 @@ export default function AgentsDashboardPage() {
         </div>
 
         {/* ========================================================= */}
+        {/* KHỐI LỆNH CẦN TIỀN CHỜ DUYỆT (PHASE 2 & 3) */}
+        {/* ========================================================= */}
+        <MoneyRequestsPanel />
+
+        {/* ========================================================= */}
         {/* DANH SÁCH 6 AGENT CARDS */}
         {/* ========================================================= */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -555,7 +587,9 @@ export default function AgentsDashboardPage() {
               key={r.persona.agent_id}
               row={r}
               loading={loading}
+              pendingTasks={pendingTasksMap[r.persona.agent_id] || 0}
               onOpenDetail={() => setActiveModalAgent(r.persona)}
+              onOpenChat={() => setActiveChatAgent(r.persona)}
             />
           ))}
         </div>
@@ -572,12 +606,31 @@ export default function AgentsDashboardPage() {
       </div>
 
       {/* ========================================================= */}
-      {/* MODAL CHI TIẾT NĂNG LỰC & SYSTEM PROMPT */}
+      {/* MODAL NĂNG LỰC, CẤU HÌNH MODEL & TOOL (PHASE 3) */}
       {/* ========================================================= */}
       {activeModalAgent && (
-        <AgentDetailModal
-          persona={activeModalAgent}
+        <AgentConfigModal
+          agentId={activeModalAgent.agent_id}
+          agentName={activeModalAgent.name}
+          avatar={activeModalAgent.avatar}
           onClose={() => setActiveModalAgent(null)}
+          onSaved={() => void loadMetrics()}
+        />
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL CHAT TRỰC TIẾP TỪNG AGENT QUA DEEPSEEK GATEWAY */}
+      {/* ========================================================= */}
+      {activeChatAgent && (
+        <AgentChatModal
+          agentId={activeChatAgent.agent_id}
+          agentName={activeChatAgent.name}
+          roleTitle={activeChatAgent.role_title}
+          avatar={activeChatAgent.avatar}
+          greeting={activeChatAgent.greeting}
+          quickPrompts={AGENT_QUICK_PROMPTS[activeChatAgent.agent_id] || []}
+          onClose={() => setActiveChatAgent(null)}
+          onAfterMessage={() => void loadMetrics()}
         />
       )}
     </div>
@@ -590,11 +643,15 @@ export default function AgentsDashboardPage() {
 function EnhancedAgentCard({
   row,
   loading,
+  pendingTasks,
   onOpenDetail,
+  onOpenChat,
 }: {
   row: AgentRow;
   loading: boolean;
+  pendingTasks: number;
   onOpenDetail: () => void;
+  onOpenChat: () => void;
 }) {
   const { persona, summary, activeAlerts, liveMetrics } = row;
   const style = V6_STYLE[persona.agent_id] || {
@@ -657,11 +714,16 @@ function EnhancedAgentCard({
         <div className="p-4 pb-2">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h3 className="font-extrabold text-lg text-slate-800 dark:text-slate-100 flex items-center gap-2">
+              <h3 className="font-extrabold text-lg text-slate-800 dark:text-slate-100 flex items-center gap-2 flex-wrap">
                 <span>{persona.name}</span>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${style.badge}`}>
                   {persona.agent_id}
                 </span>
+                {pendingTasks > 0 && (
+                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                    {pendingTasks} việc cần xử lý
+                  </span>
+                )}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5 line-clamp-1">
                 {persona.role_title}
@@ -757,14 +819,15 @@ function EnhancedAgentCard({
             <Shield className="w-3.5 h-3.5 text-slate-500" /> Năng lực & Tool
           </button>
 
-          <Link
-            href={`/agents-chat?agent=${persona.agent_id}`}
-            className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-1.5 group/btn"
+          <button
+            type="button"
+            onClick={onOpenChat}
+            className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-1.5 group/btn cursor-pointer"
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Vào Chat</span>
             <ChevronRight className="w-3 h-3 group-hover/btn:translate-x-0.5 transition-transform" />
-          </Link>
+          </button>
         </div>
       </div>
     </div>

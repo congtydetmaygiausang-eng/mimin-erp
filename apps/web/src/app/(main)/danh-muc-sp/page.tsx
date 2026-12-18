@@ -768,296 +768,293 @@ export default function DanhMucSanPhamPage() {
   if (!mounted) return null;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-cyan-600 via-cyan-700 to-cyan-800 -m-4 md:-m-6 p-4 md:p-6 w-[calc(100%+2rem)] md:w-[calc(100%+3rem)] max-w-[calc(100%+2rem)] md:max-w-[calc(100%+3rem)] overflow-x-hidden">
-      {/* === HEADER === */}
-      <div className="max-w-[1600px] mx-auto mb-5">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-4">
-          <div>
-            <h1 className="text-3xl md:text-4xl font-extrabold text-white drop-shadow-lg flex items-center gap-3">
-              <Shirt className="w-9 h-9" />
-              Danh mục Sản phẩm
-              <span className="text-cyan-200 text-base font-normal">
-                ({filtered.length} sản phẩm)
-              </span>
-            </h1>
-            <p className="text-cyan-50 mt-2 text-sm md:text-base font-medium flex flex-wrap items-center gap-2">
-              <Sparkles className="w-4 h-4 inline" />
-              POLOMIMIN - Hơn 10.000+ khách hàng đã tin dùng
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-500/90 text-white text-[10px] font-bold rounded-md uppercase tracking-wider shadow">
-                <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-                Live data từ Supabase
-              </span>
-            </p>
+    <div className="min-h-screen bg-gradient-to-br from-[#B8CFD6] via-[#C9DCE2] to-[#DCE8EC] -m-4 md:-m-6 p-4 md:p-6 w-[calc(100%+2rem)] md:w-[calc(100%+3rem)] max-w-[calc(100%+2rem)] md:max-w-[calc(100%+3rem)] overflow-x-hidden">
+      {/* === HEADER (BỐ CỤC GỌN & PHỐI MÀU ICE-SLATE / DEEP TEAL) === */}
+      <div className="w-full px-2 md:px-6 mb-4">
+        <div className="bg-[#F8FBFC]/95 backdrop-blur-md rounded-2xl border border-[#BBD0D7] shadow-[0_14px_38px_-14px_rgba(27,64,70,0.22)] p-3.5 md:p-4 text-[#111827]">
+        {/* Hàng 1: Tiêu đề + Tìm kiếm + Nút thao tác */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#E3EDF0]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#234E54] text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Shirt className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg md:text-xl font-extrabold text-[#111827] tracking-tight">
+                  Danh mục Sản phẩm
+                </h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#E6F0F3] text-[#1B4046] border border-[#C8DCE2] text-xs font-bold">
+                  {filtered.length} sản phẩm
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#234E54]/10 text-[#1B4046] border border-[#234E54]/20 text-[10px] font-bold rounded-full uppercase tracking-wider">
+                  <span className="w-1.5 h-1.5 bg-[#234E54] rounded-full animate-pulse" />
+                  Live Supabase
+                </span>
+              </div>
+              <p className="text-[#4A656B] text-xs font-medium flex items-center gap-1.5 mt-0.5 truncate">
+                <Sparkles className="w-3.5 h-3.5 text-[#234E54] shrink-0" />
+                POLOMIMIN · Hơn 10.000+ khách hàng đã tin dùng
+              </p>
+            </div>
           </div>
 
-          {/* Search bar & Add Button */}
-          <div className="flex flex-col gap-2 w-full md:w-auto">
-            <div className="flex flex-col md:flex-row items-start md:items-center gap-3 w-full">
-              <div className="relative w-full md:w-96">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-cyan-600" />
-                <input
-                  type="text"
-                  placeholder="Tìm theo mã hoặc tên sản phẩm..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-12 pr-4 py-3 rounded-2xl border-2 border-white/30 bg-white/95 backdrop-blur-md text-sm focus:ring-2 focus:ring-white focus:border-white outline-none shadow-xl"
-                />
-              </div>
-
-
-
-              {/* B2C Cart Header Button + Create Button (Side by side on mobile) */}
-              <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center">
-                <button
-                  onClick={() => setShowCustomerCheckout(true)}
-                  className="relative flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 bg-white/20 backdrop-blur text-white font-extrabold rounded-xl md:rounded-2xl shadow-lg hover:bg-white/30 transition-colors whitespace-nowrap text-sm"
-                >
-                  <ShoppingCart className="w-4 h-4 md:w-5 md:h-5" /> Giỏ hàng
-                  {getCustomerCartItems() > 0 && (
-                    <span className="absolute -top-2 -right-2 min-w-[22px] h-[22px] px-1 rounded-full bg-rose-500 text-white text-[11px] font-black flex items-center justify-center shadow-md">
-                      {getCustomerCartItems()}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setShowProductForm(true)}
-                  className="flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 bg-white text-cyan-700 font-extrabold rounded-xl md:rounded-2xl shadow-lg hover:bg-cyan-50 transition-colors whitespace-nowrap text-sm"
-                >
-                  <Plus className="w-4 h-4 md:w-5 md:h-5" /> Tạo Mới
-                </button>
-                <a
-                  href="/api/zalo/connect"
-                  className={`col-span-2 flex items-center justify-center gap-2 px-4 py-2.5 md:py-3 text-white font-extrabold rounded-xl md:rounded-2xl shadow-lg transition-colors whitespace-nowrap text-sm ${zaloConnected
-                      ? "bg-emerald-600 hover:bg-emerald-500"
-                      : "bg-sky-600 hover:bg-sky-500"
-                    }`}
-                >
-                  <Send className="w-4 h-4 md:w-5 md:h-5" />
-                  {zaloConnected ? "Zalo OA: Đã kết nối" : "Kết Nối Zalo OA"}
-                </a>
-              </div>
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto">
+            <div className="relative flex-1 sm:w-64 lg:w-72">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#4A656B]" />
+              <input
+                type="text"
+                placeholder="Tìm theo mã hoặc tên sản phẩm..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#C8DCE2] bg-white text-[#111827] placeholder:text-[#6B848A] text-xs md:text-sm focus:ring-2 focus:ring-[#234E54]/20 focus:border-[#234E54] outline-none transition"
+              />
             </div>
 
-            {/* Gợi ý tìm kiếm (Swipeable on mobile) */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile w-full md:w-96 px-1 pb-1">
-              {["Áo Trụ", "Áo Cổ Tròn", "Bộ Trụ", "Bộ Cổ Tròn", "Phụ Kiện"].map(tag => (
-                <button
-                  key={tag}
-                  onClick={() => setSearch(tag)}
-                  className="px-2.5 py-1 text-xs font-semibold bg-white/10 hover:bg-white/20 text-cyan-50 rounded-full transition-colors border border-white/20 shrink-0 whitespace-nowrap"
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
+            <button
+              onClick={() => setShowCustomerCheckout(true)}
+              className="relative flex items-center justify-center gap-1.5 px-3 py-2 bg-[#E8F1F4] hover:bg-[#DCE8EC] text-[#111827] border border-[#C8DCE2] font-bold rounded-xl transition-colors whitespace-nowrap text-xs cursor-pointer"
+            >
+              <ShoppingCart className="w-4 h-4 text-[#234E54]" /> Giỏ hàng
+              {getCustomerCartItems() > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-[20px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow">
+                  {getCustomerCartItems()}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setShowProductForm(true)}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#111827] hover:bg-[#1F2937] text-white font-bold rounded-xl shadow-xs transition-colors whitespace-nowrap text-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Tạo Mới
+            </button>
+
+            <a
+              href="/api/zalo/connect"
+              className={`flex items-center justify-center gap-1.5 px-3 py-2 font-bold rounded-xl border transition-colors whitespace-nowrap text-xs ${
+                zaloConnected
+                  ? "bg-[#234E54]/10 hover:bg-[#234E54]/15 text-[#1B4046] border-[#234E54]/25"
+                  : "bg-[#E8F1F4] hover:bg-[#DCE8EC] text-[#1B4046] border-[#C8DCE2]"
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              {zaloConnected ? "Zalo OA: Đã kết nối" : "Kết Nối Zalo OA"}
+            </a>
           </div>
         </div>
 
-        {/* Filter tabs + view toggle */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar tab-scroll-mobile pb-1 flex-1 min-w-0">
-              {FILTER_TABS.map((tab) => {
-                const Icon = tab.icon;
-                const active = activeFilter === tab.id;
+        {/* Hàng 2: Kênh bán + Gợi ý nhanh */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 py-2.5 border-b border-[#E3EDF0]">
+          <div className="flex items-center gap-1 bg-[#E8F1F4] p-1 rounded-xl border border-[#D4E3E7] overflow-x-auto no-scrollbar tab-scroll-mobile">
+            {FILTER_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 transition whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? "bg-[#234E54] text-white shadow-xs"
+                      : "text-[#355359] hover:text-[#111827] hover:bg-white/70"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile">
+            {["Áo Trụ", "Áo Cổ Tròn", "Bộ Trụ", "Bộ Cổ Tròn", "Phụ Kiện"].map((tag) => (
+              <button
+                key={tag}
+                onClick={() => setSearch(tag)}
+                className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-[#234E54] text-[#355359] hover:text-white rounded-full transition-colors border border-[#C8DCE2] shrink-0 whitespace-nowrap cursor-pointer"
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Hàng 3: Thương hiệu + Trạng thái + Tạo đơn sỉ + Chế độ xem */}
+        <div className="flex items-center justify-between gap-2.5 flex-wrap pt-2.5">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar tab-scroll-mobile w-full lg:w-auto max-w-full">
+            {/* Thương hiệu */}
+            <div className="flex items-center gap-1 bg-[#E8F1F4] p-1 rounded-xl border border-[#D4E3E7] shrink-0">
+              <span className="text-[11px] font-bold text-[#4A656B] px-2 uppercase tracking-wider flex items-center gap-1">
+                <Tag className="w-3 h-3" /> Thương hiệu:
+              </span>
+              {(["all", "Man PJ", "Polomimin"] as const).map((th) => {
+                const active = filterThuongHieu === th;
                 return (
                   <button
-                    key={tab.id}
-                    onClick={() => setActiveFilter(tab.id)}
-                    className={`px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition whitespace-nowrap shadow-md shrink-0 ${active
-                        ? "bg-white text-cyan-700"
-                        : "bg-white/20 backdrop-blur text-white hover:bg-white/30"
-                      }`}
+                    key={th}
+                    onClick={() => setFilterThuongHieu(th)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                      active
+                        ? "bg-[#111827] text-white shadow-xs"
+                        : "text-[#355359] hover:text-[#111827] hover:bg-white/70"
+                    }`}
                   >
-                    <Icon className="w-4 h-4" />
-                    {tab.label}
+                    {th === "all" ? "Tất cả" : th}
                   </button>
                 );
               })}
             </div>
 
-            {/* Stats badge (hidden on mobile to give full width to scrollable tabs) */}
-            <div className="hidden sm:flex items-center gap-2 shrink-0">
-              <span className="text-cyan-100 text-xs font-semibold whitespace-nowrap">
-                {filtered.length} sản phẩm
+            {/* Trạng thái tồn kho */}
+            <div className="flex items-center gap-1 bg-[#E8F1F4] p-1 rounded-xl border border-[#D4E3E7] shrink-0">
+              <span className="text-[11px] font-bold text-[#4A656B] px-2 uppercase tracking-wider flex items-center gap-1">
+                <Package className="w-3 h-3" /> Trạng thái:
               </span>
-            </div>
-          </div>
-
-          {/* Hàng 2: Bộ lọc Thương hiệu & Tồn kho */}
-          <div className="flex items-center justify-between gap-3 flex-wrap pt-2.5 border-t border-white/15">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar tab-scroll-mobile w-full md:w-auto max-w-full pb-1">
-              {/* Thương hiệu */}
-              <div className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-xl border border-white/20 shrink-0">
-                <span className="text-[11px] font-bold text-cyan-100 px-2 uppercase tracking-wider flex items-center gap-1">
-                  <Tag className="w-3.5 h-3.5" /> Thương hiệu:
-                </span>
-                {(["all", "Man PJ", "Polomimin"] as const).map((th) => {
-                  const active = filterThuongHieu === th;
-                  return (
-                    <button
-                      key={th}
-                      onClick={() => setFilterThuongHieu(th)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${active
-                          ? "bg-white text-cyan-800 shadow-sm"
-                          : "text-white/80 hover:text-white hover:bg-white/10"
-                        }`}
-                    >
-                      {th === "all" ? "Tất cả" : th}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Trạng thái tồn kho */}
-              <div className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-xl border border-white/20 shrink-0">
-                <span className="text-[11px] font-bold text-cyan-100 px-2 uppercase tracking-wider flex items-center gap-1">
-                  <Package className="w-3.5 h-3.5" /> Trạng thái:
-                </span>
-                {(["all", "con-hang", "het-hang"] as const).map((tt) => {
-                  const active = filterTonKho === tt;
-                  return (
-                    <button
-                      key={tt}
-                      onClick={() => setFilterTonKho(tt)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${active
-                          ? "bg-white text-cyan-800 shadow-sm"
-                          : "text-white/80 hover:text-white hover:bg-white/10"
-                        }`}
-                    >
-                      {tt === "con-hang" && <span className="w-2 h-2 rounded-full bg-emerald-400"></span>}
-                      {tt === "het-hang" && <span className="w-2 h-2 rounded-full bg-rose-400"></span>}
-                      {tt === "all" ? "Tất cả" : tt === "con-hang" ? "Còn Hàng" : "Hết Hàng"}
-                    </button>
-                  );
-                })}
-              </div>
+              {(["all", "con-hang", "het-hang"] as const).map((tt) => {
+                const active = filterTonKho === tt;
+                return (
+                  <button
+                    key={tt}
+                    onClick={() => setFilterTonKho(tt)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                      active
+                        ? "bg-[#111827] text-white shadow-xs"
+                        : "text-[#355359] hover:text-[#111827] hover:bg-white/70"
+                    }`}
+                  >
+                    {tt === "con-hang" && <span className="w-2 h-2 rounded-full bg-emerald-500"></span>}
+                    {tt === "het-hang" && <span className="w-2 h-2 rounded-full bg-rose-500"></span>}
+                    {tt === "all" ? "Tất cả" : tt === "con-hang" ? "Còn Hàng" : "Hết Hàng"}
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Bên phải: Reset lọc + Nút Tạo đơn hàng sỉ + Thanh chọn chế độ xem */}
-            <div className="flex items-center gap-2.5 ml-auto flex-wrap">
-              {(filterThuongHieu !== "all" || filterTonKho !== "all" || activeFilter !== "all" || search) && (
-                <button
-                  onClick={() => {
-                    setFilterThuongHieu("all");
-                    setFilterTonKho("all");
-                    setActiveFilter("all");
-                    setSearch("");
-                  }}
-                  className="text-xs text-white/80 hover:text-white underline font-semibold flex items-center gap-1 transition-colors whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Đặt lại lọc
-                </button>
-              )}
-
-              {/* Nút Tạo đơn hàng sỉ (bật/tắt chế độ chọn nhiều sản phẩm) */}
+            {(filterThuongHieu !== "all" || filterTonKho !== "all" || activeFilter !== "all" || search) && (
               <button
-                type="button"
-                onClick={toggleWholesaleSelectMode}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shadow-sm border ${
-                  wholesaleSelectMode
-                    ? "bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-300"
-                    : "bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/60"
-                }`}
+                onClick={() => {
+                  setFilterThuongHieu("all");
+                  setFilterTonKho("all");
+                  setActiveFilter("all");
+                  setSearch("");
+                }}
+                className="text-xs text-rose-600 hover:text-rose-700 font-bold flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <FileText className="w-3.5 h-3.5" />
-                <span>{wholesaleSelectMode ? "Đang chọn đơn sỉ (Huỷ)" : "Tạo đơn hàng sỉ"}</span>
+                <RotateCcw className="w-3.5 h-3.5" /> Đặt lại lọc
               </button>
+            )}
+          </div>
 
-              {/* Thanh chọn chế độ xem 4 kiểu (Lớn / Vừa / Tiêu chuẩn / Lưới nhỏ) */}
-              <div
-                className="flex items-center gap-1 bg-white/15 backdrop-blur-md p-1 rounded-xl border border-white/25 shadow-xs"
-                role="group"
-                aria-label="Chế độ hiển thị danh mục sản phẩm"
-              >
-                {(
-                  [
-                    {
-                      id: "large" as const,
-                      label: "Lớn",
-                      title: "Xem thẻ lớn (2–3 cột)",
-                      icon: (
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="4" y="3.5" width="16" height="13.5" rx="2.5" />
-                          <line x1="6.5" y1="20.5" x2="17.5" y2="20.5" />
-                        </svg>
-                      ),
-                    },
-                    {
-                      id: "medium" as const,
-                      label: "Vừa",
-                      title: "Xem thẻ vừa (4 cột)",
-                      icon: (
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="5" y="4.5" width="14" height="11.5" rx="2.2" />
-                          <line x1="5.5" y1="19.5" x2="18.5" y2="19.5" />
-                        </svg>
-                      ),
-                    },
-                    {
-                      id: "compact" as const,
-                      label: "Chuẩn",
-                      title: "Xem tiêu chuẩn (5 cột)",
-                      icon: (
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="6" y="4" width="12" height="9.5" rx="2" />
-                          <line x1="6.5" y1="17" x2="17.5" y2="17" />
-                          <line x1="6.5" y1="20" x2="17.5" y2="20" />
-                        </svg>
-                      ),
-                    },
-                    {
-                      id: "gallery" as const,
-                      label: "Lưới",
-                      title: "Xem lưới nhỏ gọn (7–8 cột)",
-                      icon: (
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="4" y="4" width="6.5" height="6.5" rx="1.6" />
-                          <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" />
-                          <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" />
-                          <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" />
-                        </svg>
-                      ),
-                    },
-                    {
-                      id: "table" as const,
-                      label: "Bảng",
-                      title: "Xem dạng danh sách bảng",
-                      icon: (
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <line x1="8" y1="6" x2="20" y2="6" />
-                          <line x1="8" y1="12" x2="20" y2="12" />
-                          <line x1="8" y1="18" x2="20" y2="18" />
-                          <circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none" />
-                          <circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none" />
-                          <circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none" />
-                        </svg>
-                      ),
-                    },
-                  ]
-                ).map((mode) => {
-                  const active = cardLayout === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => handleChangeCardLayout(mode.id)}
-                      title={mode.title}
-                      aria-label={mode.title}
-                      aria-pressed={active}
-                      className={`relative px-2.5 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap ${active
-                          ? "bg-white text-cyan-900 shadow-sm"
-                          : "text-white/85 hover:text-white hover:bg-white/15"
-                        }`}
-                    >
-                      {mode.icon}
-                      <span>{mode.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
+            {/* Nút Tạo đơn hàng sỉ */}
+            <button
+              type="button"
+              onClick={toggleWholesaleSelectMode}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap border ${
+                wholesaleSelectMode
+                  ? "bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-400"
+                  : "bg-[#234E54] hover:bg-[#1B4046] text-white border-[#1B4046]"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{wholesaleSelectMode ? "Đang chọn đơn sỉ (Huỷ)" : "Tạo đơn hàng sỉ"}</span>
+            </button>
+
+            {/* Thanh chọn chế độ xem */}
+            <div
+              className="flex items-center gap-0.5 bg-[#E8F1F4] p-1 rounded-xl border border-[#D4E3E7]"
+              role="group"
+              aria-label="Chế độ hiển thị danh mục sản phẩm"
+            >
+              {(
+                [
+                  {
+                    id: "large" as const,
+                    label: "Lớn",
+                    title: "Xem thẻ lớn (2–3 cột)",
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="4" y="3.5" width="16" height="13.5" rx="2.5" />
+                        <line x1="6.5" y1="20.5" x2="17.5" y2="20.5" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: "medium" as const,
+                    label: "Vừa",
+                    title: "Xem thẻ vừa (4 cột)",
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="5" y="4.5" width="14" height="11.5" rx="2.2" />
+                        <line x1="5.5" y1="19.5" x2="18.5" y2="19.5" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: "compact" as const,
+                    label: "Chuẩn",
+                    title: "Xem tiêu chuẩn (5 cột)",
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="6" y="4" width="12" height="9.5" rx="2" />
+                        <line x1="6.5" y1="17" x2="17.5" y2="17" />
+                        <line x1="6.5" y1="20" x2="17.5" y2="20" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: "gallery" as const,
+                    label: "Lưới",
+                    title: "Xem lưới nhỏ gọn (7–8 cột)",
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="4" y="4" width="6.5" height="6.5" rx="1.6" />
+                        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" />
+                        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" />
+                        <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: "table" as const,
+                    label: "Bảng",
+                    title: "Xem dạng danh sách bảng",
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="8" y1="6" x2="20" y2="6" />
+                        <line x1="8" y1="12" x2="20" y2="12" />
+                        <line x1="8" y1="18" x2="20" y2="18" />
+                        <circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none" />
+                        <circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none" />
+                        <circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none" />
+                      </svg>
+                    ),
+                  },
+                ]
+              ).map((mode) => {
+                const active = cardLayout === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => handleChangeCardLayout(mode.id)}
+                    title={mode.title}
+                    aria-label={mode.title}
+                    aria-pressed={active}
+                    className={`relative px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 text-[11px] font-bold whitespace-nowrap ${
+                      active
+                        ? "bg-[#234E54] text-white shadow-xs"
+                        : "text-[#355359] hover:text-[#111827] hover:bg-white/70"
+                    }`}
+                  >
+                    {mode.icon}
+                    <span>{mode.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
+        </div>
         </div>
       </div>
 
@@ -1104,10 +1101,10 @@ export default function DanhMucSanPhamPage() {
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xl">
+          <div className="overflow-x-auto rounded-2xl border border-[#BBD0D7] bg-[#F8FBFC] shadow-[0_16px_40px_-16px_rgba(27,64,70,0.2)]">
             <table className="w-full min-w-[1160px] text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-left text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                <tr className="bg-[#234E54] border-b border-[#1B4046] text-left text-[11px] font-extrabold uppercase tracking-wider text-[#F1F7F9]">
                   {wholesaleSelectMode && (
                     <th className="py-3 px-3 w-10 text-center">
                       <input
@@ -1133,7 +1130,7 @@ export default function DanhMucSanPhamPage() {
                   <th className="py-3 px-3 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200/90">
+              <tbody className="divide-y divide-[#DCE8EC]">
                 {filtered.map((sp) => {
                   const isChecked = selectedSpIds.includes(sp.id);
                   const tonMap = tonKho[sp.id] || (sp.maSP ? tonKho[sp.maSP] : undefined) || (sp.id ? tonKho[sp.id.toUpperCase()] : undefined);
@@ -1168,7 +1165,7 @@ export default function DanhMucSanPhamPage() {
                     <tr
                       key={sp.id}
                       onClick={() => (wholesaleSelectMode ? toggleSelectSp(sp.id) : setSelectedProduct(sp))}
-                      className={`cursor-pointer transition-colors ${wholesaleSelectMode && isChecked ? "bg-teal-50/90 hover:bg-teal-100/70" : "odd:bg-white even:bg-slate-50/50 hover:bg-cyan-50/60"}`}
+                      className={`cursor-pointer transition-colors ${wholesaleSelectMode && isChecked ? "bg-[#D5E9ED] hover:bg-[#C6E1E7]" : "odd:bg-white even:bg-[#F2F7F9] hover:bg-[#E4EFF2]"}`}
                     >
                       {wholesaleSelectMode && (
                         <td className="py-2.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
@@ -1192,7 +1189,7 @@ export default function DanhMucSanPhamPage() {
                           )}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 font-mono font-extrabold text-cyan-700 whitespace-nowrap">
+                      <td className="py-2.5 px-3 font-mono font-extrabold text-[#1B4046] whitespace-nowrap">
                         {sp.id}
                       </td>
                       <td className="py-2.5 px-3">

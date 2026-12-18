@@ -55,6 +55,7 @@ export interface RollQrLabelModalProps {
   maVai?: string;
   nhaDet?: string;
   nhaNhuom?: string;
+  donGia?: number;
   rolls: RollQrItem[];
   excludedRollCodes?: string[];
   onClose: () => void;
@@ -79,6 +80,7 @@ export function RollQrLabelModal({
   maVai,
   nhaDet,
   nhaNhuom,
+  donGia,
   rolls,
   excludedRollCodes = EMPTY_EXCLUDED,
   onClose,
@@ -113,6 +115,7 @@ export function RollQrLabelModal({
           maMauPTN ? `PTN: ${maMauPTN}` : "",
           nhaDet ? `Det: ${nhaDet}` : "",
           nhaNhuom ? `Nhuom: ${nhaNhuom}` : "",
+          donGia ? `Don gia: ${Math.round(donGia).toLocaleString("vi-VN")}d/kg` : "",
         ]
           .filter(Boolean)
           .join("\n");
@@ -132,7 +135,7 @@ export function RollQrLabelModal({
     return () => {
       active = false;
     };
-  }, [validRolls, lenhId, maLoSoi, loaiSoi, mauNhuom, maMauPTN, nhaDet, nhaNhuom]);
+  }, [validRolls, lenhId, maLoSoi, loaiSoi, mauNhuom, maMauPTN, nhaDet, nhaNhuom, donGia]);
 
   const toggleCode = (code: string) => {
     setSelectedCodes((prev) =>
@@ -175,6 +178,7 @@ export function RollQrLabelModal({
               ${maMauPTN ? `<div class="ptn-pill">${escHtml(maMauPTN)}</div>` : ""}
               ${nhaDet ? `<div class="row" style="margin-top:2px"><span class="lbl">Dệt:</span> <b>${escHtml(nhaDet)}</b></div>` : ""}
               ${nhaNhuom ? `<div class="row"><span class="lbl">Nhuộm:</span> <b>${escHtml(nhaNhuom)}</b></div>` : ""}
+              ${donGia ? `<div class="row don-gia-row"><span class="lbl">Đơn giá:</span> <b class="don-gia">${Math.round(donGia).toLocaleString("vi-VN")}đ/kg</b></div>` : ""}
             </div>
           </div>
           <div class="label-foot">POLOMIMIN · DỆT MAY GIÀU SANG${maVai ? ` · ${escHtml(maVai)}` : ""}</div>
@@ -204,6 +208,8 @@ export function RollQrLabelModal({
         .violet{color:#6d28d9}
         .teal{color:#0f766e}
         .ptn-pill{display:inline-block;margin-top:3px;padding:1.5px 6px;border-radius:4px;background:#f5f3ff;border:1px solid #c4b5fd;color:#5b21b6;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:${isThermal ? "9px" : "10.5px"};font-weight:800}
+        .don-gia-row{margin-top:3px;border-top:1px dashed #e2e8f0;padding-top:2px}
+        .don-gia{color:#b45309;font-weight:900;font-size:${isThermal ? "10px" : "12px"}}
         .label-foot{margin-top:5px;padding-top:3px;border-top:1px dashed #cbd5e1;font-size:8.5px;font-weight:700;color:#64748b;text-align:center;letter-spacing:0.4px}
         @page{${isThermal ? "size:70mm 50mm;margin:1mm" : "size:A4;margin:8mm"}}
         @media print{.no-print{display:none!important}body{padding:0}.label-card{margin-bottom:0}}
@@ -429,6 +435,12 @@ export function RollQrLabelModal({
                             <b className="text-slate-800">{nhaNhuom}</b>
                           </div>
                         )}
+                        {donGia ? (
+                          <div className="mt-1 border-t border-dashed border-slate-200 pt-1 text-[10.5px]">
+                            <span className="text-slate-500">Đơn giá:</span>{" "}
+                            <b className="text-amber-700">{Math.round(donGia).toLocaleString("vi-VN")}đ/kg</b>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   </button>

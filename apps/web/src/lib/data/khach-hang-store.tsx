@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
 import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled } from "@/lib/supabase/client";
 import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
+import { safeSet } from "@/lib/safe-storage";
 
 export type KhachHangDBModel = {
   id: string;
@@ -280,7 +281,7 @@ export function KhachHangProvider({ children }: { children: ReactNode }) {
             data.sort((a: any, b: any) => (b.ma_kh || "").localeCompare(a.ma_kh || ""));
             const mapped = data.map((d: any) => mapToUI(d));
             setList(mapped);
-            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped)); } catch {}
+            safeSet(STORAGE_KEY, JSON.stringify(mapped));
           } else {
             setList([]);
           }

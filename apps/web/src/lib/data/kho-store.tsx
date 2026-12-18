@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
 import { toast } from "sonner";
 import { KHO_VAI as KHO_VAI_DEFAULT, KHO_VAT_TU as KHO_VAT_TU_DEFAULT, type KhoVai } from "./real-data";
+import { safeSet } from "@/lib/safe-storage";
 import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled } from "@/lib/supabase/client";
 
 // ============ TYPES ============
@@ -149,9 +150,7 @@ export function KhoProvider({ children }: { children: ReactNode }) {
         const remote = data.map(fromSupabaseRow);
         // Supabase là nguồn chính; danh sách rỗng phải xoá lịch sử cache trên máy.
         setGiaoDich(remote);
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(remote));
-        } catch {}
+        safeSet(STORAGE_KEY, JSON.stringify(remote));
       } catch (err) {
         console.error("[KhoStore] Supabase fetch exception:", err);
       }
@@ -164,9 +163,7 @@ export function KhoProvider({ children }: { children: ReactNode }) {
   // Save
   useEffect(() => {
     if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(giaoDich));
-    } catch {}
+    safeSet(STORAGE_KEY, JSON.stringify(giaoDich));
   }, [giaoDich, hydrated]);
 
   const themGiaoDich = useCallback(async (gd: Omit<GiaoDichKho, "id">): Promise<GiaoDichKho | null> => {

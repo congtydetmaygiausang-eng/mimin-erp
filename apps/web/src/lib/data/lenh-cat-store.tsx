@@ -9,6 +9,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { logWorkflow } from "../audit-log";
+import { safeSet } from "@/lib/safe-storage";
 import {
   supabaseUpsert,
   supabaseDelete,
@@ -665,16 +666,7 @@ const DUMMY_ORDER_IDS = new Set(DUMMY_DATA.map((item) => item.id));
 function saveLenhCatCache(items: LenhCat[]): void {
   if (typeof window === "undefined") return;
   const serialized = serializeCompactLenhCatCache(items, DUMMY_ORDER_IDS);
-  try {
-    localStorage.setItem(STORAGE_KEY, serialized);
-  } catch {
-    try {
-      localStorage.removeItem("mimin_lenh_cat_v3");
-      localStorage.removeItem("mimin_lenh_cat_v2");
-      localStorage.removeItem("mimin_lenh_cat");
-      localStorage.setItem(STORAGE_KEY, serialized);
-    } catch {}
-  }
+  import("@/lib/safe-storage").then(({ safeSet }) => safeSet(STORAGE_KEY, serialized));
 }
 
 export const normalizeDateStr = (val: any): string => {
@@ -1438,7 +1430,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             (m) => m?.id && !remoteIds.has(m.id) && !STANDARD_MAU_CONG_DOAN_IDS.has(m.id) && !mergedDeletedIds.includes(m.id)
           );
           const merged = [...ensuredRemote.items, ...customExtra];
-          try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(merged)); } catch {}
+          safeSet(STORAGE_KEY_MCD, JSON.stringify(merged));
           return merged;
         });
 
@@ -1468,7 +1460,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           chiPhi: row.chi_phi && typeof row.chi_phi === "object" ? row.chi_phi : {},
         }));
         setDsMauChiPhi(() => {
-          try { localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(mappedMcp)); } catch {}
+          safeSet(STORAGE_KEY_MCP, JSON.stringify(mappedMcp));
           return mappedMcp;
         });
       }
@@ -1685,7 +1677,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         initialMcd = ensureCompleteMauCongDoan([], deletedMcdIds, customizedMcdIds).items;
       }
       setDsMauCongDoan(initialMcd);
-      localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(initialMcd));
+      safeSet(STORAGE_KEY_MCD, JSON.stringify(initialMcd));
 
       const storedMCP = localStorage.getItem(STORAGE_KEY_MCP);
       if (storedMCP) {
@@ -1695,7 +1687,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             setDsMauChiPhi(parsed);
           } else {
             setDsMauChiPhi(DEFAULT_MAU_CHI_PHI);
-            localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(DEFAULT_MAU_CHI_PHI));
+            safeSet(STORAGE_KEY_MCP, JSON.stringify(DEFAULT_MAU_CHI_PHI));
           }
         } catch {
           setDsMauChiPhi([]);
@@ -2350,7 +2342,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     setDsMauCongDoan(prev => {
       const exists = prev.some(x => x.id === mau.id);
       const next = exists ? prev.map(x => x.id === mau.id ? mau : x) : [...prev, mau];
-      try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(next)); } catch {}
+      safeSet(STORAGE_KEY_MCD, JSON.stringify(next));
       return next;
     });
     if (!LOCAL_ACCOUNT_MODE && isSupabaseEnabled) {
@@ -2388,7 +2380,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     addDeletedMcdId(id);
     setDsMauCongDoan(prev => {
       const next = prev.filter(x => x.id !== id);
-      try { localStorage.setItem(STORAGE_KEY_MCD, JSON.stringify(next)); } catch {}
+      safeSet(STORAGE_KEY_MCD, JSON.stringify(next));
       return next;
     });
     if (!LOCAL_ACCOUNT_MODE && isSupabaseEnabled) {
@@ -2414,7 +2406,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     setDsMauChiPhi(prev => {
       const exists = prev.some(x => x.id === mau.id);
       const next = exists ? prev.map(x => x.id === mau.id ? mau : x) : [...prev, mau];
-      try { localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(next)); } catch {}
+      safeSet(STORAGE_KEY_MCP, JSON.stringify(next));
       return next;
     });
     if (!LOCAL_ACCOUNT_MODE && isSupabaseEnabled) {
@@ -2449,7 +2441,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   const xoaMauChiPhi = useCallback((id: string) => {
     setDsMauChiPhi(prev => {
       const next = prev.filter(x => x.id !== id);
-      try { localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(next)); } catch {}
+      safeSet(STORAGE_KEY_MCP, JSON.stringify(next));
       return next;
     });
     if (!LOCAL_ACCOUNT_MODE && isSupabaseEnabled) {
