@@ -41,6 +41,7 @@ import { formatVND, KHO_VAT_TU, KHO_VAI, type KhoVai, type KhoVatTu } from "@/li
 import { isSupabaseEnabled, supabase } from "@/lib/supabase/client";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { useKhachHang, type KhachHangUI } from "@/lib/data/khach-hang-store";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { SearchableCustomerSelect } from "@/components/ui/SearchableCustomerSelect";
 import { type PhieuDatNccLineItem, type PhieuDatNccPhuLieu, type TrangThaiPhieuDatNcc } from "@/lib/data/phieu-dat-ncc";
 import { useVatTuDatSanXuat } from "@/lib/data/vat-tu-dat-san-xuat-store";
@@ -66,11 +67,14 @@ import {
 import {
   PHIEU_DAT_STATUS_COLORS,
   buildAccessoryVisualLookup,
+  buildPhieuDatPrintHtml,
+  formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
   getNormalizedOrderItems,
   getOrderBoSummary,
   getOrderBuyAmount,
+  getOrderLenhCatDetail,
   getTodayIsoDate,
   isInternalMiminOrder,
   resolveOrderItemAccessoryVisual,
@@ -270,6 +274,7 @@ export default function PhieuDatNccPhuLieuPage() {
   const { user } = useSession();
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
+  const { dsLenhCat } = useLenhCat();
   const { list: catalogMaterials, themMau } = useVatTuDatSanXuat();
   const { orders, saveOrder } = usePhieuDatNcc();
 
@@ -296,6 +301,8 @@ export default function PhieuDatNccPhuLieuPage() {
     createdAt: string;
     createdBy?: string;
     lenhCatId?: string;
+    lenhCatIds?: string[];
+    lenhCatBreakdowns?: PhieuDatNccPhuLieu["lenhCatBreakdowns"];
     tenSanPhamLC?: string;
     maSanPhamLC?: string;
     hanHoanThanhLC?: string;
@@ -826,6 +833,10 @@ export default function PhieuDatNccPhuLieuPage() {
       createdAt: editingOrderMeta?.createdAt || new Date().toISOString(),
       ...(editingOrderMeta?.createdBy ? { createdBy: editingOrderMeta.createdBy } : {}),
       ...(editingOrderMeta?.lenhCatId ? { lenhCatId: editingOrderMeta.lenhCatId } : {}),
+      ...(editingOrderMeta?.lenhCatIds?.length ? { lenhCatIds: editingOrderMeta.lenhCatIds } : {}),
+      ...(editingOrderMeta?.lenhCatBreakdowns?.length
+        ? { lenhCatBreakdowns: editingOrderMeta.lenhCatBreakdowns }
+        : {}),
       ...(editingOrderMeta?.tenSanPhamLC ? { tenSanPhamLC: editingOrderMeta.tenSanPhamLC } : {}),
       ...(editingOrderMeta?.maSanPhamLC ? { maSanPhamLC: editingOrderMeta.maSanPhamLC } : {}),
       ...(editingOrderMeta?.hanHoanThanhLC ? { hanHoanThanhLC: editingOrderMeta.hanHoanThanhLC } : {}),
@@ -897,12 +908,6 @@ export default function PhieuDatNccPhuLieuPage() {
       (sum, item) => sum + item.soLuong * (isSupplier ? item.donGiaMua : item.donGiaBan),
       0
     );
-    const itemRows = printItems
-      .map((item) => {
-        const unitPrice = isSupplier ? item.donGiaMua : item.donGiaBan;
-        return `<tr><td><b>${safe(item.maVatTu)}</b><br>${safe(item.tenVatTu)}</td><td>${safe(item.mauSac)}<br><span class="muted">${safe(item.quyCach || "Theo mẫu đính kèm")}</span></td><td class="right">${item.soLuong.toLocaleString("vi-VN")} ${safe(item.donVi)}</td><td class="right">${formatVND(unitPrice)}</td><td class="right"><b>${formatVND(item.soLuong * unitPrice)}</b></td></tr>`;
-      })
-      .join("");
     const vat = isSupplier ? 0 : totals.vatDauRa;
     const imageUrl = order.hinhAnh.find((file) => file.type.startsWith("image/"))?.dataUrl || selected?.hinhAnh || "";
 
@@ -923,7 +928,16 @@ export default function PhieuDatNccPhuLieuPage() {
     }
 
     popup.document.write(
-      `<!doctype html><html><head><meta charset="utf-8"><title>${safe(order.maPhieu)}</title><style>body{font-family:Arial,sans-serif;color:#17202a;margin:36px}header{display:flex;justify-content:space-between;border-bottom:3px solid #059669;padding-bottom:18px}h1{font-size:24px;margin:0;color:#047857}.muted{color:#64748b;font-size:12px}.box{border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin-top:18px}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #cbd5e1;padding:10px;text-align:left}th{background:#ecfdf5}.right{text-align:right}.total{font-size:18px;font-weight:bold;color:#047857}.photo{max-width:220px;max-height:160px;border-radius:8px;margin-top:12px}.signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:50px;gap:80px}.note{white-space:pre-wrap}@media print{button{display:none}body{margin:15mm}}</style></head><body><header><div><div class="muted">MIMIN ERP · QUẢN LÝ SẢN XUẤT</div><h1>${isSupplier ? "LỆNH ĐẶT NHÀ CUNG CẤP & SẢN XUẤT VẬT TƯ" : "PHIẾU XÁC NHẬN ĐẶT HÀNG"}</h1><div class="muted">Mã phiếu: <b>${safe(order.maPhieu)}</b></div></div><div class="right"><b>Ngày đặt: ${safe(order.ngayDat)}</b><div>Hạn giao: ${safe(order.ngayGiao)}</div></div></header><div class="box"><b>${isSupplier ? "NHÀ CUNG CẤP / XƯỞNG DỆT" : "KHÁCH HÀNG / XƯỞNG MAY"}</b><div>${safe(isSupplier ? supplier?.ten_ncc || order.maNcc : customer?.ten || order.maKhachHang)}</div><div class="muted">SĐT: ${safe(isSupplier ? supplier?.sdt || "Chưa có" : customer?.sdt || "Chưa có")}</div><div class="muted">Địa chỉ: ${safe(isSupplier ? supplier?.dia_chi || "Theo thỏa thuận" : customer?.diaChi || order.diaChiGiao)}</div>${isSupplier ? `<div class="muted">Nơi giao hàng: ${safe(order.diaChiGiao || "Kho phụ liệu MIMIN")}</div>` : ""}</div><table><thead><tr><th>Mẫu vật tư</th><th>Màu / Quy cách</th><th class="right">Số lượng</th><th class="right">Đơn giá</th><th class="right">Thành tiền</th></tr></thead><tbody>${itemRows}</tbody></table>${imageUrl ? `<div class="box"><b>Hình mẫu vật tư:</b><br><img class="photo" src="${safe(imageUrl)}" alt="Hình mẫu"></div>` : ""}<div class="box right"><div>Tạm tính: <b>${formatVND(subtotal)}</b></div>${!isSupplier ? `<div>VAT ${order.thueVat}%: <b>${formatVND(vat)}</b></div><div class="total">Tổng thanh toán: ${formatVND(subtotal + vat)}</div>` : `<div class="total">Tổng giá trị đặt hàng: ${formatVND(subtotal)}</div>`}</div><div class="box note"><b>Ghi chú:</b> ${safe(order.ghiChu || "Không có ghi chú thêm.")}</div><div class="signatures"><div><b>${isSupplier ? "ĐẠI DIỆN MIMIN ĐẶT HÀNG" : "ĐẠI DIỆN MIMIN"}</b><p class="muted">Ký và ghi rõ họ tên</p></div><div><b>${isSupplier ? "XÁC NHẬN CỦA NHÀ CUNG CẤP" : "XÁC NHẬN CỦA KHÁCH HÀNG"}</b><p class="muted">Ký và ghi rõ họ tên</p></div></div><script>window.onload=()=>window.print()</script></body></html>`
+      buildPhieuDatPrintHtml({
+        order,
+        target,
+        supplier,
+        customer,
+        subtotal,
+        vatAmount: vat,
+        imageUrl,
+        lenhCatList: dsLenhCat,
+      })
     );
     popup.document.close();
     window.setTimeout(() => frame.remove(), 60_000);
@@ -932,12 +946,15 @@ export default function PhieuDatNccPhuLieuPage() {
 
   const handleEdit = (order: PhieuDatNccPhuLieu) => {
     const isInternal = isInternalMiminOrder(order);
+    const resolvedLcIds = getOrderLenhCatDetail(order, dsLenhCat).lenhCatIds;
     setEditingOrderMeta({
       id: order.id,
       trangThai: order.trangThai,
       createdAt: order.createdAt,
       createdBy: (order as { createdBy?: string }).createdBy,
-      lenhCatId: order.lenhCatId,
+      lenhCatId: order.lenhCatId || resolvedLcIds[0],
+      lenhCatIds: order.lenhCatIds?.length ? order.lenhCatIds : resolvedLcIds,
+      lenhCatBreakdowns: order.lenhCatBreakdowns,
       tenSanPhamLC: order.tenSanPhamLC,
       maSanPhamLC: order.maSanPhamLC,
       hanHoanThanhLC: order.hanHoanThanhLC,
@@ -1354,7 +1371,9 @@ export default function PhieuDatNccPhuLieuPage() {
                     const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
                     const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, getTodayIsoDate());
                     const statusCls = PHIEU_DAT_STATUS_COLORS[order.trangThai] || "";
-                    const linkedLcId = extractLenhCatIdFromOrder(order);
+                    const lcDetail = getOrderLenhCatDetail(order, dsLenhCat);
+                    const orderItemsList = getNormalizedOrderItems(order);
+                    const boSummary = getOrderBoSummary(order);
                     const isHighlighted = Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu);
                     const isInternalRow = isInternalMiminOrder(order);
                     return (
@@ -1366,7 +1385,7 @@ export default function PhieuDatNccPhuLieuPage() {
                             : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                         }
                       >
-                        <td className="py-2.5 px-3 font-mono font-bold text-[#0F3D4C] dark:text-teal-300">
+                        <td className="py-2.5 px-3 font-mono font-bold text-[#0F3D4C] dark:text-teal-300 align-top">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span>{order.maPhieu}</span>
                             <span
@@ -1379,14 +1398,32 @@ export default function PhieuDatNccPhuLieuPage() {
                               {isInternalRow ? "MIMIN (Nội bộ)" : "Đơn khách"}
                             </span>
                           </div>
-                          <div className="text-[10px] font-normal text-slate-400">
-                            {order.ngayDat}
-                            {linkedLcId ? ` · ${linkedLcId}` : ""}
+                          {lcDetail.groups.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {lcDetail.groups.map((g) => (
+                                <span
+                                  key={g.lenhCatId}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800 text-[10.5px] font-mono font-bold"
+                                  title={[g.maSP, g.tenSP].filter(Boolean).join(" · ") || g.lenhCatId}
+                                >
+                                  <Scissors className="h-2.5 w-2.5 shrink-0" />
+                                  <span>{g.lenhCatId}</span>
+                                  {(g.maSP || g.tenSP) && (
+                                    <span className="font-sans font-semibold text-slate-600 dark:text-slate-300 max-w-[140px] truncate">
+                                      · {g.maSP || g.tenSP}
+                                    </span>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="text-[10px] font-normal text-slate-400 mt-0.5">
+                            Đặt: {order.ngayDat}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-3 align-top">
                           {(() => {
-                            const firstOrderItem = getNormalizedOrderItems(order)[0];
+                            const firstOrderItem = orderItemsList[0];
                             const vis = resolveOrderItemAccessoryVisual(
                               {
                                 maVatTu: firstOrderItem?.maVatTu || order.maVatTu,
@@ -1398,7 +1435,7 @@ export default function PhieuDatNccPhuLieuPage() {
                               warehouseVisualLookup
                             );
                             return (
-                              <div className="flex items-center gap-2.5">
+                              <div className="flex items-start gap-2.5">
                                 <div
                                   onClick={() =>
                                     vis.hinhAnh &&
@@ -1407,7 +1444,7 @@ export default function PhieuDatNccPhuLieuPage() {
                                       caption: `${firstOrderItem?.tenVatTu || order.tenVatTu}${vis.mauSac ? ` · Màu: ${vis.mauSac}` : ""}`,
                                     })
                                   }
-                                  className={vis.hinhAnh ? "cursor-zoom-in shrink-0" : "shrink-0"}
+                                  className={vis.hinhAnh ? "cursor-zoom-in shrink-0 mt-0.5" : "shrink-0 mt-0.5"}
                                 >
                                   <MaterialThumbnail
                                     maMau={firstOrderItem?.maVatTu || order.maVatTu}
@@ -1419,20 +1456,52 @@ export default function PhieuDatNccPhuLieuPage() {
                                     size="sm"
                                   />
                                 </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="font-mono font-bold text-[11px] text-teal-800 bg-teal-50 px-1.5 py-0.2 rounded border border-teal-200">
-                                      {order.maVatTu || firstOrderItem?.maVatTu || "VT"}
-                                    </span>
-                                    {vis.mauSac && (
-                                      <span className="text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                        Màu: {vis.mauSac}
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  {boSummary.isBoOrder && (
+                                    <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+                                      <span className="font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                        {boSummary.boItems.length} bo đã đặt · {boSummary.totalBoQty.toLocaleString("vi-VN")} bộ
                                       </span>
-                                    )}
-                                  </div>
-                                  <div className="font-semibold text-slate-800 dark:text-slate-200 line-clamp-1 mt-0.5">
-                                    {order.tenVatTu}
-                                  </div>
+                                      {lcDetail.lenhCatIds.length > 0 && (
+                                        <span className="font-semibold text-teal-700 dark:text-teal-300">
+                                          thuộc {lcDetail.lenhCatIds.join(", ")}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  {lcDetail.groups.some((g) => g.items.length > 0) && lcDetail.groups.length > 1 ? (
+                                    <div className="space-y-1">
+                                      {lcDetail.groups.map((g) => (
+                                        <div key={g.lenhCatId} className="rounded-lg bg-slate-50/90 dark:bg-slate-800/40 px-2 py-1 border border-slate-200/70 dark:border-slate-700/60">
+                                          <div className="text-[10.5px] font-bold text-teal-700 dark:text-teal-300 font-mono">
+                                            {g.lenhCatId}
+                                            {g.tenSP ? ` (${g.maSP ? `${g.maSP} - ` : ""}${g.tenSP})` : ""}
+                                          </div>
+                                          <div className="flex flex-wrap gap-1 mt-0.5">
+                                            {g.items.map((it, idx) => (
+                                              <span
+                                                key={`${g.lenhCatId}-${idx}`}
+                                                className="inline-flex items-center px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] text-slate-800 dark:text-slate-200 font-medium"
+                                              >
+                                                {formatOrderMaterialShortLabel(it)}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1">
+                                      {lcDetail.allItems.map((it, idx) => (
+                                        <span
+                                          key={`${order.id}-item-${idx}`}
+                                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
+                                        >
+                                          {formatOrderMaterialShortLabel(it)}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -1499,10 +1568,19 @@ export default function PhieuDatNccPhuLieuPage() {
           {/* ============================================================== */}
           <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="border-b border-slate-200/80 bg-slate-50/80 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 flex-wrap">
                 <span className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-[#0F3D4C] text-white">
                   {editingOrderMeta ? `SỬA ${form.maPhieu}` : `PHIẾU MỚI ${form.maPhieu}`}
                 </span>
+                {editingOrderMeta?.lenhCatId && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 font-mono font-bold text-xs">
+                    <Scissors className="h-3 w-3" />
+                    {editingOrderMeta.lenhCatIds?.length
+                      ? editingOrderMeta.lenhCatIds.join(", ")
+                      : editingOrderMeta.lenhCatId}
+                    {editingOrderMeta.tenSanPhamLC ? ` · ${editingOrderMeta.tenSanPhamLC}` : ""}
+                  </span>
+                )}
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                   Bước 1 · Chọn loại đơn đặt hàng
                 </span>

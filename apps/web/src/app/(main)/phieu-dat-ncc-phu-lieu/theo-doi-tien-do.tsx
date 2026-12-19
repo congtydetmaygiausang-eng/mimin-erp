@@ -471,6 +471,11 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                           Đơn Bo · {boSummary.totalBoQty.toLocaleString("vi-VN")} bộ chưa giao
                         </span>
                       )}
+                      {lcIds.length === 1 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200/80 text-[11px] font-mono font-bold">
+                          {lcIds[0]}
+                        </span>
+                      )}
                       {lcIds.length > 1 && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[11px] font-bold">
                           Gộp {lcIds.length} lệnh ({lcIds.join(", ")})

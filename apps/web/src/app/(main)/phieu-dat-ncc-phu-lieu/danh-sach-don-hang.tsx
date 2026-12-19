@@ -32,6 +32,7 @@ import {
   AlertTriangle,
   Plus,
   Send,
+  Scissors,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -39,18 +40,23 @@ import type { PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "@/lib/data/phieu-
 import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useWorkspace } from "@/lib/workspace-context";
 import { scopeOrders } from "./theo-doi-tien-do";
 import { formatVND } from "@/lib/data/real-data";
+import { extractPoLenhCatIds } from "@/lib/dieu-phoi-vat-tu";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { ConfirmDialog } from "@/components/ui";
 import {
   PHIEU_DAT_STATUS_COLORS,
+  buildPhieuDatPrintHtml,
+  formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
   getNormalizedOrderItems,
   getOrderBoSummary,
   getOrderBuyAmount,
+  getOrderLenhCatDetail,
   getOrderProfitAmount,
   getTodayIsoDate,
   isInternalMiminOrder,
@@ -80,9 +86,6 @@ type OrderSortOption =
 
 type ListViewMode = "list" | "card";
 
-const safe = (value: string) =>
-  value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char] || char);
-
 export function DanhSachDonHang({
   user,
   onEdit,
@@ -98,6 +101,7 @@ export function DanhSachDonHang({
   const { workspaces } = useWorkspace();
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
+  const { dsLenhCat } = useLenhCat();
 
   const [viewMode, setViewMode] = useState<ListViewMode>("list");
   const [query, setQuery] = useState("");
@@ -160,8 +164,13 @@ export function DanhSachDonHang({
           const itemNames = (order.items || [])
             .map((it) => `${it.maVatTu} ${it.tenVatTu} ${it.mauSac}`)
             .join(" ");
+          const lcTokens = extractPoLenhCatIds(order).join(" ");
           const match = [
             order.maPhieu,
+            lcTokens,
+            order.tenSanPhamLC,
+            order.maSanPhamLC,
+            order.ghiChu,
             order.maNcc,
             ncc?.ten_ncc,
             ncc?.sdt,
@@ -343,7 +352,7 @@ export function DanhSachDonHang({
                 type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Tìm mã phiếu (PO-...), tên/SĐT NCC, khách hàng, vật tư..."
+                placeholder="Tìm mã phiếu, mã lệnh cắt (LC-...), tên/SĐT NCC, khách hàng, bo/vật tư..."
                 className="w-full pl-9 pr-8 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium placeholder:text-slate-400 transition"
               />
               {query && (
@@ -465,6 +474,7 @@ export function DanhSachDonHang({
             const totalBuyAmount = getOrderBuyAmount(order);
             const profitAmount = getOrderProfitAmount(order);
             const boSummary = getOrderBoSummary(order);
+            const lcDetail = getOrderLenhCatDetail(order, dsLenhCat);
             const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
             const statusClass =
               PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
@@ -502,6 +512,15 @@ export function DanhSachDonHang({
                           Đơn Bo
                         </span>
                       )}
+                      {lcDetail.groups.map((g) => (
+                        <span
+                          key={g.lenhCatId}
+                          className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200"
+                        >
+                          <Scissors className="h-2.5 w-2.5 shrink-0" />
+                          {g.lenhCatId}
+                        </span>
+                      ))}
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
                       <Calendar className="h-3 w-3" /> Đặt: {order.ngayDat}
@@ -531,29 +550,27 @@ export function DanhSachDonHang({
                       hinhAnh={firstVis.hinhAnh}
                       size="md"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {(firstItem?.maVatTu || order.maVatTu) && (
-                          <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
-                            {firstItem?.maVatTu || order.maVatTu}
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      {lcDetail.groups.length > 0 && (
+                        <div className="text-[11px] font-semibold text-teal-800 dark:text-teal-300">
+                          {lcDetail.groups
+                            .map((g) => `${g.lenhCatId}${g.tenSP ? ` (${g.maSP ? `${g.maSP} - ` : ""}${g.tenSP})` : ""}`)
+                            .join(" · ")}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap gap-1">
+                        {lcDetail.allItems.map((it, idx) => (
+                          <span
+                            key={`${order.id}-card-it-${idx}`}
+                            className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
+                          >
+                            {formatOrderMaterialShortLabel(it)}
                           </span>
-                        )}
-                        {firstVis.mauSac && (
-                          <span className="text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                            Màu: {firstVis.mauSac}
-                          </span>
-                        )}
-                        {items.length > 1 && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
-                            +{items.length - 1} mặt hàng
-                          </span>
-                        )}
+                        ))}
                       </div>
-                      <div className="font-bold text-sm text-slate-900 dark:text-white mt-1 leading-snug">
-                        {firstItem?.tenVatTu || order.tenVatTu}
-                      </div>
-                      <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                        {(totalQty || 0).toLocaleString("vi-VN")} {firstItem?.donVi || order.donVi}
+                      <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        Tổng: {(totalQty || 0).toLocaleString("vi-VN")} {firstItem?.donVi || order.donVi}
+                        {boSummary.isBoOrder ? ` (${boSummary.boItems.length} dòng bo)` : ""}
                       </div>
                     </div>
                   </div>
@@ -680,6 +697,7 @@ export function DanhSachDonHang({
                   const totalQty = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0), 0);
                   const totalBuyAmount = getOrderBuyAmount(order);
                   const boSummary = getOrderBoSummary(order);
+                  const lcDetail = getOrderLenhCatDetail(order, dsLenhCat);
                   const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
                   const statusClass =
                     PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
@@ -695,7 +713,7 @@ export function DanhSachDonHang({
                       onClick={() => setSelectedOrder(order)}
                     >
                       {/* Mã phiếu & Ngày tạo */}
-                      <td className="p-3.5">
+                      <td className="p-3.5 align-top">
                         <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
                           {order.maPhieu}
                         </div>
@@ -706,7 +724,7 @@ export function DanhSachDonHang({
                       </td>
 
                       {/* Nhà cung cấp đầy đủ */}
-                      <td className="p-3.5">
+                      <td className="p-3.5 align-top">
                         <div className="font-bold text-slate-900 dark:text-white leading-snug">
                           {ncc?.ten_ncc || order.maNcc}
                         </div>
@@ -722,8 +740,8 @@ export function DanhSachDonHang({
                         </div>
                       </td>
 
-                      {/* Mục đích / Khách hàng */}
-                      <td className="p-3.5">
+                      {/* Mục đích / Khách hàng & Lệnh cắt */}
+                      <td className="p-3.5 align-top">
                         {isInternal ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                             MIMIN (Nội bộ)
@@ -738,10 +756,30 @@ export function DanhSachDonHang({
                             </div>
                           </div>
                         )}
+                        {lcDetail.groups.length > 0 && (
+                          <div className="mt-1.5 flex flex-col gap-1">
+                            {lcDetail.groups.map((g) => (
+                              <div
+                                key={g.lenhCatId}
+                                className="inline-flex flex-col rounded-lg bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800 px-2 py-1"
+                              >
+                                <span className="inline-flex items-center gap-1 font-mono font-bold text-[11px] text-teal-800 dark:text-teal-200">
+                                  <Scissors className="h-3 w-3 shrink-0" />
+                                  {g.lenhCatId}
+                                </span>
+                                {(g.maSP || g.tenSP) && (
+                                  <span className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 leading-tight mt-0.5">
+                                    {[g.maSP, g.tenSP].filter(Boolean).join(" · ")}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </td>
 
                       {/* Mặt hàng & Số lượng */}
-                      <td className="p-3.5">
+                      <td className="p-3.5 align-top">
                         {(() => {
                           const firstRowItem = items[0];
                           const rowVis = resolveOrderItemAccessoryVisual(
@@ -755,7 +793,7 @@ export function DanhSachDonHang({
                             visualLookup
                           );
                           return (
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex items-start gap-2.5">
                               <MaterialThumbnail
                                 maMau={firstRowItem?.maVatTu || order.maVatTu}
                                 tenMau={firstRowItem?.tenVatTu || order.tenVatTu}
@@ -765,31 +803,52 @@ export function DanhSachDonHang({
                                 hinhAnh={rowVis.hinhAnh}
                                 size="sm"
                               />
-                              <div className="min-w-0">
+                              <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  {(order.maVatTu || firstRowItem?.maVatTu) && (
-                                    <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200">
-                                      {order.maVatTu || firstRowItem?.maVatTu}
-                                    </span>
-                                  )}
-                                  {rowVis.mauSac && (
-                                    <span className="text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                      Màu: {rowVis.mauSac}
-                                    </span>
-                                  )}
                                   {boSummary.isBoOrder && (
-                                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                                      Bo
+                                    <span className="text-[10.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                      Đơn Bo · {boSummary.boItems.length} dòng
                                     </span>
                                   )}
+                                  <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                    Tổng: {(totalQty || 0).toLocaleString("vi-VN")} {firstRowItem?.donVi || order.donVi}
+                                  </span>
                                 </div>
-                                <div className="font-semibold text-slate-800 dark:text-slate-200 leading-snug mt-0.5 line-clamp-1">
-                                  {order.tenVatTu || `${items.length} mặt hàng`}
-                                </div>
-                                <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                                  {(totalQty || 0).toLocaleString("vi-VN")}{" "}
-                                  <span className="text-[10px] font-normal text-slate-500">{order.donVi}</span>
-                                </div>
+                                {lcDetail.groups.some((g) => g.items.length > 0) && lcDetail.groups.length > 1 ? (
+                                  <div className="space-y-1">
+                                    {lcDetail.groups.map((g) => (
+                                      <div
+                                        key={`${order.id}-${g.lenhCatId}`}
+                                        className="rounded-lg bg-slate-50/90 dark:bg-slate-800/40 px-2 py-1 border border-slate-200/70 dark:border-slate-700/60"
+                                      >
+                                        <div className="text-[10.5px] font-mono font-bold text-teal-700 dark:text-teal-300">
+                                          {g.lenhCatId}
+                                        </div>
+                                        <div className="flex flex-wrap gap-1 mt-0.5">
+                                          {g.items.map((it, idx) => (
+                                            <span
+                                              key={`${order.id}-${g.lenhCatId}-${idx}`}
+                                              className="inline-flex items-center px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-medium text-slate-800 dark:text-slate-200"
+                                            >
+                                              {formatOrderMaterialShortLabel(it)}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-wrap gap-1">
+                                    {lcDetail.allItems.map((it, idx) => (
+                                      <span
+                                        key={`${order.id}-row-it-${idx}`}
+                                        className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
+                                      >
+                                        {formatOrderMaterialShortLabel(it)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           );
@@ -932,7 +991,9 @@ function OrderDetailsModal({
   const isInternal = isInternalMiminOrder(order);
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
+  const { dsLenhCat } = useLenhCat();
   const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [order.id]);
+  const lcDetail = useMemo(() => getOrderLenhCatDetail(order, dsLenhCat), [order, dsLenhCat]);
 
   // Tìm NCC chi tiết từ Store
   const supplier = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
@@ -971,21 +1032,13 @@ function OrderDetailsModal({
   const statusClass =
     PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
 
-  // Hàm in phiếu
+  // Hàm in phiếu (dùng helper thống nhất có đầy đủ Mã Lệnh Cắt & Bo đã đặt)
   const handlePrint = (target: "ncc" | "customer") => {
     const isSupplier = target === "ncc";
     const subtotal = items.reduce(
       (sum, item) => sum + item.soLuong * (isSupplier ? item.donGiaMua : item.donGiaBan),
       0
     );
-
-    const itemRows = items
-      .map((item) => {
-        const unitPrice = isSupplier ? item.donGiaMua : item.donGiaBan;
-        return `<tr><td><b>${safe(item.maVatTu)}</b><br>${safe(item.tenVatTu)}</td><td>${safe(item.mauSac)}<br><span class="muted">${safe(item.quyCach || "Theo mẫu đính kèm")}</span></td><td class="right">${item.soLuong.toLocaleString("vi-VN")} ${safe(item.donVi)}</td><td class="right">${formatVND(unitPrice)}</td><td class="right"><b>${formatVND(item.soLuong * unitPrice)}</b></td></tr>`;
-      })
-      .join("");
-
     const vat = isSupplier ? 0 : vatDauRa;
     const firstPrintVis = items[0] ? resolveOrderItemAccessoryVisual(items[0], visualLookup) : null;
     const imageUrl = order.hinhAnh?.[0]?.dataUrl || firstPrintVis?.hinhAnh || items[0]?.hinhAnh || "";
@@ -1007,7 +1060,16 @@ function OrderDetailsModal({
     }
 
     popup.document.write(
-      `<!doctype html><html><head><meta charset="utf-8"><title>${safe(order.maPhieu)}</title><style>body{font-family:Arial,sans-serif;color:#17202a;margin:36px}header{display:flex;justify-content:space-between;border-bottom:3px solid #059669;padding-bottom:18px}h1{font-size:24px;margin:0;color:#047857}.muted{color:#64748b;font-size:12px}.box{border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin-top:18px}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #cbd5e1;padding:10px;text-align:left}th{background:#ecfdf5}.right{text-align:right}.total{font-size:18px;font-weight:bold;color:#047857}.photo{max-width:220px;max-height:160px;border-radius:8px;margin-top:12px}.signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:50px;gap:80px}.note{white-space:pre-wrap}@media print{button{display:none}body{margin:15mm}}</style></head><body><header><div><div class="muted">MIMIN ERP · QUẢN LÝ SẢN XUẤT</div><h1>${isSupplier ? "LỆNH ĐẶT NHÀ CUNG CẤP & SẢN XUẤT VẬT TƯ" : "PHIẾU XÁC NHẬN ĐẶT HÀNG"}</h1><div class="muted">Mã phiếu: <b>${safe(order.maPhieu)}</b></div></div><div class="right"><b>Ngày đặt: ${safe(order.ngayDat)}</b><div>Hạn giao: ${safe(order.ngayGiao)}</div></div></header><div class="box"><b>${isSupplier ? "NHÀ CUNG CẤP / XƯỞNG DỆT" : "KHÁCH HÀNG / XƯỞNG MAY"}</b><div>${safe(isSupplier ? supplier?.ten_ncc || order.maNcc : customer?.ten || order.maKhachHang)}</div><div class="muted">SĐT: ${safe(isSupplier ? supplier?.sdt || "Chưa có" : customer?.sdt || "Chưa có")}</div><div class="muted">Địa chỉ: ${safe(isSupplier ? supplier?.dia_chi || "Theo thỏa thuận" : customer?.diaChi || order.diaChiGiao)}</div>${isSupplier ? `<div class="muted">Nơi giao hàng: ${safe(order.diaChiGiao || "Kho phụ liệu MIMIN")}</div>` : ""}</div><table><thead><tr><th>Mẫu vật tư</th><th>Màu / Quy cách</th><th class="right">Số lượng</th><th class="right">Đơn giá</th><th class="right">Thành tiền</th></tr></thead><tbody>${itemRows}</tbody></table>${imageUrl ? `<div class="box"><b>Hình mẫu vật tư:</b><br><img class="photo" src="${safe(imageUrl)}" alt="Hình mẫu"></div>` : ""}<div class="box right"><div>Tạm tính: <b>${formatVND(subtotal)}</b></div>${!isSupplier ? `<div>VAT ${order.thueVat}%: <b>${formatVND(vat)}</b></div><div class="total">Tổng thanh toán: ${formatVND(subtotal + vat)}</div>` : `<div class="total">Tổng giá trị đặt hàng: ${formatVND(subtotal)}</div>`}</div><div class="box note"><b>Ghi chú:</b> ${safe(order.ghiChu || "Không có ghi chú thêm.")}</div><div class="signatures"><div><b>${isSupplier ? "ĐẠI DIỆN MIMIN ĐẶT HÀNG" : "ĐẠI DIỆN MIMIN"}</b><p class="muted">Ký và ghi rõ họ tên</p></div><div><b>${isSupplier ? "XÁC NHẬN CỦA NHÀ CUNG CẤP" : "XÁC NHẬN CỦA KHÁCH HÀNG"}</b><p class="muted">Ký và ghi rõ họ tên</p></div></div><script>window.onload=()=>window.print()</script></body></html>`
+      buildPhieuDatPrintHtml({
+        order,
+        target,
+        supplier,
+        customer,
+        subtotal,
+        vatAmount: vat,
+        imageUrl,
+        lenhCatList: dsLenhCat,
+      })
     );
     popup.document.close();
     setTimeout(() => frame.remove(), 60_000);
@@ -1226,6 +1288,61 @@ function OrderDetailsModal({
               </div>
             </div>
           </div>
+
+          {/* 1.5 KHỐI LỆNH CẮT LIÊN QUAN & BO ĐÃ ĐẶT */}
+          {lcDetail.groups.length > 0 && (
+            <div className="rounded-2xl border border-teal-200 dark:border-teal-800/60 bg-teal-50/40 dark:bg-teal-950/20 p-4 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-teal-800 dark:text-teal-300">
+                  <Scissors className="h-4 w-4 text-teal-600" />
+                  <span>
+                    Lệnh cắt liên kết ({lcDetail.lenhCatIds.length} lệnh
+                    {lcDetail.allBoItems.length > 0
+                      ? ` · ${lcDetail.allBoItems.length} dòng Bo · ${lcDetail.totalBoQty.toLocaleString("vi-VN")} bộ`
+                      : ""}
+                    )
+                  </span>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {lcDetail.groups.map((g) => {
+                  const showList = g.boItems.length > 0 ? g.boItems : g.items;
+                  return (
+                    <div
+                      key={`modal-lc-${g.lenhCatId}`}
+                      className="rounded-xl bg-white dark:bg-slate-900 border border-teal-200/70 dark:border-teal-800/50 p-3 space-y-1.5"
+                    >
+                      <div className="flex items-center gap-2 flex-wrap text-xs">
+                        <span className="font-mono font-bold px-2 py-0.5 rounded bg-teal-100 text-teal-800 border border-teal-200">
+                          {g.lenhCatId}
+                        </span>
+                        {(g.maSP || g.tenSP) && (
+                          <span className="font-bold text-slate-800 dark:text-slate-100">
+                            {[g.maSP, g.tenSP].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
+                        {g.hanHoanThanh && (
+                          <span className="text-[11px] text-slate-500">Hạn SX: {g.hanHoanThanh}</span>
+                        )}
+                      </div>
+                      {showList.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {showList.map((it, idx) => (
+                            <span
+                              key={`modal-lc-it-${g.lenhCatId}-${idx}`}
+                              className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200"
+                            >
+                              {formatOrderMaterialShortLabel(it)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 2. BẢNG CHI TIẾT TỪNG VẬT TƯ ĐÃ ĐẶT */}
           <div>
