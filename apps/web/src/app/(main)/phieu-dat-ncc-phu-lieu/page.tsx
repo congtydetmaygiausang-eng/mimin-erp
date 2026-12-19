@@ -314,6 +314,7 @@ export default function PhieuDatNccPhuLieuPage() {
   const [zaloShareOrder, setZaloShareOrder] = useState<PhieuDatNccPhuLieu | null>(null);
   const [showZaloSettings, setShowZaloSettings] = useState(false);
   const [highlightedMaPhieu, setHighlightedMaPhieu] = useState("");
+  const [expandedRecentIds, setExpandedRecentIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     fetchZaloGroupConfigFromSupabase().then(setZaloConfig).catch(() => {});
@@ -1376,6 +1377,11 @@ export default function PhieuDatNccPhuLieuPage() {
                     const boSummary = getOrderBoSummary(order);
                     const isHighlighted = Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu);
                     const isInternalRow = isInternalMiminOrder(order);
+                    const isRecentExpanded = Boolean(expandedRecentIds[order.id]);
+                    const hasMultipleRecentLcs = lcDetail.groups.length > 1;
+                    const canExpandRecent = hasMultipleRecentLcs || lcDetail.allItems.length > 3;
+                    const toggleRecentExpand = () =>
+                      setExpandedRecentIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }));
                     return (
                       <tr
                         key={order.id}
@@ -1399,8 +1405,8 @@ export default function PhieuDatNccPhuLieuPage() {
                             </span>
                           </div>
                           {lcDetail.groups.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {lcDetail.groups.map((g) => (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {(isRecentExpanded ? lcDetail.groups : lcDetail.groups.slice(0, 2)).map((g) => (
                                 <span
                                   key={g.lenhCatId}
                                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800 text-[10.5px] font-mono font-bold"
@@ -1409,12 +1415,21 @@ export default function PhieuDatNccPhuLieuPage() {
                                   <Scissors className="h-2.5 w-2.5 shrink-0" />
                                   <span>{g.lenhCatId}</span>
                                   {(g.maSP || g.tenSP) && (
-                                    <span className="font-sans font-semibold text-slate-600 dark:text-slate-300 max-w-[140px] truncate">
+                                    <span className="font-sans font-semibold text-slate-600 dark:text-slate-300 max-w-[110px] truncate">
                                       · {g.maSP || g.tenSP}
                                     </span>
                                   )}
                                 </span>
                               ))}
+                              {hasMultipleRecentLcs && lcDetail.groups.length > 2 && (
+                                <button
+                                  type="button"
+                                  onClick={toggleRecentExpand}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-slate-100 hover:bg-teal-100 text-slate-700 hover:text-teal-800 border border-slate-200 text-[10px] font-sans font-bold transition-colors"
+                                >
+                                  {isRecentExpanded ? "Thu gọn" : `+${lcDetail.groups.length - 2} lệnh`}
+                                </button>
+                              )}
                             </div>
                           )}
                           <div className="text-[10px] font-normal text-slate-400 mt-0.5">
@@ -1434,6 +1449,8 @@ export default function PhieuDatNccPhuLieuPage() {
                               },
                               warehouseVisualLookup
                             );
+                            const collapsedItems = lcDetail.allItems.slice(0, 3);
+                            const remainingItemCount = Math.max(0, lcDetail.allItems.length - collapsedItems.length);
                             return (
                               <div className="flex items-start gap-2.5">
                                 <div
@@ -1457,23 +1474,37 @@ export default function PhieuDatNccPhuLieuPage() {
                                   />
                                 </div>
                                 <div className="min-w-0 flex-1 space-y-1">
-                                  {boSummary.isBoOrder && (
-                                    <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
-                                      <span className="font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                  <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+                                    {boSummary.isBoOrder && (
+                                      <span className="font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
                                         {boSummary.boItems.length} bo đã đặt · {boSummary.totalBoQty.toLocaleString("vi-VN")} bộ
                                       </span>
-                                      {lcDetail.lenhCatIds.length > 0 && (
-                                        <span className="font-semibold text-teal-700 dark:text-teal-300">
-                                          thuộc {lcDetail.lenhCatIds.join(", ")}
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                  {lcDetail.groups.some((g) => g.items.length > 0) && lcDetail.groups.length > 1 ? (
-                                    <div className="space-y-1">
+                                    )}
+                                    {lcDetail.lenhCatIds.length > 0 && (
+                                      <span className="font-semibold text-teal-700 dark:text-teal-300">
+                                        {lcDetail.lenhCatIds.length === 1
+                                          ? `thuộc ${lcDetail.lenhCatIds[0]}`
+                                          : `${lcDetail.lenhCatIds.length} lệnh cắt`}
+                                      </span>
+                                    )}
+                                    {canExpandRecent && (
+                                      <button
+                                        type="button"
+                                        onClick={toggleRecentExpand}
+                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-teal-700 border border-slate-200 text-[10px] font-bold transition-colors"
+                                      >
+                                        {isRecentExpanded ? "Thu gọn" : "Xem đủ"}
+                                        <ChevronDown
+                                          className={`h-3 w-3 transition-transform ${isRecentExpanded ? "rotate-180" : ""}`}
+                                        />
+                                      </button>
+                                    )}
+                                  </div>
+                                  {isRecentExpanded && lcDetail.groups.some((g) => g.items.length > 0) && lcDetail.groups.length > 1 ? (
+                                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-1.5 pt-0.5">
                                       {lcDetail.groups.map((g) => (
                                         <div key={g.lenhCatId} className="rounded-lg bg-slate-50/90 dark:bg-slate-800/40 px-2 py-1 border border-slate-200/70 dark:border-slate-700/60">
-                                          <div className="text-[10.5px] font-bold text-teal-700 dark:text-teal-300 font-mono">
+                                          <div className="text-[10.5px] font-bold text-teal-700 dark:text-teal-300 font-mono truncate">
                                             {g.lenhCatId}
                                             {g.tenSP ? ` (${g.maSP ? `${g.maSP} - ` : ""}${g.tenSP})` : ""}
                                           </div>
@@ -1491,8 +1522,8 @@ export default function PhieuDatNccPhuLieuPage() {
                                       ))}
                                     </div>
                                   ) : (
-                                    <div className="flex flex-wrap gap-1">
-                                      {lcDetail.allItems.map((it, idx) => (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {(isRecentExpanded ? lcDetail.allItems : collapsedItems).map((it, idx) => (
                                         <span
                                           key={`${order.id}-item-${idx}`}
                                           className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
@@ -1500,6 +1531,15 @@ export default function PhieuDatNccPhuLieuPage() {
                                           {formatOrderMaterialShortLabel(it)}
                                         </span>
                                       ))}
+                                      {!isRecentExpanded && remainingItemCount > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={toggleRecentExpand}
+                                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold transition-colors"
+                                        >
+                                          +{remainingItemCount} dòng khác
+                                        </button>
+                                      )}
                                     </div>
                                   )}
                                 </div>

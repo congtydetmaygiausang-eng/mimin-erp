@@ -33,6 +33,7 @@ import {
   Plus,
   Send,
   Scissors,
+  ChevronDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -110,6 +111,7 @@ export function DanhSachDonHang({
   const [filterNcc, setFilterNcc] = useState<string>("all");
   const [sortBy, setSortBy] = useState<OrderSortOption>("newest");
   const [selectedOrder, setSelectedOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const [pendingDeleteOrder, setPendingDeleteOrder] = useState<{
     id: string;
     maPhieu: string;
@@ -512,15 +514,21 @@ export function DanhSachDonHang({
                           Đơn Bo
                         </span>
                       )}
-                      {lcDetail.groups.map((g) => (
+                      {lcDetail.groups.slice(0, 2).map((g) => (
                         <span
                           key={g.lenhCatId}
-                          className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200"
+                          className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200"
+                          title={[g.maSP, g.tenSP].filter(Boolean).join(" · ") || g.lenhCatId}
                         >
                           <Scissors className="h-2.5 w-2.5 shrink-0" />
                           {g.lenhCatId}
                         </span>
                       ))}
+                      {lcDetail.groups.length > 2 && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-100/80 text-teal-800 border border-teal-200">
+                          +{lcDetail.groups.length - 2} lệnh
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
                       <Calendar className="h-3 w-3" /> Đặt: {order.ngayDat}
@@ -552,14 +560,17 @@ export function DanhSachDonHang({
                     />
                     <div className="min-w-0 flex-1 space-y-1.5">
                       {lcDetail.groups.length > 0 && (
-                        <div className="text-[11px] font-semibold text-teal-800 dark:text-teal-300">
-                          {lcDetail.groups
-                            .map((g) => `${g.lenhCatId}${g.tenSP ? ` (${g.maSP ? `${g.maSP} - ` : ""}${g.tenSP})` : ""}`)
-                            .join(" · ")}
+                        <div className="text-[11px] font-semibold text-teal-800 dark:text-teal-300 truncate">
+                          {lcDetail.groups.length === 1
+                            ? `${lcDetail.groups[0].lenhCatId}${lcDetail.groups[0].tenSP ? ` (${lcDetail.groups[0].maSP ? `${lcDetail.groups[0].maSP} - ` : ""}${lcDetail.groups[0].tenSP})` : ""}`
+                            : `${lcDetail.groups.length} lệnh cắt: ${lcDetail.groups
+                                .slice(0, 2)
+                                .map((g) => g.lenhCatId)
+                                .join(", ")}${lcDetail.groups.length > 2 ? ` (+${lcDetail.groups.length - 2})` : ""}`}
                         </div>
                       )}
                       <div className="flex flex-wrap gap-1">
-                        {lcDetail.allItems.map((it, idx) => (
+                        {lcDetail.allItems.slice(0, 3).map((it, idx) => (
                           <span
                             key={`${order.id}-card-it-${idx}`}
                             className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
@@ -567,6 +578,11 @@ export function DanhSachDonHang({
                             {formatOrderMaterialShortLabel(it)}
                           </span>
                         ))}
+                        {lcDetail.allItems.length > 3 && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10.5px] font-bold text-amber-800">
+                            +{lcDetail.allItems.length - 3} dòng (Xem chi tiết)
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
                         Tổng: {(totalQty || 0).toLocaleString("vi-VN")} {firstItem?.donVi || order.donVi}
@@ -757,23 +773,39 @@ export function DanhSachDonHang({
                           </div>
                         )}
                         {lcDetail.groups.length > 0 && (
-                          <div className="mt-1.5 flex flex-col gap-1">
-                            {lcDetail.groups.map((g) => (
+                          <div className="mt-1.5 flex flex-col gap-1 max-w-[230px]">
+                            {(expandedOrderIds[order.id] ? lcDetail.groups : lcDetail.groups.slice(0, 2)).map((g) => (
                               <div
                                 key={g.lenhCatId}
-                                className="inline-flex flex-col rounded-lg bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800 px-2 py-1"
+                                className="inline-flex items-center gap-1 rounded-md bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800 px-1.5 py-0.5 text-[10.5px]"
+                                title={[g.lenhCatId, g.maSP, g.tenSP].filter(Boolean).join(" · ")}
                               >
-                                <span className="inline-flex items-center gap-1 font-mono font-bold text-[11px] text-teal-800 dark:text-teal-200">
-                                  <Scissors className="h-3 w-3 shrink-0" />
+                                <Scissors className="h-2.5 w-2.5 shrink-0 text-teal-700 dark:text-teal-300" />
+                                <span className="font-mono font-bold text-teal-800 dark:text-teal-200 shrink-0">
                                   {g.lenhCatId}
                                 </span>
                                 {(g.maSP || g.tenSP) && (
-                                  <span className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 leading-tight mt-0.5">
-                                    {[g.maSP, g.tenSP].filter(Boolean).join(" · ")}
+                                  <span className="font-semibold text-slate-600 dark:text-slate-300 truncate">
+                                    · {g.maSP || g.tenSP}
                                   </span>
                                 )}
                               </div>
                             ))}
+                            {lcDetail.groups.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedOrderIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }));
+                                }}
+                                className="self-start inline-flex items-center gap-0.5 rounded-md bg-slate-100 hover:bg-teal-100 text-slate-700 hover:text-teal-800 border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold transition-colors"
+                              >
+                                {expandedOrderIds[order.id] ? "Thu gọn" : `+${lcDetail.groups.length - 2} lệnh khác`}
+                                <ChevronDown
+                                  className={`h-3 w-3 transition-transform ${expandedOrderIds[order.id] ? "rotate-180" : ""}`}
+                                />
+                              </button>
+                            )}
                           </div>
                         )}
                       </td>
@@ -804,51 +836,92 @@ export function DanhSachDonHang({
                                 size="sm"
                               />
                               <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  {boSummary.isBoOrder && (
-                                    <span className="text-[10.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                                      Đơn Bo · {boSummary.boItems.length} dòng
-                                    </span>
-                                  )}
-                                  <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                    Tổng: {(totalQty || 0).toLocaleString("vi-VN")} {firstRowItem?.donVi || order.donVi}
-                                  </span>
-                                </div>
-                                {lcDetail.groups.some((g) => g.items.length > 0) && lcDetail.groups.length > 1 ? (
-                                  <div className="space-y-1">
-                                    {lcDetail.groups.map((g) => (
-                                      <div
-                                        key={`${order.id}-${g.lenhCatId}`}
-                                        className="rounded-lg bg-slate-50/90 dark:bg-slate-800/40 px-2 py-1 border border-slate-200/70 dark:border-slate-700/60"
-                                      >
-                                        <div className="text-[10.5px] font-mono font-bold text-teal-700 dark:text-teal-300">
-                                          {g.lenhCatId}
+                                {(() => {
+                                  const isRowExpanded = Boolean(expandedOrderIds[order.id]);
+                                  const canExpandRow = lcDetail.groups.length > 1 || lcDetail.allItems.length > 3;
+                                  const collapsedItems = lcDetail.allItems.slice(0, 3);
+                                  const remainingItems = Math.max(0, lcDetail.allItems.length - collapsedItems.length);
+                                  const toggleRow = (e: React.MouseEvent) => {
+                                    e.stopPropagation();
+                                    setExpandedOrderIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }));
+                                  };
+                                  return (
+                                    <>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        {boSummary.isBoOrder && (
+                                          <span className="text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                            Đơn Bo · {boSummary.boItems.length} dòng
+                                          </span>
+                                        )}
+                                        <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                          Tổng: {(totalQty || 0).toLocaleString("vi-VN")} {firstRowItem?.donVi || order.donVi}
+                                        </span>
+                                        {lcDetail.groups.length > 1 && (
+                                          <span className="text-[10.5px] font-semibold text-teal-700 dark:text-teal-300">
+                                            · {lcDetail.groups.length} lệnh cắt
+                                          </span>
+                                        )}
+                                        {canExpandRow && (
+                                          <button
+                                            type="button"
+                                            onClick={toggleRow}
+                                            className="inline-flex items-center gap-0.5 rounded bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-teal-700 border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold transition-colors"
+                                          >
+                                            {isRowExpanded ? "Thu gọn" : "Xem đủ"}
+                                            <ChevronDown
+                                              className={`h-3 w-3 transition-transform ${isRowExpanded ? "rotate-180" : ""}`}
+                                            />
+                                          </button>
+                                        )}
+                                      </div>
+                                      {isRowExpanded && lcDetail.groups.some((g) => g.items.length > 0) && lcDetail.groups.length > 1 ? (
+                                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-1.5 pt-0.5">
+                                          {lcDetail.groups.map((g) => (
+                                            <div
+                                              key={`${order.id}-${g.lenhCatId}`}
+                                              className="rounded-lg bg-slate-50/90 dark:bg-slate-800/40 px-2 py-1 border border-slate-200/70 dark:border-slate-700/60"
+                                            >
+                                              <div className="text-[10.5px] font-mono font-bold text-teal-700 dark:text-teal-300 truncate">
+                                                {g.lenhCatId}
+                                                {g.maSP || g.tenSP ? ` (${g.maSP || g.tenSP})` : ""}
+                                              </div>
+                                              <div className="flex flex-wrap gap-1 mt-0.5">
+                                                {g.items.map((it, idx) => (
+                                                  <span
+                                                    key={`${order.id}-${g.lenhCatId}-${idx}`}
+                                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-medium text-slate-800 dark:text-slate-200"
+                                                  >
+                                                    {formatOrderMaterialShortLabel(it)}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            </div>
+                                          ))}
                                         </div>
-                                        <div className="flex flex-wrap gap-1 mt-0.5">
-                                          {g.items.map((it, idx) => (
+                                      ) : (
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {(isRowExpanded ? lcDetail.allItems : collapsedItems).map((it, idx) => (
                                             <span
-                                              key={`${order.id}-${g.lenhCatId}-${idx}`}
-                                              className="inline-flex items-center px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-medium text-slate-800 dark:text-slate-200"
+                                              key={`${order.id}-row-it-${idx}`}
+                                              className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
                                             >
                                               {formatOrderMaterialShortLabel(it)}
                                             </span>
                                           ))}
+                                          {!isRowExpanded && remainingItems > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={toggleRow}
+                                              className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold transition-colors"
+                                            >
+                                              +{remainingItems} dòng khác
+                                            </button>
+                                          )}
                                         </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <div className="flex flex-wrap gap-1">
-                                    {lcDetail.allItems.map((it, idx) => (
-                                      <span
-                                        key={`${order.id}-row-it-${idx}`}
-                                        className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
-                                      >
-                                        {formatOrderMaterialShortLabel(it)}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
+                                      )}
+                                    </>
+                                  );
+                                })()}
                               </div>
                             </div>
                           );

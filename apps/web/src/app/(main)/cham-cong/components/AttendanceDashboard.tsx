@@ -30,6 +30,7 @@ import {
   GIO_VAO_CA_CHUAN,
   GIO_KET_THUC_CA_CHUAN,
   getShiftStartTime,
+  isWorkingEmployee,
   isWorkingSunday,
   tinhBuCongChuNhatNghi,
   tinhPhanTramNgayCong,
@@ -192,10 +193,9 @@ export function AttendanceDashboard({
     setSelectedDate(nextIso);
   };
 
-  // Lọc tập nhân sự
-  const activeEmployees = useMemo(() => employees.filter((e) => e.trangThai !== "nghi_viec"), [employees]);
-  const resignedEmployees = useMemo(() => employees.filter((e) => e.trangThai === "nghi_viec"), [employees]);
-  const empIdSet = useMemo(() => new Set(employees.map((e) => normalizeEmpCode(e.maNV))), [employees]);
+  // Lọc tập nhân sự (chỉ tính & hiển thị nhân sự đang làm việc)
+  const activeEmployees = useMemo(() => employees.filter((e) => isWorkingEmployee(e)), [employees]);
+  const empIdSet = useMemo(() => new Set(activeEmployees.map((e) => normalizeEmpCode(e.maNV))), [activeEmployees]);
 
   // Bộ lọc records theo phạm vi hiển thị (Toàn cty vs Cá nhân)
   const scopedMonthRecords = useMemo(() => {
@@ -842,10 +842,10 @@ export function AttendanceDashboard({
                   </span>
                 </div>
                 <div className="mt-2 text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-                  {`${employees.length} Nhân sự`}
+                  {`${activeEmployees.length} Nhân sự`}
                 </div>
                 <div className="mt-1.5 text-[11px] leading-snug font-medium text-slate-500 dark:text-slate-400">
-                  {`${activeEmployees.length} đang làm · ${resignedEmployees.length} đã nghỉ`}
+                  Đang làm việc
                 </div>
               </div>
             )}

@@ -24,6 +24,8 @@ import {
   getDaysInMonth,
   isEarlyLeave,
   isLateArrival,
+  isWorkingEmployee,
+  filterWorkingEmployees,
   normalizeChamCongCode,
   tinhPhanTramNgayCong,
   tinhBuCongChuNhatNghi,
@@ -89,7 +91,6 @@ export default function ChamCongPage() {
   const [selectedDate, setSelectedDate] = useState(() => toIsoDate(new Date()));
   const [search, setSearch] = useState("");
   const [boPhan, setBoPhan] = useState("all");
-  const [filterTrangThai, setFilterTrangThai] = useState<"all" | "dang_lam" | "nghi_viec">("all");
   const [submittingPunch, setSubmittingPunch] = useState(false);
   const [tangCaTarget, setTangCaTarget] = useState<{
     employee: { maNV: string; hoTen: string; boPhan: string; chucVu?: string };
@@ -162,14 +163,18 @@ export default function ChamCongPage() {
     });
     return Array.from(set).sort().reverse();
   }, [records]);
-  const departments = useMemo(() => Array.from(new Set(nhanSu.map((item) => item.boPhan).filter(Boolean))).sort(), [nhanSu]);
+  // Chỉ hiển thị nhân sự đang làm việc trong tab Chấm công (loại bỏ nhân sự đã nghỉ việc)
+  const activeNhanSu = useMemo(() => filterWorkingEmployees(nhanSu), [nhanSu]);
+  const departments = useMemo(
+    () => Array.from(new Set(activeNhanSu.map((item) => item.boPhan).filter(Boolean))).sort(),
+    [activeNhanSu]
+  );
 
   // Helper chuẩn hóa mã nhân viên (bỏ dấu gạch ngang, khoảng trắng để NV-016, NV016, NV16 luôn khớp)
   const normalizeCode = (s?: string) => (s || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
 
   // Tìm trong bảng nhân sự Supabase trước, ưu tiên nhân sự đang làm việc
   const currentEmployeeFromDB = useMemo(() => {
-    const activeNhanSu = nhanSu.filter((e) => e.trangThai !== "nghi_viec");
 
     // Hàm loại bỏ dấu tiếng Việt để tìm kiếm chính xác hơn
     const removeAccents = (str: string) => {
@@ -207,7 +212,7 @@ export default function ChamCongPage() {
 
     // Tìm trong danh sách active trước, nếu không có mới tìm trong tất cả
     return findInList(activeNhanSu) || findInList(nhanSu);
-  }, [nhanSu, user]);
+  }, [activeNhanSu, nhanSu, user]);
 
   // Fallback: tìm trong danh sách USERS tĩnh nếu chưa có trong Supabase
   const currentEmployee = useMemo(() => {
@@ -250,22 +255,13 @@ export default function ChamCongPage() {
     };
   }, [currentEmployeeFromDB, user]);
 
-  const activeEmployeesCount = useMemo(() => nhanSu.filter((item) => item.trangThai !== "nghi_viec").length, [nhanSu]);
-  const resignedEmployeesCount = useMemo(() => nhanSu.filter((item) => item.trangThai === "nghi_viec").length, [nhanSu]);
-
   const employees = useMemo(() => {
     const query = search.trim().toLocaleLowerCase("vi");
 
-    return nhanSu
-      .filter((item) => {
-        const isNghi = item.trangThai === "nghi_viec";
-        if (filterTrangThai === "dang_lam") return !isNghi;
-        if (filterTrangThai === "nghi_viec") return isNghi;
-        return true;
-      })
+    return activeNhanSu
       .filter((item) => boPhan === "all" || item.boPhan === boPhan)
       .filter((item) => !query || `${item.maNV} ${item.hoTen} ${item.boPhan}`.toLocaleLowerCase("vi").includes(query));
-  }, [nhanSu, search, boPhan, filterTrangThai]);
+  }, [activeNhanSu, search, boPhan]);
 
   // Phân quyền dữ liệu hiển thị (RBAC):
   // - Nếu không phải Admin: Chỉ hiển thị duy nhất dữ liệu của nhân sự đó
@@ -917,7 +913,7 @@ export default function ChamCongPage() {
           setMonthKey={setMonthKey}
           selectedDate={selectedDate}
           setSelectedDate={setSelectedDate}
-          employees={nhanSu}
+          employees={activeNhanSu}
           monthRecords={monthRecords}
           allRecords={records}
           availableMonths={availableMonths}
@@ -1033,7 +1029,7 @@ export default function ChamCongPage() {
           open={Boolean(reportModalTarget)}
           onClose={() => setReportModalTarget(null)}
           employee={reportModalTarget.employee}
-          allEmployees={nhanSu.filter((e) => e.trangThai !== "nghi_viec")}
+          allEmployees={activeNhanSu}
           isAdmin={isAdmin}
           initialDate={reportModalTarget.date}
           chamCongRecords={records}
@@ -1100,17 +1096,10 @@ export default function ChamCongPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
-                <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={boPhan} onChange={(event) => setBoPhan(event.target.value)}>
-                  <option value="all">Tất cả bộ phận</option>
-                  {departments.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
-                <select className="input h-10 w-full sm:w-36 text-xs sm:text-sm" value={filterTrangThai} onChange={(event) => setFilterTrangThai(event.target.value as "all" | "dang_lam" | "nghi_viec")}>
-                  <option value="all">Tất cả ({nhanSu.length})</option>
-                  <option value="dang_lam">Đang làm ({activeEmployeesCount})</option>
-                  <option value="nghi_viec">Đã nghỉ ({resignedEmployeesCount})</option>
-                </select>
-              </div>
+              <select className="input h-10 w-full sm:w-44 text-xs sm:text-sm" value={boPhan} onChange={(event) => setBoPhan(event.target.value)}>
+                <option value="all">Tất cả bộ phận</option>
+                {departments.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
 
               <label className="relative w-full sm:w-52 xl:flex-none">
                 <Search className="absolute left-3 top-3 h-4 w-4 opacity-50" />
@@ -1196,26 +1185,17 @@ export default function ChamCongPage() {
                   const empSummary = summary.get(employee.maNV);
                   const ngayCong = empSummary?.congHuongLuong ?? empSummary?.ngayCong ?? 0;
                   const tyLe = tinhPhanTramNgayCong(ngayCong, CHUAN_NGAY_CONG_THANG);
-                  const isNghiViec = employee.trangThai === "nghi_viec";
                   return (
                     <tr
                       key={employee.maNV}
-                      className={`border-b last:border-0 ${isNghiViec
-                        ? "bg-rose-50/25 dark:bg-rose-950/15 hover:bg-rose-50/40 opacity-85"
-                        : "hover:bg-white/40 dark:hover:bg-white/5"
-                        }`}
+                      className="border-b last:border-0 hover:bg-white/40 dark:hover:bg-white/5"
                       style={{ borderColor: "var(--border)" }}
                     >
                       <td
-                        className={`sticky left-0 z-20 p-2.5 sm:p-3 border-r border-slate-200 dark:border-slate-800 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.08)] ${isNghiViec ? "bg-rose-50 dark:bg-slate-900" : "bg-white dark:bg-slate-900"}`}
+                        className="sticky left-0 z-20 p-2.5 sm:p-3 border-r border-slate-200 dark:border-slate-800 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.08)] bg-white dark:bg-slate-900"
                       >
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="block font-bold text-slate-900 dark:text-white">{employee.hoTen}</span>
-                          {isNghiViec && (
-                            <span className="inline-flex items-center text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300 border border-rose-300 dark:border-rose-800 shrink-0">
-                              Đã nghỉ việc
-                            </span>
-                          )}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1 flex-wrap mt-0.5">
                           <span className="font-bold text-slate-700 dark:text-slate-300">{employee.maNV}</span>
@@ -1327,7 +1307,7 @@ export default function ChamCongPage() {
         <BaoCaoSanLuongTab
           reports={workReports}
           quotas={stageQuotas}
-          nhanSu={nhanSu}
+          nhanSu={activeNhanSu}
           chamCongRecords={records}
           selectedDate={selectedDate}
           setSelectedDate={setSelectedDate}
@@ -1344,8 +1324,7 @@ export default function ChamCongPage() {
             const targetEmp =
               emp ||
               currentEmployee ||
-              nhanSu.find((e) => e.trangThai !== "nghi_viec") ||
-              nhanSu[0];
+              activeNhanSu[0];
             if (!targetEmp) return;
             setReportModalTarget({
               employee: {
@@ -1375,25 +1354,16 @@ export default function ChamCongPage() {
                   const total = summary.get(employee.maNV);
                   const ngayCong = total?.congHuongLuong ?? total?.ngayCong ?? 0;
                   const tyLe = tinhPhanTramNgayCong(ngayCong, CHUAN_NGAY_CONG_THANG);
-                  const isNghiViec = employee.trangThai === "nghi_viec";
                   return (
                     <tr
                       key={employee.maNV}
-                      className={`border-b last:border-0 ${isNghiViec
-                        ? "bg-rose-50/25 dark:bg-rose-950/15 hover:bg-rose-50/40 opacity-85"
-                        : "hover:bg-white/30 dark:hover:bg-white/5"
-                        }`}
+                      className="border-b last:border-0 hover:bg-white/30 dark:hover:bg-white/5"
                       style={{ borderColor: "var(--border)" }}
                     >
                       <td className="p-3 font-mono text-xs opacity-70">{employee.maNV}</td>
                       <td className="p-3 font-medium">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span>{employee.hoTen}</span>
-                          {isNghiViec && (
-                            <span className="inline-flex items-center text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300 border border-rose-300 dark:border-rose-800 shrink-0">
-                              Đã nghỉ việc
-                            </span>
-                          )}
                         </div>
                       </td>
                       <td className="p-3">{employee.boPhan}</td>

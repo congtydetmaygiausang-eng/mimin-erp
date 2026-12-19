@@ -218,4 +218,22 @@ test("getOrderLenhCatDetail and buildPhieuDatPrintHtml render linked cutting ord
   assert.match(html, /804/);
   assert.match(html, /452/);
   assert.match(html, /white-space:\s*nowrap/);
+  // Single-LC table has 5 columns and tfoot uses colspan="2" (+3 remaining = 5)
+  assert.doesNotMatch(html, /<th>Lệnh cắt<\/th>/);
+  assert.match(html, /<td colspan="2">Tổng cộng/);
+
+  const multiLcHtml = buildPhieuDatPrintHtml({
+    order: mergedOrder,
+    target: "ncc",
+    supplier: { ten_ncc: "Hộ kinh doanh Vũ Văn Hiệp", sdt: "0974513950", dia_chi: "Bình Tân" },
+    subtotal: 276 * 5000,
+    lenhCatList: [
+      { id: "LC-2026-0412", maSP: "KT03", tenSP: "BỘ TRỤ" },
+      { id: "LC-2026-0416", maSP: "M39", tenSP: "ÁO TRỤ LẺ VAI" },
+    ],
+  });
+  assert.match(multiLcHtml, /<th>Lệnh cắt<\/th>/);
+  assert.match(multiLcHtml, /<td colspan="3">Tổng cộng/);
+  assert.match(multiLcHtml, /LC-2026-0412/);
+  assert.match(multiLcHtml, /LC-2026-0416/);
 });

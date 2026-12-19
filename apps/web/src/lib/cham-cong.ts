@@ -20,6 +20,45 @@ export function getHeSoTangCa(thang: number, nam: number): number {
   return 1;
 }
 
+const RESIGNED_EMPLOYEE_STATUSES = new Set([
+  "nghi_viec",
+  "nghi viec",
+  "da_nghi",
+  "da_nghi_viec",
+  "đã nghỉ",
+  "đã nghỉ việc",
+  "nghỉ việc",
+  "inactive",
+]);
+
+/**
+ * Kiểm tra nhân sự có đang làm việc hay không (loại bỏ nhân sự đã nghỉ việc khỏi tab Chấm công).
+ */
+export function isWorkingEmployee(
+  emp?: {
+    trangThai?: string | null;
+    trang_thai?: string | null;
+    isActive?: boolean | null;
+  } | null
+): boolean {
+  if (!emp) return false;
+  if (emp.isActive === false) return false;
+  const rawStatus = String(emp.trangThai ?? emp.trang_thai ?? "")
+    .trim()
+    .toLowerCase();
+  if (!rawStatus) return true;
+  return !RESIGNED_EMPLOYEE_STATUSES.has(rawStatus);
+}
+
+/**
+ * Lọc danh sách chỉ giữ nhân sự đang làm việc.
+ */
+export function filterWorkingEmployees<
+  T extends { trangThai?: string | null; trang_thai?: string | null; isActive?: boolean | null }
+>(employees: ReadonlyArray<T>): T[] {
+  return employees.filter((emp) => isWorkingEmployee(emp));
+}
+
 // Quy chế ca làm việc Chủ Nhật (cách tuần làm nửa buổi, bắt đầu 08:00 sáng, tính trọn 1 ngày công):
 export const GIO_VAO_CA_CHU_NHAT = "08:00:00";
 export const GIO_KET_THUC_CA_CHU_NHAT = "12:00:00";
