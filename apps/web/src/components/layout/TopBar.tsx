@@ -24,21 +24,21 @@ export function TopBar({ user, onSignOut, onMenuClick }: { user: AppUser; onSign
   return (
     <header className="sticky top-0 z-50 bg-[#0B4D5D] text-white border-b border-white/10 shadow-sm pt-[env(safe-area-inset-top,0px)]">
       <DemoBanner user={user} />
-      <div className="flex items-center gap-1.5 sm:gap-3 px-2.5 sm:px-4 md:px-6 h-14 min-w-0">
+      <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 md:px-6 h-16 sm:h-14 min-w-0">
         {onMenuClick && (
           <button
             onClick={onMenuClick}
             className="md:hidden p-1.5 -ml-1 rounded-lg hover:bg-white/10 transition-colors shrink-0"
             aria-label="Mở menu"
           >
-            <Menu className="w-5 h-5 text-white" />
+            <Menu className="w-6 h-6 text-white" />
           </button>
         )}
-        <div className="md:hidden flex items-center gap-1.5 min-w-0 shrink-0">
-          <div className="w-7 h-7 rounded-lg overflow-hidden bg-white/10 border border-white/20 shadow-lg shadow-white/5 flex items-center justify-center shrink-0">
+        <div className="md:hidden flex items-center gap-2.5 min-w-0 shrink-0">
+          <div className="w-10 h-10 rounded-xl overflow-hidden bg-white/15 border border-white/25 shadow-lg shadow-black/15 flex items-center justify-center shrink-0">
             <img src="/logo.png" alt="MIMIN" className="w-full h-full object-cover p-0.5" />
           </div>
-          <div className="font-black text-base sm:text-xl tracking-wider text-white drop-shadow-md bg-gradient-to-r from-white to-cyan-200 text-transparent bg-clip-text">MIMIN</div>
+          <div className="font-black text-2xl leading-none tracking-wider text-white drop-shadow-md bg-gradient-to-r from-white to-cyan-200 text-transparent bg-clip-text">MIMIN</div>
         </div>
         
         <GlobalSearch />
@@ -73,8 +73,9 @@ export function TopBar({ user, onSignOut, onMenuClick }: { user: AppUser; onSign
           
           {/* <RoleSwitcher /> - Đã ẩn theo yêu cầu bố cục mới */}
           
-          <div className="flex items-center gap-1.5 sm:gap-3 pl-1 sm:pl-3 border-l border-white/10 shrink-0">
-            <Avatar name={user.name} src={user.avatar} size="sm" className="hidden sm:block" />
+          {/* Mobile/PWA dùng nút Đăng xuất trong Menu Sidebar nên ẩn nút Thoát trên TopBar mobile */}
+          <div className="hidden sm:flex items-center gap-3 pl-3 border-l border-white/10 shrink-0">
+            <Avatar name={user.name} src={user.avatar} size="sm" />
             <div className="hidden lg:block leading-tight">
               <div className="text-sm font-bold text-white">{user.name}</div>
               <div className="text-xs font-medium text-slate-300">{user.title}</div>
@@ -84,12 +85,11 @@ export function TopBar({ user, onSignOut, onMenuClick }: { user: AppUser; onSign
                 await onSignOut();
                 router.replace("/login");
               }}
-              className="px-2 py-1.5 sm:p-2 rounded-xl bg-red-500/25 hover:bg-red-500/35 text-red-100 border border-red-400/35 transition-all shrink-0 flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 font-bold text-[11px] sm:text-xs whitespace-nowrap"
+              className="p-2 rounded-xl bg-red-500/25 hover:bg-red-500/35 text-red-100 border border-red-400/35 transition-all shrink-0 flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 font-bold text-xs whitespace-nowrap"
               aria-label="Đăng xuất"
               title="Đăng xuất khỏi hệ thống"
             >
-              <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-200 shrink-0" />
-              <span className="sm:hidden font-black">Thoát</span>
+              <LogOut className="w-4 h-4 text-red-200 shrink-0" />
             </button>
           </div>
         </div>
