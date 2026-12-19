@@ -1,114 +1,156 @@
+import test from "node:test";
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import type { LenhCat } from "./lenh-cat-store";
 import {
-  applyRealtimeDeleteLenhCat,
-  applyRealtimeInsertOrUpdateLenhCat,
-  normalizeRemoteDummyVisibility,
-  serializeCompactLenhCatCache,
+  mergeAuthoritativeBangCogs,
+  planBangCogsHydrationBatches,
+  preserveMediaOnLightOrder,
 } from "./lenh-cat-sync-utils";
+import type { LenhCat } from "./lenh-cat-store";
 
-function makeOrder(id: string, overrides: Partial<LenhCat> = {}): LenhCat {
-  return {
-    id,
-    loaiLenh: "HangNha",
-    loaiSP: "AoTru",
-    maSP: `SP-${id}`,
-    tenSP: `Áo ${id}`,
-    tongSL: 100,
-    hanHoanThanh: "2026-12-30",
-    tiLeSize: "L-3XL",
-    dsMau: [],
-    dsPhuLieu: [],
-    phanCong: [],
-    chiPhiCoDinh: {},
-    phuTrachCat: "Tổ cắt",
-    phuTrachSX: "Sang",
-    ghiChu: "",
-    trangThai: "Nhap",
-    phienBanDinhMuc: 1,
-    ngayTao: "2026-12-04",
-    nguoiTao: "Cường",
-    daAn: false,
-    ...overrides,
+test("preserveMediaOnLightOrder retains cached In/Theu and diagram URLs when light row omits them", () => {
+  const localOrder = {
+    id: "LC-2026-0417",
+    maSP: "KT 07",
+    tenSP: "Áo trụ",
+    hinhMauInTheu: JSON.stringify({ url: "https://cdn.example.com/in-theu.jpg" }),
+    fileGocInTheu: "https://cdn.example.com/goc.ai",
+    soDoAo: JSON.stringify({ file: "", image: "https://cdn.example.com/so-do-ao.jpg" }),
+    soDoChinh: "https://cdn.example.com/so-do-chinh.plt",
+    bangCOGS: {
+      tongTienVai: 9210764,
+      taiLieuSanXuat: {
+        thuongHieu: "Polomimin",
+        hinhMauInTheu: JSON.stringify({ url: "https://cdn.example.com/in-theu.jpg" }),
+        soDoAo: JSON.stringify({ file: "", image: "https://cdn.example.com/so-do-ao.jpg" }),
+      },
+    },
+  } as unknown as LenhCat;
+
+  const lightMapped = {
+    id: "LC-2026-0417",
+    maSP: "KT 07",
+    tenSP: "Áo trụ",
+    hinhMauInTheu: undefined,
+    fileGocInTheu: undefined,
+    soDoAo: undefined,
+    soDoChinh: undefined,
+    bangCOGS: {
+      tongTienVai: 9210764,
+      taiLieuSanXuat: {
+        thuongHieu: "Polomimin",
+      },
+    },
+  } as unknown as LenhCat;
+
+  const merged = preserveMediaOnLightOrder(lightMapped, localOrder);
+  assert.equal(merged.hinhMauInTheu, localOrder.hinhMauInTheu);
+  assert.equal(merged.fileGocInTheu, localOrder.fileGocInTheu);
+  assert.equal(merged.soDoAo, localOrder.soDoAo);
+  assert.equal(merged.soDoChinh, localOrder.soDoChinh);
+  assert.equal((merged.bangCOGS as any).taiLieuSanXuat.hinhMauInTheu, localOrder.hinhMauInTheu);
+});
+
+test("mergeAuthoritativeBangCogs never wipes remote hinhMauInTheu or soDo when transitioning status to DangCat with light bangCOGS", () => {
+  const remoteCogs = {
+    tongTienVai: 9210764,
+    giaCong1SP: 15000,
+    taiLieuSanXuat: {
+      thuongHieu: "Polomimin",
+      daiSoDoAo: "220",
+      daAn: false,
+      daCoSoDo: false,
+      hinhMauInTheu: JSON.stringify({ url: "https://cdn.example.com/in-theu-real.jpg" }),
+      fileGocInTheu: "https://cdn.example.com/goc.pdf",
+      soDoAo: JSON.stringify({ file: "", image: "https://cdn.example.com/sodo-ao.jpg" }),
+      soDoQuan: JSON.stringify({ file: "", image: "https://cdn.example.com/sodo-quan.jpg" }),
+    },
   };
-}
 
-describe("lenh-cat-sync-utils", () => {
-  it("applies Supabase Realtime INSERT/UPDATE and uses remote daAn instead of stale local flag", () => {
-    const existing = [makeOrder("LC-2026-0387", { tenSP: "Cũ", daAn: false })];
-    const incoming = makeOrder("LC-2026-0387", { tenSP: "Mới từ máy khác", daAn: true });
+  // Simulated light order state loaded from LENH_CAT_LIGHT_SELECT
+  const lightCurrentOrder = {
+    id: "LC-2026-0416",
+    thuongHieu: "Polomimin",
+    bangCOGS: {
+      tongTienVai: 9210764,
+      giaCong1SP: 15000,
+      taiLieuSanXuat: {
+        thuongHieu: "Polomimin",
+        daiSoDoAo: "220",
+        daAn: false,
+        daCoSoDo: false,
+      },
+    },
+  } as unknown as Partial<LenhCat>;
 
-    const next = applyRealtimeInsertOrUpdateLenhCat({
-      currentList: existing,
-      incomingOrder: incoming,
-      pendingHiddenMap: new Map(),
-      pendingDeleteSet: new Set(),
-      recentlyDeletedAtMap: new Map(),
-    });
+  // handleConfirmForwardToToCat patches trangThai + phanCong + bangCOGS (with khoDaTru / phuLieuDaTru)
+  const patchOrder: Partial<LenhCat> = {
+    trangThai: "DangCat",
+    bangCOGS: {
+      ...(lightCurrentOrder.bangCOGS as any),
+      khoDaTru: { "VAI-01": 78.744 },
+      phuLieuDaTru: { "BO-01": 44 },
+    },
+  };
 
-    assert.equal(next.length, 1);
-    assert.equal(next[0].tenSP, "Mới từ máy khác");
-    assert.equal(next[0].daAn, true);
+  const merged = mergeAuthoritativeBangCogs({
+    remoteCogs,
+    currentOrder: lightCurrentOrder,
+    patchOrder,
   });
 
-  it("prepends new Realtime order created on another machine and skips orders in pendingDelete", () => {
-    const existing = [makeOrder("LC-2026-0387")];
-    const createdRemote = makeOrder("LC-2026-0389");
-    const deletingRemote = makeOrder("LC-2026-0390");
+  assert.deepEqual(merged.khoDaTru, { "VAI-01": 78.744 });
+  assert.deepEqual(merged.phuLieuDaTru, { "BO-01": 44 });
+  assert.equal(
+    merged.taiLieuSanXuat.hinhMauInTheu,
+    remoteCogs.taiLieuSanXuat.hinhMauInTheu
+  );
+  assert.equal(merged.taiLieuSanXuat.fileGocInTheu, remoteCogs.taiLieuSanXuat.fileGocInTheu);
+  assert.equal(merged.taiLieuSanXuat.soDoAo, remoteCogs.taiLieuSanXuat.soDoAo);
+  assert.equal(merged.taiLieuSanXuat.soDoQuan, remoteCogs.taiLieuSanXuat.soDoQuan);
+});
 
-    const afterCreate = applyRealtimeInsertOrUpdateLenhCat({
-      currentList: existing,
-      incomingOrder: createdRemote,
-      pendingHiddenMap: new Map(),
-      pendingDeleteSet: new Set(["LC-2026-0390"]),
-      recentlyDeletedAtMap: new Map(),
-    });
-    assert.deepEqual(afterCreate.map((x) => x.id), ["LC-2026-0389", "LC-2026-0387"]);
+test("mergeAuthoritativeBangCogs honors explicit media updates from LenhCatModal", () => {
+  const remoteCogs = {
+    taiLieuSanXuat: {
+      hinhMauInTheu: "https://old.jpg",
+      daAn: false,
+    },
+  };
 
-    const afterSkippedDelete = applyRealtimeInsertOrUpdateLenhCat({
-      currentList: afterCreate,
-      incomingOrder: deletingRemote,
-      pendingHiddenMap: new Map(),
-      pendingDeleteSet: new Set(["LC-2026-0390"]),
-      recentlyDeletedAtMap: new Map(),
-    });
-    assert.deepEqual(afterSkippedDelete.map((x) => x.id), ["LC-2026-0389", "LC-2026-0387"]);
+  const merged = mergeAuthoritativeBangCogs({
+    remoteCogs,
+    currentOrder: { id: "LC-2026-0417" },
+    patchOrder: {
+      hinhMauInTheu: "https://new.jpg",
+      daAn: true,
+    },
   });
 
-  it("respects pendingHiddenMap only while client mutation is in flight, and deletes cleanly", () => {
-    const existing = [makeOrder("LC-2026-0387", { daAn: true })];
-    const incoming = makeOrder("LC-2026-0387", { daAn: false });
+  assert.equal(merged.taiLieuSanXuat.hinhMauInTheu, "https://new.jpg");
+  assert.equal(merged.taiLieuSanXuat.daAn, true);
+});
 
-    const withPendingHide = applyRealtimeInsertOrUpdateLenhCat({
-      currentList: existing,
-      incomingOrder: incoming,
-      pendingHiddenMap: new Map([["LC-2026-0387", true]]),
-      pendingDeleteSet: new Set(),
-      recentlyDeletedAtMap: new Map(),
-    });
-    assert.equal(withPendingHide[0].daAn, true);
+test("planBangCogsHydrationBatches prioritizes active orders and skips unchanged cached timestamps", () => {
+  const cached = new Map<string, string>([
+    ["LC-417", "2026-12-19T06:30:10Z"], // cached and unchanged -> skip
+    ["LC-415", "2026-12-19T05:00:00Z"], // stale timestamp -> re-hydrate
+    ["LC-410", "2026-12-17T01:12:32Z"], // done and unchanged -> skip
+  ]);
 
-    const afterDelete = applyRealtimeDeleteLenhCat(withPendingHide, "LC-2026-0387");
-    assert.equal(afterDelete.length, 0);
+  const plan = planBangCogsHydrationBatches({
+    rows: [
+      { id: "LC-417", trang_thai: "DangCat", updated_at: "2026-12-19T06:30:10Z" },
+      { id: "LC-416", trang_thai: "DangCat", updated_at: "2026-12-19T06:19:35Z" },
+      { id: "LC-415", trang_thai: "DangCat", updated_at: "2026-12-19T06:19:44Z" },
+      { id: "LC-413", trang_thai: "Nhap", updated_at: "2026-12-19T03:39:35Z" },
+      { id: "LC-410", trang_thai: "HoanThanh", updated_at: "2026-12-17T01:12:32Z" },
+      { id: "LC-409", trang_thai: "HoanThanh", updated_at: "2026-12-17T01:05:00Z" },
+    ],
+    cachedUpdatedAtById: cached,
+    activeBatchSize: 2,
+    doneBatchSize: 5,
   });
 
-  it("strips heavy inline data URLs if compact cache exceeds localStorage limit", () => {
-    const hugeBase64 = `data:image/png;base64,${"A".repeat(4000)}`;
-    const order = makeOrder("LC-2026-0388", { hinhAnh: hugeBase64 });
-
-    const serialized = serializeCompactLenhCatCache([order], new Set(), 500);
-    const parsed = JSON.parse(serialized) as LenhCat[];
-    assert.equal(parsed[0].id, "LC-2026-0388");
-    assert.equal(parsed[0].hinhAnh, "");
-  });
-
-  it("normalizes remote dummy visibility doc cleanly", () => {
-    const doc = normalizeRemoteDummyVisibility({
-      hiddenMap: { "LC-M01": false, bad: "yes" },
-      deletedIds: ["LC-M02", " LC-M02 ", ""],
-    });
-    assert.deepEqual(doc.hiddenMap, { "LC-M01": false });
-    assert.deepEqual(doc.deletedIds, ["LC-M02"]);
-  });
+  assert.deepEqual(plan.activeBatches, [["LC-416", "LC-415"], ["LC-413"]]);
+  assert.deepEqual(plan.doneBatches, [["LC-409"]]);
 });

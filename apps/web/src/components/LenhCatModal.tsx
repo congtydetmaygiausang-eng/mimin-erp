@@ -821,7 +821,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     sdt: nv.sdt,
   }));
   const { data: khachHangs } = useSupabaseSync<any>("mimin_khach_hang", "khach_hang");
-  const { dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi, ensureLenhCatDetailLoaded, loading: lenhCatLoading } = useLenhCat();
+  const { dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi, ensureLenhCatDetailLoaded, isLenhCatDetailHydrated, loading: lenhCatLoading } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
   const [khoVaiReals, setKhoVaiReals] = useState<KhoVai[]>([]);
   const [isKhoVaiLoading, setIsKhoVaiLoading] = useState(true);
@@ -968,9 +968,31 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const { user } = useSession();
   const editing = editId ? dsLenhCat.find((l) => l.id === editId) : null;
 
+  const [detailLoadedForId, setDetailLoadedForId] = useState<string | null>(null);
+  const [detailHydratedSeq, setDetailHydratedSeq] = useState(0);
+  const didFullDetailSyncRef = useRef(false);
+  const isWaitingDetail = Boolean(editId) && detailLoadedForId !== editId;
+
   useEffect(() => {
-    if (!isOpen || !editId) return;
-    void ensureLenhCatDetailLoaded(editId);
+    if (!isOpen || !editId) {
+      setDetailLoadedForId(null);
+      didFullDetailSyncRef.current = false;
+      return;
+    }
+    let active = true;
+    setDetailLoadedForId(null);
+    didFullDetailSyncRef.current = false;
+    void ensureLenhCatDetailLoaded(editId)
+      .then(() => {
+        if (!active) return;
+        setDetailHydratedSeq((n) => n + 1);
+      })
+      .finally(() => {
+        if (active) setDetailLoadedForId(editId);
+      });
+    return () => {
+      active = false;
+    };
   }, [isOpen, editId, ensureLenhCatDetailLoaded]);
 
   const [activeEditor, setActiveEditor] = useState<string | null>(null);
@@ -1037,17 +1059,22 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   const loadedEditId = useRef<string | null>(null);
   const loadedEditHash = useRef<string>("");
 
-  // Sync editing data into states when editing changes
+  // Sync editing data into states when editing changes or full detail finishes hydrating
   useEffect(() => {
     if (!editing) return;
     const isNewId = loadedEditId.current !== editing.id;
+    const isDetailReady = !editId || detailLoadedForId === editId;
+    const needsFullHydratedSync = isNewId || (isDetailReady && !didFullDetailSyncRef.current);
     const editHash = `${editing.id}_${editing.soDoAo || ""}_${editing.soDoQuan || ""}_${editing.soDoPhoi || ""}_${editing.soDoChinh || ""}_${editing.hinhMauInTheu || ""}_${editing.fileGocInTheu || ""}_${editing.daiSoDoAo || ""}_${editing.daiSoDoQuan || ""}`;
-    const hasDataChanged = isNewId || (loadedEditHash.current !== editHash);
+    const hasDataChanged = needsFullHydratedSync || (loadedEditHash.current !== editHash);
 
     if (hasDataChanged) {
       loadedEditId.current = editing.id;
       loadedEditHash.current = editHash;
-      if (isNewId) {
+      if (isDetailReady) {
+        didFullDetailSyncRef.current = true;
+      }
+      if (needsFullHydratedSync) {
         setLoaiLenh(editing.loaiLenh);
         setKhachHang(editing.khachHang || "");
         setLoaiSP(editing.loaiSP);
@@ -1160,11 +1187,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       }
 
       // Luôn đồng bộ dữ liệu sơ đồ & tài liệu sản xuất
-      if (isNewId || editing.soDoChinh) setSoDoChinh(editing.soDoChinh || "");
-      if (isNewId || editing.pdfSoDoChinh) setPdfSoDoChinh(editing.pdfSoDoChinh || "");
-      if (isNewId || editing.khoSoDoChinh) setKhoSoDoChinh(editing.khoSoDoChinh || "");
-      if (isNewId || editing.daiSoDoChinh) setDaiSoDoChinh(editing.daiSoDoChinh || "");
-      if (isNewId || editing.soDoPhoi) {
+      if (needsFullHydratedSync || editing.soDoChinh) setSoDoChinh(editing.soDoChinh || "");
+      if (needsFullHydratedSync || editing.pdfSoDoChinh) setPdfSoDoChinh(editing.pdfSoDoChinh || "");
+      if (needsFullHydratedSync || editing.khoSoDoChinh) setKhoSoDoChinh(editing.khoSoDoChinh || "");
+      if (needsFullHydratedSync || editing.daiSoDoChinh) setDaiSoDoChinh(editing.daiSoDoChinh || "");
+      if (needsFullHydratedSync || editing.soDoPhoi) {
         setSoDoPhoi(editing.soDoPhoi || "");
         const phoiFiles = splitPhoiFiles(editing.soDoPhoi);
         setSoDoPhoiAo(phoiFiles.ao);
@@ -1181,29 +1208,29 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           setLoaiSoDoPhoi("ca-hai");
         }
       }
-      if (isNewId || editing.pdfSoDoPhoi) setPdfSoDoPhoi(editing.pdfSoDoPhoi || "");
-      if (isNewId || editing.khoSoDoPhoi) setKhoSoDoPhoi(editing.khoSoDoPhoi || "");
-      if (isNewId || editing.daiSoDoPhoi) setDaiSoDoPhoi(editing.daiSoDoPhoi || "");
-      if (isNewId || editing.ghiChuSoDoChinh) setGhiChuSoDoChinh(editing.ghiChuSoDoChinh || "");
-      if (isNewId || editing.ghiChuSoDoPhoi) setGhiChuSoDoPhoi(editing.ghiChuSoDoPhoi || "");
-      if (isNewId || editing.daCoSoDo !== undefined) setDaCoSoDo(editing.daCoSoDo || false);
-      if (isNewId || editing.daiSoDoAo) setDaiSoDoAo(editing.daiSoDoAo || "");
-      if (isNewId || editing.soDoAo) {
+      if (needsFullHydratedSync || editing.pdfSoDoPhoi) setPdfSoDoPhoi(editing.pdfSoDoPhoi || "");
+      if (needsFullHydratedSync || editing.khoSoDoPhoi) setKhoSoDoPhoi(editing.khoSoDoPhoi || "");
+      if (needsFullHydratedSync || editing.daiSoDoPhoi) setDaiSoDoPhoi(editing.daiSoDoPhoi || "");
+      if (needsFullHydratedSync || editing.ghiChuSoDoChinh) setGhiChuSoDoChinh(editing.ghiChuSoDoChinh || "");
+      if (needsFullHydratedSync || editing.ghiChuSoDoPhoi) setGhiChuSoDoPhoi(editing.ghiChuSoDoPhoi || "");
+      if (needsFullHydratedSync || editing.daCoSoDo !== undefined) setDaCoSoDo(editing.daCoSoDo || false);
+      if (needsFullHydratedSync || editing.daiSoDoAo) setDaiSoDoAo(editing.daiSoDoAo || "");
+      if (needsFullHydratedSync || editing.soDoAo) {
         const diagramAo = splitDiagramFiles(editing.soDoAo);
         setSoDoAo(diagramAo.file);
         setHinhAnhSoDoAo(diagramAo.image);
       }
-      if (isNewId || editing.daiSoDoQuan) setDaiSoDoQuan(editing.daiSoDoQuan || "");
-      if (isNewId || editing.soDoQuan) {
+      if (needsFullHydratedSync || editing.daiSoDoQuan) setDaiSoDoQuan(editing.daiSoDoQuan || "");
+      if (needsFullHydratedSync || editing.soDoQuan) {
         const diagramQuan = splitDiagramFiles(editing.soDoQuan);
         setSoDoQuan(diagramQuan.file);
         setHinhAnhSoDoQuan(diagramQuan.image);
       }
-      if (isNewId || editing.hinhMauInTheu) setHinhMauInTheu(editing.hinhMauInTheu || "");
-      if (isNewId || editing.fileGocInTheu) setFileGocInTheu(editing.fileGocInTheu || "");
-      if (isNewId || editing.ghiChuInTheu) setGhiChuInTheu(editing.ghiChuInTheu || "");
+      if (needsFullHydratedSync || editing.hinhMauInTheu) setHinhMauInTheu(editing.hinhMauInTheu || "");
+      if (needsFullHydratedSync || editing.fileGocInTheu) setFileGocInTheu(editing.fileGocInTheu || "");
+      if (needsFullHydratedSync || editing.ghiChuInTheu) setGhiChuInTheu(editing.ghiChuInTheu || "");
     }
-  }, [editing]);
+  }, [editing, editId, detailLoadedForId, detailHydratedSeq]);
 
   // Reset loadedEditId when modal closes
   const hasAdjustedOldDataRef = useRef(false);
@@ -1211,6 +1238,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     if (!isOpen) {
       loadedEditId.current = null;
       loadedEditHash.current = "";
+      didFullDetailSyncRef.current = false;
       hasAdjustedOldDataRef.current = false;
       setDonGiaPhiERP("");
       setCoCheManPJ("tinh-ho-khong-chi");
@@ -2824,6 +2852,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
   const handleSave = async (status: TrangThaiLenhCat, skipForwardConfirm = false) => {
     if (savingRef.current) return;
+    if (editId && detailLoadedForId !== editId) {
+      toast.info("Đang tải đủ chi tiết lệnh từ máy chủ, vui lòng đợi trong giây lát...");
+      return;
+    }
     if (uploadingColor) {
       toast.info("Ảnh đang được tải lên, vui lòng đợi trong giây lát rồi bấm lưu...");
       return;
@@ -2971,6 +3003,12 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     let newOrderSavedAsDaTao: LenhCat | null = null;
 
     if (editing) {
+      const canOverwriteEmptyMedia = isLenhCatDetailHydrated(editing.id);
+      const safeDiagramAo = JSON.stringify({ file: soDoAo, image: hinhAnhSoDoAo });
+      const safeDiagramQuan = JSON.stringify({ file: soDoQuan, image: hinhAnhSoDoQuan });
+      const safePhoi = JSON.stringify({ ao: soDoPhoiAo, quan: soDoPhoiQuan });
+      const nonEmptyOrUndefined = (val: string) =>
+        canOverwriteEmptyMedia || Boolean(String(val || "").trim()) ? val : undefined;
       try {
       await suaLenhCat(editing.id, {
         loaiLenh,
@@ -3004,22 +3042,22 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         ngayBatDau: formatDateForInput(ngayBatDau) || new Date().toISOString().slice(0, 10),
         loaiSoDoPhoi,
         daiSoDoAo,
-        soDoAo: JSON.stringify({ file: soDoAo, image: hinhAnhSoDoAo }),
+        soDoAo: (canOverwriteEmptyMedia || soDoAo || hinhAnhSoDoAo) ? safeDiagramAo : undefined,
         daiSoDoQuan,
-        soDoQuan: JSON.stringify({ file: soDoQuan, image: hinhAnhSoDoQuan }),
-        soDoChinh,
-        pdfSoDoChinh,
+        soDoQuan: (canOverwriteEmptyMedia || soDoQuan || hinhAnhSoDoQuan) ? safeDiagramQuan : undefined,
+        soDoChinh: nonEmptyOrUndefined(soDoChinh),
+        pdfSoDoChinh: nonEmptyOrUndefined(pdfSoDoChinh),
         khoSoDoChinh,
         daiSoDoChinh,
-        soDoPhoi: JSON.stringify({ ao: soDoPhoiAo, quan: soDoPhoiQuan }),
-        pdfSoDoPhoi,
+        soDoPhoi: (canOverwriteEmptyMedia || soDoPhoiAo || soDoPhoiQuan) ? safePhoi : undefined,
+        pdfSoDoPhoi: nonEmptyOrUndefined(pdfSoDoPhoi),
         khoSoDoPhoi,
         daiSoDoPhoi,
         ghiChuSoDoChinh,
         ghiChuSoDoPhoi,
         daCoSoDo,
-        hinhMauInTheu: hasInTheuStage ? hinhMauInTheu : "",
-        fileGocInTheu: hasInTheuStage ? fileGocInTheu : "",
+        hinhMauInTheu: nonEmptyOrUndefined(hasInTheuStage ? hinhMauInTheu : ""),
+        fileGocInTheu: nonEmptyOrUndefined(hasInTheuStage ? fileGocInTheu : ""),
         ghiChuInTheu: hasInTheuStage ? ghiChuInTheu : "",
       }, user || getFallbackUser());
       lenhIdDaLuu = editing.id;
@@ -6009,21 +6047,21 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
           <div className="grid grid-cols-2 sm:flex sm:flex-row items-stretch sm:items-center gap-2 md:gap-3 order-1 md:order-2 w-full md:w-auto">
             {/* Tam cap 2: xac nhan lenh da du dieu kien */}
             <button
-              className={`flex-1 md:flex-none px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-blue-700 bg-blue-50 border border-blue-200 transition-all text-center justify-center ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-blue-100 hover:border-blue-300"}`}
+              className={`flex-1 md:flex-none px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-blue-700 bg-blue-50 border border-blue-200 transition-all text-center justify-center ${isLocked || isSaving || isWaitingDetail ? "opacity-50 cursor-not-allowed" : "hover:bg-blue-100 hover:border-blue-300"}`}
               onClick={() => handleSave("DaTao")}
-              disabled={isLocked || isSaving}
+              disabled={isLocked || isSaving || isWaitingDetail}
             >
-              {isSaving ? "Đang lưu..." : "Hoàn tất lệnh"}
+              {isWaitingDetail ? "Đang tải chi tiết..." : isSaving ? "Đang lưu..." : "Hoàn tất lệnh"}
             </button>
 
             {/* Tam cap 1 (CTA chinh): chuyen sang khau san xuat tiep theo */}
             <button
-              className={`flex-1 md:flex-none px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#F0A619] transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-[#d9930f] shadow-md shadow-[#F0A619]/30 hover:shadow-lg hover:shadow-[#F0A619]/40 hover:-translate-y-0.5"}`}
+              className={`flex-1 md:flex-none px-3 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#F0A619] transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${isLocked || isSaving || isWaitingDetail ? "opacity-50 cursor-not-allowed" : "hover:bg-[#d9930f] shadow-md shadow-[#F0A619]/30 hover:shadow-lg hover:shadow-[#F0A619]/40 hover:-translate-y-0.5"}`}
               onClick={() => handleSave("ChuyenTiep")}
-              disabled={isLocked || isSaving}
+              disabled={isLocked || isSaving || isWaitingDetail}
             >
               <Send className="w-4 h-4 shrink-0" />
-              <span>{isSaving ? "Đang lưu..." : "Lưu & chuyển khâu"}</span>
+              <span>{isWaitingDetail ? "Đang tải..." : isSaving ? "Đang lưu..." : "Lưu & chuyển khâu"}</span>
             </button>
           </div>
 
@@ -6039,11 +6077,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             <span className="hidden md:block w-px h-6 bg-slate-200 mx-1" />
             
             <button
-              className={`px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-semibold text-sm text-slate-500 bg-transparent border border-slate-300 transition-all ${isLocked || isSaving ? "opacity-50 cursor-not-allowed" : "hover:bg-slate-50 hover:border-slate-400"}`}
+              className={`px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-semibold text-sm text-slate-500 bg-transparent border border-slate-300 transition-all ${isLocked || isSaving || isWaitingDetail ? "opacity-50 cursor-not-allowed" : "hover:bg-slate-50 hover:border-slate-400"}`}
               onClick={() => handleSave("Nhap")}
-              disabled={isLocked || isSaving}
+              disabled={isLocked || isSaving || isWaitingDetail}
             >
-              {isSaving ? "Đang lưu..." : "Lưu nháp"}
+              {isWaitingDetail ? "Đang tải..." : isSaving ? "Đang lưu..." : "Lưu nháp"}
             </button>
             
             <button

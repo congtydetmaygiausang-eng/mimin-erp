@@ -13,6 +13,16 @@ import { tinhBangLuongThang, tongKetBangLuong, LUONG_CUNG_DEFAULT, type BangLuon
 import { supabaseFetchAll, isSupabaseEnabled, supabase, enqueueSupabaseRead, markSupabaseFailure, recordSupabaseSuccess } from "@/lib/supabase/client";
 import { mergeChamCongRecords, normalizeChamCongFromDB, type ChamCongRecord } from "./cham-cong";
 import { getDanhSachThuChi, syncFromSupabase, type GiaoDichThuChi } from "@/lib/data/thu-chi";
+import {
+  BAO_CAO_PENDING_STORAGE_KEY,
+  BAO_CAO_STORAGE_KEY,
+  normalizeBaoCaoFromDB,
+  type BaoCaoCongViecRecord,
+} from "./bao-cao-cong-viec-utils";
+import {
+  isGapXepOrUiPosition,
+  parseEmployeePieceRateConfig,
+} from "./piece-rate-pricing";
 
 // ============ TYPES ============
 type WorkflowRow = {
@@ -144,6 +154,7 @@ export function useBangLuongData(thang: number, nam: number) {
   const [employees, setEmployees] = useState<NhanSuLuongInput[]>([]);
   const [chamCongRecords, setChamCongRecords] = useState<ChamCongRecord[]>([]);
   const [historyChamCongRecords, setHistoryChamCongRecords] = useState<ChamCongRecord[]>([]);
+  const [baoCaoRecords, setBaoCaoRecords] = useState<BaoCaoCongViecRecord[]>([]);
   const [danhSachThuChi, setDanhSachThuChi] = useState<GiaoDichThuChi[]>([]);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<"supabase" | "localStorage" | "empty">("empty");
@@ -152,12 +163,19 @@ export function useBangLuongData(thang: number, nam: number) {
   useEffect(() => {
     let cancelled = false;
 
-    // Lắng nghe sự kiện cập nhật chấm công realtime để re-fetch ngay lập tức
+    // Lắng nghe sự kiện cập nhật chấm công & báo cáo công việc realtime để re-fetch ngay lập tức
     const handleChamCongUpdate = () => {
       setChamCongVersion((v) => v + 1);
     };
+    let bcBaoCao: BroadcastChannel | null = null;
     if (typeof window !== "undefined") {
       window.addEventListener("mimin_cham_cong_updated", handleChamCongUpdate);
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          bcBaoCao = new BroadcastChannel("mimin_bao_cao_cong_viec_sync_v1");
+          bcBaoCao.onmessage = () => setChamCongVersion((v) => v + 1);
+        } catch {}
+      }
     }
 
     // 0c. Load danh sách Thu Chi nội bộ (Tạm ứng) ngay lập tức từ localStorage
@@ -233,8 +251,12 @@ export function useBangLuongData(thang: number, nam: number) {
             const parsedEmployees: NhanSuLuongInput[] = rawEmployees.map((r) => {
               const chucVu = r.chuc_vu || r.chucVu || "";
               const boPhan = r.bo_phan || r.boPhan || "Sản xuất";
+              const isPieceRole = isGapXepOrUiPosition(chucVu, boPhan);
               let lc = Number(r.luong_cung || r.luong_cb || r.luongCung || r.luongCB || 0);
-              if (lc === 0) {
+              if (isPieceRole) {
+                // Nhân sự Gấp xếp / Nhân viên Ủi hưởng lương sản phẩm, không fallback lương cứng mặc định
+                lc = 0;
+              } else if (lc === 0) {
                 if (/giám đốc/i.test(chucVu)) lc = 25_000_000;
                 else if (/trưởng|quản lý/i.test(chucVu)) lc = 12_000_000;
                 else if (/kho/i.test(boPhan)) lc = 8_000_000;
@@ -243,13 +265,17 @@ export function useBangLuongData(thang: number, nam: number) {
                 else if (/media|marketing/i.test(boPhan)) lc = 10_000_000;
                 else lc = LUONG_CUNG_DEFAULT[boPhan] || 7_000_000;
               }
+              const rawDonGiaSP = String(r.don_gia_sp ?? r.donGiaSP ?? "").trim();
+              const parsedCfg = parseEmployeePieceRateConfig(rawDonGiaSP);
+              const numericLegacyRate = Number(r.don_gia || parsedCfg.legacyPrice || 0) || 0;
               return {
                 ma: r.ma_nv || r.maNV || "",
                 ten: r.ho_ten || r.hoTen || "",
                 boPhan,
                 chucVu,
                 luongCung: lc,
-                donGia: Number(r.don_gia || r.don_gia_sp || 0),
+                donGia: numericLegacyRate,
+                donGiaSP: rawDonGiaSP,
                 ghiChu: r.ghi_chu || r.ghiChu || `${chucVu} - ${boPhan}`,
               };
             });
@@ -328,6 +354,95 @@ export function useBangLuongData(thang: number, nam: number) {
             setHistoryChamCongRecords([]);
             setChamCongRecords([]);
           }
+        }
+
+        // 0d. Load báo cáo công việc sản lượng trong tháng (dùng tính lương SP Gấp xếp & Ủi)
+        try {
+          const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
+          const lastDay = new Date(nam, thang, 0).getDate();
+          const startIso = `${monthPrefix}-01`;
+          const endIso = `${monthPrefix}-${String(lastDay).padStart(2, "0")}`;
+
+          const readLocalReportsWindow = (): BaoCaoCongViecRecord[] => {
+            if (typeof window === "undefined") return [];
+            const byId = new Map<string, BaoCaoCongViecRecord>();
+            try {
+              const raw = localStorage.getItem(BAO_CAO_STORAGE_KEY);
+              const parsed = raw ? JSON.parse(raw) : [];
+              if (Array.isArray(parsed)) {
+                for (const item of parsed) {
+                  const rec = normalizeBaoCaoFromDB(item as Record<string, unknown>);
+                  if (rec.id && rec.ngay.startsWith(monthPrefix)) byId.set(rec.id, rec);
+                }
+              }
+            } catch {}
+            try {
+              const pendingRaw = localStorage.getItem(BAO_CAO_PENDING_STORAGE_KEY);
+              const pendingMap = pendingRaw ? JSON.parse(pendingRaw) : {};
+              if (pendingMap && typeof pendingMap === "object" && !Array.isArray(pendingMap)) {
+                for (const item of Object.values(pendingMap)) {
+                  const rec = normalizeBaoCaoFromDB(item as Record<string, unknown>);
+                  if (rec.id && rec.ngay.startsWith(monthPrefix)) byId.set(rec.id, rec);
+                }
+              }
+            } catch {}
+            return Array.from(byId.values());
+          };
+
+          const localMonthReports = readLocalReportsWindow();
+          let finalMonthReports = localMonthReports;
+
+          if (isSupabaseEnabled && supabase) {
+            const client = supabase;
+            const res = await enqueueSupabaseRead(async () => {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 4000);
+              try {
+                const out = await client
+                  .from("bao_cao_cong_viec")
+                  .select("*")
+                  .gte("ngay", startIso)
+                  .lte("ngay", endIso)
+                  .abortSignal(controller.signal);
+                if (!out.error) recordSupabaseSuccess();
+                return out;
+              } catch (e) {
+                markSupabaseFailure();
+                throw e;
+              } finally {
+                clearTimeout(timer);
+              }
+            }).catch(() => ({ data: null, error: true as any }));
+
+            if (!res.error && Array.isArray(res.data)) {
+              const byId = new Map<string, BaoCaoCongViecRecord>();
+              for (const row of res.data) {
+                const rec = normalizeBaoCaoFromDB(row as Record<string, unknown>);
+                if (rec.id) byId.set(rec.id, rec);
+              }
+              // Gộp thêm hàng đợi pending chưa đồng bộ ở máy local (nếu có)
+              if (typeof window !== "undefined") {
+                try {
+                  const pendingRaw = localStorage.getItem(BAO_CAO_PENDING_STORAGE_KEY);
+                  const pendingMap = pendingRaw ? JSON.parse(pendingRaw) : {};
+                  if (pendingMap && typeof pendingMap === "object" && !Array.isArray(pendingMap)) {
+                    for (const item of Object.values(pendingMap)) {
+                      const rec = normalizeBaoCaoFromDB(item as Record<string, unknown>);
+                      if (rec.id && rec.ngay.startsWith(monthPrefix)) byId.set(rec.id, rec);
+                    }
+                  }
+                } catch {}
+              }
+              finalMonthReports = Array.from(byId.values());
+            }
+          }
+
+          if (!cancelled) {
+            setBaoCaoRecords(finalMonthReports);
+          }
+        } catch (bcErr) {
+          console.warn("[useBangLuongData] Fetch bao_cao_cong_viec error:", bcErr);
+          if (!cancelled) setBaoCaoRecords([]);
         }
 
         const allRows: WorkflowRow[] = [];
@@ -429,6 +544,7 @@ export function useBangLuongData(thang: number, nam: number) {
     })();
     return () => {
       cancelled = true;
+      if (bcBaoCao) bcBaoCao.close();
       if (typeof window !== "undefined") {
         window.removeEventListener("mimin_thu_chi_updated", handleThuChiUpdate);
         window.removeEventListener("storage", handleThuChiUpdate);
@@ -437,7 +553,7 @@ export function useBangLuongData(thang: number, nam: number) {
     };
   }, [thang, nam, chamCongVersion]);
 
-  // Tính bảng lương (kết hợp dữ liệu chấm công chuẩn 28 ngày & khấu trừ tạm ứng từ Thu Chi nội bộ)
+  // Tính bảng lương (kết hợp dữ liệu chấm công chuẩn 28 ngày, báo cáo sản lượng ngày & khấu trừ tạm ứng từ Thu Chi nội bộ)
   const bangLuong = useMemo(
     () =>
       tinhBangLuongThang(
@@ -446,9 +562,10 @@ export function useBangLuongData(thang: number, nam: number) {
         allPhieu,
         employees.length > 0 ? employees : undefined,
         chamCongRecords,
-        danhSachThuChi
+        danhSachThuChi,
+        baoCaoRecords
       ),
-    [thang, nam, allPhieu, employees, chamCongRecords, danhSachThuChi]
+    [thang, nam, allPhieu, employees, chamCongRecords, danhSachThuChi, baoCaoRecords]
   );
   const tongKet = useMemo(() => tongKetBangLuong(bangLuong), [bangLuong]);
 

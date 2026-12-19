@@ -37,6 +37,15 @@ import {
   type TrangThaiChamCong,
 } from "./cham-cong";
 import { tinhBangLuongThang, tinhChiTietNghiPhieuLuong } from "./bang-luong-engine";
+import {
+  formatEmployeePieceRateSummary,
+  isGapXepOrUiPosition,
+  isGapXepPosition,
+  isUiPosition,
+  parseEmployeePieceRateConfig,
+  serializeEmployeePieceRateConfig,
+} from "./piece-rate-pricing";
+import type { BaoCaoCongViecRecord } from "./bao-cao-cong-viec-utils";
 import { findUserByEmail, findUserByMaNV } from "./users";
 import { USER_ACCOUNTS_SECURE } from "./user-accounts-secure";
 import { verifyPasswordHash } from "./password-hash";
@@ -1127,4 +1136,107 @@ test("tab Cham cong chi hien nhan su dang lam viec, loai bo nhan su da nghi viec
     filtered.map((e) => e.maNV),
     ["NV01", "NV02"]
   );
+});
+
+test("nhan su Gap xep va Ui tinh luong theo san pham tu bao cao cong viec, khong tinh luong thang", () => {
+  assert.equal(isGapXepPosition("Gấp Xếp (Thời Vụ)", "Sản xuất"), true);
+  assert.equal(isUiPosition("Nhân Viên Ủi", "Sản xuất"), true);
+  assert.equal(isGapXepOrUiPosition("Nhân Viên Xưởng Cắt", "Sản xuất"), false);
+  assert.equal(isGapXepOrUiPosition("Nhân viên Kho", "Kho vận"), false);
+
+  // Tương thích ngược giá cũ "900"
+  const legacyParsed = parseEmployeePieceRateConfig("900");
+  assert.equal(legacyParsed.legacyPrice, 900);
+  assert.equal(formatEmployeePieceRateSummary("900"), "900 đ/sp");
+
+  // Lưu & đọc bảng giá chi tiết Gấp xếp + Ủi (Áo Tròn, Áo Trụ, Bộ Tròn, Bộ Trụ)
+  const serializedRates = serializeEmployeePieceRateConfig({
+    version: 2,
+    gapXep: { aoTron: 800, aoTru: 1000, boTron: 900, boTru: 1200 },
+    ui: { aoTron: 700, aoTru: 850, boTron: 950, boTru: 1100 },
+    legacyPrice: 900,
+  });
+  const parsedRates = parseEmployeePieceRateConfig(serializedRates);
+  assert.equal(parsedRates.gapXep.boTron, 900);
+  assert.equal(parsedRates.gapXep.boTru, 1200);
+  assert.equal(parsedRates.ui.aoTron, 700);
+  assert.equal(parsedRates.ui.aoTru, 850);
+
+  const reports: BaoCaoCongViecRecord[] = [
+    {
+      id: "BC-1",
+      maNV: "NV-019",
+      hoTen: "Nguyễn Thị Cẩm Thu",
+      boPhan: "Sản xuất",
+      ngay: "2026-12-18",
+      khau: "gap_xep",
+      chiTiet: { aoTron: 0, aoTru: 0, boTron: 400, boTru: 300 },
+      sanLuong: 700,
+      sanLuongLoi: 0,
+      soGioLam: 8.5,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_gui",
+    },
+    {
+      id: "BC-2",
+      maNV: "NV-019",
+      hoTen: "Nguyễn Thị Cẩm Thu",
+      boPhan: "Sản xuất",
+      ngay: "2026-12-19",
+      khau: "ui",
+      chiTiet: { aoTron: 100, aoTru: 50, boTron: 0, boTru: 0 },
+      sanLuong: 150,
+      sanLuongLoi: 0,
+      soGioLam: 4,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_duyet",
+    },
+  ];
+
+  const att: ChamCongRecord[] = [
+    makeRecord("CC-19-18", "NV-019", "2026-12-18", "di-lam"),
+    makeRecord("CC-20-18", "NV-020", "2026-12-18", "di-lam"),
+    makeRecord("CC-02-18", "NV02", "2026-12-18", "di-lam"),
+  ];
+
+  const bangLuong = tinhBangLuongThang(
+    12,
+    2026,
+    [],
+    [
+      { ma: "NV-019", ten: "Nguyễn Thị Cẩm Thu", boPhan: "Sản xuất", chucVu: "Gấp Xếp (Thời Vụ)", luongCung: 0, donGiaSP: serializedRates },
+      { ma: "NV-020", ten: "Lê Hoàng Khương", boPhan: "Sản xuất", chucVu: "Nhân Viên Ủi", luongCung: 7_000_000 },
+      { ma: "NV02", ten: "Lê Định", boPhan: "Kho vận", chucVu: "Nhân viên", luongCung: 8_000_000 },
+    ],
+    att,
+    [],
+    reports
+  );
+
+  const thu = bangLuong.find((b) => b.maNV === "NV-019");
+  assert.ok(thu);
+  assert.equal(thu.isLuongSP, true);
+  assert.equal(thu.luongCung, 0);
+  assert.equal(thu.soLuongDat, 850);
+  // Gấp xếp: 400*900 + 300*1200 = 720.000; Ủi: 100*700 + 50*850 = 112.500 -> Tổng 832.500 đ
+  assert.equal(thu.tienCong, 832_500);
+  assert.equal(thu.thucNhan, 832_500);
+  assert.equal(thu.chiTietLuongSP?.length, 4);
+
+  // Nhân viên Ủi chưa có báo cáo trong tháng: không tính lương tháng mặc định, tiền công = 0
+  const khuong = bangLuong.find((b) => b.maNV === "NV-020");
+  assert.ok(khuong);
+  assert.equal(khuong.isLuongSP, true);
+  assert.equal(khuong.luongCung, 0);
+  assert.equal(khuong.soLuongDat, 0);
+  assert.equal(khuong.tienCong, 0);
+
+  // Nhân sự lương tháng bình thường vẫn tính lương ngày công
+  const dinh = bangLuong.find((b) => b.maNV === "NV02");
+  assert.ok(dinh);
+  assert.equal(dinh.isLuongSP, false);
+  assert.equal(dinh.luongCung, 8_000_000);
+  assert.ok(dinh.tienCong > 0);
 });

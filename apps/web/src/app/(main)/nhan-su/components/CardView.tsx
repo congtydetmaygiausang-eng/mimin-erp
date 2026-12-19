@@ -5,6 +5,11 @@ import { Phone, Calendar, Star, Edit2, Trash2, Wallet, UserCheck, UserX, Users }
 import { formatVNDShort } from "@/lib/data/real-data";
 import { Avatar } from "@/components/Avatar";
 import { EntityCard, EntityCardGrid, EntityCardList } from "@/components/EntityCard";
+import {
+  formatEmployeePieceRateSummary,
+  hasAnyPieceRateValue,
+  isGapXepOrUiPosition,
+} from "@/lib/piece-rate-pricing";
 import type { NhanSuExt } from "../data";
 
 export function CardView({
@@ -71,8 +76,26 @@ export function CardView({
             stats={[
               { label: "SĐT", value: n.sdt, icon: Phone },
               { label: "Ngày vào", value: n.ngayVao, icon: Calendar },
-              { label: "Lương cơ bản", value: formatVNDShort(n.luongCB || n.luongCung || 0), color: "text-sky-600" },
-              { label: "Lương SP", value: luongSP > 0 ? formatVNDShort(luongSP) : (n.donGiaSP ? "Có bảng giá" : "—"), color: "text-emerald-600" },
+              {
+                label: "Lương cơ bản",
+                value:
+                  isGapXepOrUiPosition(n.chucVu, n.boPhan) && !(n.luongCB || n.luongCung)
+                    ? "Tính theo SP"
+                    : formatVNDShort(n.luongCB || n.luongCung || 0),
+                color: "text-sky-600",
+              },
+              {
+                label: "Lương SP",
+                value:
+                  luongSP > 0
+                    ? formatVNDShort(luongSP)
+                    : hasAnyPieceRateValue(n.donGiaSP)
+                      ? formatEmployeePieceRateSummary(n.donGiaSP, { chucVu: n.chucVu, boPhan: n.boPhan })
+                      : isGapXepOrUiPosition(n.chucVu, n.boPhan)
+                        ? "Chưa cài giá"
+                        : "—",
+                color: "text-emerald-600",
+              },
             ]}
             actions={
               onToggleTrangThai && (
@@ -179,8 +202,21 @@ export function ListView({
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[10px] opacity-60">Cơ bản: {formatVNDShort(n.luongCB || n.luongCung || 0)}</div>
-              <div className="text-[10px] text-emerald-600">SP: {luongSP > 0 ? `+${formatVNDShort(luongSP)}` : (n.donGiaSP ? "Có bảng giá" : "—")}</div>
+              <div className="text-[10px] opacity-60">
+                {isGapXepOrUiPosition(n.chucVu, n.boPhan) && !(n.luongCB || n.luongCung)
+                  ? "Hình thức: Lương SP"
+                  : `Cơ bản: ${formatVNDShort(n.luongCB || n.luongCung || 0)}`}
+              </div>
+              <div
+                className="text-[10px] text-emerald-600 max-w-[200px] truncate"
+                title={formatEmployeePieceRateSummary(n.donGiaSP, { chucVu: n.chucVu, boPhan: n.boPhan })}
+              >
+                SP: {luongSP > 0
+                  ? `+${formatVNDShort(luongSP)}`
+                  : hasAnyPieceRateValue(n.donGiaSP)
+                    ? formatEmployeePieceRateSummary(n.donGiaSP, { chucVu: n.chucVu, boPhan: n.boPhan })
+                    : "—"}
+              </div>
             </div>
             <div className="text-right border-l pl-3" style={{ borderColor: "var(--border)" }}>
               <div className="text-[10px] opacity-60">Đánh giá</div>

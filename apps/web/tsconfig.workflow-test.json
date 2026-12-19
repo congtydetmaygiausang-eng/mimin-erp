@@ -25,6 +25,7 @@
     "src/lib/lenh-cat-list-helpers.test.ts",
     "src/lib/stage-color-progress.test.ts",
     "src/lib/zalo-open.test.ts",
-    "src/lib/lenh-cat-comments.test.ts"
+    "src/lib/lenh-cat-comments.test.ts",
+    "src/lib/data/lenh-cat-sync-utils.test.ts"
   ]
 }
