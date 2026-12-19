@@ -1261,7 +1261,7 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
             { step: "03", title: "Trải vải tự động & Cắt rập chính xác", src: "/company/videos/may-tria-vai-tu-dong.mp4" },
             { step: "04", title: "Chuyền may gia công chuyên môn", src: "/company/videos/pin-1136736762215177806.mp4" },
             { step: "05", title: "Kiểm soát chất lượng QC", src: "/company/videos/pin-1136736762217928166.mp4" },
-            { step: "06", title: "Ủi hơi, Đóng gói & Tem QR", src: "/company/videos/pin-1136736762218390816.mp4" },
+            { step: "06", title: "In / Thêu chuyên nghiệp", src: "/company/videos/pin-1136736762218390816.mp4" },
           ].map((v) => (
             <div
               key={v.src}
