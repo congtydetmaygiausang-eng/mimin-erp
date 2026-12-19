@@ -40,6 +40,12 @@ import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
 import { downloadBangMauVaiA4Html, openBangMauVaiA4PrintWindow } from "@/lib/bang-mau-vai-print";
+import {
+  NGUON_VAI_TON_KHO_VALUE,
+  buildVaiNhapSubmissionMeta,
+  resolveVaiNhapSourceChange,
+  resolveVaiTonKhoUnitPrice,
+} from "@/lib/kho-vai-nhap-utils";
 
 const LOAI_VAI_OPTIONS = ["Cotton 100%", "Cá sấu", "Polyester 4 chiều"] as const;
 type KhoVaiWithImage = KhoVai & { imageUrl?: string };
@@ -2765,6 +2771,9 @@ function VaiNhapKho({
   const [selectedNccId, setSelectedNccId] = useState<string>("");
   const [customNccName, setCustomNccName] = useState<string>("");
   const [nccDonGia, setNccDonGia] = useState<number>(() => Number(vt?.donGia) || 0);
+  const soLuongInputRef = useRef<HTMLInputElement>(null);
+  const autoNoteRef = useRef(false);
+  const autoQtyRef = useRef(false);
 
   useEffect(() => {
     setNccDonGia(Number(vt?.donGia) || 0);
@@ -2795,36 +2804,69 @@ function VaiNhapKho({
     [loNhuomList, selectedLoId]
   );
 
+  const isVaiTonKhoSource = mode !== "ncc" && selectedLoId === NGUON_VAI_TON_KHO_VALUE;
+
   const donGiaKhoHienTai = useMemo(() => {
     if (mode === "ncc") {
       return Number(nccDonGia) || 0;
+    }
+    let cachedMapDonGia = 0;
+    try {
+      const rawMap = typeof window !== "undefined" ? localStorage.getItem("mimin_kho_vai_don_gia_von_map") : null;
+      const map = rawMap ? JSON.parse(rawMap) : {};
+      cachedMapDonGia = Number(map?.[maVT]) || 0;
+    } catch { /* ignore */ }
+
+    if (isVaiTonKhoSource) {
+      return resolveVaiTonKhoUnitPrice({
+        vtDonGia: vt?.donGia,
+        cachedMapDonGia,
+        fallbackQuyDoi: donGiaQuyDoi,
+      });
     }
     if (selectedLoObj) {
       const loGia = Number(doneNhuomMap[selectedLoObj.id]?.giaVonVaiTP) || Number(selectedLoObj.gia_von_vai) || 0;
       if (loGia > 0) return Math.round(loGia);
     }
-    try {
-      const rawMap = typeof window !== "undefined" ? localStorage.getItem("mimin_kho_vai_don_gia_von_map") : null;
-      const map = rawMap ? JSON.parse(rawMap) : {};
-      if (Number(map?.[maVT]) > 0) return Number(map[maVT]);
-    } catch { /* ignore */ }
-    return Number(vt?.donGia) || Number(donGiaQuyDoi) || 0;
-  }, [mode, nccDonGia, selectedLoObj, doneNhuomMap, maVT, vt?.donGia, donGiaQuyDoi]);
+    return resolveVaiTonKhoUnitPrice({
+      vtDonGia: vt?.donGia,
+      cachedMapDonGia,
+      fallbackQuyDoi: donGiaQuyDoi,
+    });
+  }, [mode, nccDonGia, isVaiTonKhoSource, selectedLoObj, doneNhuomMap, maVT, vt?.donGia, donGiaQuyDoi]);
 
   const handleSelectLoNhuom = (loId: string) => {
-    setSelectedLoId(loId);
-    if (!loId) return;
-    const hit = loNhuomList.find((l) => l.id === loId);
-    if (!hit) return;
-    const d = doneNhuomMap[hit.id];
-    const kgTP = Number(d?.kgTP) || Number(hit.so_kg_vai_tp) || 0;
-    const soCay = Number(d?.soCayTP) || Number(hit.so_cay_moc) || 0;
+    const prevSourceId = selectedLoId;
+    const defaultMaLo = `LO-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}-${maVT.slice(-4)}`;
+    const nextState = resolveVaiNhapSourceChange({
+      nextSourceId: loId,
+      prevSourceId,
+      currentSoLuong: form.soLuong,
+      currentGhiChu: form.ghiChu,
+      currentMaLoNhap: form.maLoNhap,
+      wasAutoNote: autoNoteRef.current,
+      wasAutoQty: autoQtyRef.current,
+      defaultMaLoNhap: defaultMaLo,
+      maVT,
+      mauSac: vt?.mauSac,
+      loNhuomList,
+      doneNhuomMap,
+    });
+    setSelectedLoId(nextState.selectedLoId);
+    autoNoteRef.current = nextState.isAutoNote;
+    autoQtyRef.current = nextState.isAutoQty;
     setForm((prev) => ({
       ...prev,
-      maLoNhap: hit.id,
-      soLuong: kgTP > 0 ? kgTP : prev.soLuong,
-      ghiChu: prev.ghiChu || `Lô nhuộm ${hit.id}${hit.ma_lo_soi ? ` (${hit.ma_lo_soi})` : ""} · ${hit.mau_nhuom || ""}${soCay > 0 ? ` · ${soCay} cây` : ""}`,
+      soLuong: nextState.soLuong,
+      maLoNhap: nextState.maLoNhap,
+      ghiChu: nextState.ghiChu,
     }));
+    if (loId === NGUON_VAI_TON_KHO_VALUE && typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        soLuongInputRef.current?.focus();
+        soLuongInputRef.current?.select();
+      });
+    }
   };
 
   useEffect(() => {
@@ -2849,15 +2891,16 @@ function VaiNhapKho({
       return;
     }
 
-    const thanhTienNhap = Math.round(form.soLuong * donGiaKhoHienTai);
-    const nguonNhapFinal = mode === "ncc"
-      ? nccLabel
-      : (form.maLoNhap ? `Lô ${form.maLoNhap}` : "Nhập kho vải TP");
-    const ghiChuClean = [
-      form.ghiChu,
-      mode === "ncc" ? `[NCC: ${nccLabel}]` : "",
-      form.maLoNhap ? `[Lô: ${form.maLoNhap}]` : "",
-    ].filter(Boolean).join(" · ");
+    const { nguonNhapFinal, ghiChuClean, thanhTienNhap } = buildVaiNhapSubmissionMeta({
+      mode,
+      selectedLoId,
+      maLoNhap: form.maLoNhap,
+      nccLabel,
+      ghiChu: form.ghiChu,
+      soLuong: form.soLuong,
+      donGia: donGiaKhoHienTai,
+      tonKhoHienTai: vt?.tonKho || 0,
+    });
 
     const r = nhapKho(maVT, form.soLuong, user, ghiChuClean, {
       ngay: form.ngay,
@@ -2930,7 +2973,18 @@ function VaiNhapKho({
                   {inventory && inventory.length > 0 && (
                     <select
                       value={maVT}
-                      onChange={(e) => setMaVT(e.target.value)}
+                      onChange={(e) => {
+                        const nextMa = e.target.value;
+                        setMaVT(nextMa);
+                        if (isVaiTonKhoSource && autoNoteRef.current) {
+                          const nextVt = inventory.find((v) => v.maVT === nextMa);
+                          const colorSuffix = nextVt?.mauSac ? ` (${nextVt.mauSac})` : "";
+                          setForm((prev) => ({
+                            ...prev,
+                            ghiChu: `Nhập vải tồn kho vào kho vải thành phẩm (${nextMa}${colorSuffix})`,
+                          }));
+                        }
+                      }}
                       className="text-xs font-bold py-0.5 px-2 rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-800 text-teal-900 dark:text-teal-200 focus:outline-none focus:ring-1 focus:ring-teal-500 max-w-[200px]"
                       title="Chọn loại vải cần nhập"
                     >
@@ -2991,15 +3045,28 @@ function VaiNhapKho({
                     Số lượng nhập (kg) *
                   </label>
                   <input
+                    ref={soLuongInputRef}
                     type="number"
                     required
                     min={0.1}
                     step="any"
-                    placeholder="VD: 500"
-                    className="input w-full text-sm font-bold text-teal-700 dark:text-teal-400 bg-teal-50/50 dark:bg-teal-950/30 border-teal-300 dark:border-teal-700"
+                    placeholder={isVaiTonKhoSource ? "Nhập số kg mong muốn..." : "VD: 500"}
+                    className={`input w-full text-sm font-bold text-teal-700 dark:text-teal-400 bg-teal-50/50 dark:bg-teal-950/30 ${
+                      isVaiTonKhoSource
+                        ? "border-emerald-500 ring-2 ring-emerald-500/20"
+                        : "border-teal-300 dark:border-teal-700"
+                    }`}
                     value={form.soLuong || ""}
-                    onChange={(e) => setForm({ ...form, soLuong: Number(e.target.value) })}
+                    onChange={(e) => {
+                      autoQtyRef.current = false;
+                      setForm({ ...form, soLuong: Number(e.target.value) });
+                    }}
                   />
+                  {isVaiTonKhoSource && (
+                    <p className="mt-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                      Nhập tự do số kg vải tồn kho cần cộng vào kho thành phẩm.
+                    </p>
+                  )}
                 </div>
                 {mode === "ncc" ? (
                   <div>
@@ -3039,6 +3106,7 @@ function VaiNhapKho({
                       onChange={(e) => handleSelectLoNhuom(e.target.value)}
                     >
                       <option value="">— Chọn lô vải nhuộm (hoặc nhập tay) —</option>
+                      <option value={NGUON_VAI_TON_KHO_VALUE}>📦 Vải tồn kho — Nhập số lượng mong muốn</option>
                       {loNhuomList.map((lo) => {
                         const d = doneNhuomMap[lo.id];
                         const kgTP = Number(d?.kgTP) || Number(lo.so_kg_vai_tp) || 0;
@@ -3052,7 +3120,7 @@ function VaiNhapKho({
                         );
                       })}
                     </select>
-                    {!selectedLoId && (
+                    {selectedLoId === "" && (
                       <input
                         type="text"
                         className="input w-full text-xs font-mono mt-1.5"
@@ -3060,6 +3128,13 @@ function VaiNhapKho({
                         onChange={(e) => setForm({ ...form, maLoNhap: e.target.value })}
                         placeholder="Hoặc nhập mã lô thủ công..."
                       />
+                    )}
+                    {isVaiTonKhoSource && (
+                      <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                        <span>Nguồn: Vải tồn kho</span>
+                        <span>·</span>
+                        <span>Nhập trực tiếp vào kho TP</span>
+                      </div>
                     )}
                   </div>
                 )}
@@ -3081,11 +3156,19 @@ function VaiNhapKho({
                     <b className="font-mono text-sm font-black text-indigo-700">{formatVND(donGiaKhoHienTai)}/kg</b>
                   )}
                 </div>
-                <div>
-                  <span className="text-slate-600">Thành tiền dự kiến:</span>{" "}
-                  <b className="font-mono text-sm font-black text-emerald-700">
-                    {formatVND(Math.round((form.soLuong || 0) * donGiaKhoHienTai))}
-                  </b>
+                <div className="flex flex-wrap items-center gap-4">
+                  <div>
+                    <span className="text-slate-600">Tồn sau nhập dự kiến:</span>{" "}
+                    <b className="font-mono text-sm font-black text-teal-700">
+                      {(Math.round(((Number(vt?.tonKho) || 0) + (Number(form.soLuong) || 0)) * 100) / 100).toLocaleString("vi-VN")} kg
+                    </b>
+                  </div>
+                  <div>
+                    <span className="text-slate-600">Thành tiền dự kiến:</span>{" "}
+                    <b className="font-mono text-sm font-black text-emerald-700">
+                      {formatVND(Math.round((form.soLuong || 0) * donGiaKhoHienTai))}
+                    </b>
+                  </div>
                 </div>
               </div>
               {/* KHỐI 4: THÔNG TIN NGƯỜI THỰC HIỆN & GHI CHÚ */}
@@ -3110,7 +3193,10 @@ function VaiNhapKho({
                       type="text"
                       className="input w-full text-xs"
                       value={form.ghiChu}
-                      onChange={(e) => setForm({ ...form, ghiChu: e.target.value })}
+                      onChange={(e) => {
+                        autoNoteRef.current = false;
+                        setForm({ ...form, ghiChu: e.target.value });
+                      }}
                       placeholder="VD: Nhập lô sợi dệt nhuộm đạt tiêu chuẩn sản xuất..."
                     />
                   </div>
