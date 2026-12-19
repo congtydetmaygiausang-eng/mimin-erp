@@ -35,9 +35,9 @@ import { usePermissionRevision } from "@/lib/use-permission-revision";
 export default function DanhMucDuLieuPage() {
   const { user } = useSession();
   usePermissionRevision();
-  const canViewNhanSu = canView(user?.role, "nhan-su");
-  const canViewKhachHang = canView(user?.role, "khach-hang");
-  const canViewNcc = canView(user?.role, "nha-cung-cap");
+  const canViewNhanSu = canView(user?.role, "nhan-su", user);
+  const canViewKhachHang = canView(user?.role, "khach-hang", user);
+  const canViewNcc = canView(user?.role, "nha-cung-cap", user);
   const { list: dsNhanSu } = useNhanSu();
   const { list: dsKhachHang } = useKhachHang();
   const { list: dsNCC } = useNhaCungCap();
@@ -177,8 +177,8 @@ export default function DanhMucDuLieuPage() {
         ],
       },
     ];
-    return items.filter((item) => canView(user?.role, item.permModule));
-  }, [stats, dsNhanSu, dsKhachHang, dsNCC, dsDoiTac, dsCongNhan, user?.role]);
+    return items.filter((item) => canView(user?.role, item.permModule, user));
+  }, [stats, dsNhanSu, dsKhachHang, dsNCC, dsDoiTac, dsCongNhan, user]);
 
   // Lọc theo search
   const filteredModules = useMemo(() => {

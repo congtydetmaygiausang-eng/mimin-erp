@@ -789,9 +789,9 @@ export function LenhCatListView({
         56,  // Ảnh
         94,  // Mã SP
         88,  // Loại SP
-        106, // Thương Hiệu
-        208, // Lệnh Cắt & Sản Phẩm
-        98,  // Hạn Giao
+        116, // Thương Hiệu
+        204, // Lệnh Cắt & Sản Phẩm
+        112, // Hạn Giao (đủ cho icon lịch + dd/mm/yyyy không đè cột Kế hoạch)
         142, // SL & Tiến độ (gộp Kế hoạch / Cắt / Lỗi + kg vải)
         126, // Người phụ trách
         132, // Trạng Thái + Tiến độ 10 bước
@@ -803,20 +803,20 @@ export function LenhCatListView({
 
     return [
       ...(selectable ? [32] : []), // Checkbox
-      28,  // # STT
-      48,  // Ảnh
-      72,  // Mã SP
-      68,  // Loại SP
-      76,  // Thương Hiệu
-      150, // Lệnh Cắt & Sản Phẩm
-      82,  // Hạn Giao
-      60,  // Kế Hoạch
-      56,  // SL Đạt / Cắt TT
-      66,  // Lỗi / Hụt
-      stage === "may" || stage === "qc" ? 124 : stage === "in-theu" ? 128 : 106, // Người phụ trách
-      stage === "may" ? 118 : stage === "qc" ? 130 : 92,  // Trạng Thái
-      90,  // Màu Sắc
-      stage === "may" || stage === "in-theu" ? 80 : 78,  // In / Thêu
+      30,  // # STT
+      56,  // Ảnh
+      78,  // Mã SP
+      76,  // Loại SP
+      112, // Thương Hiệu
+      160, // Lệnh Cắt & Sản Phẩm
+      108, // Hạn Giao
+      74,  // Kế Hoạch
+      72,  // SL Đạt / Cắt TT
+      74,  // Lỗi / Hụt
+      stage === "may" || stage === "qc" ? 124 : stage === "in-theu" ? 128 : 108, // Người phụ trách
+      stage === "may" ? 118 : stage === "qc" ? 130 : 96,  // Trạng Thái
+      96,  // Màu Sắc
+      stage === "may" || stage === "in-theu" ? 84 : 82,  // In / Thêu
       actionColWidth, // Thao Tác
     ];
   }, [selectable, stage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
@@ -1821,9 +1821,9 @@ export function LenhCatListView({
                       </td>
 
                       {/* CỘT RIÊNG: THƯƠNG HIỆU (Man PJ / Polomimin) */}
-                      <td rowSpan={sharedRowSpan} className="py-2.5 px-1.5 text-center align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-1 text-center align-middle overflow-hidden">
                         {lc.thuongHieu ? (
-                          <BrandLogoBadge thuongHieu={lc.thuongHieu} size="sm" />
+                          <BrandLogoBadge thuongHieu={lc.thuongHieu} size="xs" />
                         ) : (
                           <span className="text-slate-300 font-mono text-xs">---</span>
                         )}
@@ -1858,7 +1858,7 @@ export function LenhCatListView({
                       </td>
 
                       {/* Hạn Giao */}
-                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2.5 text-center align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 px-1.5 text-center align-middle">
                         <div className={`font-medium text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums ${isOverdue ? "text-rose-600 font-bold" : "text-slate-700"}`}>
                           <Calendar className={`w-3.5 h-3.5 ${isOverdue ? "text-rose-500" : "text-slate-400"} shrink-0`} />
                           <DateDisplay value={lc.hanHoanThanh} format="dd/MM/yyyy" />
@@ -1907,7 +1907,7 @@ export function LenhCatListView({
                       ) : (
                         <>
                           {/* Kế Hoạch */}
-                          <td rowSpan={sharedRowSpan} className="py-2.5 px-2.5 text-center align-middle whitespace-nowrap tabular-nums">
+                          <td rowSpan={sharedRowSpan} className="py-2.5 px-1.5 text-center align-middle whitespace-nowrap tabular-nums">
                             <span className="font-mono font-bold text-slate-800 text-sm">
                               {lc.tongSL?.toLocaleString() || "0"}
                             </span>

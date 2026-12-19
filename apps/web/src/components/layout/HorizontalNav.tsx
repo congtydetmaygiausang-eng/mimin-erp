@@ -22,6 +22,8 @@ import GlobalSearch from "@/components/GlobalSearch";
 import { NotificationBell } from "@/components/NotificationBell";
 import { RoleSwitcher } from "@/components/RoleSwitcher";
 import { DemoBanner } from "@/components/DemoBanner";
+import { canView } from "@/lib/permissions";
+import { getModuleForPath } from "@/lib/route-permissions";
 
 type SubItem = { href: string; label: string; icon?: any };
 type NavGroup = {
@@ -140,15 +142,23 @@ export function HorizontalNav() {
 
   useEffect(() => setMounted(true), []);
 
+  const visibleGroups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((it) => {
+      const mod = getModuleForPath(it.href);
+      return !mod || canView(user?.role, mod, user);
+    }),
+  })).filter((g) => g.items.length > 0);
+
   // Auto-detect active group tu pathname
   const activeGroupId = (() => {
-    for (const g of NAV_GROUPS) {
+    for (const g of visibleGroups) {
       if (g.items.some((it) => pathname?.startsWith(it.href))) return g.id;
     }
-    return "tong-quan"; // default
+    return visibleGroups[0]?.id || "tong-quan"; // default
   })();
 
-  const activeGroup = NAV_GROUPS.find((g) => g.id === activeGroupId) || NAV_GROUPS[0];
+  const activeGroup = visibleGroups.find((g) => g.id === activeGroupId) || visibleGroups[0];
 
   return (
     <header className="sticky top-0 z-30 shadow-md bg-[#0a3a46] border-b border-[#0d4a59] flex flex-col">
@@ -203,7 +213,7 @@ export function HorizontalNav() {
 
       {/* === HÀNG 2: MODULES === */}
       <div className="flex items-center gap-2 px-3 sm:px-4 md:px-6 h-14 overflow-x-auto border-b border-[#0d4a59] bg-[#0a3a46]">
-        {NAV_GROUPS.map((g) => {
+        {visibleGroups.map((g) => {
           const Icon = g.icon;
           const active = g.id === activeGroupId;
           return (
@@ -230,7 +240,7 @@ export function HorizontalNav() {
       <div className="bg-[#072f38] border-b border-[#0d4a59]">
         <div className="max-w-full px-3 sm:px-4 md:px-6">
           <div className="flex items-center gap-2 h-12 overflow-x-auto">
-            {activeGroup.items.map((it) => {
+            {(activeGroup?.items || []).map((it) => {
               const active = pathname === it.href || pathname === `${it.href}/` || pathname?.startsWith(`${it.href}/`);
               return (
                 <Link

@@ -39,7 +39,23 @@ import { findUserByEmail, findUserByMaNV } from "./users";
 import { USER_ACCOUNTS_SECURE } from "./user-accounts-secure";
 import { verifyPasswordHash } from "./password-hash";
 import { getModuleForPath } from "./route-permissions";
-import { canView, canCreate, canEdit, canDelete, getAccessibleModules, getDefaultLandingRoute, getEffectivePermissions, isOutsourcePartnerRole, normalizeMatrix, ALL_MODULES, ALL_ROLES, ROLE_LABELS, type Role } from "./permissions";
+import {
+  canView,
+  canCreate,
+  canEdit,
+  canDelete,
+  canManageAttendanceOverride,
+  isPrivilegedFinanceAttendanceUser,
+  getAccessibleModules,
+  getDefaultLandingRoute,
+  getEffectivePermissions,
+  isOutsourcePartnerRole,
+  normalizeMatrix,
+  ALL_MODULES,
+  ALL_ROLES,
+  ROLE_LABELS,
+  type Role,
+} from "./permissions";
 import { isOutsourcePartnerUser, isStageAssignedToUser, shouldFilterByAssignedUser } from "./stage-user-filter";
 import { buildReauthLoginUrl, getSafeRedirectPath, isAuthExpiredError, normalizeApiUrl } from "./auth-reauth";
 
@@ -1031,4 +1047,58 @@ test("doi tac gia cong (printing_partner va sewing_partner) chi thay dung khau p
   assert.equal(isStageAssignedToUser({ nguoiMa: "GC-IN-002", nguoiTen: "Xưởng thêu chị Hạnh" }, printUser), false);
   assert.equal(isStageAssignedToUser({ maXuong: "GC-ALL-01", nguoiTen: "Xưởng may anh Long" }, sewLongUser), true);
   assert.equal(isStageAssignedToUser({ nguoiMa: "NV-016", nguoiTen: "Dương Hoàng Long" }, sewLongUser), false);
+});
+
+test("chi sang@mimin.vn va phi@mimin.vn duoc dieu chinh cham cong, vao lam ho, xem thu chi, bang luong, khach hang", () => {
+  assert.equal(canManageAttendanceOverride({ email: "sang@mimin.vn" }), true);
+  assert.equal(canManageAttendanceOverride({ email: "PHI@MIMIN.VN " }), true);
+  assert.equal(canManageAttendanceOverride({ email: "ly@mimin.vn" }), false);
+  assert.equal(canManageAttendanceOverride({ email: "mrhung@mimin.vn" }), false);
+  assert.equal(canManageAttendanceOverride({ email: "giau@mimin.vn" }), false);
+  assert.equal(canManageAttendanceOverride({ email: "thanh@mimin.vn" }), false);
+  assert.equal(canManageAttendanceOverride(null), false);
+  assert.equal(canManageAttendanceOverride(undefined), false);
+
+  const restrictedMods = ["thu-chi", "bang-luong", "khach-hang"] as const;
+  const sang = { email: "sang@mimin.vn" };
+  const phi = { email: "phi@mimin.vn" };
+  const otherAdmin = { email: "ly@mimin.vn" };
+  const hungAdmin = { email: "mrhung@mimin.vn" };
+
+  for (const mod of restrictedMods) {
+    assert.equal(canView("admin", mod, sang), true);
+    assert.equal(canCreate("admin", mod, sang), true);
+    assert.equal(canEdit("admin", mod, phi), true);
+    assert.equal(canDelete("admin", mod, phi), true);
+
+    // Các tài khoản admin/quản lý khác bị chặn tuyệt đối dù role === "admin"
+    assert.equal(canView("admin", mod, otherAdmin), false);
+    assert.equal(canCreate("admin", mod, hungAdmin), false);
+    assert.equal(canView("admin", mod, null), false);
+
+    // Các role khác cũng không có quyền
+    for (const r of ["planner", "accountant", "warehouse", "sewing", "qc", "finishing", "content", "partner", "cutting"] as const) {
+      assert.equal(canView(r, mod), false);
+      assert.equal(canView(r, mod, otherAdmin), false);
+    }
+  }
+
+  assert.equal(isPrivilegedFinanceAttendanceUser("sang@mimin.vn"), true);
+  assert.equal(isPrivilegedFinanceAttendanceUser("phi@mimin.vn"), true);
+  assert.equal(isPrivilegedFinanceAttendanceUser("ly@mimin.vn"), false);
+
+  // Stale DB/localStorage matrix phải tự động tước 3 phân hệ nhạy cảm khỏi mọi role không phải admin
+  const stale = structuredClone(getEffectivePermissions());
+  (stale.planner as Record<string, string>)["thu-chi"] = "rcud";
+  (stale.planner as Record<string, string>)["khach-hang"] = "rcu";
+  (stale.accountant as Record<string, string>)["bang-luong"] = "rcud";
+  (stale.accountant as Record<string, string>)["thu-chi"] = "rcud";
+  (stale.accountant as Record<string, string>)["khach-hang"] = "r";
+  (stale.warehouse as Record<string, string>)["thu-chi"] = "rcud";
+  const healed = normalizeMatrix(stale);
+  for (const r of ["planner", "accountant", "warehouse", "content", "partner"] as const) {
+    assert.equal(healed[r]["thu-chi"], "");
+    assert.equal(healed[r]["bang-luong"], "");
+    assert.equal(healed[r]["khach-hang"], "");
+  }
 });

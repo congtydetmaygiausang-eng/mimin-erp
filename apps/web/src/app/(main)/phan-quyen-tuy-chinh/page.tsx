@@ -33,6 +33,7 @@ import {
   ROLE_COLORS,
   ALL_ROLES,
   ALL_MODULES,
+  EXECUTIVE_RESTRICTED_MODULES,
   type Role,
   type Module,
 } from "@/lib/permissions";
@@ -124,7 +125,7 @@ export default function PhanQuyenTuyChinhPage() {
   };
   // Toggle 1 action cho 1 role-module cell
   const toggle = (role: Role, mod: Module, action: "r" | "c" | "u" | "d") => {
-    if (role === "admin") return;
+    if (role === "admin" || EXECUTIVE_RESTRICTED_MODULES.has(mod)) return;
     setMatrix((prev) => {
       const current = prev[role]?.[mod] || "";
       const has = current.includes(action);
@@ -138,7 +139,7 @@ export default function PhanQuyenTuyChinhPage() {
   };
   // Toggle all 4 actions cho 1 cell
   const toggleAll = (role: Role, mod: Module) => {
-    if (role === "admin") return;
+    if (role === "admin" || EXECUTIVE_RESTRICTED_MODULES.has(mod)) return;
     setMatrix((prev) => {
       const current = prev[role]?.[mod] || "";
       const next = current === "rcud" ? "" : "rcud";
@@ -153,13 +154,14 @@ export default function PhanQuyenTuyChinhPage() {
   const toggleColumn = (role: Role, action: "r" | "c" | "u" | "d") => {
     if (role === "admin") return;
     setMatrix((prev) => {
-      const allHave = ALL_MODULES.every((m) => (prev[role]?.[m] || "").includes(action));
+      const editableModules = ALL_MODULES.filter((m) => !EXECUTIVE_RESTRICTED_MODULES.has(m));
+      const allHave = editableModules.every((m) => (prev[role]?.[m] || "").includes(action));
       return {
         ...prev,
         [role]: Object.fromEntries(
           ALL_MODULES.map((m) => {
+            if (EXECUTIVE_RESTRICTED_MODULES.has(m)) return [m, ""];
             const cur = prev[role]?.[m] || "";
-            const has = cur.includes(action);
             const next = allHave
               ? cur.replace(action, "")
               : (cur + action).split("").sort().join("");
@@ -172,6 +174,7 @@ export default function PhanQuyenTuyChinhPage() {
   };
   // Toggle 1 action cho tất cả non-admin roles của 1 module (cột theo module)
   const toggleModuleAction = (mod: Module, action: "r" | "c" | "u" | "d") => {
+    if (EXECUTIVE_RESTRICTED_MODULES.has(mod)) return;
     setMatrix((prev) => {
       const nonAdminRoles = ALL_ROLES.filter((r) => r !== "admin");
       const allHave = nonAdminRoles.every((r) => (prev[r]?.[mod] || "").includes(action));
@@ -552,7 +555,8 @@ export default function PhanQuyenTuyChinhPage() {
                       </div>
                     </td>
                     {ALL_ROLES.map((role) => {
-                      const perms = matrix[role]?.[mod] || "";
+                      const isLockedExecMod = role !== "admin" && EXECUTIVE_RESTRICTED_MODULES.has(mod);
+                      const perms = isLockedExecMod ? "" : matrix[role]?.[mod] || "";
                       return (
                         <td key={role} className="p-1 text-center">
                           <div className="flex gap-0.5 justify-center">
@@ -562,13 +566,16 @@ export default function PhanQuyenTuyChinhPage() {
                               return (
                                 <button
                                   key={act}
+                                  disabled={isLockedExecMod}
                                   onClick={() => toggle(role, mod, act)}
                                   className={`w-5 h-5 rounded text-[9px] font-bold transition-all ${
-                                    has
+                                    isLockedExecMod
+                                      ? "bg-slate-100/60 dark:bg-slate-800/40 text-slate-300 cursor-not-allowed opacity-50"
+                                      : has
                                       ? getActionActiveClass(act)
                                       : `bg-slate-100 dark:bg-slate-800 text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700`
                                   }`}
-                                  title={`${meta.label} (${act})`}
+                                  title={isLockedExecMod ? "Khóa bảo mật: chỉ sang@mimin.vn và phi@mimin.vn" : `${meta.label} (${act})`}
                                 >
                                   {has ? meta.letter : "·"}
                                 </button>
@@ -576,13 +583,16 @@ export default function PhanQuyenTuyChinhPage() {
                             })}
                             {/* Quick toggle all */}
                             <button
+                              disabled={isLockedExecMod}
                               onClick={() => toggleAll(role, mod)}
                               className={`w-5 h-5 rounded text-[9px] font-bold transition-all ${
-                                perms === "rcud"
+                                isLockedExecMod
+                                  ? "bg-slate-100/60 dark:bg-slate-800/40 text-slate-300 cursor-not-allowed opacity-50"
+                                  : perms === "rcud"
                                   ? "bg-violet-500 text-white"
                                   : "bg-slate-100 dark:bg-slate-800 text-slate-400 hover:bg-violet-500/20 hover:text-violet-600"
                               }`}
-                              title="Toggle tất cả (rcud)"
+                              title={isLockedExecMod ? "Khóa bảo mật: chỉ sang@mimin.vn và phi@mimin.vn" : "Toggle tất cả (rcud)"}
                             >
                               {perms === "rcud" ? "✓" : "✦"}
                             </button>

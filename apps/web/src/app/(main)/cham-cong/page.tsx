@@ -36,6 +36,7 @@ import {
 import { useChamCong } from "@/lib/use-cham-cong";
 import { NhanSuTabs } from "@/components/nhan-su-tabs";
 import { useSession } from "@/components/session-provider";
+import { canManageAttendanceOverride } from "@/lib/permissions";
 import { USERS } from "@/lib/users";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -147,14 +148,7 @@ export default function ChamCongPage() {
     setHoveredCell(null);
   };
 
-  const isAdmin = Boolean(
-    user?.role === "admin" ||
-    user?.role === "quan_tri" ||
-    user?.role === "giam_doc" ||
-    user?.roles?.includes("admin") ||
-    user?.roles?.includes("quan_tri") ||
-    user?.roles?.includes("giam_doc")
-  );
+  const isAdmin = canManageAttendanceOverride(user);
 
   const days = useMemo(() => getDaysInMonth(monthKey), [monthKey]);
   const monthRecords = useMemo(() => records.filter((record) => record.ngay.startsWith(monthKey)), [records, monthKey]);

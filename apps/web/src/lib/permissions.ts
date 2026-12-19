@@ -88,6 +88,36 @@ export type Module =
   | "thu-chi"
   | "kiem-dem-gia-cong";
 
+export const PRIVILEGED_FINANCE_ATTENDANCE_EMAILS: ReadonlySet<string> = new Set([
+  "sang@mimin.vn",
+  "phi@mimin.vn",
+]);
+
+export const EXECUTIVE_RESTRICTED_MODULES: ReadonlySet<Module> = new Set([
+  "thu-chi",
+  "bang-luong",
+  "khach-hang",
+]);
+
+export type UserEmailInput = { email?: string | null } | string | null | undefined;
+
+export function extractNormalizedUserEmail(userOrEmail?: UserEmailInput): string {
+  if (!userOrEmail) return "";
+  const raw = typeof userOrEmail === "string" ? userOrEmail : userOrEmail.email || "";
+  return String(raw).trim().toLowerCase();
+}
+
+/** Chỉ sang@mimin.vn và phi@mimin.vn được phép xem Thu chi nội bộ, Bảng lương, Danh sách khách hàng. */
+export function isPrivilegedFinanceAttendanceUser(userOrEmail?: UserEmailInput): boolean {
+  const email = extractNormalizedUserEmail(userOrEmail);
+  return email !== "" && PRIVILEGED_FINANCE_ATTENDANCE_EMAILS.has(email);
+}
+
+/** Chỉ sang@mimin.vn và phi@mimin.vn được phép điều chỉnh chấm công / vào làm hộ nhân sự khác. */
+export function canManageAttendanceOverride(userOrEmail?: UserEmailInput): boolean {
+  return isPrivilegedFinanceAttendanceUser(userOrEmail);
+}
+
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "Quản trị viên",
   admin_restricted: "Sản xuất Sợi · Dệt · Nhuộm",
@@ -260,7 +290,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
   planner: {
     "dashboard": "r",
     "lenh-cat": "rcu",
-    "khach-hang": "rcu",
+    "khach-hang": "",
     "ke-hoach-sx": "rcu",
     "nhan-su": "r",
     "kho-vai": "r",
@@ -294,7 +324,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "ban-giao-gia-cong": "r",
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
-    "thu-chi": "rcud",
+    "thu-chi": "",
     "kiem-dem-gia-cong": "r",
   },
   // Warehouse (quản lý kho): CRUD kho, xem các phần liên quan
@@ -328,7 +358,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "audit-log": "",
     "phan-quyen-tuy-chinh": "",
     "danh-muc-sp": "r",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   // Sewing (tổ trưởng may): quản lý tổ may, chấm công, xem lệnh cắt
   sewing: {
@@ -364,7 +394,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "ban-giao-gia-cong": "rcu",
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   // QC (kiểm tra chất lượng): CRUD QC, xem các phần liên quan SX
   qc: {
@@ -400,7 +430,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "ban-giao-gia-cong": "r",
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
-    "thu-chi": "rcud",
+    "thu-chi": "",
     "kiem-dem-gia-cong": "rcu",
   },
   // Finishing (tổ trưởng hoàn thiện): CRUD hoàn thiện, giao hàng
@@ -437,7 +467,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "ban-giao-gia-cong": "rcu",
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
-    "thu-chi": "rcud",
+    "thu-chi": "",
     "kiem-dem-gia-cong": "rcu",
   },
   // Các role sản xuất chi tiết mới thêm
@@ -446,35 +476,35 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "lenh-cat": "r",
     "to-cat": "rcu",
     "cham-cong": "rcu",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   printing: {
     "dashboard": "r",
     "lenh-cat": "r",
     "to-in-theu": "rcu",
     "cham-cong": "rcu",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   buttoning: {
     "dashboard": "r",
     "lenh-cat": "r",
     "to-khuy-nut": "rcu",
     "cham-cong": "rcu",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   ironing: {
     "dashboard": "r",
     "lenh-cat": "r",
     "to-ui": "rcu",
     "cham-cong": "rcu",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   packaging: {
     "dashboard": "r",
     "lenh-cat": "r",
     "to-dong-goi": "rcu",
     "cham-cong": "rcu",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   // Nhân viên từng bộ phận: mặc định chỉ vào đúng khâu phụ trách + Chấm công (admin bật thêm trong Phân quyền tùy chỉnh nếu cần)
   cutting_staff: {
@@ -501,7 +531,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
   accountant: {
     "dashboard": "r",
     "lenh-cat": "r",
-    "khach-hang": "r",
+    "khach-hang": "",
     "ke-hoach-sx": "r",
     "nhan-su": "r",
     "kho-vai": "r",
@@ -514,7 +544,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "hoan-thien": "r",
     "giao-hang": "r",
     "cham-cong": "rcu",
-    "bang-luong": "rcu",
+    "bang-luong": "",
     "nha-cung-cap": "rcu",
     "cong-no-tong": "rcu",
     "gia-cong-ngoai": "rcu",
@@ -533,14 +563,14 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "ban-giao-gia-cong": "r",
     "san-luong-gia-cong": "r",
     "tien-cong-gia-cong": "r",
-    "thu-chi": "rcud",
+    "thu-chi": "",
     "kiem-dem-gia-cong": "r",
   },
   // Content (Content / Media): CRUD danh mục SP, xem đơn hàng + sản xuất để chụp ảnh, báo cáo marketing
   content: {
     "dashboard": "r",
     "lenh-cat": "r",
-    "khach-hang": "r",
+    "khach-hang": "",
     "ke-hoach-sx": "r",
     "nhan-su": "",
     "kho-vai": "",
@@ -572,7 +602,7 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
     "ban-giao-gia-cong": "",
     "san-luong-gia-cong": "",
     "tien-cong-gia-cong": "",
-    "thu-chi": "rcud",
+    "thu-chi": "",
   },
   // Partner (đối tác gia công may): CHỈ thấy phiếu giao cho mình - dùng cho 20 NCC
   partner: {
@@ -666,7 +696,7 @@ const ADDITIONAL_PERMISSIONS: Partial<Record<Role, Partial<Record<Module, string
   content: { "tin-nhan": "rcu", "workspace": "r" },
   partner: {
     "dashboard": "r", "dat-ncc-phu-lieu": "ru", "cong-no-cong-doan": "r", "cham-cong": "ru",
-    "bang-luong": "r", "hoa-don": "r", "tin-nhan": "ru", "workspace": "r",
+    "hoa-don": "r", "tin-nhan": "ru", "workspace": "r",
   },
   workshop_customer: { "hoa-don": "r", "tin-nhan": "r", "workspace": "r" },
   buyer_customer: { "hoa-don": "r", "tin-nhan": "r", "workspace": "r" },
@@ -839,6 +869,15 @@ function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
     }
   }
 
+  // Khóa 3 phân hệ tài chính/nhạy cảm ("thu-chi", "bang-luong", "khach-hang") khỏi toàn bộ role không phải admin;
+  // với admin cũng chỉ sang@mimin.vn và phi@mimin.vn được truy cập ở lớp kiểm tra user.
+  (Object.keys(base) as Role[]).forEach((role) => {
+    if (role === "admin") return;
+    EXECUTIVE_RESTRICTED_MODULES.forEach((mod) => {
+      base[role][mod] = "";
+    });
+  });
+
   return base;
 }
 
@@ -959,8 +998,16 @@ export function resetCustomMatrix(): void {
   window.dispatchEvent(new Event(PERMISSION_MATRIX_CHANGED_EVENT));
 }
 
-export function can(role: Role | string | undefined, module: Module, action: Action): boolean {
+export function can(
+  role: Role | string | undefined,
+  module: Module,
+  action: Action,
+  userOrEmail?: UserEmailInput,
+): boolean {
   if (!role) return false;
+  if (EXECUTIVE_RESTRICTED_MODULES.has(module) && userOrEmail !== undefined) {
+    if (!isPrivilegedFinanceAttendanceUser(userOrEmail)) return false;
+  }
   const matrix = getEffectivePermissions();
   const r = matrix[role as Role];
   if (!r) return false;
@@ -974,17 +1021,21 @@ export function can(role: Role | string | undefined, module: Module, action: Act
   }
 }
 
-export const canView = (role: Role | string | undefined, mod: Module) => can(role, mod, "view");
-export const canCreate = (role: Role | string | undefined, mod: Module) => can(role, mod, "create");
-export const canEdit = (role: Role | string | undefined, mod: Module) => can(role, mod, "edit");
-export const canDelete = (role: Role | string | undefined, mod: Module) => can(role, mod, "delete");
+export const canView = (role: Role | string | undefined, mod: Module, userOrEmail?: UserEmailInput) =>
+  can(role, mod, "view", userOrEmail);
+export const canCreate = (role: Role | string | undefined, mod: Module, userOrEmail?: UserEmailInput) =>
+  can(role, mod, "create", userOrEmail);
+export const canEdit = (role: Role | string | undefined, mod: Module, userOrEmail?: UserEmailInput) =>
+  can(role, mod, "edit", userOrEmail);
+export const canDelete = (role: Role | string | undefined, mod: Module, userOrEmail?: UserEmailInput) =>
+  can(role, mod, "delete", userOrEmail);
 
-export function getAccessibleModules(role: Role | string | undefined): Module[] {
+export function getAccessibleModules(role: Role | string | undefined, userOrEmail?: UserEmailInput): Module[] {
   if (!role) return [];
   const matrix = getEffectivePermissions();
   const r = matrix[role as Role];
   if (!r) return [];
-  return (Object.keys(r) as Module[]).filter((m) => can(role, m, "view"));
+  return (Object.keys(r) as Module[]).filter((m) => can(role, m, "view", userOrEmail));
 }
 
 export function getFullMatrix(): Record<Role, Partial<Record<Module, string>>> {

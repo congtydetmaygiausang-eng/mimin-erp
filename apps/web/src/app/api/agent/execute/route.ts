@@ -62,11 +62,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Check action type
+    // Check action type (kèm email để siết 3 phân hệ thu-chi/bang-luong/khach-hang)
+    const callerUser = { email: auth.caller.email };
     let hasPerm = false;
-    if (action === "createLenhCat" || action === "nhapKho" || action === "xuatKho" || action === "themSanPham") hasPerm = canCreate(role, moduleCheck);
-    else if (action === "updateCongDoan" || action === "approvePhieu" || action === "suaLenhCat") hasPerm = canEdit(role, moduleCheck);
-    else if (action === "deletePhieu") hasPerm = canDelete(role, moduleCheck);
+    if (action === "createLenhCat" || action === "nhapKho" || action === "xuatKho" || action === "themSanPham") hasPerm = canCreate(role, moduleCheck, callerUser);
+    else if (action === "updateCongDoan" || action === "approvePhieu" || action === "suaLenhCat") hasPerm = canEdit(role, moduleCheck, callerUser);
+    else if (action === "deletePhieu") hasPerm = canDelete(role, moduleCheck, callerUser);
 
     if (!hasPerm) {
       return NextResponse.json(

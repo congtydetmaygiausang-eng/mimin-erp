@@ -28,7 +28,8 @@ import {
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { type CanhBao, type MucDoCanhBao, type LoaiCanhBao } from "@/lib/canh-bao-engine";
-import type { Module } from "@/lib/permissions";
+import { canView, type Module } from "@/lib/permissions";
+import { getModuleForPath } from "@/lib/route-permissions";
 import { useNotification } from "@/lib/notification-store";
 import { useRealtimeAlerts } from "@/lib/use-realtime-alerts";
 import { useUserNotifications } from "@/lib/use-user-notifications";
@@ -196,6 +197,16 @@ export function NotificationBell() {
     // Gộp và loại trùng ID
     const mergedMap = new Map<string, UnifiedNotification>();
     for (const item of [...engineNotis, ...storedUserNotis, ...liveDbNotis]) {
+      const targetModule =
+        item.module ||
+        (item.loai === "thu-chi"
+          ? "thu-chi"
+          : item.lienKet
+            ? getModuleForPath(item.lienKet) || undefined
+            : undefined);
+      if (targetModule && !canView(user?.role, targetModule, user)) {
+        continue;
+      }
       mergedMap.set(item.id, item);
     }
 
@@ -207,7 +218,7 @@ export function NotificationBell() {
       }
       return new Date(b.thoiGian).getTime() - new Date(a.thoiGian).getTime();
     });
-  }, [canhBaos, userNotis, dbNotifications, readIds]);
+  }, [canhBaos, userNotis, dbNotifications, readIds, user]);
 
   // Thống kê phân loại
   const unreadList = useMemo(() => allNotifications.filter((n) => !n.daDoc), [allNotifications]);

@@ -1,10 +1,20 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { mavisOrchestrator } from "@/lib/ai/mavis-orchestrator";
+import { requireAuth } from "@/lib/api-auth";
+import { isPrivilegedFinanceAttendanceUser } from "@/lib/permissions";
 
 export async function POST(
-  req: Request,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireAuth(req);
+  if (!auth.ok) return auth.response;
+  if (!isPrivilegedFinanceAttendanceUser(auth.caller.email)) {
+    return NextResponse.json(
+      { ok: false, error: "Chỉ sang@mimin.vn hoặc phi@mimin.vn mới được duyệt đề nghị chi." },
+      { status: 403 }
+    );
+  }
   try {
     const { id } = await context.params;
     const body = (await req.json().catch(() => ({}))) as {

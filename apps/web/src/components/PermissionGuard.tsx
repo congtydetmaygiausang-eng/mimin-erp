@@ -28,8 +28,8 @@ export function PermissionGuard({
   const permissionRevision = usePermissionRevision();
 
   useEffect(() => {
-    setAllowed(can(role, module, action));
-  }, [role, module, action, permissionRevision]);
+    setAllowed(can(role, module, action, user));
+  }, [role, user, module, action, permissionRevision]);
 
   if (allowed === null) return null; // Wait for hydration
 
@@ -71,11 +71,11 @@ export function usePermission() {
   usePermissionRevision();
   const role = user?.role;
   return {
-    can: (mod: Module, act: Action) => can(role, mod, act),
-    canView: (mod: Module) => can(role, mod, "view"),
-    canCreate: (mod: Module) => can(role, mod, "create"),
-    canEdit: (mod: Module) => can(role, mod, "edit"),
-    canDelete: (mod: Module) => can(role, mod, "delete"),
+    can: (mod: Module, act: Action) => can(role, mod, act, user),
+    canView: (mod: Module) => can(role, mod, "view", user),
+    canCreate: (mod: Module) => can(role, mod, "create", user),
+    canEdit: (mod: Module) => can(role, mod, "edit", user),
+    canDelete: (mod: Module) => can(role, mod, "delete", user),
     role,
   };
 }
