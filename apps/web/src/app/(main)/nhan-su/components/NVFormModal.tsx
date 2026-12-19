@@ -12,7 +12,9 @@ import type { NhanSuExt } from "../data";
 import { ImagePreviewModal } from "./ImagePreviewModal";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import {
+  formatPieceRateStartDateLabel,
   isGapXepOrUiPosition,
+  normalizeIsoDateOnly,
   parseEmployeePieceRateConfig,
   serializeEmployeePieceRateConfig,
   PRODUCT_TYPE_DEFS,
@@ -100,6 +102,22 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
         [stage]: { aoTron: price, aoTru: price, boTron: price, boTru: price },
       };
       setForm((f) => ({ ...f, donGiaSP: serializeEmployeePieceRateConfig(next) }));
+      return next;
+    });
+  };
+
+  const handlePieceRateStartDateChange = (rawDate: string) => {
+    const normalized = normalizeIsoDateOnly(rawDate);
+    setPieceRates((prev) => {
+      const next: EmployeePieceRateConfig = {
+        ...prev,
+        pieceRateStartDate: normalized,
+      };
+      setForm((f) => ({
+        ...f,
+        donGiaSP: serializeEmployeePieceRateConfig(next),
+        loaiLuong: "Sản phẩm",
+      }));
       return next;
     });
   };
@@ -315,7 +333,11 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
                   setForm({
                     ...form,
                     chucVu: nextChucVu,
-                    ...(nextIsPiece ? { luongCB: 0, luongCung: 0, loaiLuong: "Sản phẩm" } : {}),
+                    ...(nextIsPiece
+                      ? pieceRates.pieceRateStartDate
+                        ? { loaiLuong: "Sản phẩm" }
+                        : { luongCB: 0, luongCung: 0, loaiLuong: "Sản phẩm" }
+                      : {}),
                   });
                 }}
                 placeholder="Công nhân / Gấp Xếp / Nhân viên Ủi..."
@@ -415,10 +437,12 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
                     Bảng Đơn Giá Lương Sản Phẩm (Gấp xếp &amp; Nhân viên Ủi)
                   </div>
                   <p className="text-[11.5px] text-teal-700 dark:text-teal-300 mt-0.5">
-                    Nhân sự Gấp xếp / Ủi tính lương theo sản lượng báo cáo công việc mỗi ngày, không tính lương tháng.
+                    {pieceRates.pieceRateStartDate
+                      ? `Từ ${formatPieceRateStartDateLabel(pieceRates.pieceRateStartDate)} trở đi tính lương sản phẩm theo báo cáo công việc (không tính OT giờ).`
+                      : "Nhân sự Gấp xếp / Ủi tính lương theo sản lượng báo cáo công việc mỗi ngày, không tính lương tháng."}
                   </p>
                 </div>
-                {(form.luongCB || form.luongCung || 0) > 0 && (
+                {(form.luongCB || form.luongCung || 0) > 0 && !pieceRates.pieceRateStartDate && (
                   <button
                     type="button"
                     onClick={() => setForm({ ...form, luongCB: 0, luongCung: 0, loaiLuong: "Sản phẩm" })}
@@ -426,6 +450,54 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
                   >
                     Đặt lương CB về 0 đ
                   </button>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-teal-200/80 dark:border-teal-800/70 bg-white/85 dark:bg-slate-900/70 p-3 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="flex-1">
+                    <label className="text-[11.5px] font-bold text-teal-900 dark:text-teal-200 block">
+                      Ngày bắt đầu áp dụng lương SP (tùy chọn khi chuyển đổi giữa tháng)
+                    </label>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      Để trống nếu ăn lương SP cả tháng. Nhập mốc ngày nếu trước đó vẫn ăn lương tháng.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      type="date"
+                      value={pieceRates.pieceRateStartDate || ""}
+                      onChange={(e) => handlePieceRateStartDateChange(e.target.value)}
+                      className="px-3 py-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:ring-2 focus:ring-teal-500"
+                    />
+                    {pieceRates.pieceRateStartDate && (
+                      <button
+                        type="button"
+                        onClick={() => handlePieceRateStartDateChange("")}
+                        className="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        Xóa mốc
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {pieceRates.pieceRateStartDate && (
+                  <div className="text-[11px] rounded-lg px-2.5 py-1.5 bg-sky-50/90 dark:bg-sky-950/40 border border-sky-200/80 dark:border-sky-800/70 text-sky-900 dark:text-sky-200 space-y-0.5">
+                    {(form.luongCB || form.luongCung || 0) > 0 ? (
+                      <>
+                        <div>
+                          • Trước <strong>{formatPieceRateStartDateLabel(pieceRates.pieceRateStartDate)}</strong>: tính lương tháng (<strong>{Number(form.luongCB ?? form.luongCung ?? 0).toLocaleString("vi-VN")} đ/tháng</strong>) + OT phát sinh trước mốc.
+                        </div>
+                        <div>
+                          • Từ <strong>{formatPieceRateStartDateLabel(pieceRates.pieceRateStartDate)}</strong> trở đi: tính 100% lương SP từ báo cáo công việc, <strong>không tính OT theo giờ</strong>.
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-amber-800 dark:text-amber-300 font-medium">
+                        Lưu ý: Lương cơ bản đang là 0 đ. Hãy nhập mức lương tháng cũ vào ô &ldquo;Lương cơ bản (đ/tháng)&rdquo; (VD: 8000000) để hệ thống tự tính những ngày trước {formatPieceRateStartDateLabel(pieceRates.pieceRateStartDate)}.
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 

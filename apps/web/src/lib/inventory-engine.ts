@@ -601,11 +601,15 @@ export function broadcastKhoGlobalChange(
   } catch {}
 }
 
-export async function syncInventoryWithSupabase(): Promise<void> {
-  if (!isSupabaseEnabled || !supabase) return;
+export async function syncInventoryWithSupabase(options?: {
+  client?: KhoMutationClient | null;
+}): Promise<void> {
+  const db = options?.client ?? supabase;
+  if (!options?.client && !isSupabaseEnabled) return;
+  if (!db) return;
   try {
     // 2026-08-08 - Fix 404: bang kho co the chua ton tai, query khong crash
-    const { data, error } = await supabase!
+    const { data, error } = await db
       .from("kho")
       .select("sku, ten_vt, loai, loai_chi_tiet, mau_sac, dvt, don_gia, ton_kho, ton_toi_thieu, so_cay_nhap, ton_cay, ty_le_hao_hut, kho, ghi_chu")
       .eq("loai", KHO_VAI_LOAI);
@@ -622,15 +626,26 @@ export async function syncInventoryWithSupabase(): Promise<void> {
       const deletedSet = new Set(readDeletedVaiSkus());
       const remoteInventory: Record<string, KhoVai> = {};
       (data as KhoSupabaseRow[]).forEach((row) => {
-        if (deletedSet.has(String(row.sku || "").trim().toUpperCase())) return;
-        const staticFallback = KHO_VAI.find((item) => item.maVT === row.sku);
-        remoteInventory[row.sku] = fromSupabaseKhoRow(
-          row,
-          current[row.sku] || staticFallback
+        const cleanSku = String(row.sku || "").trim();
+        if (!cleanSku) return;
+        const upperSku = cleanSku.toUpperCase();
+        // Supabase là nguồn chính: nếu mã vải đang tồn tại thật trên DB (kể cả vừa được
+        // máy khác tạo lại sau khi xóa), gỡ khỏi danh sách xóa cục bộ để mọi máy đồng bộ giống nhau.
+        if (deletedSet.has(upperSku)) {
+          removeDeletedVaiSku(cleanSku);
+          deletedSet.delete(upperSku);
+        }
+        const staticFallback = KHO_VAI.find((item) => item.maVT === cleanSku);
+        remoteInventory[cleanSku] = fromSupabaseKhoRow(
+          { ...row, sku: cleanSku },
+          current[cleanSku] || staticFallback
         );
       });
       // Kể cả khi Supabase trả về mảng rỗng vẫn phải xoá cache cũ trên máy.
       localStorage.setItem(TON_KHO_KEY, JSON.stringify(remoteInventory));
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(new CustomEvent(KHO_VAI_LOCAL_UPDATED_EVENT));
+      }
     }
   } catch (err) {
     console.warn("[inventory] Sync error (silent):", err);
@@ -711,7 +726,12 @@ export function getAllInventory(): KhoVai[] {
 }
 
 export function getInventoryByMaVT(maVT: string): KhoVai | undefined {
-  return getInventory()[maVT];
+  const inv = getInventory();
+  if (inv[maVT]) return inv[maVT];
+  const targetUpper = String(maVT || "").trim().toUpperCase();
+  if (!targetUpper) return undefined;
+  const matchedKey = Object.keys(inv).find((k) => k.trim().toUpperCase() === targetUpper);
+  return matchedKey ? inv[matchedKey] : undefined;
 }
 
 export function truTonKho(phieu: PhieuWorkflow, user: any): TruTonKhoResult[] {
@@ -789,15 +809,19 @@ export function nhapKho(
   }
 ): TruTonKhoResult {
   const inv = getInventory();
-  const v = inv[maVT];
-  if (!v) {
+  const targetUpper = String(maVT || "").trim().toUpperCase();
+  const matchedKey = inv[maVT]
+    ? maVT
+    : Object.keys(inv).find((k) => k.trim().toUpperCase() === targetUpper);
+  const v = matchedKey ? inv[matchedKey] : undefined;
+  if (!v || !matchedKey) {
     return { ok: false, message: `Vải ${maVT} không có trong kho` };
   }
   const tonKhoTruoc = v.tonKho;
   const tonKhoSau = round(tonKhoTruoc + soLuong, 2);
   // Cập nhật đơn giá nếu có truyền vào (giúp đồng bộ giá mới nhất từ NCC)
   const donGiaMoi = options?.donGia ?? v.donGia;
-  inv[maVT] = { ...v, tonKho: tonKhoSau, donGia: donGiaMoi };
+  inv[matchedKey] = { ...v, tonKho: tonKhoSau, donGia: donGiaMoi };
   saveInventory(inv);
 
   // Build mô tả audit log đầy đủ hơn

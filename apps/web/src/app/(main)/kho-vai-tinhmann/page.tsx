@@ -2902,6 +2902,8 @@ function VaiNhapKho({
       tonKhoHienTai: vt?.tonKho || 0,
     });
 
+    const prevTonKho = Number(vt.tonKho) || 0;
+    const prevDonGia = Number(vt.donGia) || 0;
     const r = nhapKho(maVT, form.soLuong, user, ghiChuClean, {
       ngay: form.ngay,
       donGia: donGiaKhoHienTai,
@@ -2917,27 +2919,37 @@ function VaiNhapKho({
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error || "Không xác định");
           console.warn("Chưa đồng bộ Supabase:", error);
-          toast.warning(`Đã lưu cục bộ nhưng chưa đồng bộ lên Supabase: ${msg}`);
+          updateVaiInfo(maVT, { tonKho: prevTonKho, donGia: prevDonGia }, { skipRemoteSync: true });
+          toast.error(`Chưa lưu được tồn kho lên Supabase: ${msg}`);
+          return;
         }
       }
 
-      try {
-        await themGiaoDich({
-          ngay: form.ngay,
-          loai: "NHAP",
-          loaiKho: "vai",
-          maVT: vt.maVT,
-          tenVT: vt.tenVT,
-          soLuong: form.soLuong,
-          donVi: "kg",
-          donGia: donGiaKhoHienTai,
-          thanhTien: thanhTienNhap,
-          nguonNhap: nguonNhapFinal,
-          nguoiThucHien: form.nguoiThucHien,
-          ghiChu: ghiChuClean,
-        });
-      } catch (e) {
-        console.warn("Lưu giao dịch Supabase:", e);
+      const savedTx = await themGiaoDich({
+        ngay: form.ngay,
+        loai: "NHAP",
+        loaiKho: "vai",
+        maVT: vt.maVT,
+        tenVT: vt.tenVT,
+        soLuong: form.soLuong,
+        donVi: "kg",
+        donGia: donGiaKhoHienTai,
+        thanhTien: thanhTienNhap,
+        nguonNhap: nguonNhapFinal,
+        nguoiThucHien: form.nguoiThucHien,
+        ghiChu: ghiChuClean,
+      });
+
+      if (!savedTx) {
+        // Hoàn tác tồn kho nếu giao dịch lịch sử bị Supabase từ chối để tránh lệch giữa bảng kho và sổ giao dịch
+        updateVaiInfo(maVT, { tonKho: prevTonKho, donGia: prevDonGia }, { skipRemoteSync: true });
+        const reverted = getInventoryByMaVT(maVT);
+        if (reverted) {
+          await upsertInventoryItem(reverted).catch((err) =>
+            console.warn("Hoàn tác tồn kho trên Supabase thất bại:", err)
+          );
+        }
+        return;
       }
 
       toast.success(`✅ Đã nhập ${form.soLuong.toLocaleString()} kg vải "${vt.tenVT}" vào kho thành phẩm!`);

@@ -29,6 +29,8 @@ import {
   formatEmployeePieceRateSummary,
   hasDetailedPieceRates,
   isGapXepOrUiPosition,
+  normalizeIsoDateOnly,
+  parseEmployeePieceRateConfig,
   tinhLuongSanPhamTuBaoCao,
   type PieceRateSalaryLine,
 } from "./piece-rate-pricing";
@@ -167,6 +169,10 @@ export interface BangLuongNV {
   luongCung: number;        // Lương cơ bản tháng (mức chuẩn 28 công)
   isLuongSP: boolean;      // true = lương sản phẩm, false = lương theo ngày công
   isLuongSanPhamTuBaoCao?: boolean;
+  pieceRateStartDate?: string;
+  ngayCongLuongThangTruocSP?: number;
+  tienLuongThangTruocSP?: number;
+  tienLuongSP?: number;
   chiTietLuongSP?: PieceRateSalaryLine[];
   soBaoCaoCongViec?: number;
   soBaoCaoDaDuyet?: number;
@@ -241,6 +247,7 @@ export interface NhanSuLuongInput {
   donGia?: number;
   donGiaSP?: string;
   luongCung?: number;
+  pieceRateStartDate?: string;
   ghiChu?: string;
 }
 
@@ -268,6 +275,9 @@ export function tinhBangLuongThang(
   const startDate = new Date(nam, thang - 1, 1);
   const endDate = new Date(nam, thang, 0, 23, 59, 59);
   const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
+  const lastDayNum = new Date(nam, thang, 0).getDate();
+  const monthStartIso = `${monthPrefix}-01`;
+  const monthEndIso = `${monthPrefix}-${String(lastDayNum).padStart(2, "0")}`;
   const monthAttendanceRecords = (chamCongRecords || []).filter(
     (r) => typeof r.ngay === "string" && r.ngay.startsWith(monthPrefix)
   );
@@ -298,17 +308,33 @@ export function tinhBangLuongThang(
 
   for (const nv of empList) {
     const isPieceRole = isGapXepOrUiPosition(nv.chucVu, nv.boPhan);
-
-    // Chức vụ Gấp xếp / Nhân viên Ủi luôn tính lương theo sản phẩm, KHÔNG tính lương tháng
-    const luongCung = isPieceRole
-      ? 0
-      : nv.luongCung !== undefined
-        ? nv.luongCung
+    const parsedPieceCfg = parseEmployeePieceRateConfig(nv.donGiaSP);
+    const pieceRateStartDate = normalizeIsoDateOnly(
+      nv.pieceRateStartDate ?? parsedPieceCfg.pieceRateStartDate
+    );
+    const rawLuongCung =
+      nv.luongCung !== undefined
+        ? Number(nv.luongCung) || 0
         : (LUONG_CUNG_DEFAULT[nv.boPhan] || 0);
-    const isLuongSP = isPieceRole || luongCung === 0;
 
-    // Lấy báo cáo công việc sản lượng hằng ngày trong tháng (nếu có)
-    const reportSalary = isPieceRole
+    const isFullMonthBeforePieceRate = Boolean(
+      isPieceRole && pieceRateStartDate && pieceRateStartDate > monthEndIso
+    );
+    const isHybridTransitionMonth = Boolean(
+      isPieceRole &&
+        pieceRateStartDate &&
+        pieceRateStartDate > monthStartIso &&
+        pieceRateStartDate <= monthEndIso
+    );
+    const isPieceActiveInMonth = Boolean(isPieceRole && !isFullMonthBeforePieceRate);
+
+    // Chức vụ Gấp xếp / Nhân viên Ủi khi đã áp dụng lương SP cả tháng thì không tính lương tháng;
+    // riêng tháng chuyển đổi giữa tháng hoặc tháng trước mốc thì giữ nguyên lương cơ bản cũ để tính phần ngày công trước mốc.
+    const luongCung = isPieceActiveInMonth && !isHybridTransitionMonth ? 0 : rawLuongCung;
+    const isLuongSP = isPieceActiveInMonth || luongCung === 0;
+
+    // Lấy báo cáo công việc sản lượng hằng ngày trong tháng (chỉ tính từ pieceRateStartDate trở đi nếu có mốc chuyển)
+    const reportSalary = isPieceActiveInMonth
       ? tinhLuongSanPhamTuBaoCao({
           maNV: nv.ma,
           donGiaSP: nv.donGiaSP,
@@ -316,13 +342,15 @@ export function tinhBangLuongThang(
           thang,
           nam,
           baoCaoRecords,
+          startDate: pieceRateStartDate,
         })
       : null;
 
     const hasDetailedRates = hasDetailedPieceRates(nv.donGiaSP);
-    const donGiaHienThi = isPieceRole && (hasDetailedRates || Boolean(nv.donGiaSP))
-      ? formatEmployeePieceRateSummary(nv.donGiaSP, { chucVu: nv.chucVu, boPhan: nv.boPhan })
-      : undefined;
+    const donGiaHienThi =
+      isPieceActiveInMonth && (hasDetailedRates || Boolean(nv.donGiaSP))
+        ? formatEmployeePieceRateSummary(nv.donGiaSP, { chucVu: nv.chucVu, boPhan: nv.boPhan })
+        : undefined;
 
     // Lấy đơn giá đại diện (bình quân thực tế từ báo cáo nếu có, hoặc đơn giá cài đặt)
     let donGia = reportSalary?.effectiveUnitPrice || nv.donGia || 0;
@@ -341,6 +369,27 @@ export function tinhBangLuongThang(
     const ngayCongHuongLuong = ngayCongThucTe + (attSummary.ngayPhep || 0) + ngayChuNhatNghi;
     const tyLeNgayCong = tinhPhanTramNgayCong(ngayCongHuongLuong, ngayCongChuan);
 
+    // Khi chuyển sang ăn lương SP (từ pieceRateStartDate trở đi), KHÔNG tính tăng ca theo giờ;
+    // riêng những ngày trước mốc chuyển (giai đoạn ăn lương tháng) vẫn tính tăng ca theo mức lương cơ bản cũ.
+    const preTransitionAttendance = isHybridTransitionMonth && pieceRateStartDate
+      ? myAttendance.filter((r) => r.ngay.slice(0, 10) < pieceRateStartDate)
+      : isPieceActiveInMonth
+        ? []
+        : myAttendance;
+    const preAttSummary = isHybridTransitionMonth
+      ? tongHopChamCong(preTransitionAttendance)
+      : attSummary;
+    const preNgayChuNhatNghi = isHybridTransitionMonth
+      ? tinhBuCongChuNhatNghi(nam, thang, preTransitionAttendance, preAttSummary)
+      : ngayChuNhatNghi;
+    const ngayCongLuongThangTruocSP = isHybridTransitionMonth
+      ? preAttSummary.ngayCong + (preAttSummary.ngayPhep || 0) + preNgayChuNhatNghi
+      : 0;
+    const tienLuongThangTruocSP =
+      isHybridTransitionMonth && rawLuongCung > 0 && preTransitionAttendance.length > 0
+        ? Math.round(tinhLuongTheoNgayCong(rawLuongCung, ngayCongLuongThangTruocSP, ngayCongChuan))
+        : 0;
+
     // Lấy tasks của NV trong tháng (kết hợp báo cáo công việc hằng ngày cho Gấp xếp / Ủi)
     const myTasks = tasksTrongThang.filter((t) =>
       t.nguoiNhan === nv.ma ||
@@ -352,11 +401,11 @@ export function tinhBangLuongThang(
     const taskQtyDat = myTasks.reduce((s, t) => s + (t.soLuongDat || 0), 0);
     const taskQtyLoi = myTasks.reduce((s, t) => s + (t.soLuongLoi || 0), 0);
 
-    const useWorkReportPieceSalary = Boolean(isPieceRole && reportSalary && reportSalary.hasReports);
-    const soLuongGiao = useWorkReportPieceSalary ? reportSalary!.tongSanLuong : taskQtyGiao;
-    const soLuongDat = useWorkReportPieceSalary ? reportSalary!.tongSanLuong : taskQtyDat;
-    const soLuongLoi = useWorkReportPieceSalary ? reportSalary!.tongLoi : taskQtyLoi;
-    const soLuongVuot = useWorkReportPieceSalary ? 0 : Math.max(0, soLuongDat - soLuongGiao);
+    const useWorkReportPieceSalary = Boolean(isPieceActiveInMonth && reportSalary && reportSalary.hasReports);
+    const soLuongGiao = useWorkReportPieceSalary ? reportSalary!.tongSanLuong : (isPieceActiveInMonth ? 0 : taskQtyGiao);
+    const soLuongDat = useWorkReportPieceSalary ? reportSalary!.tongSanLuong : (isPieceActiveInMonth ? 0 : taskQtyDat);
+    const soLuongLoi = useWorkReportPieceSalary ? reportSalary!.tongLoi : (isPieceActiveInMonth ? 0 : taskQtyLoi);
+    const soLuongVuot = useWorkReportPieceSalary || isPieceActiveInMonth ? 0 : Math.max(0, soLuongDat - soLuongGiao);
 
     // Phạt trễ hạn: task có deadline < ngayHoanThanh (nếu có)
     let phatTreHan = 0;
@@ -381,38 +430,50 @@ export function tinhBangLuongThang(
 
     // Tính tiền tăng ca:
     // Cơ sở 28 ngày công / 1 tháng, mỗi ngày 8.5 tiếng làm việc chuẩn = 238 giờ chuẩn; hệ số ×1.5 từ T11/2026 trở đi.
-    // Nếu là công nhân hưởng lương SP (luongCung = 0), lấy mức sàn cơ sở 7.000.000đ (hoặc theo bộ phận) để tính đơn giá giờ tăng ca
+    // Khi đã chuyển sang ăn lương SP (isPieceActiveInMonth && !isHybridTransitionMonth) -> không tính tăng ca giờ (0h / 0đ).
+    // Trong tháng chuyển đổi giữa tháng -> chỉ tính giờ OT của những ngày trước pieceRateStartDate theo lương cơ bản cũ.
     const luongCoBanTinhTangCa = (luongCung && luongCung > 0)
       ? luongCung
       : (LUONG_CUNG_DEFAULT[nv.boPhan] || 7_000_000);
     const heSoTangCa = getHeSoTangCa(thang, nam);
-    const donGiaGioTangCa = tinhDonGiaGio(
-      luongCoBanTinhTangCa,
-      ngayCongChuan,
-      CHUAN_GIO_LAM_MOI_NGAY,
-      heSoTangCa
-    );
-    const gioTangCa = attSummary.gioTangCa || 0;
-    const tienTangCa = tinhTienTangCa(
-      gioTangCa,
-      luongCoBanTinhTangCa,
-      ngayCongChuan,
-      CHUAN_GIO_LAM_MOI_NGAY,
-      heSoTangCa
-    );
+    const donGiaGioTangCa = isPieceActiveInMonth && !isHybridTransitionMonth
+      ? 0
+      : tinhDonGiaGio(
+          luongCoBanTinhTangCa,
+          ngayCongChuan,
+          CHUAN_GIO_LAM_MOI_NGAY,
+          heSoTangCa
+        );
+    const gioTangCa = isPieceActiveInMonth
+      ? (isHybridTransitionMonth ? (preAttSummary.gioTangCa || 0) : 0)
+      : (attSummary.gioTangCa || 0);
+    const tienTangCa = gioTangCa > 0
+      ? tinhTienTangCa(
+          gioTangCa,
+          luongCoBanTinhTangCa,
+          ngayCongChuan,
+          CHUAN_GIO_LAM_MOI_NGAY,
+          heSoTangCa
+        )
+      : 0;
 
     // Tính tiền công & thực nhận (Tiền tăng ca được cộng thêm vào bảng lương)
+    const tienLuongSP = useWorkReportPieceSalary && reportSalary ? Math.round(reportSalary.tongTienCong) : 0;
     let tienCong = 0;
     let phatLoi = 0;
     let thuongVuot = 0;
     let thucNhan = 0;
 
     if (useWorkReportPieceSalary && reportSalary) {
-      // Tính chính xác theo từng loại sản phẩm (Áo Tròn / Áo Trụ / Bộ Tròn / Bộ Trụ) của từng khâu Gấp xếp / Ủi
-      tienCong = reportSalary.tongTienCong;
+      // Tính chính xác theo từng loại sản phẩm (từ pieceRateStartDate trở đi) + lương ngày công trước mốc (nếu có)
+      tienCong = tienLuongThangTruocSP + tienLuongSP;
       phatLoi = soLuongLoi * donGia * PHAT_LOI_RATE;
       thuongVuot = 0;
       thucNhan = Math.max(0, tienCong + tienTangCa - phatLoi - phatTreHan - tamUng);
+    } else if (isHybridTransitionMonth) {
+      // Tháng chuyển đổi giữa tháng nhưng từ mốc mới chưa có phiếu báo cáo SP nào -> vẫn trả phần lương ngày công trước mốc + OT trước mốc
+      tienCong = tienLuongThangTruocSP;
+      thucNhan = Math.max(0, tienCong + tienTangCa - phatTreHan - tamUng);
     } else if (isLuongSP) {
       tienCong = soLuongDat * donGia;
       phatLoi = soLuongLoi * donGia * PHAT_LOI_RATE;
@@ -443,7 +504,9 @@ export function tinhBangLuongThang(
       donVi: isLuongSP || donGia > 0 ? "sp" : "tháng",
       luongCung,
       isLuongSP,
-      isLuongSanPhamTuBaoCao: useWorkReportPieceSalary || isPieceRole,
+      isLuongSanPhamTuBaoCao: useWorkReportPieceSalary || isPieceActiveInMonth,
+      ...(pieceRateStartDate ? { pieceRateStartDate } : {}),
+      ...(isHybridTransitionMonth ? { ngayCongLuongThangTruocSP, tienLuongThangTruocSP, tienLuongSP } : {}),
       chiTietLuongSP: reportSalary?.lines && reportSalary.lines.length > 0 ? reportSalary.lines : undefined,
       soBaoCaoCongViec: reportSalary?.reportCount || undefined,
       soBaoCaoDaDuyet: reportSalary?.approvedReportCount || undefined,

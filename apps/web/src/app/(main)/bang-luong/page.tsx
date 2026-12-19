@@ -29,6 +29,7 @@ import {
   type BangLuongNV, type TongKetBangLuong
 } from "@/lib/bang-luong-engine";
 import { CHUAN_NGAY_CONG_THANG } from "@/lib/cham-cong";
+import { formatPieceRateStartDateLabel } from "@/lib/piece-rate-pricing";
 import { useBangLuongData } from "@/lib/use-bang-luong";
 import type { GiaoDichThuChi } from "@/lib/data/thu-chi";
 
@@ -1271,10 +1272,14 @@ export default function BangLuongPage() {
                             {b.isLuongSP ? (
                               <div className="flex flex-col items-end leading-tight" title={b.donGiaHienThi}>
                                 <span className="font-semibold text-sky-700 dark:text-sky-300">
-                                  {b.donGia > 0 ? `${b.donGia.toLocaleString("vi-VN")} đ/sp` : "Lương SP"}
+                                  {b.pieceRateStartDate && b.luongCung > 0 && (b.ngayCongLuongThangTruocSP || 0) > 0
+                                    ? `${(b.luongCung / 1_000_000).toFixed(1)} tr + SP`
+                                    : b.donGia > 0
+                                      ? `${b.donGia.toLocaleString("vi-VN")} đ/sp`
+                                      : "Lương SP"}
                                 </span>
                                 {b.donGiaHienThi && (
-                                  <span className="text-[10px] text-slate-500 max-w-[150px] truncate">
+                                  <span className="text-[10px] text-slate-500 max-w-[165px] truncate">
                                     {b.donGiaHienThi}
                                   </span>
                                 )}
@@ -1301,7 +1306,14 @@ export default function BangLuongPage() {
                           </td>
                           <td className="px-3.5 py-3 text-right text-rose-600 font-semibold">{b.soLuongLoi || "-"}</td>
                           <td className="px-3.5 py-3 text-right font-bold text-slate-800 dark:text-slate-200">
-                            {fmtVND(b.tienCong)}
+                            <div className="flex flex-col items-end leading-tight">
+                              <span>{fmtVND(b.tienCong)}</span>
+                              {b.tienLuongThangTruocSP && b.tienLuongThangTruocSP > 0 ? (
+                                <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                  {fmtVND(b.tienLuongThangTruocSP)} ({b.ngayCongLuongThangTruocSP}c) + {fmtVND(b.tienLuongSP ?? 0)} (SP)
+                                </span>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="px-3.5 py-3 text-right text-rose-600 font-medium">
                             {b.phatLoi + b.phatTreHan > 0 ? `-${fmtVND(b.phatLoi + b.phatTreHan)}` : "-"}
@@ -1482,9 +1494,19 @@ export default function BangLuongPage() {
                                 <span>SL Lỗi:</span>
                                 <span className="font-semibold">{b.soLuongLoi || 0} sp</span>
                               </div>
-                              {b.chiTietLuongSP && b.chiTietLuongSP.length > 0 && (
+                              {((b.tienLuongThangTruocSP && b.tienLuongThangTruocSP > 0) || (b.chiTietLuongSP && b.chiTietLuongSP.length > 0)) && (
                                 <div className="col-span-2 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/60 px-2.5 py-1.5 text-[11px] space-y-0.5">
-                                  {b.chiTietLuongSP.map((line, idx) => (
+                                  {b.tienLuongThangTruocSP && b.tienLuongThangTruocSP > 0 && b.pieceRateStartDate && (
+                                    <div className="flex items-center justify-between gap-2 pb-0.5 border-b border-sky-200/60 dark:border-sky-800/50">
+                                      <span className="text-indigo-800 dark:text-indigo-200 truncate font-medium">
+                                        Lương tháng trước {formatPieceRateStartDateLabel(b.pieceRateStartDate)} ({b.ngayCongLuongThangTruocSP}/{b.ngayCongChuan} công)
+                                      </span>
+                                      <span className="font-mono font-bold text-indigo-900 dark:text-indigo-100 shrink-0">
+                                        {fmtVNDFull(b.tienLuongThangTruocSP)}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {b.chiTietLuongSP && b.chiTietLuongSP.map((line, idx) => (
                                     <div key={`${b.maNV}-sp-${idx}`} className="flex items-center justify-between gap-2">
                                       <span className="text-sky-900 dark:text-sky-200 truncate">
                                         {line.khauLabel} · {line.loaiSPLabel} ({line.soLuong.toLocaleString("vi-VN")} × {line.donGia.toLocaleString("vi-VN")}đ)
@@ -2025,14 +2047,18 @@ export default function BangLuongPage() {
                       <span className="text-slate-500 text-[10px] block uppercase font-medium">Hình thức lương:</span>
                       <div className="font-semibold text-indigo-700 text-xs mt-0.5">
                         {selectedSlipNV.isLuongSP
-                          ? selectedSlipNV.isLuongSanPhamTuBaoCao
-                            ? "Lương sản phẩm (Báo cáo SL)"
-                            : "Lương sản phẩm"
+                          ? selectedSlipNV.pieceRateStartDate && (selectedSlipNV.tienLuongThangTruocSP || 0) > 0
+                            ? `Lương tháng + Lương SP (từ ${formatPieceRateStartDateLabel(selectedSlipNV.pieceRateStartDate)})`
+                            : selectedSlipNV.isLuongSanPhamTuBaoCao
+                              ? "Lương sản phẩm (Báo cáo SL)"
+                              : "Lương sản phẩm"
                           : "Lương thời gian"}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5" title={selectedSlipNV.donGiaHienThi}>
                         {selectedSlipNV.isLuongSP
-                          ? selectedSlipNV.donGiaHienThi || `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`
+                          ? selectedSlipNV.pieceRateStartDate && (selectedSlipNV.tienLuongThangTruocSP || 0) > 0
+                            ? `${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng · ${selectedSlipNV.donGiaHienThi || `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`}`
+                            : selectedSlipNV.donGiaHienThi || `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`
                           : `${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng`}
                       </div>
                     </div>
@@ -2105,26 +2131,61 @@ export default function BangLuongPage() {
                             A. THU NHẬP TRONG KỲ
                           </td>
                         </tr>
-                        <tr>
-                          <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
-                            {selectedSlipNV.isLuongSP ? "1. Tiền công sản phẩm" : "1. Tiền lương theo ngày công"}
-                          </td>
-                          <td className="py-2 px-3 text-center border-r border-slate-200">
-                            {selectedSlipNV.isLuongSP
-                              ? `${selectedSlipNV.soLuongDat.toLocaleString("vi-VN")} sp${selectedSlipNV.soBaoCaoCongViec ? ` (${selectedSlipNV.soBaoCaoCongViec} phiếu)` : ""}`
-                              : chiSoCong}
-                          </td>
-                          <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200 whitespace-nowrap">
-                            {selectedSlipNV.isLuongSP
-                              ? selectedSlipNV.chiTietLuongSP && selectedSlipNV.chiTietLuongSP.length > 1
-                                ? "Theo loại SP"
-                                : `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`
-                              : `${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng`}
-                          </td>
-                          <td className="py-2 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
-                            {fmtVNDFull(selectedSlipNV.tienCong)}
-                          </td>
-                        </tr>
+                        {selectedSlipNV.tienLuongThangTruocSP && selectedSlipNV.tienLuongThangTruocSP > 0 && selectedSlipNV.pieceRateStartDate ? (
+                          <>
+                            <tr>
+                              <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
+                                1a. Lương tháng trước {formatPieceRateStartDateLabel(selectedSlipNV.pieceRateStartDate)}
+                              </td>
+                              <td className="py-2 px-3 text-center border-r border-slate-200">
+                                {selectedSlipNV.ngayCongLuongThangTruocSP ?? 0}/{selectedSlipNV.ngayCongChuan} công
+                              </td>
+                              <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200 whitespace-nowrap">
+                                {`${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng`}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                                {fmtVNDFull(selectedSlipNV.tienLuongThangTruocSP)}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
+                                1b. Tiền công sản phẩm (từ {formatPieceRateStartDateLabel(selectedSlipNV.pieceRateStartDate)})
+                              </td>
+                              <td className="py-2 px-3 text-center border-r border-slate-200">
+                                {`${selectedSlipNV.soLuongDat.toLocaleString("vi-VN")} sp${selectedSlipNV.soBaoCaoCongViec ? ` (${selectedSlipNV.soBaoCaoCongViec} phiếu)` : ""}`}
+                              </td>
+                              <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200 whitespace-nowrap">
+                                {selectedSlipNV.chiTietLuongSP && selectedSlipNV.chiTietLuongSP.length > 1
+                                  ? "Theo loại SP"
+                                  : `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                                {fmtVNDFull(selectedSlipNV.tienLuongSP ?? 0)}
+                              </td>
+                            </tr>
+                          </>
+                        ) : (
+                          <tr>
+                            <td className="py-2 px-3 font-medium text-slate-900 border-r border-slate-200">
+                              {selectedSlipNV.isLuongSP ? "1. Tiền công sản phẩm" : "1. Tiền lương theo ngày công"}
+                            </td>
+                            <td className="py-2 px-3 text-center border-r border-slate-200">
+                              {selectedSlipNV.isLuongSP
+                                ? `${selectedSlipNV.soLuongDat.toLocaleString("vi-VN")} sp${selectedSlipNV.soBaoCaoCongViec ? ` (${selectedSlipNV.soBaoCaoCongViec} phiếu)` : ""}`
+                                : chiSoCong}
+                            </td>
+                            <td className="py-2 px-3 text-right text-slate-600 border-r border-slate-200 whitespace-nowrap">
+                              {selectedSlipNV.isLuongSP
+                                ? selectedSlipNV.chiTietLuongSP && selectedSlipNV.chiTietLuongSP.length > 1
+                                  ? "Theo loại SP"
+                                  : `${selectedSlipNV.donGia.toLocaleString("vi-VN")} đ/sp`
+                                : `${selectedSlipNV.luongCung.toLocaleString("vi-VN")} đ/tháng`}
+                            </td>
+                            <td className="py-2 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                              {fmtVNDFull(selectedSlipNV.tienCong)}
+                            </td>
+                          </tr>
+                        )}
                         {selectedSlipNV.chiTietLuongSP && selectedSlipNV.chiTietLuongSP.map((line, idx) => (
                           <tr key={`slip-sp-line-${idx}`} className="bg-sky-50/40 text-[11px]">
                             <td className="py-1.5 px-3 pl-6 text-slate-700 border-r border-slate-200">

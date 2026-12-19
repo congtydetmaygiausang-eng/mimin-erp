@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  addDeletedVaiSku,
   addNewVai,
   deleteInventoryItem,
   fromSupabaseKhoRow,
   getInventory,
+  getInventoryByMaVT,
   readDeletedVaiSkus,
+  syncInventoryWithSupabase,
   toSupabaseKhoRow,
   updateVaiInfo,
   upsertInventoryItem,
@@ -146,6 +149,63 @@ test("kho-vai Supabase edit & delete lifecycle: upserts cleanly, deletes atomica
     const restoredCleared = fromSupabaseKhoRow(clearedRow as any, withCodes);
     assert.equal(restoredCleared.maMau, "");
     assert.equal(restoredCleared.maMauPtn, "");
+  } finally {
+    (globalThis as any).window = originalWindow;
+    (globalThis as any).localStorage = originalLocalStorage;
+  }
+});
+
+test("syncInventoryWithSupabase luôn đồng bộ lại mã vải có thật trên server (VAI-33) kể cả khi máy cục bộ từng giữ deleted tombstone", async () => {
+  const originalWindow = (globalThis as any).window;
+  const originalLocalStorage = (globalThis as any).localStorage;
+  const mockStorage = createMockStorage();
+
+  (globalThis as any).window = {
+    dispatchEvent: () => true,
+    CustomEvent: class CustomEvent {
+      constructor(public type: string, public detail?: any) {}
+    },
+  };
+  (globalThis as any).localStorage = mockStorage;
+
+  try {
+    // Giả lập máy khác từng xóa VAI-33 trong localStorage nhưng Supabase hiện đang có VAI-33
+    addDeletedVaiSku("VAI-33");
+    assert.deepEqual(readDeletedVaiSkus(), ["VAI-33"]);
+
+    const remoteSyncClient = {
+      from: (_table: string) => ({
+        select: (_cols: string) => ({
+          eq: async (_col: string, _val: string) => ({
+            data: [
+              {
+                sku: "VAI-33",
+                ten_vt: "BEIGE",
+                loai: "Vai",
+                loai_chi_tiet: "Cá sấu poly",
+                mau_sac: "BEIGE",
+                dvt: "kg",
+                don_gia: 74000,
+                ton_kho: 18.52,
+                ton_toi_thieu: 0,
+                so_cay_nhap: 0,
+                ton_cay: 4,
+                ty_le_hao_hut: 4,
+                kho: "Kho vải",
+                ghi_chu: null,
+              },
+            ],
+            error: null,
+          }),
+        }),
+      }),
+    } as any;
+
+    await syncInventoryWithSupabase({ client: remoteSyncClient });
+
+    assert.deepEqual(readDeletedVaiSkus(), []);
+    assert.equal(getInventory()["VAI-33"]?.tonKho, 18.52);
+    assert.equal(getInventoryByMaVT("vai-33")?.maVT, "VAI-33");
   } finally {
     (globalThis as any).window = originalWindow;
     (globalThis as any).localStorage = originalLocalStorage;

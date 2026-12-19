@@ -1240,3 +1240,145 @@ test("nhan su Gap xep va Ui tinh luong theo san pham tu bao cao cong viec, khong
   assert.equal(dinh.luongCung, 8_000_000);
   assert.ok(dinh.tienCong > 0);
 });
+
+test("Chuyển đổi giữa tháng sang lương sản phẩm (Lê Định 05/12): trước mốc tính lương tháng + OT trước mốc, từ mốc tính lương SP & bỏ OT", () => {
+  const serializedRates = serializeEmployeePieceRateConfig({
+    version: 2,
+    pieceRateStartDate: "2026-12-05",
+    gapXep: { aoTron: 0, aoTru: 0, boTron: 0, boTru: 0 },
+    ui: { aoTron: 0, aoTru: 0, boTron: 900, boTru: 900 },
+  });
+
+  const parsed = parseEmployeePieceRateConfig(serializedRates);
+  assert.equal(parsed.pieceRateStartDate, "2026-12-05");
+  assert.match(formatEmployeePieceRateSummary(serializedRates, { chucVu: "Nhân Viên Ủi" }), /Từ 05\/12\/2026/);
+
+  const leDinhInput = {
+    ma: "NV02",
+    ten: "Lê Định",
+    boPhan: "Sản xuất",
+    chucVu: "Nhân Viên Ủi",
+    luongCung: 8_000_000,
+    donGiaSP: serializedRates,
+    pieceRateStartDate: "2026-12-05",
+  };
+
+  // Tháng 12/2026: 4 công + 4h OT trước 05/12; 3h OT ngày 06/12 (từ 05/12 trở đi phải bỏ qua)
+  const attDec: ChamCongRecord[] = [
+    makeRecord("CC-02-1201", "NV02", "2026-12-01", "di-lam", { soGioTangCa: 2 }),
+    makeRecord("CC-02-1202", "NV02", "2026-12-02", "di-lam"),
+    makeRecord("CC-02-1203", "NV02", "2026-12-03", "di-lam", { soGioTangCa: 2 }),
+    makeRecord("CC-02-1204", "NV02", "2026-12-04", "di-lam"),
+    makeRecord("CC-02-1205", "NV02", "2026-12-05", "di-lam"),
+    makeRecord("CC-02-1206", "NV02", "2026-12-06", "di-lam", { soGioTangCa: 3 }),
+    makeRecord("CC-02-1207", "NV02", "2026-12-07", "di-lam"),
+  ];
+
+  const reportsDec: BaoCaoCongViecRecord[] = [
+    {
+      id: "BC-PRE",
+      maNV: "NV02",
+      hoTen: "Lê Định",
+      boPhan: "Sản xuất",
+      ngay: "2026-12-03", // Trước 05/12: không cộng trùng lương SP
+      khau: "ui",
+      chiTiet: { aoTron: 0, aoTru: 0, boTron: 0, boTru: 100 },
+      sanLuong: 100,
+      sanLuongLoi: 0,
+      soGioLam: 8.5,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_duyet",
+    },
+    {
+      id: "BC-05",
+      maNV: "NV02",
+      hoTen: "Lê Định",
+      boPhan: "Sản xuất",
+      ngay: "2026-12-05",
+      khau: "ui",
+      chiTiet: { aoTron: 0, aoTru: 0, boTron: 0, boTru: 400 },
+      sanLuong: 400,
+      sanLuongLoi: 0,
+      soGioLam: 8.5,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_duyet",
+    },
+    {
+      id: "BC-10",
+      maNV: "NV02",
+      hoTen: "Lê Định",
+      boPhan: "Sản xuất",
+      ngay: "2026-12-10",
+      khau: "ui",
+      chiTiet: { aoTron: 0, aoTru: 0, boTron: 600, boTru: 0 },
+      sanLuong: 600,
+      sanLuongLoi: 0,
+      soGioLam: 8.5,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_duyet",
+    },
+  ];
+
+  const decRows = tinhBangLuongThang(12, 2026, [], [leDinhInput], attDec, [], reportsDec);
+  const dec = decRows[0];
+  assert.ok(dec);
+  assert.equal(dec.isLuongSP, true);
+  assert.equal(dec.pieceRateStartDate, "2026-12-05");
+  assert.equal(dec.ngayCongLuongThangTruocSP, 4);
+  const expectedPreSalary = Math.round((8_000_000 * 4) / CHUAN_NGAY_CONG_THANG);
+  const expectedPreOt = tinhTienTangCa(4, 8_000_000);
+  assert.equal(dec.tienLuongThangTruocSP, expectedPreSalary);
+  assert.equal(dec.soLuongDat, 1000);
+  assert.equal(dec.tienLuongSP, 900_000);
+  assert.equal(dec.tienCong, expectedPreSalary + 900_000);
+  assert.equal(dec.gioTangCa, 4);
+  assert.equal(dec.tienTangCa, expectedPreOt);
+  assert.equal(dec.thucNhan, expectedPreSalary + 900_000 + expectedPreOt);
+
+  // Tháng 01/2027 (sau mốc chuyển đổi): 100% lương SP, bỏ hoàn toàn OT giờ
+  const attJan: ChamCongRecord[] = [
+    makeRecord("CC-02-0104", "NV02", "2027-01-04", "di-lam", { soGioTangCa: 5 }),
+  ];
+  const reportsJan: BaoCaoCongViecRecord[] = [
+    {
+      id: "BC-JAN-04",
+      maNV: "NV02",
+      hoTen: "Lê Định",
+      boPhan: "Sản xuất",
+      ngay: "2027-01-04",
+      khau: "ui",
+      chiTiet: { aoTron: 0, aoTru: 0, boTron: 500, boTru: 0 },
+      sanLuong: 500,
+      sanLuongLoi: 0,
+      soGioLam: 8.5,
+      dinhMucNgay: 0,
+      ghiChu: "",
+      trangThaiDuyet: "da_duyet",
+    },
+  ];
+  const janRows = tinhBangLuongThang(1, 2027, [], [leDinhInput], attJan, [], reportsJan);
+  const jan = janRows[0];
+  assert.ok(jan);
+  assert.equal(jan.isLuongSP, true);
+  assert.equal(jan.luongCung, 0);
+  assert.equal(jan.tienLuongThangTruocSP, undefined);
+  assert.equal(jan.gioTangCa, 0);
+  assert.equal(jan.tienTangCa, 0);
+  assert.equal(jan.tienCong, 450_000);
+  assert.equal(jan.thucNhan, 450_000);
+
+  // Tháng 11/2026 (trước mốc chuyển đổi): tính lương tháng bình thường + OT bình thường
+  const attNov: ChamCongRecord[] = [
+    makeRecord("CC-02-1110", "NV02", "2026-11-10", "di-lam", { soGioTangCa: 3 }),
+  ];
+  const novRows = tinhBangLuongThang(11, 2026, [], [leDinhInput], attNov, [], []);
+  const nov = novRows[0];
+  assert.ok(nov);
+  assert.equal(nov.isLuongSP, false);
+  assert.equal(nov.luongCung, 8_000_000);
+  assert.equal(nov.gioTangCa, 3);
+  assert.equal(nov.tienTangCa, tinhTienTangCa(3, 8_000_000));
+});
