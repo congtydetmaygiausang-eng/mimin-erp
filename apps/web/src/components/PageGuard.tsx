@@ -122,11 +122,11 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => { setMounted(true); }, []);
 
   const userRoles = user ? (user.roles || [user.role]).filter(Boolean) : [];
-  const hasAnyAccessibleModule = userRoles.some((r) => getAccessibleModules(r).length > 0);
+  const hasAnyAccessibleModule = userRoles.some((r) => getAccessibleModules(r, user).length > 0);
   const landingRoute = getDefaultLandingRoute(user?.role);
   const normalizedPath = pathname?.replace(/\/+$/, "") || "/";
   const isDashboardEntry = normalizedPath === "/dashboard";
-  const canAccessDashboard = userRoles.some((r) => canView(r, "dashboard"));
+  const canAccessDashboard = userRoles.some((r) => canView(r, "dashboard", user));
   const shouldAutoRedirectFromDashboard = Boolean(
     mounted && !loading && user && isDashboardEntry && !canAccessDashboard && hasAnyAccessibleModule && landingRoute !== "/dashboard"
   );
@@ -232,7 +232,7 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!userRoles.some(role => canView(role, route.module))) {
+  if (!userRoles.some(role => canView(role, route.module, user))) {
     logAudit({ user, action: "permission_denied", module: route.module as any, description: `Denied ${pathname}`, }).catch(() => {});
     return (
       <div className="flex items-center justify-center min-h-[60vh] p-4">

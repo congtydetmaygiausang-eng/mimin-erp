@@ -100,9 +100,14 @@ export function RoleDashboard() {
   const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
   const { bangLuong, tongKet } = useBangLuongData(selectedMonth, selectedYear);
 
-  // Sổ quỹ thu chi nội bộ (đồng bộ từ Supabase + local)
+  // Sổ quỹ thu chi nội bộ (đồng bộ từ Supabase + local — chỉ tài khoản được phép)
   const [thuChiList, setThuChiList] = useState<GiaoDichThuChi[]>([]);
+  const allowThuChiSync = canView(user?.role, "thu-chi", user);
   useEffect(() => {
+    if (!allowThuChiSync) {
+      setThuChiList([]);
+      return;
+    }
     setThuChiList(getDanhSachThuChi());
     let active = true;
     syncFromSupabase()
@@ -115,7 +120,7 @@ export function RoleDashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [allowThuChiSync]);
 
   // Tính toán chỉ số thống kê thực tế theo đúng tháng đang chọn (không tính lệnh cắt đã ẩn)
   const realStats = useMemo(() => {
@@ -207,7 +212,7 @@ export function RoleDashboard() {
     }
 
     // 3. Bảng Lương tháng thực tế
-    if (canView(user?.role, "bang-luong")) {
+    if (canView(user?.role, "bang-luong", user)) {
       list.push({
         id: "task-salary",
         kind: "nhan-su",
@@ -244,17 +249,18 @@ export function RoleDashboard() {
     }
 
     return list;
-  }, [realStats, selectedMonth, selectedYear, user?.role]);
+  }, [realStats, selectedMonth, selectedYear, user]);
 
   const stats = useMemo(() => getTaskStats(dynamicTasks), [dynamicTasks]);
   usePermissionRevision();
 
   if (!user) return null;
   const role = (user.role || "admin") as Role;
-  const canViewBangLuong = canView(role, "bang-luong");
-  const canViewNhanSu = canView(role, "nhan-su");
-  const canViewKhachHang = canView(role, "khach-hang");
-  const canViewCongNoTong = canView(role, "cong-no-tong");
+  const canViewBangLuong = canView(role, "bang-luong", user);
+  const canViewThuChi = canView(role, "thu-chi", user);
+  const canViewNhanSu = canView(role, "nhan-su", user);
+  const canViewKhachHang = canView(role, "khach-hang", user);
+  const canViewCongNoTong = canView(role, "cong-no-tong", user);
   const firstName = user.name.split(" ").pop() || "bạn";
 
   return (
@@ -368,12 +374,14 @@ export function RoleDashboard() {
               >
                 <Plus className="w-4 h-4 stroke-[3]" /> Tạo Lệnh Cắt
               </Link>
-              <Link
-                href="/thu-chi"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 font-bold text-xs border border-slate-200 dark:border-slate-700 transition active:scale-95 shadow-2xs cursor-pointer"
-              >
-                <Wallet className="w-3.5 h-3.5 text-teal-600" /> Sổ Thu Chi
-              </Link>
+              {canViewThuChi && (
+                <Link
+                  href="/thu-chi"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 font-bold text-xs border border-slate-200 dark:border-slate-700 transition active:scale-95 shadow-2xs cursor-pointer"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-teal-600" /> Sổ Thu Chi
+                </Link>
+              )}
               <Link
                 href="/bang-dieu-hanh-sx"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-bold text-xs border border-emerald-200 dark:border-emerald-800 transition active:scale-95 cursor-pointer"
@@ -500,7 +508,8 @@ export function RoleDashboard() {
           </div>
         </div>
 
-        {/* Pillar 2: Tài Chính & Sổ Quỹ Nội Bộ */}
+        {/* Pillar 2: Tài Chính & Sổ Quỹ Nội Bộ (chỉ hiển thị cho sang@mimin.vn & phi@mimin.vn) */}
+        {(canViewThuChi || canViewBangLuong) && (
         <div className="card p-5 bg-gradient-to-br from-sky-500/10 via-cyan-500/5 to-white dark:to-slate-900 border border-sky-300/80 dark:border-sky-800/80 rounded-3xl shadow-xs relative overflow-hidden group hover:shadow-md transition-all">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-sky-800 dark:text-sky-300 flex items-center gap-1.5 uppercase tracking-wide">
@@ -528,19 +537,24 @@ export function RoleDashboard() {
                 )}
               </div>
             )}
+            {canViewThuChi && (
             <div className="mt-2.5 text-xs flex items-center justify-between bg-sky-50/80 dark:bg-slate-800/60 px-2.5 py-1.5 rounded-xl border border-sky-200 dark:border-sky-800">
               <span className="text-slate-600 dark:text-slate-400 font-medium">Tồn quỹ vận hành:</span>
               <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{formatVND(realStats.tonQuy)}</span>
             </div>
+            )}
           </div>
 
           <div className="mt-4 pt-3 border-t border-sky-200/60 dark:border-slate-800 flex items-center justify-between text-xs">
             <span className="text-slate-500">Ứng GC: {formatVNDShort(realStats.tamUngGC)}</span>
+            {canViewThuChi && (
             <Link href="/thu-chi" className="text-sky-600 dark:text-sky-400 font-bold hover:underline flex items-center gap-0.5">
               Sổ thu chi <ChevronRight className="w-3.5 h-3.5" />
             </Link>
+            )}
           </div>
         </div>
+        )}
 
         {/* Pillar 3: Công Nợ & Đối Tác */}
         <div className="card p-5 bg-gradient-to-br from-amber-500/10 via-orange-500/5 to-white dark:to-slate-900 border border-amber-300/80 dark:border-amber-800/80 rounded-3xl shadow-xs relative overflow-hidden group hover:shadow-md transition-all">
@@ -1009,7 +1023,7 @@ export function RoleDashboard() {
                 { label: "Phụ Liệu", icon: Boxes, href: "/kho-phu-lieu", permModule: "kho-phu-lieu" as Module, color: "text-orange-700 bg-orange-50 dark:bg-orange-950/60 border-orange-200 hover:bg-orange-100" },
                 { label: "Bảng Lương", icon: Users, href: "/bang-luong", permModule: "bang-luong" as Module, color: "text-violet-700 bg-violet-50 dark:bg-violet-950/60 border-violet-200 hover:bg-violet-100" },
                 { label: "Giao Hàng", icon: Truck, href: "/giao-hang", permModule: "giao-hang" as Module, color: "text-rose-700 bg-rose-50 dark:bg-rose-950/60 border-rose-200 hover:bg-rose-100" },
-              ]).filter((btn) => canView(role, btn.permModule)).map((btn, i) => {
+              ]).filter((btn) => canView(role, btn.permModule, user)).map((btn, i) => {
                 const Icon = btn.icon;
                 return (
                   <Link
@@ -1025,7 +1039,8 @@ export function RoleDashboard() {
             </div>
           </div>
 
-          {/* Widget 3: Nhật Ký Dòng Tiền Mới Nhất */}
+          {/* Widget 3: Nhật Ký Dòng Tiền Mới Nhất (chỉ hiển thị cho sang@mimin.vn & phi@mimin.vn) */}
+          {canViewThuChi && (
           <div className="card p-5 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl shadow-sm">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-3">
               <h3 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -1068,27 +1083,28 @@ export function RoleDashboard() {
               })()}
             </div>
           </div>
+          )}
         </div>
       </div>
 
       {/* Role specific view fallback for non-admin accounts */}
-      {role === "planner" && <PlannerStats data={realStats} />}
+      {role === "planner" && <PlannerStats data={realStats} canViewKhachHang={canViewKhachHang} />}
       {role === "warehouse" && <WarehouseStats data={realStats} />}
       {role === "sewing" && <SewingStats data={realStats} />}
       {role === "qc" && <QCStats data={realStats} />}
       {role === "finishing" && <FinishingStats data={realStats} />}
-      {role === "accountant" && <AccountantStats data={realStats} />}
+      {role === "accountant" && <AccountantStats data={realStats} canViewBangLuong={canViewBangLuong} canViewKhachHang={canViewKhachHang} />}
       {(role === "content" || role === "partner") && <PartnerDashboard />}
     </div>
   );
 }
 
 // Stats cho từng role cụ thể khi có phân quyền sâu
-function PlannerStats({ data }: { data: any }) {
+function PlannerStats({ data, canViewKhachHang }: { data: any; canViewKhachHang: boolean }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <KPI label="Tổng Lệnh Cắt" value={`${data.tongLC} lệnh`} trend={`${data.dangCat} đang cắt`} up icon={Scissors} color="sky" />
-      <KPI label="Khách hàng" value={`${data.soKH} KH`} trend="Đang hoạt động" icon={Users} color="emerald" />
+      {canViewKhachHang && <KPI label="Khách hàng" value={`${data.soKH} KH`} trend="Đang hoạt động" icon={Users} color="emerald" />}
       <KPI label="Sản lượng KH" value={`${data.tongSLPlan.toLocaleString()} SP`} trend={`${data.hoanThanh} lệnh xong`} icon={Package} color="amber" />
       <KPI label="Tiến độ chung" value={`${data.pct}%`} trend="Toàn xưởng" up icon={TrendingUp} color="violet" />
     </div>
@@ -1172,12 +1188,24 @@ function FinishingStats({ data }: { data: any }) {
   );
 }
 
-function AccountantStats({ data }: { data: any }) {
+function AccountantStats({
+  data,
+  canViewBangLuong,
+  canViewKhachHang,
+}: {
+  data: any;
+  canViewBangLuong: boolean;
+  canViewKhachHang: boolean;
+}) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <KPI label="Công nợ công đoạn" value={formatVNDShort(data.congNoGC)} trend={`${data.soPC} phiếu giao việc`} icon={Wallet} color="amber" />
-      <KPI label="Quỹ lương tháng" value={formatVNDShort(data.tongLuong || 48_500_000)} trend={`${data.soNhanSu} nhân sự đã chốt`} icon={Users} color="emerald" />
-      <KPI label="Khách hàng theo dõi" value={`${data.soKH} KH`} trend="Đang giao dịch" icon={Wallet} color="sky" />
+      {canViewBangLuong && (
+        <KPI label="Quỹ lương tháng" value={formatVNDShort(data.tongLuong || 48_500_000)} trend={`${data.soNhanSu} nhân sự đã chốt`} icon={Users} color="emerald" />
+      )}
+      {canViewKhachHang && (
+        <KPI label="Khách hàng theo dõi" value={`${data.soKH} KH`} trend="Đang giao dịch" icon={Wallet} color="sky" />
+      )}
       <KPI label="Sản lượng Lệnh Cắt" value={`${(data.tongSLThucTe || 0).toLocaleString()} SP`} trend={`/${data.tongSLPlan.toLocaleString()} SP`} up icon={DollarSign} color="emerald" />
     </div>
   );

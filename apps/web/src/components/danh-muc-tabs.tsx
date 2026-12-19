@@ -38,7 +38,7 @@ export function DanhMucDuLieuTabs() {
   const { user } = useSession();
   usePermissionRevision();
 
-  const visibleTabs = tabs.filter((tab) => canView(user?.role, tab.permModule));
+  const visibleTabs = tabs.filter((tab) => canView(user?.role, tab.permModule, user));
   if (visibleTabs.length <= 1) return null;
 
   return (

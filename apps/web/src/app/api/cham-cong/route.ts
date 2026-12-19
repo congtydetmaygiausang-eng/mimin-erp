@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAuth } from "@/lib/api-auth";
 import { getFallbackSessionFromRequest } from "@/lib/server-session";
+import { isPrivilegedFinanceAttendanceUser } from "@/lib/permissions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ADMIN_ROLES = new Set(["admin", "quan_tri", "giam_doc"]);
 const EXTERNAL_ROLES = new Set(["partner", "supplier", "workshop_customer", "buyer_customer"]);
 
 function normalizeCode(value?: string | null): string {
@@ -76,7 +76,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ ok: true, records: data || [] });
+  const canManageAll = isPrivilegedFinanceAttendanceUser(auth.caller.email);
+  const callerCode = normalizeCode(auth.caller.maNV);
+  const rows = canManageAll
+    ? data || []
+    : callerCode
+      ? (data || []).filter((r: { ma_nv?: string | null }) => normalizeCode(r.ma_nv) === callerCode)
+      : [];
+
+  return NextResponse.json({ ok: true, records: rows });
 }
 
 export async function POST(req: NextRequest) {
@@ -102,12 +110,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Dữ liệu không hợp lệ" }, { status: 400 });
   }
 
-  const isAdmin = ADMIN_ROLES.has(auth.caller.role.toLowerCase());
+  const isAdmin = isPrivilegedFinanceAttendanceUser(auth.caller.email);
   const action = body.action || "upsert";
 
   if (action === "clear") {
     if (!isAdmin) {
-      return NextResponse.json({ ok: false, error: "Chỉ Admin mới được xóa toàn bộ dữ liệu." }, { status: 403 });
+      return NextResponse.json(
+        { ok: false, error: "Chỉ sang@mimin.vn hoặc phi@mimin.vn mới được xóa toàn bộ dữ liệu." },
+        { status: 403 },
+      );
     }
     const { error } = await supabaseAdmin.from("cham_cong").delete().neq("id", "none");
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
@@ -116,7 +127,10 @@ export async function POST(req: NextRequest) {
 
   if (action === "delete") {
     if (!isAdmin) {
-      return NextResponse.json({ ok: false, error: "Chỉ Admin mới được xóa dòng chấm công." }, { status: 403 });
+      return NextResponse.json(
+        { ok: false, error: "Chỉ sang@mimin.vn hoặc phi@mimin.vn mới được xóa dòng chấm công." },
+        { status: 403 },
+      );
     }
     const id = String(body.id || "");
     if (!id) {

@@ -119,7 +119,7 @@ export function BottomNav({ onMenuClick }: { onMenuClick: () => void }) {
   // Lọc theo quyền
   const visibleItems = navItems.filter(item => {
     if (!item.perm) return true; // Các item như workLink đã được check quyền ở trên
-    return canView(role, item.perm);
+    return canView(role, item.perm, user);
   }).slice(0, 4); // Chỉ lấy tối đa 4 nút để dành nút thứ 5 cho Menu
 
   return (

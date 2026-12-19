@@ -3,7 +3,8 @@
 
 import {
   can as canBase, canView, canCreate, canEdit, canDelete,
-  getAccessibleModules, type Role, type Module, type Action,
+  getAccessibleModules, EXECUTIVE_RESTRICTED_MODULES, isPrivilegedFinanceAttendanceUser,
+  type Role, type Module, type Action,
 } from "./permissions";
 import { PHONG_BAN_LABELS, type PhongBan } from "./user-accounts";
 import type { UserAccount } from "./user-accounts";
@@ -80,11 +81,15 @@ export function can(
   if (!ctx.user || !ctx.role) return false;
   if (ctx.user.trangThai !== "active") return false;
 
-  // Admin bypass everything
+  if (EXECUTIVE_RESTRICTED_MODULES.has(module) && !isPrivilegedFinanceAttendanceUser(ctx.user)) {
+    return false;
+  }
+
+  // Admin bypass everything (trừ 3 phân hệ tài chính/KH đã siết ở trên)
   if (ctx.role === "admin") return true;
 
   // 1. Check module-level permission (R/C/U/D)
-  if (!canBase(ctx.role, module, action)) return false;
+  if (!canBase(ctx.role, module, action, ctx.user)) return false;
 
   // 2. Check data scope theo phòng ban
   const scope = PHONG_BAN_DATA_SCOPE[ctx.phongBan || "khac"];

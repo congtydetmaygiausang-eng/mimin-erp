@@ -358,18 +358,18 @@ function NavContent({
     if (user?.laCongNhan) {
       const boPhan = user.phongBan?.toLowerCase() || "";
       const workerNav: NavItem[] = [];
-      if (boPhan.includes("cắt") && canView(role, "to-cat")) {
+      if (boPhan.includes("cắt") && canView(role, "to-cat", user)) {
         workerNav.push({ href: "/to-cat-work", label: "✂️ Việc của tôi (Cắt)", icon: Scissors });
-      } else if (boPhan.includes("may") && canView(role, "to-may")) {
+      } else if (boPhan.includes("may") && canView(role, "to-may", user)) {
         workerNav.push({ href: "/to-may-work", label: "👕 Việc của tôi (May)", icon: Shirt });
-      } else if ((boPhan.includes("ủi") || boPhan.includes("gấp xếp") || boPhan.includes("hoàn thiện") || boPhan.includes("đóng gói")) && canView(role, "hoan-thien")) {
+      } else if ((boPhan.includes("ủi") || boPhan.includes("gấp xếp") || boPhan.includes("hoàn thiện") || boPhan.includes("đóng gói")) && canView(role, "hoan-thien", user)) {
         workerNav.push({ href: "/to-ht-work", label: "🦺 Việc của tôi (Hoàn thiện)", icon: ClipboardList });
-      } else if (boPhan.includes("khuy nút") && canView(role, "to-khuy-nut")) {
+      } else if (boPhan.includes("khuy nút") && canView(role, "to-khuy-nut", user)) {
         workerNav.push({ href: "/ui-khuy-nut", label: "🔘 Việc của tôi (Khuy nút)", icon: CheckCircle2 });
-      } else if ((boPhan.includes("in") || boPhan.includes("thêu")) && canView(role, "to-in-theu")) {
+      } else if ((boPhan.includes("in") || boPhan.includes("thêu")) && canView(role, "to-in-theu", user)) {
         workerNav.push({ href: "/ui-intd", label: "🎨 Việc của tôi (In/Thêu)", icon: Palette });
       }
-      if (canView(role, "cham-cong")) {
+      if (canView(role, "cham-cong", user)) {
         workerNav.push({ href: "/cham-cong", label: "⏰ Chấm công", icon: Calendar });
       }
       return workerNav;
@@ -396,7 +396,7 @@ function NavContent({
     for (const item of NAV) {
       if (item.isGroup && item.subItems) {
         const visibleSubs = item.subItems.filter(sub => {
-          if (!canView(role, sub.permModule)) return false;
+          if (!canView(role, sub.permModule, user)) return false;
           if (isHaiDuong && sub.permModule === "soi-det-nhuom") {
             return sub.href === "/san-xuat-erp?tab=soidet";
           }
@@ -408,7 +408,7 @@ function NavContent({
         if (visibleSubs.length > 0) {
           filtered.push({ ...item, subItems: visibleSubs });
         }
-      } else if (item.permModule && canView(role, item.permModule)) {
+      } else if (item.permModule && canView(role, item.permModule, user)) {
         filtered.push(item);
       }
     }

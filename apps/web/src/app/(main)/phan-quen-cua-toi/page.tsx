@@ -115,10 +115,10 @@ export default function PhanQuenCuaToiPage() {
 
           {/* Summary stats */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-            <Stat n={getAccessibleModules(myRole).length} label="Modules truy cập" sub={`/ ${ALL_MODULES.length}`} color="blue" />
-            <Stat n={countPerms(myRole, "r")} label="Quyền Xem" sub="view" color="emerald" />
-            <Stat n={countPerms(myRole, "c")} label="Quyền Tạo" sub="create" color="amber" />
-            <Stat n={countPerms(myRole, "u") + countPerms(myRole, "d")} label="Sửa/Xóa" sub="update/delete" color="rose" />
+            <Stat n={getAccessibleModules(myRole, user).length} label="Modules truy cập" sub={`/ ${ALL_MODULES.length}`} color="blue" />
+            <Stat n={countPerms(myRole, "r", user)} label="Quyền Xem" sub="view" color="emerald" />
+            <Stat n={countPerms(myRole, "c", user)} label="Quyền Tạo" sub="create" color="amber" />
+            <Stat n={countPerms(myRole, "u", user) + countPerms(myRole, "d", user)} label="Sửa/Xóa" sub="update/delete" color="rose" />
           </div>
 
           {/* Chi tiết quyền theo module */}
@@ -126,7 +126,7 @@ export default function PhanQuenCuaToiPage() {
             <h3 className="font-bold text-sm mb-2">📋 Quyền chi tiết theo module</h3>
             <div className="space-y-1">
               {ALL_MODULES.map((mod) => {
-                const perms = getMyPerms(myRole, mod);
+                const perms = getMyPerms(myRole, mod, user);
                 const canAccess = perms.length > 0;
                 return (
                   <div key={mod} className={`flex items-center justify-between p-2 rounded ${
@@ -253,15 +253,28 @@ function Stat({ n, label, sub, color }: any) {
   );
 }
 
-function getMyPerms(role: Role, mod: Module): string[] {
-  const r = getFullMatrix()[role];
-  if (!r) return [];
-  const perms = r[mod] || "";
-  return ["r", "c", "u", "d"].filter((a) => perms.includes(a));
+function getMyPerms(role: Role, mod: Module, user?: { email?: string | null } | null): string[] {
+  const actions: Array<["r" | "c" | "u" | "d", "view" | "create" | "edit" | "delete"]> = [
+    ["r", "view"],
+    ["c", "create"],
+    ["u", "edit"],
+    ["d", "delete"],
+  ];
+  return actions
+    .filter(([, act]) => {
+      if (act === "view") return canView(role, mod, user);
+      if (act === "create") return canCreate(role, mod, user);
+      if (act === "edit") return canEdit(role, mod, user);
+      return canDelete(role, mod, user);
+    })
+    .map(([code]) => code);
 }
 
-function countPerms(role: Role, action: string): number {
-  const r = getFullMatrix()[role];
-  if (!r) return 0;
-  return Object.values(r).filter((p) => p.includes(action)).length;
+function countPerms(role: Role, action: "r" | "c" | "u" | "d", user?: { email?: string | null } | null): number {
+  return ALL_MODULES.filter((mod) => {
+    if (action === "r") return canView(role, mod, user);
+    if (action === "c") return canCreate(role, mod, user);
+    if (action === "u") return canEdit(role, mod, user);
+    return canDelete(role, mod, user);
+  }).length;
 }

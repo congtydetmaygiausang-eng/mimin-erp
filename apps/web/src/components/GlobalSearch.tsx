@@ -31,7 +31,7 @@ export default function GlobalSearch() {
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
-  const visibleSearchable = SEARCHABLE.filter((s) => canView(user?.role, s.permModule));
+  const visibleSearchable = SEARCHABLE.filter((s) => canView(user?.role, s.permModule, user));
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
