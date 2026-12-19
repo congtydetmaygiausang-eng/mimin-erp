@@ -21,6 +21,8 @@ import {
   getOvertimeTimeRange,
   isEarlyLeave,
   isLateArrival,
+  isWorkingEmployee,
+  filterWorkingEmployees,
   getDaysInMonth,
   mergeChamCongRecords,
   normalizeChamCongFromDB,
@@ -1101,4 +1103,28 @@ test("chi sang@mimin.vn va phi@mimin.vn duoc dieu chinh cham cong, vao lam ho, x
     assert.equal(healed[r]["bang-luong"], "");
     assert.equal(healed[r]["khach-hang"], "");
   }
+});
+
+test("tab Cham cong chi hien nhan su dang lam viec, loai bo nhan su da nghi viec", () => {
+  assert.equal(isWorkingEmployee({ trangThai: "dang_lam" }), true);
+  assert.equal(isWorkingEmployee({ trangThai: "" }), true);
+  assert.equal(isWorkingEmployee({}), true);
+  assert.equal(isWorkingEmployee({ trangThai: "nghi_viec" }), false);
+  assert.equal(isWorkingEmployee({ trangThai: " NGHI_VIEC " }), false);
+  assert.equal(isWorkingEmployee({ trangThai: "Đã nghỉ việc" }), false);
+  assert.equal(isWorkingEmployee({ trang_thai: "nghi_viec" }), false);
+  assert.equal(isWorkingEmployee({ trangThai: "dang_lam", isActive: false }), false);
+  assert.equal(isWorkingEmployee(null), false);
+
+  const rawList = [
+    { maNV: "NV01", hoTen: "Hồ Minh Sang", trangThai: "dang_lam" },
+    { maNV: "NV05", hoTen: "Trần Lương Hùng", trangThai: "nghi_viec" },
+    { maNV: "NV02", hoTen: "Lê Định", trangThai: "dang_lam" },
+    { maNV: "NV99", hoTen: "Nhân sự cũ", trang_thai: "da_nghi" },
+  ];
+  const filtered = filterWorkingEmployees(rawList);
+  assert.deepEqual(
+    filtered.map((e) => e.maNV),
+    ["NV01", "NV02"]
+  );
 });

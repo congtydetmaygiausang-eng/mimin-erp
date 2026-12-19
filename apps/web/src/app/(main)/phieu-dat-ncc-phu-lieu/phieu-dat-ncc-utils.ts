@@ -556,6 +556,7 @@ export function buildPhieuDatPrintHtml(params: {
   const items = getNormalizedOrderItems(order);
   const lcDetail = getOrderLenhCatDetail(order, lenhCatList);
   const hasLc = lcDetail.lenhCatIds.length > 0;
+  const isMultiLc = lcDetail.lenhCatIds.length > 1;
   const singleLcId = lcDetail.lenhCatIds.length === 1 ? lcDetail.lenhCatIds[0] : "";
 
   const itemLcLookup = new Map<string, string>();
@@ -573,98 +574,91 @@ export function buildPhieuDatPrintHtml(params: {
       const qty = Number(item.soLuong) || 0;
       const k = `${String(item.maVatTu || "").trim().toUpperCase()}__${normalizeTextVi(item.mauSac)}`;
       const lineLc = itemLcLookup.get(k) || singleLcId;
-      const lcCell = hasLc
-        ? `<td><span class="lc-pill">${escapeHtml(lineLc || "—")}</span></td>`
+      const lcCell = isMultiLc
+        ? `<td class="nowrap"><span class="lc-pill">${escapeHtml(lineLc || "—")}</span></td>`
         : "";
-      return `<tr>${lcCell}<td><b>${escapeHtml(item.maVatTu || "—")}</b><br>${escapeHtml(item.tenVatTu || "")}</td><td>${escapeHtml(item.mauSac || "—")}<br><span class="muted">${escapeHtml(item.quyCach || "Theo mẫu đính kèm")}</span></td><td class="right nowrap"><b>${qty.toLocaleString("vi-VN")}</b> ${escapeHtml(item.donVi || "cái")}</td><td class="right nowrap">${formatVND(unitPrice)}</td><td class="right nowrap"><b>${formatVND(qty * unitPrice)}</b></td></tr>`;
+      return `<tr>${lcCell}<td><b>${escapeHtml(item.maVatTu || "—")}</b><br><span class="item-name">${escapeHtml(item.tenVatTu || "")}</span></td><td>${escapeHtml(item.mauSac || "—")}<br><span class="muted">${escapeHtml(item.quyCach || "Theo mẫu đính kèm")}</span></td><td class="right nowrap"><b>${qty.toLocaleString("vi-VN")}</b> ${escapeHtml(item.donVi || "cái")}</td><td class="right nowrap">${formatVND(unitPrice)}</td><td class="right nowrap"><b>${formatVND(qty * unitPrice)}</b></td></tr>`;
     })
     .join("");
 
-  const headerLcBadge = hasLc
-    ? `<div class="lc-header-row">${lcDetail.groups
-        .map((g) => {
-          const spLabel = [g.maSP, g.tenSP].filter(Boolean).join(" · ");
-          return `<span class="lc-pill">Lệnh cắt: <b>${escapeHtml(g.lenhCatId)}</b>${spLabel ? ` (${escapeHtml(spLabel)})` : ""}</span>`;
-        })
-        .join(" ")}</div>`
-    : "";
-
-  const lcSectionHtml = hasLc
+  // Khối thông tin Lệnh cắt đặt cạnh Nhà cung cấp (grid 2 cột gọn, không lặp thông tin nhiều lần)
+  const lcInfoBoxHtml = hasLc
     ? `<div class="box lc-box">
-        <div class="lc-title">THÔNG TIN LỆNH CẮT &amp; DANH SÁCH BO ĐÃ ĐẶT (${lcDetail.lenhCatIds.length} lệnh cắt${lcDetail.allBoItems.length > 0 ? ` · ${lcDetail.allBoItems.length} dòng Bo · ${lcDetail.totalBoQty.toLocaleString("vi-VN")} bộ` : ""})</div>
-        ${lcDetail.groups
-          .map((g) => {
-            const spInfo = [g.maSP, g.tenSP].filter(Boolean).join(" — ");
-            const listToShow = g.boItems.length > 0 ? g.boItems : g.items;
-            const chips =
-              listToShow.length > 0
+        <b>LỆNH CẮT &amp; ĐƠN HÀNG LIÊN KẾT (${lcDetail.lenhCatIds.length} lệnh${lcDetail.allBoItems.length > 0 ? ` · ${lcDetail.totalBoQty.toLocaleString("vi-VN")} bộ Bo` : ""})</b>
+        <div class="lc-compact-list">
+          ${lcDetail.groups
+            .map((g) => {
+              const spInfo = [g.maSP, g.tenSP].filter(Boolean).join(" · ");
+              const listToShow = g.boItems.length > 0 ? g.boItems : g.items;
+              const compactItemsText = isMultiLc && listToShow.length > 0
                 ? listToShow
-                    .map(
-                      (b) =>
-                        `<span class="bo-chip"><b>${escapeHtml(b.maVatTu || "BO")}</b>${b.mauSac ? ` · ${escapeHtml(b.mauSac)}` : ""}: <b>${b.soLuong.toLocaleString("vi-VN")} ${escapeHtml(b.donVi)}</b></span>`
-                    )
-                    .join(" ")
-                : `<span class="muted">Đặt vật tư cho lệnh ${escapeHtml(g.lenhCatId)}</span>`;
-            return `<div class="lc-group-row"><div><span class="lc-pill">${escapeHtml(g.lenhCatId)}</span>${spInfo ? ` <b>${escapeHtml(spInfo)}</b>` : ""}${g.totalBoQty > 0 ? ` <span class="muted">(${g.totalBoQty.toLocaleString("vi-VN")} bộ Bo)</span>` : ""}</div><div class="bo-chip-list">${chips}</div></div>`;
-          })
-          .join("")}
+                    .map((b) => `${b.maVatTu || "BO"}${b.mauSac ? ` (${b.mauSac})` : ""}: ${b.soLuong.toLocaleString("vi-VN")}`)
+                    .join(", ")
+                : "";
+              return `<div class="lc-line"><span class="lc-pill">${escapeHtml(g.lenhCatId)}</span>${spInfo ? ` <b>${escapeHtml(spInfo)}</b>` : ""}${g.hanHoanThanh ? ` <span class="muted">· Hạn: ${escapeHtml(g.hanHoanThanh)}</span>` : ""}${compactItemsText ? `<div class="muted" style="margin-top:2px">↳ ${escapeHtml(compactItemsText)}</div>` : ""}</div>`;
+            })
+            .join("")}
+        </div>
       </div>`
     : "";
 
   const vat = isSupplier ? 0 : vatAmount;
-  const colSpanBeforePrice = hasLc ? 4 : 3;
+  // Số cột trước [Số lượng]: [Lệnh cắt (nếu isMultiLc)] + [Mẫu vật tư] + [Màu / Quy cách] => 3 hoặc 2
+  const colSpanBeforeQty = isMultiLc ? 3 : 2;
 
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(order.maPhieu)}</title><style>
-    body{font-family:Arial,sans-serif;color:#17202a;margin:32px;font-size:13px}
-    header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:3px solid #059669;padding-bottom:16px}
-    h1{font-size:21px;margin:4px 0 6px;color:#047857}
-    .muted{color:#64748b;font-size:12px}
+    body{font-family:Arial,sans-serif;color:#17202a;margin:24px;font-size:12.5px}
+    header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:3px solid #059669;padding-bottom:12px}
+    h1{font-size:20px;margin:3px 0 4px;color:#047857}
+    .muted{color:#64748b;font-size:11.5px}
+    .item-name{font-size:11.5px;color:#334155}
     .nowrap{white-space:nowrap}
-    .meta-right{text-align:right;white-space:nowrap;flex-shrink:0;font-size:12.5px;line-height:1.6}
-    .box{border:1px solid #cbd5e1;border-radius:10px;padding:12px 14px;margin-top:14px}
-    .lc-header-row{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px}
+    .meta-right{text-align:right;white-space:nowrap;flex-shrink:0;font-size:12px;line-height:1.55}
+    .info-grid{display:grid;grid-template-columns:${hasLc ? "1fr 1fr" : "1fr"};gap:12px;margin-top:12px}
+    .box{border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;margin-top:12px}
+    .info-grid .box{margin-top:0}
     .lc-box{background:#f0fdfa;border-color:#99f6e4}
-    .lc-title{font-weight:bold;font-size:12px;color:#0f766e;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.3px}
-    .lc-group-row{padding:6px 0;border-top:1px dashed #99f6e4}
-    .lc-group-row:first-of-type{border-top:none;padding-top:0}
-    .lc-pill{display:inline-block;background:#ccfbf1;color:#115e59;border:1px solid #5eead4;border-radius:6px;padding:2px 7px;font-family:monospace;font-size:11.5px;font-weight:bold;white-space:nowrap}
-    .bo-chip-list{margin-top:5px;display:flex;flex-wrap:wrap;gap:5px}
-    .bo-chip{display:inline-block;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:6px;padding:2px 8px;font-size:11.5px}
-    table{width:100%;border-collapse:collapse;margin-top:16px}
-    th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:left;vertical-align:top}
-    th{background:#ecfdf5;font-size:12px}
+    .lc-compact-list{margin-top:6px;display:flex;flex-direction:column;gap:4px;font-size:11.5px}
+    .lc-line{line-height:1.4}
+    .lc-pill{display:inline-block;background:#ccfbf1;color:#115e59;border:1px solid #5eead4;border-radius:5px;padding:1px 6px;font-family:monospace;font-size:11px;font-weight:bold;white-space:nowrap}
+    table{width:100%;border-collapse:collapse;margin-top:14px}
+    th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;vertical-align:top}
+    th{background:#ecfdf5;font-size:11.5px}
     tfoot td{background:#f8fafc;font-weight:bold}
     .right{text-align:right}
-    .total{font-size:17px;font-weight:bold;color:#047857;margin-top:4px}
-    .photo{max-width:220px;max-height:160px;border-radius:8px;margin-top:10px}
-    .signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:42px;gap:70px}
+    .total{font-size:16px;font-weight:bold;color:#047857;margin-top:3px}
+    .bottom-grid{display:grid;grid-template-columns:${imageUrl ? "auto 1fr" : "1fr"};gap:12px;align-items:stretch;margin-top:12px}
+    .bottom-grid .box{margin-top:0}
+    .photo{max-width:150px;max-height:110px;border-radius:6px;margin-top:6px;object-fit:cover;border:1px solid #e2e8f0}
+    .signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:28px;gap:60px}
     .note{white-space:pre-wrap}
-    @media print{button{display:none}body{margin:12mm}}
+    @media print{button{display:none}body{margin:10mm}}
   </style></head><body>
     <header>
       <div>
         <div class="muted">MIMIN ERP · QUẢN LÝ SẢN XUẤT</div>
         <h1>${isSupplier ? "LỆNH ĐẶT NHÀ CUNG CẤP &amp; SẢN XUẤT VẬT TƯ" : "PHIẾU XÁC NHẬN ĐẶT HÀNG"}</h1>
         <div class="muted">Mã phiếu: <b>${escapeHtml(order.maPhieu)}</b></div>
-        ${headerLcBadge}
       </div>
       <div class="meta-right">
         <div><b>Ngày đặt: ${escapeHtml(order.ngayDat || "---")}</b></div>
         <div>Hạn giao: <b>${escapeHtml(order.ngayGiao || "---")}</b></div>
       </div>
     </header>
-    <div class="box">
-      <b>${isSupplier ? "NHÀ CUNG CẤP / XƯỞNG DỆT" : "KHÁCH HÀNG / XƯỞNG MAY"}</b>
-      <div style="margin-top:4px"><b>${escapeHtml(isSupplier ? supplier?.ten_ncc || order.maNcc : customer?.ten || order.maKhachHang)}</b></div>
-      <div class="muted">SĐT: ${escapeHtml(isSupplier ? supplier?.sdt || "Chưa có" : customer?.sdt || "Chưa có")}</div>
-      <div class="muted">Địa chỉ: ${escapeHtml(isSupplier ? supplier?.dia_chi || "Theo thỏa thuận" : customer?.diaChi || order.diaChiGiao || "")}</div>
-      ${isSupplier ? `<div class="muted">Nơi giao hàng: ${escapeHtml(order.diaChiGiao || "Kho phụ liệu MIMIN")}</div>` : ""}
+    <div class="info-grid">
+      <div class="box">
+        <b>${isSupplier ? "NHÀ CUNG CẤP / XƯỞNG DỆT" : "KHÁCH HÀNG / XƯỞNG MAY"}</b>
+        <div style="margin-top:4px"><b>${escapeHtml(isSupplier ? supplier?.ten_ncc || order.maNcc : customer?.ten || order.maKhachHang)}</b></div>
+        <div class="muted">SĐT: ${escapeHtml(isSupplier ? supplier?.sdt || "Chưa có" : customer?.sdt || "Chưa có")}</div>
+        <div class="muted">Địa chỉ: ${escapeHtml(isSupplier ? supplier?.dia_chi || "Theo thỏa thuận" : customer?.diaChi || order.diaChiGiao || "")}</div>
+        ${isSupplier ? `<div class="muted">Nơi giao hàng: ${escapeHtml(order.diaChiGiao || "Kho phụ liệu MIMIN")}</div>` : ""}
+      </div>
+      ${lcInfoBoxHtml}
     </div>
-    ${lcSectionHtml}
     <table>
       <thead>
         <tr>
-          ${hasLc ? "<th>Lệnh cắt</th>" : ""}
+          ${isMultiLc ? "<th>Lệnh cắt</th>" : ""}
           <th>Mẫu vật tư</th>
           <th>Màu / Quy cách</th>
           <th class="right">Số lượng</th>
@@ -675,23 +669,27 @@ export function buildPhieuDatPrintHtml(params: {
       <tbody>${itemRows}</tbody>
       <tfoot>
         <tr>
-          <td colspan="${colSpanBeforePrice}">Tổng cộng (${items.length} dòng vật tư)</td>
+          <td colspan="${colSpanBeforeQty}">Tổng cộng (${items.length} dòng vật tư)</td>
           <td class="right nowrap">${totalQty.toLocaleString("vi-VN")} ${escapeHtml(totalUnitLabel)}</td>
           <td class="right"></td>
           <td class="right nowrap">${formatVND(subtotal)}</td>
         </tr>
       </tfoot>
     </table>
-    ${imageUrl ? `<div class="box"><b>Hình mẫu vật tư:</b><br><img class="photo" src="${escapeHtml(imageUrl)}" alt="Hình mẫu"></div>` : ""}
-    <div class="box right">
-      <div>Tạm tính: <b>${formatVND(subtotal)}</b></div>
-      ${
-        !isSupplier
-          ? `<div>VAT ${order.thueVat}%: <b>${formatVND(vat)}</b></div><div class="total">Tổng thanh toán: ${formatVND(subtotal + vat)}</div>`
-          : `<div class="total">Tổng giá trị đặt hàng: ${formatVND(subtotal)}</div>`
-      }
+    <div class="bottom-grid">
+      ${imageUrl ? `<div class="box"><b>Hình mẫu vật tư</b><br><img class="photo" src="${escapeHtml(imageUrl)}" alt="Hình mẫu"></div>` : ""}
+      <div style="display:flex;flex-direction:column;gap:10px;justify-content:space-between">
+        <div class="box right">
+          <div>Tạm tính: <b>${formatVND(subtotal)}</b></div>
+          ${
+            !isSupplier
+              ? `<div>VAT ${order.thueVat}%: <b>${formatVND(vat)}</b></div><div class="total">Tổng thanh toán: ${formatVND(subtotal + vat)}</div>`
+              : `<div class="total">Tổng giá trị đặt hàng: ${formatVND(subtotal)}</div>`
+          }
+        </div>
+        <div class="box note"><b>Ghi chú:</b> ${escapeHtml(order.ghiChu || "Không có ghi chú thêm.")}</div>
+      </div>
     </div>
-    <div class="box note"><b>Ghi chú:</b> ${escapeHtml(order.ghiChu || "Không có ghi chú thêm.")}</div>
     <div class="signatures">
       <div><b>${isSupplier ? "ĐẠI DIỆN MIMIN ĐẶT HÀNG" : "ĐẠI DIỆN MIMIN"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>
       <div><b>${isSupplier ? "XÁC NHẬN CỦA NHÀ CUNG CẤP" : "XÁC NHẬN CỦA KHÁCH HÀNG"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>

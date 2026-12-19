@@ -54,7 +54,7 @@ export function UserAssignmentTicker({ user }: { user: AppUser }) {
   const currentItem = allItems[tickerIdx] || null;
 
   const openMainBellLiveTab = () => {
-    window.dispatchEvent(new CustomEvent("mimin_open_notification_bell", { detail: { tab: "live_sx" } }));
+    window.dispatchEvent(new CustomEvent("mimin_open_notification_bell", { detail: { tab: "all" } }));
   };
 
   const handleOpenItem = (item: LiveTickerItem) => {
