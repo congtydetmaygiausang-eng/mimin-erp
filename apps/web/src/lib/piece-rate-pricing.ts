@@ -21,7 +21,22 @@ export interface EmployeePieceRateConfig {
   gapXep: ProductPriceByType;
   ui: ProductPriceByType;
   legacyPrice?: number;
+  pieceRateStartDate?: string; // ISO YYYY-MM-DD (ngày bắt đầu áp dụng lương SP; trống = cả tháng)
   noteText?: string;
+}
+
+export function normalizeIsoDateOnly(raw?: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  const m = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : undefined;
+}
+
+export function formatPieceRateStartDateLabel(iso?: string | null): string {
+  const norm = normalizeIsoDateOnly(iso);
+  if (!norm) return "";
+  const [y, m, d] = norm.split("-");
+  return `${d}/${m}/${y}`;
 }
 
 export interface PieceRateSalaryLine {
@@ -148,12 +163,16 @@ export function parseEmployeePieceRateConfig(raw?: string | number | null): Empl
       const gapXep = normalizePriceGroup(parsed.gapXep ?? parsed.gap_xep);
       const ui = normalizePriceGroup(parsed.ui);
       const legacyPrice = parsePriceNumber(parsed.legacyPrice ?? parsed.legacy_price ?? parsed.donGia);
+      const pieceRateStartDate = normalizeIsoDateOnly(
+        parsed.pieceRateStartDate ?? parsed.piece_rate_start_date ?? parsed.ngayApDungLuongSP
+      );
       const noteText = typeof parsed.noteText === "string" ? parsed.noteText.trim() : undefined;
       return {
         version: 2,
         gapXep,
         ui,
         legacyPrice: legacyPrice > 0 ? legacyPrice : undefined,
+        ...(pieceRateStartDate ? { pieceRateStartDate } : {}),
         noteText: noteText || undefined,
       };
     } catch {
@@ -186,21 +205,28 @@ export function hasDetailedPieceRates(raw?: string | number | null): boolean {
 
 export function hasAnyPieceRateValue(raw?: string | number | null): boolean {
   const cfg = parseEmployeePieceRateConfig(raw);
-  return hasAnyPriceInGroup(cfg.gapXep) || hasAnyPriceInGroup(cfg.ui) || Boolean(cfg.legacyPrice && cfg.legacyPrice > 0);
+  return (
+    hasAnyPriceInGroup(cfg.gapXep) ||
+    hasAnyPriceInGroup(cfg.ui) ||
+    Boolean(cfg.legacyPrice && cfg.legacyPrice > 0) ||
+    Boolean(cfg.pieceRateStartDate)
+  );
 }
 
 export function serializeEmployeePieceRateConfig(cfg: EmployeePieceRateConfig): string {
   const cleanGapXep = normalizePriceGroup(cfg.gapXep);
   const cleanUi = normalizePriceGroup(cfg.ui);
   const legacy = parsePriceNumber(cfg.legacyPrice);
+  const pieceRateStartDate = normalizeIsoDateOnly(cfg.pieceRateStartDate);
   const noteText = (cfg.noteText || "").trim();
 
-  if (hasAnyPriceInGroup(cleanGapXep) || hasAnyPriceInGroup(cleanUi)) {
+  if (hasAnyPriceInGroup(cleanGapXep) || hasAnyPriceInGroup(cleanUi) || pieceRateStartDate) {
     const payload: EmployeePieceRateConfig = {
       version: 2,
       gapXep: cleanGapXep,
       ui: cleanUi,
       ...(legacy > 0 ? { legacyPrice: legacy } : {}),
+      ...(pieceRateStartDate ? { pieceRateStartDate } : {}),
       ...(noteText ? { noteText } : {}),
     };
     return JSON.stringify(payload);
@@ -230,13 +256,16 @@ export function formatEmployeePieceRateSummary(
 
   if (gapStr) sections.push(`Gấp xếp: ${gapStr}`);
   if (uiStr) sections.push(`Ủi: ${uiStr}`);
-  if (sections.length > 0) return sections.join(" | ");
+  const startSuffix = cfg.pieceRateStartDate
+    ? ` (Từ ${formatPieceRateStartDateLabel(cfg.pieceRateStartDate)})`
+    : "";
+  if (sections.length > 0) return `${sections.join(" | ")}${startSuffix}`;
   if (cfg.legacyPrice && cfg.legacyPrice > 0) {
-    return `${cfg.legacyPrice.toLocaleString("vi-VN")} đ/sp`;
+    return `${cfg.legacyPrice.toLocaleString("vi-VN")} đ/sp${startSuffix}`;
   }
-  if (cfg.noteText) return cfg.noteText;
+  if (cfg.noteText) return `${cfg.noteText}${startSuffix}`;
   if (isGapXepOrUiPosition(options?.chucVu, options?.boPhan)) {
-    return "Chưa cài giá SP";
+    return cfg.pieceRateStartDate ? `Chưa cài giá SP${startSuffix}` : "Chưa cài giá SP";
   }
   return "—";
 }
@@ -267,12 +296,14 @@ export function tinhLuongSanPhamTuBaoCao(params: {
   thang: number;
   nam: number;
   baoCaoRecords?: ReadonlyArray<BaoCaoCongViecRecord>;
+  startDate?: string | null;
 }): PieceRateWorkReportSalary {
-  const { maNV, donGiaSP, fallbackSinglePrice = 0, thang, nam, baoCaoRecords = [] } = params;
+  const { maNV, donGiaSP, fallbackSinglePrice = 0, thang, nam, baoCaoRecords = [], startDate } = params;
   const targetCode = normalizeEmpCode(maNV);
   const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
 
   const cfg = parseEmployeePieceRateConfig(donGiaSP);
+  const effectiveStartDate = normalizeIsoDateOnly(startDate ?? cfg.pieceRateStartDate);
   const legacyRate = cfg.legacyPrice || (fallbackSinglePrice > 0 ? Math.round(fallbackSinglePrice) : 0);
 
   const empReports = baoCaoRecords.filter(
@@ -280,6 +311,7 @@ export function tinhLuongSanPhamTuBaoCao(params: {
       r &&
       typeof r.ngay === "string" &&
       r.ngay.startsWith(monthPrefix) &&
+      (!effectiveStartDate || r.ngay >= effectiveStartDate) &&
       normalizeEmpCode(r.maNV) === targetCode
   );
 

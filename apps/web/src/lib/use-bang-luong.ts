@@ -252,11 +252,15 @@ export function useBangLuongData(thang: number, nam: number) {
               const chucVu = r.chuc_vu || r.chucVu || "";
               const boPhan = r.bo_phan || r.boPhan || "Sản xuất";
               const isPieceRole = isGapXepOrUiPosition(chucVu, boPhan);
+              const rawDonGiaSP = String(r.don_gia_sp ?? r.donGiaSP ?? "").trim();
+              const parsedCfg = parseEmployeePieceRateConfig(rawDonGiaSP);
+              const numericLegacyRate = Number(r.don_gia || parsedCfg.legacyPrice || 0) || 0;
               let lc = Number(r.luong_cung || r.luong_cb || r.luongCung || r.luongCB || 0);
-              if (isPieceRole) {
-                // Nhân sự Gấp xếp / Nhân viên Ủi hưởng lương sản phẩm, không fallback lương cứng mặc định
+              if (isPieceRole && !parsedCfg.pieceRateStartDate) {
+                // Nhân sự Gấp xếp / Nhân viên Ủi hưởng lương sản phẩm từ đầu không fallback lương cứng mặc định;
+                // nếu có ngày bắt đầu áp dụng lương SP (VD: chuyển từ lương tháng giữa tháng) thì giữ lương cơ bản cũ để tính phần trước mốc.
                 lc = 0;
-              } else if (lc === 0) {
+              } else if (!isPieceRole && lc === 0) {
                 if (/giám đốc/i.test(chucVu)) lc = 25_000_000;
                 else if (/trưởng|quản lý/i.test(chucVu)) lc = 12_000_000;
                 else if (/kho/i.test(boPhan)) lc = 8_000_000;
@@ -265,9 +269,6 @@ export function useBangLuongData(thang: number, nam: number) {
                 else if (/media|marketing/i.test(boPhan)) lc = 10_000_000;
                 else lc = LUONG_CUNG_DEFAULT[boPhan] || 7_000_000;
               }
-              const rawDonGiaSP = String(r.don_gia_sp ?? r.donGiaSP ?? "").trim();
-              const parsedCfg = parseEmployeePieceRateConfig(rawDonGiaSP);
-              const numericLegacyRate = Number(r.don_gia || parsedCfg.legacyPrice || 0) || 0;
               return {
                 ma: r.ma_nv || r.maNV || "",
                 ten: r.ho_ten || r.hoTen || "",
@@ -276,6 +277,7 @@ export function useBangLuongData(thang: number, nam: number) {
                 luongCung: lc,
                 donGia: numericLegacyRate,
                 donGiaSP: rawDonGiaSP,
+                ...(parsedCfg.pieceRateStartDate ? { pieceRateStartDate: parsedCfg.pieceRateStartDate } : {}),
                 ghiChu: r.ghi_chu || r.ghiChu || `${chucVu} - ${boPhan}`,
               };
             });
