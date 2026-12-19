@@ -150,11 +150,18 @@ export default function KhoVaiPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const getEffectiveVaiImage = (v: KhoVai) => {
+    const swatch = getFabricSwatchImage(v.mauSac || v.tenVT, v.maVT);
     const custom = vaiImages[v.maVT] || (v as KhoVaiWithImage).imageUrl;
-    if (custom && !custom.includes("1787667") && !custom.includes("1787648") && !isMismatchedLegacySwatch(custom, v.mauSac || v.tenVT, v.maVT)) {
+    if (
+      custom &&
+      !custom.includes("1787667") &&
+      !custom.includes("1787648") &&
+      !(custom.includes("san-pham-media/kho-vai-moi/") && swatch.startsWith("/swatches/vai/")) &&
+      !isMismatchedLegacySwatch(custom, v.mauSac || v.tenVT, v.maVT)
+    ) {
       return custom;
     }
-    return getFabricSwatchImage(v.mauSac || v.tenVT, v.maVT);
+    return swatch;
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3497,7 +3504,9 @@ function LoVaiDoiNhapKhoTab({
   const [filter, setFilter] = useState<"hoanthanh" | "dangnhuom" | "all">("hoanthanh");
   const [doneMap, setDoneMap] = useState<Record<string, { giaVonVaiTP?: number; giaVonMoc?: number; hhNhuomPt?: number; kgTP?: number; soCayTP?: number }>>({});
   const [applyingId, setApplyingId] = useState<string | null>(null);
-  const [appliedMap, setAppliedMap] = useState<Record<string, { sku: string; donGia: number; at: string }>>(() => {
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const [editingPriceVal, setEditingPriceVal] = useState<string>("");
+  const [appliedMap, setAppliedMap] = useState<Record<string, { sku: string; donGia: number; prevDonGia?: number; at: string }>>(() => {
     if (typeof window === "undefined") return {};
     try {
       const raw = localStorage.getItem("mimin_applied_gia_von_ids");
@@ -3573,9 +3582,10 @@ function LoVaiDoiNhapKhoTab({
         }
       }
       if (onApplyGiaVon) onApplyGiaVon(matched.maVT, rounded);
+      const prevDonGia = appliedMap[r.id]?.prevDonGia ?? Number(matched.donGia || 0);
       const next = {
         ...appliedMap,
-        [r.id]: { sku: matched.maVT, donGia: rounded, at: new Date().toISOString() },
+        [r.id]: { sku: matched.maVT, donGia: rounded, prevDonGia, at: new Date().toISOString() },
       };
       setAppliedMap(next);
       try {
@@ -3585,6 +3595,47 @@ function LoVaiDoiNhapKhoTab({
     } finally {
       setApplyingId(null);
     }
+  };
+
+  const handleRestoreGiaVon = async (r: any, matched: KhoVai) => {
+    const info = appliedMap[r.id];
+    const fallbackSeed = KHO_VAI.find((x) => x.maVT === matched.maVT)?.donGia ?? 0;
+    const restorePrice = info?.prevDonGia !== undefined ? Number(info.prevDonGia) : Number(fallbackSeed);
+    setApplyingId(r.id);
+    try {
+      const { supabase: sb } = await import("@/lib/supabase/client");
+      if (sb) {
+        const { error } = await sb
+          .from("kho")
+          .update({ don_gia: restorePrice })
+          .eq("sku", matched.maVT);
+        if (error) {
+          toast.error(`Lỗi khôi phục giá vốn kho vải: ${error.message}`);
+          return;
+        }
+      }
+      if (onApplyGiaVon) onApplyGiaVon(matched.maVT, restorePrice);
+      const next = { ...appliedMap };
+      delete next[r.id];
+      setAppliedMap(next);
+      try {
+        localStorage.setItem("mimin_applied_gia_von_ids", JSON.stringify(next));
+      } catch { /* ignore */ }
+      toast.success(`Đã khôi phục giá vốn mã ${matched.maVT} về ${restorePrice.toLocaleString("vi-VN")}đ/kg`);
+    } finally {
+      setApplyingId(null);
+    }
+  };
+
+  const handleSaveEditedGiaVon = async (r: any, matched: KhoVai) => {
+    const parsed = Math.round(Number(String(editingPriceVal).replace(/[^\d]/g, "")));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      toast.error("Vui lòng nhập đơn giá hợp lệ (> 0)");
+      return;
+    }
+    await handleApplyGiaVon(r, matched, parsed);
+    setEditingPriceId(null);
+    setEditingPriceVal("");
   };
 
   return (
@@ -3737,22 +3788,72 @@ function LoVaiDoiNhapKhoTab({
                       {isDone && matched ? (
                         <div className="inline-flex items-center gap-1.5">
                           {giaVonTP > 0 && (
-                            applied && applied.sku === matched.maVT && applied.donGia === Math.round(giaVonTP) ? (
-                              <button
-                                type="button"
-                                disabled={applyingId === r.id}
-                                onClick={() => void handleApplyGiaVon(r, matched, giaVonTP)}
-                                className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-700 font-bold text-[11px] hover:bg-emerald-100"
-                                title="Bấm để cập nhật lại giá vốn vào kho vải"
-                              >
-                                ✅ Đã áp dụng ({matched.maVT})
-                              </button>
+                            editingPriceId === r.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={1000}
+                                  step={500}
+                                  value={editingPriceVal}
+                                  onChange={(e) => setEditingPriceVal(e.target.value)}
+                                  className="w-24 rounded-lg border border-amber-400 bg-white px-2 py-1 text-[11px] font-mono font-bold text-slate-900 focus:outline-none"
+                                  placeholder="Giá đ/kg"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={applyingId === r.id}
+                                  onClick={() => void handleSaveEditedGiaVon(r, matched)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                                >
+                                  Lưu
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingPriceId(null);
+                                    setEditingPriceVal("");
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] cursor-pointer"
+                                >
+                                  Huỷ
+                                </button>
+                              </div>
+                            ) : applied && applied.sku === matched.maVT ? (
+                              <>
+                                <span
+                                  className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-700 font-bold text-[11px]"
+                                  title={`Đã áp dụng ${applied.donGia.toLocaleString("vi-VN")}đ/kg vào ${matched.maVT}`}
+                                >
+                                  ✅ Đã áp dụng ({applied.donGia.toLocaleString("vi-VN")}đ)
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={applyingId === r.id}
+                                  onClick={() => {
+                                    setEditingPriceId(r.id);
+                                    setEditingPriceVal(String(applied.donGia || Math.round(giaVonTP)));
+                                  }}
+                                  className="px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                  title="Sửa lại giá đã áp dụng cho lô này"
+                                >
+                                  <Edit3 className="w-3 h-3" /> Sửa
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={applyingId === r.id}
+                                  onClick={() => void handleRestoreGiaVon(r, matched)}
+                                  className="px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                  title="Khôi phục lại lô đã áp dụng giá về giá cũ"
+                                >
+                                  <RotateCcw className="w-3 h-3" /> Khôi phục
+                                </button>
+                              </>
                             ) : (
                               <button
                                 type="button"
                                 disabled={applyingId === r.id}
                                 onClick={() => void handleApplyGiaVon(r, matched, giaVonTP)}
-                                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] disabled:opacity-50"
+                                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] disabled:opacity-50 cursor-pointer"
                               >
                                 {applyingId === r.id ? "Đang áp dụng..." : `💰 Áp dụng giá vốn (${matched.maVT})`}
                               </button>

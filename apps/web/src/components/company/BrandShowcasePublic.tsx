@@ -150,7 +150,37 @@ const FALLBACK_COLORS = ["Trắng", "Đen", "Xanh đen", "Xám chì", "Cỏ úa"
 
 type WsProduct = { code: string; name: string; img: string; gia: number; colors: string[]; soLuong: number };
 type WsColorLine = { color: string; ri: number };
-type WsCartItem = { code: string; name: string; img: string; gia: number; colors: string[]; lines: WsColorLine[] };
+type WsCartItem = {
+  code: string;
+  name: string;
+  img: string;
+  gia: number;
+  colors: string[];
+  lines: WsColorLine[];
+  reproduceMode?: boolean;
+};
+
+const CHON_MAU_SURCHARGE = 5000;
+
+function getEffectiveUnitPrice(item: WsCartItem): {
+  unitPrice: number;
+  isCustomColorSelection: boolean;
+  isSurcharged: boolean;
+} {
+  const modelColors = item.colors.length > 0 ? item.colors : FALLBACK_COLORS;
+  const selectedColors = item.lines.map((l) => l.color);
+  const hasAllModelColors =
+    modelColors.length > 0 && modelColors.every((c) => selectedColors.includes(c));
+  const hasExtraCustomColor = selectedColors.some((c) => !modelColors.includes(c));
+  const isCustomColorSelection =
+    item.lines.length > 0 && (!hasAllModelColors || hasExtraCustomColor);
+  const isSurcharged = isCustomColorSelection && !item.reproduceMode;
+  return {
+    unitPrice: item.gia + (isSurcharged ? CHON_MAU_SURCHARGE : 0),
+    isCustomColorSelection,
+    isSurcharged,
+  };
+}
 
 function fmtVnd(n: number) {
   return n.toLocaleString("vi-VN") + "đ";
@@ -305,45 +335,155 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
     return () => clearInterval(t);
   }, [paused]);
 
-  // Fetch real products from kho_thanh_pham when wholesale tab is opened
+  // Fetch real products from kho_thanh_pham + official colors from lenh_cat & kho (vai)
   useEffect(() => {
     if (activeTab !== "dat-hang-si" || wsProducts.length > 0 || !supabase) return;
     setWsLoading(true);
-    supabase
-      .from("kho_thanh_pham")
-      .select("ma_sp, ten_sp, mau, so_luong, gia_ban_si, don_gia, hinh_anh, trang_thai")
-      .eq("trang_thai", "con")
-      .gt("so_luong", 0)
-      .then(({ data, error }) => {
-        if (error || !data) { setWsLoading(false); return; }
-        // Group by ma_sp
-        const map = new Map<string, WsProduct>();
-        for (const r of data) {
-          const code = r.ma_sp ?? "?";
-          const gia = Number(r.gia_ban_si ?? r.don_gia ?? 0);
-          const imgs: string[] = Array.isArray(r.hinh_anh) ? r.hinh_anh : (r.hinh_anh ? [r.hinh_anh] : []);
-          if (!map.has(code)) {
-            map.set(code, { code, name: r.ten_sp ?? code, img: imgs[0] ?? "", gia, colors: [], soLuong: 0 });
-          }
-          const p = map.get(code)!;
-          if (gia > 0 && p.gia === 0) p.gia = gia;
-          p.soLuong += Number(r.so_luong ?? 0);
-          const color = (r.mau ?? "").trim();
-          if (color && !p.colors.includes(color)) p.colors.push(color);
-          if (!p.img && imgs[0]) p.img = imgs[0];
-        }
-        setWsProducts([...map.values()].filter((p) => p.gia > 0));
+    Promise.all([
+      supabase
+        .from("kho_thanh_pham")
+        .select("ma_sp, ten_sp, mau, so_luong, gia_ban_si, don_gia, hinh_anh, trang_thai")
+        .eq("trang_thai", "con")
+        .gt("so_luong", 0),
+      supabase
+        .from("lenh_cat")
+        .select("ma_sp, ds_mau, updated_at")
+        .order("updated_at", { ascending: false }),
+      supabase
+        .from("kho")
+        .select("sku, mau_sac, loai")
+        .ilike("loai", "%vải%"),
+    ]).then(([khoTpRes, lcRes, khoVaiRes]) => {
+      if (khoTpRes.error || !khoTpRes.data) {
         setWsLoading(false);
-      });
+        return;
+      }
+
+      const normColorKey = (s: string) =>
+        s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+      // 1. Map màu chuẩn từ Kho Vải (sku -> mau_sac, norm -> mau_sac)
+      const khoVaiBySku = new Map<string, string>();
+      const khoVaiCanonical = new Map<string, string>();
+      if (!khoVaiRes.error && Array.isArray(khoVaiRes.data)) {
+        for (const kv of khoVaiRes.data as Array<Record<string, unknown>>) {
+          const sku = String(kv.sku || "").trim().toUpperCase();
+          const mauSac = String(kv.mau_sac || "").trim();
+          if (mauSac) {
+            if (sku) khoVaiBySku.set(sku, mauSac);
+            const nk = normColorKey(mauSac);
+            if (!khoVaiCanonical.has(nk)) khoVaiCanonical.set(nk, mauSac);
+          }
+        }
+      }
+
+      const resolveCanonicalColor = (rawName: string, maVai?: string): string => {
+        const sku = String(maVai || "").trim().toUpperCase();
+        if (sku && khoVaiBySku.has(sku)) return khoVaiBySku.get(sku)!;
+        const trimmed = rawName.trim();
+        if (!trimmed) return "";
+        return khoVaiCanonical.get(normColorKey(trimmed)) || trimmed;
+      };
+
+      // 2. Map danh sách màu chuẩn từ Lệnh Cắt (lenh_cat.ds_mau) theo ma_sp
+      const lcColorsMap = new Map<string, string[]>();
+      if (!lcRes.error && Array.isArray(lcRes.data)) {
+        for (const lc of lcRes.data as Array<Record<string, unknown>>) {
+          const codeKey = String(lc.ma_sp || "").trim().toUpperCase();
+          if (!codeKey) continue;
+          const rawDsMau = Array.isArray(lc.ds_mau) ? lc.ds_mau : [];
+          const existingList = lcColorsMap.get(codeKey) || [];
+          for (const m of rawDsMau) {
+            const rec = (typeof m === "object" && m !== null ? m : {}) as Record<string, unknown>;
+            const rawTen = typeof m === "string" ? m : String(rec.ten || rec.mau || rec.tenMau || "");
+            const maVai = String(rec.maVai || rec.skuVai || rec.maVT || "");
+            const resolved = resolveCanonicalColor(rawTen, maVai);
+            if (
+              resolved &&
+              !existingList.some((c) => normColorKey(c) === normColorKey(resolved))
+            ) {
+              existingList.push(resolved);
+            }
+          }
+          if (existingList.length > 0) lcColorsMap.set(codeKey, existingList);
+        }
+      }
+
+      // 3. Gom sản phẩm từ kho_thanh_pham, ưu tiên dùng đúng màu của Lệnh Cắt + Kho Vải
+      const map = new Map<string, WsProduct>();
+      for (const r of khoTpRes.data) {
+        const code = r.ma_sp ?? "?";
+        const codeKey = String(code).trim().toUpperCase();
+        const gia = Number(r.gia_ban_si ?? r.don_gia ?? 0);
+        const imgs: string[] = Array.isArray(r.hinh_anh) ? r.hinh_anh : (r.hinh_anh ? [r.hinh_anh] : []);
+        const lcColors = lcColorsMap.get(codeKey) || [];
+        if (!map.has(code)) {
+          map.set(code, {
+            code,
+            name: r.ten_sp ?? code,
+            img: imgs[0] ?? "",
+            gia,
+            colors: [...lcColors],
+            soLuong: 0,
+          });
+        }
+        const p = map.get(code)!;
+        if (gia > 0 && p.gia === 0) p.gia = gia;
+        p.soLuong += Number(r.so_luong ?? 0);
+        // Chỉ lấy thêm màu từ kho_thanh_pham nếu lệnh cắt chưa khai báo màu cho mã này
+        if (lcColors.length === 0) {
+          const color = resolveCanonicalColor(String(r.mau ?? ""));
+          if (color && !p.colors.some((c) => normColorKey(c) === normColorKey(color))) {
+            p.colors.push(color);
+          }
+        }
+        if (!p.img && imgs[0]) p.img = imgs[0];
+      }
+      setWsProducts([...map.values()].filter((p) => p.gia > 0));
+      setWsLoading(false);
+    });
   }, [activeTab, wsProducts.length]);
 
   // Wholesale helpers
   const wsAddProduct = (prod: WsProduct) => {
     if (wsCart.some((x) => x.code === prod.code)) return;
-    setWsCart((prev) => [...prev, { code: prod.code, name: prod.name, img: prod.img, gia: prod.gia, colors: prod.colors, lines: [] }]);
+    const defaultColors = prod.colors.length > 0 ? prod.colors : FALLBACK_COLORS;
+    setWsCart((prev) => [
+      ...prev,
+      {
+        code: prod.code,
+        name: prod.name,
+        img: prod.img,
+        gia: prod.gia,
+        colors: prod.colors,
+        lines: defaultColors.map((color) => ({ color, ri: 1 })),
+        reproduceMode: false,
+      },
+    ]);
     setWsExpanded(prod.code);
   };
   const wsRemoveProduct = (code: string) => setWsCart((prev) => prev.filter((x) => x.code !== code));
+  const wsSelectAllColors = (code: string) => {
+    setWsCart((prev) =>
+      prev.map((item) => {
+        if (item.code !== code) return item;
+        const modelColors = item.colors.length > 0 ? item.colors : FALLBACK_COLORS;
+        const existingMap = new Map(item.lines.map((l) => [l.color, l.ri]));
+        return {
+          ...item,
+          reproduceMode: false,
+          lines: modelColors.map((color) => ({ color, ri: existingMap.get(color) ?? 1 })),
+        };
+      })
+    );
+  };
+  const wsToggleReproduceMode = (code: string) => {
+    setWsCart((prev) =>
+      prev.map((item) =>
+        item.code !== code ? item : { ...item, reproduceMode: !item.reproduceMode }
+      )
+    );
+  };
   const wsToggleColor = (code: string, color: string) => {
     setWsCart((prev) =>
       prev.map((item) =>
@@ -362,9 +502,10 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
       )
     );
   };
-  const wsGrandTotal = wsCart.reduce((sum, item) =>
-    sum + item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * item.gia, 0), 0
-  );
+  const wsGrandTotal = wsCart.reduce((sum, item) => {
+    const { unitPrice } = getEffectiveUnitPrice(item);
+    return sum + item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * unitPrice, 0);
+  }, 0);
   const wsHandleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wsName.trim() || !wsPhone.trim()) { toast.error("Vui lòng nhập Họ tên và Số điện thoại"); return; }
@@ -374,22 +515,31 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
     const orderId = `SI-${Date.now().toString(36).toUpperCase()}`;
 
     // Build items array with ri → size breakdown
-    const orderItems = wsCart.flatMap((item) =>
-      item.lines.map((line) => ({
+    const orderItems = wsCart.flatMap((item, itemIdx) => {
+      const { unitPrice, isSurcharged } = getEffectiveUnitPrice(item);
+      return item.lines.map((line, lineIdx) => ({
+        id: `${orderId}-${itemIdx}-${lineIdx}`,
+        sp_id: item.code,
         ma_sp: item.code,
         sp_ten: item.name,
         mau_ten: line.color,
+        mau_code: line.color,
+        size: `RI×${line.ri} (S-XXL)`,
+        sku: `${item.code}-${line.color}`,
         ri: line.ri,
         so_luong: line.ri * RI_TOTAL_PCS,
-        don_gia: item.gia,
-        thanh_tien: line.ri * RI_TOTAL_PCS * item.gia,
+        don_gia: unitPrice,
+        thanh_tien: line.ri * RI_TOTAL_PCS * unitPrice,
+        che_do_don: item.reproduceMode ? "dat_san_xuat_lai" : isSurcharged ? "hang_kho_chon_mau_rieng" : "hang_kho_du_mau",
         size_s: RI_RATIO.S * line.ri,
         size_m: RI_RATIO.M * line.ri,
         size_l: RI_RATIO.L * line.ri,
         size_xl: RI_RATIO.XL * line.ri,
         size_xxl: RI_RATIO.XXL * line.ri,
-      }))
-    );
+      }));
+    });
+
+    const totalQty = orderItems.reduce((s, x) => s + x.so_luong, 0);
 
     const payload = {
       id: orderId,
@@ -397,13 +547,15 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
       ngay_dat: new Date().toISOString().slice(0, 10),
       khach_hang: wsName.trim(),
       sdt: wsPhone.trim(),
+      san_pham: wsCart.map((c) => c.code).join("+"),
+      so_luong: totalQty,
       loai_don: "ban-si",
       loai_don_hang: "si",
       kenh_ban: "kho-si-qr",
-      ghi_chu: wsCongTy.trim() ? `Cửa hàng: ${wsCongTy.trim()}` : null,
+      ghi_chu: wsCongTy.trim() ? `[Kho Sỉ QR] Cửa hàng: ${wsCongTy.trim()}` : "[Kho Sỉ QR] Đơn đặt từ Kho Sỉ POLOMIMIN & MAN PJ",
       tong_tien: wsGrandTotal,
       thanh_tien: wsGrandTotal,
-      trang_thai: "moi",
+      trang_thai: "Mới",
       tien_coc: 0,
       giam_gia: 0,
       da_tru_kho: false,
@@ -417,10 +569,20 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
       // Fallback: save locally only
     }
 
-    // Also save locally as backup
+    // Also save locally as backup & notify tab Đơn hàng
     try {
       const prev = JSON.parse(localStorage.getItem("mimin_don_hang_si_v1") || "[]");
       localStorage.setItem("mimin_don_hang_si_v1", JSON.stringify([payload, ...prev].slice(0, 50)));
+      window.dispatchEvent(new CustomEvent("mimin-kho-si-order-created", { detail: payload }));
+    } catch { /* ignore */ }
+
+    // Best-effort real-time notification in user_notifications
+    try {
+      await supabase?.from("user_notifications").insert({
+        title: `🛒 Đơn mới từ Kho Sỉ POLOMIMIN & MAN PJ (${orderId})`,
+        body: `${wsName.trim()} (${wsPhone.trim()}) · ${totalQty} cái · ${fmtVnd(wsGrandTotal)}`,
+        link: "/don-hang",
+      });
     } catch { /* ignore */ }
 
     setWsOrderId(orderId);
@@ -643,7 +805,8 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                   <div className="font-bold text-slate-800">📦 Đơn hàng của bạn ({wsCart.length} mã hàng)</div>
                   {wsCart.map((item) => {
                     const isOpen = wsExpanded === item.code;
-                    const itemTotal = item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * item.gia, 0);
+                    const { unitPrice, isCustomColorSelection, isSurcharged } = getEffectiveUnitPrice(item);
+                    const itemTotal = item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * unitPrice, 0);
                     return (
                       <div key={item.code} className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden">
                         {/* ITEM HEADER */}
@@ -654,7 +817,19 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                           <img src={item.img} alt={item.name} className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0" />
                           <div className="flex-1 min-w-0">
                             <div className="text-sm font-bold text-slate-800 truncate">{item.name}</div>
-                            <div className="text-[11px] text-slate-500">{item.code} · {fmtVnd(item.gia)}/cái</div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                              <span>{item.code} · <strong className={isSurcharged ? "text-amber-700" : "text-slate-700"}>{fmtVnd(unitPrice)}/cái</strong></span>
+                              {isSurcharged && (
+                                <span className="rounded-full bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 text-[10px] font-bold">
+                                  +5.000đ/sp (Chọn màu riêng hàng kho)
+                                </span>
+                              )}
+                              {item.reproduceMode && (
+                                <span className="rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold">
+                                  Đặt sản xuất lại (Giá gốc)
+                                </span>
+                              )}
+                            </div>
                             {item.lines.length > 0 && (
                               <div className="text-xs text-[#0A4F3C] font-bold">
                                 {item.lines.map((l) => `${l.color}×${l.ri}ri`).join(" · ")} = {fmtVnd(itemTotal)}
@@ -668,7 +843,18 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                         {isOpen && (
                           <div className="border-t border-slate-100 p-4 space-y-4 bg-slate-50">
                             <div>
-                              <div className="text-xs font-bold text-slate-600 mb-2">Chọn màu (có thể chọn nhiều màu):</div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                <div className="text-xs font-bold text-slate-600">
+                                  Chọn màu (mặc định đủ {(item.colors.length > 0 ? item.colors : FALLBACK_COLORS).length} màu của mẫu):
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => wsSelectAllColors(item.code)}
+                                  className="rounded-full border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-[#0A4F3C] cursor-pointer"
+                                >
+                                  ✓ Chọn đủ tất cả màu (Giá gốc)
+                                </button>
+                              </div>
                               <div className="flex flex-wrap gap-1.5">
                                 {(item.colors.length > 0 ? item.colors : FALLBACK_COLORS).map((color) => {
                                   const sel = item.lines.some((l) => l.color === color);
@@ -699,6 +885,36 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                                   + Màu khác
                                 </button>
                               </div>
+
+                              {/* Thông báo phụ phí + Nút Đặt sản xuất lại mẫu này khi chọn theo màu */}
+                              {isCustomColorSelection && (
+                                <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50/90 p-3 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="text-[11px] text-amber-900 leading-snug">
+                                    {item.reproduceMode ? (
+                                      <>
+                                        <b>🏭 Đang chọn chế độ Đặt sản xuất lại mẫu này:</b> được chọn màu riêng với giá gốc ban đầu <b>{fmtVnd(item.gia)}/sp</b>.
+                                      </>
+                                    ) : (
+                                      <>
+                                        <b>⚠️ Sản phẩm sẵn kho đang chọn màu riêng:</b> giá tăng thêm <b>+5.000đ/sp</b> ({fmtVnd(item.gia)} → <b>{fmtVnd(unitPrice)}/sp</b>). Hoặc bấm đặt sản xuất lại để giữ giá gốc.
+                                      </>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => wsToggleReproduceMode(item.code)}
+                                    className={`rounded-xl px-3 py-1.5 text-[11px] font-extrabold cursor-pointer transition shrink-0 border ${
+                                      item.reproduceMode
+                                        ? "bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+                                        : "bg-[#0A4F3C] border-[#0A4F3C] text-white hover:bg-[#083F30]"
+                                    }`}
+                                  >
+                                    {item.reproduceMode
+                                      ? "↩ Quay lại lấy hàng sẵn kho (+5.000đ/sp)"
+                                      : "🏭 Đặt sản xuất lại mẫu này (Giá gốc)"}
+                                  </button>
+                                </div>
+                              )}
                             </div>
 
                             {/* RI INPUT PER COLOR */}
@@ -707,7 +923,7 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                                 <div className="text-xs font-bold text-slate-600">Số lượng ri theo màu:</div>
                                 {item.lines.map((line) => {
                                   const linePcs = line.ri * RI_TOTAL_PCS;
-                                  const lineTotal = linePcs * item.gia;
+                                  const lineTotal = linePcs * unitPrice;
                                   return (
                                     <div key={line.color} className="flex items-center gap-2 bg-white rounded-xl border border-slate-200 p-2.5">
                                       <div className="w-20 text-xs font-bold text-slate-700 shrink-0">{line.color}</div>
@@ -747,7 +963,8 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     </div>
                     <div className="space-y-1.5 border-t border-white/20 pt-3">
                       {wsCart.map((item) => {
-                        const t = item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * item.gia, 0);
+                        const { unitPrice } = getEffectiveUnitPrice(item);
+                        const t = item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * unitPrice, 0);
                         return t > 0 ? (
                           <div key={item.code} className="flex justify-between text-xs text-white/80">
                             <span>{item.name.substring(0, 28)}…</span>

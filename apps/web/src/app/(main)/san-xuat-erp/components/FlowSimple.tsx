@@ -2012,29 +2012,30 @@ function isLenhVisibleToUser(user: any, lenh: LenhDN | null | undefined): boolea
   if (!user) return true;
   const isHaiDuong = isHaiDuongUser(user);
   const isThaiThanh = isThaiThanhUser(user);
-  const roleStr = String(user.role || "").toLowerCase();
-  const titleStr = String(user.title || "").toLowerCase();
-  const isSupplierAccount =
-    isHaiDuong ||
-    isThaiThanh ||
-    roleStr.includes("ncc") ||
-    roleStr.includes("supplier") ||
-    roleStr.includes("nha_cung_cap") ||
-    titleStr.includes("nhà cung cấp") ||
-    titleStr.includes("gia công");
+  const isFullAdmin = user.role === "admin" && !isHaiDuong && !isThaiThanh;
+  if (isFullAdmin) return true;
 
-  if (!isSupplierAccount) return true;
   if (isHaiDuong) return matchesHaiDuongLenh(lenh);
   if (isThaiThanh) return matchesThaiThanhLenh(lenh);
 
+  const normStr = (s: unknown) =>
+    String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+
   const uCode = String(user.maNV || user.ma_nv || "").trim().toUpperCase();
-  const uName = String(user.name || "").trim().toLowerCase();
+  const uName = normStr(user.name);
+  const uEmailPrefix = normStr(String(user.email || "").split("@")[0]);
   const codes = [lenh.ncc_det_id, lenh.ncc_nhuom_id].map((x) => String(x || "").trim().toUpperCase()).filter(Boolean);
   const names = [lenh.ten_ncc_det, lenh.xuong_det, lenh.ten_ncc_nhuom, lenh.xuong_nhuom, lenh.ghi_chu]
-    .map((x) => String(x || "").trim().toLowerCase())
+    .map((x) => normStr(x))
     .filter(Boolean);
+
   if (uCode && codes.some((c) => c === uCode)) return true;
-  if (uName && names.some((n) => n.includes(uName) || uName.includes(n))) return true;
+  if (uName && uName.length >= 2 && names.some((n) => n.includes(uName) || uName.includes(n))) return true;
+  if (uEmailPrefix && uEmailPrefix.length >= 3 && names.some((n) => n.includes(uEmailPrefix))) return true;
   return false;
 }
 
@@ -2283,6 +2284,7 @@ export function FlowSimple({
 }
 
 function FlowSearchFilterBar() {
+  const { user } = useSession();
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [lenhs, setLenhs] = useState<LenhDN[]>([]);
@@ -2303,7 +2305,7 @@ function FlowSearchFilterBar() {
         .select("*")
         .order("ngay_tao", { ascending: false })
         .limit(300);
-      const ls: LenhDN[] = data || [];
+      const ls: LenhDN[] = (data || []).filter((l: LenhDN) => isLenhVisibleToUser(user, l));
       setLenhs(ls);
       if (ls.length > 0) {
         const ids = ls.map((l) => l.id);
@@ -6797,10 +6799,14 @@ function MaSoiDangDetTab({
       }
     }
 
+    const isFullAdmin = user?.role === "admin" && !isHaiDuongUser(user) && !isThaiThanhUser(user);
     return Array.from(map.values())
-      .filter((r) => r.tonKho > 0.01 || r.tongNhap > 0.01 || r.tongXuat > 0.01 || r.soLenh > 0)
+      .filter((r) => {
+        if (!isFullAdmin) return r.soLenh > 0;
+        return r.tonKho > 0.01 || r.tongNhap > 0.01 || r.tongXuat > 0.01 || r.soLenh > 0;
+      })
       .sort((a, b) => (b.tonKho > 0 ? 1 : 0) - (a.tonKho > 0 ? 1 : 0) || b.tongXuat - a.tongXuat);
-  }, [khoSoi, lenhs, gds]);
+  }, [khoSoi, lenhs, gds, user]);
 
   const getManuallyCompletedSet = () => {
     if (typeof window === "undefined") return new Set<string>();
@@ -7329,8 +7335,8 @@ function DetKeHoach({
       if (kSoiRes.error) {
         toast.error(`Lỗi tải kho sợi: ${kSoiRes.error.message}`);
       }
-      const ls: LenhDN[] = lRes.data || [];
-      setLenhs(isHaiDuongUser(user) ? ls.filter(matchesHaiDuongLenh) : ls);
+      const ls: LenhDN[] = (lRes.data || []).filter((l: LenhDN) => isLenhVisibleToUser(user, l));
+      setLenhs(ls);
       setKhoSoi(kSoiRes.data || []);
       setKhoVai(kVaiRes.data || []);
       if (ls.length > 0) {
@@ -7349,7 +7355,7 @@ function DetKeHoach({
     } catch (err) {
       console.error("[DetKeHoach.load]", err);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -10375,6 +10381,7 @@ function NhuomDanhMucMauVaiTab() {
           <table className="w-full min-w-[1080px] text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-left font-bold text-slate-600 whitespace-nowrap">
+                <th className="px-3 py-2.5 w-14 text-center">Ảnh màu</th>
                 <th className="px-3 py-2.5">Mã vải</th>
                 <th className="px-3 py-2.5">Tên vải</th>
                 <th className="px-3 py-2.5">Màu</th>
@@ -10390,8 +10397,24 @@ function NhuomDanhMucMauVaiTab() {
                 const pl = getPhanLoai(v.sku);
                 const autoGiaNhuom = lookupGiaGigatex(v.mau_sac || v.ten_vt || "") || getChiTietGia3Khau(v.sku, undefined, v.mau_sac || v.ten_vt || "").giaNhuom || 0;
                 const giaNhuomVal = donGiaNhuomMap[v.sku] ?? (autoGiaNhuom > 0 ? String(autoGiaNhuom) : "");
+                const mappedSwatch = getFabricSwatchImage(v.mau_sac || v.ten_vt || "", v.sku) || "";
+                const rowSwatchImg = mappedSwatch;
                 return (
                   <tr key={v.sku} className="border-b border-slate-100 last:border-0 hover:bg-rose-50/30">
+                    <td className="px-3 py-1.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(v, giaNhuomVal)}
+                        className="inline-block w-9 h-9 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 cursor-pointer hover:ring-2 hover:ring-teal-500 transition"
+                        title="Bấm xem chi tiết & ảnh màu vải"
+                      >
+                        {rowSwatchImg ? (
+                          <img src={rowSwatchImg} alt={v.mau_sac || v.ten_vt} className="w-full h-full object-cover" />
+                        ) : (
+                          <span className="w-full h-full block" style={{ backgroundColor: guessHex(v.mau_sac || v.ten_vt || "") }} />
+                        )}
+                      </button>
+                    </td>
                     <td className="px-3 py-2 font-mono font-bold text-teal-700 whitespace-nowrap">{v.sku}</td>
                     <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">{vaiSpecsMap[v.sku]?.tenVai || "Cá sấu poly"}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
@@ -10470,7 +10493,13 @@ function NhuomDanhMucMauVaiTab() {
             savedSwatchImg = imgMap[editModal.sku] || "";
           }
         } catch { /* ignore */ }
-        const swatchSrc = savedSwatchImg || getFabricSwatchImage(editModal.mau_sac || editModal.ten_vt, editModal.sku) || "";
+        const mappedSwatch = getFabricSwatchImage(editModal.mau_sac || editModal.ten_vt, editModal.sku) || "";
+        const swatchSrc =
+          (savedSwatchImg && !(savedSwatchImg.includes("san-pham-media/kho-vai-moi/") && mappedSwatch.startsWith("/swatches/vai/"))
+            ? savedSwatchImg
+            : "") ||
+          mappedSwatch ||
+          "";
         return createPortal(
           <div
             className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
