@@ -5,7 +5,7 @@ import { useSupabaseRealtime } from "@/lib/supabase/sync-helper";
 import { supabase, supabaseUpsert, supabaseDelete, isSupabaseEnabled, enqueueSupabaseRead, markSupabaseFailure, recordSupabaseSuccess } from "@/lib/supabase/client";
 import { NHAN_SU_KHOI_DAU, type NhanSuExt } from "@/app/(main)/nhan-su/data";
 import { toSupabaseEmployeeRecord, normalizeEmployeeRecord } from "@/lib/employee-records";
-import { authFetch } from "@/lib/auth-fetch";
+import { authFetch, getFreshAccessToken } from "@/lib/auth-fetch";
 import { toast } from "sonner";
 
 // Bucket "employee-documents" (ảnh CCCD) là private - avatar/cccdFrontImage/
@@ -31,6 +31,15 @@ async function resolveEmployeeImageUrls(items: NhanSuExt[]): Promise<NhanSuExt[]
   });
   if (!paths.size) return items;
 
+  const hasBrowserSession =
+    typeof window !== "undefined" &&
+    Boolean(localStorage.getItem("mimin_erp_session_ttl") || localStorage.getItem("mimin_erp_session"));
+  const accessToken = await getFreshAccessToken(false);
+  // Chỉ gọi API ký URL ảnh private khi người dùng đã đăng nhập; tránh 401 trên /login hoặc /brand
+  if (!accessToken && !hasBrowserSession) {
+    return items;
+  }
+
   let urls: Record<string, string> = {};
   try {
     const res = await authFetch("/api/employee-uploads/sign/", {
@@ -38,9 +47,12 @@ async function resolveEmployeeImageUrls(items: NhanSuExt[]): Promise<NhanSuExt[]
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ paths: Array.from(paths) }),
     });
-    if (!res.ok) throw new Error("Không tải được ảnh hồ sơ");
-    const json = await res.json();
-    urls = json.urls || {};
+    if (res.ok) {
+      const json = await res.json();
+      urls = json.urls || {};
+    } else if (res.status !== 401 && res.status !== 403) {
+      console.warn("[nhan-su] Không tải được ảnh hồ sơ:", res.status);
+    }
   } catch (err) {
     console.warn("[nhan-su] Không ký được URL ảnh CCCD:", err);
   }

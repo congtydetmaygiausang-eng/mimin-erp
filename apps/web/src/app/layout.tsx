@@ -120,6 +120,7 @@ export default function RootLayout({
           try {
             if (typeof window !== 'undefined' && window.localStorage) {
               var originalSetItem = window.localStorage.setItem;
+              window.__miminRawSetItem = originalSetItem;
               window.localStorage.setItem = function(key, value) {
                 try {
                   originalSetItem.apply(this, [key, value]);
@@ -138,31 +139,87 @@ export default function RootLayout({
             });
           } catch (e) {}
 
-          // Tự động hồi phục khi phát hiện chunk load error hoặc cú pháp do service worker cũ
-          window.addEventListener('error', function(e) {
-            var msg = (e && e.message) ? e.message.toLowerCase() : '';
-            if (msg.indexOf('chunk') !== -1 || msg.indexOf('unexpected token') !== -1 || msg.indexOf('loading script') !== -1) {
-              if (!sessionStorage.getItem('mimin_auto_chunk_heal')) {
+          // Tự động hồi phục khi phát hiện chunk load error (kể cả thẻ script 404 & dynamic import) hoặc cú pháp do service worker cũ
+          (function() {
+            var healing = false;
+            function clearCachesAndReload() {
+              if (healing) return;
+              healing = true;
+              try {
+                if (sessionStorage.getItem('mimin_auto_chunk_heal')) return;
                 sessionStorage.setItem('mimin_auto_chunk_heal', '1');
+              } catch (e) {}
+              try {
+                var tasks = [];
                 if ('serviceWorker' in navigator) {
-                  navigator.serviceWorker.getRegistrations().then(function(regs) {
-                    for (var i = 0; i < regs.length; i++) regs[i].unregister();
-                    window.location.reload();
-                  });
-                } else {
-                  window.location.reload();
+                  tasks.push(navigator.serviceWorker.getRegistrations().then(function(regs) {
+                    return Promise.all(regs.map(function(r) { return r.unregister(); }));
+                  }));
                 }
+                if ('caches' in window) {
+                  tasks.push(caches.keys().then(function(keys) {
+                    return Promise.all(keys.map(function(k) { return caches.delete(k); }));
+                  }));
+                }
+                Promise.all(tasks).finally(function() {
+                  window.location.reload();
+                });
+              } catch (e) {
+                window.location.reload();
               }
             }
-          });
+            window.__miminHardRecover = function() {
+              try { sessionStorage.removeItem('mimin_auto_chunk_heal'); } catch (e) {}
+              healing = false;
+              clearCachesAndReload();
+            };
+            function isChunkErrMsg(raw) {
+              var msg = String(raw || '').toLowerCase();
+              return msg.indexOf('chunk') !== -1 ||
+                msg.indexOf('unexpected token') !== -1 ||
+                msg.indexOf('loading script') !== -1 ||
+                msg.indexOf('dynamically imported module') !== -1 ||
+                msg.indexOf('failed to fetch') !== -1;
+            }
+            window.addEventListener('error', function(e) {
+              var target = e && e.target;
+              if (target && target !== window && target.tagName === 'SCRIPT') {
+                var src = String(target.src || '');
+                if (src.indexOf('/_next/') !== -1 || src.indexOf('mimin.vn') !== -1) {
+                  clearCachesAndReload();
+                  return;
+                }
+              }
+              if (e && isChunkErrMsg(e.message)) {
+                clearCachesAndReload();
+              }
+            }, true);
+            window.addEventListener('unhandledrejection', function(e) {
+              var reason = e && e.reason;
+              var msg = reason ? (reason.message || reason.name || String(reason)) : '';
+              if (isChunkErrMsg(msg)) {
+                clearCachesAndReload();
+              }
+            });
 
-          // Failsafe chống kẹt màn hình chờ quá 4s
-          setTimeout(function() {
-            try {
-              var s = document.getElementById('mimin-root-splash');
-              if (s) s.remove();
-            } catch (e) {}
-          }, 4000);
+            // Failsafe chống trắng trang: nếu sau 4.5s React vẫn chưa hydrate xong, giữ overlay và hiện nút khôi phục
+            setTimeout(function() {
+              try {
+                var s = document.getElementById('mimin-root-splash');
+                if (!s) return;
+                if (window.__miminHydrated) {
+                  s.remove();
+                  return;
+                }
+                s.innerHTML =
+                  '<div style="max-width:420px;margin:0 16px;padding:24px;border-radius:16px;background:#ffffff;color:#0f172a;text-align:center;box-shadow:0 20px 45px rgba(0,0,0,0.28);font-family:system-ui,-apple-system,sans-serif">' +
+                    '<div style="font-size:17px;font-weight:700;margin-bottom:8px">Trang đang tải chậm hoặc vừa có bản cập nhật mới</div>' +
+                    '<p style="font-size:13px;color:#475569;line-height:1.5;margin:0 0 16px">Nếu màn hình bị đứng, anh vui lòng bấm nút bên dưới để làm mới bộ nhớ đệm và tải lại phiên bản mới nhất.</p>' +
+                    '<button type="button" onclick="window.__miminHardRecover ? window.__miminHardRecover() : window.location.reload()" style="background:#0d9488;color:#ffffff;border:none;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer;width:100%">Làm mới bộ nhớ đệm &amp; Tải lại</button>' +
+                  '</div>';
+              } catch (e) {}
+            }, 4500);
+          })();
         `}} />
         {/* PWA Meta Tags */}
         <meta name="mobile-web-app-capable" content="yes" />

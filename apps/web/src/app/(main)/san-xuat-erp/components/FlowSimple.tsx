@@ -5,7 +5,12 @@ import { toPng } from "html-to-image";
 import * as XLSX from "xlsx";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-import { supabase as sb } from "@/lib/supabase/client";
+import {
+  supabase as sb,
+  isTableUnavailableError,
+  isTableBlocked,
+  markTableBlocked,
+} from "@/lib/supabase/client";
 import { Plus, Trash2, Sparkles, Loader2, X, Bell } from "lucide-react";
 import { useNhaCungCap, thuocNhomSanXuatVai } from "@/lib/data/nha-cung-cap-store";
 import { ChungTuUploaderCompact } from "./ChungTuUploaderCompact";
@@ -342,23 +347,58 @@ const EMPTY_FLOW_COUNTS: FlowTabCounts = {
   khotp: { ton: 0, kehoach: 0, loi: 0 },
 };
 
-export function useFlowTabCounts(user: any): FlowTabCounts {
+export function useFlowTabCounts(user: any, externalCounts?: FlowTabCounts): FlowTabCounts {
   const [counts, setCounts] = useState<FlowTabCounts>(EMPTY_FLOW_COUNTS);
 
   const loadCounts = useCallback(async () => {
+    if (externalCounts) return;
     try {
       let lenhs: any[] = [];
       let khoRows: any[] = [];
       let khSoiRows: any[] = [];
+      let khSoiFallback = false;
       if (sb) {
+        const emptyRes = { data: [] as any[], error: null as any };
         const [lRes, kRes, khRes] = await Promise.all([
-          sb.from("lenh_det_nhuom").select("id,trang_thai,ncc_det_id,ten_ncc_det,xuong_det,ghi_chu,ma_lo_soi").limit(500),
-          sb.from("kho").select("id,loai,ton_kho").limit(500),
-          sb.from("ke_hoach_soi").select("id,trang_thai").limit(300),
+          isTableBlocked("lenh_det_nhuom")
+            ? Promise.resolve(emptyRes)
+            : sb.from("lenh_det_nhuom").select("id,trang_thai,ncc_det_id,ten_ncc_det,xuong_det,ghi_chu,ma_lo_soi").limit(500),
+          isTableBlocked("kho")
+            ? Promise.resolve(emptyRes)
+            : sb.from("kho").select("id,loai,ton_kho").limit(500),
+          isTableBlocked("ke_hoach_soi")
+            ? Promise.resolve(emptyRes)
+            : sb.from("ke_hoach_soi").select("id,trang_thai").limit(300),
         ]);
-        lenhs = lRes.data || [];
-        khoRows = kRes.data || [];
-        khSoiRows = khRes.data || [];
+        if (lRes.error && isTableUnavailableError(lRes.error)) {
+          markTableBlocked("lenh_det_nhuom", lRes.error.code || lRes.error.message);
+        } else {
+          lenhs = lRes.data || [];
+        }
+        if (kRes.error && isTableUnavailableError(kRes.error)) {
+          markTableBlocked("kho", kRes.error.code || kRes.error.message);
+        } else {
+          khoRows = kRes.data || [];
+        }
+        if (isTableBlocked("ke_hoach_soi")) {
+          khSoiFallback = true;
+        } else if (khRes.error) {
+          if (isTableUnavailableError(khRes.error)) {
+            markTableBlocked("ke_hoach_soi", khRes.error.code || khRes.error.message);
+          }
+          khSoiFallback = true;
+        } else {
+          khSoiRows = khRes.data || [];
+        }
+      } else {
+        khSoiFallback = true;
+      }
+
+      if (khSoiFallback && typeof window !== "undefined") {
+        try {
+          const cached = JSON.parse(localStorage.getItem("mimin_ke_hoach_soi_local_v1") || "[]");
+          if (Array.isArray(cached)) khSoiRows = cached;
+        } catch {}
       }
 
       const haiDuong = isHaiDuongUser(user);
@@ -444,9 +484,10 @@ export function useFlowTabCounts(user: any): FlowTabCounts {
         },
       });
     } catch {}
-  }, [user]);
+  }, [user, externalCounts]);
 
   useEffect(() => {
+    if (externalCounts) return;
     void loadCounts();
     const timer = setInterval(() => { void loadCounts(); }, 15000);
     const onEvt = () => { void loadCounts(); };
@@ -2108,6 +2149,7 @@ export function FlowSimple({
   khotpSub,
   onKhotpSubChange,
   hideInnerSubTabs,
+  externalCounts,
 }: {
   user: any;
   group?: "soidet" | "nhuomkho";
@@ -2123,9 +2165,11 @@ export function FlowSimple({
   khotpSub?: KhoTpSubTab;
   onKhotpSubChange?: (s: KhoTpSubTab) => void;
   hideInnerSubTabs?: boolean;
+  externalCounts?: FlowTabCounts;
 }) {
   const thaiThanh = isThaiThanhUser(user);
-  const tabCounts = useFlowTabCounts(user);
+  const ownTabCounts = useFlowTabCounts(user, externalCounts);
+  const tabCounts = externalCounts ?? ownTabCounts;
   const defaultStep: MainStep = activeStep || initialStep || (group === "nhuomkho" ? "nhuom" : "soi");
   const [internalStep, setInternalStep] = useState<MainStep>(defaultStep);
   const step = activeStep ?? internalStep;
@@ -3420,13 +3464,16 @@ function SoiKeHoach({ user }: { user: any }) {
     localStorage.setItem(LOCAL_KHS_KEY, JSON.stringify(rows));
   };
   const isMissingTableErr = (err?: { code?: string; message?: string } | null) =>
-    Boolean(err && (err.code === "PGRST205" || /could not find the table|does not exist/i.test(err.message || "")));
+    isTableUnavailableError(err);
 
   const load = useCallback(async () => {
-    if (!sb) { setPlans(readLocalKHS()); return; }
+    if (!sb || isTableBlocked("ke_hoach_soi")) { setPlans(readLocalKHS()); return; }
     const { data, error } = await sb.from("ke_hoach_soi").select("*").order("ngay_tao", { ascending: false });
     if (error) {
-      if (isMissingTableErr(error)) setPlans(readLocalKHS());
+      if (isMissingTableErr(error)) {
+        markTableBlocked("ke_hoach_soi", error.code || error.message);
+        setPlans(readLocalKHS());
+      }
       return;
     }
     setPlans(data || []);
@@ -3444,7 +3491,7 @@ function SoiKeHoach({ user }: { user: any }) {
       ghi_chu: form.ghiChu, trang_thai: "Cho", nguoi_tao: user?.email || "system",
       ngay_tao: new Date().toISOString(),
     };
-    if (!sb) {
+    if (!sb || isTableBlocked("ke_hoach_soi")) {
       const next = [newRow as unknown as KeHoachSoi, ...readLocalKHS()];
       writeLocalKHS(next); setPlans(next);
     } else {
@@ -3456,9 +3503,10 @@ function SoiKeHoach({ user }: { user: any }) {
       });
       if (error) {
         if (isMissingTableErr(error)) {
+          markTableBlocked("ke_hoach_soi", error.code || error.message);
           const next = [newRow as unknown as KeHoachSoi, ...readLocalKHS()];
           writeLocalKHS(next); setPlans(next);
-          toast.success("Đã lưu tạm kế hoạch sợi (chạy SQL tạo bảng ke_hoach_soi trên Supabase để đồng bộ online)");
+          toast.success("Đã lưu tạm kế hoạch sợi (chờ cập nhật quyền ke_hoach_soi trên Supabase)");
           setForm({ tenSoi: "", loaiSoi: "", soKgDuKien: "", nccDuKien: "", ngayDuKien: "", ghiChu: "" });
           setShowForm(false);
           return;
@@ -3474,7 +3522,7 @@ function SoiKeHoach({ user }: { user: any }) {
   };
 
   const capNhatTT = async (id: string, tt: string) => {
-    if (!sb) {
+    if (!sb || isTableBlocked("ke_hoach_soi")) {
       const next = readLocalKHS().map((p) => (p.id === id ? { ...p, trang_thai: tt } : p));
       writeLocalKHS(next); setPlans(next);
       toast.success(tt === "DangMua" ? "Đã đặt mua sợi" : "Đã xác nhận nhận sợi");
@@ -3482,6 +3530,7 @@ function SoiKeHoach({ user }: { user: any }) {
     }
     const { error } = await sb.from("ke_hoach_soi").update({ trang_thai: tt }).eq("id", id);
     if (error && isMissingTableErr(error)) {
+      markTableBlocked("ke_hoach_soi", error.code || error.message);
       const next = readLocalKHS().map((p) => (p.id === id ? { ...p, trang_thai: tt } : p));
       writeLocalKHS(next); setPlans(next);
     } else if (error) {

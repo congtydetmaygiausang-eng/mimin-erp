@@ -122,17 +122,18 @@ export function UserAssignmentTicker({ user }: { user: AppUser }) {
 
   const loadRealtimeFeed = useCallback(async () => {
     if (!isSupabaseEnabled || !supabase) return;
+    if (typeof window !== "undefined" && window.innerWidth < 768) return;
     setLoading(true);
     try {
       const [lcRes, dnRes] = await Promise.all([
         supabase
           .from("lenh_cat")
-          .select("*")
+          .select("id,ma_sp,ten_sp,trang_thai,han_hoan_thanh,phu_trach_cat,phu_trach_sx,nguoi_tao,phan_cong,updated_at,created_at")
           .order("updated_at", { ascending: false })
           .limit(35),
         supabase
           .from("lenh_det_nhuom")
-          .select("*")
+          .select("id,ma_lo_soi,trang_thai,ten_ncc_det,ten_ncc_nhuom,xuong_det,xuong_nhuom,so_kg_det_thuc_te,so_cay_moc,mau_nhuom,ngay_xuat_moc,ngay_tao,nguoi_tao")
           .order("ngay_tao", { ascending: false })
           .limit(25),
       ]);
@@ -147,8 +148,10 @@ export function UserAssignmentTicker({ user }: { user: AppUser }) {
         const stage = resolveStageMeta(row.trang_thai || row.trangThai || row.khau_hien_tai);
         const maLenh = String(row.ma_lenh || row.maLenh || row.id || "");
         const maSP = String(row.ma_sp || row.maSP || row.ten_sp || row.tenSP || "");
-        const assignee = String(row.nguoi_phu_trach || row.nguoiPhuTrach || row.phu_trach || "").trim();
-        const deadlineStr = formatDeadline(row.han_giao || row.ngay_giao || row.ngayGiao);
+        const assignee = String(
+          row.nguoi_phu_trach || row.nguoiPhuTrach || row.phu_trach || row.phu_trach_sx || row.phu_trach_cat || ""
+        ).trim();
+        const deadlineStr = formatDeadline(row.han_giao || row.han_hoan_thanh || row.ngay_giao || row.ngayGiao);
         next.push({
           id: `lc-${maLenh}`,
           category: "san_xuat",

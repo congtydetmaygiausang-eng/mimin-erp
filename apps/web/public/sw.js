@@ -1,7 +1,7 @@
 // MIMIN ERP Service Worker
 // Handles: caching, offline, push notifications
 
-const CACHE_NAME = "mimin-erp-v1797409692993";
+const CACHE_NAME = "mimin-erp-v1797644719405";
 const VAPID_PUBLIC_KEY = "BFhU0LGu19lZu_KHREYlvJeVgm-GFcafL0LfCiiyfy1C9lG4wm4BsoMjWBBjy6DhM1dmqTY5aKocT4zAMhNruOo";
 
 // Static assets to pre-cache

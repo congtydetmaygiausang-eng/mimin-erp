@@ -24,6 +24,9 @@ export {
   shouldSkipBackgroundSync,
   markSupabaseFailure,
   recordSupabaseSuccess,
+  isTableUnavailableError,
+  isTableBlocked,
+  markTableBlocked,
 } from "./sync-helper";
 
 // Tạo client chỉ khi có config thật

@@ -34,6 +34,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Ẩn splash loader mượt mà khi React đã mount hoàn tất
     if (typeof window !== "undefined") {
+      (window as unknown as { __miminHydrated?: boolean }).__miminHydrated = true;
+      try { sessionStorage.removeItem("mimin_auto_chunk_heal"); } catch {}
       const splash = document.getElementById("mimin-root-splash");
       if (splash) {
         splash.style.opacity = "0";

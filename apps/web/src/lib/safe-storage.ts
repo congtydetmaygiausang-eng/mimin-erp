@@ -61,6 +61,15 @@ function nukeLargestCaches() {
   }
 }
 
+function rawSetItem(key: string, value: string): void {
+  const rawFn = (window as unknown as { __miminRawSetItem?: (k: string, v: string) => void }).__miminRawSetItem;
+  if (typeof rawFn === "function") {
+    rawFn.call(window.localStorage, key, value);
+    return;
+  }
+  window.localStorage.setItem(key, value);
+}
+
 /**
  * Safe localStorage.setItem with quota management.
  * Falls back gracefully — never throws.
@@ -68,25 +77,25 @@ function nukeLargestCaches() {
 export function safeSet(key: string, value: string): boolean {
   if (typeof window === "undefined") return false;
   try {
-    localStorage.setItem(key, value);
+    rawSetItem(key, value);
     return true;
   } catch {
     // 1. Clear old version caches
     clearOldCaches();
     try {
-      localStorage.setItem(key, value);
+      rawSetItem(key, value);
       return true;
     } catch {
       // 2. Trim large arrays in all known caches
       tryFreeSpace();
       try {
-        localStorage.setItem(key, value);
+        rawSetItem(key, value);
         return true;
       } catch {
         // 3. Nuclear option: remove optional caches + trim everything to 50
         nukeLargestCaches();
         try {
-          localStorage.setItem(key, value);
+          rawSetItem(key, value);
           return true;
         } catch {
           // 4. Trim this payload itself if it's a JSON array
@@ -94,7 +103,7 @@ export function safeSet(key: string, value: string): boolean {
             const parsed = JSON.parse(value);
             if (Array.isArray(parsed) && parsed.length > 50) {
               const trimmed = JSON.stringify(parsed.slice(0, 50));
-              localStorage.setItem(key, trimmed);
+              rawSetItem(key, trimmed);
               console.warn(`[safeSet] Quota exceeded — trimmed ${key} to 50 records`);
               return true;
             }
