@@ -14,8 +14,10 @@
 // Khi mo: tu dong goi window.print() sau 500ms
 // User in xong nhan ESC hoac Close de dong
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, Printer, Download } from "lucide-react";
+import { toPng } from "html-to-image";
+import { toast } from "sonner";
 import { formatVND } from "@/lib/data/real-data";
 import type { Order } from "./types";
 import {
@@ -38,6 +40,8 @@ interface Props {
 
 export default function InvoicePrint({ order, onClose, autoPrint = true }: Props) {
   const [printing, setPrinting] = useState(false);
+  const [downloadingImg, setDownloadingImg] = useState(false);
+  const printRef = useRef<HTMLDivElement | null>(null);
 
   // Auto print
   useEffect(() => {
@@ -53,6 +57,26 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
   const handlePrint = () => {
     window.print();
     setPrinting(true);
+  };
+
+  const handleDownloadImage = async () => {
+    if (!printRef.current || downloadingImg) return;
+    setDownloadingImg(true);
+    try {
+      const dataUrl = await toPng(printRef.current, {
+        backgroundColor: "#ffffff",
+        pixelRatio: 2,
+      });
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = `phieu-${order.maDH || "don-hang"}.png`;
+      a.click();
+      toast.success(`Đã tải ảnh phiếu ${order.maDH}!`);
+    } catch {
+      toast.error("Không thể tạo ảnh phiếu, anh thử bấm In ngay -> Lưu PDF giúp em nhé.");
+    } finally {
+      setDownloadingImg(false);
+    }
   };
 
   // Build days
@@ -83,20 +107,20 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
         }
         @page {
           size: A4;
-          margin: 1.5cm 1.5cm 1.5cm 1.5cm;
+          margin: 10mm;
         }
         #invoice-print {
           font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
           color: #1a1a1a;
           background: #fff;
         }
-        #invoice-print .iv-title { font-size: 28px; font-weight: 800; color: #0f766e; }
-        #invoice-print .iv-section { margin-bottom: 16px; }
+        #invoice-print .iv-title { font-size: 20px; font-weight: 800; color: #0f766e; line-height: 1.1; }
+        #invoice-print .iv-section { margin-bottom: 10px; }
         #invoice-print .iv-table { width: 100%; border-collapse: collapse; }
-        #invoice-print .iv-table th { background: #0f766e; color: #fff; padding: 8px 6px; text-align: left; font-size: 12px; }
-        #invoice-print .iv-table td { padding: 6px; border-bottom: 1px solid #e5e7eb; font-size: 12px; }
+        #invoice-print .iv-table th { background: #0f766e; color: #fff; padding: 5px 6px; text-align: left; font-size: 11px; }
+        #invoice-print .iv-table td { padding: 4px 6px; border-bottom: 1px solid #e5e7eb; font-size: 11px; }
         #invoice-print .iv-table tr:nth-child(even) td { background: #f9fafb; }
-        #invoice-print .iv-info-row { display: flex; gap: 16px; }
+        #invoice-print .iv-info-row { display: flex; gap: 10px; }
         #invoice-print .iv-info-block { flex: 1; }
       `}</style>
 
@@ -111,15 +135,23 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
             </div>
             <div className="flex items-center gap-2">
               <button
+                onClick={handleDownloadImage}
+                disabled={downloadingImg}
+                className="px-3 py-1.5 rounded-lg bg-white text-teal-800 hover:bg-teal-50 text-sm font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" />
+                {downloadingImg ? "Đang xuất ảnh..." : "Tải ảnh phiếu"}
+              </button>
+              <button
                 onClick={handlePrint}
-                className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-sm font-semibold flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
                 {printing ? "Đang in..." : "In ngay"}
               </button>
               <button
                 onClick={onClose}
-                className="p-1.5 rounded-lg hover:bg-white/20"
+                className="p-1.5 rounded-lg hover:bg-white/20 cursor-pointer"
                 title="Đóng"
               >
                 <X className="w-5 h-5" />
@@ -128,30 +160,28 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
           </div>
 
           {/* Preview content */}
-          <div className="flex-1 overflow-y-auto p-6 bg-slate-100">
-            <div id="invoice-print" className="bg-white mx-auto shadow-lg" style={{ maxWidth: "210mm", minHeight: "297mm", padding: "10mm 20mm" }}>
+          <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-slate-100">
+            <div ref={printRef} id="invoice-print" className="bg-white mx-auto shadow-lg rounded-xl" style={{ maxWidth: "185mm", padding: "14px 18px" }}>
               {/* HEADER */}
-              <div className="flex items-start justify-between border-b-2 border-cyan-600 pb-4 mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-16 h-16 rounded-xl flex items-center justify-center overflow-hidden">
+              <div className="flex items-start justify-between border-b-2 border-cyan-600 pb-2.5 mb-2.5 gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-12 h-12 rounded-xl flex items-center justify-center overflow-hidden shrink-0 border border-slate-200">
                     <img src="/logo.png" alt="POLOMIMIN Logo" className="w-full h-full object-cover" />
                   </div>
                   <div>
-                    <div className="iv-title">POLOMIMIN</div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      CÔNG TY TNHH DỆT MAY GIÀU SANG<br />
-                      MST: 0318507560 · Hotline: 0774480916<br />
-                      12/39 Xuân Thới Thượng 58C, Bà Điểm, HCM<br />
-                      STK: 7777369369369 - MB Bank - CÔNG TY TNHH DỆT MAY GIÀU SANG
+                    <div className="iv-title">POLOMIMIN · MAN PJ</div>
+                    <div className="text-[10px] text-slate-600 leading-snug mt-0.5">
+                      CÔNG TY TNHH DỆT MAY GIÀU SANG · MST: <b>0318507560</b> · Hotline: <b>0774480916</b><br />
+                      13/4E2, ấp 3, Đ. Xuân Thới Sơn 19, Xã Xuân Thới Sơn, TP.HCM<br />
+                      STK: <b>7777369369369</b> - MB Bank - CÔNG TY TNHH DỆT MAY GIÀU SANG
                     </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-2xl font-bold text-cyan-700">HÓA ĐƠN BÁN HÀNG</div>
-                  <div className="text-sm text-slate-500 mt-1">Số: <b className="text-slate-800">{order.maDH}</b></div>
-                  <div className="text-xs text-slate-500 mt-0.5">Ngày: {fmtDate(ngayDat)}</div>
+                <div className="text-right shrink-0">
+                  <div className="text-lg font-extrabold text-cyan-700 leading-tight">PHIẾU ĐƠN HÀNG</div>
+                  <div className="text-xs text-slate-500 mt-0.5">Số: <b className="text-slate-800">{order.maDH}</b> · {fmtDate(ngayDat)}</div>
                   <div className="text-xs">
-                    <span className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold ${order.loaiDonHang === "ban-si" ? "bg-violet-100 text-violet-700" : order.loaiDonHang === "ban-san" ? "bg-amber-100 text-amber-700" : "bg-cyan-100 text-cyan-700"}`}>
+                    <span className={`inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-bold ${order.loaiDonHang === "ban-si" ? "bg-violet-100 text-violet-700" : order.loaiDonHang === "ban-san" ? "bg-amber-100 text-amber-700" : "bg-cyan-100 text-cyan-700"}`}>
                       {LOAI_DON_HANG_LABELS[order.loaiDonHang || order.loaiDon || "ban-le"]}{order.kenhBan ? ` · ${order.kenhBan}` : ""}
                     </span>
                   </div>
@@ -160,19 +190,16 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
 
               {/* KHACH HANG + NGAY GIAO */}
               <div className="iv-section iv-info-row">
-                <div className="iv-info-block p-3 bg-cyan-50 rounded-lg border border-cyan-200">
-                  <div className="text-[10px] uppercase font-bold text-cyan-700 mb-1">Khách hàng</div>
-                  <div className="font-bold text-base">{order.khachHang || "—"}</div>
-                  {order.sdt && <div className="text-xs text-slate-600">SĐT: {order.sdt}</div>}
-                  {order.diaChi && <div className="text-xs text-slate-600 mt-0.5">Địa chỉ: {order.diaChi}</div>}
-                  {order.shipping?.diaChiGiao && <div className="text-xs text-slate-600 mt-1 pt-1 border-t border-cyan-200/50">📍 Giao đến: {order.shipping.diaChiGiao}</div>}
+                <div className="iv-info-block p-2.5 bg-cyan-50 rounded-lg border border-cyan-200">
+                  <div className="text-[10px] uppercase font-bold text-cyan-700 mb-0.5">Khách hàng</div>
+                  <div className="font-bold text-sm leading-tight">{order.khachHang || "—"} {order.sdt ? `· ${order.sdt}` : ""}</div>
+                  {order.diaChi && <div className="text-[11px] text-slate-600 mt-0.5">ĐC: {order.diaChi}</div>}
+                  {order.shipping?.diaChiGiao && <div className="text-[11px] text-slate-600 mt-0.5">📍 Giao: {order.shipping.diaChiGiao}</div>}
                 </div>
-                <div className="iv-info-block p-3 bg-slate-50 rounded-lg border border-slate-200">
-                  <div className="text-[10px] uppercase font-bold text-slate-600 mb-1">Đơn hàng</div>
-                  <div className="text-xs">Ngày đặt: <b>{fmtDate(ngayDat)}</b></div>
-                  <div className="text-xs">Ngày giao DK: <b>{fmtDate(ngayGiao)}</b></div>
-                  <div className="text-xs">Vận chuyển: <b>{PHUONG_THUC_VAN_CHUYEN_LABELS[order.shipping?.phuongThuc || "tu-giao"]}</b></div>
-                  {order.shipping?.maVanDon && <div className="text-xs">Mã vận đơn: <code className="text-[10px] bg-white px-1">{order.shipping.maVanDon}</code></div>}
+                <div className="iv-info-block p-2.5 bg-slate-50 rounded-lg border border-slate-200">
+                  <div className="text-[10px] uppercase font-bold text-slate-600 mb-0.5">Thông tin đơn</div>
+                  <div className="text-[11px]">Ngày đặt: <b>{fmtDate(ngayDat)}</b> · Giao DK: <b>{fmtDate(ngayGiao)}</b></div>
+                  <div className="text-[11px]">Vận chuyển: <b>{PHUONG_THUC_VAN_CHUYEN_LABELS[order.shipping?.phuongThuc || "tu-giao"]}</b>{order.shipping?.maVanDon ? ` · Mã: ${order.shipping.maVanDon}` : ""}</div>
                 </div>
               </div>
 
@@ -194,22 +221,63 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
                     {order.items.length === 0 ? (
                       <tr><td colSpan={6} className="text-center text-slate-400 py-4">Chưa có sản phẩm</td></tr>
                     ) : (
-                      order.items.map((item, i) => (
-                        <tr key={item.id}>
-                          <td>{i + 1}</td>
-                          <td>
-                            <div className="font-semibold">{item.spTen}</div>
-                            {item.sku && <div className="text-[10px] text-slate-500 font-mono">{item.sku}</div>}
-                          </td>
-                          <td>
-                            {item.mauTen && <span className="text-[10px] px-1.5 py-0.5 bg-slate-100 rounded mr-1">🎨 {item.mauTen}</span>}
-                            {item.size && <span className="text-[10px] px-1.5 py-0.5 bg-slate-100 rounded">📏 {item.size}</span>}
-                          </td>
-                          <td style={{ textAlign: "right" }} className="font-semibold">{item.soLuong}</td>
-                          <td style={{ textAlign: "right" }} className="font-mono">{formatVND(item.donGia)}</td>
-                          <td style={{ textAlign: "right" }} className="font-bold font-mono">{formatVND(item.thanhTien)}</td>
-                        </tr>
-                      ))
+                      (() => {
+                        // Gom nhóm các dòng cùng sản phẩm & đơn giá thành 1 hàng duy nhất khi chọn nhiều màu
+                        type GroupedRow = {
+                          key: string;
+                          spTen: string;
+                          spId?: string;
+                          donGia: number;
+                          soLuong: number;
+                          thanhTien: number;
+                          variants: Array<{ mauTen?: string; size?: string; soLuong: number }>;
+                        };
+                        const groupedMap = new Map<string, GroupedRow>();
+                        for (const item of order.items) {
+                          const k = `${(item.spId || item.spTen || "").trim().toUpperCase()}__${Number(item.donGia) || 0}`;
+                          const existing = groupedMap.get(k);
+                          if (!existing) {
+                            groupedMap.set(k, {
+                              key: k,
+                              spTen: item.spTen,
+                              spId: item.spId,
+                              donGia: Number(item.donGia) || 0,
+                              soLuong: Number(item.soLuong) || 0,
+                              thanhTien: Number(item.thanhTien) || 0,
+                              variants: [{ mauTen: item.mauTen, size: item.size, soLuong: Number(item.soLuong) || 0 }],
+                            });
+                          } else {
+                            existing.soLuong += Number(item.soLuong) || 0;
+                            existing.thanhTien += Number(item.thanhTien) || 0;
+                            existing.variants.push({
+                              mauTen: item.mauTen,
+                              size: item.size,
+                              soLuong: Number(item.soLuong) || 0,
+                            });
+                          }
+                        }
+                        return Array.from(groupedMap.values()).map((row, i) => (
+                          <tr key={row.key}>
+                            <td>{i + 1}</td>
+                            <td>
+                              <span className="font-semibold">{row.spTen}</span>
+                              {row.spId && <span className="text-[10px] text-slate-400 font-mono ml-1">({row.spId})</span>}
+                            </td>
+                            <td>
+                              <div className="flex flex-wrap gap-1">
+                                {row.variants.map((v, idx) => (
+                                  <span key={idx} className="text-[10px] px-1.5 py-0.5 bg-slate-100 rounded border border-slate-200/70">
+                                    {v.mauTen || "—"}{row.variants.length > 1 ? ` (${v.soLuong})` : v.size ? ` · ${v.size}` : ""}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td style={{ textAlign: "right" }} className="font-semibold">{row.soLuong}</td>
+                            <td style={{ textAlign: "right" }} className="font-mono">{formatVND(row.donGia)}</td>
+                            <td style={{ textAlign: "right" }} className="font-bold font-mono">{formatVND(row.thanhTien)}</td>
+                          </tr>
+                        ));
+                      })()
                     )}
                   </tbody>
                 </table>
@@ -315,28 +383,27 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
               )}
 
               {/* CHU KY */}
-              <div className="iv-section mt-12 grid grid-cols-3 gap-4 text-center text-xs">
+              <div className="iv-section mt-5 grid grid-cols-3 gap-4 text-center text-[11px]">
                 <div>
-                  <div className="font-bold mb-1">Người mua hàng</div>
+                  <div className="font-bold">Người mua hàng</div>
                   <div className="text-slate-500 italic text-[10px]">(Ký, ghi rõ họ tên)</div>
-                  <div className="mt-12">{order.khachHang}</div>
+                  <div className="mt-8 font-semibold">{order.khachHang}</div>
                 </div>
                 <div>
-                  <div className="font-bold mb-1">Người giao hàng</div>
+                  <div className="font-bold">Người giao hàng</div>
                   <div className="text-slate-500 italic text-[10px]">(Ký, ghi rõ họ tên)</div>
-                  <div className="mt-12">................................</div>
+                  <div className="mt-8">................................</div>
                 </div>
                 <div>
-                  <div className="font-bold mb-1">Đại diện POLOMIMIN</div>
+                  <div className="font-bold">Đại diện POLOMIMIN</div>
                   <div className="text-slate-500 italic text-[10px]">(Ký, đóng dấu)</div>
-                  <div className="mt-12">HỒ MINH SANG</div>
+                  <div className="mt-8 font-semibold">HỒ MINH SANG</div>
                 </div>
               </div>
 
               {/* FOOTER */}
-              <div className="iv-section mt-8 pt-4 border-t border-slate-200 text-center text-[10px] text-slate-500 italic">
-                Cảm ơn quý khách đã mua hàng tại POLOMIMIN!<br />
-                Hotline: 0774480916 · Website: polomimin.shop · In lúc: {fmtDateTime(new Date())}
+              <div className="mt-4 pt-2.5 border-t border-slate-200 text-center text-[10px] text-slate-500 italic">
+                Cảm ơn quý khách đã mua hàng tại POLOMIMIN · Hotline: 0774480916 · In lúc: {fmtDateTime(new Date())}
               </div>
             </div>
           </div>
