@@ -821,7 +821,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     sdt: nv.sdt,
   }));
   const { data: khachHangs } = useSupabaseSync<any>("mimin_khach_hang", "khach_hang");
-  const { dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi, loading: lenhCatLoading } = useLenhCat();
+  const { dsLenhCat, themLenhCat, suaLenhCat, xoaLenhCat, dsMauCongDoan, themMauCongDoan, dsMauChiPhi, themMauChiPhi, ensureLenhCatDetailLoaded, loading: lenhCatLoading } = useLenhCat();
   const { dsSanPham } = useDanhMucSP();
   const [khoVaiReals, setKhoVaiReals] = useState<KhoVai[]>([]);
   const [isKhoVaiLoading, setIsKhoVaiLoading] = useState(true);
@@ -967,6 +967,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
   const { user } = useSession();
   const editing = editId ? dsLenhCat.find((l) => l.id === editId) : null;
+
+  useEffect(() => {
+    if (!isOpen || !editId) return;
+    void ensureLenhCatDetailLoaded(editId);
+  }, [isOpen, editId, ensureLenhCatDetailLoaded]);
 
   const [activeEditor, setActiveEditor] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);

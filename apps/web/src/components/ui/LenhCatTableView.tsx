@@ -1334,8 +1334,8 @@ export function LenhCatListView({
                 )}
 
                 {/* Row 4: Swatches Màu + Thao Tác */}
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile py-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile py-0.5 max-w-full">
                     {lc.dsMau?.slice(0, 4).map((mau, mi) => {
                       const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
                       const cItem = colorProgress.perColor[mi];
@@ -1420,7 +1420,7 @@ export function LenhCatListView({
                     )}
                   </div>
 
-                  <div className="flex items-center flex-wrap gap-1.5 shrink-0">
+                  <div className="flex items-center flex-wrap justify-end gap-1.5 ml-auto max-w-full">
                     <button
                       onClick={() => openNhapSLForOrder(lc, colorProgress)}
                       className={`px-3 py-1.5 rounded-lg font-bold text-xs shadow-xs inline-flex items-center gap-1 transition-colors ${nhapSlUi.className}`}

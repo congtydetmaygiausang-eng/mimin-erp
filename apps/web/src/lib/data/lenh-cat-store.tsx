@@ -647,6 +647,7 @@ interface LenhCatStore {
     tongSLThucTe?: number;
     trangThai?: TrangThaiLenhCat;
   }) => Promise<boolean>;
+  ensureLenhCatDetailLoaded: (id: string) => Promise<LenhCat | undefined>;
   reset: () => void;
   loading: boolean;
 }
@@ -873,8 +874,111 @@ async function updateOrInsertLenhCatRow(params: {
   };
 }
 
-const mapLenhCatFromDB = (item: any): LenhCat => {
-  const tl = item.bang_cogs?.taiLieuSanXuat || item.bangCogs?.taiLieuSanXuat || item.bangCOGS?.taiLieuSanXuat || {};
+const LENH_CAT_LIGHT_SELECT = [
+  "id",
+  "loai_lenh",
+  "khach_hang",
+  "loai_sp",
+  "ma_sp",
+  "ten_sp",
+  "tong_sl",
+  "tong_sl_thuc_te",
+  "han_hoan_thanh",
+  "ti_le_size",
+  "phu_trach_cat",
+  "phu_trach_sx",
+  "trang_thai",
+  "phien_ban_dinh_muc",
+  "ngay_tao",
+  "nguoi_tao",
+  "ghi_chu",
+  "ds_mau",
+  "ds_phu_lieu",
+  "phan_cong",
+  "chi_phi_co_dinh",
+  "mau_cong_doan",
+  "mau_chi_phi",
+  "created_at",
+  "updated_at",
+  "bc_tong_vai:bang_cogs->tongTienVai",
+  "bc_tong_pl:bang_cogs->tongTienPhuLieu",
+  "bc_gc_1sp:bang_cogs->giaCong1SP",
+  "bc_cp_cd:bang_cogs->tongChiPhiCoDinh",
+  "bc_gv_bq:bang_cogs->giaVonBinhQuan",
+  "bc_gv_1sp:bang_cogs->giaVon1SP",
+  "bc_tong_gv:bang_cogs->tongGiaVon",
+  "bc_kho_tru:bang_cogs->khoDaTru",
+  "bc_pl_tru:bang_cogs->phuLieuDaTru",
+  "bc_dp:bang_cogs->dieuPhoi",
+  "bc_tl_loai:bang_cogs->taiLieuSanXuat->loaiSoDoPhoi",
+  "bc_tl_daiao:bang_cogs->taiLieuSanXuat->daiSoDoAo",
+  "bc_tl_daiquan:bang_cogs->taiLieuSanXuat->daiSoDoQuan",
+  "bc_tl_khochinh:bang_cogs->taiLieuSanXuat->khoSoDoChinh",
+  "bc_tl_daichinh:bang_cogs->taiLieuSanXuat->daiSoDoChinh",
+  "bc_tl_khophoi:bang_cogs->taiLieuSanXuat->khoSoDoPhoi",
+  "bc_tl_daiphoi:bang_cogs->taiLieuSanXuat->daiSoDoPhoi",
+  "bc_tl_gcchinh:bang_cogs->taiLieuSanXuat->ghiChuSoDoChinh",
+  "bc_tl_gcphoi:bang_cogs->taiLieuSanXuat->ghiChuSoDoPhoi",
+  "bc_tl_dacod:bang_cogs->taiLieuSanXuat->daCoSoDo",
+  "bc_tl_gcint:bang_cogs->taiLieuSanXuat->ghiChuInTheu",
+  "bc_tl_gckt:bang_cogs->taiLieuSanXuat->ghiChuKyThuat",
+  "bc_tl_ptsd:bang_cogs->taiLieuSanXuat->phuTrachSoDo",
+  "bc_tl_th:bang_cogs->taiLieuSanXuat->thuongHieu",
+  "bc_tl_erp:bang_cogs->taiLieuSanXuat->donGiaPhiERP",
+  "bc_tl_manpj:bang_cogs->taiLieuSanXuat->coCheManPJ",
+  "bc_tl_daan:bang_cogs->taiLieuSanXuat->daAn",
+  "bc_tl_slao:bang_cogs->taiLieuSanXuat->tongSLThucTeAo",
+  "bc_tl_slquan:bang_cogs->taiLieuSanXuat->tongSLThucTeQuan",
+].join(",");
+
+function buildBangCogsFromLightRow(
+  item: Record<string, any>,
+  cachedFullBangCogs?: Record<string, any> | null
+): Record<string, any> {
+  if (item.bang_cogs || item.bangCogs || item.bangCOGS) {
+    return item.bang_cogs || item.bangCogs || item.bangCOGS;
+  }
+  const cachedTl = (cachedFullBangCogs?.taiLieuSanXuat || {}) as Record<string, any>;
+  return {
+    ...(cachedFullBangCogs || {}),
+    ...(item.bc_tong_vai !== null && item.bc_tong_vai !== undefined ? { tongTienVai: Number(item.bc_tong_vai) || 0 } : {}),
+    ...(item.bc_tong_pl !== null && item.bc_tong_pl !== undefined ? { tongTienPhuLieu: Number(item.bc_tong_pl) || 0 } : {}),
+    ...(item.bc_gc_1sp !== null && item.bc_gc_1sp !== undefined ? { giaCong1SP: Number(item.bc_gc_1sp) || 0 } : {}),
+    ...(item.bc_cp_cd !== null && item.bc_cp_cd !== undefined ? { tongChiPhiCoDinh: Number(item.bc_cp_cd) || 0 } : {}),
+    ...(item.bc_gv_bq !== null && item.bc_gv_bq !== undefined ? { giaVonBinhQuan: Number(item.bc_gv_bq) || 0 } : {}),
+    ...(item.bc_gv_1sp !== null && item.bc_gv_1sp !== undefined ? { giaVon1SP: Number(item.bc_gv_1sp) || 0 } : {}),
+    ...(item.bc_tong_gv !== null && item.bc_tong_gv !== undefined ? { tongGiaVon: Number(item.bc_tong_gv) || 0 } : {}),
+    ...(item.bc_kho_tru !== null && item.bc_kho_tru !== undefined ? { khoDaTru: item.bc_kho_tru } : {}),
+    ...(item.bc_pl_tru !== null && item.bc_pl_tru !== undefined ? { phuLieuDaTru: item.bc_pl_tru } : {}),
+    ...(item.bc_dp !== null && item.bc_dp !== undefined ? { dieuPhoi: item.bc_dp } : {}),
+    taiLieuSanXuat: {
+      ...cachedTl,
+      ...(item.bc_tl_loai !== null && item.bc_tl_loai !== undefined ? { loaiSoDoPhoi: item.bc_tl_loai } : {}),
+      ...(item.bc_tl_daiao !== null && item.bc_tl_daiao !== undefined ? { daiSoDoAo: item.bc_tl_daiao } : {}),
+      ...(item.bc_tl_daiquan !== null && item.bc_tl_daiquan !== undefined ? { daiSoDoQuan: item.bc_tl_daiquan } : {}),
+      ...(item.bc_tl_khochinh !== null && item.bc_tl_khochinh !== undefined ? { khoSoDoChinh: item.bc_tl_khochinh } : {}),
+      ...(item.bc_tl_daichinh !== null && item.bc_tl_daichinh !== undefined ? { daiSoDoChinh: item.bc_tl_daichinh } : {}),
+      ...(item.bc_tl_khophoi !== null && item.bc_tl_khophoi !== undefined ? { khoSoDoPhoi: item.bc_tl_khophoi } : {}),
+      ...(item.bc_tl_daiphoi !== null && item.bc_tl_daiphoi !== undefined ? { daiSoDoPhoi: item.bc_tl_daiphoi } : {}),
+      ...(item.bc_tl_gcchinh !== null && item.bc_tl_gcchinh !== undefined ? { ghiChuSoDoChinh: item.bc_tl_gcchinh } : {}),
+      ...(item.bc_tl_gcphoi !== null && item.bc_tl_gcphoi !== undefined ? { ghiChuSoDoPhoi: item.bc_tl_gcphoi } : {}),
+      ...(item.bc_tl_dacod !== null && item.bc_tl_dacod !== undefined ? { daCoSoDo: Boolean(item.bc_tl_dacod) } : {}),
+      ...(item.bc_tl_gcint !== null && item.bc_tl_gcint !== undefined ? { ghiChuInTheu: item.bc_tl_gcint } : {}),
+      ...(item.bc_tl_gckt !== null && item.bc_tl_gckt !== undefined ? { ghiChuKyThuat: item.bc_tl_gckt } : {}),
+      ...(item.bc_tl_ptsd !== null && item.bc_tl_ptsd !== undefined ? { phuTrachSoDo: item.bc_tl_ptsd } : {}),
+      ...(item.bc_tl_th !== null && item.bc_tl_th !== undefined ? { thuongHieu: item.bc_tl_th } : {}),
+      ...(item.bc_tl_erp !== null && item.bc_tl_erp !== undefined ? { donGiaPhiERP: Number(item.bc_tl_erp) } : {}),
+      ...(item.bc_tl_manpj !== null && item.bc_tl_manpj !== undefined ? { coCheManPJ: item.bc_tl_manpj } : {}),
+      ...(item.bc_tl_daan !== null && item.bc_tl_daan !== undefined ? { daAn: Boolean(item.bc_tl_daan) } : {}),
+      ...(item.bc_tl_slao !== null && item.bc_tl_slao !== undefined ? { tongSLThucTeAo: Number(item.bc_tl_slao) } : {}),
+      ...(item.bc_tl_slquan !== null && item.bc_tl_slquan !== undefined ? { tongSLThucTeQuan: Number(item.bc_tl_slquan) } : {}),
+    },
+  };
+}
+
+const mapLenhCatFromDB = (item: any, cachedFullBangCogs?: Record<string, any> | null): LenhCat => {
+  const effectiveBangCogs = buildBangCogsFromLightRow(item, cachedFullBangCogs);
+  const tl = effectiveBangCogs?.taiLieuSanXuat || {};
   const dateStr = normalizeDateStr(item.ngay_bat_dau || item.ngayBatDau || item.ngay_tao || item.ngayTao || item.created_at);
   const raw: LenhCat = {
     id: item.id,
@@ -903,7 +1007,7 @@ const mapLenhCatFromDB = (item: any): LenhCat => {
     phanCong: item.phan_cong || item.phanCong || [],
     mauChiPhi: item.mau_chi_phi || item.mauChiPhi,
     chiPhiCoDinh: item.chi_phi_co_dinh || item.chiPhiCoDinh || {},
-    bangCOGS: item.bang_cogs || item.bangCogs || item.bangCOGS,
+    bangCOGS: effectiveBangCogs,
     phuTrachCat: item.phu_trach_cat || item.phuTrachCat,
     phuTrachSX: item.phu_trach_sx || item.phuTrachSX,
     phuTrachSoDo: item.phu_trach_so_do || item.phuTrachSoDo || tl.phuTrachSoDo,
@@ -1131,6 +1235,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   const pendingWriteCountRef = useRef<Map<string, number>>(new Map());
   const perOrderWriteChainRef = useRef<Map<string, Promise<void>>>(new Map());
   const lastRemoteSyncAtRef = useRef(0);
+  const fullCogsCacheRef = useRef<Map<string, { updatedAt: string; bangCogs: Record<string, any> }>>(new Map());
   const clientInstanceIdRef = useRef<string>(
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
@@ -1277,7 +1382,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
           const out = await Promise.all([
             supabase
               .from("lenh_cat")
-              .select("*")
+              .select(LENH_CAT_LIGHT_SELECT)
               .order("created_at", { ascending: false })
               .abortSignal(controller.signal),
             supabase
@@ -1299,7 +1404,18 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       if (lcResult.error) throw lcResult.error;
 
       if (lcResult.data) {
-        const mapped = lcResult.data.map(mapLenhCatFromDB);
+        const mapped = lcResult.data.map((row: any) => {
+          const cached = fullCogsCacheRef.current.get(row.id);
+          const remoteUpdatedAt = String(row.updated_at || "");
+          if (cached && remoteUpdatedAt && cached.updatedAt !== remoteUpdatedAt) {
+            fullCogsCacheRef.current.delete(row.id);
+          }
+          const validCachedCogs =
+            cached && (!remoteUpdatedAt || cached.updatedAt === remoteUpdatedAt)
+              ? cached.bangCogs
+              : null;
+          return mapLenhCatFromDB(row, validCachedCogs);
+        });
         const remoteIds = new Set(mapped.map((item) => item.id));
         const inFlightHides = pendingHiddenRef.current;
         const inFlightDeletes = new Set(pendingDeleteRef.current);
@@ -1482,6 +1598,11 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void fetchAndSyncFromSupabase(false);
     };
+    const onPwaResume = () => {
+      if (Date.now() - lastRemoteSyncAtRef.current > 2_500) {
+        void fetchAndSyncFromSupabase(true);
+      }
+    };
 
     let bc: BroadcastChannel | null = null;
     let bcSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1489,6 +1610,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       window.addEventListener("mimin_auth_changed", onAuthChanged);
       window.addEventListener("online", onOnline);
       window.addEventListener("focus", onFocusOrVisible);
+      window.addEventListener("mimin:pwa-resume", onPwaResume);
       document.addEventListener("visibilitychange", onFocusOrVisible);
       if (typeof BroadcastChannel !== "undefined") {
         try {
@@ -1517,6 +1639,7 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         window.removeEventListener("mimin_auth_changed", onAuthChanged);
         window.removeEventListener("online", onOnline);
         window.removeEventListener("focus", onFocusOrVisible);
+        window.removeEventListener("mimin:pwa-resume", onPwaResume);
         document.removeEventListener("visibilitychange", onFocusOrVisible);
       }
       try { bc?.close(); } catch {}
@@ -1985,18 +2108,48 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
         throw new Error("Supabase chưa kết nối");
       }
 
-      const overrideCogs = (
-        hasDocOrCogsUpdate
-          ? (nextBangCogs || existingCogsObj)
-          : {
+      let authoritativeCogsObj = existingCogsObj as Record<string, any>;
+      if (hasDocOrCogsUpdate && !fullCogsCacheRef.current.has(id)) {
+        try {
+          const { data: fullRow } = await supabase
+            .from("lenh_cat")
+            .select("bang_cogs,updated_at")
+            .eq("id", id)
+            .maybeSingle();
+          if (fullRow?.bang_cogs && typeof fullRow.bang_cogs === "object") {
+            const remoteCogs = fullRow.bang_cogs as Record<string, any>;
+            fullCogsCacheRef.current.set(id, {
+              updatedAt: String(fullRow.updated_at || ""),
+              bangCogs: remoteCogs,
+            });
+            authoritativeCogsObj = {
+              ...remoteCogs,
               ...existingCogsObj,
-              taiLieuSanXuat: buildTaiLieuSanXuatPayload(
-                lenh,
-                currentItem,
-                ((existingCogsObj as any).taiLieuSanXuat || {}) as Record<string, any>
-              ),
-            }
-      ) as BangCOGS;
+            };
+          }
+        } catch {}
+      }
+
+      const authoritativeTaiLieu = hasDocOrCogsUpdate
+        ? buildTaiLieuSanXuatPayload(
+            lenh,
+            currentItem,
+            (authoritativeCogsObj.taiLieuSanXuat || {}) as Record<string, any>
+          )
+        : (authoritativeCogsObj.taiLieuSanXuat || {});
+
+      const overrideCogs = {
+        ...authoritativeCogsObj,
+        taiLieuSanXuat: authoritativeTaiLieu,
+      } as unknown as BangCOGS;
+
+      if (hasDocOrCogsUpdate) {
+        updateData.bang_cogs = overrideCogs;
+        fullCogsCacheRef.current.set(id, {
+          updatedAt: updateData.updated_at,
+          bangCogs: overrideCogs as Record<string, any>,
+        });
+      }
 
       const writeRes = await updateOrInsertLenhCatRow({
         supabase,
@@ -2166,9 +2319,29 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
             batch.map(async (id) => {
               const nextCogs = updatedCogsById.get(id);
               if (!nextCogs) return;
+              let payloadCogs: Record<string, any> = nextCogs as Record<string, any>;
+              if (!fullCogsCacheRef.current.has(id)) {
+                try {
+                  const { data: fullRow } = await supabase
+                    .from("lenh_cat")
+                    .select("bang_cogs,updated_at")
+                    .eq("id", id)
+                    .maybeSingle();
+                  if (fullRow?.bang_cogs && typeof fullRow.bang_cogs === "object") {
+                    const remoteCogs = fullRow.bang_cogs as Record<string, any>;
+                    payloadCogs = {
+                      ...remoteCogs,
+                      taiLieuSanXuat: {
+                        ...(remoteCogs.taiLieuSanXuat || {}),
+                        daAn: an,
+                      },
+                    };
+                  }
+                } catch {}
+              }
               const { data, error } = await supabase
                 .from("lenh_cat")
-                .update({ bang_cogs: nextCogs })
+                .update({ bang_cogs: payloadCogs })
                 .eq("id", id)
                 .select("id");
               if (error) {
@@ -2731,11 +2904,45 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  // Chỉ render khi cả localStorage và Supabase đều đã sẵn sàng
-  if (!isLoaded || !isSupabaseDone) return null;
+  const ensureLenhCatDetailLoaded = useCallback(async (id: string): Promise<LenhCat | undefined> => {
+    const cleanId = String(id || "").trim();
+    if (!cleanId) return undefined;
+    const localItem = dsLenhCatRef.current.find((item) => item.id === cleanId);
+    if (LOCAL_ACCOUNT_MODE || !isSupabaseEnabled) return localItem;
+    if (fullCogsCacheRef.current.has(cleanId)) return localItem;
+
+    try {
+      const { supabase } = await import("@/lib/supabase/client");
+      if (!supabase) return localItem;
+      const { data, error } = await supabase
+        .from("lenh_cat")
+        .select("*")
+        .eq("id", cleanId)
+        .maybeSingle();
+      if (error || !data) return localItem;
+      if (data.bang_cogs && typeof data.bang_cogs === "object") {
+        fullCogsCacheRef.current.set(cleanId, {
+          updatedAt: String(data.updated_at || ""),
+          bangCogs: data.bang_cogs as Record<string, any>,
+        });
+      }
+      const hydrated = syncOrderWithDefault(mapLenhCatFromDB(data), DUMMY_DATA_MAP.get(cleanId));
+      const nextList = dsLenhCatRef.current.some((item) => item.id === cleanId)
+        ? dsLenhCatRef.current.map((item) => (item.id === cleanId ? hydrated : item))
+        : [hydrated, ...dsLenhCatRef.current];
+      dsLenhCatRef.current = nextList;
+      setDsLenhCat(nextList);
+      return hydrated;
+    } catch {
+      return localItem;
+    }
+  }, []);
+
+  // Không chặn render toàn app khi đang chờ Supabase (đã có localStorage cache render 0ms chống trắng trang)
+  if (!isLoaded) return null;
 
   return (
-    <LenhCatContext.Provider value={{ dsLenhCat, getOrderById, themLenhCat, restoreLenhCat, suaLenhCat, xoaLenhCat, anNhieuLenhCat, xoaNhieuLenhCat, refreshLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, reset, loading }}>
+    <LenhCatContext.Provider value={{ dsLenhCat, getOrderById, themLenhCat, restoreLenhCat, suaLenhCat, xoaLenhCat, anNhieuLenhCat, xoaNhieuLenhCat, refreshLenhCat, dsMauCongDoan, themMauCongDoan, xoaMauCongDoan, dsMauChiPhi, themMauChiPhi, xoaMauChiPhi, capNhatTrangThai, capNhatCongDoan, ensureLenhCatDetailLoaded, reset, loading }}>
       {children}
     </LenhCatContext.Provider>
   );

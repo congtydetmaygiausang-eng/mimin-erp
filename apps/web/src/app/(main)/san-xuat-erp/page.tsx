@@ -416,6 +416,7 @@ function SanXuatERPContent() {
               detSub={detSub}
               onDetSubChange={setDetSub}
               hideInnerSubTabs
+              externalCounts={flowCounts}
             />
           )}
           {tab === "nhuomkho" && (
@@ -430,6 +431,7 @@ function SanXuatERPContent() {
               khotpSub={khotpSub}
               onKhotpSubChange={setKhotpSub}
               hideInnerSubTabs={!isHaiDuongAccount}
+              externalCounts={flowCounts}
             />
           )}
           {tab === "flow" && (
@@ -444,6 +446,7 @@ function SanXuatERPContent() {
               detSub={detSub}
               onDetSubChange={setDetSub}
               hideInnerSubTabs
+              externalCounts={flowCounts}
             />
           )}
           {tab === "kehoach" && <KeHoachSoiDetNhuomPanel onGoToFlow={() => handleSelectTab("soidet")} />}

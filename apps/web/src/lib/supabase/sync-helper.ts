@@ -20,7 +20,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { supabase, isSupabaseEnabled } from "./client";
-import { safeSet } from "@/lib/safe-storage";
+import { safeSet } from "../safe-storage";
 import {
   applyRealtimeRowMutation,
   reconcileAuthoritativeRemote,
@@ -40,7 +40,7 @@ if (typeof window !== "undefined") {
 }
 
 // === Global Supabase Nano Protection: Concurrency Queue + Circuit Breaker ===
-const MAX_CONCURRENT_READS = 4;
+const MAX_CONCURRENT_READS = 6;
 const CIRCUIT_BREAKER_THRESHOLD = 3;
 const CIRCUIT_BREAKER_COOLDOWN_MS = 30_000;
 
@@ -83,7 +83,7 @@ export async function enqueueSupabaseRead<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function isTableUnavailableError(error: { code?: string; message?: string } | null | undefined): boolean {
+export function isTableUnavailableError(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
   const code = String(error.code || "");
   const msg = String(error.message || "").toLowerCase();
@@ -94,6 +94,18 @@ function isTableUnavailableError(error: { code?: string; message?: string } | nu
     msg.includes("permission denied") ||
     msg.includes("does not exist") ||
     msg.includes("could not find the table")
+  );
+}
+
+export function isTableBlocked(table: string): boolean {
+  return blockedTables.has(table);
+}
+
+export function markTableBlocked(table: string, reason?: string): void {
+  if (blockedTables.has(table)) return;
+  blockedTables.add(table);
+  console.warn(
+    `[Supabase] Bảng "${table}" không khả dụng (${reason || "RLS/Not Found"}). Đã chặn request tiếp theo để bảo vệ database.`,
   );
 }
 

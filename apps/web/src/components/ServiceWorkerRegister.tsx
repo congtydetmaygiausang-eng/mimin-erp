@@ -27,33 +27,62 @@ export function ServiceWorkerRegister() {
     // (luôn tải trang mới hoàn toàn) thì thấy tính năng mới nhất - đây chính
     // là nguyên nhân "vào app thấy thiếu tính năng so với vào trình duyệt".
     let reloadedForUpdate = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
+    const isStandalonePWA = () =>
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
+
+    const applyLatestBuildReload = async (versionTag?: string) => {
       if (reloadedForUpdate) return;
       reloadedForUpdate = true;
-      
-      toast.info('Có bản cập nhật hệ thống mới!', {
-        description: 'Bản vá tính năng mới đã sẵn sàng.',
-        action: { label: 'Tải lại trang', onClick: () => window.location.reload() },
-        duration: Infinity,
-        id: 'pwa-update-toast'
-      });
+      try {
+        const tag = versionTag || "sw-update";
+        const lastTag = sessionStorage.getItem("mimin_pwa_auto_reloaded");
+        if (lastTag === tag) {
+          toast.info("Có bản cập nhật hệ thống mới!", {
+            description: "Bấm Tải lại trang để dùng phiên bản mới nhất.",
+            action: { label: "Tải lại trang", onClick: () => window.location.reload() },
+            duration: Infinity,
+            id: "pwa-update-toast",
+          });
+          return;
+        }
+        sessionStorage.setItem("mimin_pwa_auto_reloaded", tag);
+        if ("caches" in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+      } catch {}
+      toast.success("Đang cập nhật phiên bản mới nhất từ mimin.vn...", { duration: 1500, id: "pwa-update-toast" });
+      setTimeout(() => window.location.reload(), 300);
+    };
+
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (isStandalonePWA()) {
+        void applyLatestBuildReload();
+      } else {
+        if (reloadedForUpdate) return;
+        reloadedForUpdate = true;
+        toast.info("Có bản cập nhật hệ thống mới!", {
+          description: "Bản vá tính năng mới đã sẵn sàng.",
+          action: { label: "Tải lại trang", onClick: () => window.location.reload() },
+          duration: Infinity,
+          id: "pwa-update-toast",
+        });
+      }
     });
+
+    const onVisibilityResume = () => {
+      if (document.visibilityState !== "visible") return;
+      window.dispatchEvent(new CustomEvent("mimin:pwa-resume"));
+      void checkVersion();
+      navigator.serviceWorker.getRegistration().then((reg) => reg?.update().catch(() => undefined)).catch(() => undefined);
+    };
 
     const onLoad = () => {
       navigator.serviceWorker
         .register("/sw.js", { scope: "/" })
         .then((reg) => {
           console.log("✓ MIMIN ERP Service Worker registered:", reg.scope);
-
-          // Mỗi lần mở lại app (quay lại từ nền / mở lại tab) thì hỏi máy chủ
-          // xem có bản mới không, không đợi tới lần cài đặt trình duyệt tự
-          // kiểm tra định kỳ (có thể rất lâu với app mở từ màn hình chính).
-          document.addEventListener("visibilitychange", () => {
-            if (document.visibilityState === "visible") {
-              reg.update().catch(() => undefined);
-              checkVersion(); // Cập nhật cả qua version.json
-            }
-          });
         })
         .catch((err) => {
           console.warn("Service Worker registration failed:", err);
@@ -64,36 +93,37 @@ export function ServiceWorkerRegister() {
     let currentVersion: string | null = null;
     const checkVersion = async () => {
       try {
-        const res = await fetch(`/version.json?t=${Date.now()}`);
+        const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         const latestVersion = data.version?.toString();
-        
+
         if (latestVersion) {
           if (!currentVersion) {
-            // Lần check đầu tiên (khi mở app)
             currentVersion = latestVersion;
           } else if (currentVersion !== latestVersion) {
             console.log(`[PWA] Phiên bản mới được phát hiện: ${latestVersion} (hiện tại: ${currentVersion}).`);
-            
-            toast.info('Có bản cập nhật hệ thống mới!', {
-              description: 'Bản vá tính năng mới đã sẵn sàng.',
-              action: { label: 'Tải lại trang', onClick: () => window.location.reload() },
-              duration: Infinity,
-              id: 'pwa-update-toast'
-            });
-            
-            // Cập nhật currentVersion để không hiện toast liên tục
             currentVersion = latestVersion;
+            if (isStandalonePWA()) {
+              void applyLatestBuildReload(latestVersion);
+            } else {
+              toast.info("Có bản cập nhật hệ thống mới!", {
+                description: "Bản vá tính năng mới đã sẵn sàng.",
+                action: { label: "Tải lại trang", onClick: () => window.location.reload() },
+                duration: Infinity,
+                id: "pwa-update-toast",
+              });
+            }
           }
         }
-      } catch (err) {
+      } catch {
         // Bỏ qua nếu lỗi mạng (offline)
       }
     };
 
-    // Định kỳ kiểm tra mỗi 10 phút để tránh bị kẹt bản cũ
-    const versionInterval = setInterval(checkVersion, 10 * 60 * 1000);
+    // Định kỳ kiểm tra mỗi 5 phút & mỗi lần mở lại app từ nền để không kẹt bản cũ
+    const versionInterval = setInterval(checkVersion, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", onVisibilityResume);
     checkVersion();
 
     if (document.readyState === "complete") {
@@ -101,9 +131,10 @@ export function ServiceWorkerRegister() {
     } else {
       window.addEventListener("load", onLoad);
     }
-    
+
     return () => {
       window.removeEventListener("load", onLoad);
+      document.removeEventListener("visibilitychange", onVisibilityResume);
       clearInterval(versionInterval);
     };
   }, []);

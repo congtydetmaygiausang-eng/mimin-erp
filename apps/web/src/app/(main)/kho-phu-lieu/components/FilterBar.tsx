@@ -183,11 +183,11 @@ export function FilterBar({
         </div>
 
         {/* Khối Nhập nhanh từ NCC */}
-        <div className="md:col-span-4 lg:col-span-4 flex items-center gap-2">
+        <div className="md:col-span-4 lg:col-span-4 flex items-center gap-2 min-w-0">
           <select
             value={selectedNhapMaVT}
             onChange={(e) => setSelectedNhapMaVT(e.target.value)}
-            className="flex-1 py-2.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:border-teal-500 focus:ring-2 focus:ring-teal-100 transition-all truncate"
+            className="flex-1 min-w-0 w-full py-2.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:border-teal-500 focus:ring-2 focus:ring-teal-100 transition-all truncate"
           >
             <option value="">-- Chọn phụ liệu nhập nhanh --</option>
             {inventory.map((item) => (
