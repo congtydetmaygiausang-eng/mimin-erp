@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import type { PhieuDatNccPhuLieu } from "../../../lib/data/phieu-dat-ncc";
 import {
   buildPartnerReminderMessage,
+  buildPhieuDatPrintHtml,
+  formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
   getOrderBoSummary,
   getOrderBuyAmount,
+  getOrderLenhCatDetail,
   isBoMaterialItem,
   buildAccessoryVisualLookup,
   resolveOrderItemAccessoryVisual,
@@ -156,4 +159,63 @@ test("buildAccessoryVisualLookup & resolveOrderItemAccessoryVisual resolve live 
   assert.equal(visDayKeo.category, "phu_lieu");
   assert.equal(visDayKeo.mauSac, "Đen");
   assert.equal(visDayKeo.hinhAnh, "https://example.com/kho-pl-daykeo.jpg");
+});
+
+test("getOrderLenhCatDetail and buildPhieuDatPrintHtml render linked cutting orders and all Bo lines clearly", () => {
+  const singleLcOrder = makeOrder({
+    maPhieu: "PDN-20261216-NCC-00-OPV7",
+    ghiChu: "[Đặt cho MIMIN] Đặt bù vật tư thiếu cho Lệnh cắt LC-2026-0404 từ Điều phối KHSX",
+    lenhCatId: undefined,
+    items: [
+      { id: "1", maVatTu: "BO-13", tenVatTu: "Bo Cổ Trơn - ĐEN CM 030", mauSac: "ĐEN CM 030", quyCach: "Bo cổ", donVi: "bộ", soLuong: 804, donGiaMua: 5400, donGiaBan: 0, hinhAnh: "" },
+      { id: "2", maVatTu: "BO-01", tenVatTu: "Bo Cổ Trơn - TRẮNG", mauSac: "TRẮNG", quyCach: "Bo cổ", donVi: "bộ", soLuong: 452, donGiaMua: 5400, donGiaBan: 0, hinhAnh: "" },
+    ],
+  });
+
+  const singleDetail = getOrderLenhCatDetail(singleLcOrder, [
+    { id: "LC-2026-0404", maSP: "M37", tenSP: "BỘ TRỤ TRƠN ĐI IN", hanHoanThanh: "2026-12-27" },
+  ]);
+  assert.deepEqual(singleDetail.lenhCatIds, ["LC-2026-0404"]);
+  assert.equal(singleDetail.groups.length, 1);
+  assert.equal(singleDetail.groups[0].maSP, "M37");
+  assert.equal(singleDetail.groups[0].tenSP, "BỘ TRỤ TRƠN ĐI IN");
+  assert.equal(singleDetail.groups[0].boItems.length, 2);
+  assert.equal(singleDetail.groups[0].totalBoQty, 1256);
+  assert.equal(
+    formatOrderMaterialShortLabel(singleDetail.groups[0].boItems[1]),
+    "[BO-01] Bo Cổ Trơn - TRẮNG — 452 bộ"
+  );
+
+  const mergedOrder = makeOrder({
+    maPhieu: "PDN-20261219-NCC-00-GOP1",
+    lenhCatIds: ["LC-2026-0412", "LC-2026-0416"],
+    lenhCatBreakdowns: [
+      { lenhCatId: "LC-2026-0412", tenSP: "BỘ TRỤ", sku: "BO-12", tenVT: "Bo Cổ Trơn - XANH ĐEN CM", mauSac: "XANH ĐEN CM", soLuong: 204 },
+      { lenhCatId: "LC-2026-0416", tenSP: "ÁO TRỤ LẺ VAI", sku: "BO-34", tenVT: "Bo Cổ Trơn - ĐỎ ĐÔ", mauSac: "ĐỎ ĐÔ - BM45", soLuong: 72 },
+    ],
+    items: [
+      { id: "1", maVatTu: "BO-12", tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM", mauSac: "XANH ĐEN CM", quyCach: "Bo cổ", donVi: "bộ", soLuong: 204, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "" },
+      { id: "2", maVatTu: "BO-34", tenVatTu: "Bo Cổ Trơn - ĐỎ ĐÔ", mauSac: "ĐỎ ĐÔ - BM45", quyCach: "Bo cổ", donVi: "bộ", soLuong: 72, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "" },
+    ],
+  });
+
+  const mergedDetail = getOrderLenhCatDetail(mergedOrder);
+  assert.deepEqual(mergedDetail.lenhCatIds, ["LC-2026-0412", "LC-2026-0416"]);
+  assert.equal(mergedDetail.groups[0].boItems[0].maVatTu, "BO-12");
+  assert.equal(mergedDetail.groups[1].boItems[0].maVatTu, "BO-34");
+
+  const html = buildPhieuDatPrintHtml({
+    order: singleLcOrder,
+    target: "ncc",
+    supplier: { ten_ncc: "Hộ kinh doanh Vũ Văn Hiệp", sdt: "0974513950", dia_chi: "Bình Tân" },
+    subtotal: 1256 * 5400,
+    lenhCatList: [{ id: "LC-2026-0404", maSP: "M37", tenSP: "BỘ TRỤ TRƠN ĐI IN" }],
+  });
+  assert.match(html, /LC-2026-0404/);
+  assert.match(html, /BỘ TRỤ TRƠN ĐI IN/);
+  assert.match(html, /BO-13/);
+  assert.match(html, /BO-01/);
+  assert.match(html, /804/);
+  assert.match(html, /452/);
+  assert.match(html, /white-space:\s*nowrap/);
 });

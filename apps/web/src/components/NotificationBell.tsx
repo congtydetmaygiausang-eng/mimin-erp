@@ -33,13 +33,14 @@ import { getModuleForPath } from "@/lib/route-permissions";
 import { useNotification } from "@/lib/notification-store";
 import { useRealtimeAlerts } from "@/lib/use-realtime-alerts";
 import { useUserNotifications } from "@/lib/use-user-notifications";
+import { useLiveStageFeed } from "@/lib/use-live-stage-feed";
 import { STAGE_COMMENT_LABELS } from "@/lib/lenh-cat-comments";
 
-export type NotificationCategory = "all" | "unread" | "p0" | "san_xuat" | "kho_finance";
+export type NotificationCategory = "all" | "unread" | "live_sx" | "p0" | "san_xuat" | "kho_finance";
 
 export interface UnifiedNotification {
   id: string;
-  loai: LoaiCanhBao | "thu-chi" | "he-thong" | "mention";
+  loai: LoaiCanhBao | "thu-chi" | "he-thong" | "mention" | "san-xuat-live" | "det-nhuom-live";
   mucDo: MucDoCanhBao;
   tieuDe: string;
   noiDung: string;
@@ -47,7 +48,7 @@ export interface UnifiedNotification {
   lienKet?: string;
   thoiGian: string;
   daDoc: boolean;
-  nguon: "engine" | "user" | "db";
+  nguon: "engine" | "user" | "db" | "live";
   module?: Module;
 }
 
@@ -89,6 +90,11 @@ export function NotificationBell() {
     markDbNotificationRead,
     markAllDbNotificationsRead,
   } = useUserNotifications();
+  const {
+    liveItems,
+    loading: liveLoading,
+    refreshLiveFeed,
+  } = useLiveStageFeed(user);
 
   const readStorageKey = `${READ_STORAGE_PREFIX}_${user?.id || "guest"}`;
 
@@ -123,6 +129,23 @@ export function NotificationBell() {
     };
     window.addEventListener("mimin_push_state_changed", handlePushChange);
     return () => window.removeEventListener("mimin_push_state_changed", handlePushChange);
+  }, []);
+
+  // Cho phép dải LIVE ticker trên header mở chuông thông báo chính
+  useEffect(() => {
+    const handleOpenBell = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: NotificationCategory }>).detail;
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect) {
+        setMobileTop(Math.max(52, Math.round(rect.bottom + 8)));
+      }
+      if (detail?.tab) {
+        setActiveTab(detail.tab);
+      }
+      setOpen(true);
+    };
+    window.addEventListener("mimin_open_notification_bell", handleOpenBell);
+    return () => window.removeEventListener("mimin_open_notification_bell", handleOpenBell);
   }, []);
 
   // Đóng dropdown khi click ra ngoài & cập nhật vị trí neo trên mobile
@@ -194,9 +217,26 @@ export function NotificationBell() {
       nguon: "db",
     }));
 
+    // Thông báo LIVE khâu SX & Sợi - Dệt - Nhuộm (gộp từ thanh LIVE vào chuông duy nhất)
+    const liveStageNotis: UnifiedNotification[] = liveItems.map((item) => {
+      const id = `live-${item.id}`;
+      return {
+        id,
+        loai: item.category === "det_nhuom" ? "det-nhuom-live" : "san-xuat-live",
+        mucDo: item.subtitle.includes("Quá hạn") || item.subtitle.includes("Hạn hôm nay") ? "cao" : "trung-binh",
+        tieuDe: item.title,
+        noiDung: item.subtitle || "Đang thực hiện",
+        doiTuong: item.stageLabel,
+        lienKet: item.link,
+        thoiGian: item.timeIso,
+        daDoc: readIds.has(id),
+        nguon: "live",
+      };
+    });
+
     // Gộp và loại trùng ID
     const mergedMap = new Map<string, UnifiedNotification>();
-    for (const item of [...engineNotis, ...storedUserNotis, ...liveDbNotis]) {
+    for (const item of [...engineNotis, ...storedUserNotis, ...liveDbNotis, ...liveStageNotis]) {
       const targetModule =
         item.module ||
         (item.loai === "thu-chi"
@@ -210,31 +250,44 @@ export function NotificationBell() {
       mergedMap.set(item.id, item);
     }
 
-    // Sắp xếp: Ưu tiên P0 (Cao) lên trước, sau đó theo thời gian mới nhất
+    // Sắp xếp: Ưu tiên chưa đọc & P0 lên trước, sau đó theo thời gian mới nhất
     return Array.from(mergedMap.values()).sort((a, b) => {
+      if (a.daDoc !== b.daDoc) return a.daDoc ? 1 : -1;
       const priorityWeight: Record<MucDoCanhBao, number> = { cao: 3, "trung-binh": 2, thap: 1 };
       if (priorityWeight[a.mucDo] !== priorityWeight[b.mucDo]) {
         return priorityWeight[b.mucDo] - priorityWeight[a.mucDo];
       }
       return new Date(b.thoiGian).getTime() - new Date(a.thoiGian).getTime();
     });
-  }, [canhBaos, userNotis, dbNotifications, readIds, user]);
+  }, [canhBaos, userNotis, dbNotifications, liveItems, readIds, user]);
 
   // Thống kê phân loại
   const unreadList = useMemo(() => allNotifications.filter((n) => !n.daDoc), [allNotifications]);
   const unreadCount = unreadList.length;
   const criticalP0Count = useMemo(() => unreadList.filter((n) => n.mucDo === "cao").length, [unreadList]);
+  const liveStageCount = useMemo(
+    () => allNotifications.filter((n) => n.nguon === "live" || n.loai === "mention").length,
+    [allNotifications]
+  );
 
   // Lọc theo tab
   const filteredNotifications = useMemo(() => {
     switch (activeTab) {
       case "unread":
         return allNotifications.filter((n) => !n.daDoc);
+      case "live_sx":
+        return allNotifications.filter((n) => n.nguon === "live" || n.loai === "mention");
       case "p0":
         return allNotifications.filter((n) => n.mucDo === "cao");
       case "san_xuat":
         return allNotifications.filter(
-          (n) => n.loai === "mention" || n.loai === "lsx-qua-han" || n.loai === "cn-tre-sl" || n.loai === "don-hang"
+          (n) =>
+            n.loai === "mention" ||
+            n.loai === "lsx-qua-han" ||
+            n.loai === "cn-tre-sl" ||
+            n.loai === "don-hang" ||
+            n.loai === "san-xuat-live" ||
+            n.loai === "det-nhuom-live"
         );
       case "kho_finance":
         return allNotifications.filter(
@@ -284,7 +337,7 @@ export function NotificationBell() {
 
   // Làm mới cảnh báo từ Supabase & kho live
   const handleRefresh = async () => {
-    await Promise.all([refresh(), refreshDbNotifications()]);
+    await Promise.all([refresh(), refreshDbNotifications(), refreshLiveFeed()]);
     toast.success("Đã đồng bộ thông báo & dữ liệu real-time mới nhất");
   };
 
@@ -338,6 +391,18 @@ export function NotificationBell() {
         return (
           <div className="w-8 h-8 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center shrink-0">
             <Wallet className="w-4 h-4" />
+          </div>
+        );
+      case "san-xuat-live":
+        return (
+          <div className="w-8 h-8 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 flex items-center justify-center shrink-0">
+            <Scissors className="w-4 h-4" />
+          </div>
+        );
+      case "det-nhuom-live":
+        return (
+          <div className="w-8 h-8 rounded-xl bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 flex items-center justify-center shrink-0">
+            <Activity className="w-4 h-4" />
           </div>
         );
       default:
@@ -436,11 +501,11 @@ export function NotificationBell() {
                   <button
                     type="button"
                     onClick={handleRefresh}
-                    disabled={isRefreshing}
+                    disabled={isRefreshing || liveLoading}
                     className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 transition"
                     title="Làm mới cảnh báo"
                   >
-                    <RefreshCw className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`} />
+                    <RefreshCw className={`w-4 h-4 ${isRefreshing || liveLoading ? "animate-spin" : ""}`} />
                   </button>
                   <button
                     type="button"
@@ -496,6 +561,18 @@ export function NotificationBell() {
                 }`}
               >
                 Chưa đọc ({unreadCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("live_sx")}
+                className={`px-2.5 py-1 rounded-xl whitespace-nowrap shrink-0 transition flex items-center gap-1 ${
+                  activeTab === "live_sx"
+                    ? "bg-teal-700 text-white shadow-xs"
+                    : "text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>LIVE Khâu SX ({liveStageCount})</span>
               </button>
               <button
                 type="button"

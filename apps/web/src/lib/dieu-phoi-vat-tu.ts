@@ -378,7 +378,7 @@ function findMatchingNcc(
 }
 
 export function extractPoLenhCatIds(
-  order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "lenhCatIds" | "ghiChu">
+  order: Pick<PhieuDatNccPhuLieu, "lenhCatId" | "lenhCatIds" | "lenhCatBreakdowns" | "ghiChu">
 ): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
@@ -392,6 +392,9 @@ export function extractPoLenhCatIds(
   push(order.lenhCatId);
   if (Array.isArray(order.lenhCatIds)) {
     for (const id of order.lenhCatIds) push(id);
+  }
+  if (Array.isArray(order.lenhCatBreakdowns)) {
+    for (const bd of order.lenhCatBreakdowns) push(bd.lenhCatId);
   }
   const note = String(order.ghiChu || "");
   const matches = note.match(/\bLC-\d{4}-\d{3,6}\b/gi);

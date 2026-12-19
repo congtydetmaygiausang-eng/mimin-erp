@@ -1,5 +1,6 @@
 import type { PhieuDatNccLineItem, PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "../../../lib/data/phieu-dat-ncc";
-import { KHO_VAT_TU } from "../../../lib/data/real-data";
+import { KHO_VAT_TU, formatVND } from "../../../lib/data/real-data";
+import { extractPoLenhCatIds } from "../../../lib/dieu-phoi-vat-tu";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "../../../lib/fabric-swatches";
 import { readCachedAccessoryInventory, readImagesAccessoryCache } from "../../../lib/kho-phu-lieu-deduct";
 import type { KhoAccessoryItem } from "../kho-phu-lieu/accessory-utils";
@@ -358,4 +359,343 @@ export function resolveOrderItemAccessoryVisual(
     hinhAnh = getFabricSwatchImage(mauSac || String(item.tenVatTu || ""), skuUpper);
   }
   return { hinhAnh, mauSac, category, loai };
+}
+
+export interface LenhCatLookupLite {
+  id: string;
+  maSP?: string | null;
+  tenSP?: string | null;
+  hanHoanThanh?: string | null;
+}
+
+export interface OrderLenhCatMaterialLine {
+  maVatTu: string;
+  tenVatTu: string;
+  mauSac: string;
+  quyCach: string;
+  donVi: string;
+  soLuong: number;
+  isBo: boolean;
+  lenhCatId?: string;
+}
+
+export interface OrderLenhCatGroup {
+  lenhCatId: string;
+  maSP: string;
+  tenSP: string;
+  hanHoanThanh: string;
+  items: OrderLenhCatMaterialLine[];
+  boItems: OrderLenhCatMaterialLine[];
+  totalBoQty: number;
+}
+
+export interface OrderLenhCatDetailResult {
+  lenhCatIds: string[];
+  groups: OrderLenhCatGroup[];
+  allItems: OrderLenhCatMaterialLine[];
+  allBoItems: OrderLenhCatMaterialLine[];
+  totalBoQty: number;
+}
+
+function toOrderMaterialLine(
+  item: PhieuDatNccLineItem,
+  lenhCatId?: string
+): OrderLenhCatMaterialLine {
+  return {
+    maVatTu: String(item.maVatTu || "").trim(),
+    tenVatTu: String(item.tenVatTu || "").trim(),
+    mauSac: String(item.mauSac || "").trim(),
+    quyCach: String(item.quyCach || "").trim(),
+    donVi: String(item.donVi || "cái").trim(),
+    soLuong: Number(item.soLuong) || 0,
+    isBo: isBoMaterialItem(item),
+    ...(lenhCatId ? { lenhCatId } : {}),
+  };
+}
+
+/**
+ * Tổng hợp rõ ràng mã lệnh cắt liên kết và danh sách từng Bo / vật tư đã đặt cho mỗi lệnh cắt.
+ */
+export function getOrderLenhCatDetail(
+  order: PhieuDatNccPhuLieu,
+  lenhCatList?: ReadonlyArray<LenhCatLookupLite>
+): OrderLenhCatDetailResult {
+  const lenhCatIds = extractPoLenhCatIds(order);
+  const items = getNormalizedOrderItems(order);
+  const singleLcId = lenhCatIds.length === 1 ? lenhCatIds[0] : undefined;
+
+  const findLcMeta = (lcId: string) =>
+    lenhCatList?.find((lc) => String(lc.id || "").trim().toUpperCase() === lcId);
+
+  const breakdowns = Array.isArray(order.lenhCatBreakdowns) ? order.lenhCatBreakdowns : [];
+
+  const groups: OrderLenhCatGroup[] = lenhCatIds.map((lcId) => {
+    const matchedLc = findLcMeta(lcId);
+    const lcBreakdowns = breakdowns.filter(
+      (b) => String(b.lenhCatId || "").trim().toUpperCase() === lcId
+    );
+    const bdTenSP = lcBreakdowns.find((b) => b.tenSP)?.tenSP || "";
+
+    let groupItems: OrderLenhCatMaterialLine[] = [];
+    if (lcBreakdowns.length > 0) {
+      groupItems = lcBreakdowns.map((b) => {
+        const bSku = String(b.sku || "").trim().toUpperCase();
+        const bColor = normalizeTextVi(b.mauSac);
+        const matchedItem =
+          items.find(
+            (it) =>
+              String(it.maVatTu || "").trim().toUpperCase() === bSku &&
+              (!bColor || normalizeTextVi(it.mauSac) === bColor)
+          ) ||
+          items.find((it) => String(it.maVatTu || "").trim().toUpperCase() === bSku);
+
+        const maVatTu = String(b.sku || matchedItem?.maVatTu || "").trim();
+        const tenVatTu = String(b.tenVT || matchedItem?.tenVatTu || maVatTu).trim();
+        const mauSac = String(b.mauSac || matchedItem?.mauSac || "").trim();
+        const isBo = isBoMaterialItem({ maVatTu, tenVatTu });
+        return {
+          maVatTu,
+          tenVatTu,
+          mauSac,
+          quyCach: String(matchedItem?.quyCach || (isBo ? "Bo cổ" : "")).trim(),
+          donVi: String(matchedItem?.donVi || (isBo ? "bộ" : "cái")).trim(),
+          soLuong: Number(b.soLuong) || 0,
+          isBo,
+          lenhCatId: lcId,
+        };
+      });
+    } else if (lenhCatIds.length === 1) {
+      groupItems = items.map((it) => toOrderMaterialLine(it, lcId));
+    }
+
+    const boItems = groupItems.filter((it) => it.isBo);
+    return {
+      lenhCatId: lcId,
+      maSP: String(matchedLc?.maSP || (lenhCatIds.length === 1 ? order.maSanPhamLC || "" : "")).trim(),
+      tenSP: String(matchedLc?.tenSP || bdTenSP || (lenhCatIds.length === 1 ? order.tenSanPhamLC || "" : "")).trim(),
+      hanHoanThanh: String(matchedLc?.hanHoanThanh || (lenhCatIds.length === 1 ? order.hanHoanThanhLC || "" : "")).trim(),
+      items: groupItems,
+      boItems,
+      totalBoQty: boItems.reduce((sum, it) => sum + it.soLuong, 0),
+    };
+  });
+
+  const itemLcMap = new Map<string, string[]>();
+  for (const g of groups) {
+    for (const gi of g.items) {
+      const k = `${gi.maVatTu.toUpperCase()}__${normalizeTextVi(gi.mauSac)}`;
+      const existing = itemLcMap.get(k) || [];
+      if (!existing.includes(g.lenhCatId)) {
+        itemLcMap.set(k, [...existing, g.lenhCatId]);
+      }
+    }
+  }
+
+  const allItems: OrderLenhCatMaterialLine[] = items.map((it) => {
+    const skuKey = `${String(it.maVatTu || "").trim().toUpperCase()}__${normalizeTextVi(it.mauSac)}`;
+    const matchedLcs = itemLcMap.get(skuKey);
+    const resolvedLc = matchedLcs?.length ? matchedLcs.join(", ") : singleLcId;
+    return toOrderMaterialLine(it, resolvedLc);
+  });
+
+  const allBoItems = allItems.filter((it) => it.isBo);
+  const totalBoQty = allBoItems.reduce((sum, it) => sum + it.soLuong, 0);
+
+  return {
+    lenhCatIds,
+    groups,
+    allItems,
+    allBoItems,
+    totalBoQty,
+  };
+}
+
+/** Rút gọn tên hiển thị 1 dòng vật tư/bo cho danh sách bảng & thẻ, không làm mất màu hoặc số lượng. */
+export function formatOrderMaterialShortLabel(line: {
+  maVatTu?: string | null;
+  tenVatTu?: string | null;
+  mauSac?: string | null;
+  soLuong?: number;
+  donVi?: string | null;
+}): string {
+  const code = String(line.maVatTu || "").trim();
+  const name = String(line.tenVatTu || "").trim();
+  const color = String(line.mauSac || "").trim();
+  const qty = (Number(line.soLuong) || 0).toLocaleString("vi-VN");
+  const unit = String(line.donVi || "bộ").trim();
+  const normName = normalizeTextVi(name);
+  const normColor = normalizeTextVi(color);
+  const titlePart = color && !normName.includes(normColor)
+    ? `${name || code} · ${color}`
+    : name || color || code;
+  return `${code ? `[${code}] ` : ""}${titlePart} — ${qty} ${unit}`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(
+    /[&<>'"]/g,
+    (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char] || char
+  );
+}
+
+/**
+ * Tạo HTML in phiếu thống nhất (kèm rõ Mã Lệnh Cắt, Tên SP, và danh sách Bo đã đặt).
+ */
+export function buildPhieuDatPrintHtml(params: {
+  order: PhieuDatNccPhuLieu;
+  target: "ncc" | "customer";
+  supplier?: { ten_ncc?: string | null; sdt?: string | null; dia_chi?: string | null } | null;
+  customer?: { ten?: string | null; sdt?: string | null; diaChi?: string | null } | null;
+  subtotal: number;
+  vatAmount?: number;
+  imageUrl?: string;
+  lenhCatList?: ReadonlyArray<LenhCatLookupLite>;
+}): string {
+  const { order, target, supplier, customer, subtotal, vatAmount = 0, imageUrl = "", lenhCatList } = params;
+  const isSupplier = target === "ncc";
+  const items = getNormalizedOrderItems(order);
+  const lcDetail = getOrderLenhCatDetail(order, lenhCatList);
+  const hasLc = lcDetail.lenhCatIds.length > 0;
+  const singleLcId = lcDetail.lenhCatIds.length === 1 ? lcDetail.lenhCatIds[0] : "";
+
+  const itemLcLookup = new Map<string, string>();
+  for (const li of lcDetail.allItems) {
+    const k = `${li.maVatTu.toUpperCase()}__${normalizeTextVi(li.mauSac)}`;
+    if (li.lenhCatId) itemLcLookup.set(k, li.lenhCatId);
+  }
+
+  const totalQty = items.reduce((sum, it) => sum + (Number(it.soLuong) || 0), 0);
+  const totalUnitLabel = items[0]?.donVi || order.donVi || "bộ";
+
+  const itemRows = items
+    .map((item) => {
+      const unitPrice = isSupplier ? Number(item.donGiaMua) || 0 : Number(item.donGiaBan) || 0;
+      const qty = Number(item.soLuong) || 0;
+      const k = `${String(item.maVatTu || "").trim().toUpperCase()}__${normalizeTextVi(item.mauSac)}`;
+      const lineLc = itemLcLookup.get(k) || singleLcId;
+      const lcCell = hasLc
+        ? `<td><span class="lc-pill">${escapeHtml(lineLc || "—")}</span></td>`
+        : "";
+      return `<tr>${lcCell}<td><b>${escapeHtml(item.maVatTu || "—")}</b><br>${escapeHtml(item.tenVatTu || "")}</td><td>${escapeHtml(item.mauSac || "—")}<br><span class="muted">${escapeHtml(item.quyCach || "Theo mẫu đính kèm")}</span></td><td class="right nowrap"><b>${qty.toLocaleString("vi-VN")}</b> ${escapeHtml(item.donVi || "cái")}</td><td class="right nowrap">${formatVND(unitPrice)}</td><td class="right nowrap"><b>${formatVND(qty * unitPrice)}</b></td></tr>`;
+    })
+    .join("");
+
+  const headerLcBadge = hasLc
+    ? `<div class="lc-header-row">${lcDetail.groups
+        .map((g) => {
+          const spLabel = [g.maSP, g.tenSP].filter(Boolean).join(" · ");
+          return `<span class="lc-pill">Lệnh cắt: <b>${escapeHtml(g.lenhCatId)}</b>${spLabel ? ` (${escapeHtml(spLabel)})` : ""}</span>`;
+        })
+        .join(" ")}</div>`
+    : "";
+
+  const lcSectionHtml = hasLc
+    ? `<div class="box lc-box">
+        <div class="lc-title">THÔNG TIN LỆNH CẮT &amp; DANH SÁCH BO ĐÃ ĐẶT (${lcDetail.lenhCatIds.length} lệnh cắt${lcDetail.allBoItems.length > 0 ? ` · ${lcDetail.allBoItems.length} dòng Bo · ${lcDetail.totalBoQty.toLocaleString("vi-VN")} bộ` : ""})</div>
+        ${lcDetail.groups
+          .map((g) => {
+            const spInfo = [g.maSP, g.tenSP].filter(Boolean).join(" — ");
+            const listToShow = g.boItems.length > 0 ? g.boItems : g.items;
+            const chips =
+              listToShow.length > 0
+                ? listToShow
+                    .map(
+                      (b) =>
+                        `<span class="bo-chip"><b>${escapeHtml(b.maVatTu || "BO")}</b>${b.mauSac ? ` · ${escapeHtml(b.mauSac)}` : ""}: <b>${b.soLuong.toLocaleString("vi-VN")} ${escapeHtml(b.donVi)}</b></span>`
+                    )
+                    .join(" ")
+                : `<span class="muted">Đặt vật tư cho lệnh ${escapeHtml(g.lenhCatId)}</span>`;
+            return `<div class="lc-group-row"><div><span class="lc-pill">${escapeHtml(g.lenhCatId)}</span>${spInfo ? ` <b>${escapeHtml(spInfo)}</b>` : ""}${g.totalBoQty > 0 ? ` <span class="muted">(${g.totalBoQty.toLocaleString("vi-VN")} bộ Bo)</span>` : ""}</div><div class="bo-chip-list">${chips}</div></div>`;
+          })
+          .join("")}
+      </div>`
+    : "";
+
+  const vat = isSupplier ? 0 : vatAmount;
+  const colSpanBeforePrice = hasLc ? 4 : 3;
+
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(order.maPhieu)}</title><style>
+    body{font-family:Arial,sans-serif;color:#17202a;margin:32px;font-size:13px}
+    header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:3px solid #059669;padding-bottom:16px}
+    h1{font-size:21px;margin:4px 0 6px;color:#047857}
+    .muted{color:#64748b;font-size:12px}
+    .nowrap{white-space:nowrap}
+    .meta-right{text-align:right;white-space:nowrap;flex-shrink:0;font-size:12.5px;line-height:1.6}
+    .box{border:1px solid #cbd5e1;border-radius:10px;padding:12px 14px;margin-top:14px}
+    .lc-header-row{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px}
+    .lc-box{background:#f0fdfa;border-color:#99f6e4}
+    .lc-title{font-weight:bold;font-size:12px;color:#0f766e;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.3px}
+    .lc-group-row{padding:6px 0;border-top:1px dashed #99f6e4}
+    .lc-group-row:first-of-type{border-top:none;padding-top:0}
+    .lc-pill{display:inline-block;background:#ccfbf1;color:#115e59;border:1px solid #5eead4;border-radius:6px;padding:2px 7px;font-family:monospace;font-size:11.5px;font-weight:bold;white-space:nowrap}
+    .bo-chip-list{margin-top:5px;display:flex;flex-wrap:wrap;gap:5px}
+    .bo-chip{display:inline-block;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:6px;padding:2px 8px;font-size:11.5px}
+    table{width:100%;border-collapse:collapse;margin-top:16px}
+    th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:left;vertical-align:top}
+    th{background:#ecfdf5;font-size:12px}
+    tfoot td{background:#f8fafc;font-weight:bold}
+    .right{text-align:right}
+    .total{font-size:17px;font-weight:bold;color:#047857;margin-top:4px}
+    .photo{max-width:220px;max-height:160px;border-radius:8px;margin-top:10px}
+    .signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:42px;gap:70px}
+    .note{white-space:pre-wrap}
+    @media print{button{display:none}body{margin:12mm}}
+  </style></head><body>
+    <header>
+      <div>
+        <div class="muted">MIMIN ERP · QUẢN LÝ SẢN XUẤT</div>
+        <h1>${isSupplier ? "LỆNH ĐẶT NHÀ CUNG CẤP &amp; SẢN XUẤT VẬT TƯ" : "PHIẾU XÁC NHẬN ĐẶT HÀNG"}</h1>
+        <div class="muted">Mã phiếu: <b>${escapeHtml(order.maPhieu)}</b></div>
+        ${headerLcBadge}
+      </div>
+      <div class="meta-right">
+        <div><b>Ngày đặt: ${escapeHtml(order.ngayDat || "---")}</b></div>
+        <div>Hạn giao: <b>${escapeHtml(order.ngayGiao || "---")}</b></div>
+      </div>
+    </header>
+    <div class="box">
+      <b>${isSupplier ? "NHÀ CUNG CẤP / XƯỞNG DỆT" : "KHÁCH HÀNG / XƯỞNG MAY"}</b>
+      <div style="margin-top:4px"><b>${escapeHtml(isSupplier ? supplier?.ten_ncc || order.maNcc : customer?.ten || order.maKhachHang)}</b></div>
+      <div class="muted">SĐT: ${escapeHtml(isSupplier ? supplier?.sdt || "Chưa có" : customer?.sdt || "Chưa có")}</div>
+      <div class="muted">Địa chỉ: ${escapeHtml(isSupplier ? supplier?.dia_chi || "Theo thỏa thuận" : customer?.diaChi || order.diaChiGiao || "")}</div>
+      ${isSupplier ? `<div class="muted">Nơi giao hàng: ${escapeHtml(order.diaChiGiao || "Kho phụ liệu MIMIN")}</div>` : ""}
+    </div>
+    ${lcSectionHtml}
+    <table>
+      <thead>
+        <tr>
+          ${hasLc ? "<th>Lệnh cắt</th>" : ""}
+          <th>Mẫu vật tư</th>
+          <th>Màu / Quy cách</th>
+          <th class="right">Số lượng</th>
+          <th class="right">Đơn giá</th>
+          <th class="right">Thành tiền</th>
+        </tr>
+      </thead>
+      <tbody>${itemRows}</tbody>
+      <tfoot>
+        <tr>
+          <td colspan="${colSpanBeforePrice}">Tổng cộng (${items.length} dòng vật tư)</td>
+          <td class="right nowrap">${totalQty.toLocaleString("vi-VN")} ${escapeHtml(totalUnitLabel)}</td>
+          <td class="right"></td>
+          <td class="right nowrap">${formatVND(subtotal)}</td>
+        </tr>
+      </tfoot>
+    </table>
+    ${imageUrl ? `<div class="box"><b>Hình mẫu vật tư:</b><br><img class="photo" src="${escapeHtml(imageUrl)}" alt="Hình mẫu"></div>` : ""}
+    <div class="box right">
+      <div>Tạm tính: <b>${formatVND(subtotal)}</b></div>
+      ${
+        !isSupplier
+          ? `<div>VAT ${order.thueVat}%: <b>${formatVND(vat)}</b></div><div class="total">Tổng thanh toán: ${formatVND(subtotal + vat)}</div>`
+          : `<div class="total">Tổng giá trị đặt hàng: ${formatVND(subtotal)}</div>`
+      }
+    </div>
+    <div class="box note"><b>Ghi chú:</b> ${escapeHtml(order.ghiChu || "Không có ghi chú thêm.")}</div>
+    <div class="signatures">
+      <div><b>${isSupplier ? "ĐẠI DIỆN MIMIN ĐẶT HÀNG" : "ĐẠI DIỆN MIMIN"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>
+      <div><b>${isSupplier ? "XÁC NHẬN CỦA NHÀ CUNG CẤP" : "XÁC NHẬN CỦA KHÁCH HÀNG"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>
+    </div>
+    <script>window.onload=()=>window.print()</script>
+  </body></html>`;
 }
