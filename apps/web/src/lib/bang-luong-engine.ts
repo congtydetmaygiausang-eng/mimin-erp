@@ -24,6 +24,14 @@ import {
   type ChamCongRecord,
 } from "./cham-cong";
 import type { GiaoDichThuChi } from "./data/thu-chi";
+import type { BaoCaoCongViecRecord } from "./bao-cao-cong-viec-utils";
+import {
+  formatEmployeePieceRateSummary,
+  hasDetailedPieceRates,
+  isGapXepOrUiPosition,
+  tinhLuongSanPhamTuBaoCao,
+  type PieceRateSalaryLine,
+} from "./piece-rate-pricing";
 
 /**
  * Helper so khớp nhân viên giữa Bảng Lương và phiếu Thu Chi nội bộ (Tạm ứng)
@@ -152,10 +160,16 @@ export interface BangLuongNV {
   maNV: string;
   tenNV: string;
   boPhan: string;          // Cắt / Gấp xếp / Ủi / Khuy nút / Content / Kho / ...
-  donGia: number;          // đ/sp (0 nếu lương cứng)
+  chucVu?: string;         // Gấp Xếp / Nhân viên Ủi / ...
+  donGia: number;          // đ/sp (0 nếu lương cứng; bình quân thực tế nếu có nhiều mức giá)
+  donGiaHienThi?: string;  // Chuỗi mô tả bảng giá SP theo từng loại (nếu có)
   donVi: string;            // cái/sp
   luongCung: number;        // Lương cơ bản tháng (mức chuẩn 28 công)
   isLuongSP: boolean;      // true = lương sản phẩm, false = lương theo ngày công
+  isLuongSanPhamTuBaoCao?: boolean;
+  chiTietLuongSP?: PieceRateSalaryLine[];
+  soBaoCaoCongViec?: number;
+  soBaoCaoDaDuyet?: number;
   ngayCongThucTe: number;  // Số công thực tế đi làm (đi-làm/đi-trễ=1, nửa-ngày=0.5, CN làm=1)
   ngayChuNhatNghi: number; // Số ngày Chủ Nhật nghỉ cách tuần được tính bù hưởng lương
   ngayCongHuongLuong: number; // Tổng số công tính lương = ngayCongThucTe + ngayPhep + ngayChuNhatNghi
@@ -225,6 +239,7 @@ export interface NhanSuLuongInput {
   boPhan: string;
   chucVu?: string;
   donGia?: number;
+  donGiaSP?: string;
   luongCung?: number;
   ghiChu?: string;
 }
@@ -235,6 +250,9 @@ export interface NhanSuLuongInput {
  * @param nam yyyy
  * @param allPhieu PhieuWorkflow[] (mặc định ALL_REAL_PHIEU - có thể truyền task từ localStorage)
  * @param customEmployees NhanSuLuongInput[] (danh sách nhân sự hiện tại từ Supabase / Store)
+ * @param chamCongRecords Danh sách chấm công
+ * @param danhSachThuChi Sổ Thu Chi nội bộ (tạm ứng)
+ * @param baoCaoRecords Báo cáo công việc sản lượng hằng ngày (tính lương SP cho Gấp xếp / Ủi)
  * @returns BangLuongNV[]
  */
 export function tinhBangLuongThang(
@@ -243,7 +261,8 @@ export function tinhBangLuongThang(
   allPhieu: any[] = [],
   customEmployees?: NhanSuLuongInput[],
   chamCongRecords?: ChamCongRecord[],
-  danhSachThuChi?: GiaoDichThuChi[]
+  danhSachThuChi?: GiaoDichThuChi[],
+  baoCaoRecords?: ReadonlyArray<BaoCaoCongViecRecord>
 ): BangLuongNV[] {
   // Lấy tasks trong tháng
   const startDate = new Date(nam, thang - 1, 1);
@@ -278,14 +297,35 @@ export function tinhBangLuongThang(
   const result: BangLuongNV[] = [];
 
   for (const nv of empList) {
-    // Lấy đơn giá từ NV info
-    const donGia = nv.donGia || 0;
+    const isPieceRole = isGapXepOrUiPosition(nv.chucVu, nv.boPhan);
 
-    // Lấy lương cơ bản tháng
-    const luongCung = nv.luongCung !== undefined
-      ? nv.luongCung
-      : (LUONG_CUNG_DEFAULT[nv.boPhan] || 0);
-    const isLuongSP = luongCung === 0;
+    // Chức vụ Gấp xếp / Nhân viên Ủi luôn tính lương theo sản phẩm, KHÔNG tính lương tháng
+    const luongCung = isPieceRole
+      ? 0
+      : nv.luongCung !== undefined
+        ? nv.luongCung
+        : (LUONG_CUNG_DEFAULT[nv.boPhan] || 0);
+    const isLuongSP = isPieceRole || luongCung === 0;
+
+    // Lấy báo cáo công việc sản lượng hằng ngày trong tháng (nếu có)
+    const reportSalary = isPieceRole
+      ? tinhLuongSanPhamTuBaoCao({
+          maNV: nv.ma,
+          donGiaSP: nv.donGiaSP,
+          fallbackSinglePrice: nv.donGia || 0,
+          thang,
+          nam,
+          baoCaoRecords,
+        })
+      : null;
+
+    const hasDetailedRates = hasDetailedPieceRates(nv.donGiaSP);
+    const donGiaHienThi = isPieceRole && (hasDetailedRates || Boolean(nv.donGiaSP))
+      ? formatEmployeePieceRateSummary(nv.donGiaSP, { chucVu: nv.chucVu, boPhan: nv.boPhan })
+      : undefined;
+
+    // Lấy đơn giá đại diện (bình quân thực tế từ báo cáo nếu có, hoặc đơn giá cài đặt)
+    let donGia = reportSalary?.effectiveUnitPrice || nv.donGia || 0;
 
     // Tổng hợp chấm công tháng của NV theo chuẩn 28 ngày (không giới hạn trần, nghỉ phép = 0 công)
     const normalizedMa = nv.ma.trim().toUpperCase();
@@ -301,17 +341,22 @@ export function tinhBangLuongThang(
     const ngayCongHuongLuong = ngayCongThucTe + (attSummary.ngayPhep || 0) + ngayChuNhatNghi;
     const tyLeNgayCong = tinhPhanTramNgayCong(ngayCongHuongLuong, ngayCongChuan);
 
-    // Lấy tasks của NV trong tháng
+    // Lấy tasks của NV trong tháng (kết hợp báo cáo công việc hằng ngày cho Gấp xếp / Ủi)
     const myTasks = tasksTrongThang.filter((t) =>
       t.nguoiNhan === nv.ma ||
       (t.tenNguoiNhan && t.tenNguoiNhan.toLowerCase() === nv.ten.toLowerCase())
     );
     const tasksMa = myTasks.map((t) => t.id);
 
-    const soLuongGiao = myTasks.reduce((s, t) => s + (t.soLuongGiao || 0), 0);
-    const soLuongDat = myTasks.reduce((s, t) => s + (t.soLuongDat || 0), 0);
-    const soLuongLoi = myTasks.reduce((s, t) => s + (t.soLuongLoi || 0), 0);
-    const soLuongVuot = Math.max(0, soLuongDat - soLuongGiao);
+    const taskQtyGiao = myTasks.reduce((s, t) => s + (t.soLuongGiao || 0), 0);
+    const taskQtyDat = myTasks.reduce((s, t) => s + (t.soLuongDat || 0), 0);
+    const taskQtyLoi = myTasks.reduce((s, t) => s + (t.soLuongLoi || 0), 0);
+
+    const useWorkReportPieceSalary = Boolean(isPieceRole && reportSalary && reportSalary.hasReports);
+    const soLuongGiao = useWorkReportPieceSalary ? reportSalary!.tongSanLuong : taskQtyGiao;
+    const soLuongDat = useWorkReportPieceSalary ? reportSalary!.tongSanLuong : taskQtyDat;
+    const soLuongLoi = useWorkReportPieceSalary ? reportSalary!.tongLoi : taskQtyLoi;
+    const soLuongVuot = useWorkReportPieceSalary ? 0 : Math.max(0, soLuongDat - soLuongGiao);
 
     // Phạt trễ hạn: task có deadline < ngayHoanThanh (nếu có)
     let phatTreHan = 0;
@@ -362,7 +407,13 @@ export function tinhBangLuongThang(
     let thuongVuot = 0;
     let thucNhan = 0;
 
-    if (isLuongSP) {
+    if (useWorkReportPieceSalary && reportSalary) {
+      // Tính chính xác theo từng loại sản phẩm (Áo Tròn / Áo Trụ / Bộ Tròn / Bộ Trụ) của từng khâu Gấp xếp / Ủi
+      tienCong = reportSalary.tongTienCong;
+      phatLoi = soLuongLoi * donGia * PHAT_LOI_RATE;
+      thuongVuot = 0;
+      thucNhan = Math.max(0, tienCong + tienTangCa - phatLoi - phatTreHan - tamUng);
+    } else if (isLuongSP) {
       tienCong = soLuongDat * donGia;
       phatLoi = soLuongLoi * donGia * PHAT_LOI_RATE;
       thuongVuot = soLuongVuot * donGia * THUONG_VUOT_RATE;
@@ -386,10 +437,16 @@ export function tinhBangLuongThang(
       maNV: nv.ma,
       tenNV: nv.ten,
       boPhan: nv.boPhan,
+      chucVu: nv.chucVu,
       donGia,
-      donVi: donGia > 0 ? "sp" : "tháng",
+      donGiaHienThi,
+      donVi: isLuongSP || donGia > 0 ? "sp" : "tháng",
       luongCung,
       isLuongSP,
+      isLuongSanPhamTuBaoCao: useWorkReportPieceSalary || isPieceRole,
+      chiTietLuongSP: reportSalary?.lines && reportSalary.lines.length > 0 ? reportSalary.lines : undefined,
+      soBaoCaoCongViec: reportSalary?.reportCount || undefined,
+      soBaoCaoDaDuyet: reportSalary?.approvedReportCount || undefined,
       ngayCongThucTe,
       ngayChuNhatNghi,
       ngayCongHuongLuong,

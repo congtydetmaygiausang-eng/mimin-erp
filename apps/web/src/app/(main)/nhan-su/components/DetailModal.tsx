@@ -7,6 +7,13 @@ import { formatVNDShort } from "@/lib/data/real-data";
 import { Avatar } from "@/components/Avatar";
 import type { NhanSuExt } from "../data";
 import { ImagePreviewModal } from "./ImagePreviewModal";
+import {
+  formatEmployeePieceRateSummary,
+  hasAnyPriceInGroup,
+  hasDetailedPieceRates,
+  parseEmployeePieceRateConfig,
+  PRODUCT_TYPE_DEFS,
+} from "@/lib/piece-rate-pricing";
 
 export function ChiTietNhanSuModal({ nv, luongSP, onClose, onEdit, onLuong }: { nv: NhanSuExt; luongSP: number; onClose: () => void; onEdit: () => void; onLuong: () => void }) {
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -84,12 +91,60 @@ export function ChiTietNhanSuModal({ nv, luongSP, onClose, onEdit, onLuong }: { 
             <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Thu nhập & Đánh giá</div>
             <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50"><span className="opacity-70">Lương cơ bản:</span> <span className="font-bold text-sky-600">{formatVNDShort(nv.luongCB || 0)}</span></div>
             <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50"><span className="opacity-70">Lương Sản phẩm:</span> <span className="font-bold text-emerald-600">{formatVNDShort(luongSP)}</span></div>
-            <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50"><span className="opacity-70">Đơn giá SP:</span> <span className="font-medium text-right max-w-[200px] truncate" title={nv.donGiaSP}>{nv.donGiaSP || "—"}</span></div>
+            <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50">
+              <span className="opacity-70">Đơn giá SP:</span>
+              <span className="font-medium text-right max-w-[210px] truncate" title={formatEmployeePieceRateSummary(nv.donGiaSP, { chucVu: nv.chucVu, boPhan: nv.boPhan })}>
+                {formatEmployeePieceRateSummary(nv.donGiaSP, { chucVu: nv.chucVu, boPhan: nv.boPhan })}
+              </span>
+            </div>
             <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50"><span className="opacity-70">Tài khoản NH:</span> <span className="font-mono font-medium text-right max-w-[200px] truncate">{nv.soTK ? `${nv.soTK} - ${nv.nganHang}` : "—"}</span></div>
             <div className="flex justify-between py-1 border-b border-slate-200/50 dark:border-slate-700/50"><span className="opacity-70">Đánh giá sếp:</span> <span className="font-bold text-amber-500 flex items-center gap-1"><Star className="w-3.5 h-3.5 fill-amber-400" /> {nv.rating || 4}/5</span></div>
             <div className="flex justify-between py-1"><span className="opacity-70">Ghi chú:</span> <span className="font-medium text-right max-w-[200px] truncate" title={nv.ghiChu}>{nv.ghiChu || "—"}</span></div>
           </div>
         </div>
+
+        {hasDetailedPieceRates(nv.donGiaSP) && (() => {
+          const cfg = parseEmployeePieceRateConfig(nv.donGiaSP);
+          return (
+            <div className="rounded-2xl border border-teal-200/80 dark:border-teal-800/70 bg-teal-50/50 dark:bg-teal-950/20 p-4 space-y-2.5 text-xs">
+              <div className="font-bold text-teal-800 dark:text-teal-200 uppercase tracking-wider">
+                Bảng Đơn Giá Sản Phẩm Theo Loại
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {hasAnyPriceInGroup(cfg.gapXep) && (
+                  <div className="rounded-xl bg-white dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-800 p-3 space-y-1.5">
+                    <div className="font-bold text-emerald-700 dark:text-emerald-300">Gấp xếp (đ/SP)</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {PRODUCT_TYPE_DEFS.map((pt) => (
+                        <div key={`gx-${pt.key}`} className="flex justify-between bg-slate-50 dark:bg-slate-800/60 px-2 py-1 rounded">
+                          <span className="text-slate-600 dark:text-slate-300">{pt.label}:</span>
+                          <span className="font-mono font-bold text-slate-900 dark:text-white">
+                            {cfg.gapXep[pt.key] > 0 ? `${cfg.gapXep[pt.key].toLocaleString("vi-VN")}đ` : "—"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {hasAnyPriceInGroup(cfg.ui) && (
+                  <div className="rounded-xl bg-white dark:bg-slate-900/70 border border-sky-200/80 dark:border-sky-800 p-3 space-y-1.5">
+                    <div className="font-bold text-sky-700 dark:text-sky-300">Nhân viên Ủi (đ/SP)</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {PRODUCT_TYPE_DEFS.map((pt) => (
+                        <div key={`ui-${pt.key}`} className="flex justify-between bg-slate-50 dark:bg-slate-800/60 px-2 py-1 rounded">
+                          <span className="text-slate-600 dark:text-slate-300">{pt.label}:</span>
+                          <span className="font-mono font-bold text-slate-900 dark:text-white">
+                            {cfg.ui[pt.key] > 0 ? `${cfg.ui[pt.key].toLocaleString("vi-VN")}đ` : "—"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {(nv.cccdFrontImage || nv.cccdBackImage) && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

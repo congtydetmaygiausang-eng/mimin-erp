@@ -11,6 +11,15 @@ import { normalizeEmployeeRecord } from "@/lib/employee-records";
 import type { NhanSuExt } from "../data";
 import { ImagePreviewModal } from "./ImagePreviewModal";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
+import {
+  isGapXepOrUiPosition,
+  parseEmployeePieceRateConfig,
+  serializeEmployeePieceRateConfig,
+  PRODUCT_TYPE_DEFS,
+  type EmployeePieceRateConfig,
+  type ProductRateStageKey,
+  type ProductTypeKey,
+} from "@/lib/piece-rate-pricing";
 
 export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, onSave }: { mode: "add" | "edit"; nv?: NhanSuExt; existingCount: number; existingCodes: string[]; onClose: () => void; onSave: (n: NhanSuExt) => Promise<void> }) {
   const [form, setForm] = useState<NhanSuExt>(nv ? {
@@ -51,6 +60,49 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
   const [uploadFiles, setUploadFiles] = useState<Partial<Record<"avatar" | "cccdFrontImage" | "cccdBackImage", UploadedFile>>>({});
   const [isUploading, setIsUploading] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [pieceRates, setPieceRates] = useState<EmployeePieceRateConfig>(() =>
+    parseEmployeePieceRateConfig(nv?.donGiaSP)
+  );
+  const isPieceRateRole = isGapXepOrUiPosition(form.chucVu, form.boPhan);
+
+  const handlePiecePriceChange = (stage: ProductRateStageKey, productType: ProductTypeKey, rawValue: string) => {
+    const num = Math.max(0, Math.round(Number(rawValue) || 0));
+    setPieceRates((prev) => {
+      const next: EmployeePieceRateConfig = {
+        ...prev,
+        [stage]: {
+          ...prev[stage],
+          [productType]: num,
+        },
+      };
+      setForm((f) => ({ ...f, donGiaSP: serializeEmployeePieceRateConfig(next) }));
+      return next;
+    });
+  };
+
+  const handleLegacyPriceChange = (rawValue: string) => {
+    const num = Math.max(0, Math.round(Number(rawValue) || 0));
+    setPieceRates((prev) => {
+      const next: EmployeePieceRateConfig = {
+        ...prev,
+        legacyPrice: num > 0 ? num : undefined,
+      };
+      setForm((f) => ({ ...f, donGiaSP: serializeEmployeePieceRateConfig(next) }));
+      return next;
+    });
+  };
+
+  const handleApplyUniformGroupPrice = (stage: ProductRateStageKey, price: number) => {
+    if (price <= 0) return;
+    setPieceRates((prev) => {
+      const next: EmployeePieceRateConfig = {
+        ...prev,
+        [stage]: { aoTron: price, aoTru: price, boTron: price, boTru: price },
+      };
+      setForm((f) => ({ ...f, donGiaSP: serializeEmployeePieceRateConfig(next) }));
+      return next;
+    });
+  };
 
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -122,7 +174,21 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
         uploadFiles.cccdFrontImage ? uploadImage("cccdFrontImage", uploadFiles.cccdFrontImage) : nv?.cccdFrontPath ?? form.cccdFrontImage ?? "",
         uploadFiles.cccdBackImage ? uploadImage("cccdBackImage", uploadFiles.cccdBackImage) : nv?.cccdBackPath ?? form.cccdBackImage ?? "",
       ]);
-      const saved = { ...form, maNV: code, hoTen: form.hoTen.trim(), sdt: form.sdt.trim(), avatar, cccdFrontImage: front, cccdBackImage: back, oldMaNV: mode === "edit" ? nv?.maNV : undefined };
+      const serializedDonGiaSP = isPieceRateRole
+        ? serializeEmployeePieceRateConfig(pieceRates)
+        : form.donGiaSP;
+      const saved = {
+        ...form,
+        maNV: code,
+        hoTen: form.hoTen.trim(),
+        sdt: form.sdt.trim(),
+        donGiaSP: serializedDonGiaSP,
+        loaiLuong: isPieceRateRole ? "Sản phẩm" : form.loaiLuong,
+        avatar,
+        cccdFrontImage: front,
+        cccdBackImage: back,
+        oldMaNV: mode === "edit" ? nv?.maNV : undefined,
+      };
       
       await onSave(saved as NhanSuExt);
     } finally {
@@ -240,7 +306,20 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
             </div>
             <div>
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Chức vụ</label>
-              <input className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-medium focus:ring-2 focus:ring-teal-500" value={form.chucVu} onChange={(e) => setForm({ ...form, chucVu: e.target.value })} placeholder="Công nhân / Tổ trưởng..." />
+              <input
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-medium focus:ring-2 focus:ring-teal-500"
+                value={form.chucVu}
+                onChange={(e) => {
+                  const nextChucVu = e.target.value;
+                  const nextIsPiece = isGapXepOrUiPosition(nextChucVu, form.boPhan);
+                  setForm({
+                    ...form,
+                    chucVu: nextChucVu,
+                    ...(nextIsPiece ? { luongCB: 0, luongCung: 0, loaiLuong: "Sản phẩm" } : {}),
+                  });
+                }}
+                placeholder="Công nhân / Gấp Xếp / Nhân viên Ủi..."
+              />
             </div>
             <div>
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Ngày vào</label>
@@ -310,10 +389,99 @@ export function NVFormModal({ mode, nv, existingCount, existingCodes, onClose, o
               <input className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-medium focus:ring-2 focus:ring-teal-500" value={form.ghiChu || ""} onChange={(e) => setForm({ ...form, ghiChu: e.target.value })} />
             </div>
             <div>
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">Đơn giá SP</label>
-              <input className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-medium focus:ring-2 focus:ring-teal-500" value={form.donGiaSP || ""} onChange={(e) => setForm({ ...form, donGiaSP: e.target.value })} placeholder="VD: Áo trụ: 1.400đ..." />
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                {isPieceRateRole ? "Đơn giá SP mặc định / dự phòng (đ/SP)" : "Đơn giá SP"}
+              </label>
+              {isPieceRateRole ? (
+                <input
+                  type="number"
+                  min={0}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-medium focus:ring-2 focus:ring-teal-500"
+                  value={pieceRates.legacyPrice ?? ""}
+                  onChange={(e) => handleLegacyPriceChange(e.target.value)}
+                  placeholder="Dùng khi báo cáo chưa phân loại SP (VD: 900)"
+                />
+              ) : (
+                <input className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-medium focus:ring-2 focus:ring-teal-500" value={form.donGiaSP || ""} onChange={(e) => setForm({ ...form, donGiaSP: e.target.value })} placeholder="VD: Áo trụ: 1.400đ..." />
+              )}
             </div>
           </div>
+
+          {isPieceRateRole && (
+            <div className="rounded-2xl border border-teal-200 dark:border-teal-800/80 bg-teal-50/70 dark:bg-teal-950/25 p-4 space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-teal-900 dark:text-teal-200">
+                    Bảng Đơn Giá Lương Sản Phẩm (Gấp xếp &amp; Nhân viên Ủi)
+                  </div>
+                  <p className="text-[11.5px] text-teal-700 dark:text-teal-300 mt-0.5">
+                    Nhân sự Gấp xếp / Ủi tính lương theo sản lượng báo cáo công việc mỗi ngày, không tính lương tháng.
+                  </p>
+                </div>
+                {(form.luongCB || form.luongCung || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, luongCB: 0, luongCung: 0, loaiLuong: "Sản phẩm" })}
+                    className="self-start text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300 transition-colors"
+                  >
+                    Đặt lương CB về 0 đ
+                  </button>
+                )}
+              </div>
+
+              {(
+                [
+                  {
+                    key: "gapXep" as const,
+                    title: "1. Đơn giá sản phẩm Gấp xếp (đ/SP)",
+                    accentClass: "border-emerald-200 dark:border-emerald-800/70 bg-white dark:bg-slate-900/70",
+                    badgeClass: "text-emerald-800 dark:text-emerald-300",
+                  },
+                  {
+                    key: "ui" as const,
+                    title: "2. Đơn giá sản phẩm Nhân viên Ủi (đ/SP)",
+                    accentClass: "border-sky-200 dark:border-sky-800/70 bg-white dark:bg-slate-900/70",
+                    badgeClass: "text-sky-800 dark:text-sky-300",
+                  },
+                ] as const
+              ).map((group) => (
+                <div key={group.key} className={`rounded-xl border p-3 space-y-2.5 ${group.accentClass}`}>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className={`text-xs font-bold uppercase tracking-wide ${group.badgeClass}`}>
+                      {group.title}
+                    </span>
+                    {Boolean(pieceRates.legacyPrice && pieceRates.legacyPrice > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyUniformGroupPrice(group.key, pieceRates.legacyPrice || 0)}
+                        className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 hover:bg-teal-100 text-slate-700 hover:text-teal-800 border border-slate-200 transition-colors"
+                      >
+                        Điền nhanh {pieceRates.legacyPrice?.toLocaleString("vi-VN")}đ cho cả 4 loại
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {PRODUCT_TYPE_DEFS.map((pt) => (
+                      <div key={`${group.key}-${pt.key}`}>
+                        <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
+                          {pt.label}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={50}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-mono font-semibold focus:ring-2 focus:ring-teal-500"
+                          value={pieceRates[group.key][pt.key] || ""}
+                          onChange={(e) => handlePiecePriceChange(group.key, pt.key, e.target.value)}
+                          placeholder="0 đ"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
       </CrudModal>
       <ImagePreviewModal src={previewImage} onClose={() => setPreviewImage(null)} />

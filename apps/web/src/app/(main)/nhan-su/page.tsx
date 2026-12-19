@@ -17,6 +17,7 @@ import { ImagePreviewModal } from "./components/ImagePreviewModal";
 import { NhanSuTabs } from "@/components/nhan-su-tabs";
 import { DanhMucDuLieuTabs } from "@/components/danh-muc-tabs";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
+import { hasAnyPieceRateValue, isGapXepOrUiPosition } from "@/lib/piece-rate-pricing";
 
 export default function NhanSuPage() {
   const { list, xoaNhanSu, themNhanSu, suaNhanSu } = useNhanSu();
@@ -123,7 +124,10 @@ export default function NhanSuPage() {
       } else if (filterLuong === "tren_12tr") {
         matchLuong = luongCB > 12000000;
       } else if (filterLuong === "luong_sp") {
-        matchLuong = (luongSPTheoNV[n.maNV] || 0) > 0 || Boolean(n.donGiaSP);
+        matchLuong =
+          (luongSPTheoNV[n.maNV] || 0) > 0 ||
+          hasAnyPieceRateValue(n.donGiaSP) ||
+          isGapXepOrUiPosition(n.chucVu, n.boPhan);
       }
 
       return matchSearch && matchBP && matchTrangThai && matchLuong;

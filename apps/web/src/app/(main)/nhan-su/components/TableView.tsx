@@ -4,6 +4,11 @@
 import { Phone, Calendar, Mail, Star, Edit2, Trash2, Wallet, UserCheck, UserX } from "lucide-react";
 import { formatVNDShort } from "@/lib/data/real-data";
 import { Avatar } from "@/components/Avatar";
+import {
+  formatEmployeePieceRateSummary,
+  hasAnyPieceRateValue,
+  isGapXepOrUiPosition,
+} from "@/lib/piece-rate-pricing";
 import type { NhanSuExt } from "../data";
 
 export function TableView({
@@ -113,9 +118,22 @@ export function TableView({
                       <Calendar className="w-3 h-3" /> {n.ngayVao}
                     </div>
                   </td>
-                  <td className="p-3 text-right font-mono">{formatVNDShort(n.luongCB || n.luongCung || 0)}</td>
-                  <td className="p-3 text-right font-mono font-semibold text-emerald-600">
-                    {luongSP > 0 ? formatVNDShort(luongSP) : (n.donGiaSP ? "Có bảng giá" : "—")}
+                  <td className="p-3 text-right font-mono">
+                    {isGapXepOrUiPosition(n.chucVu, n.boPhan) && !(n.luongCB || n.luongCung)
+                      ? "Tính theo SP"
+                      : formatVNDShort(n.luongCB || n.luongCung || 0)}
+                  </td>
+                  <td
+                    className="p-3 text-right font-mono font-semibold text-emerald-600 max-w-[220px] truncate"
+                    title={formatEmployeePieceRateSummary(n.donGiaSP, { chucVu: n.chucVu, boPhan: n.boPhan })}
+                  >
+                    {luongSP > 0
+                      ? formatVNDShort(luongSP)
+                      : hasAnyPieceRateValue(n.donGiaSP)
+                        ? formatEmployeePieceRateSummary(n.donGiaSP, { chucVu: n.chucVu, boPhan: n.boPhan })
+                        : isGapXepOrUiPosition(n.chucVu, n.boPhan)
+                          ? "Chưa cài giá"
+                          : "—"}
                   </td>
                   <td className="p-3 text-center">
                     <div className="flex items-center justify-center gap-0.5">
@@ -203,11 +221,21 @@ export function TableView({
               <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2 rounded-lg mt-1">
                 <div>
                   <span className="text-slate-500 block">Lương cơ bản</span>
-                  <span className="font-semibold text-slate-700">{formatVNDShort(n.luongCB || n.luongCung || 0)}</span>
+                  <span className="font-semibold text-slate-700">
+                    {isGapXepOrUiPosition(n.chucVu, n.boPhan) && !(n.luongCB || n.luongCung)
+                      ? "Tính theo SP"
+                      : formatVNDShort(n.luongCB || n.luongCung || 0)}
+                  </span>
                 </div>
                 <div className="text-right">
                   <span className="text-slate-500 block">Lương SP</span>
-                  <span className="font-bold text-emerald-600">{luongSP > 0 ? formatVNDShort(luongSP) : (n.donGiaSP ? "Có bảng giá" : "—")}</span>
+                  <span className="font-bold text-emerald-600">
+                    {luongSP > 0
+                      ? formatVNDShort(luongSP)
+                      : hasAnyPieceRateValue(n.donGiaSP)
+                        ? "Có bảng giá SP"
+                        : "—"}
+                  </span>
                 </div>
               </div>
 
