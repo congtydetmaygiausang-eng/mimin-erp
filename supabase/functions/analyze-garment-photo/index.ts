@@ -65,8 +65,8 @@ Trả về DUY NHẤT JSON đúng cấu trúc sau (không kèm giải thích ngo
   "detectedStyle": "Mô tả ngắn cấu trúc mẫu, VD: Áo Polo cổ trụ · Thân liền 1 màu · Bo cổ + bo tay phối trắng kem",
   "summary": "Tóm tắt 1-2 câu về màu chủ đạo, phối bo/phối mảng và mảnh nào được giữ/bỏ",
   "garmentFeatures": {
-    "garmentType": "Áo Polo | Áo Cổ Tròn | Bộ / Quần",
-    "collarType": "Cổ trụ | Cổ tròn | Khác",
+    "garmentType": "Áo Polo | Áo Cổ Tròn | Bộ / Quần (nếu ảnh có cả áo và quần thì ghi Bộ / Quần)",
+    "collarType": "Cổ trụ | Cổ tròn | Khóa kéo | Khác",
     "hasCollarTrim": true,
     "hasCuffTrim": true,
     "hasContrastSleeve": false,

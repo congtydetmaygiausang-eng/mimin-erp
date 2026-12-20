@@ -291,29 +291,44 @@ export function classifyPieceCategory(name: string): {
     upper.includes("COI");
   const defaultGroup: FabricColorGroup = isPhoi ? "phoi1" : "chinh";
 
-  if (upper.includes("Q TT") || upper.includes("QTT") || upper.includes("Q TS") || upper.includes("QTS")) {
+  if (
+    upper.includes("Q TT") ||
+    upper.includes("QTT") ||
+    upper.includes("Q TS") ||
+    upper.includes("QTS") ||
+    upper.includes("QUAN-TT") ||
+    upper.includes("QUAN TT") ||
+    upper.includes("QUAN-TS") ||
+    upper.includes("QUAN TS")
+  ) {
     return { category: isPhoi ? "suon_phoi" : "quan_than", defaultGroup };
   }
-  if (upper.includes("Q LUNG") || upper.includes("LUNG")) {
+  if (upper.includes("Q LUNG") || upper.includes("QUAN-LUNG") || upper.includes("QUAN LUNG") || upper.includes("LUNG")) {
     return { category: "quan_lung", defaultGroup };
   }
-  if (upper.includes("Q TUI") || upper.includes("TUI")) {
+  if (upper.includes("Q TUI") || upper.includes("QUAN-TUI") || upper.includes("QUAN-COI") || /\bCOI\b/.test(upper) || upper.includes("TUI")) {
     return { category: "quan_tui", defaultGroup };
   }
   if (upper.includes("TAY")) {
     return { category: "tay", defaultGroup };
   }
-  if (upper.includes("CO") || upper.includes("TRU") || upper.includes("NEP")) {
-    return { category: "co_tru", defaultGroup };
-  }
-  if (upper.includes("SUON") || upper.includes("PHOI")) {
-    return { category: "suon_phoi", defaultGroup };
-  }
-  if (upper.includes("TT")) {
+  if (upper.includes("THAN-TRUOC") || upper.includes("THAN TRUOC")) {
     return { category: "than_truoc", defaultGroup };
   }
-  if (upper.includes("TS")) {
+  if (upper.includes("THAN-SAU") || upper.includes("THAN SAU")) {
     return { category: "than_sau", defaultGroup };
+  }
+  if (upper.includes("SUON") || upper.includes("PHOI") || upper.includes("PHHOI")) {
+    return { category: "suon_phoi", defaultGroup };
+  }
+  if (/\bTT\d*\b/.test(upper)) {
+    return { category: "than_truoc", defaultGroup };
+  }
+  if (/\bTS\d*\b/.test(upper)) {
+    return { category: "than_sau", defaultGroup };
+  }
+  if (/\bCO\d*\b/.test(upper) || /\bTRU\d*\b/.test(upper) || upper.includes("NEP")) {
+    return { category: "co_tru", defaultGroup };
   }
   return { category: isPhoi ? "phoi_khac" : "than_truoc", defaultGroup };
 }
@@ -774,6 +789,57 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
     pieces,
     templates,
     unlabelledCount,
+  };
+}
+
+/** Gộp thêm các size (VD: file L-XL + file 2XL cùng mã rập) vào bộ template gốc mà không nhân đôi tên chi tiết */
+export function mergePltSizeGradings(base: PltParsedFile, extra: PltParsedFile): PltParsedFile {
+  const sizeOrder = ["XXS", "XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL", "6XL", "7XL", "8XL"];
+  const sortSizes = (arr: string[]) =>
+    arr.sort((a, b) => {
+      const ia = sizeOrder.indexOf(a);
+      const ib = sizeOrder.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b);
+    });
+
+  const mergedMap = new Map<string, PltPatternTemplate>();
+  for (const tpl of base.templates) {
+    mergedMap.set(tpl.pieceName, {
+      ...tpl,
+      sizes: [...tpl.sizes],
+      piecesBySize: { ...tpl.piecesBySize },
+    });
+  }
+  for (const tpl of extra.templates) {
+    const existing = mergedMap.get(tpl.pieceName);
+    if (!existing) {
+      mergedMap.set(tpl.pieceName, {
+        ...tpl,
+        sizes: [...tpl.sizes],
+        piecesBySize: { ...tpl.piecesBySize },
+      });
+    } else {
+      for (const [sz, piece] of Object.entries(tpl.piecesBySize)) {
+        if (!existing.piecesBySize[sz]) {
+          existing.piecesBySize[sz] = piece;
+          existing.sizes.push(sz);
+        }
+      }
+      sortSizes(existing.sizes);
+    }
+  }
+
+  return {
+    header: {
+      ...base.header,
+      sizeQuantities: { ...extra.header.sizeQuantities, ...base.header.sizeQuantities },
+    },
+    pieces: [...base.pieces, ...extra.pieces],
+    templates: Array.from(mergedMap.values()),
+    unlabelledCount: base.unlabelledCount + extra.unlabelledCount,
   };
 }
 
