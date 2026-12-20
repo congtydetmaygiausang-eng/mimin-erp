@@ -14,7 +14,7 @@ export const ROUTE_MODULES: ReadonlyArray<readonly [string, Module]> = [
   ["/kho-thanh-pham", "kho-thanh-pham"], ["/kiem-ke-mobile", "kho-thanh-pham"], ["/lo-hang-mobile", "kho-thanh-pham"], ["/nhap-kho-mobile", "kho-thanh-pham"], ["/xuat-kho-mobile", "kho-thanh-pham"], ["/trang-chu-kho", "kho-thanh-pham"],
   ["/kho-phu-lieu", "kho-phu-lieu"], ["/kho-mau", "kho-phu-lieu"], ["/bang-luong-auto", "bang-luong"], ["/bang-luong", "bang-luong"], ["/cham-cong", "cham-cong"], ["/cong-no", "cong-no-cong-doan"], ["/thu-chi", "thu-chi"],
   ["/bang-gia", "don-hang"], ["/don-hang", "don-hang"], ["/khach-hang", "khach-hang"], ["/giao-hang", "giao-hang"], ["/van-chuyen", "van-chuyen"], ["/danh-muc-sp", "danh-muc-sp"],
-  ["/lenh-cat", "lenh-cat"], ["/workflow", "lenh-cat"], ["/cong-thuc-dinh-muc", "lenh-cat"], ["/may", "to-may"], ["/to-may-work", "to-may"], ["/to-cat-work", "to-cat"],
+  ["/lenh-cat", "lenh-cat"], ["/workflow", "lenh-cat"], ["/cong-thuc-dinh-muc", "lenh-cat"], ["/rap-so-do-plt", "lenh-cat"], ["/may", "to-may"], ["/to-may-work", "to-may"], ["/to-cat-work", "to-cat"],
   ["/ui-intd", "to-in-theu"], ["/ui-khuy-nut", "to-khuy-nut"], ["/ui-ui", "to-ui"], ["/ui-dong-goi", "to-dong-goi"],
   ["/qc", "kiem-tra-chat-luong"], ["/to-qc-work", "kiem-tra-chat-luong"], ["/kiem-tra-cl", "kiem-tra-chat-luong"], ["/trang-chu-qc", "kiem-tra-chat-luong"],
   ["/hoan-thien", "hoan-thien"], ["/to-ht-work", "hoan-thien"], ["/trang-chu-hoan-thien", "hoan-thien"], ["/cong-viec-hoan-thien", "hoan-thien"], ["/san-luong-hoan-thien", "hoan-thien"], ["/tien-cong-hoan-thien", "hoan-thien"], ["/ban-giao-hoan-thien", "hoan-thien"],

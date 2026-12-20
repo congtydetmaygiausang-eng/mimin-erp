@@ -1,0 +1,1221 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Scissors,
+  Upload,
+  Sparkles,
+  Download,
+  Printer,
+  Layers,
+  Plus,
+  Trash2,
+  Eye,
+  CheckCircle2,
+  SlidersHorizontal,
+  BookmarkCheck,
+  Image as ImageIcon,
+  RotateCcw,
+} from "lucide-react";
+import { toast } from "sonner";
+import { getAllInventory, syncInventoryWithSupabase } from "@/lib/inventory-engine";
+import type { KhoVai } from "@/lib/data/real-data";
+import {
+  ALLOWED_NESTING_ROTATIONS,
+  DEFAULT_NESTING_GAP_MM,
+  DEFAULT_SPLICE_SEAM_CM,
+  HPGL_UNITS_PER_CM,
+  autoNestMarker,
+  parsePltFile,
+  splitPieceWithSeamAllowance,
+  type FabricColorGroup,
+  type NestedMarkerResult,
+  type NestingPieceInput,
+  type PatternSpliceRule,
+  type PltParsedFile,
+  type PltPiece,
+  type SpliceCutAxis,
+} from "@/lib/plt-pattern-engine";
+import {
+  analyzeGarmentPhotoFile,
+  type GarmentPhotoAnalysisResult,
+} from "@/lib/garment-photo-analyzer";
+
+const STORAGE_LIBRARY_KEY = "mimin_plt_pattern_library_v1";
+
+type SavedPltTemplate = {
+  id: string;
+  name: string;
+  savedAt: string;
+  rawText: string;
+  widthCm: number;
+  pieceCount: number;
+};
+
+type PieceConfigState = {
+  enabled: boolean;
+  group: FabricColorGroup;
+  multiplier: number; // 1 = 1 mảnh/SP (Thân), 2 = 2 mảnh/SP (Tay/Thân quần đối xứng)
+};
+
+const COLOR_GROUP_META: Record<
+  FabricColorGroup,
+  { label: string; badgeClass: string; fillHex: string; strokeHex: string }
+> = {
+  chinh: {
+    label: "Vải Chính",
+    badgeClass: "bg-teal-100 text-teal-800 border-teal-300",
+    fillHex: "#ccfbf1",
+    strokeHex: "#0f766e",
+  },
+  phoi1: {
+    label: "Vải Phối 1",
+    badgeClass: "bg-fuchsia-100 text-fuchsia-800 border-fuchsia-300",
+    fillHex: "#fae8ff",
+    strokeHex: "#a21caf",
+  },
+  phoi2: {
+    label: "Vải Phối 2",
+    badgeClass: "bg-amber-100 text-amber-800 border-amber-300",
+    fillHex: "#fef3c7",
+    strokeHex: "#b45309",
+  },
+};
+
+function renderPointsString(pts: { x: number; y: number }[], maxH: number): string {
+  return pts.map((p) => `${p.x.toFixed(0)},${(maxH - p.y).toFixed(0)}`).join(" ");
+}
+
+function downloadTextFile(content: string, filename: string) {
+  const blob = new Blob([content], { type: "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export default function RapSoDoPltPage() {
+  const pltInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  const [khoVai, setKhoVai] = useState<KhoVai[]>([]);
+  const [savedLibrary, setSavedLibrary] = useState<SavedPltTemplate[]>([]);
+  const [parsedPlt, setParsedPlt] = useState<PltParsedFile | null>(null);
+  const [rawPltText, setRawPltText] = useState<string>("");
+
+  // Thông số sơ đồ & size
+  const [fabricWidthCm, setFabricWidthCm] = useState<number>(182);
+  const [cmPerKg, setCmPerKg] = useState<number>(190);
+  const [sizeQuantities, setSizeQuantities] = useState<Record<string, number>>({});
+  const [pieceConfigs, setPieceConfigs] = useState<Record<string, PieceConfigState>>({});
+  const [spliceRules, setSpliceRules] = useState<PatternSpliceRule[]>([]);
+
+  // Ảnh mẫu áo mới & gán vải kho
+  const [photoDataUrl, setPhotoDataUrl] = useState<string>("");
+  const [photoAnalysis, setPhotoAnalysis] = useState<GarmentPhotoAnalysisResult | null>(null);
+  const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
+  const [selectedSkuByGroup, setSelectedSkuByGroup] = useState<Record<FabricColorGroup, string>>({
+    chinh: "",
+    phoi1: "",
+    phoi2: "",
+  });
+
+  // Form thêm đường cắt phối (+0.7cm)
+  const [selectedCutTarget, setSelectedCutTarget] = useState<string>("");
+  const [cutAxis, setCutAxis] = useState<SpliceCutAxis>("horizontal");
+  const [cutPosPct, setCutPosPct] = useState<number>(38);
+  const [cutDiagDelta, setCutDiagDelta] = useState<number>(16);
+  const [cutPartAGroup, setCutPartAGroup] = useState<FabricColorGroup>("phoi1");
+  const [cutPartBGroup, setCutPartBGroup] = useState<FabricColorGroup>("chinh");
+
+  // Kết quả xem trước rập & sơ đồ đã giác
+  const [activeRightTab, setActiveRightTab] = useState<"pieces" | "markers">("pieces");
+  const [previewSize, setPreviewSize] = useState<string>("");
+  const [nestedMarkers, setNestedMarkers] = useState<NestedMarkerResult[]>([]);
+
+  useEffect(() => {
+    setKhoVai(getAllInventory());
+    void syncInventoryWithSupabase().then(() => setKhoVai(getAllInventory()));
+    try {
+      const raw = localStorage.getItem(STORAGE_LIBRARY_KEY);
+      if (raw) {
+        const list = JSON.parse(raw) as SavedPltTemplate[];
+        if (Array.isArray(list)) setSavedLibrary(list);
+      }
+    } catch {
+      /* bỏ qua lỗi storage */
+    }
+  }, []);
+
+  const loadPltFromText = (raw: string, fileName: string) => {
+    try {
+      const parsed = parsePltFile(raw, fileName);
+      if (parsed.pieces.length === 0) {
+        toast.error("File .PLT này chưa tìm thấy đường cắt mảnh rập khép kín nào.");
+        return;
+      }
+      setRawPltText(raw);
+      setParsedPlt(parsed);
+      setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
+
+      // Khởi tạo số lượng size mặc định = 1 cho các size có trong file
+      const allSizes = Array.from(new Set(parsed.templates.flatMap((t) => t.sizes)));
+      const nextQty: Record<string, number> = {};
+      allSizes.forEach((s) => {
+        nextQty[s] = 1;
+      });
+      setSizeQuantities(nextQty);
+      setPreviewSize(allSizes[0] || "L");
+
+      // Khởi tạo config mặc định cho từng chi tiết rập
+      const nextCfg: Record<string, PieceConfigState> = {};
+      for (const tpl of parsed.templates) {
+        nextCfg[tpl.pieceName] = {
+          enabled: true,
+          group: tpl.defaultGroup,
+          multiplier: 1,
+        };
+      }
+      setPieceConfigs(nextCfg);
+      setSpliceRules([]);
+      setNestedMarkers([]);
+      setSelectedCutTarget(parsed.templates[0]?.pieceName || "");
+      setActiveRightTab("pieces");
+
+      toast.success(
+        `Đã đọc ${parsed.pieces.length} mảnh (${parsed.templates.length} chi tiết) từ "${fileName}"`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Lỗi đọc file .PLT");
+    }
+  };
+
+  const handleUploadPlt = async (file?: File) => {
+    if (!file) return;
+    const text = await file.text();
+    loadPltFromText(text, file.name);
+  };
+
+  const handleSaveToLibrary = () => {
+    if (!parsedPlt || !rawPltText) return;
+    const entry: SavedPltTemplate = {
+      id: `PLT-${Date.now().toString(36)}`,
+      name: parsedPlt.header.markerName || parsedPlt.header.fileName,
+      savedAt: new Date().toISOString().slice(0, 10),
+      rawText: rawPltText,
+      widthCm: parsedPlt.header.widthCm,
+      pieceCount: parsedPlt.templates.length,
+    };
+    const next = [entry, ...savedLibrary.filter((x) => x.name !== entry.name)].slice(0, 8);
+    setSavedLibrary(next);
+    try {
+      localStorage.setItem(STORAGE_LIBRARY_KEY, JSON.stringify(next));
+      toast.success(`Đã lưu "${entry.name}" vào Thư viện Rập gốc trên máy`);
+    } catch {
+      toast.warning("File .PLT hơi lớn vượt dung lượng cache trình duyệt, anh giữ file gốc trên máy để tải lại nhé.");
+    }
+  };
+
+  const handleUploadPhoto = async (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      const dataUrl = String(ev.target?.result || "");
+      if (!dataUrl) return;
+      setPhotoDataUrl(dataUrl);
+      if (!parsedPlt) {
+        toast.info("Đã tải ảnh mẫu. Anh nạp thêm file .PLT rập gốc để AI đối chiếu mảnh rập nhé!");
+        return;
+      }
+      setIsAnalyzingPhoto(true);
+      try {
+        const res = await analyzeGarmentPhotoFile(dataUrl, parsedPlt.templates, khoVai);
+        setPhotoAnalysis(res);
+        // Áp dụng gợi ý vào cấu hình mảnh & màu kho
+        setPieceConfigs((prev) => {
+          const next = { ...prev };
+          for (const a of res.assignments) {
+            if (next[a.pieceName]) {
+              next[a.pieceName] = { ...next[a.pieceName], group: a.group };
+            }
+          }
+          return next;
+        });
+        if (res.suggestedSpliceRules.length > 0) {
+          setSpliceRules(res.suggestedSpliceRules);
+        }
+        setSelectedSkuByGroup({
+          chinh: res.colors[0]?.matchedKhoVai?.maVT || "",
+          phoi1: res.colors[1]?.matchedKhoVai?.maVT || "",
+          phoi2: res.colors[2]?.matchedKhoVai?.maVT || "",
+        });
+        toast.success("AI đã phân tích mẫu áo và gợi ý tách màu theo rập gốc!");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Không phân tích được ảnh mẫu");
+      } finally {
+        setIsAnalyzingPhoto(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleReAnalyzePhoto = async () => {
+    if (!photoDataUrl || !parsedPlt) return;
+    setIsAnalyzingPhoto(true);
+    try {
+      const res = await analyzeGarmentPhotoFile(photoDataUrl, parsedPlt.templates, khoVai);
+      setPhotoAnalysis(res);
+      toast.success("Đã phân tích lại ảnh mẫu theo rập gốc!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Lỗi phân tích ảnh");
+    } finally {
+      setIsAnalyzingPhoto(false);
+    }
+  };
+
+  const handleAddSpliceRule = () => {
+    if (!selectedCutTarget) return;
+    const rule: PatternSpliceRule = {
+      id: `CUT-${Date.now().toString(36)}`,
+      targetPieceName: selectedCutTarget,
+      axis: cutAxis,
+      positionPct: cutPosPct,
+      diagonalDeltaPct: cutAxis === "diagonal" ? cutDiagDelta : undefined,
+      seamAllowanceCm: DEFAULT_SPLICE_SEAM_CM,
+      partAGroup: cutPartAGroup,
+      partBGroup: cutPartBGroup,
+      partALabel: `${selectedCutTarget} (NỬA A)`,
+      partBLabel: `${selectedCutTarget} (NỬA B)`,
+    };
+    setSpliceRules((prev) => [...prev.filter((r) => r.targetPieceName !== selectedCutTarget), rule]);
+    toast.success(`Đã thêm đường cắt +0.7cm đường may cho "${selectedCutTarget}"`);
+  };
+
+  // Tính danh sách mảnh sau khi cắt tách (+0.7cm) để xem trước theo previewSize
+  const processedPreviewPieces = useMemo(() => {
+    if (!parsedPlt) return [];
+    const targetSz = previewSize || parsedPlt.templates[0]?.sizes[0] || "";
+    const out: {
+      piece: PltPiece;
+      group: FabricColorGroup;
+      isSplitResult: boolean;
+      cutLine?: [{ x: number; y: number }, { x: number; y: number }];
+      originalBeforeCut?: PltPiece;
+    }[] = [];
+
+    for (const tpl of parsedPlt.templates) {
+      const cfg = pieceConfigs[tpl.pieceName];
+      if (cfg && !cfg.enabled) continue;
+      const basePiece = tpl.piecesBySize[targetSz] || tpl.samplePiece;
+      const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
+      if (rule) {
+        const { partA, partB, cutLinePreview } = splitPieceWithSeamAllowance(basePiece, rule);
+        if (partA) {
+          out.push({
+            piece: partA,
+            group: rule.partAGroup,
+            isSplitResult: true,
+            cutLine: cutLinePreview,
+            originalBeforeCut: basePiece,
+          });
+        }
+        if (partB) {
+          out.push({
+            piece: partB,
+            group: rule.partBGroup,
+            isSplitResult: true,
+            cutLine: cutLinePreview,
+            originalBeforeCut: basePiece,
+          });
+        }
+      } else {
+        out.push({
+          piece: basePiece,
+          group: cfg?.group || tpl.defaultGroup,
+          isSplitResult: false,
+        });
+      }
+    }
+    return out;
+  }, [parsedPlt, previewSize, pieceConfigs, spliceRules]);
+
+  const totalSpInMarker = useMemo(
+    () => Object.values(sizeQuantities).reduce((s, q) => s + Math.max(0, Number(q) || 0), 0),
+    [sizeQuantities]
+  );
+
+  // Chạy giác sơ đồ tự động tách riêng từng nhóm Vải Chính / Phối 1 / Phối 2
+  const handleRunAutoNesting = () => {
+    if (!parsedPlt) {
+      toast.error("Vui lòng upload file .PLT rập gốc trước.");
+      return;
+    }
+    if (totalSpInMarker <= 0) {
+      toast.error("Tổng số lượng sản phẩm các size phải lớn hơn 0.");
+      return;
+    }
+
+    const byGroup: Record<FabricColorGroup, NestingPieceInput[]> = {
+      chinh: [],
+      phoi1: [],
+      phoi2: [],
+    };
+
+    for (const tpl of parsedPlt.templates) {
+      const cfg = pieceConfigs[tpl.pieceName];
+      if (cfg && !cfg.enabled) continue;
+      const mult = Math.max(1, cfg?.multiplier || 1);
+      const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
+
+      for (const [sz, qtyRaw] of Object.entries(sizeQuantities)) {
+        const qty = Math.max(0, Math.round(Number(qtyRaw) || 0));
+        if (qty <= 0) continue;
+        const basePiece = tpl.piecesBySize[sz];
+        if (!basePiece) continue;
+
+        if (rule) {
+          const { partA, partB } = splitPieceWithSeamAllowance(basePiece, rule);
+          if (partA) byGroup[rule.partAGroup].push({ templatePiece: partA, quantity: qty * mult, colorGroup: rule.partAGroup });
+          if (partB) byGroup[rule.partBGroup].push({ templatePiece: partB, quantity: qty * mult, colorGroup: rule.partBGroup });
+        } else {
+          const g = cfg?.group || tpl.defaultGroup;
+          byGroup[g].push({ templatePiece: basePiece, quantity: qty * mult, colorGroup: g });
+        }
+      }
+    }
+
+    const baseMarkerTitle = (parsedPlt.header.markerName || "MIMIN-AUTO").replace(/\s+/g, "-");
+    const results: NestedMarkerResult[] = [];
+    for (const groupKey of ["chinh", "phoi1", "phoi2"] as FabricColorGroup[]) {
+      const groupItems = byGroup[groupKey];
+      if (groupItems.length === 0) continue;
+      const vaiSku = selectedSkuByGroup[groupKey];
+      const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
+      const suffix = groupKey === "chinh" ? "CHINH" : groupKey === "phoi1" ? "PHOI-1" : "PHOI-2";
+      const colorTag = vaiObj ? `-${vaiObj.maVT}` : "";
+
+      const res = autoNestMarker(groupItems, {
+        colorGroup: groupKey,
+        markerName: `MK:${baseMarkerTitle}-${suffix}${colorTag}`,
+        fabricWidthCm,
+        totalSpInMarker,
+        gapMm: DEFAULT_NESTING_GAP_MM,
+        allowedRotations: ALLOWED_NESTING_ROTATIONS,
+        cmPerKg,
+      });
+      results.push(res);
+    }
+
+    if (results.length === 0) {
+      toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
+      return;
+    }
+
+    setNestedMarkers(results);
+    setActiveRightTab("markers");
+    toast.success(`Đã giác xong ${results.length} bàn sơ đồ (.PLT) với quy tắc 0°/180° & 0mm!`);
+  };
+
+  return (
+    <div className="space-y-4 pb-10">
+      {/* HEADER */}
+      <div className="rounded-2xl bg-gradient-to-r from-teal-700 via-emerald-700 to-cyan-700 text-white p-5 shadow-lg">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-bold uppercase tracking-wider mb-1.5">
+              <Scissors className="w-3.5 h-3.5" />
+              Studio Rập Gốc &amp; Giác Sơ Đồ .PLT Tự Động
+            </div>
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight">
+              Upload Mẫu Áo &amp; Rập Gốc (.PLT) → Tách Phối (+0.7cm) → Xuất Sơ Đồ .PLT
+            </h1>
+            <p className="text-xs sm:text-sm text-emerald-100 mt-1">
+              Thông số xưởng MIMIN đang áp dụng: Bù đường may <strong>0.7 cm</strong> · Chỉ xoay{" "}
+              <strong>0° / 180°</strong> · Khe hở giữa 2 mảnh <strong>0 mm</strong> · Hệ{" "}
+              <strong>400 units/cm</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
+            <button
+              type="button"
+              onClick={() => pltInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-xl bg-white text-teal-800 hover:bg-emerald-50 font-bold text-xs shadow flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              Nạp Rập Gốc (.PLT)
+            </button>
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-xl bg-amber-400 text-slate-900 hover:bg-amber-300 font-bold text-xs shadow flex items-center gap-1.5 cursor-pointer"
+            >
+              <ImageIcon className="w-4 h-4" />
+              Upload Ảnh Mẫu Áo
+            </button>
+            {parsedPlt && (
+              <button
+                type="button"
+                onClick={handleRunAutoNesting}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs shadow flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                Tự Giác &amp; Xuất .PLT
+              </button>
+            )}
+          </div>
+        </div>
+        <input
+          ref={pltInputRef}
+          type="file"
+          accept=".plt,.PLT"
+          className="hidden"
+          onChange={(e) => {
+            void handleUploadPlt(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            void handleUploadPhoto(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+      </div>
+
+      {/* KPI STRIP */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 print:hidden">
+        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5">
+          <div className="text-[11px] font-bold uppercase text-slate-500">Rập gốc đang nạp</div>
+          <div className="text-sm font-black text-slate-900 dark:text-white mt-0.5 truncate">
+            {parsedPlt ? parsedPlt.header.markerName : "Chưa nạp file .PLT"}
+          </div>
+          <div className="text-[11px] text-teal-600 font-medium mt-0.5">
+            {parsedPlt
+              ? `${parsedPlt.templates.length} chi tiết · ${parsedPlt.pieces.length} mảnh gốc`
+              : "Chọn file .PLT xuất từ Optitex/Gerber"}
+          </div>
+        </div>
+        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5">
+          <div className="text-[11px] font-bold uppercase text-slate-500">Khổ vải &amp; Tỷ lệ</div>
+          <div className="text-sm font-black text-slate-900 dark:text-white mt-0.5">
+            Khổ {fabricWidthCm} cm · {totalSpInMarker} SP/bàn
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            Quy đổi định mức: dài ÷ {cmPerKg} cm/kg
+          </div>
+        </div>
+        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5">
+          <div className="text-[11px] font-bold uppercase text-slate-500">Đường cắt phối mới</div>
+          <div className="text-sm font-black text-fuchsia-700 dark:text-fuchsia-400 mt-0.5">
+            {spliceRules.length} đường cắt (+0.7 cm)
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            Tự bù đường may cho cả 2 nửa cắt
+          </div>
+        </div>
+        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5">
+          <div className="text-[11px] font-bold uppercase text-slate-500">Sơ đồ giác (.PLT)</div>
+          <div className="text-sm font-black text-emerald-700 dark:text-emerald-400 mt-0.5">
+            {nestedMarkers.length > 0
+              ? `${nestedMarkers.length} bàn · Tổng ${nestedMarkers.reduce((s, m) => s + m.lengthCm, 0).toFixed(1)} cm`
+              : "Chưa giác sơ đồ"}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {nestedMarkers.length > 0
+              ? nestedMarkers.map((m) => `${COLOR_GROUP_META[m.colorGroup].label}: ${m.dinhMucKgPerSp}kg`).join(" · ")
+              : "Bấm Tự Giác & Xuất .PLT"}
+          </div>
+        </div>
+      </div>
+
+      {/* MAIN 2-COLUMN WORKSPACE */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* CỘT TRÁI: THIẾT LẬP */}
+        <div className="xl:col-span-5 space-y-4 print:hidden">
+          {/* BƯỚC 1: RẬP GỐC & THƯ VIỆN */}
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-xs flex items-center justify-center">
+                  1
+                </span>
+                Rập Gốc Chuẩn (.PLT) &amp; Số Lượng Size
+              </h2>
+              {parsedPlt && (
+                <button
+                  type="button"
+                  onClick={handleSaveToLibrary}
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 flex items-center gap-1 cursor-pointer"
+                >
+                  <BookmarkCheck className="w-3.5 h-3.5" />
+                  Lưu Rập Gốc
+                </button>
+              )}
+            </div>
+
+            {savedLibrary.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {savedLibrary.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => loadPltFromText(item.rawText, `${item.name}.PLT`)}
+                    className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-800 border border-slate-200 font-semibold transition cursor-pointer"
+                  >
+                    📂 {item.name} ({item.pieceCount} CT)
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-[11px] font-bold text-slate-600 block mb-1">Khổ vải (cm)</label>
+                <input
+                  type="number"
+                  min={50}
+                  max={260}
+                  value={fabricWidthCm}
+                  onChange={(e) => setFabricWidthCm(Number(e.target.value) || 182)}
+                  className="input w-full text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-600 block mb-1">Quy đổi (cm / kg)</label>
+                <input
+                  type="number"
+                  min={80}
+                  max={350}
+                  value={cmPerKg}
+                  onChange={(e) => setCmPerKg(Number(e.target.value) || 190)}
+                  className="input w-full text-xs font-bold"
+                />
+              </div>
+            </div>
+
+            {parsedPlt && (
+              <div>
+                <label className="text-[11px] font-bold text-slate-600 block mb-1.5">
+                  Tỷ lệ / Số lượng SP từng size trong 1 bàn sơ đồ:
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {Object.keys(sizeQuantities).map((sz) => (
+                    <div
+                      key={sz}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                    >
+                      <span className="text-xs font-black text-teal-700 dark:text-teal-300">{sz}:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={sizeQuantities[sz] ?? 0}
+                        onChange={(e) =>
+                          setSizeQuantities((prev) => ({
+                            ...prev,
+                            [sz]: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                          }))
+                        }
+                        className="w-11 text-center text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded px-1 py-0.5"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* BƯỚC 2: UPLOAD ẢNH MẪU ÁO & PHÂN TÍCH PHỐI */}
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-xs flex items-center justify-center">
+                  2
+                </span>
+                Mẫu Áo Mới &amp; Chọn Màu Kho Vải
+              </h2>
+              {photoDataUrl && parsedPlt && (
+                <button
+                  type="button"
+                  onClick={handleReAnalyzePhoto}
+                  disabled={isAnalyzingPhoto}
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Phân tích lại
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+              <div
+                onClick={() => photoInputRef.current?.click()}
+                className="h-32 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/40 hover:bg-amber-50 flex flex-col items-center justify-center cursor-pointer overflow-hidden p-1.5"
+              >
+                {photoDataUrl ? (
+                  <img
+                    src={photoDataUrl}
+                    alt="Mẫu áo mới"
+                    className="w-full h-full object-contain rounded-lg"
+                  />
+                ) : (
+                  <div className="text-center text-amber-700 space-y-1">
+                    <ImageIcon className="w-6 h-6 mx-auto opacity-75" />
+                    <div className="text-[11px] font-bold">Bấm chọn ảnh mẫu áo</div>
+                  </div>
+                )}
+              </div>
+
+              <div className="sm:col-span-2 space-y-2">
+                {photoAnalysis ? (
+                  <div className="text-[11.5px] rounded-xl bg-amber-50/80 border border-amber-200 p-2.5 text-amber-900 space-y-1.5">
+                    <div className="font-bold flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      {photoAnalysis.summary}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {photoAnalysis.colors.map((c, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10.5px] font-semibold"
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-slate-300"
+                            style={{ backgroundColor: c.hex }}
+                          />
+                          {c.labelVi} ({c.ratioPct}%)
+                          {c.matchedKhoVai ? ` → ${c.matchedKhoVai.maVT}` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11.5px] text-slate-500 bg-slate-50 dark:bg-slate-800/60 rounded-xl p-2.5 border border-slate-200 dark:border-slate-700">
+                    Upload ảnh mẫu áo để AI tự phát hiện vùng phối màu (Tay / Cổ / Thân cắt ngang) và khớp với Kho Vải.
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  {(["chinh", "phoi1", "phoi2"] as FabricColorGroup[]).map((g) => (
+                    <div key={g} className="flex items-center gap-2">
+                      <span
+                        className={`text-[10.5px] font-bold px-2 py-0.5 rounded border w-20 text-center shrink-0 ${COLOR_GROUP_META[g].badgeClass}`}
+                      >
+                        {COLOR_GROUP_META[g].label}
+                      </span>
+                      <select
+                        value={selectedSkuByGroup[g]}
+                        onChange={(e) =>
+                          setSelectedSkuByGroup((prev) => ({ ...prev, [g]: e.target.value }))
+                        }
+                        className="input flex-1 text-[11px] py-1"
+                      >
+                        <option value="">— Chọn mã vải kho (tùy chọn) —</option>
+                        {khoVai.map((v) => (
+                          <option key={v.maVT} value={v.maVT}>
+                            {v.maVT} · {v.mauSac || v.tenVT} (Tồn: {v.tonKho}kg)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* BƯỚC 3: PHÂN MẢNH & THÊM ĐƯỜNG CẮT PHỐI MỚI (+0.7CM) */}
+          {parsedPlt && (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-fuchsia-600 text-white text-xs flex items-center justify-center">
+                  3
+                </span>
+                Gán Vải Từng Mảnh &amp; Cắt Phối Mới (+0.7 cm Đường May)
+              </h2>
+
+              {/* Khung cắt chia mảnh rập mới */}
+              <div className="rounded-xl bg-fuchsia-50/70 dark:bg-fuchsia-950/20 border border-fuchsia-200 dark:border-fuchsia-800 p-3 space-y-2.5">
+                <div className="text-xs font-bold text-fuchsia-900 dark:text-fuchsia-200 flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Tách mảnh rập gốc theo đường cắt mới (tự bù +0.7 cm mỗi mép cắt)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={selectedCutTarget}
+                    onChange={(e) => setSelectedCutTarget(e.target.value)}
+                    className="input text-xs font-semibold"
+                  >
+                    {parsedPlt.templates.map((t) => (
+                      <option key={t.pieceName} value={t.pieceName}>
+                        {t.pieceName} ({t.samplePiece.widthCm}×{t.samplePiece.heightCm} cm)
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={cutAxis}
+                    onChange={(e) => setCutAxis(e.target.value as SpliceCutAxis)}
+                    className="input text-xs font-semibold"
+                  >
+                    <option value="horizontal">Cắt Ngang (Trên / Dưới trên hình)</option>
+                    <option value="vertical">Cắt Dọc (Trái / Phải trên hình)</option>
+                    <option value="diagonal">Cắt Xéo / Cúp chéo</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                  <div>
+                    <div className="flex justify-between text-[11px] font-semibold text-slate-700">
+                      <span>Vị trí cắt: {cutPosPct}%</span>
+                      <span className="text-fuchsia-700 font-bold">+0.7 cm/mép</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={15}
+                      max={85}
+                      value={cutPosPct}
+                      onChange={(e) => setCutPosPct(Number(e.target.value))}
+                      className="w-full accent-fuchsia-600"
+                    />
+                  </div>
+                  {cutAxis === "diagonal" && (
+                    <div>
+                      <div className="text-[11px] font-semibold text-slate-700">
+                        Độ xéo đường cắt: {cutDiagDelta > 0 ? `+${cutDiagDelta}` : cutDiagDelta}%
+                      </div>
+                      <input
+                        type="range"
+                        min={-30}
+                        max={30}
+                        value={cutDiagDelta}
+                        onChange={(e) => setCutDiagDelta(Number(e.target.value))}
+                        className="w-full accent-fuchsia-600"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 justify-between">
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="font-semibold">Nửa A:</span>
+                    <select
+                      value={cutPartAGroup}
+                      onChange={(e) => setCutPartAGroup(e.target.value as FabricColorGroup)}
+                      className="input py-1 text-[11px] font-bold"
+                    >
+                      <option value="chinh">Chính</option>
+                      <option value="phoi1">Phối 1</option>
+                      <option value="phoi2">Phối 2</option>
+                    </select>
+                    <span className="font-semibold ml-1">Nửa B:</span>
+                    <select
+                      value={cutPartBGroup}
+                      onChange={(e) => setCutPartBGroup(e.target.value as FabricColorGroup)}
+                      className="input py-1 text-[11px] font-bold"
+                    >
+                      <option value="chinh">Chính</option>
+                      <option value="phoi1">Phối 1</option>
+                      <option value="phoi2">Phối 2</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddSpliceRule}
+                    className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Áp dụng đường cắt
+                  </button>
+                </div>
+
+                {spliceRules.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t border-fuchsia-200/70">
+                    {spliceRules.map((rule) => (
+                      <div
+                        key={rule.id}
+                        className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1 rounded-lg border border-fuchsia-200"
+                      >
+                        <span className="font-semibold text-fuchsia-900 truncate">
+                          ✂ {rule.targetPieceName} · {rule.axis} {rule.positionPct}% (+{rule.seamAllowanceCm}cm)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSpliceRules((prev) => prev.filter((r) => r.id !== rule.id))}
+                          className="text-rose-600 hover:text-rose-800 ml-2 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Danh sách tất cả chi tiết rập trong file .PLT */}
+              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
+                {parsedPlt.templates.map((tpl) => {
+                  const cfg = pieceConfigs[tpl.pieceName] || {
+                    enabled: true,
+                    group: tpl.defaultGroup,
+                    multiplier: 1,
+                  };
+                  const hasSplit = spliceRules.some((r) => r.targetPieceName === tpl.pieceName);
+                  return (
+                    <div
+                      key={tpl.pieceName}
+                      className={`p-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                        !cfg.enabled ? "opacity-45 bg-slate-50" : ""
+                      }`}
+                    >
+                      <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cfg.enabled}
+                          onChange={(e) =>
+                            setPieceConfigs((prev) => ({
+                              ...prev,
+                              [tpl.pieceName]: { ...cfg, enabled: e.target.checked },
+                            }))
+                          }
+                          className="rounded border-slate-300 text-teal-600"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {tpl.pieceName}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {tpl.sizes.join(", ")} · {tpl.samplePiece.widthCm}×{tpl.samplePiece.heightCm} cm
+                            {hasSplit ? " · Đã tách cắt +0.7cm" : ""}
+                          </div>
+                        </div>
+                      </label>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <select
+                          title="Số mảnh trên 1 SP"
+                          value={cfg.multiplier}
+                          onChange={(e) =>
+                            setPieceConfigs((prev) => ({
+                              ...prev,
+                              [tpl.pieceName]: { ...cfg, multiplier: Number(e.target.value) || 1 },
+                            }))
+                          }
+                          className="text-[10px] font-bold border border-slate-200 rounded px-1 py-0.5 bg-white"
+                        >
+                          <option value={1}>×1</option>
+                          <option value={2}>×2</option>
+                        </select>
+                        {!hasSplit &&
+                          (["chinh", "phoi1", "phoi2"] as FabricColorGroup[]).map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() =>
+                                setPieceConfigs((prev) => ({
+                                  ...prev,
+                                  [tpl.pieceName]: { ...cfg, group: g },
+                                }))
+                              }
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded border cursor-pointer ${
+                                cfg.group === g
+                                  ? COLOR_GROUP_META[g].badgeClass
+                                  : "bg-white text-slate-400 border-slate-200"
+                              }`}
+                            >
+                              {g === "chinh" ? "Chính" : g === "phoi1" ? "P1" : "P2"}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleRunAutoNesting}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-amber-200" />
+                Tự Động Tách Rập &amp; Giác Sơ Đồ Xuất .PLT
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* CỘT PHẢI: XEM VECTOR RẬP & BÀN GIÁC SƠ ĐỒ */}
+        <div className="xl:col-span-7 space-y-4">
+          {/* Thanh chuyển Tab */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2.5 print:hidden">
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveRightTab("pieces")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                  activeRightTab === "pieces"
+                    ? "bg-teal-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Mảnh Rập &amp; Đường Cắt ({processedPreviewPieces.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRightTab("markers")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                  activeRightTab === "markers"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Sơ Đồ Giác Tự Động ({nestedMarkers.length})
+              </button>
+            </div>
+
+            {parsedPlt && activeRightTab === "pieces" && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-bold text-slate-500">Xem Size:</span>
+                {Object.keys(sizeQuantities).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setPreviewSize(sz)}
+                    className={`px-2 py-0.5 rounded-lg font-bold cursor-pointer ${
+                      previewSize === sz
+                        ? "bg-teal-100 text-teal-800 border border-teal-300"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {nestedMarkers.length > 0 && activeRightTab === "markers" && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                In Bản Vẽ Sơ Đồ
+              </button>
+            )}
+          </div>
+
+          {!parsedPlt ? (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-3">
+              <Scissors className="w-12 h-12 mx-auto text-teal-500 opacity-70" />
+              <h3 className="text-base font-black text-slate-800 dark:text-white">
+                Bắt đầu bằng cách nạp 1 file .PLT Rập Gốc của xưởng
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Hệ thống đọc trực tiếp file HPGL (.PLT) chuẩn 400 units/cm từ Optitex/Gerber, bóc tách từng mảnh theo Size, cho phép AI nhận diện phối màu từ ảnh mẫu áo, cắt thêm +0.7 cm đường may và tự giác xuất file .PLT đưa thẳng ra máy cắt/vẽ sơ đồ.
+              </p>
+              <button
+                type="button"
+                onClick={() => pltInputRef.current?.click()}
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                Chọn file .PLT ngay
+              </button>
+            </div>
+          ) : activeRightTab === "pieces" ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {processedPreviewPieces.map((item, idx) => {
+                const { piece, group, isSplitResult } = item;
+                const meta = COLOR_GROUP_META[group];
+                const pad = 300;
+                const vbW = Math.max(1000, piece.widthUnits + pad * 2);
+                const vbH = Math.max(1000, piece.heightUnits + pad * 2);
+
+                return (
+                  <div
+                    key={`${piece.id}-${idx}`}
+                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                          {piece.pieceName}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Size {piece.size} · {piece.widthCm} × {piece.heightCm} cm · {piece.areaCm2} cm²
+                        </div>
+                      </div>
+                      <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${meta.badgeClass}`}>
+                        {meta.label}
+                        {isSplitResult ? " (+0.7cm)" : ""}
+                      </span>
+                    </div>
+
+                    <div className="bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-2 h-44 flex items-center justify-center">
+                      <svg
+                        viewBox={`${-pad} ${-pad} ${vbW} ${vbH}`}
+                        className="w-full h-full"
+                        preserveAspectRatio="xMidYMid meet"
+                      >
+                        <polygon
+                          points={renderPointsString(piece.polygon, piece.heightUnits)}
+                          fill={meta.fillHex}
+                          stroke={meta.strokeHex}
+                          strokeWidth={Math.max(40, vbW / 120)}
+                          strokeLinejoin="round"
+                        />
+                        {piece.internals.map((ln, lIdx) => (
+                          <polyline
+                            key={lIdx}
+                            points={renderPointsString(ln, piece.heightUnits)}
+                            fill="none"
+                            stroke="#475569"
+                            strokeWidth={Math.max(25, vbW / 180)}
+                            strokeDasharray="160,120"
+                          />
+                        ))}
+                      </svg>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : nestedMarkers.length === 0 ? (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
+              <Layers className="w-10 h-10 mx-auto text-emerald-500 opacity-70" />
+              <div className="text-sm font-bold text-slate-700">
+                Nhấn nút &ldquo;Tự Động Tách Rập &amp; Giác Sơ Đồ Xuất .PLT&rdquo; ở bên trái để hệ thống sắp xếp bàn giác.
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {nestedMarkers.map((marker) => {
+                const meta = COLOR_GROUP_META[marker.colorGroup];
+                const vaiSku = selectedSkuByGroup[marker.colorGroup];
+                const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
+                const svgWUnits = Math.max(
+                  4000,
+                  Math.round(1400 + marker.lengthCm * HPGL_UNITS_PER_CM + 400)
+                );
+                const svgHUnits = Math.round(marker.fabricWidthCm * HPGL_UNITS_PER_CM);
+
+                return (
+                  <div
+                    key={marker.colorGroup}
+                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3 break-inside-avoid"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className={`text-xs font-black px-2.5 py-0.5 rounded-full border ${meta.badgeClass}`}>
+                            {meta.label}
+                          </span>
+                          {vaiObj && (
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                              {vaiObj.maVT} · {vaiObj.mauSac || vaiObj.tenVT}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-mono">
+                          W={marker.fabricWidthCm.toFixed(2)}CM · L={marker.lengthCm.toFixed(2)}CM · U=
+                          {marker.utilizationPct.toFixed(2)}% · {marker.totalPieces} mảnh · Định mức{" "}
+                          <strong className="text-teal-700">{marker.dinhMucKgPerSp} kg/SP</strong>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const safeName = marker.markerName.replace(/[^a-zA-Z0-9_-]/g, "_") + ".PLT";
+                          downloadTextFile(marker.pltContent, safeName);
+                          toast.success(`Đã tải file sơ đồ "${safeName}" chuẩn HPGL (.PLT)!`);
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 shadow cursor-pointer print:hidden"
+                      >
+                        <Download className="w-4 h-4" />
+                        Tải .PLT ({meta.label})
+                      </button>
+                    </div>
+
+                    {/* Bản vẽ SVG toàn bàn sơ đồ */}
+                    <div className="rounded-xl border border-slate-300 bg-slate-50 p-2 overflow-x-auto">
+                      <svg
+                        viewBox={`0 0 ${svgWUnits} ${svgHUnits}`}
+                        className="w-full min-w-[600px] h-56 sm:h-64 bg-white border border-slate-200"
+                        preserveAspectRatio="xMidYMid meet"
+                      >
+                        <rect x={1374} y={0} width={svgWUnits - 1374} height={svgHUnits} fill="#ffffff" stroke="#0f172a" strokeWidth={120} />
+                        {marker.placedPieces.map((pl, pIdx) => {
+                          const ptsStr = renderPointsString(pl.placedPolygon, svgHUnits);
+                          const xs = pl.placedPolygon.map((p) => p.x);
+                          const ys = pl.placedPolygon.map((p) => svgHUnits - p.y);
+                          const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+                          const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+                          return (
+                            <g key={pIdx}>
+                              <polygon
+                                points={ptsStr}
+                                fill={meta.fillHex}
+                                stroke={meta.strokeHex}
+                                strokeWidth={90}
+                                strokeLinejoin="round"
+                              />
+                              {pl.placedInternals.map((ln, lIdx) => (
+                                <polyline
+                                  key={lIdx}
+                                  points={renderPointsString(ln, svgHUnits)}
+                                  fill="none"
+                                  stroke="#475569"
+                                  strokeWidth={50}
+                                />
+                              ))}
+                              <text
+                                x={cx}
+                                y={cy}
+                                textAnchor="middle"
+                                dominantBaseline="middle"
+                                fontSize={Math.max(420, Math.min(760, Math.round(svgHUnits / 95)))}
+                                fontWeight="700"
+                                fill="#0f172a"
+                              >
+                                {pl.piece.size} ({pl.rotationDeg}°)
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span className="inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        Sẵn sàng đẩy vào máy cắt/vẽ sơ đồ nhận file .PLT
+                      </span>
+                      <span>
+                        Tiêu hao ước tính bàn giác này:{" "}
+                        <strong>
+                          {(marker.lengthCm / Math.max(1, cmPerKg)).toFixed(2)} kg vải
+                        </strong>{" "}
+                        cho {marker.totalSpInMarker} SP
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
