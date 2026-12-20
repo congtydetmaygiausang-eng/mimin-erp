@@ -152,6 +152,7 @@ export default function RapSoDoPltPage() {
   const pltInputRef = useRef<HTMLInputElement>(null);
   const mergePltInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const newModelPhotoInputRef = useRef<HTMLInputElement>(null);
 
   const [khoVai, setKhoVai] = useState<KhoVai[]>([]);
   const [savedLibrary, setSavedLibrary] = useState<SavedPltTemplate[]>([]);
@@ -176,10 +177,7 @@ export default function RapSoDoPltPage() {
     Record<string, MultiGarmentSearchCandidate[]>
   >({});
 
-  // Ảnh mẫu áo mới & gán vải kho + Tự chọn Rập Gốc thông minh
-  const [photoDataUrl, setPhotoDataUrl] = useState<string>("");
-  const [photoFileName, setPhotoFileName] = useState<string>("");
-  const [photoAnalysis, setPhotoAnalysis] = useState<GarmentPhotoAnalysisResult | null>(null);
+  // Ảnh mẫu áo mới & gán vải kho + Tự chọn Rập Gốc thông minh (lưu riêng theo từng Mã SP)
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
   const [masterSelectionMode, setMasterSelectionMode] = useState<"auto" | "manual-custom">("auto");
   const [isLoadingMaster, setIsLoadingMaster] = useState<boolean>(false);
@@ -211,6 +209,9 @@ export default function RapSoDoPltPage() {
   const pieceConfigs = activeSlot?.pieceConfigs || {};
   const spliceRules = activeSlot?.spliceRules || [];
   const selectedSkuByGroup = activeSlot?.skuByGroup || { chinh: "", phoi1: "", phoi2: "" };
+  const photoDataUrl = activeSlot?.photoDataUrl || "";
+  const photoFileName = activeSlot?.photoFileName || "";
+  const photoAnalysis = activeSlot?.photoAnalysis || null;
   const loadedFileNames = useMemo(
     () => modelSlots.flatMap((s) => s.fileNames.map((fn) => `${s.productCode}: ${fn}`)),
     [modelSlots]
@@ -270,8 +271,17 @@ export default function RapSoDoPltPage() {
     raw: string,
     fileNames: string[],
     masterId: string | null,
-    opts?: { append?: boolean; targetSlotId?: string; customProductCode?: string }
-  ): Record<string, PieceConfigState> => {
+    opts?: {
+      append?: boolean;
+      targetSlotId?: string;
+      overrideSlotId?: string;
+      customProductCode?: string;
+      preserveProductCode?: boolean;
+      initialPhotoUrl?: string;
+      initialPhotoName?: string;
+      initialPhotoAnalysis?: GarmentPhotoAnalysisResult | null;
+    }
+  ): { nextCfg: Record<string, PltPieceConfigState>; slotId: string } => {
     setRawPltText(raw);
     if (!opts?.append) {
       setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
@@ -284,7 +294,7 @@ export default function RapSoDoPltPage() {
     });
     setPreviewSize(allSizes[0] || "L");
 
-    const nextCfg: Record<string, PieceConfigState> = {};
+    const nextCfg: Record<string, PltPieceConfigState> = {};
     for (const tpl of parsed.templates) {
       nextCfg[tpl.pieceName] = {
         enabled: true,
@@ -293,43 +303,68 @@ export default function RapSoDoPltPage() {
       };
     }
 
-    const existingCodes = modelSlots.map((s) => s.productCode);
-    const defaultCode =
-      opts?.customProductCode || deriveDefaultProductCode(parsed, opts?.append ? existingCodes : []);
-    const slotId = opts?.append
-      ? `slot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
-      : opts?.targetSlotId || activeSlot?.id || `slot-${Date.now().toString(36)}`;
+    const slotId = opts?.overrideSlotId
+      ? opts.overrideSlotId
+      : opts?.append
+        ? `slot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
+        : opts?.targetSlotId || activeSlot?.id || `slot-${Date.now().toString(36)}`;
 
-    const newSlot: PltModelSlot = {
-      id: slotId,
-      productCode: defaultCode,
-      fileNames,
-      masterId,
-      parsed,
-      sizeQuantities: nextQty,
-      pieceConfigs: nextCfg,
-      spliceRules: [],
-      skuByGroup: { chinh: "", phoi1: "", phoi2: "" },
-      targetTableByGroup: {
-        chinh: "chinh",
-        phoi1: "phoi1",
-        phoi2: "phoi2",
-      },
-    };
+    setModelSlots((prev) => {
+      const existingSlot = prev.find((s) => s.id === slotId);
+      const existingCodes = prev.map((s) => s.productCode);
+      const fallbackCode = deriveDefaultProductCode(
+        parsed,
+        opts?.append ? existingCodes : []
+      );
+      const resolvedCode =
+        opts?.customProductCode ||
+        (opts?.preserveProductCode && existingSlot ? existingSlot.productCode : fallbackCode);
 
-    if (opts?.append) {
-      setModelSlots((prev) => [...prev, newSlot]);
-    } else if (opts?.targetSlotId && modelSlots.length > 1) {
-      setModelSlots((prev) => prev.map((s) => (s.id === opts.targetSlotId ? newSlot : s)));
-    } else {
-      setModelSlots([newSlot]);
-    }
+      const newSlot: PltModelSlot = {
+        id: slotId,
+        productCode: resolvedCode,
+        fileNames,
+        masterId,
+        parsed,
+        sizeQuantities:
+          opts?.preserveProductCode && existingSlot
+            ? Object.fromEntries(
+                allSizes.map((s) => [s, existingSlot.sizeQuantities[s] ?? nextQty[s] ?? 1])
+              )
+            : nextQty,
+        pieceConfigs: nextCfg,
+        spliceRules: [],
+        skuByGroup:
+          opts?.preserveProductCode && existingSlot
+            ? existingSlot.skuByGroup
+            : { chinh: "", phoi1: "", phoi2: "" },
+        targetTableByGroup:
+          opts?.preserveProductCode && existingSlot
+            ? existingSlot.targetTableByGroup
+            : { chinh: "chinh", phoi1: "phoi1", phoi2: "phoi2" },
+        photoDataUrl: opts?.initialPhotoUrl ?? existingSlot?.photoDataUrl ?? "",
+        photoFileName: opts?.initialPhotoName ?? existingSlot?.photoFileName ?? "",
+        photoAnalysis:
+          opts?.initialPhotoAnalysis !== undefined
+            ? opts.initialPhotoAnalysis
+            : existingSlot?.photoAnalysis ?? null,
+      };
+
+      if (opts?.append) {
+        return [...prev, newSlot];
+      }
+      if (existingSlot || (opts?.targetSlotId && prev.length > 1)) {
+        return prev.map((s) => (s.id === slotId ? newSlot : s));
+      }
+      return [newSlot];
+    });
+
     setActiveSlotId(slotId);
     setNestedMarkers([]);
     setMultiCandidatesByGroup({});
     setSelectedCutTarget(parsed.templates[0]?.pieceName || "");
     setActiveRightTab("pieces");
-    return nextCfg;
+    return { nextCfg, slotId };
   };
 
   const loadMasterPattern = async (
@@ -340,6 +375,10 @@ export default function RapSoDoPltPage() {
       overridePhotoUrl?: string;
       overridePhotoName?: string;
       append?: boolean;
+      targetSlotId?: string;
+      overrideSlotId?: string;
+      preserveProductCode?: boolean;
+      allowMasterAutoSwitchAfter?: boolean;
     }
   ) => {
     setIsLoadingMaster(true);
@@ -369,12 +408,20 @@ export default function RapSoDoPltPage() {
       if (!shouldAppend) {
         setMasterSelectionMode("auto");
       }
-      const nextCfg = applyParsedPltState(
+      const { nextCfg, slotId } = applyParsedPltState(
         merged,
         texts[0],
         master.fileUrls.map((u) => u.split("/").pop() || master.id),
         master.id,
-        { append: shouldAppend, targetSlotId: activeSlot?.id }
+        {
+          append: shouldAppend,
+          targetSlotId: opts?.targetSlotId ?? activeSlot?.id,
+          overrideSlotId: opts?.overrideSlotId,
+          preserveProductCode: opts?.preserveProductCode,
+          initialPhotoUrl: opts?.overridePhotoUrl,
+          initialPhotoName: opts?.overridePhotoName,
+          initialPhotoAnalysis: shouldAppend ? null : undefined,
+        }
       );
       if (opts?.reasonToast) {
         toast.success(opts.reasonToast);
@@ -385,11 +432,13 @@ export default function RapSoDoPltPage() {
             : `Đã nạp Rập Gốc "${master.shortLabel}" (${merged.pieces.length} mảnh)`
         );
       }
-      const targetPhotoUrl = opts?.overridePhotoUrl ?? photoDataUrl;
-      const targetPhotoName = opts?.overridePhotoName ?? photoFileName;
-      if (targetPhotoUrl && !shouldAppend) {
+      const targetPhotoUrl = opts?.overridePhotoUrl ?? (!shouldAppend ? photoDataUrl : "");
+      const targetPhotoName = opts?.overridePhotoName ?? (!shouldAppend ? photoFileName : "");
+      if (targetPhotoUrl) {
         await runPhotoAnalysis(targetPhotoUrl, merged.templates, nextCfg, {
-          allowMasterAutoSwitch: false,
+          targetSlotId: slotId,
+          currentMasterId: master.id,
+          allowMasterAutoSwitch: Boolean(opts?.allowMasterAutoSwitchAfter),
           fileName: targetPhotoName,
         });
       }
@@ -432,13 +481,17 @@ export default function RapSoDoPltPage() {
       if (isCustomUpload) {
         setMasterSelectionMode("manual-custom");
       }
-      const nextCfg = applyParsedPltState(parsed, raw, [fileName], null);
+      const { nextCfg, slotId } = applyParsedPltState(parsed, raw, [fileName], null, {
+        targetSlotId: activeSlot?.id,
+      });
 
       toast.success(
         `Đã đọc ${parsed.pieces.length} mảnh (${parsed.templates.length} chi tiết) từ "${fileName}"`
       );
       if (photoDataUrl) {
         void runPhotoAnalysis(photoDataUrl, parsed.templates, nextCfg, {
+          targetSlotId: slotId,
+          currentMasterId: null,
           allowMasterAutoSwitch: false,
           fileName: photoFileName,
         });
@@ -505,11 +558,21 @@ export default function RapSoDoPltPage() {
     dataUrl: string,
     templates: PltParsedFile["templates"],
     baseConfigs?: Record<string, PieceConfigState>,
-    opts?: { allowMasterAutoSwitch?: boolean; fileName?: string }
+    opts?: {
+      targetSlotId?: string;
+      currentMasterId?: string | null;
+      allowMasterAutoSwitch?: boolean;
+      fileName?: string;
+    }
   ) => {
+    const targetSlotId = opts?.targetSlotId || activeSlot?.id;
+    if (!targetSlotId) return;
     setIsAnalyzingPhoto(true);
     try {
-      const targetFileName = opts?.fileName ?? photoFileName;
+      const targetSlotObj = modelSlots.find((s) => s.id === targetSlotId);
+      const slotMasterId =
+        opts?.currentMasterId !== undefined ? opts.currentMasterId : targetSlotObj?.masterId ?? activeMasterId;
+      const targetFileName = opts?.fileName ?? targetSlotObj?.photoFileName ?? photoFileName;
       const sb = supabase;
       const res = await analyzeGarmentPhotoFile(dataUrl, templates, khoVai, {
         fileName: targetFileName,
@@ -526,25 +589,30 @@ export default function RapSoDoPltPage() {
       });
 
       const recMaster = res.masterRecommendation?.pattern;
-      if (
+      const canAutoSwitch =
         opts?.allowMasterAutoSwitch !== false &&
-        masterSelectionMode === "auto" &&
-        recMaster &&
-        recMaster.id !== activeMasterId
-      ) {
-        setPhotoAnalysis(res);
+        (masterSelectionMode === "auto" || slotMasterId !== null);
+      if (canAutoSwitch && recMaster && recMaster.id !== slotMasterId) {
+        updateSlotById(targetSlotId, (slot) => ({
+          ...slot,
+          photoDataUrl: dataUrl,
+          photoFileName: targetFileName,
+          photoAnalysis: res,
+        }));
         setIsAnalyzingPhoto(false);
         await loadMasterPattern(recMaster, {
+          targetSlotId,
+          preserveProductCode: true,
           overridePhotoUrl: dataUrl,
           overridePhotoName: targetFileName,
+          allowMasterAutoSwitchAfter: false,
           reasonToast: `AI tự chọn Rập Gốc "${recMaster.shortLabel}": ${res.masterRecommendation?.reasons[0] || ""}`,
         });
         return;
       }
 
-      setPhotoAnalysis(res);
-      setPieceConfigs((prev) => {
-        const seed = baseConfigs ? { ...baseConfigs } : { ...prev };
+      updateSlotById(targetSlotId, (slot) => {
+        const seed = baseConfigs ? { ...baseConfigs } : { ...slot.pieceConfigs };
         for (const a of res.assignments) {
           if (seed[a.pieceName]) {
             seed[a.pieceName] = {
@@ -554,14 +622,21 @@ export default function RapSoDoPltPage() {
             };
           }
         }
-        return seed;
+        return {
+          ...slot,
+          photoDataUrl: dataUrl,
+          photoFileName: targetFileName,
+          photoAnalysis: res,
+          pieceConfigs: seed,
+          spliceRules: res.suggestedSpliceRules,
+          skuByGroup: {
+            chinh: res.colors[0]?.matchedKhoVai?.maVT || slot.skuByGroup.chinh,
+            phoi1: res.colors[1]?.matchedKhoVai?.maVT || "",
+            phoi2: res.colors[2]?.matchedKhoVai?.maVT || "",
+          },
+        };
       });
-      setSpliceRules(res.suggestedSpliceRules);
-      setSelectedSkuByGroup({
-        chinh: res.colors[0]?.matchedKhoVai?.maVT || "",
-        phoi1: res.colors[1]?.matchedKhoVai?.maVT || "",
-        phoi2: res.colors[2]?.matchedKhoVai?.maVT || "",
-      });
+
       const keptCount = res.assignments.filter((a) => a.included).length;
       const excludedCount = res.assignments.length - keptCount;
       const modeLabel =
@@ -584,13 +659,11 @@ export default function RapSoDoPltPage() {
 
   const handleUploadPhoto = async (file?: File) => {
     if (!file) return;
-    setPhotoFileName(file.name);
     const reader = new FileReader();
     reader.onload = async (ev) => {
       const dataUrl = String(ev.target?.result || "");
       if (!dataUrl) return;
-      setPhotoDataUrl(dataUrl);
-      if (!parsedPlt) {
+      if (!activeSlot) {
         const defaultMaster =
           MIMIN_MASTER_PATTERNS.find((m) => m.id === DEFAULT_MASTER_PATTERN_ID) || MIMIN_MASTER_PATTERNS[0];
         if (defaultMaster) {
@@ -598,11 +671,20 @@ export default function RapSoDoPltPage() {
             silent: true,
             overridePhotoUrl: dataUrl,
             overridePhotoName: file.name,
+            allowMasterAutoSwitchAfter: true,
           });
         }
         return;
       }
-      await runPhotoAnalysis(dataUrl, parsedPlt.templates, undefined, {
+      const targetId = activeSlot.id;
+      updateSlotById(targetId, (slot) => ({
+        ...slot,
+        photoDataUrl: dataUrl,
+        photoFileName: file.name,
+      }));
+      await runPhotoAnalysis(dataUrl, activeSlot.parsed.templates, undefined, {
+        targetSlotId: targetId,
+        currentMasterId: activeSlot.masterId,
         allowMasterAutoSwitch: true,
         fileName: file.name,
       });
@@ -610,10 +692,35 @@ export default function RapSoDoPltPage() {
     reader.readAsDataURL(file);
   };
 
+  /** Thêm hẳn 1 Mã Sản Phẩm MỚI bằng cách upload ảnh mẫu (tự khớp rập gốc riêng, không ghi đè mã cũ) */
+  const handleAddModelFromPhoto = async (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      const dataUrl = String(ev.target?.result || "");
+      if (!dataUrl) return;
+      const defaultMaster =
+        MIMIN_MASTER_PATTERNS.find((m) => m.id === DEFAULT_MASTER_PATTERN_ID) || MIMIN_MASTER_PATTERNS[0];
+      if (!defaultMaster) return;
+      const newSlotId = `slot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      await loadMasterPattern(defaultMaster, {
+        append: modelSlots.length > 0,
+        silent: true,
+        overrideSlotId: newSlotId,
+        overridePhotoUrl: dataUrl,
+        overridePhotoName: file.name,
+        allowMasterAutoSwitchAfter: true,
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleReAnalyzePhoto = async () => {
-    if (!photoDataUrl || !parsedPlt) return;
+    if (!photoDataUrl || !parsedPlt || !activeSlot) return;
     await runPhotoAnalysis(photoDataUrl, parsedPlt.templates, undefined, {
-      allowMasterAutoSwitch: masterSelectionMode === "auto",
+      targetSlotId: activeSlot.id,
+      currentMasterId: activeSlot.masterId,
+      allowMasterAutoSwitch: masterSelectionMode === "auto" || activeSlot.masterId !== null,
       fileName: photoFileName,
     });
   };
@@ -941,6 +1048,16 @@ export default function RapSoDoPltPage() {
             e.target.value = "";
           }}
         />
+        <input
+          ref={newModelPhotoInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            void handleAddModelFromPhoto(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
       </div>
 
       {/* KPI STRIP */}
@@ -1211,14 +1328,24 @@ export default function RapSoDoPltPage() {
                   <span className="text-[11px] font-black text-slate-700 dark:text-slate-200">
                     Các Mã Sản Phẩm trên bàn ({modelSlots.length} mã · Tổng {totalSpInMarker} SP gốc):
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => mergePltInputRef.current?.click()}
-                    className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Ghép file .PLT khác
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => newModelPhotoInputRef.current?.click()}
+                      className="text-[10.5px] font-bold px-2.5 py-0.5 rounded-lg bg-amber-400 text-slate-900 hover:bg-amber-300 flex items-center gap-1 cursor-pointer shadow-sm"
+                    >
+                      <ImageIcon className="w-3 h-3" />
+                      + Thêm Mẫu Mới (Bằng Ảnh)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => mergePltInputRef.current?.click()}
+                      className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Ghép file .PLT khác
+                    </button>
+                  </div>
                 </div>
 
                 {/* Chế độ phối bàn Chính / Phối không cố định */}
@@ -1274,6 +1401,18 @@ export default function RapSoDoPltPage() {
                             </span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              title={`Upload ảnh mẫu riêng cho ${slot.productCode}`}
+                              onClick={() => {
+                                setActiveSlotId(slot.id);
+                                window.setTimeout(() => photoInputRef.current?.click(), 10);
+                              }}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-lg border bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100 flex items-center gap-1 cursor-pointer"
+                            >
+                              <ImageIcon className="w-3 h-3" />
+                              {slot.photoDataUrl ? "Đổi ảnh" : "Tải ảnh"}
+                            </button>
                             <button
                               type="button"
                               onClick={() => setActiveSlotId(slot.id)}
@@ -1406,27 +1545,81 @@ export default function RapSoDoPltPage() {
             )}
           </div>
 
-          {/* BƯỚC 2: UPLOAD ẢNH MẪU ÁO & PHÂN TÍCH PHỐI */}
+          {/* BƯỚC 2: UPLOAD ẢNH MẪU ÁO & PHÂN TÍCH PHỐI (RIÊNG CHO TỪNG MÃ SP) */}
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-xs flex items-center justify-center">
-                  2
-                </span>
-                Mẫu Áo Mới &amp; Chọn Màu Kho Vải
-              </h2>
-              {photoDataUrl && parsedPlt && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-xs flex items-center justify-center">
+                    2
+                  </span>
+                  Mẫu Áo Mới &amp; Chọn Màu Kho Vải
+                </h2>
+                {activeSlot && (
+                  <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 border border-teal-300">
+                    Đang chỉnh: {activeSlot.productCode}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeSlot && (
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    disabled={isAnalyzingPhoto}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-400 text-slate-900 hover:bg-amber-300 flex items-center gap-1 cursor-pointer shadow-sm"
+                  >
+                    <Upload className="w-3 h-3" />
+                    {photoDataUrl ? `Đổi ảnh (${activeSlot.productCode})` : `Tải ảnh cho ${activeSlot.productCode}`}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handleReAnalyzePhoto}
+                  onClick={() => newModelPhotoInputRef.current?.click()}
                   disabled={isAnalyzingPhoto}
-                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 flex items-center gap-1 cursor-pointer"
                 >
-                  <RotateCcw className="w-3 h-3" />
-                  Phân tích lại
+                  <Plus className="w-3 h-3" />
+                  Thêm mẫu mới
                 </button>
-              )}
+                {photoDataUrl && parsedPlt && (
+                  <button
+                    type="button"
+                    onClick={handleReAnalyzePhoto}
+                    disabled={isAnalyzingPhoto}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Phân tích lại
+                  </button>
+                )}
+              </div>
             </div>
+
+            {modelSlots.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span className="font-bold text-slate-500">Chọn Mã SP để nạp ảnh &amp; gán vải:</span>
+                {modelSlots.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setActiveSlotId(s.id)}
+                    className={`px-2.5 py-0.5 rounded-lg font-bold border cursor-pointer flex items-center gap-1 ${
+                      activeSlot?.id === s.id
+                        ? "bg-amber-500 text-white border-amber-600 shadow-sm"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-amber-50"
+                    }`}
+                  >
+                    <span>{s.productCode}</span>
+                    {s.photoDataUrl ? (
+                      <span className="text-[9px] opacity-90">✓ ảnh</span>
+                    ) : (
+                      <span className="text-[9px] opacity-75">(trống)</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
               <div
@@ -1493,9 +1686,11 @@ export default function RapSoDoPltPage() {
                     )}
                   </>
                 ) : (
-                  <div className="text-center text-amber-700 space-y-1">
+                  <div className="text-center text-amber-700 space-y-1 px-2">
                     <ImageIcon className="w-6 h-6 mx-auto opacity-75" />
-                    <div className="text-[11px] font-bold">Bấm chọn ảnh mẫu áo</div>
+                    <div className="text-[11px] font-bold">
+                      {activeSlot ? `Bấm chọn ảnh mẫu áo cho ${activeSlot.productCode}` : "Bấm chọn ảnh mẫu áo"}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1542,6 +1737,8 @@ export default function RapSoDoPltPage() {
                               type="button"
                               onClick={() =>
                                 void loadMasterPattern(photoAnalysis.masterRecommendation!.pattern, {
+                                  targetSlotId: activeSlot?.id,
+                                  preserveProductCode: true,
                                   reasonToast: `Đã chuyển sang Rập Gốc "${photoAnalysis.masterRecommendation!.pattern.shortLabel}"`,
                                 })
                               }
