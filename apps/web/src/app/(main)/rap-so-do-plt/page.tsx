@@ -93,6 +93,30 @@ const COLOR_GROUP_META: Record<
   },
 };
 
+const OPTITEX_SIZE_COLORS: Record<string, { fill: string; text: string }> = {
+  XS: { fill: "#cbd5e1", text: "#0f172a" },
+  S: { fill: "#d8a8dc", text: "#1e1b24" },
+  M: { fill: "#9c6d5c", text: "#ffffff" },
+  L: { fill: "#855b50", text: "#ffffff" },
+  XL: { fill: "#e0c16c", text: "#1e1b10" },
+  "2XL": { fill: "#6f92b8", text: "#ffffff" },
+  "3XL": { fill: "#5ca868", text: "#ffffff" },
+  "4XL": { fill: "#926f96", text: "#ffffff" },
+  "5XL": { fill: "#df9161", text: "#1f1209" },
+  "6XL": { fill: "#b96464", text: "#ffffff" },
+  "7XL": { fill: "#58a1a3", text: "#ffffff" },
+  "8XL": { fill: "#7d82d6", text: "#ffffff" },
+};
+
+function getOptitexSizeStyle(size: string): { fill: string; text: string } {
+  const key = size.toUpperCase().trim();
+  if (OPTITEX_SIZE_COLORS[key]) return OPTITEX_SIZE_COLORS[key];
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) & 0xffff;
+  const fallbacks = Object.values(OPTITEX_SIZE_COLORS);
+  return fallbacks[hash % fallbacks.length];
+}
+
 function renderPointsString(pts: { x: number; y: number }[], maxH: number): string {
   return pts.map((p) => `${p.x.toFixed(0)},${(maxH - p.y).toFixed(0)}`).join(" ");
 }
@@ -161,6 +185,8 @@ export default function RapSoDoPltPage() {
   const [activeRightTab, setActiveRightTab] = useState<"pieces" | "markers">("pieces");
   const [previewSize, setPreviewSize] = useState<string>("");
   const [nestedMarkers, setNestedMarkers] = useState<NestedMarkerResult[]>([]);
+  const [markerColorMode, setMarkerColorMode] = useState<"by-size" | "by-group">("by-size");
+  const [markerZoomPct, setMarkerZoomPct] = useState<100 | 160 | 240>(100);
 
   const applyParsedPltState = (
     parsed: PltParsedFile,
@@ -1535,14 +1561,56 @@ export default function RapSoDoPltPage() {
             )}
 
             {nestedMarkers.length > 0 && activeRightTab === "markers" && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                In Bản Vẽ Sơ Đồ
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setMarkerColorMode("by-size")}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      markerColorMode === "by-size"
+                        ? "bg-teal-600 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Màu theo Size (Optitex)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarkerColorMode("by-group")}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      markerColorMode === "by-group"
+                        ? "bg-teal-600 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Màu theo Khối Vải
+                  </button>
+                </div>
+                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                  {([100, 160, 240] as const).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => setMarkerZoomPct(z)}
+                      className={`px-2 py-1 rounded-lg cursor-pointer ${
+                        markerZoomPct === z
+                          ? "bg-slate-800 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {z === 100 ? "Khớp khung" : `${z}%`}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  In Bản Vẽ Sơ Đồ
+                </button>
+              </div>
             )}
           </div>
 
@@ -1676,27 +1744,72 @@ export default function RapSoDoPltPage() {
                       </div>
                     )}
 
-                    {/* Bản vẽ SVG toàn bàn sơ đồ */}
-                    <div className="rounded-xl border border-slate-300 bg-slate-50 p-2 overflow-x-auto">
+                    {/* Chú thích màu theo Size (y hệt Optitex) */}
+                    {markerColorMode === "by-size" && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] print:hidden">
+                        <span className="font-bold text-slate-500">Màu Size:</span>
+                        {Array.from(
+                          marker.placedPieces.reduce((map, pl) => {
+                            map.set(pl.piece.size, (map.get(pl.piece.size) || 0) + 1);
+                            return map;
+                          }, new Map<string, number>())
+                        ).map(([sz, count]) => {
+                          const st = getOptitexSizeStyle(sz);
+                          return (
+                            <span
+                              key={sz}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200 font-bold text-slate-700"
+                            >
+                              <span
+                                className="w-3 h-3 rounded-sm border border-slate-800"
+                                style={{ backgroundColor: st.fill }}
+                              />
+                              {sz} ({count})
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Bản vẽ SVG toàn bàn sơ đồ (hỗ trợ Zoom & Màu từng Size chuẩn Optitex) */}
+                    <div className="rounded-xl border border-slate-300 bg-slate-100 p-2 overflow-x-auto">
                       <svg
                         viewBox={`0 0 ${svgWUnits} ${svgHUnits}`}
-                        className="w-full min-w-[600px] h-56 sm:h-64 bg-white border border-slate-200"
+                        style={{
+                          width: markerZoomPct === 100 ? "100%" : `${markerZoomPct}%`,
+                          minWidth: markerZoomPct === 100 ? "620px" : `${markerZoomPct * 7}px`,
+                          height: markerZoomPct === 100 ? "260px" : `${Math.round(260 * (markerZoomPct / 100))}px`,
+                        }}
+                        className="bg-white border border-slate-300"
                         preserveAspectRatio="xMidYMid meet"
                       >
-                        <rect x={1374} y={0} width={svgWUnits - 1374} height={svgHUnits} fill="#ffffff" stroke="#0f172a" strokeWidth={120} />
+                        <rect x={1374} y={0} width={svgWUnits - 1374} height={svgHUnits} fill="#ffffff" stroke="#0f172a" strokeWidth={95} />
                         {marker.placedPieces.map((pl, pIdx) => {
                           const ptsStr = renderPointsString(pl.placedPolygon, svgHUnits);
                           const xs = pl.placedPolygon.map((p) => p.x);
                           const ys = pl.placedPolygon.map((p) => svgHUnits - p.y);
-                          const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-                          const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+                          const minPx = Math.min(...xs);
+                          const maxPx = Math.max(...xs);
+                          const minPy = Math.min(...ys);
+                          const maxPy = Math.max(...ys);
+                          const pw = maxPx - minPx;
+                          const ph = maxPy - minPy;
+                          const cx = (minPx + maxPx) / 2;
+                          const cy = (minPy + maxPy) / 2;
+                          const sizeStyle = getOptitexSizeStyle(pl.piece.size);
+                          const fillColor = markerColorMode === "by-size" ? sizeStyle.fill : meta.fillHex;
+                          const strokeColor = markerColorMode === "by-size" ? "#1e293b" : meta.strokeHex;
+                          const labelColor = markerColorMode === "by-size" ? sizeStyle.text : "#0f172a";
+                          const fontSize = Math.max(240, Math.min(720, Math.round(Math.min(pw, ph) * 0.19)));
+                          const showLabel = pw >= 1600 && ph >= 1200;
+
                           return (
                             <g key={pIdx}>
                               <polygon
                                 points={ptsStr}
-                                fill={meta.fillHex}
-                                stroke={meta.strokeHex}
-                                strokeWidth={90}
+                                fill={fillColor}
+                                stroke={strokeColor}
+                                strokeWidth={52}
                                 strokeLinejoin="round"
                               />
                               {pl.placedInternals.map((ln, lIdx) => (
@@ -1704,21 +1817,24 @@ export default function RapSoDoPltPage() {
                                   key={lIdx}
                                   points={renderPointsString(ln, svgHUnits)}
                                   fill="none"
-                                  stroke="#475569"
-                                  strokeWidth={50}
+                                  stroke={markerColorMode === "by-size" ? "rgba(255,255,255,0.85)" : "#475569"}
+                                  strokeWidth={36}
+                                  strokeDasharray="240 140"
                                 />
                               ))}
-                              <text
-                                x={cx}
-                                y={cy}
-                                textAnchor="middle"
-                                dominantBaseline="middle"
-                                fontSize={Math.max(420, Math.min(760, Math.round(svgHUnits / 95)))}
-                                fontWeight="700"
-                                fill="#0f172a"
-                              >
-                                {pl.piece.size} ({pl.rotationDeg}°)
-                              </text>
+                              {showLabel && (
+                                <text
+                                  x={cx}
+                                  y={cy}
+                                  textAnchor="middle"
+                                  dominantBaseline="middle"
+                                  fontSize={fontSize}
+                                  fontWeight="800"
+                                  fill={labelColor}
+                                >
+                                  {pl.piece.size} ({pl.rotationDeg}°)
+                                </text>
+                              )}
                             </g>
                           );
                         })}
