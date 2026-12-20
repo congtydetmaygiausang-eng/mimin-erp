@@ -1645,7 +1645,11 @@ export function autoNestMarker(
 
   const getPieceRotations = (p: PltPiece, idx: number, rotBias: number): readonly NestRotation[] => {
     if (options.allowAux90Deg && isAuxiliaryStripPiece(p)) {
+      const alreadyVertical = p.heightUnits > p.widthUnits * 1.4;
       const pairFlip = (idx + rotBias) % 2 === 1;
+      if (alreadyVertical) {
+        return pairFlip ? ([180, 0, 270, 90] as const) : ([0, 180, 90, 270] as const);
+      }
       return pairFlip ? ([270, 90, 180, 0] as const) : ([90, 270, 0, 180] as const);
     }
     if (rotations.length > 1 && (idx + rotBias) % 2 === 1) {
@@ -1685,16 +1689,30 @@ export function autoNestMarker(
       b.piece.areaCm2 - a.piece.areaCm2
   );
 
-  // Chiến lược Optitex 3 (TINA-15 92.82% & BAN-209 90.34%): Lưng/dải phụ đứng (khi bật 90°) + Thân áo ép 2 biên + Quần/Tay hành lang giữa
-  const auxStrips = byAreaDesc.filter((e) => options.allowAux90Deg && isAuxiliaryStripPiece(e.piece));
-  const nonAuxBody = byAreaDesc.filter((e) => !(options.allowAux90Deg && isAuxiliaryStripPiece(e.piece)));
+  // Chiến lược Optitex 3 (TINA-15 92.82% & BAN-209 90.34% & BO TRON MAU 87.16%):
+  // - corridorQueue: Lưng/cổ dải hẹp + Thân ép 2 biên + Quần/Tay nhồi hành lang giữa (luôn chạy kể cả khi giữ 0/180)
+  // - bodiesThenPocketsAsc: Thân nhỏ (L/XL) đặt 2 biên tạo hốc lớn -> Tay nhồi hốc -> Thân lớn 2XL/3XL xếp 3 tầng -> Viền cổ lấp khe dọc
+  const auxStrips = byAreaDesc.filter((e) => isAuxiliaryStripPiece(e.piece));
+  const nonAuxBody = byAreaDesc.filter((e) => !isAuxiliaryStripPiece(e.piece));
   const shirtBodies = nonAuxBody.filter((e) => e.piece.category === "than_truoc" || e.piece.category === "than_sau");
   const pantAndSleeves = nonAuxBody.filter((e) => e.piece.category !== "than_truoc" && e.piece.category !== "than_sau");
   const corridorQueue: NestQueueEntry[] = [...auxStrips, ...shirtBodies, ...pantAndSleeves];
 
+  const pureBodiesDesc = byAreaDesc.filter(
+    (e) => e.piece.category === "than_truoc" || e.piece.category === "than_sau" || e.piece.category === "quan_than"
+  );
+  const pureBodiesAsc = [...pureBodiesDesc].reverse();
+  const nonBodiesDesc = byAreaDesc.filter(
+    (e) => e.piece.category !== "than_truoc" && e.piece.category !== "than_sau" && e.piece.category !== "quan_than"
+  );
+  const bodiesAscPocketQueue: NestQueueEntry[] = [...pureBodiesAsc, ...nonBodiesDesc];
+  const bodiesDescPocketQueue: NestQueueEntry[] = [...pureBodiesDesc, ...nonBodiesDesc];
+
   const strategyCandidates: { queue: NestQueueEntry[]; policy: "tight" | "outer_pocket"; rotBias: number }[] = [
-    ...(options.allowAux90Deg ? [{ queue: corridorQueue, policy: "outer_pocket" as const, rotBias: 0 }] : []),
+    { queue: corridorQueue, policy: "outer_pocket", rotBias: 0 },
     { queue: byAreaDesc, policy: "tight", rotBias: 0 },
+    { queue: bodiesDescPocketQueue, policy: "outer_pocket", rotBias: 0 },
+    { queue: bodiesAscPocketQueue, policy: "outer_pocket", rotBias: 1 },
     { queue: byHeightDesc, policy: "tight", rotBias: 0 },
     { queue: interleavedPocketQueue, policy: "outer_pocket", rotBias: 1 },
     { queue: sameShapeZipperQueue, policy: "tight", rotBias: 1 },
@@ -1704,7 +1722,7 @@ export function autoNestMarker(
       rotBias: 0,
     },
   ];
-  const activeStrategies = options.fastMode ? strategyCandidates.slice(0, 3) : strategyCandidates;
+  const activeStrategies = options.fastMode ? strategyCandidates.slice(0, 5) : strategyCandidates;
 
   let bestPass: ReturnType<typeof runSingleNestPass> | null = null;
   let bestOrderedQueue = baseQueue;

@@ -150,7 +150,7 @@ export default function RapSoDoPltPage() {
   const [maxTableLengthCm, setMaxTableLengthCm] = useState<number>(1200);
   const [tableBatchMode, setTableBatchMode] = useState<"auto" | "manual">("auto");
   const [manualMultiplier, setManualMultiplier] = useState<number>(2);
-  const [allowAux90Deg, setAllowAux90Deg] = useState<boolean>(false);
+  const [allowAux90Deg, setAllowAux90Deg] = useState<boolean>(true);
   const [isNestingRunning, setIsNestingRunning] = useState<boolean>(false);
   const [sizeQuantities, setSizeQuantities] = useState<Record<string, number>>({});
   const [pieceConfigs, setPieceConfigs] = useState<Record<string, PieceConfigState>>({});
@@ -1660,11 +1660,23 @@ export default function RapSoDoPltPage() {
                     : marker.utilizationPct >= 80
                       ? "bg-teal-100 text-teal-800 border-teal-300"
                       : "bg-amber-100 text-amber-800 border-amber-300";
-                const svgWUnits = Math.max(
-                  4000,
-                  Math.round(1400 + marker.lengthCm * HPGL_UNITS_PER_CM + 400)
+                const svgStartX = 1360;
+                const svgContentW = Math.max(
+                  3600,
+                  Math.round(marker.lengthCm * HPGL_UNITS_PER_CM) + 80
                 );
                 const svgHUnits = Math.round(marker.fabricWidthCm * HPGL_UNITS_PER_CM);
+                const aspectLW = marker.lengthCm / Math.max(1, marker.fabricWidthCm);
+                const isPortraitOrShort = aspectLW < 1.15;
+                const baseWidthPct = isPortraitOrShort
+                  ? Math.max(38, Math.min(82, Math.round(aspectLW * 74)))
+                  : 100;
+                const scaledWidthCss =
+                  markerZoomPct === 100
+                    ? `${baseWidthPct}%`
+                    : `${Math.round((baseWidthPct * markerZoomPct) / 100)}%`;
+                const lenMeters = Math.floor(marker.lengthCm / 100);
+                const lenRemCm = (marker.lengthCm - lenMeters * 100).toFixed(2);
 
                 return (
                   <div
@@ -1771,19 +1783,34 @@ export default function RapSoDoPltPage() {
                       </div>
                     )}
 
-                    {/* Bản vẽ SVG toàn bàn sơ đồ (hỗ trợ Zoom & Màu từng Size chuẩn Optitex) */}
-                    <div className="rounded-xl border border-slate-300 bg-slate-100 p-2 overflow-x-auto">
-                      <svg
-                        viewBox={`0 0 ${svgWUnits} ${svgHUnits}`}
-                        style={{
-                          width: markerZoomPct === 100 ? "100%" : `${markerZoomPct}%`,
-                          minWidth: markerZoomPct === 100 ? "620px" : `${markerZoomPct * 7}px`,
-                          height: markerZoomPct === 100 ? "260px" : `${Math.round(260 * (markerZoomPct / 100))}px`,
-                        }}
-                        className="bg-white border border-slate-300"
-                        preserveAspectRatio="xMidYMid meet"
+                    {/* Bản vẽ SVG toàn bàn sơ đồ (cắt sát viewBox chuẩn tỷ lệ L:W như Optitex) */}
+                    <div className="rounded-xl border border-slate-300 bg-white p-3 overflow-x-auto space-y-2">
+                      <div
+                        className="text-center text-xs font-bold tracking-wide text-slate-700"
+                        style={{ width: scaledWidthCss, minWidth: isPortraitOrShort ? "280px" : "600px" }}
                       >
-                        <rect x={1374} y={0} width={svgWUnits - 1374} height={svgHUnits} fill="#ffffff" stroke="#0f172a" strokeWidth={95} />
+                        {marker.markerName.replace(/^MK:/, "")}
+                      </div>
+                      <svg
+                        viewBox={`${svgStartX} 0 ${svgContentW} ${svgHUnits}`}
+                        style={{
+                          width: scaledWidthCss,
+                          minWidth: isPortraitOrShort ? "280px" : "600px",
+                          aspectRatio: `${svgContentW} / ${svgHUnits}`,
+                          maxHeight: markerZoomPct === 100 ? "420px" : `${Math.round(420 * (markerZoomPct / 100))}px`,
+                        }}
+                        className="bg-white block"
+                        preserveAspectRatio="xMinYMid meet"
+                      >
+                        <rect
+                          x={1374}
+                          y={0}
+                          width={svgContentW - 28}
+                          height={svgHUnits}
+                          fill="#ffffff"
+                          stroke="#0f172a"
+                          strokeWidth={90}
+                        />
                         {marker.placedPieces.map((pl, pIdx) => {
                           const ptsStr = renderPointsString(pl.placedPolygon, svgHUnits);
                           const xs = pl.placedPolygon.map((p) => p.x);
@@ -1800,7 +1827,7 @@ export default function RapSoDoPltPage() {
                           const fillColor = markerColorMode === "by-size" ? sizeStyle.fill : meta.fillHex;
                           const strokeColor = markerColorMode === "by-size" ? "#1e293b" : meta.strokeHex;
                           const labelColor = markerColorMode === "by-size" ? sizeStyle.text : "#0f172a";
-                          const fontSize = Math.max(240, Math.min(720, Math.round(Math.min(pw, ph) * 0.19)));
+                          const fontSize = Math.max(240, Math.min(680, Math.round(Math.min(pw, ph) * 0.18)));
                           const showLabel = pw >= 1600 && ph >= 1200;
 
                           return (
@@ -1839,6 +1866,14 @@ export default function RapSoDoPltPage() {
                           );
                         })}
                       </svg>
+                      <div className="flex justify-end">
+                        <div className="text-[11px] leading-tight font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-left">
+                          <div>Marker Length: {lenMeters} m {lenRemCm} cm</div>
+                          <div>Fabric Width: {marker.fabricWidthCm.toFixed(2)}</div>
+                          <div>Total Utilization: <strong>{marker.utilizationPct.toFixed(2)}%</strong></div>
+                          <div>Unplaced/Placed Pieces: 0/{marker.totalPieces}</div>
+                        </div>
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-slate-500">

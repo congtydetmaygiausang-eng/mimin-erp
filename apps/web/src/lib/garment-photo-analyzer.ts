@@ -788,17 +788,47 @@ export async function analyzeGarmentPhotoFile(
         })
       : localResult.colors;
 
+    const feats = data.garmentFeatures;
+    const normalizedFeatures: GarmentStructuralFeatures | undefined = feats
+      ? {
+          garmentType: feats.garmentType || "Áo Polo / Thun",
+          collarType: feats.collarType || "Cổ trụ",
+          hasCollarTrim: Boolean(feats.hasCollarTrim),
+          hasCuffTrim: Boolean(feats.hasCuffTrim),
+          hasContrastSleeve: Boolean(feats.hasContrastSleeve),
+          hasSidePanelSplice: Boolean(feats.hasSidePanelSplice),
+          hasColorBlockTorso: Boolean(feats.hasColorBlockTorso),
+          hasPlacketContrast: Boolean(feats.hasPlacketContrast),
+        }
+      : localResult.garmentFeatures;
+
     const assignMap = new Map((data.assignments || []).map((a) => [a.pieceName, a]));
     const assignments: SuggestedPieceAssignment[] = templates.map((tpl) => {
       const aiItem = assignMap.get(tpl.pieceName);
       if (aiItem) {
+        const upperName = tpl.pieceName.toUpperCase();
+        const isPlainSleeve =
+          tpl.category === "tay" &&
+          !upperName.includes("PHOI") &&
+          !upperName.includes("CUA TAY");
+        // Khóa logic an toàn: nếu ống tay cùng màu thân chính (chỉ phối viền bo tay mỏng), tuyệt đối giữ TAY ở Vải Chính
+        const forceMainSleeve = Boolean(
+          isPlainSleeve && normalizedFeatures && !normalizedFeatures.hasContrastSleeve
+        );
+        const group: FabricColorGroup = forceMainSleeve
+          ? "chinh"
+          : aiItem.group === "phoi1" || aiItem.group === "phoi2"
+            ? aiItem.group
+            : "chinh";
         return {
           pieceName: tpl.pieceName,
           category: tpl.category,
-          group: aiItem.group === "phoi1" || aiItem.group === "phoi2" ? aiItem.group : "chinh",
+          group,
           included: aiItem.included !== false,
           isTrimOnly: Boolean(aiItem.isTrimOnly),
-          reason: aiItem.reason || "Đề xuất bởi AI Vision",
+          reason: forceMainSleeve
+            ? "Ống tay cùng màu thân (chỉ phối viền bo cửa tay) → Giữ ở Vải Chính để giác tối ưu"
+            : aiItem.reason || "Đề xuất bởi AI Vision",
         };
       }
       return (
@@ -840,20 +870,6 @@ export async function analyzeGarmentPhotoFile(
         });
       });
     }
-
-    const feats = data.garmentFeatures;
-    const normalizedFeatures: GarmentStructuralFeatures | undefined = feats
-      ? {
-          garmentType: feats.garmentType || "Áo Polo / Thun",
-          collarType: feats.collarType || "Cổ trụ",
-          hasCollarTrim: Boolean(feats.hasCollarTrim),
-          hasCuffTrim: Boolean(feats.hasCuffTrim),
-          hasContrastSleeve: Boolean(feats.hasContrastSleeve),
-          hasSidePanelSplice: Boolean(feats.hasSidePanelSplice),
-          hasColorBlockTorso: Boolean(feats.hasColorBlockTorso),
-          hasPlacketContrast: Boolean(feats.hasPlacketContrast),
-        }
-      : localResult.garmentFeatures;
 
     const masterRecommendation = normalizedFeatures
       ? recommendMasterPattern({

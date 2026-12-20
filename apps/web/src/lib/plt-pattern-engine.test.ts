@@ -524,3 +524,35 @@ test("15. mergePltSizeGradings merges L-XL and 2XL files into unified template s
   assert.deepEqual(merged.templates[0].sizes, ["L", "XL", "2XL"]);
   assert.equal(merged.pieces.length, 3);
 });
+
+test("16. analyzeGarmentPixelGrid keeps TAY in Vải Chính when sleeve matches body color even if cuff edge contrasts", () => {
+  // Áo thun trắng (toàn bộ thân + tay trắng) chỉ có dải bo cửa tay xám mỏng ở mép dưới tay (y = 50..55)
+  const w = 120;
+  const h = 120;
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      buf[idx + 3] = 255;
+      // Nền xám đậm ngoài biên để tách áo trắng ở giữa
+      if (x < 16 || x > 104 || y < 12 || y > 108) {
+        buf[idx] = 90; buf[idx + 1] = 95; buf[idx + 2] = 100;
+        continue;
+      }
+      // Bo cửa tay xám chỉ ở dải mỏng y = 50..56 hai bên tay
+      if (y >= 50 && y <= 56 && (x < 32 || x > 88)) {
+        buf[idx] = 85; buf[idx + 1] = 88; buf[idx + 2] = 92;
+        continue;
+      }
+      // Thân & toàn bộ ống tay màu trắng đồng nhất
+      buf[idx] = 246; buf[idx + 1] = 246; buf[idx + 2] = 246;
+    }
+  }
+  const templates = [
+    { pieceName: "BO TRON MAU TT", category: "than_truoc" as const, defaultGroup: "chinh" as const, defaultMultiplier: 1, sizes: ["L"], piecesBySize: { L: buildRectPiece("BO TRON MAU TT", "L", 68, 50) }, samplePiece: buildRectPiece("BO TRON MAU TT", "L", 68, 50) },
+    { pieceName: "BO TRON MAU TAY", category: "tay" as const, defaultGroup: "chinh" as const, defaultMultiplier: 2, sizes: ["L"], piecesBySize: { L: buildRectPiece("BO TRON MAU TAY", "L", 44, 22) }, samplePiece: buildRectPiece("BO TRON MAU TAY", "L", 44, 22) },
+  ];
+  const res = analyzeGarmentPixelGrid(buf, w, h, templates, [], "ao-thun-trang-co-tron.jpg");
+  assert.equal(res.garmentFeatures?.hasContrastSleeve, false);
+  assert.equal(res.assignments.find((a) => a.pieceName === "BO TRON MAU TAY")?.group, "chinh");
+});
