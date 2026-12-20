@@ -120,6 +120,7 @@ export default function RapSoDoPltPage() {
   const [maxTableLengthCm, setMaxTableLengthCm] = useState<number>(1200);
   const [tableBatchMode, setTableBatchMode] = useState<"auto" | "manual">("auto");
   const [manualMultiplier, setManualMultiplier] = useState<number>(2);
+  const [allowAux90Deg, setAllowAux90Deg] = useState<boolean>(false);
   const [isNestingRunning, setIsNestingRunning] = useState<boolean>(false);
   const [sizeQuantities, setSizeQuantities] = useState<Record<string, number>>({});
   const [pieceConfigs, setPieceConfigs] = useState<Record<string, PieceConfigState>>({});
@@ -177,11 +178,11 @@ export default function RapSoDoPltPage() {
       setLoadedFileNames([fileName]);
       setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
 
-      // Khởi tạo số lượng size mặc định = 1 cho các size có trong file
+      // Khởi tạo số lượng size theo header MODEL:SZ/QTY của file .PLT gốc (hoặc = 1 mặc định)
       const allSizes = Array.from(new Set(parsed.templates.flatMap((t) => t.sizes)));
       const nextQty: Record<string, number> = {};
       allSizes.forEach((s) => {
-        nextQty[s] = 1;
+        nextQty[s] = parsed.header.sizeQuantities[s] || 1;
       });
       setSizeQuantities(nextQty);
       setPreviewSize(allSizes[0] || "L");
@@ -546,6 +547,7 @@ export default function RapSoDoPltPage() {
               totalSpInMarker,
               gapMm: DEFAULT_NESTING_GAP_MM,
               allowedRotations: ALLOWED_NESTING_ROTATIONS,
+              allowAux90Deg,
               cmPerKg,
               maxTableLengthCm,
               maxMultiplier: 4,
@@ -562,6 +564,7 @@ export default function RapSoDoPltPage() {
               totalSpInMarker: totalSpInMarker * batchMult,
               gapMm: DEFAULT_NESTING_GAP_MM,
               allowedRotations: ALLOWED_NESTING_ROTATIONS,
+              allowAux90Deg,
               cmPerKg,
             });
             candMap[groupKey] = [
@@ -856,6 +859,17 @@ export default function RapSoDoPltPage() {
                   Hệ thống tự thử ×1, ×2, ×3, ×4 trong giới hạn bàn {maxTableLengthCm} cm và giữ phương án cho hiệu suất U% cao nhất.
                 </div>
               )}
+              <label className="flex items-start gap-2 pt-1 border-t border-emerald-200/70 text-[10.5px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowAux90Deg}
+                  onChange={(e) => setAllowAux90Deg(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-emerald-600"
+                />
+                <span>
+                  Cho phép <strong>Lưng quần (Q LUNG) / Cổ / Nẹp dải phụ</strong> xoay đứng 90°/270° (giống Optitex đạt 90%+, thân &amp; tay chính vẫn khóa 0°/180°)
+                </span>
+              </label>
             </div>
 
             {parsedPlt && (
