@@ -50,6 +50,7 @@ import {
   type EdgeAnalysisPayload,
   type GarmentPhotoAnalysisResult,
 } from "@/lib/garment-photo-analyzer";
+import type { PltWorkerJobItem, PltWorkerResponse } from "@/workers/plt-nesting.worker";
 import { CadPieceViewport } from "@/components/plt/CadPieceViewport";
 
 const STORAGE_LIBRARY_KEY = "mimin_plt_pattern_library_v1";
@@ -151,7 +152,9 @@ export default function RapSoDoPltPage() {
   const [tableBatchMode, setTableBatchMode] = useState<"auto" | "manual">("auto");
   const [manualMultiplier, setManualMultiplier] = useState<number>(2);
   const [allowAux90Deg, setAllowAux90Deg] = useState<boolean>(true);
+  const [allowSleeve90Deg, setAllowSleeve90Deg] = useState<boolean>(false);
   const [isNestingRunning, setIsNestingRunning] = useState<boolean>(false);
+  const [nestingProgressLabel, setNestingProgressLabel] = useState<string>("");
   const [sizeQuantities, setSizeQuantities] = useState<Record<string, number>>({});
   const [pieceConfigs, setPieceConfigs] = useState<Record<string, PieceConfigState>>({});
   const [spliceRules, setSpliceRules] = useState<PatternSpliceRule[]>([]);
@@ -638,7 +641,8 @@ export default function RapSoDoPltPage() {
     [sizeQuantities]
   );
 
-  // Chạy giác sơ đồ tự động: hỗ trợ tối ưu nhân bản nhiều áo (×1→×4) để tăng mật độ vải >90% và tiết kiệm định mức
+  // Chạy giác sơ đồ tự động qua Web Worker nền (không đơ giao diện):
+  // tối ưu nhân bản nhiều áo (×1→×4) + Column-Mix + Simulated Annealing
   const handleRunAutoNesting = () => {
     if (!parsedPlt) {
       toast.error("Vui lòng upload file .PLT rập gốc trước.");
@@ -649,104 +653,164 @@ export default function RapSoDoPltPage() {
       return;
     }
 
-    setIsNestingRunning(true);
-    window.setTimeout(() => {
-      try {
-        const byGroup: Record<FabricColorGroup, NestingPieceInput[]> = {
-          chinh: [],
-          phoi1: [],
-          phoi2: [],
-        };
+    const byGroup: Record<FabricColorGroup, NestingPieceInput[]> = {
+      chinh: [],
+      phoi1: [],
+      phoi2: [],
+    };
 
-        for (const tpl of parsedPlt.templates) {
-          const cfg = pieceConfigs[tpl.pieceName];
-          if (cfg && !cfg.enabled) continue;
-          const mult = Math.max(1, cfg?.multiplier || 1);
-          const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
+    for (const tpl of parsedPlt.templates) {
+      const cfg = pieceConfigs[tpl.pieceName];
+      if (cfg && !cfg.enabled) continue;
+      const mult = Math.max(1, cfg?.multiplier || 1);
+      const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
 
-          for (const [sz, qtyRaw] of Object.entries(sizeQuantities)) {
-            const qty = Math.max(0, Math.round(Number(qtyRaw) || 0));
-            if (qty <= 0) continue;
-            const basePiece = tpl.piecesBySize[sz];
-            if (!basePiece) continue;
+      for (const [sz, qtyRaw] of Object.entries(sizeQuantities)) {
+        const qty = Math.max(0, Math.round(Number(qtyRaw) || 0));
+        if (qty <= 0) continue;
+        const basePiece = tpl.piecesBySize[sz];
+        if (!basePiece) continue;
 
-            if (rule) {
-              const { partA, partB } = splitPieceWithSeamAllowance(basePiece, rule);
-              if (partA) byGroup[rule.partAGroup].push({ templatePiece: partA, quantity: qty * mult, colorGroup: rule.partAGroup });
-              if (partB) byGroup[rule.partBGroup].push({ templatePiece: partB, quantity: qty * mult, colorGroup: rule.partBGroup });
-            } else {
-              const g = cfg?.group || tpl.defaultGroup;
-              byGroup[g].push({ templatePiece: basePiece, quantity: qty * mult, colorGroup: g });
-            }
-          }
+        if (rule) {
+          const { partA, partB } = splitPieceWithSeamAllowance(basePiece, rule);
+          if (partA) byGroup[rule.partAGroup].push({ templatePiece: partA, quantity: qty * mult, colorGroup: rule.partAGroup });
+          if (partB) byGroup[rule.partBGroup].push({ templatePiece: partB, quantity: qty * mult, colorGroup: rule.partBGroup });
+        } else {
+          const g = cfg?.group || tpl.defaultGroup;
+          byGroup[g].push({ templatePiece: basePiece, quantity: qty * mult, colorGroup: g });
         }
+      }
+    }
 
-        const baseMarkerTitle = (parsedPlt.header.markerName || "MIMIN-AUTO").replace(/\s+/g, "-");
+    const baseMarkerTitle = (parsedPlt.header.markerName || "MIMIN-AUTO").replace(/\s+/g, "-");
+    const jobs: PltWorkerJobItem[] = [];
+    for (const groupKey of ["chinh", "phoi1", "phoi2"] as FabricColorGroup[]) {
+      const groupItems = byGroup[groupKey];
+      if (groupItems.length === 0) continue;
+      const vaiSku = selectedSkuByGroup[groupKey];
+      const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
+      const suffix = groupKey === "chinh" ? "CHINH" : groupKey === "phoi1" ? "PHOI-1" : "PHOI-2";
+      const colorTag = vaiObj ? `-${vaiObj.maVT}` : "";
+      const markerPrefix = `MK:${baseMarkerTitle}-${suffix}${colorTag}`;
+      const batchMult = Math.max(1, Math.min(6, manualMultiplier));
+
+      jobs.push({
+        groupKey,
+        groupLabel: COLOR_GROUP_META[groupKey].label,
+        mode: tableBatchMode,
+        groupItems:
+          tableBatchMode === "auto"
+            ? groupItems
+            : groupItems.map((it) => ({ ...it, quantity: it.quantity * batchMult })),
+        options: {
+          colorGroup: groupKey,
+          markerName: tableBatchMode === "auto" ? markerPrefix : `${markerPrefix}-X${batchMult}`,
+          fabricWidthCm,
+          totalSpInMarker: tableBatchMode === "auto" ? totalSpInMarker : totalSpInMarker * batchMult,
+          gapMm: DEFAULT_NESTING_GAP_MM,
+          allowedRotations: ALLOWED_NESTING_ROTATIONS,
+          allowAux90Deg,
+          allowSleeve90Deg,
+          cmPerKg,
+          maxTableLengthCm,
+          maxMultiplier: 4,
+        },
+      });
+    }
+
+    if (jobs.length === 0) {
+      toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
+      return;
+    }
+
+    const finishNesting = (
+      results: NestedMarkerResult[],
+      candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>>
+    ) => {
+      if (results.length === 0) {
+        toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
+        return;
+      }
+      setMultiCandidatesByGroup(candMap);
+      setNestedMarkers(results);
+      setActiveRightTab("markers");
+      toast.success(`Đã giác xong ${results.length} bàn sơ đồ (.PLT) tối ưu mật độ!`);
+    };
+
+    const runInlineFallback = () => {
+      try {
         const results: NestedMarkerResult[] = [];
         const candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>> = {};
-
-        for (const groupKey of ["chinh", "phoi1", "phoi2"] as FabricColorGroup[]) {
-          const groupItems = byGroup[groupKey];
-          if (groupItems.length === 0) continue;
-          const vaiSku = selectedSkuByGroup[groupKey];
-          const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
-          const suffix = groupKey === "chinh" ? "CHINH" : groupKey === "phoi1" ? "PHOI-1" : "PHOI-2";
-          const colorTag = vaiObj ? `-${vaiObj.maVT}` : "";
-          const markerPrefix = `MK:${baseMarkerTitle}-${suffix}${colorTag}`;
-
-          if (tableBatchMode === "auto") {
-            const opt = optimizeMultiGarmentMarker(groupItems, {
-              colorGroup: groupKey,
-              markerName: markerPrefix,
-              fabricWidthCm,
-              totalSpInMarker,
-              gapMm: DEFAULT_NESTING_GAP_MM,
-              allowedRotations: ALLOWED_NESTING_ROTATIONS,
-              allowAux90Deg,
-              cmPerKg,
-              maxTableLengthCm,
-              maxMultiplier: 4,
-            });
-            candMap[groupKey] = opt.candidates;
+        for (const job of jobs) {
+          if (job.mode === "auto") {
+            const opt = optimizeMultiGarmentMarker(job.groupItems, job.options);
+            candMap[job.groupKey] = opt.candidates;
             results.push(opt.best.result);
           } else {
-            const batchMult = Math.max(1, Math.min(6, manualMultiplier));
-            const scaledItems = groupItems.map((it) => ({ ...it, quantity: it.quantity * batchMult }));
-            const res = autoNestMarker(scaledItems, {
-              colorGroup: groupKey,
-              markerName: `${markerPrefix}-X${batchMult}`,
-              fabricWidthCm,
-              totalSpInMarker: totalSpInMarker * batchMult,
-              gapMm: DEFAULT_NESTING_GAP_MM,
-              allowedRotations: ALLOWED_NESTING_ROTATIONS,
-              allowAux90Deg,
-              cmPerKg,
-            });
-            candMap[groupKey] = [
+            const res = autoNestMarker(job.groupItems, job.options);
+            candMap[job.groupKey] = [
               {
-                multiplier: batchMult,
-                totalSp: totalSpInMarker * batchMult,
+                multiplier: 1,
+                totalSp: job.options.totalSpInMarker,
                 result: res,
-                fitsMaxTableLength: res.lengthCm <= maxTableLengthCm,
+                fitsMaxTableLength: res.lengthCm <= job.options.maxTableLengthCm,
               },
             ];
             results.push(res);
           }
         }
-
-        if (results.length === 0) {
-          toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
-          return;
-        }
-
-        setMultiCandidatesByGroup(candMap);
-        setNestedMarkers(results);
-        setActiveRightTab("markers");
-        toast.success(`Đã giác xong ${results.length} bàn sơ đồ (.PLT) tối ưu mật độ (0°/180° & 0mm)!`);
+        finishNesting(results, candMap);
       } finally {
         setIsNestingRunning(false);
+        setNestingProgressLabel("");
       }
-    }, 30);
+    };
+
+    setIsNestingRunning(true);
+    setNestingProgressLabel("Đang khởi chạy tối ưu hóa đa chiến lược...");
+
+    if (typeof Worker !== "undefined") {
+      try {
+        const worker = new Worker(new URL("@/workers/plt-nesting.worker.ts", import.meta.url));
+        const guardTimer = window.setTimeout(() => {
+          worker.terminate();
+          setIsNestingRunning(false);
+          setNestingProgressLabel("");
+          toast.error("Quá thời gian giác sơ đồ, anh giảm số lượng size/bội số thử lại nhé.");
+        }, 45000);
+
+        worker.onmessage = (ev: MessageEvent<PltWorkerResponse>) => {
+          const msg = ev.data;
+          if (!msg) return;
+          if (msg.type === "progress") {
+            setNestingProgressLabel(msg.label);
+            return;
+          }
+          window.clearTimeout(guardTimer);
+          worker.terminate();
+          setIsNestingRunning(false);
+          setNestingProgressLabel("");
+          if (msg.type === "done") {
+            finishNesting(msg.results, msg.candMap);
+          } else {
+            toast.error(msg.message);
+          }
+        };
+
+        worker.onerror = () => {
+          window.clearTimeout(guardTimer);
+          worker.terminate();
+          runInlineFallback();
+        };
+
+        worker.postMessage({ jobs });
+        return;
+      } catch {
+        // Fallback nếu môi trường không cho spawn Worker
+      }
+    }
+
+    window.setTimeout(runInlineFallback, 30);
   };
 
   return (
@@ -1064,6 +1128,17 @@ export default function RapSoDoPltPage() {
                 />
                 <span>
                   Cho phép <strong>Lưng quần (Q LUNG) / Cổ / Nẹp dải phụ</strong> xoay đứng 90°/270° (giống Optitex đạt 90%+, thân &amp; tay chính vẫn khóa 0°/180°)
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-[10.5px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowSleeve90Deg}
+                  onChange={(e) => setAllowSleeve90Deg(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-emerald-600"
+                />
+                <span>
+                  Cho phép <strong>Tay áo (TAY)</strong> xoay đứng 90°/270° khi cần lấp kín khe dọc giữa các thân (dùng cho vải trơn/pique không kén chiều)
                 </span>
               </label>
             </div>
@@ -1503,7 +1578,7 @@ export default function RapSoDoPltPage() {
                 className="w-full py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 disabled:opacity-60 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 text-amber-200" />
-                {isNestingRunning ? "Đang tối ưu nhiều áo trên sơ đồ..." : "Tự Động Tách Rập & Giác Sơ Đồ Xuất .PLT"}
+                {isNestingRunning ? (nestingProgressLabel || "Đang tối ưu nhiều áo trên sơ đồ...") : "Tự Động Tách Rập & Giác Sơ Đồ Xuất .PLT"}
               </button>
             </div>
           )}

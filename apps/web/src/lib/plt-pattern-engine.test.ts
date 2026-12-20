@@ -556,3 +556,28 @@ test("16. analyzeGarmentPixelGrid keeps TAY in Vải Chính when sleeve matches 
   assert.equal(res.garmentFeatures?.hasContrastSleeve, false);
   assert.equal(res.assignments.find((a) => a.pieceName === "BO TRON MAU TAY")?.group, "chinh");
 });
+
+test("17. allowSleeve90Deg permits vertical sleeve rotation while locking torso panels at 0/180", () => {
+  const torso = { ...buildRectPiece("MAU-TT", "L", 70, 56), category: "than_truoc" as const };
+  const sleeve = { ...buildRectPiece("MAU-TAY", "L", 44, 22), category: "tay" as const };
+  const res = autoNestMarker(
+    [
+      { templatePiece: torso, quantity: 3, colorGroup: "chinh" },
+      { templatePiece: sleeve, quantity: 4, colorGroup: "chinh" },
+    ],
+    {
+      colorGroup: "chinh",
+      markerName: "MK:SLEEVE90-TEST",
+      fabricWidthCm: 182,
+      totalSpInMarker: 2,
+      allowAux90Deg: true,
+      allowSleeve90Deg: true,
+    }
+  );
+  assert.equal(res.totalPieces, 7);
+  for (const placed of res.placedPieces) {
+    if (placed.piece.category === "than_truoc") {
+      assert.ok(placed.rotationDeg === 0 || placed.rotationDeg === 180);
+    }
+  }
+});
