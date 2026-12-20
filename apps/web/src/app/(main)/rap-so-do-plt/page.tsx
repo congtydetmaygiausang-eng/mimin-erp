@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getAllInventory, syncInventoryWithSupabase } from "@/lib/inventory-engine";
+import { supabase } from "@/lib/supabase/client";
 import type { KhoVai } from "@/lib/data/real-data";
 import {
   ALLOWED_NESTING_ROTATIONS,
@@ -40,6 +41,7 @@ import {
 } from "@/lib/plt-pattern-engine";
 import {
   analyzeGarmentPhotoFile,
+  type EdgeAnalysisPayload,
   type GarmentPhotoAnalysisResult,
 } from "@/lib/garment-photo-analyzer";
 
@@ -202,6 +204,9 @@ export default function RapSoDoPltPage() {
       toast.success(
         `Đã đọc ${parsed.pieces.length} mảnh (${parsed.templates.length} chi tiết) từ "${fileName}"`
       );
+      if (photoDataUrl) {
+        void runPhotoAnalysis(photoDataUrl, parsed.templates, nextCfg);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Lỗi đọc file .PLT");
     }
@@ -316,6 +321,65 @@ export default function RapSoDoPltPage() {
     }
   };
 
+  const runPhotoAnalysis = async (
+    dataUrl: string,
+    templates: PltParsedFile["templates"],
+    baseConfigs?: Record<string, PieceConfigState>
+  ) => {
+    setIsAnalyzingPhoto(true);
+    try {
+      const res = await analyzeGarmentPhotoFile(dataUrl, templates, khoVai, {
+        invokeEdge: supabase
+          ? async (body) => {
+              const { data, error } = await supabase.functions.invoke<EdgeAnalysisPayload>(
+                "analyze-garment-photo",
+                { body }
+              );
+              if (error) return null;
+              return data ?? null;
+            }
+          : undefined,
+      });
+      setPhotoAnalysis(res);
+      setPieceConfigs((prev) => {
+        const seed = baseConfigs ? { ...baseConfigs } : { ...prev };
+        for (const a of res.assignments) {
+          if (seed[a.pieceName]) {
+            seed[a.pieceName] = {
+              ...seed[a.pieceName],
+              group: a.group,
+              enabled: a.included,
+            };
+          }
+        }
+        return seed;
+      });
+      setSpliceRules(res.suggestedSpliceRules);
+      setSelectedSkuByGroup({
+        chinh: res.colors[0]?.matchedKhoVai?.maVT || "",
+        phoi1: res.colors[1]?.matchedKhoVai?.maVT || "",
+        phoi2: res.colors[2]?.matchedKhoVai?.maVT || "",
+      });
+      const keptCount = res.assignments.filter((a) => a.included).length;
+      const excludedCount = res.assignments.length - keptCount;
+      const modeLabel =
+        res.method === "openai-vision"
+          ? "AI Vision (OpenAI)"
+          : res.method === "gemini-vision"
+            ? "AI Vision (Gemini)"
+            : "Nhận diện cục bộ";
+      toast.success(
+        excludedCount > 0
+          ? `${modeLabel}: giữ ${keptCount} mảnh cần cắt, tự bỏ ${excludedCount} mảnh phối thừa không có trên ảnh.`
+          : `${modeLabel}: đã đối chiếu ${keptCount} chi tiết và gợi ý màu Kho Vải.`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không phân tích được ảnh mẫu");
+    } finally {
+      setIsAnalyzingPhoto(false);
+    }
+  };
+
   const handleUploadPhoto = async (file?: File) => {
     if (!file) return;
     const reader = new FileReader();
@@ -327,50 +391,14 @@ export default function RapSoDoPltPage() {
         toast.info("Đã tải ảnh mẫu. Anh nạp thêm file .PLT rập gốc để AI đối chiếu mảnh rập nhé!");
         return;
       }
-      setIsAnalyzingPhoto(true);
-      try {
-        const res = await analyzeGarmentPhotoFile(dataUrl, parsedPlt.templates, khoVai);
-        setPhotoAnalysis(res);
-        // Áp dụng gợi ý vào cấu hình mảnh & màu kho
-        setPieceConfigs((prev) => {
-          const next = { ...prev };
-          for (const a of res.assignments) {
-            if (next[a.pieceName]) {
-              next[a.pieceName] = { ...next[a.pieceName], group: a.group };
-            }
-          }
-          return next;
-        });
-        if (res.suggestedSpliceRules.length > 0) {
-          setSpliceRules(res.suggestedSpliceRules);
-        }
-        setSelectedSkuByGroup({
-          chinh: res.colors[0]?.matchedKhoVai?.maVT || "",
-          phoi1: res.colors[1]?.matchedKhoVai?.maVT || "",
-          phoi2: res.colors[2]?.matchedKhoVai?.maVT || "",
-        });
-        toast.success("AI đã phân tích mẫu áo và gợi ý tách màu theo rập gốc!");
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Không phân tích được ảnh mẫu");
-      } finally {
-        setIsAnalyzingPhoto(false);
-      }
+      await runPhotoAnalysis(dataUrl, parsedPlt.templates);
     };
     reader.readAsDataURL(file);
   };
 
   const handleReAnalyzePhoto = async () => {
     if (!photoDataUrl || !parsedPlt) return;
-    setIsAnalyzingPhoto(true);
-    try {
-      const res = await analyzeGarmentPhotoFile(photoDataUrl, parsedPlt.templates, khoVai);
-      setPhotoAnalysis(res);
-      toast.success("Đã phân tích lại ảnh mẫu theo rập gốc!");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Lỗi phân tích ảnh");
-    } finally {
-      setIsAnalyzingPhoto(false);
-    }
+    await runPhotoAnalysis(photoDataUrl, parsedPlt.templates);
   };
 
   const handleAddSpliceRule = () => {
@@ -896,10 +924,39 @@ export default function RapSoDoPltPage() {
               <div className="sm:col-span-2 space-y-2">
                 {photoAnalysis ? (
                   <div className="text-[11.5px] rounded-xl bg-amber-50/80 border border-amber-200 p-2.5 text-amber-900 space-y-1.5">
-                    <div className="font-bold flex items-center gap-1">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                      {photoAnalysis.summary}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                          photoAnalysis.method === "gemini-vision" || photoAnalysis.method === "openai-vision"
+                            ? "bg-emerald-600 text-white border-emerald-700"
+                            : "bg-white text-amber-800 border-amber-300"
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        {photoAnalysis.method === "openai-vision"
+                          ? "AI Vision (OpenAI GPT-4o)"
+                          : photoAnalysis.method === "gemini-vision"
+                            ? "AI Vision (Gemini)"
+                            : "Nhận diện cục bộ (lọc nền & cổ)"}
+                      </span>
+                      {photoAnalysis.assignments.length > 0 && (
+                        <span className="text-[10.5px] font-bold text-teal-800">
+                          Giữ {photoAnalysis.assignments.filter((a) => a.included).length}/
+                          {photoAnalysis.assignments.length} mảnh rập
+                        </span>
+                      )}
                     </div>
+                    {photoAnalysis.detectedStyle && (
+                      <div className="text-[11px] font-black text-slate-900">
+                        Phom: {photoAnalysis.detectedStyle}
+                      </div>
+                    )}
+                    <div className="font-medium text-amber-900">{photoAnalysis.summary}</div>
+                    {photoAnalysis.missingAiKey && (
+                      <div className="text-[10px] text-amber-700">
+                        * Đang dùng nhận diện cục bộ vì Supabase chưa gắn secret GEMINI_API_KEY cho Edge Function analyze-garment-photo.
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
                       {photoAnalysis.colors.map((c, idx) => (
                         <span
@@ -1079,6 +1136,28 @@ export default function RapSoDoPltPage() {
               </div>
 
               {/* Danh sách tất cả chi tiết rập trong file .PLT */}
+              {photoAnalysis && (
+                <div className="flex items-center justify-between text-[11px] bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">
+                    Đang bật {Object.values(pieceConfigs).filter((c) => c.enabled).length}/{parsedPlt.templates.length} mảnh theo ảnh mẫu
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPieceConfigs((prev) => {
+                        const next = { ...prev };
+                        for (const k of Object.keys(next)) {
+                          next[k] = { ...next[k], enabled: true };
+                        }
+                        return next;
+                      })
+                    }
+                    className="text-teal-700 hover:underline font-bold cursor-pointer"
+                  >
+                    Bật lại toàn bộ mảnh
+                  </button>
+                </div>
+              )}
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
                 {parsedPlt.templates.map((tpl) => {
                   const cfg = pieceConfigs[tpl.pieceName] || {
@@ -1087,11 +1166,12 @@ export default function RapSoDoPltPage() {
                     multiplier: 1,
                   };
                   const hasSplit = spliceRules.some((r) => r.targetPieceName === tpl.pieceName);
+                  const aiSuggestion = photoAnalysis?.assignments.find((a) => a.pieceName === tpl.pieceName);
                   return (
                     <div
                       key={tpl.pieceName}
                       className={`p-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
-                        !cfg.enabled ? "opacity-45 bg-slate-50" : ""
+                        !cfg.enabled ? "opacity-50 bg-slate-50 dark:bg-slate-800/40" : ""
                       }`}
                     >
                       <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
@@ -1107,12 +1187,23 @@ export default function RapSoDoPltPage() {
                           className="rounded border-slate-300 text-teal-600"
                         />
                         <div className="min-w-0">
-                          <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                            {tpl.pieceName}
+                          <div className="font-bold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
+                            <span className="truncate">{tpl.pieceName}</span>
+                            {aiSuggestion?.isTrimOnly && (
+                              <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
+                                Bo dệt
+                              </span>
+                            )}
+                            {!cfg.enabled && (
+                              <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-slate-200 text-slate-600 shrink-0">
+                                Bỏ theo mẫu
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[10px] text-slate-500">
+                          <div className="text-[10px] text-slate-500 truncate">
                             {tpl.sizes.join(", ")} · {tpl.samplePiece.widthCm}×{tpl.samplePiece.heightCm} cm
                             {hasSplit ? " · Đã tách cắt +0.7cm" : ""}
+                            {aiSuggestion ? ` · ${aiSuggestion.reason}` : ""}
                           </div>
                         </div>
                       </label>

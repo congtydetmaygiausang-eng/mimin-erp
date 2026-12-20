@@ -238,3 +238,53 @@ test("6. optimizeMultiGarmentMarker searches x1..x3 within maxTableLengthCm and 
   assert.ok(opt.best.result.utilizationPct >= opt.candidates[0].result.utilizationPct - 0.1);
   assert.equal(opt.best.result.totalPieces, 5 * opt.best.multiplier);
 });
+
+test("7. analyzeGarmentPixelGrid filters gray/white wall background, avoids false collar cut, and auto-excludes unused splice pieces on solid polo", () => {
+  const w = 120;
+  const h = 120;
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      buf[idx + 3] = 255;
+      // Nền tường hai tông (trắng ở nửa trái, xám ở nửa phải)
+      const isLeftWall = x < 24 || (x > 96);
+      const isBottomWall = y > 106;
+      const isTopHangerBg = y < 14;
+      if (isLeftWall || isBottomWall || isTopHangerBg) {
+        const v = x < 60 ? 242 : 168;
+        buf[idx] = v; buf[idx + 1] = v; buf[idx + 2] = v;
+        continue;
+      }
+      // Vùng cổ bo màu trắng kem ở 14%..20% chiều cao giữa áo
+      if (y >= 14 && y <= 23 && x >= 46 && x <= 74) {
+        buf[idx] = 232; buf[idx + 1] = 224; buf[idx + 2] = 205;
+        continue;
+      }
+      // Bo tay mảnh ở mép dưới vùng tay (y 48..54)
+      if (y >= 48 && y <= 54 && (x < 34 || x > 86)) {
+        buf[idx] = 232; buf[idx + 1] = 224; buf[idx + 2] = 205;
+        continue;
+      }
+      // Toàn bộ thân & tay đều xanh rêu đậm đồng nhất (không rã thân, không phối sườn)
+      buf[idx] = 26; buf[idx + 1] = 52; buf[idx + 2] = 36;
+    }
+  }
+
+  const templates = [
+    { pieceName: "TT-CHINH", category: "than_truoc" as const, defaultGroup: "chinh" as const, defaultMultiplier: 1, sizes: ["L"], piecesBySize: { L: buildRectPiece("TT-CHINH", "L", 68, 50) }, samplePiece: buildRectPiece("TT-CHINH", "L", 68, 50) },
+    { pieceName: "TT-SUON", category: "suon_phoi" as const, defaultGroup: "phoi1" as const, defaultMultiplier: 2, sizes: ["L"], piecesBySize: { L: buildRectPiece("TT-SUON", "L", 60, 20) }, samplePiece: buildRectPiece("TT-SUON", "L", 60, 20) },
+    { pieceName: "TAY-CHINH", category: "tay" as const, defaultGroup: "chinh" as const, defaultMultiplier: 2, sizes: ["L"], piecesBySize: { L: buildRectPiece("TAY-CHINH", "L", 34, 19) }, samplePiece: buildRectPiece("TAY-CHINH", "L", 34, 19) },
+    { pieceName: "TAY-PHOI", category: "tay" as const, defaultGroup: "phoi1" as const, defaultMultiplier: 2, sizes: ["L"], piecesBySize: { L: buildRectPiece("TAY-PHOI", "L", 34, 6) }, samplePiece: buildRectPiece("TAY-PHOI", "L", 34, 6) },
+    { pieceName: "CO-AO", category: "co_tru" as const, defaultGroup: "chinh" as const, defaultMultiplier: 1, sizes: ["L"], piecesBySize: { L: buildRectPiece("CO-AO", "L", 40, 6) }, samplePiece: buildRectPiece("CO-AO", "L", 40, 6) },
+  ];
+
+  const res = analyzeGarmentPixelGrid(buf, w, h, templates, []);
+  assert.equal(res.suggestedSpliceRules.length, 0, "Không được tự bịa đường cắt ngang thân từ bo cổ");
+  assert.equal(res.assignments.find((a) => a.pieceName === "TT-CHINH")?.included, true);
+  assert.equal(res.assignments.find((a) => a.pieceName === "TT-CHINH")?.group, "chinh");
+  assert.equal(res.assignments.find((a) => a.pieceName === "TAY-CHINH")?.group, "chinh");
+  assert.equal(res.assignments.find((a) => a.pieceName === "TT-SUON")?.included, false);
+  assert.equal(res.assignments.find((a) => a.pieceName === "TAY-PHOI")?.included, false);
+  assert.equal(res.assignments.find((a) => a.pieceName === "CO-AO")?.isTrimOnly, true);
+});
