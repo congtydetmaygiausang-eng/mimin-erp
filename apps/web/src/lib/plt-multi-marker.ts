@@ -1,4 +1,5 @@
 import type { KhoVai } from "./data/real-data";
+import type { GarmentPhotoAnalysisResult } from "./garment-photo-analyzer";
 import {
   splitPieceWithSeamAllowance,
   type FabricColorGroup,
@@ -35,6 +36,9 @@ export interface PltModelSlot {
   spliceRules: PatternSpliceRule[];
   skuByGroup: Record<FabricColorGroup, string>;
   targetTableByGroup: Record<FabricColorGroup, BucketTargetKey>;
+  photoDataUrl?: string;
+  photoFileName?: string;
+  photoAnalysis?: GarmentPhotoAnalysisResult | null;
 }
 
 export interface BucketBatchOverride {
