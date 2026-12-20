@@ -293,3 +293,116 @@ test("7. analyzeGarmentPixelGrid filters gray/white wall background, avoids fals
   assert.equal(res.assignments.find((a) => a.pieceName === "TAY-PHOI")?.included, false);
   assert.equal(res.assignments.find((a) => a.pieceName === "CO-AO")?.isTrimOnly, true);
 });
+
+test("8. parsePltFile normalizes 5X..7X sizes (5XL..7XL) and respects multi-SP header ratio (XL/2) for defaultMultiplier", () => {
+  const ETX = "\x03";
+  const rect = (x: number, y: number, w: number, h: number) =>
+    `PU${x},${y};PD${x + w},${y},${x + w},${y + h},${x},${y + h},${x},${y};`;
+
+  const plt = [
+    "IN;",
+    `PU249,0;LBMK:BIGSIZE-SET MODEL:SZ/QTY:BIGSIZE-SET:5X/2,7X/2${ETX}`,
+    `PU999,0;LBW=182.00CM L=2M 10.00CM U=89.00%${ETX}`,
+    "PU1374,0;PD85374,0,85374,72800,1374,72800,1374,0;",
+    // 2 TS cho 5X (tức 1 TS/áo) & 2 TS cho 7X
+    rect(2000, 2000, 24000, 20000),
+    `PU12000,12000;LBMAU-TS${ETX}PU12000,11600;LB5X${ETX}PU12000,11200;LBA${ETX}`,
+    rect(28000, 2000, 24000, 20000),
+    `PU38000,12000;LBMAU-TS${ETX}PU38000,11600;LB5X${ETX}PU38000,11200;LBB${ETX}`,
+    rect(2000, 26000, 25000, 21000),
+    `PU12000,36000;LBMAU-TS${ETX}PU12000,35600;LB7X${ETX}PU12000,35200;LBC${ETX}`,
+    rect(29000, 26000, 25000, 21000),
+    `PU39000,36000;LBMAU-TS${ETX}PU39000,35600;LB7X${ETX}PU39000,35200;LBD${ETX}`,
+    "PU;",
+  ].join("\r\n");
+
+  const parsed = parsePltFile(plt, "BIGSIZE-SET.PLT");
+  assert.equal(parsed.unlabelledCount, 0);
+  assert.equal(parsed.header.productsPerSize, 2);
+  assert.equal(parsed.header.sizeQuantities["5XL"], 2);
+  assert.equal(parsed.header.sizeQuantities["7XL"], 2);
+  assert.equal(parsed.templates.length, 1);
+  assert.deepEqual(parsed.templates[0].sizes, ["5XL", "7XL"]);
+  assert.equal(parsed.templates[0].defaultMultiplier, 1);
+});
+
+test("9. allowAux90Deg keeps main torso panels at 0/180 while rotating auxiliary waistband strips 90/270 cleanly", () => {
+  const torso = buildRectPiece("TINA-TS", "L", 70, 56);
+  const waistband = {
+    ...buildRectPiece("TINA-Q LUNG", "L", 85, 14),
+    category: "quan_lung" as const,
+  };
+  const items = [
+    { templatePiece: torso, quantity: 3, colorGroup: "chinh" as const },
+    { templatePiece: waistband, quantity: 3, colorGroup: "chinh" as const },
+  ];
+
+  const res = autoNestMarker(items, {
+    colorGroup: "chinh",
+    markerName: "MK:CORRIDOR-CHECK",
+    fabricWidthCm: 182,
+    totalSpInMarker: 3,
+    allowAux90Deg: true,
+  });
+
+  assert.equal(res.totalPieces, 6);
+  for (const placed of res.placedPieces) {
+    if (placed.piece.category === "than_truoc" || placed.piece.category === "than_sau") {
+      assert.ok(placed.rotationDeg === 0 || placed.rotationDeg === 180);
+    }
+    for (const pt of placed.placedPolygon) {
+      assert.ok(pt.y >= 0 && pt.y <= 182 * HPGL_UNITS_PER_CM);
+    }
+  }
+  const reparsed = parsePltFile(res.pltContent, "CORRIDOR.PLT");
+  assert.equal(reparsed.pieces.length, 6);
+});
+
+test("10. parsePltFile handles top-positioned MODEL headers, strips RECTANGLE noise labels, and splits inline trailing sizes", () => {
+  const ETX = "\x03";
+  const rect = (x: number, y: number, w: number, h: number) =>
+    `PU${x},${y};PD${x + w},${y},${x + w},${y + h},${x},${y + h},${x},${y};`;
+
+  const plt = [
+    "IN;",
+    "PU1374,0;PD85374,0,85374,72600,1374,72600,1374,0;",
+    `PU27618,71831;LBMK:ALONG-TEST W=181.50CM L=1M 20.00CM${ETX}`,
+    `PU27618,71400;LBMODEL:SZ/QTY:ALONG 05:L/2,XL/3${ETX}`,
+    rect(2000, 2000, 24000, 20000),
+    `PU12000,12000;LBALONG 05 CT4 XL${ETX}PU12000,11600;LBRECTANGLE${ETX}`,
+    rect(28000, 2000, 22000, 19000),
+    `PU38000,12000;LBALONG 05 CT4 L${ETX}PU38000,11600;LBRECTANGLE${ETX}`,
+    "PU;",
+  ].join("\r\n");
+
+  const parsed = parsePltFile(plt, "ALONG-TEST.PLT");
+  assert.equal(parsed.unlabelledCount, 0);
+  assert.equal(parsed.header.markerName, "ALONG-TEST");
+  assert.equal(parsed.header.sizeQuantities["L"], 2);
+  assert.equal(parsed.header.sizeQuantities["XL"], 3);
+  assert.equal(parsed.templates.length, 1);
+  assert.equal(parsed.templates[0].pieceName, "ALONG 05 CT4");
+  assert.deepEqual(parsed.templates[0].sizes, ["L", "XL"]);
+});
+
+test("11. parsePltFile extracts closed polygon from stroke with leading grainline spur (interior closure)", () => {
+  const ETX = "\x03";
+  // Bắt đầu từ tâm canh sợi (10000,10000) -> cạnh trái (0,10000) -> đi vòng kín quay lại (0,10000)
+  const spurPlusBody =
+    "PU10000,10000;PD0,10000,0,20000,28000,20000,28000,200,0,200,0,10000;";
+  const plt = [
+    "IN;",
+    `PU500,100;LBMK:ALONG-SPUR W=181.50CM L=1M 00.00CM${ETX}`,
+    spurPlusBody,
+    `PU14000,10500;LBALONG--01 TS${ETX}PU14000,9800;LB3X${ETX}`,
+    "PU;",
+  ].join("\r\n");
+
+  const parsed = parsePltFile(plt, "ALONG-SPUR.PLT");
+  assert.equal(parsed.pieces.length, 1);
+  assert.equal(parsed.unlabelledCount, 0);
+  assert.equal(parsed.pieces[0].pieceName, "ALONG--01 TS");
+  assert.equal(parsed.pieces[0].size, "3XL");
+  assert.ok(parsed.pieces[0].widthCm >= 69 && parsed.pieces[0].widthCm <= 71);
+  assert.ok(parsed.pieces[0].internals.length >= 1);
+});
