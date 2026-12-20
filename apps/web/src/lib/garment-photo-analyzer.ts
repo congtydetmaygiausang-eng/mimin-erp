@@ -14,6 +14,10 @@ import {
   type PatternSpliceRule,
   type PltPatternTemplate,
 } from "./plt-pattern-engine";
+import {
+  recommendMasterPattern,
+  type MasterRecommendation,
+} from "./plt-master-library";
 
 export type RgbColor = { r: number; g: number; b: number };
 
@@ -53,6 +57,7 @@ export interface GarmentPhotoAnalysisResult {
   suggestedSpliceRules: PatternSpliceRule[];
   detectedStyle?: string;
   garmentFeatures?: GarmentStructuralFeatures;
+  masterRecommendation?: MasterRecommendation;
   missingAiKey?: boolean;
   summary: string;
   method: "local-vision" | "gemini-vision" | "openai-vision";
@@ -226,7 +231,8 @@ export function analyzeGarmentPixelGrid(
   width: number,
   height: number,
   templates: PltPatternTemplate[],
-  khoVai: KhoVai[]
+  khoVai: KhoVai[],
+  fileNameHint?: string
 ): GarmentPhotoAnalysisResult {
   const getPx = (x: number, y: number): RgbColor => {
     const idx = (y * width + x) * 4;
@@ -529,16 +535,80 @@ export function analyzeGarmentPixelGrid(
     });
   }
 
+  // Suy luận loại sản phẩm (Áo lẻ vs Bộ Áo+Quần) và kiểu cổ (Trụ / Tròn / Khóa kéo) từ hình khối ảnh + tên file
+  const lowerHint = (fileNameHint || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase();
+
+  const foregroundCoverageIn = (x1Pct: number, x2Pct: number, y1Pct: number, y2Pct: number): number => {
+    const x1 = Math.max(0, Math.floor(minX + fgW * x1Pct));
+    const x2 = Math.min(width - 1, Math.floor(minX + fgW * x2Pct));
+    const y1 = Math.max(0, Math.floor(minY + fgH * y1Pct));
+    const y2 = Math.min(height - 1, Math.floor(minY + fgH * y2Pct));
+    let total = 0;
+    let on = 0;
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        total++;
+        if (fgMask[y * width + x]) on++;
+      }
+    }
+    return total > 0 ? on / total : 0;
+  };
+
+  const aspectTall = fgH / Math.max(1, fgW);
+  const bottomCenterCov = foregroundCoverageIn(0.46, 0.54, 0.72, 0.94);
+  const bottomLegLeftCov = foregroundCoverageIn(0.26, 0.40, 0.72, 0.94);
+  const bottomLegRightCov = foregroundCoverageIn(0.60, 0.74, 0.72, 0.94);
+  const hasTwoLegSplit = bottomCenterCov < 0.28 && bottomLegLeftCov > 0.45 && bottomLegRightCov > 0.45;
+  const sideGapCenterCov = foregroundCoverageIn(0.46, 0.54, 0.25, 0.80);
+  const hasSideBySideSet = fgW / Math.max(1, fgH) >= 1.35 && sideGapCenterCov < 0.22;
+
+  const isSetFromHint = /\b(bo|set|quan)\b/.test(lowerHint) && !/\bao\b/.test(lowerHint.replace(/\bbo\b/g, ""));
+  const isAoFromHint = /\b(ao|polo|thun|tee|t-shirt)\b/.test(lowerHint) && !/\b(bo|set|quan)\b/.test(lowerHint);
+  const detectedIsBo = isSetFromHint || (!isAoFromHint && (aspectTall >= 1.42 || hasTwoLegSplit || hasSideBySideSet));
+
+  const placketPts = sampleRegionPixels(0.46, 0.54, 0.14, 0.34);
+  const placketCol = dominantColorOf(placketPts);
+  const chestSideCol = upperChest || primaryColor;
+  const hasPlacketContrast = Boolean(placketCol && chestSideCol && colorDist(placketCol, chestSideCol) > 30);
+
+  const neckFillCenter = foregroundCoverageIn(0.43, 0.57, 0.02, 0.11);
+  const hasZipperHint = /\b(khoa|zip|keo)\b/.test(lowerHint);
+  const hasTronHint = /\b(tron|co tron|crew|round|t-shirt|tee)\b/.test(lowerHint);
+  const hasTruHint = /\b(tru|polo|co be)\b/.test(lowerHint);
+
+  let detectedCollar = "Cổ trụ / Polo";
+  if (hasZipperHint) {
+    detectedCollar = "Khóa kéo";
+  } else if (hasTronHint && !hasTruHint) {
+    detectedCollar = "Cổ tròn";
+  } else if (!hasTruHint && !hasPlacketContrast && !hasCollarTrim && neckFillCenter < 0.35) {
+    detectedCollar = "Cổ tròn";
+  }
+
   const features: GarmentStructuralFeatures = {
-    garmentType: templates.some((t) => t.category.startsWith("quan")) ? "Bộ / Quần" : "Áo Polo / Thun",
-    collarType: templates.some((t) => t.category === "co_tru") ? "Cổ trụ / Polo" : "Cổ tròn",
+    garmentType: detectedIsBo ? "Bộ / Quần" : "Áo Polo / Thun",
+    collarType: detectedCollar,
     hasCollarTrim,
     hasCuffTrim,
     hasContrastSleeve,
     hasSidePanelSplice,
     hasColorBlockTorso,
-    hasPlacketContrast: false,
+    hasPlacketContrast,
   };
+
+  const masterRecommendation = recommendMasterPattern({
+    garmentType: features.garmentType,
+    collarType: features.collarType,
+    hasColorBlockTorso: features.hasColorBlockTorso,
+    hasSidePanelSplice: features.hasSidePanelSplice,
+    hasContrastSleeve: features.hasContrastSleeve,
+    hasZipper: hasZipperHint,
+    fileNameHint,
+  });
 
   const partsDesc = [
     hasColorBlockTorso ? `Cúp ngang thân (~${bestCutPct}%)` : "Thân liền 1 màu",
@@ -552,8 +622,9 @@ export function analyzeGarmentPixelGrid(
     colors,
     assignments,
     suggestedSpliceRules,
-    detectedStyle: `${features.garmentType} · ${partsDesc.join(" · ")}`,
+    detectedStyle: `${features.garmentType} (${features.collarType}) · ${partsDesc.join(" · ")}`,
     garmentFeatures: features,
+    masterRecommendation,
     summary: `Nhận diện (${colors[0]?.labelVi || "1 màu"}): ${colorText || "1 màu chính"}. ${partsDesc.join(". ")}.`,
     method: "local-vision",
   };
@@ -640,11 +711,19 @@ export async function analyzeGarmentPhotoFile(
   templates: PltPatternTemplate[],
   khoVai: KhoVai[],
   options?: {
+    fileName?: string;
     invokeEdge?: (payload: Record<string, unknown>) => Promise<EdgeAnalysisPayload | null>;
   }
 ): Promise<GarmentPhotoAnalysisResult> {
   const { base64, mimeType, width, height, imageData } = await resizeDataUrlToBase64Jpeg(imageDataUrl);
-  const localResult = analyzeGarmentPixelGrid(imageData.data, width, height, templates, khoVai);
+  const localResult = analyzeGarmentPixelGrid(
+    imageData.data,
+    width,
+    height,
+    templates,
+    khoVai,
+    options?.fileName
+  );
 
   if (!options?.invokeEdge || !base64 || templates.length === 0) {
     return localResult;
@@ -776,12 +855,24 @@ export async function analyzeGarmentPhotoFile(
         }
       : localResult.garmentFeatures;
 
+    const masterRecommendation = normalizedFeatures
+      ? recommendMasterPattern({
+          garmentType: normalizedFeatures.garmentType,
+          collarType: normalizedFeatures.collarType,
+          hasColorBlockTorso: normalizedFeatures.hasColorBlockTorso,
+          hasSidePanelSplice: normalizedFeatures.hasSidePanelSplice,
+          hasContrastSleeve: normalizedFeatures.hasContrastSleeve,
+          fileNameHint: options?.fileName,
+        })
+      : localResult.masterRecommendation;
+
     return {
       colors,
       assignments,
       suggestedSpliceRules,
       detectedStyle: data.detectedStyle || localResult.detectedStyle,
       garmentFeatures: normalizedFeatures,
+      masterRecommendation,
       summary: data.summary || localResult.summary,
       method: data.method === "openai-vision" ? "openai-vision" : "gemini-vision",
     };

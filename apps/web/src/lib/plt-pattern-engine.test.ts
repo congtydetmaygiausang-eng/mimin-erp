@@ -6,12 +6,15 @@ import {
   DEFAULT_SPLICE_SEAM_CM,
   HPGL_UNITS_PER_CM,
   autoNestMarker,
+  classifyPieceCategory,
+  mergePltSizeGradings,
   optimizeMultiGarmentMarker,
   parsePltFile,
   splitPieceWithSeamAllowance,
   type PltPiece,
 } from "./plt-pattern-engine";
 import { analyzeGarmentPixelGrid } from "./garment-photo-analyzer";
+import { recommendMasterPattern } from "./plt-master-library";
 
 function buildRectPiece(name: string, size: string, wCm: number, hCm: number): PltPiece {
   const w = wCm * HPGL_UNITS_PER_CM;
@@ -405,4 +408,119 @@ test("11. parsePltFile extracts closed polygon from stroke with leading grainlin
   assert.equal(parsed.pieces[0].size, "3XL");
   assert.ok(parsed.pieces[0].widthCm >= 69 && parsed.pieces[0].widthCm <= 71);
   assert.ok(parsed.pieces[0].internals.length >= 1);
+});
+
+test("12. classifyPieceCategory classifies TRU-TMDT and BO TRON MAU body, pants, welt pocket, and collar accurately", () => {
+  assert.equal(classifyPieceCategory("TRU-TMDT-THAN-TRUOC-1").category, "than_truoc");
+  assert.equal(classifyPieceCategory("TRU-TMDT-THAN-SAU-1").category, "than_sau");
+  assert.equal(classifyPieceCategory("TRU-TMDT-QUAN-TT").category, "quan_than");
+  assert.equal(classifyPieceCategory("TRU-TMDT-QUAN-TS").category, "quan_than");
+  assert.equal(classifyPieceCategory("TRU-TMDT-QUAN-LUNG-").category, "quan_lung");
+  assert.equal(classifyPieceCategory("TRU-TMDT-QUAN-COI").category, "quan_tui");
+  assert.equal(classifyPieceCategory("TRU-TMDT-TAY-DOC-1").category, "tay");
+  assert.equal(classifyPieceCategory("TRU-TMDT-TRU").category, "co_tru");
+  assert.equal(classifyPieceCategory("BO TRON MAU CO").category, "co_tru");
+  assert.equal(classifyPieceCategory("BO TRON MAU COI").category, "quan_tui");
+});
+
+test("13. recommendMasterPattern selects optimal MIMIN master pattern from garment & collar features", () => {
+  assert.equal(
+    recommendMasterPattern({ garmentType: "Áo Polo", collarType: "Cổ trụ", hasColorBlockTorso: false }).pattern.id,
+    "bo-tru-tmdt-ao"
+  );
+  assert.equal(
+    recommendMasterPattern({ garmentType: "Áo Polo", collarType: "Cổ trụ", hasColorBlockTorso: true }).pattern.id,
+    "along-05-ao"
+  );
+  assert.equal(
+    recommendMasterPattern({ garmentType: "Áo Cổ Tròn", collarType: "Cổ tròn" }).pattern.id,
+    "bo-tron-mau-ao"
+  );
+  assert.equal(
+    recommendMasterPattern({ garmentType: "Bộ / Quần", collarType: "Cổ trụ" }).pattern.id,
+    "bo-tru-tmdt-bo"
+  );
+  assert.equal(
+    recommendMasterPattern({ garmentType: "Bộ / Quần", collarType: "Cổ tròn" }).pattern.id,
+    "bo-tron-mau-bo"
+  );
+  assert.equal(
+    recommendMasterPattern({ garmentType: "Bộ / Quần", collarType: "Cổ trụ", hasSidePanelSplice: true }).pattern.id,
+    "tina-11-bo"
+  );
+  assert.equal(
+    recommendMasterPattern({ garmentType: "Áo Polo", collarType: "Khóa kéo", hasZipper: true }).pattern.id,
+    "ping-05-khoakeo"
+  );
+});
+
+test("14. analyzeGarmentPixelGrid auto-recommends ALONG-05 on color-block polo and BO-TRON-MAU-BO on tall two-leg set", () => {
+  // Color-block polo (upper black, lower beige) -> should recommend along-05-ao
+  const w = 100;
+  const h = 100;
+  const blockBuf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      blockBuf[idx + 3] = 255;
+      if (x < 10 || x > 90 || y < 10 || y > 90) {
+        blockBuf[idx] = 255; blockBuf[idx + 1] = 255; blockBuf[idx + 2] = 255;
+        continue;
+      }
+      if (y < 42) {
+        blockBuf[idx] = 24; blockBuf[idx + 1] = 26; blockBuf[idx + 2] = 30;
+      } else {
+        blockBuf[idx] = 230; blockBuf[idx + 1] = 216; blockBuf[idx + 2] = 190;
+      }
+    }
+  }
+  const blockRes = analyzeGarmentPixelGrid(blockBuf, w, h, [], [], "ao-polo-phoi.jpg");
+  assert.equal(blockRes.masterRecommendation?.pattern.id, "along-05-ao");
+
+  // Tall full outfit silhouette with leg split at bottom (0%..200px tall) + round neck hint -> bo-tron-mau-bo
+  const setW = 80;
+  const setH = 180;
+  const setBuf = new Uint8ClampedArray(setW * setH * 4);
+  for (let y = 0; y < setH; y++) {
+    for (let x = 0; x < setW; x++) {
+      const idx = (y * setW + x) * 4;
+      setBuf[idx + 3] = 255;
+      const inBgEdge = x < 8 || x > 72 || y < 10 || y > 170;
+      const inLegGap = y > 130 && x >= 34 && x <= 46;
+      if (inBgEdge || inLegGap) {
+        setBuf[idx] = 250; setBuf[idx + 1] = 250; setBuf[idx + 2] = 250;
+      } else {
+        setBuf[idx] = 30; setBuf[idx + 1] = 55; setBuf[idx + 2] = 90;
+      }
+    }
+  }
+  const setRes = analyzeGarmentPixelGrid(setBuf, setW, setH, [], [], "bo-co-tron-navy.jpg");
+  assert.equal(setRes.masterRecommendation?.pattern.id, "bo-tron-mau-bo");
+});
+
+test("15. mergePltSizeGradings merges L-XL and 2XL files into unified template sizes", () => {
+  const ETX = "\x03";
+  const rect = (x: number, y: number, w: number, h: number) =>
+    `PU${x},${y};PD${x + w},${y},${x + w},${y + h},${x},${y + h},${x},${y};`;
+  const pltA = [
+    "IN;",
+    `PU200,0;LBMK:BO-LXL MODEL:SZ/QTY:BO TRON MAU:L/1,XL/1${ETX}`,
+    rect(1000, 1000, 20000, 18000),
+    `PU8000,8000;LBBO TRON MAU TT${ETX}PU8000,7600;LBL${ETX}`,
+    rect(24000, 1000, 22000, 19000),
+    `PU32000,8000;LBBO TRON MAU TT${ETX}PU32000,7600;LBXL${ETX}`,
+    "PU;",
+  ].join("\r\n");
+  const pltB = [
+    "IN;",
+    `PU200,0;LBMK:BO-2XL MODEL:SZ/QTY:BO TRON MAU:2XL/1${ETX}`,
+    rect(1000, 1000, 24000, 20000),
+    `PU8000,8000;LBBO TRON MAU TT${ETX}PU8000,7600;LB2XL${ETX}`,
+    "PU;",
+  ].join("\r\n");
+
+  const merged = mergePltSizeGradings(parsePltFile(pltA, "a.plt"), parsePltFile(pltB, "b.plt"));
+  assert.equal(merged.templates.length, 1);
+  assert.deepEqual(merged.templates[0].sizes, ["L", "XL", "2XL"]);
+  assert.equal(merged.pieces.length, 3);
 });

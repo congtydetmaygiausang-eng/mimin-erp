@@ -27,6 +27,7 @@ import {
   DEFAULT_SPLICE_SEAM_CM,
   HPGL_UNITS_PER_CM,
   autoNestMarker,
+  mergePltSizeGradings,
   optimizeMultiGarmentMarker,
   parsePltFile,
   splitPieceWithSeamAllowance,
@@ -39,6 +40,11 @@ import {
   type PltPiece,
   type SpliceCutAxis,
 } from "@/lib/plt-pattern-engine";
+import {
+  DEFAULT_MASTER_PATTERN_ID,
+  MIMIN_MASTER_PATTERNS,
+  type MiminMasterPattern,
+} from "@/lib/plt-master-library";
 import {
   analyzeGarmentPhotoFile,
   type EdgeAnalysisPayload,
@@ -129,10 +135,14 @@ export default function RapSoDoPltPage() {
     Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>>
   >({});
 
-  // Ảnh mẫu áo mới & gán vải kho
+  // Ảnh mẫu áo mới & gán vải kho + Tự chọn Rập Gốc thông minh
   const [photoDataUrl, setPhotoDataUrl] = useState<string>("");
+  const [photoFileName, setPhotoFileName] = useState<string>("");
   const [photoAnalysis, setPhotoAnalysis] = useState<GarmentPhotoAnalysisResult | null>(null);
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
+  const [activeMasterId, setActiveMasterId] = useState<string | null>(DEFAULT_MASTER_PATTERN_ID);
+  const [masterSelectionMode, setMasterSelectionMode] = useState<"auto" | "manual-custom">("auto");
+  const [isLoadingMaster, setIsLoadingMaster] = useState<boolean>(false);
   const [selectedSkuByGroup, setSelectedSkuByGroup] = useState<Record<FabricColorGroup, string>>({
     chinh: "",
     phoi1: "",
@@ -152,6 +162,104 @@ export default function RapSoDoPltPage() {
   const [previewSize, setPreviewSize] = useState<string>("");
   const [nestedMarkers, setNestedMarkers] = useState<NestedMarkerResult[]>([]);
 
+  const applyParsedPltState = (
+    parsed: PltParsedFile,
+    raw: string,
+    fileNames: string[],
+    masterId: string | null
+  ): Record<string, PieceConfigState> => {
+    setRawPltText(raw);
+    setParsedPlt(parsed);
+    setLoadedFileNames(fileNames);
+    setActiveMasterId(masterId);
+    setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
+
+    const allSizes = Array.from(new Set(parsed.templates.flatMap((t) => t.sizes)));
+    const nextQty: Record<string, number> = {};
+    allSizes.forEach((s) => {
+      nextQty[s] = parsed.header.sizeQuantities[s] || 1;
+    });
+    setSizeQuantities(nextQty);
+    setPreviewSize(allSizes[0] || "L");
+
+    const nextCfg: Record<string, PieceConfigState> = {};
+    for (const tpl of parsed.templates) {
+      nextCfg[tpl.pieceName] = {
+        enabled: true,
+        group: tpl.defaultGroup,
+        multiplier: tpl.defaultMultiplier || 1,
+      };
+    }
+    setPieceConfigs(nextCfg);
+    setSpliceRules([]);
+    setNestedMarkers([]);
+    setMultiCandidatesByGroup({});
+    setSelectedCutTarget(parsed.templates[0]?.pieceName || "");
+    setActiveRightTab("pieces");
+    return nextCfg;
+  };
+
+  const loadMasterPattern = async (
+    master: MiminMasterPattern,
+    opts?: {
+      reasonToast?: string;
+      silent?: boolean;
+      overridePhotoUrl?: string;
+      overridePhotoName?: string;
+    }
+  ) => {
+    setIsLoadingMaster(true);
+    try {
+      const texts = await Promise.all(
+        master.fileUrls.map(async (url) => {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`Không tải được rập gốc ${master.shortLabel}`);
+          return await res.text();
+        })
+      );
+      if (texts.length === 0) return;
+      const baseName = master.fileUrls[0].split("/").pop() || `${master.id}.plt`;
+      let merged = parsePltFile(texts[0], baseName);
+      for (let i = 1; i < texts.length; i++) {
+        const extraName = master.fileUrls[i].split("/").pop() || `${master.id}-${i + 1}.plt`;
+        merged = mergePltSizeGradings(merged, parsePltFile(texts[i], extraName));
+      }
+      merged = {
+        ...merged,
+        header: {
+          ...merged.header,
+          markerName: master.shortLabel,
+        },
+      };
+      setMasterSelectionMode("auto");
+      const nextCfg = applyParsedPltState(
+        merged,
+        texts[0],
+        master.fileUrls.map((u) => u.split("/").pop() || master.id),
+        master.id
+      );
+      if (opts?.reasonToast) {
+        toast.success(opts.reasonToast);
+      } else if (!opts?.silent) {
+        toast.success(`Đã nạp Rập Gốc "${master.shortLabel}" (${merged.pieces.length} mảnh)`);
+      }
+      const targetPhotoUrl = opts?.overridePhotoUrl ?? photoDataUrl;
+      const targetPhotoName = opts?.overridePhotoName ?? photoFileName;
+      if (targetPhotoUrl) {
+        await runPhotoAnalysis(targetPhotoUrl, merged.templates, nextCfg, {
+          allowMasterAutoSwitch: false,
+          fileName: targetPhotoName,
+        });
+      }
+    } catch (err) {
+      if (!opts?.silent) {
+        toast.error(err instanceof Error ? err.message : "Lỗi tải Rập Gốc mặc định");
+      }
+    } finally {
+      setIsLoadingMaster(false);
+    }
+  };
+
   useEffect(() => {
     setKhoVai(getAllInventory());
     void syncInventoryWithSupabase().then(() => setKhoVai(getAllInventory()));
@@ -164,50 +272,34 @@ export default function RapSoDoPltPage() {
     } catch {
       /* bỏ qua lỗi storage */
     }
+    const defaultMaster =
+      MIMIN_MASTER_PATTERNS.find((m) => m.id === DEFAULT_MASTER_PATTERN_ID) || MIMIN_MASTER_PATTERNS[0];
+    if (defaultMaster) {
+      void loadMasterPattern(defaultMaster, { silent: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadPltFromText = (raw: string, fileName: string) => {
+  const loadPltFromText = (raw: string, fileName: string, isCustomUpload = true) => {
     try {
       const parsed = parsePltFile(raw, fileName);
       if (parsed.pieces.length === 0) {
         toast.error("File .PLT này chưa tìm thấy đường cắt mảnh rập khép kín nào.");
         return;
       }
-      setRawPltText(raw);
-      setParsedPlt(parsed);
-      setLoadedFileNames([fileName]);
-      setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
-
-      // Khởi tạo số lượng size theo header MODEL:SZ/QTY của file .PLT gốc (hoặc = 1 mặc định)
-      const allSizes = Array.from(new Set(parsed.templates.flatMap((t) => t.sizes)));
-      const nextQty: Record<string, number> = {};
-      allSizes.forEach((s) => {
-        nextQty[s] = parsed.header.sizeQuantities[s] || 1;
-      });
-      setSizeQuantities(nextQty);
-      setPreviewSize(allSizes[0] || "L");
-
-      // Khởi tạo config mặc định cho từng chi tiết rập (tự nhận ×1 hoặc ×2/SP từ file .PLT gốc)
-      const nextCfg: Record<string, PieceConfigState> = {};
-      for (const tpl of parsed.templates) {
-        nextCfg[tpl.pieceName] = {
-          enabled: true,
-          group: tpl.defaultGroup,
-          multiplier: tpl.defaultMultiplier || 1,
-        };
+      if (isCustomUpload) {
+        setMasterSelectionMode("manual-custom");
       }
-      setPieceConfigs(nextCfg);
-      setSpliceRules([]);
-      setNestedMarkers([]);
-      setMultiCandidatesByGroup({});
-      setSelectedCutTarget(parsed.templates[0]?.pieceName || "");
-      setActiveRightTab("pieces");
+      const nextCfg = applyParsedPltState(parsed, raw, [fileName], null);
 
       toast.success(
         `Đã đọc ${parsed.pieces.length} mảnh (${parsed.templates.length} chi tiết) từ "${fileName}"`
       );
       if (photoDataUrl) {
-        void runPhotoAnalysis(photoDataUrl, parsed.templates, nextCfg);
+        void runPhotoAnalysis(photoDataUrl, parsed.templates, nextCfg, {
+          allowMasterAutoSwitch: false,
+          fileName: photoFileName,
+        });
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Lỗi đọc file .PLT");
@@ -326,14 +418,18 @@ export default function RapSoDoPltPage() {
   const runPhotoAnalysis = async (
     dataUrl: string,
     templates: PltParsedFile["templates"],
-    baseConfigs?: Record<string, PieceConfigState>
+    baseConfigs?: Record<string, PieceConfigState>,
+    opts?: { allowMasterAutoSwitch?: boolean; fileName?: string }
   ) => {
     setIsAnalyzingPhoto(true);
     try {
+      const targetFileName = opts?.fileName ?? photoFileName;
+      const sb = supabase;
       const res = await analyzeGarmentPhotoFile(dataUrl, templates, khoVai, {
-        invokeEdge: supabase
+        fileName: targetFileName,
+        invokeEdge: sb
           ? async (body) => {
-              const { data, error } = await supabase.functions.invoke<EdgeAnalysisPayload>(
+              const { data, error } = await sb.functions.invoke<EdgeAnalysisPayload>(
                 "analyze-garment-photo",
                 { body }
               );
@@ -342,6 +438,24 @@ export default function RapSoDoPltPage() {
             }
           : undefined,
       });
+
+      const recMaster = res.masterRecommendation?.pattern;
+      if (
+        opts?.allowMasterAutoSwitch !== false &&
+        masterSelectionMode === "auto" &&
+        recMaster &&
+        recMaster.id !== activeMasterId
+      ) {
+        setPhotoAnalysis(res);
+        setIsAnalyzingPhoto(false);
+        await loadMasterPattern(recMaster, {
+          overridePhotoUrl: dataUrl,
+          overridePhotoName: targetFileName,
+          reasonToast: `AI tự chọn Rập Gốc "${recMaster.shortLabel}": ${res.masterRecommendation?.reasons[0] || ""}`,
+        });
+        return;
+      }
+
       setPhotoAnalysis(res);
       setPieceConfigs((prev) => {
         const seed = baseConfigs ? { ...baseConfigs } : { ...prev };
@@ -384,23 +498,38 @@ export default function RapSoDoPltPage() {
 
   const handleUploadPhoto = async (file?: File) => {
     if (!file) return;
+    setPhotoFileName(file.name);
     const reader = new FileReader();
     reader.onload = async (ev) => {
       const dataUrl = String(ev.target?.result || "");
       if (!dataUrl) return;
       setPhotoDataUrl(dataUrl);
       if (!parsedPlt) {
-        toast.info("Đã tải ảnh mẫu. Anh nạp thêm file .PLT rập gốc để AI đối chiếu mảnh rập nhé!");
+        const defaultMaster =
+          MIMIN_MASTER_PATTERNS.find((m) => m.id === DEFAULT_MASTER_PATTERN_ID) || MIMIN_MASTER_PATTERNS[0];
+        if (defaultMaster) {
+          await loadMasterPattern(defaultMaster, {
+            silent: true,
+            overridePhotoUrl: dataUrl,
+            overridePhotoName: file.name,
+          });
+        }
         return;
       }
-      await runPhotoAnalysis(dataUrl, parsedPlt.templates);
+      await runPhotoAnalysis(dataUrl, parsedPlt.templates, undefined, {
+        allowMasterAutoSwitch: true,
+        fileName: file.name,
+      });
     };
     reader.readAsDataURL(file);
   };
 
   const handleReAnalyzePhoto = async () => {
     if (!photoDataUrl || !parsedPlt) return;
-    await runPhotoAnalysis(photoDataUrl, parsedPlt.templates);
+    await runPhotoAnalysis(photoDataUrl, parsedPlt.templates, undefined, {
+      allowMasterAutoSwitch: masterSelectionMode === "auto",
+      fileName: photoFileName,
+    });
   };
 
   const handleAddSpliceRule = () => {
@@ -756,6 +885,47 @@ export default function RapSoDoPltPage() {
               )}
             </div>
 
+            {/* KHO RẬP GỐC CHUẨN XƯỞNG MIMIN (Tự động chọn rập hay dùng nhất #1) */}
+            <div className="rounded-xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black text-teal-900 dark:text-teal-200">
+                  Kho Rập Gốc Chuẩn MIMIN {isLoadingMaster ? "(Đang nạp...)" : "(Tự nạp #1 hay dùng nhất)"}
+                </span>
+                <span className="text-[10px] font-bold text-teal-700 dark:text-teal-300">
+                  {masterSelectionMode === "auto" ? "Tự khớp theo ảnh mẫu" : "Đang dùng file .PLT riêng"}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {MIMIN_MASTER_PATTERNS.map((master) => {
+                  const isActive = activeMasterId === master.id;
+                  const isRecommended = photoAnalysis?.masterRecommendation?.pattern.id === master.id;
+                  return (
+                    <button
+                      key={master.id}
+                      type="button"
+                      disabled={isLoadingMaster}
+                      title={master.description}
+                      onClick={() => void loadMasterPattern(master)}
+                      className={`text-[11px] px-2.5 py-1 rounded-lg border font-bold transition cursor-pointer flex items-center gap-1 ${
+                        isActive
+                          ? "bg-teal-700 text-white border-teal-700 shadow-sm"
+                          : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400 hover:bg-teal-50"
+                      }`}
+                    >
+                      {master.usageRank === 1 && <span>★</span>}
+                      {isRecommended && !isActive && <Sparkles className="w-3 h-3 text-amber-500" />}
+                      <span>{master.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {activeMasterId && (
+                <div className="text-[10.5px] text-teal-800 dark:text-teal-300">
+                  {MIMIN_MASTER_PATTERNS.find((m) => m.id === activeMasterId)?.description}
+                </div>
+              )}
+            </div>
+
             {savedLibrary.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {savedLibrary.map((item) => (
@@ -973,6 +1143,32 @@ export default function RapSoDoPltPage() {
                     {photoAnalysis.detectedStyle && (
                       <div className="text-[11px] font-black text-slate-900">
                         Phom: {photoAnalysis.detectedStyle}
+                      </div>
+                    )}
+                    {photoAnalysis.masterRecommendation && (
+                      <div className="rounded-lg bg-white border border-teal-200 px-2 py-1.5 text-[10.5px] text-teal-900 space-y-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-black">
+                          <span>
+                            Rập gốc đề xuất ({photoAnalysis.masterRecommendation.confidence}%):{" "}
+                            {photoAnalysis.masterRecommendation.pattern.shortLabel}
+                          </span>
+                          {activeMasterId !== photoAnalysis.masterRecommendation.pattern.id && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void loadMasterPattern(photoAnalysis.masterRecommendation!.pattern, {
+                                  reasonToast: `Đã chuyển sang Rập Gốc "${photoAnalysis.masterRecommendation!.pattern.shortLabel}"`,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded bg-teal-600 text-white hover:bg-teal-700 text-[10px] font-bold cursor-pointer"
+                            >
+                              Áp dụng ngay
+                            </button>
+                          )}
+                        </div>
+                        <div className="text-slate-600">
+                          {photoAnalysis.masterRecommendation.reasons.join(" · ")}
+                        </div>
                       </div>
                     )}
                     <div className="font-medium text-amber-900">{photoAnalysis.summary}</div>
