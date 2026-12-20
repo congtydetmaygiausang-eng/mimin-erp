@@ -6,6 +6,7 @@ import {
   DEFAULT_SPLICE_SEAM_CM,
   HPGL_UNITS_PER_CM,
   autoNestMarker,
+  optimizeMultiGarmentMarker,
   parsePltFile,
   splitPieceWithSeamAllowance,
   type PltPiece,
@@ -172,8 +173,8 @@ test("4. analyzeGarmentPixelGrid detects chest color-block splice + different sl
   const front = buildRectPiece("MAU-TT", "L", 70, 50);
   const sleeve = buildRectPiece("MAU-TAY", "L", 35, 22);
   const templates = [
-    { pieceName: "MAU-TT", category: "than_truoc" as const, defaultGroup: "chinh" as const, sizes: ["L"], piecesBySize: { L: front }, samplePiece: front },
-    { pieceName: "MAU-TAY", category: "tay" as const, defaultGroup: "chinh" as const, sizes: ["L"], piecesBySize: { L: sleeve }, samplePiece: sleeve },
+    { pieceName: "MAU-TT", category: "than_truoc" as const, defaultGroup: "chinh" as const, defaultMultiplier: 1, sizes: ["L"], piecesBySize: { L: front }, samplePiece: front },
+    { pieceName: "MAU-TAY", category: "tay" as const, defaultGroup: "chinh" as const, defaultMultiplier: 2, sizes: ["L"], piecesBySize: { L: sleeve }, samplePiece: sleeve },
   ];
 
   const analysis = analyzeGarmentPixelGrid(buf, w, h, templates, []);
@@ -182,4 +183,58 @@ test("4. analyzeGarmentPixelGrid detects chest color-block splice + different sl
   assert.equal(tayAssign?.group, "phoi1");
   assert.ok(analysis.suggestedSpliceRules.length >= 1);
   assert.equal(analysis.suggestedSpliceRules[0].seamAllowanceCm, 0.7);
+});
+
+test("5. parsePltFile auto-detects defaultMultiplier (x1 torso vs x2 sleeves/symmetrical parts)", () => {
+  const ETX = "\x03";
+  const rect = (x: number, y: number, w: number, h: number) =>
+    `PU${x},${y};PD${x + w},${y},${x + w},${y + h},${x},${y + h},${x},${y};`;
+
+  const plt = [
+    "IN;",
+    `PU249,0;LBMK:MULT-CHECK MODEL:SZ/QTY:MULT-CHECK:L/1,XL/1${ETX}`,
+    `PU999,0;LBW=182.00CM L=1M 50.00CM U=82.00%${ETX}`,
+    "PU1374,0;PD61374,0,61374,72800,1374,72800,1374,0;",
+    // 1 TS size L
+    rect(2000, 2000, 24000, 20000),
+    `PU12000,12000;LBMAU-TS${ETX}PU12000,11600;LBL${ETX}PU12000,11200;LBA${ETX}`,
+    // 2 TAY size L
+    rect(2000, 26000, 14000, 8000),
+    `PU7000,30000;LBMAU-TAY${ETX}PU7000,29600;LBL${ETX}PU7000,29200;LBA${ETX}`,
+    rect(20000, 26000, 14000, 8000),
+    `PU25000,30000;LBMAU-TAY${ETX}PU25000,29600;LBL${ETX}PU25000,29200;LBB${ETX}`,
+    "PU;",
+  ].join("\r\n");
+
+  const parsed = parsePltFile(plt, "MULT-CHECK.PLT");
+  assert.equal(parsed.unlabelledCount, 0);
+  const ts = parsed.templates.find((t) => t.pieceName === "MAU-TS");
+  const tay = parsed.templates.find((t) => t.pieceName === "MAU-TAY");
+  assert.equal(ts?.defaultMultiplier, 1);
+  assert.equal(tay?.defaultMultiplier, 2);
+});
+
+test("6. optimizeMultiGarmentMarker searches x1..x3 within maxTableLengthCm and improves packing efficiency", () => {
+  const baseItems = [
+    { templatePiece: buildRectPiece("TS-WIDE", "L", 70, 56), quantity: 1, colorGroup: "chinh" as const },
+    { templatePiece: buildRectPiece("TT-WIDE", "L", 68, 56), quantity: 1, colorGroup: "chinh" as const },
+    { templatePiece: buildRectPiece("TAY-PAIR", "L", 34, 22), quantity: 2, colorGroup: "chinh" as const },
+    { templatePiece: buildRectPiece("CO-STRIP", "L", 44, 8), quantity: 1, colorGroup: "chinh" as const },
+  ];
+
+  const opt = optimizeMultiGarmentMarker(baseItems, {
+    colorGroup: "chinh",
+    markerName: "MK:MULTI-OPT",
+    fabricWidthCm: 182,
+    totalSpInMarker: 1,
+    gapMm: 0,
+    allowedRotations: [0, 180],
+    maxTableLengthCm: 600,
+    maxMultiplier: 3,
+  });
+
+  assert.ok(opt.candidates.length >= 2);
+  assert.ok(opt.best.fitsMaxTableLength);
+  assert.ok(opt.best.result.utilizationPct >= opt.candidates[0].result.utilizationPct - 0.1);
+  assert.equal(opt.best.result.totalPieces, 5 * opt.best.multiplier);
 });
