@@ -1200,14 +1200,67 @@ export default function RapSoDoPltPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
               <div
                 onClick={() => photoInputRef.current?.click()}
-                className="h-32 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/40 hover:bg-amber-50 flex flex-col items-center justify-center cursor-pointer overflow-hidden p-1.5"
+                className="relative h-44 sm:h-48 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/40 hover:bg-amber-50 flex flex-col items-center justify-center cursor-pointer overflow-hidden p-1.5"
               >
                 {photoDataUrl ? (
-                  <img
-                    src={photoDataUrl}
-                    alt="Mẫu áo mới"
-                    className="w-full h-full object-contain rounded-lg"
-                  />
+                  <>
+                    <img
+                      src={photoDataUrl}
+                      alt="Mẫu áo mới"
+                      className="w-full h-full object-contain rounded-lg"
+                    />
+                    {photoAnalysis?.anatomicalCut?.imageLandmarks && (
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        className="absolute inset-0 w-full h-full pointer-events-none"
+                      >
+                        <line
+                          x1={12}
+                          y1={photoAnalysis.anatomicalCut.imageLandmarks.neckY}
+                          x2={88}
+                          y2={photoAnalysis.anatomicalCut.imageLandmarks.neckY}
+                          stroke="#0ea5e9"
+                          strokeWidth={0.8}
+                          strokeDasharray="2 1.5"
+                        />
+                        <line
+                          x1={12}
+                          y1={photoAnalysis.anatomicalCut.imageLandmarks.armpitY}
+                          x2={88}
+                          y2={photoAnalysis.anatomicalCut.imageLandmarks.armpitY}
+                          stroke="#14b8a6"
+                          strokeWidth={0.8}
+                          strokeDasharray="2 1.5"
+                        />
+                        <line
+                          x1={12}
+                          y1={photoAnalysis.anatomicalCut.imageLandmarks.hemY}
+                          x2={88}
+                          y2={photoAnalysis.anatomicalCut.imageLandmarks.hemY}
+                          stroke="#64748b"
+                          strokeWidth={0.8}
+                          strokeDasharray="2 1.5"
+                        />
+                        {photoAnalysis.anatomicalCut.cutShape !== "none" &&
+                          photoAnalysis.anatomicalCut.imageLandmarks.cutLeftY !== undefined && (
+                            <polyline
+                              points={`16,${photoAnalysis.anatomicalCut.imageLandmarks.cutLeftY} 50,${
+                                photoAnalysis.anatomicalCut.imageLandmarks.cutMidY ??
+                                photoAnalysis.anatomicalCut.imageLandmarks.cutLeftY
+                              } 84,${
+                                photoAnalysis.anatomicalCut.imageLandmarks.cutRightY ??
+                                photoAnalysis.anatomicalCut.imageLandmarks.cutLeftY
+                              }`}
+                              fill="none"
+                              stroke="#ef4444"
+                              strokeWidth={1.8}
+                              strokeDasharray="3 1.5"
+                            />
+                          )}
+                      </svg>
+                    )}
+                  </>
                 ) : (
                   <div className="text-center text-amber-700 space-y-1">
                     <ImageIcon className="w-6 h-6 mx-auto opacity-75" />
@@ -1273,6 +1326,12 @@ export default function RapSoDoPltPage() {
                       </div>
                     )}
                     <div className="font-medium text-amber-900">{photoAnalysis.summary}</div>
+                    {photoAnalysis.anatomicalCut && (
+                      <div className="text-[10.5px] font-semibold text-sky-900 bg-sky-50/90 border border-sky-200 rounded-lg px-2 py-1">
+                        Định vị mốc Cổ/Nách/Lai:{" "}
+                        {photoAnalysis.anatomicalCut.reason}
+                      </div>
+                    )}
                     {photoAnalysis.missingAiKey && (
                       <div className="text-[10px] text-amber-700">
                         * Đang dùng nhận diện cục bộ vì Supabase chưa gắn secret GEMINI_API_KEY cho Edge Function analyze-garment-photo.
@@ -1362,9 +1421,10 @@ export default function RapSoDoPltPage() {
                     onChange={(e) => setCutAxis(e.target.value as SpliceCutAxis)}
                     className="input text-xs font-semibold"
                   >
-                    <option value="horizontal">Cắt Ngang (Trên / Dưới trên hình)</option>
-                    <option value="vertical">Cắt Dọc (Trái / Phải trên hình)</option>
-                    <option value="diagonal">Cắt Xéo / Cúp chéo</option>
+                    <option value="horizontal">Cắt Ngang trên hình (Y)</option>
+                    <option value="vertical">Cắt Dọc trên hình / Cắt Thân Áo Ngang Ngực (X)</option>
+                    <option value="diagonal">Cắt Xéo / Cúp Chéo</option>
+                    <option value="v_cut">Cắt Chữ V (Cúp Ngực V)</option>
                   </select>
                 </div>
 
@@ -1383,10 +1443,11 @@ export default function RapSoDoPltPage() {
                       className="w-full accent-fuchsia-600"
                     />
                   </div>
-                  {cutAxis === "diagonal" && (
+                  {(cutAxis === "diagonal" || cutAxis === "v_cut") && (
                     <div>
                       <div className="text-[11px] font-semibold text-slate-700">
-                        Độ xéo đường cắt: {cutDiagDelta > 0 ? `+${cutDiagDelta}` : cutDiagDelta}%
+                        {cutAxis === "v_cut" ? "Độ sâu đỉnh V" : "Độ xéo đường cắt"}:{" "}
+                        {cutDiagDelta > 0 ? `+${cutDiagDelta}` : cutDiagDelta}%
                       </div>
                       <input
                         type="range"

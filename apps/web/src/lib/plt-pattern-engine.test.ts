@@ -7,6 +7,8 @@ import {
   HPGL_UNITS_PER_CM,
   autoNestMarker,
   classifyPieceCategory,
+  detectPieceAnatomicalLandmarks,
+  mapGarmentCutToPatternRule,
   mergePltSizeGradings,
   optimizeMultiGarmentMarker,
   parsePltFile,
@@ -580,4 +582,152 @@ test("17. allowSleeve90Deg permits vertical sleeve rotation while locking torso 
       assert.ok(placed.rotationDeg === 0 || placed.rotationDeg === 180);
     }
   }
+});
+
+test("18. detectPieceAnatomicalLandmarks & mapGarmentCutToPatternRule map chest cuts accurately onto real factory torso & sleeve axes", () => {
+  // Thân áo nằm ngang: gấu phẳng ở x=0 (chiều rộng 50cm, ít đỉnh), cổ/nách cong ở x=68cm (nhiều đỉnh, hẹp hơn 42cm)
+  const u = HPGL_UNITS_PER_CM;
+  const torsoPoly = [
+    { x: 0, y: 0 },
+    { x: 45 * u, y: 0 },
+    { x: 48 * u, y: 3 * u },
+    { x: 52 * u, y: 4 * u },
+    { x: 58 * u, y: 4 * u },
+    { x: 64 * u, y: 5 * u },
+    { x: 68 * u, y: 6 * u },
+    { x: 68 * u, y: 16 * u },
+    { x: 65 * u, y: 20 * u },
+    { x: 63 * u, y: 25 * u },
+    { x: 65 * u, y: 30 * u },
+    { x: 68 * u, y: 34 * u },
+    { x: 68 * u, y: 44 * u },
+    { x: 64 * u, y: 45 * u },
+    { x: 58 * u, y: 46 * u },
+    { x: 52 * u, y: 46 * u },
+    { x: 48 * u, y: 47 * u },
+    { x: 45 * u, y: 50 * u },
+    { x: 0, y: 50 * u },
+  ];
+  const torso: PltPiece = {
+    ...buildRectPiece("BO TRON MAU TT", "L", 68, 50),
+    category: "than_truoc",
+    polygon: torsoPoly,
+  };
+  const lm = detectPieceAnatomicalLandmarks(torso);
+  assert.equal(lm.lengthAxis, "x");
+  assert.equal(lm.topEnd, "max");
+
+  const rule = mapGarmentCutToPatternRule(torso, {
+    cutShape: "horizontal",
+    fromTopPct: 35,
+    upperColorGroup: "phoi1",
+    lowerColorGroup: "chinh",
+  });
+  assert.equal(rule.axis, "vertical");
+  assert.equal(rule.positionPct, 65);
+  assert.equal(rule.partAGroup, "chinh");
+  assert.equal(rule.partBGroup, "phoi1");
+
+  // Tay áo: cửa tay phẳng ở y=0 (rộng 36cm, 2 điểm), đỉnh đầu tay cong hẹp ở y=22cm (rộng 14cm, nhiều đỉnh)
+  const sleevePoly = [
+    { x: 4 * u, y: 0 },
+    { x: 40 * u, y: 0 },
+    { x: 38 * u, y: 8 * u },
+    { x: 32 * u, y: 14 * u },
+    { x: 28 * u, y: 19 * u },
+    { x: 24 * u, y: 21 * u },
+    { x: 22 * u, y: 22 * u },
+    { x: 20 * u, y: 21 * u },
+    { x: 16 * u, y: 19 * u },
+    { x: 12 * u, y: 14 * u },
+    { x: 6 * u, y: 8 * u },
+  ];
+  const sleeve: PltPiece = {
+    ...buildRectPiece("BO TRON MAU TAY", "L", 44, 22),
+    category: "tay",
+    polygon: sleevePoly,
+  };
+  const sleeveLm = detectPieceAnatomicalLandmarks(sleeve);
+  assert.equal(sleeveLm.lengthAxis, "y");
+  assert.equal(sleeveLm.topEnd, "max");
+  const sleeveRule = mapGarmentCutToPatternRule(sleeve, {
+    cutShape: "horizontal",
+    fromTopPct: 50,
+    upperColorGroup: "phoi1",
+    lowerColorGroup: "chinh",
+  });
+  assert.equal(sleeveRule.axis, "horizontal");
+  assert.equal(sleeveRule.partAGroup, "phoi1");
+  assert.equal(sleeveRule.partBGroup, "chinh");
+});
+
+test("19. splitPieceWithSeamAllowance supports symmetric V-cut with exact +0.7 cm seam overlap", () => {
+  const base = buildRectPiece("MAU-TT-VCUT", "L", 68, 50);
+  const { partA, partB } = splitPieceWithSeamAllowance(base, {
+    id: "VCUT-1",
+    targetPieceName: "MAU-TT-VCUT",
+    axis: "v_cut",
+    positionPct: 60,
+    diagonalDeltaPct: 12,
+    seamAllowanceCm: 0.7,
+    partAGroup: "chinh",
+    partBGroup: "phoi1",
+  });
+  assert.ok(partA && partA.polygon.length >= 4);
+  assert.ok(partB && partB.polygon.length >= 4);
+  // Mỗi nửa đều được bù +0.7 cm nên tổng diện tích 2 nửa lớn hơn rập gốc đúng dải đường may
+  assert.ok(partA.areaCm2 + partB.areaCm2 > base.areaCm2 + 30);
+});
+
+test("20. analyzeGarmentPixelGrid ignores chest graphic prints when flanks stay solid and detects V/diagonal cuts across flanks", () => {
+  const w = 120;
+  const h = 120;
+  // A: Áo trắng có khối chữ in đen ở giữa ngực (x = 46..74, y = 34..46) nhưng 2 bên sườn đều trắng -> không được tự rã thân!
+  const logoBuf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      logoBuf[idx + 3] = 255;
+      if (x < 16 || x > 104 || y < 10 || y > 110) {
+        logoBuf[idx] = 85; logoBuf[idx + 1] = 90; logoBuf[idx + 2] = 95;
+        continue;
+      }
+      const inCenterLogo = x >= 46 && x <= 74 && y >= 34 && y <= 50;
+      if (inCenterLogo) {
+        logoBuf[idx] = 20; logoBuf[idx + 1] = 20; logoBuf[idx + 2] = 25;
+      } else {
+        logoBuf[idx] = 245; logoBuf[idx + 1] = 245; logoBuf[idx + 2] = 245;
+      }
+    }
+  }
+  const templates = [
+    { pieceName: "TT-CHINH", category: "than_truoc" as const, defaultGroup: "chinh" as const, defaultMultiplier: 1, sizes: ["L"], piecesBySize: { L: buildRectPiece("TT-CHINH", "L", 68, 50) }, samplePiece: buildRectPiece("TT-CHINH", "L", 68, 50) },
+  ];
+  const logoRes = analyzeGarmentPixelGrid(logoBuf, w, h, templates, [], "ao-chu-in.jpg");
+  assert.equal(logoRes.suggestedSpliceRules.length, 0);
+  assert.equal(logoRes.anatomicalCut?.cutShape, "none");
+
+  // B: Cúp phối màu thật cắt chữ V (sườn y=38, giữa ngực V xuống y=54) xuyên suốt hai sườn
+  const vBuf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      vBuf[idx + 3] = 255;
+      if (x < 16 || x > 104 || y < 10 || y > 110) {
+        vBuf[idx] = 245; vBuf[idx + 1] = 245; vBuf[idx + 2] = 245;
+        continue;
+      }
+      const relX = Math.abs(x - 60) / 44; // 0 ở giữa, 1 ở mép
+      const vCutY = 58 - relX * 22; // 58 ở giữa, 36 ở sườn
+      if (y < vCutY) {
+        vBuf[idx] = 25; vBuf[idx + 1] = 35; vBuf[idx + 2] = 55;
+      } else {
+        vBuf[idx] = 225; vBuf[idx + 1] = 212; vBuf[idx + 2] = 190;
+      }
+    }
+  }
+  const vRes = analyzeGarmentPixelGrid(vBuf, w, h, templates, [], "ao-cup-v.jpg");
+  assert.equal(vRes.anatomicalCut?.cutShape, "v_cut");
+  assert.ok(vRes.suggestedSpliceRules.length >= 1);
+  assert.equal(vRes.suggestedSpliceRules[0].axis, "v_cut");
 });

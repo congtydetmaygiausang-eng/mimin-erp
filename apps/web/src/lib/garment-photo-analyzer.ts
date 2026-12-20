@@ -9,6 +9,7 @@
 import type { KhoVai } from "@/lib/data/real-data";
 import {
   DEFAULT_SPLICE_SEAM_CM,
+  mapGarmentCutToPatternRule,
   type FabricColorGroup,
   type PatternPieceCategory,
   type PatternSpliceRule,
@@ -51,12 +52,38 @@ export interface GarmentStructuralFeatures {
   hasPlacketContrast: boolean;
 }
 
+export interface GarmentImageLandmarks {
+  /** % chiều cao khung ảnh (0..100) của chân cổ, ngang nách, mép lai gấu áo */
+  neckY: number;
+  armpitY: number;
+  hemY: number;
+  /** Tọa độ % đường cắt phối đo tại sườn trái, giữa ngực, sườn phải */
+  cutLeftY?: number;
+  cutMidY?: number;
+  cutRightY?: number;
+}
+
+export interface GarmentAnatomicalCutHint {
+  targetRegion: "torso" | "sleeve" | "pants";
+  cutShape: "none" | "horizontal" | "diagonal" | "v_cut" | "vertical_side";
+  /** % tính từ Cổ/Vai (0%) xuống Lai/Gấu (100%) trên vùng áo */
+  fromTopPct: number;
+  /** Độ nghiêng chéo / độ sâu đỉnh V (%) */
+  deltaPct?: number;
+  upperColorGroup: FabricColorGroup;
+  lowerColorGroup: FabricColorGroup;
+  imageLandmarks?: GarmentImageLandmarks;
+  isGraphicPrintIgnored?: boolean;
+  reason: string;
+}
+
 export interface GarmentPhotoAnalysisResult {
   colors: DetectedColorCluster[];
   assignments: SuggestedPieceAssignment[];
   suggestedSpliceRules: PatternSpliceRule[];
   detectedStyle?: string;
   garmentFeatures?: GarmentStructuralFeatures;
+  anatomicalCut?: GarmentAnatomicalCutHint;
   masterRecommendation?: MasterRecommendation;
   missingAiKey?: boolean;
   summary: string;
@@ -400,31 +427,131 @@ export function analyzeGarmentPixelGrid(
       !hasContrastSleeve
   );
 
-  // Chỉ tìm đường cắt ngang thân trong vùng 22%..80% (tuyệt đối KHÔNG quét vùng cổ < 22% để tránh nhầm bo cổ thành đường cắt thân)
+  // Truy vết đường cắt phối xuyên sườn (trái ↔ giữa ↔ phải) trong vùng 22%..80% để chống nhầm hình in/chữ ngực
   let bestCutPct = 0;
   let bestRowContrast = 0;
-  if (upperChest && lowerBody && colorDist(upperChest, lowerBody) > 48) {
-    const bandColors: (RgbColor | null)[] = [];
-    const bands = 20;
-    for (let b = 0; b < bands; b++) {
-      const pts = [
-        ...sampleRegionPixels(0.35, 0.46, b / bands, (b + 1) / bands),
-        ...sampleRegionPixels(0.54, 0.65, b / bands, (b + 1) / bands),
-      ];
-      bandColors.push(pts.length >= 4 ? dominantColorOf(pts) : null);
-    }
-    for (let b = 5; b < bands - 4; b++) {
-      const prev = bandColors[b - 1];
-      const next = bandColors[b + 1];
-      if (!prev || !next) continue;
-      const diff = colorDist(prev, next);
-      if (diff > bestRowContrast) {
-        bestRowContrast = diff;
-        bestCutPct = Math.round(((b + 0.5) / bands) * 100);
+  let detectedCutShape: "none" | "horizontal" | "diagonal" | "v_cut" | "vertical_side" = "none";
+  let cutDeltaPct = 0;
+  let isGraphicPrintIgnored = false;
+  let cutLeftFgPct = 0;
+  let cutMidFgPct = 0;
+  let cutRightFgPct = 0;
+
+  if (upperChest && lowerBody) {
+    const bands = 25;
+    const scanTrack = (x1: number, x2: number) => {
+      const cols: (RgbColor | null)[] = [];
+      for (let b = 0; b < bands; b++) {
+        const pts = sampleRegionPixels(x1, x2, b / bands, (b + 1) / bands);
+        cols.push(pts.length >= 2 ? dominantColorOf(pts) : null);
       }
+      let bestB = 0;
+      let bestDiff = 0;
+      for (let b = 6; b < bands - 5; b++) {
+        const prev = cols[b - 1];
+        const next = cols[b + 1];
+        if (!prev || !next) continue;
+        const diff = colorDist(prev, next);
+        if (diff > bestDiff) {
+          bestDiff = diff;
+          bestB = b;
+        }
+      }
+      return {
+        cols,
+        bestB,
+        bestDiff,
+        pct: Math.round(((bestB + 0.5) / bands) * 100),
+      };
+    };
+
+    const leftTrack = scanTrack(0.22, 0.32);
+    const midTrack = scanTrack(0.45, 0.55);
+    const rightTrack = scanTrack(0.68, 0.78);
+
+    const flanksTransition = leftTrack.bestDiff > 42 && rightTrack.bestDiff > 42;
+    const bothFlanksAgree =
+      Math.abs(leftTrack.pct - rightTrack.pct) <= 35 &&
+      leftTrack.pct >= 24 &&
+      leftTrack.pct <= 78 &&
+      rightTrack.pct >= 24 &&
+      rightTrack.pct <= 78;
+
+    if (flanksTransition && bothFlanksAgree) {
+      cutLeftFgPct = leftTrack.pct;
+      cutMidFgPct = midTrack.bestDiff > 38 ? midTrack.pct : (leftTrack.pct + rightTrack.pct) / 2;
+      cutRightFgPct = rightTrack.pct;
+      bestRowContrast = Math.min(leftTrack.bestDiff, rightTrack.bestDiff);
+
+      const flankAvg = (cutLeftFgPct + cutRightFgPct) / 2;
+      const midDeflection = cutMidFgPct - flankAvg;
+      if (Math.abs(midDeflection) >= 8) {
+        detectedCutShape = "v_cut";
+        bestCutPct = Math.round(cutMidFgPct);
+        cutDeltaPct = Math.round(-midDeflection);
+      } else if (Math.abs(cutRightFgPct - cutLeftFgPct) >= 8) {
+        detectedCutShape = "diagonal";
+        bestCutPct = Math.round(flankAvg);
+        cutDeltaPct = Math.round(cutRightFgPct - cutLeftFgPct);
+      } else {
+        detectedCutShape = "horizontal";
+        bestCutPct = Math.round(flankAvg);
+      }
+    } else if (midTrack.bestDiff > 48 && leftTrack.bestDiff < 32 && rightTrack.bestDiff < 32) {
+      // Hai sườn trên-dưới đồng màu nhau, chỉ giữa ngực đổi màu -> đây là hình in/logo, không phải đường rã rập!
+      isGraphicPrintIgnored = true;
+    } else if (colorDist(upperChest, lowerBody) > 48 && midTrack.bestDiff > 46) {
+      bestRowContrast = midTrack.bestDiff;
+      bestCutPct = midTrack.pct;
+      cutLeftFgPct = bestCutPct;
+      cutMidFgPct = bestCutPct;
+      cutRightFgPct = bestCutPct;
+      detectedCutShape = bestCutPct >= 24 && bestCutPct <= 78 ? "horizontal" : "none";
     }
+  } else if (hasSidePanelSplice) {
+    detectedCutShape = "vertical_side";
+    bestCutPct = 18;
   }
-  const hasColorBlockTorso = bestCutPct >= 24 && bestCutPct <= 78 && bestRowContrast > 46;
+
+  const hasColorBlockTorso =
+    detectedCutShape === "horizontal" || detectedCutShape === "diagonal" || detectedCutShape === "v_cut";
+
+  // Quy đổi tọa độ mốc Cổ / Nách / Lai ra % chiều cao khung ảnh (0..100)
+  const fgTopImgPct = (minY / Math.max(1, height)) * 100;
+  const fgBotImgPct = (maxY / Math.max(1, height)) * 100;
+  const fgSpanImgPct = Math.max(1, fgBotImgPct - fgTopImgPct);
+  const toImgY = (fgPct: number) => Math.round((fgTopImgPct + (fgSpanImgPct * fgPct) / 100) * 10) / 10;
+
+  const imageLandmarks: GarmentImageLandmarks = {
+    neckY: toImgY(8),
+    armpitY: toImgY(34),
+    hemY: toImgY(96),
+    ...(hasColorBlockTorso
+      ? {
+          cutLeftY: toImgY(cutLeftFgPct),
+          cutMidY: toImgY(cutMidFgPct),
+          cutRightY: toImgY(cutRightFgPct),
+        }
+      : {}),
+  };
+
+  const anatomicalCut: GarmentAnatomicalCutHint = {
+    targetRegion: "torso",
+    cutShape: hasColorBlockTorso ? detectedCutShape : hasSidePanelSplice ? "vertical_side" : "none",
+    fromTopPct: bestCutPct || 38,
+    deltaPct: cutDeltaPct || undefined,
+    upperColorGroup: "phoi1",
+    lowerColorGroup: "chinh",
+    imageLandmarks,
+    isGraphicPrintIgnored,
+    reason: isGraphicPrintIgnored
+      ? "Phát hiện vùng chữ/hình in giữa ngực nhưng 2 sườn đồng màu → Bỏ qua, không rã rập."
+      : hasColorBlockTorso
+        ? `Đo được biên nối màu xuyên suốt 2 sườn (${detectedCutShape === "v_cut" ? "chữ V" : detectedCutShape === "diagonal" ? "đường xéo" : "cắt ngang"} ở ${bestCutPct}% từ cổ xuống lai).`
+        : hasSidePanelSplice
+          ? "Phát hiện mảng phối chạy dọc 2 bên sườn thân."
+          : "Thân áo liền 1 màu, không có đường cắt rã thân.",
+  };
 
   // Kiểm tra file .PLT có đang trộn lẫn giữa mảnh trơn (MINH VAN / TT) và mảnh phối (SUON / PHOI) hay không
   const hasPlainTorsoOption = templates.some(
@@ -521,17 +648,24 @@ export function analyzeGarmentPixelGrid(
         !t.pieceName.toUpperCase().includes("SUON")
     );
     torsoTargets.forEach((t, idx) => {
-      suggestedSpliceRules.push({
-        id: `AUTO-CUT-${idx + 1}`,
-        targetPieceName: t.pieceName,
-        axis: "horizontal",
-        positionPct: bestCutPct,
-        seamAllowanceCm: DEFAULT_SPLICE_SEAM_CM,
-        partAGroup: "phoi1",
-        partBGroup: "chinh",
-        partALabel: `${t.pieceName} (CÚP TRÊN PHỐI)`,
-        partBLabel: `${t.pieceName} (THÂN DƯỚI CHÍNH)`,
-      });
+      const cutSpecShape =
+        detectedCutShape === "v_cut" || detectedCutShape === "diagonal" ? detectedCutShape : "horizontal";
+      suggestedSpliceRules.push(
+        mapGarmentCutToPatternRule(
+          t.samplePiece,
+          {
+            cutShape: cutSpecShape,
+            fromTopPct: bestCutPct,
+            deltaPct: cutDeltaPct || undefined,
+            upperColorGroup: "phoi1",
+            lowerColorGroup: "chinh",
+            upperLabel: `${t.pieceName} (CÚP TRÊN PHỐI)`,
+            lowerLabel: `${t.pieceName} (THÂN DƯỚI CHÍNH)`,
+            seamAllowanceCm: DEFAULT_SPLICE_SEAM_CM,
+          },
+          `AUTO-CUT-${idx + 1}`
+        )
+      );
     });
   }
 
@@ -624,6 +758,7 @@ export function analyzeGarmentPixelGrid(
     suggestedSpliceRules,
     detectedStyle: `${features.garmentType} (${features.collarType}) · ${partsDesc.join(" · ")}`,
     garmentFeatures: features,
+    anatomicalCut,
     masterRecommendation,
     summary: `Nhận diện (${colors[0]?.labelVi || "1 màu"}): ${colorText || "1 màu chính"}. ${partsDesc.join(". ")}.`,
     method: "local-vision",
@@ -692,12 +827,23 @@ export type EdgeAnalysisPayload = {
     reason: string;
   }>;
   spliceCut?: {
-    axis: "none" | "horizontal" | "vertical" | "diagonal";
+    axis: "none" | "horizontal" | "vertical" | "diagonal" | "v_cut";
     positionPct?: number;
     diagonalDeltaPct?: number;
     targetCategories?: string[];
     partAGroup?: FabricColorGroup;
     partBGroup?: FabricColorGroup;
+  };
+  imageLandmarks?: Partial<GarmentImageLandmarks>;
+  anatomicalCut?: {
+    targetRegion?: "torso" | "sleeve" | "pants";
+    cutShape?: "none" | "horizontal" | "diagonal" | "v_cut" | "vertical_side";
+    fromTopPct?: number;
+    deltaPct?: number;
+    isGraphicPrintOnly?: boolean;
+    upperColorGroup?: FabricColorGroup;
+    lowerColorGroup?: FabricColorGroup;
+    reason?: string;
   };
 };
 
@@ -843,31 +989,92 @@ export async function analyzeGarmentPhotoFile(
     });
 
     const suggestedSpliceRules: PatternSpliceRule[] = [];
+    const rawLm = data.imageLandmarks;
+    const mergedLandmarks: GarmentImageLandmarks | undefined =
+      rawLm && Number.isFinite(Number(rawLm.neckY)) && Number.isFinite(Number(rawLm.hemY))
+        ? {
+            neckY: Number(rawLm.neckY),
+            armpitY: Number(rawLm.armpitY) || Math.round((Number(rawLm.neckY) + Number(rawLm.hemY)) * 0.4),
+            hemY: Number(rawLm.hemY),
+            cutLeftY: rawLm.cutLeftY !== undefined ? Number(rawLm.cutLeftY) : undefined,
+            cutMidY: rawLm.cutMidY !== undefined ? Number(rawLm.cutMidY) : undefined,
+            cutRightY: rawLm.cutRightY !== undefined ? Number(rawLm.cutRightY) : undefined,
+          }
+        : localResult.anatomicalCut?.imageLandmarks;
+
+    const ac = data.anatomicalCut;
     const cut = data.spliceCut;
-    if (cut && cut.axis && cut.axis !== "none") {
-      const pos = Math.max(15, Math.min(85, Math.round(Number(cut.positionPct) || 38)));
-      const cats = new Set(cut.targetCategories || ["than_truoc", "than_sau"]);
+    const bodySpan = mergedLandmarks ? Math.max(8, mergedLandmarks.hemY - mergedLandmarks.neckY) : 0;
+    const cutAnchorY =
+      mergedLandmarks && (mergedLandmarks.cutMidY !== undefined || mergedLandmarks.cutLeftY !== undefined)
+        ? mergedLandmarks.cutMidY ?? ((Number(mergedLandmarks.cutLeftY) + Number(mergedLandmarks.cutRightY ?? mergedLandmarks.cutLeftY)) / 2)
+        : undefined;
+    const computedFromTopPct =
+      cutAnchorY !== undefined && mergedLandmarks && bodySpan > 8
+        ? Math.max(12, Math.min(88, Math.round(((cutAnchorY - mergedLandmarks.neckY) / bodySpan) * 100)))
+        : undefined;
+
+    const effectiveCutShape = ac?.isGraphicPrintOnly
+      ? "none"
+      : ac?.cutShape && ac.cutShape !== "none"
+        ? ac.cutShape
+        : cut?.axis && cut.axis !== "none"
+          ? (cut.axis === "v_cut" ? "v_cut" : cut.axis === "diagonal" ? "diagonal" : "horizontal")
+          : "none";
+
+    const effectiveFromTopPct = Math.max(
+      12,
+      Math.min(88, Math.round(Number(computedFromTopPct ?? ac?.fromTopPct ?? cut?.positionPct ?? 38)))
+    );
+
+    const effectiveTargetRegion: "torso" | "sleeve" | "pants" = ac?.targetRegion || "torso";
+    const resolvedAnatomicalCut: GarmentAnatomicalCutHint = {
+      targetRegion: effectiveTargetRegion,
+      cutShape: effectiveCutShape,
+      fromTopPct: effectiveFromTopPct,
+      deltaPct: ac?.deltaPct ?? cut?.diagonalDeltaPct,
+      upperColorGroup: ac?.upperColorGroup || cut?.partAGroup || "phoi1",
+      lowerColorGroup: ac?.lowerColorGroup || cut?.partBGroup || "chinh",
+      imageLandmarks: mergedLandmarks,
+      isGraphicPrintIgnored: Boolean(ac?.isGraphicPrintOnly),
+      reason:
+        ac?.reason ||
+        (ac?.isGraphicPrintOnly
+          ? "AI xác nhận chữ/logo in trên ngực không phải đường rã rập."
+          : effectiveCutShape !== "none"
+            ? `AI xác định đường cắt ${effectiveCutShape} ở ${effectiveFromTopPct}% từ Cổ xuống Lai.`
+            : "Áo thân liền 1 màu, không cần đường cắt phối."),
+    };
+
+    if (!ac?.isGraphicPrintOnly && effectiveCutShape !== "none") {
+      const targetCats =
+        effectiveTargetRegion === "sleeve"
+          ? new Set(["tay"])
+          : new Set(cut?.targetCategories || ["than_truoc", "than_sau"]);
       const targets = templates.filter(
         (t) =>
-          cats.has(t.category) &&
+          targetCats.has(t.category) &&
           !t.pieceName.toUpperCase().includes("PHOI") &&
           !t.pieceName.toUpperCase().includes("SUON") &&
           assignments.find((a) => a.pieceName === t.pieceName)?.included !== false
       );
       targets.forEach((t, idx) => {
-        suggestedSpliceRules.push({
-          id: `AI-CUT-${idx + 1}`,
-          targetPieceName: t.pieceName,
-          axis: cut.axis as "horizontal" | "vertical" | "diagonal",
-          positionPct: pos,
-          diagonalDeltaPct:
-            cut.axis === "diagonal" ? Number(cut.diagonalDeltaPct) || 16 : undefined,
-          seamAllowanceCm: DEFAULT_SPLICE_SEAM_CM,
-          partAGroup: cut.partAGroup || "phoi1",
-          partBGroup: cut.partBGroup || "chinh",
-          partALabel: `${t.pieceName} (PHỐI A)`,
-          partBLabel: `${t.pieceName} (CHÍNH B)`,
-        });
+        suggestedSpliceRules.push(
+          mapGarmentCutToPatternRule(
+            t.samplePiece,
+            {
+              cutShape: effectiveCutShape,
+              fromTopPct: effectiveFromTopPct,
+              deltaPct: resolvedAnatomicalCut.deltaPct,
+              upperColorGroup: resolvedAnatomicalCut.upperColorGroup,
+              lowerColorGroup: resolvedAnatomicalCut.lowerColorGroup,
+              upperLabel: `${t.pieceName} (PHỐI A)`,
+              lowerLabel: `${t.pieceName} (CHÍNH B)`,
+              seamAllowanceCm: DEFAULT_SPLICE_SEAM_CM,
+            },
+            `AI-CUT-${idx + 1}`
+          )
+        );
       });
     }
 
@@ -888,6 +1095,7 @@ export async function analyzeGarmentPhotoFile(
       suggestedSpliceRules,
       detectedStyle: data.detectedStyle || localResult.detectedStyle,
       garmentFeatures: normalizedFeatures,
+      anatomicalCut: resolvedAnatomicalCut,
       masterRecommendation,
       summary: data.summary || localResult.summary,
       method: data.method === "openai-vision" ? "openai-vision" : "gemini-vision",
