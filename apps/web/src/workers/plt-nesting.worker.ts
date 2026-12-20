@@ -9,6 +9,7 @@ import {
 } from "@/lib/plt-pattern-engine";
 
 export type PltWorkerJobItem = {
+  bucketKey: string;
   groupKey: FabricColorGroup;
   groupLabel: string;
   mode: "auto" | "manual";
@@ -21,7 +22,7 @@ export type PltWorkerResponse =
   | {
       type: "done";
       results: NestedMarkerResult[];
-      candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>>;
+      candMap: Record<string, MultiGarmentSearchCandidate[]>;
     }
   | { type: "error"; message: string };
 
@@ -29,21 +30,22 @@ self.onmessage = (event: MessageEvent<{ jobs: PltWorkerJobItem[] }>) => {
   try {
     const jobs = event.data?.jobs || [];
     const results: NestedMarkerResult[] = [];
-    const candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>> = {};
+    const candMap: Record<string, MultiGarmentSearchCandidate[]> = {};
 
     for (const job of jobs) {
       self.postMessage({
         type: "progress",
-        label: `Đang tối ưu bàn ${job.groupLabel} (Column-Mix + Simulated Annealing)...`,
+        label: `Đang tối ưu ${job.groupLabel} (Column-Mix + Simulated Annealing)...`,
       } satisfies PltWorkerResponse);
 
+      const mapKey = job.bucketKey || job.groupKey;
       if (job.mode === "auto") {
         const opt = optimizeMultiGarmentMarker(job.groupItems, job.options);
-        candMap[job.groupKey] = opt.candidates;
+        candMap[mapKey] = opt.candidates;
         results.push(opt.best.result);
       } else {
         const res = autoNestMarker(job.groupItems, job.options);
-        candMap[job.groupKey] = [
+        candMap[mapKey] = [
           {
             multiplier: 1,
             totalSp: job.options.totalSpInMarker,

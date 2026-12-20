@@ -7,7 +7,9 @@ import {
   HPGL_UNITS_PER_CM,
   autoNestMarker,
   classifyPieceCategory,
+  computeGerberPieceAnnotations,
   detectPieceAnatomicalLandmarks,
+  exportMarkerToPlt,
   mapGarmentCutToPatternRule,
   mergePltSizeGradings,
   optimizeMultiGarmentMarker,
@@ -15,7 +17,8 @@ import {
   splitPieceWithSeamAllowance,
   type PltPiece,
 } from "./plt-pattern-engine";
-import { analyzeGarmentPixelGrid } from "./garment-photo-analyzer";
+import { analyzeGarmentPhotoFile, analyzeGarmentPixelGrid } from "./garment-photo-analyzer";
+import { buildFlexibleMarkerJobs, type PltModelSlot } from "./plt-multi-marker";
 import { recommendMasterPattern } from "./plt-master-library";
 
 function buildRectPiece(name: string, size: string, wCm: number, hCm: number): PltPiece {
@@ -730,4 +733,278 @@ test("20. analyzeGarmentPixelGrid ignores chest graphic prints when flanks stay 
   assert.equal(vRes.anatomicalCut?.cutShape, "v_cut");
   assert.ok(vRes.suggestedSpliceRules.length >= 1);
   assert.equal(vRes.suggestedSpliceRules[0].axis, "v_cut");
+});
+
+test("21. analyzeGarmentPhotoFile keeps plain sleeves & matching-color plackets in Vải Chính when secondary color is trim-only (<=22%)", async () => {
+  const templates = [
+    { pieceName: "TRU-TMDT-THAN-TRUOC-1", category: "than_truoc" as const, defaultGroup: "chinh" as const, defaultMultiplier: 1, sizes: ["L"], piecesBySize: { L: buildRectPiece("TRU-TMDT-THAN-TRUOC-1", "L", 66, 49) }, samplePiece: buildRectPiece("TRU-TMDT-THAN-TRUOC-1", "L", 66, 49) },
+    { pieceName: "TRU-TMDT-THAN-SAU-1", category: "than_sau" as const, defaultGroup: "chinh" as const, defaultMultiplier: 1, sizes: ["L"], piecesBySize: { L: buildRectPiece("TRU-TMDT-THAN-SAU-1", "L", 68, 49) }, samplePiece: buildRectPiece("TRU-TMDT-THAN-SAU-1", "L", 68, 49) },
+    { pieceName: "TRU-TMDT-TAY-DOC-1", category: "tay" as const, defaultGroup: "chinh" as const, defaultMultiplier: 2, sizes: ["L"], piecesBySize: { L: buildRectPiece("TRU-TMDT-TAY-DOC-1", "L", 40, 22) }, samplePiece: buildRectPiece("TRU-TMDT-TAY-DOC-1", "L", 40, 22) },
+    { pieceName: "TRU-TMDT-TRU", category: "co_tru" as const, defaultGroup: "chinh" as const, defaultMultiplier: 2, sizes: ["L"], piecesBySize: { L: buildRectPiece("TRU-TMDT-TRU", "L", 18, 4) }, samplePiece: buildRectPiece("TRU-TMDT-TRU", "L", 18, 4) },
+  ];
+  const res = await analyzeGarmentPhotoFile(
+    "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+    templates,
+    [],
+    {
+      fileName: "polo-xanh-dam-bo-trang.jpg",
+      invokeEdge: async () => ({
+        ok: true,
+        method: "openai-vision",
+        detectedStyle: "Áo Polo cổ trụ · Thân liền 1 màu · Bo cổ + bo tay phối trắng",
+        summary: "Màu chủ đạo là xanh đậm, phối bo cổ và bo tay màu trắng. Mảnh phối tay được giữ lại.",
+        garmentFeatures: {
+          garmentType: "Áo Polo",
+          collarType: "Cổ trụ",
+          hasCollarTrim: true,
+          hasCuffTrim: true,
+          hasContrastSleeve: true,
+          hasSidePanelSplice: false,
+          hasColorBlockTorso: false,
+          hasPlacketContrast: false,
+        },
+        colors: [
+          { labelVi: "Xanh đậm", hex: "#143524", ratioPct: 85 },
+          { labelVi: "Trắng", hex: "#F7F7F7", ratioPct: 15 },
+        ],
+        assignments: [
+          { pieceName: "TRU-TMDT-THAN-TRUOC-1", group: "chinh", included: true, reason: "Thân trước" },
+          { pieceName: "TRU-TMDT-THAN-SAU-1", group: "chinh", included: true, reason: "Thân sau" },
+          { pieceName: "TRU-TMDT-TAY-DOC-1", group: "phoi1", included: true, reason: "Tay" },
+          { pieceName: "TRU-TMDT-TRU", group: "phoi1", included: true, isTrimOnly: true, reason: "Trụ" },
+        ],
+      }),
+    }
+  );
+  assert.equal(res.garmentFeatures?.hasContrastSleeve, false);
+  assert.equal(res.garmentFeatures?.hasPlacketContrast, false);
+  assert.equal(res.assignments.find((a) => a.pieceName === "TRU-TMDT-TAY-DOC-1")?.group, "chinh");
+  assert.equal(res.assignments.find((a) => a.pieceName === "TRU-TMDT-TRU")?.group, "chinh");
+});
+
+test("22. buildFlexibleMarkerJobs & optimizeMultiGarmentMarker mix multiple product codes with uncoupled Chinh/Phoi buckets and embed productCode in PLT labels", () => {
+  const slot1Parsed = {
+    header: {
+      fileName: "tpj350.plt",
+      markerName: "TPJ-350",
+      modelSummary: "",
+      widthCm: 182,
+      lengthCm: 120,
+      utilizationPct: 80,
+      sizeQuantities: { L: 2, XL: 1 },
+      productsPerSize: 1,
+      rawHeaderLabels: [],
+    },
+    pieces: [],
+    templates: [
+      {
+        pieceName: "TT-350",
+        category: "than_truoc" as const,
+        defaultGroup: "chinh" as const,
+        defaultMultiplier: 1,
+        sizes: ["L", "XL"],
+        piecesBySize: {
+          L: buildRectPiece("TT-350", "L", 66, 48),
+          XL: buildRectPiece("TT-350", "XL", 68, 50),
+        },
+        samplePiece: buildRectPiece("TT-350", "L", 66, 48),
+      },
+      {
+        pieceName: "TAY-PHOI-350",
+        category: "tay" as const,
+        defaultGroup: "phoi1" as const,
+        defaultMultiplier: 2,
+        sizes: ["L", "XL"],
+        piecesBySize: {
+          L: buildRectPiece("TAY-PHOI-350", "L", 36, 20),
+          XL: buildRectPiece("TAY-PHOI-350", "XL", 38, 21),
+        },
+        samplePiece: buildRectPiece("TAY-PHOI-350", "L", 36, 20),
+      },
+    ],
+    unlabelledCount: 0,
+  };
+  const slot2Parsed = {
+    header: {
+      fileName: "along05.plt",
+      markerName: "ALONG-05",
+      modelSummary: "",
+      widthCm: 182,
+      lengthCm: 100,
+      utilizationPct: 82,
+      sizeQuantities: { M: 1, "2XL": 2 },
+      productsPerSize: 1,
+      rawHeaderLabels: [],
+    },
+    pieces: [],
+    templates: [
+      {
+        pieceName: "TT-AL05",
+        category: "than_truoc" as const,
+        defaultGroup: "chinh" as const,
+        defaultMultiplier: 1,
+        sizes: ["M", "2XL"],
+        piecesBySize: {
+          M: buildRectPiece("TT-AL05", "M", 64, 46),
+          "2XL": buildRectPiece("TT-AL05", "2XL", 70, 52),
+        },
+        samplePiece: buildRectPiece("TT-AL05", "M", 64, 46),
+      },
+    ],
+    unlabelledCount: 0,
+  };
+
+  const slots: PltModelSlot[] = [
+    {
+      id: "slot-1",
+      productCode: "TPJ-350",
+      fileNames: ["tpj350.plt"],
+      masterId: null,
+      parsed: slot1Parsed,
+      sizeQuantities: { L: 2, XL: 1 },
+      pieceConfigs: {
+        "TT-350": { enabled: true, group: "chinh", multiplier: 1 },
+        "TAY-PHOI-350": { enabled: true, group: "phoi1", multiplier: 2 },
+      },
+      spliceRules: [],
+      skuByGroup: { chinh: "VAI-17", phoi1: "VAI-01", phoi2: "" },
+      targetTableByGroup: { chinh: "chinh", phoi1: "phoi1", phoi2: "phoi2" },
+    },
+    {
+      id: "slot-2",
+      productCode: "ALONG-05",
+      fileNames: ["along05.plt"],
+      masterId: null,
+      parsed: slot2Parsed,
+      sizeQuantities: { M: 1, "2XL": 2 },
+      pieceConfigs: {
+        "TT-AL05": { enabled: true, group: "chinh", multiplier: 1 },
+      },
+      spliceRules: [],
+      skuByGroup: { chinh: "VAI-01", phoi1: "", phoi2: "" },
+      targetTableByGroup: { chinh: "chinh", phoi1: "phoi1", phoi2: "phoi2" },
+    },
+  ];
+
+  // Khi bật gom theo Mã Vải Kho: Phối 1 của TPJ-350 (VAI-01) và Chính của ALONG-05 (VAI-01) tự gộp chung 1 bàn!
+  const jobs = buildFlexibleMarkerJobs({
+    slots,
+    mixMode: "merge-by-sku",
+    khoVai: [
+      { maVT: "VAI-17", tenVT: "Cà phê 03", loai: "Cotton", mauSac: "Xanh rêu", dvt: "kg", kho: "Kho chính", soCayNhap: 10, tonKho: 200, tonCay: 10, tonToiThieu: 10, donGia: 150000, ghiChu: "" },
+      { maVT: "VAI-01", tenVT: "Trắng", loai: "Cotton", mauSac: "Trắng", dvt: "kg", kho: "Kho chính", soCayNhap: 10, tonKho: 100, tonCay: 5, tonToiThieu: 10, donGia: 140000, ghiChu: "" },
+    ],
+    tableBatchMode: "auto",
+    manualMultiplier: 1,
+  });
+
+  const mergedVai01 = jobs.find((j) => j.bucketKey === "SKU:VAI-01");
+  assert.ok(mergedVai01, "Expected Phoi 1 of TPJ-350 and Chinh of ALONG-05 to merge into SKU:VAI-01");
+  assert.equal(mergedVai01.totalSpInMarker, 6); // 3 SP từ TPJ-350 + 3 SP từ ALONG-05
+  assert.deepEqual(mergedVai01.baseProductSp, [
+    { productCode: "TPJ-350", spCount: 3 },
+    { productCode: "ALONG-05", spCount: 3 },
+  ]);
+
+  const opt = optimizeMultiGarmentMarker(mergedVai01.items, {
+    colorGroup: mergedVai01.groupKey,
+    markerName: mergedVai01.markerPrefix,
+    bucketId: mergedVai01.bucketKey,
+    bucketLabel: mergedVai01.bucketLabel,
+    fabricSku: mergedVai01.fabricSku,
+    baseProductSp: mergedVai01.baseProductSp,
+    fabricWidthCm: 182,
+    totalSpInMarker: mergedVai01.totalSpInMarker,
+    maxTableLengthCm: 1200,
+    maxMultiplier: 2,
+    fastMode: true,
+  });
+
+  assert.ok(opt.best.result.productSummary?.some((p) => p.productCode === "TPJ-350"));
+  assert.ok(opt.best.result.productSummary?.some((p) => p.productCode === "ALONG-05"));
+  assert.match(opt.best.result.pltContent, /TPJ-350 \| TAY-PHOI-350/);
+  assert.match(opt.best.result.pltContent, /ALONG-05 \| TT-AL05/);
+  assert.match(opt.best.result.pltContent, /MODELS:TPJ-350\(/);
+});
+
+test("23. parsePltFile preserves LT3 dashed lines and computeGerberPieceAnnotations + exportMarkerToPlt draw directional grain arrows per rotation", () => {
+  const ETX = "\x03";
+  const u = HPGL_UNITS_PER_CM;
+  const samplePlt = [
+    "IN;IP0,0,1016,1016;SC0,1000,0,1000;SP1;",
+    `PU200,0;LBMK:GERBER-ARROW-TEST MODEL:SZ/QTY:GERBER:L/1${ETX}`,
+    `PU800,0;LBW=181.50CM L=1M 00.00CM U=85.00%${ETX}`,
+    `PU2000,2000;PD${2000 + 60 * u},2000,${2000 + 60 * u},${2000 + 40 * u},2000,${2000 + 40 * u},2000,2000;`,
+    // Solid grainline internal
+    `PU${2000 + 15 * u},${2000 + 20 * u};PD${2000 + 45 * u},${2000 + 20 * u};`,
+    // Dashed fold/hem internal via LT3,40
+    `LT3,40;PU${2000 + 2 * u},${2000 + 3 * u};PD${2000 + 2 * u},${2000 + 37 * u};LT;`,
+    `PU${2000 + 25 * u},${2000 + 20 * u};LBGERBER-TT${ETX}`,
+    `PU${2000 + 25 * u},${2000 + 18 * u};LBL${ETX}`,
+    "PU;",
+  ].join("\n");
+
+  const parsed = parsePltFile(samplePlt, "GERBER.PLT");
+  assert.equal(parsed.pieces.length, 1);
+  const piece = parsed.pieces[0];
+  assert.deepEqual(piece.dashedInternalIndices, [1]);
+
+  // Rotation 0 -> grainline arrow points +X; Rotation 180 -> flips -X
+  const basePlaced = {
+    piece,
+    xUnits: 2000,
+    yUnits: 2000,
+    rotationDeg: 0 as const,
+    colorGroup: "chinh" as const,
+    bundleCode: "A",
+    placedPolygon: piece.polygon.map((p) => ({ x: p.x + 2000, y: p.y + 2000 })),
+    placedInternals: piece.internals.map((ln) => ln.map((p) => ({ x: p.x + 2000, y: p.y + 2000 }))),
+  };
+  const ann0 = computeGerberPieceAnnotations(basePlaced);
+  assert.ok(ann0.grainArrow);
+  assert.equal(ann0.dashedInternals.length, 1);
+
+  const flipPlaced = {
+    ...basePlaced,
+    rotationDeg: 180 as const,
+    placedPolygon: piece.polygon.map((p) => ({ x: piece.widthUnits - p.x + 2000, y: piece.heightUnits - p.y + 2000 })),
+    placedInternals: piece.internals.map((ln) =>
+      ln.map((p) => ({ x: piece.widthUnits - p.x + 2000, y: piece.heightUnits - p.y + 2000 }))
+    ),
+  };
+  const ann180 = computeGerberPieceAnnotations(flipPlaced);
+  assert.ok(ann180.grainArrow);
+  // Tip vector flips 180 deg relative to ann0
+  const dx0 = ann0.grainArrow.tip.x - ann0.grainArrow.start.x;
+  const dx180 = ann180.grainArrow.tip.x - ann180.grainArrow.start.x;
+  assert.ok(dx0 * dx180 < 0, `Expected opposite arrow direction on 180°, got ${dx0} and ${dx180}`);
+
+  // Piece with 0 internals (e.g. sleeve TAY1) still receives synthesized centered Gerber grainline arrow
+  const noInternalSleeve = {
+    ...buildRectPiece("ALONG-RL-03 TAY1", "L", 32, 20),
+    category: "tay" as const,
+    productCode: "ALONG-06",
+  };
+  const nested = autoNestMarker([{ templatePiece: noInternalSleeve, quantity: 2, colorGroup: "chinh" }], {
+    colorGroup: "chinh",
+    markerName: "MK:GERBER-OUT",
+    fabricWidthCm: 181.5,
+    totalSpInMarker: 2,
+  });
+  // PLT export embeds arrowhead V polyline & product code label
+  assert.match(nested.pltContent, /ALONG-06 \| ALONG-RL-03 TAY1/);
+  // Dashed hem/seam preservation when exporting parsed piece with LT3
+  const exported = exportMarkerToPlt({
+    colorGroup: "chinh",
+    markerName: "MK:DASHED-CHECK",
+    fabricWidthCm: 181.5,
+    lengthCm: 100,
+    utilizationPct: 80,
+    totalPieces: 1,
+    placedPieces: [basePlaced],
+    dinhMucKgPerSp: 0.25,
+    totalSpInMarker: 1,
+  });
+  assert.match(exported, /LT3,40;/);
+  assert.match(exported, /\bLT;/);
 });

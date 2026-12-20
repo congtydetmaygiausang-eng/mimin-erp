@@ -46,14 +46,14 @@ Hãy quan sát ảnh mẫu sản phẩm và đối chiếu với danh sách mả
 QUY TẮC BẮT BUỘC:
 1. BỎ QUA HOÀN TOÀN nền tường, cửa, móc treo áo (hanger), ma-nơ-canh, bóng đổ và da người mẫu. Chỉ lấy màu vải thật của sản phẩm.
 2. Phân biệt rõ:
-   - "Bo cổ dệt / bo tay dệt sẵn" (cổ sơ mi/polo bo sọc, viền bo tay dệt mỏng) KHÔNG phải là đường cắt phối trên thân áo và KHÔNG biến cả ống tay áo thành màu phối! Tuyệt đối KHÔNG bịa ra cắt ngang thân nếu thân áo liền 1 màu, và KHÔNG gán mảnh tay chính (VD: TAY, BO TRON MAU TAY, TAY-DOC-1) sang "phoi1" nếu chỉ có đường viền bo cửa tay khác màu (khi toàn bộ ống tay vẫn cùng màu thân áo → đặt hasContrastSleeve = false, hasCuffTrim = true, và giữ mảnh TAY ở "chinh").
+   - "Bo cổ dệt / bo tay dệt sẵn" (cổ sơ mi/polo bo sọc, viền bo tay dệt mỏng) KHÔNG phải là đường cắt phối trên thân áo và KHÔNG biến cả ống tay áo thành màu phối! Tuyệt đối KHÔNG bịa ra cắt ngang thân nếu thân áo liền 1 màu, và KHÔNG gán mảnh tay chính (VD: TAY, BO TRON MAU TAY, TAY-DOC-1) hay mảnh nẹp trụ đồng màu (VD: TRU, TRU-TMDT-TRU) sang "phoi1" nếu chỉ có đường viền bo cổ/bo tay khác màu (khi toàn bộ ống tay và trụ nút vẫn cùng màu thân áo → đặt hasContrastSleeve = false, hasPlacketContrast = false, hasCuffTrim = true, và giữ cả TAY + TRU ở "chinh").
    - CHỐNG NHẦM HÌNH IN / LOGO NGỰC: Chữ in, hình in hoặc thêu nằm ở giữa ngực (2 bên sườn trái/phải của áo vẫn CÙNG 1 MÀU VẢI) tuyệt đối KHÔNG phải đường cắt phối rã rập → đặt anatomicalCut.isGraphicPrintOnly = true và anatomicalCut.cutShape = "none"!
    - ĐỊNH VỊ MỐC GIẢI PHẪU (imageLandmarks): Đo tọa độ % chiều cao ảnh (0..100 từ mép trên ảnh xuống mép dưới) của chân cổ áo (neckY), ngang nách áo (armpitY) và mép gấu lai áo (hemY). Nếu trên THÂN hoặc TAY thật sự có đường nối hai mảnh vải khác màu chạy xuyên từ mép sườn trái sang mép sườn phải, đo thêm cutLeftY, cutMidY, cutRightY (%) và đặt targetRegion ("torso" | "sleeve") + cutShape ("horizontal" | "diagonal" | "v_cut" | "vertical_side").
    - CHỈ đặt spliceCut.axis = "horizontal" | "vertical" | "diagonal" khi trên THÂN hoặc TAY thật sự có mảng vải phối màu khác ghép nối vào nhau. Nếu thân áo trơn 1 màu, đặt spliceCut.axis = "none".
    - Nếu file .PLT đang chứa cả mảnh thân trơn lẫn mảnh phối sườn/tay phối (VD: TT SUON, TAY PHOI) nhưng ảnh mẫu KHÔNG có phối sườn / không có phối tay, bắt buộc đặt included = false cho mảnh thừa đó để tiết kiệm vải và không cắt nhầm!
    - Phân nhóm màu:
-     * "chinh": Vải chính chiếm diện tích lớn nhất (thường Thân trước, Thân sau, Tay chính).
-     * "phoi1": Vải phối 1 (hoặc Bo cổ/Bo tay nếu có phối riêng; đặt isTrimOnly = true nếu chỉ là bo dệt/viền cổ-tay).
+     * "chinh": Vải chính chiếm diện tích lớn nhất (Thân trước, Thân sau, Tay chính, và Trụ nút nếu trụ đồng màu thân).
+     * "phoi1": Vải phối 1 (chỉ dùng cho mảng phối cắt ghép rõ rệt hoặc Bo cổ/Bo tay nếu thật sự khác màu; đặt isTrimOnly = true nếu chỉ là bo dệt/viền cổ-tay).
      * "phoi2": Vải phối 2 (nếu mẫu có từ 3 màu vải trở lên).
 
 DANH SÁCH MẢNH RẬP (.PLT) ĐANG CÓ:

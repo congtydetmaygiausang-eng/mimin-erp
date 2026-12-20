@@ -42,12 +42,16 @@ export interface PltPiece {
   pieceName: string;
   size: string;
   bundleCode: string;
+  /** Mã sản phẩm / mã hàng (VD: TPJ-350, ALONG-05) để phân biệt khi ghép nhiều mẫu trên 1 sơ đồ */
+  productCode?: string;
   category: PatternPieceCategory;
   defaultGroup: FabricColorGroup;
   /** Tọa độ đã chuẩn hóa về gốc (0, 0) theo bounding box (đơn vị HPGL: 400 units = 1 cm) */
   polygon: Point2D[];
   /** Các nét nội vi đi kèm mảnh (canh sợi, dấu bấm, đường định vị...) theo tọa độ cục bộ */
   internals: Point2D[][];
+  /** Chỉ mục các nét nội vi dạng nét đứt (LT3/LT2 trong Gerber/Optitex, VD đường may/đường gấp) */
+  dashedInternalIndices?: number[];
   widthUnits: number;
   heightUnits: number;
   widthCm: number;
@@ -161,9 +165,36 @@ export interface PlacedMarkerPiece {
   placedInternals: Point2D[][];
 }
 
+export interface MarkerProductSummaryItem {
+  productCode: string;
+  spCount: number;
+  pieceCount: number;
+}
+
+export interface GerberGrainArrow {
+  start: Point2D;
+  tip: Point2D;
+  wing1: Point2D;
+  wing2: Point2D;
+  axisDeg: number;
+}
+
+export interface GerberPieceAnnotation {
+  grainArrow: GerberGrainArrow | null;
+  solidNotches: Point2D[][];
+  dashedInternals: Point2D[][];
+  seamDashedPolygon?: Point2D[];
+  center: Point2D;
+}
+
 export interface NestedMarkerResult {
   colorGroup: FabricColorGroup;
   markerName: string;
+  /** Khóa & nhãn bàn giác linh hoạt (khi trộn Chính/Phối tự do hoặc gom theo Mã vải) */
+  bucketId?: string;
+  bucketLabel?: string;
+  fabricSku?: string;
+  productSummary?: MarkerProductSummaryItem[];
   fabricWidthCm: number;
   lengthCm: number;
   utilizationPct: number;
@@ -516,21 +547,39 @@ function mergeContiguousOpenStrokes(strokes: Point2D[][]): Point2D[][] {
 export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsedFile {
   const tokens = tokenizeHpgl(rawText);
   const rawStrokes: Point2D[][] = [];
+  const rawDashedKeys = new Set<string>();
   const rawLabels: PltLabelItem[] = [];
   let pos: Point2D = { x: 0, y: 0 };
   let curPts: Point2D[] | null = null;
+  let curStrokeDashed = false;
+  let isDashedLt = false;
+
+  const strokeMidKey = (pts: Point2D[]) => {
+    const mid = pts[Math.floor(pts.length / 2)];
+    return `${Math.round(pts[0].x / 20)},${Math.round(pts[0].y / 20)}:${Math.round(mid.x / 20)},${Math.round(mid.y / 20)}`;
+  };
 
   for (const t of tokens) {
-    if (t.op === "PU") {
-      if (curPts && curPts.length > 1) rawStrokes.push(curPts);
+    if (t.op === "LT") {
+      // Gerber/Optitex HPGL: `LT;` = nét liền, `LT3,40;` / `LT2,...;` = nét đứt (seam/fold line)
+      isDashedLt = t.arg.trim().length > 0;
+    } else if (t.op === "PU") {
+      if (curPts && curPts.length > 1) {
+        rawStrokes.push(curPts);
+        if (curStrokeDashed) rawDashedKeys.add(strokeMidKey(curPts));
+      }
       curPts = null;
+      curStrokeDashed = isDashedLt;
       const nums = t.arg.split(/[,\s]+/).filter(Boolean).map(Number).filter((n) => Number.isFinite(n));
       if (nums.length >= 2) {
         pos = { x: nums[nums.length - 2], y: nums[nums.length - 1] };
       }
     } else if (t.op === "PD") {
       const nums = t.arg.split(/[,\s]+/).filter(Boolean).map(Number).filter((n) => Number.isFinite(n));
-      if (!curPts) curPts = [{ ...pos }];
+      if (!curPts) {
+        curPts = [{ ...pos }];
+        curStrokeDashed = isDashedLt;
+      }
       for (let k = 0; k + 1 < nums.length; k += 2) {
         const pt = { x: nums[k], y: nums[k + 1] };
         curPts.push(pt);
@@ -542,7 +591,10 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
       }
     }
   }
-  if (curPts && curPts.length > 1) rawStrokes.push(curPts);
+  if (curPts && curPts.length > 1) {
+    rawStrokes.push(curPts);
+    if (curStrokeDashed) rawDashedKeys.add(strokeMidKey(curPts));
+  }
 
   const normalizedStrokes = mergeContiguousOpenStrokes(rawStrokes);
   const headerLabels: string[] = [];
@@ -730,7 +782,13 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
     const ox = p.box.minX;
     const oy = p.box.minY;
     const localPoly = p.pts.map((pt) => ({ x: pt.x - ox, y: pt.y - oy }));
-    const localInternals = p.internals.map((line) => line.map((pt) => ({ x: pt.x - ox, y: pt.y - oy })));
+    const dashedInternalIndices: number[] = [];
+    const localInternals = p.internals.map((line, lIdx) => {
+      if (line.length >= 2 && rawDashedKeys.has(strokeMidKey(line))) {
+        dashedInternalIndices.push(lIdx);
+      }
+      return line.map((pt) => ({ x: pt.x - ox, y: pt.y - oy }));
+    });
 
     const { category, defaultGroup } = classifyPieceCategory(pieceName);
 
@@ -743,6 +801,7 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
       defaultGroup,
       polygon: localPoly,
       internals: localInternals,
+      dashedInternalIndices: dashedInternalIndices.length > 0 ? dashedInternalIndices : undefined,
       widthUnits: p.box.width,
       heightUnits: p.box.height,
       widthCm: Math.round((p.box.width / HPGL_UNITS_PER_CM) * 100) / 100,
@@ -1698,6 +1757,11 @@ function stampRaster(
 export interface AutoNestOptions {
   colorGroup: FabricColorGroup;
   markerName: string;
+  bucketId?: string;
+  bucketLabel?: string;
+  fabricSku?: string;
+  baseProductSp?: { productCode: string; spCount: number }[];
+  productSpScale?: number;
   fabricWidthCm: number;
   totalSpInMarker: number;
   gapMm?: number;
@@ -2293,9 +2357,34 @@ export function autoNestMarker(
   const totalSp = Math.max(1, options.totalSpInMarker || 1);
   const dinhMucKgPerSp = lengthCm > 0 ? Math.round((lengthCm / cmPerKg / totalSp) * 10000) / 10000 : 0;
 
+  const pieceCountsByProduct = new Map<string, number>();
+  for (const pl of placedPieces) {
+    const code = (pl.piece.productCode || "").trim();
+    if (code) pieceCountsByProduct.set(code, (pieceCountsByProduct.get(code) || 0) + 1);
+  }
+  const spFactor = Math.max(1, options.productSpScale || 1);
+  const productSummary: MarkerProductSummaryItem[] | undefined =
+    options.baseProductSp && options.baseProductSp.length > 0
+      ? options.baseProductSp.map((p) => ({
+          productCode: p.productCode,
+          spCount: Math.max(0, Math.round(p.spCount * spFactor)),
+          pieceCount: pieceCountsByProduct.get(p.productCode) || 0,
+        }))
+      : pieceCountsByProduct.size > 0
+        ? Array.from(pieceCountsByProduct.entries()).map(([productCode, pieceCount]) => ({
+            productCode,
+            spCount: Math.max(1, Math.round(totalSp / pieceCountsByProduct.size)),
+            pieceCount,
+          }))
+        : undefined;
+
   const partialResult: Omit<NestedMarkerResult, "pltContent"> = {
     colorGroup: options.colorGroup,
     markerName: options.markerName,
+    bucketId: options.bucketId,
+    bucketLabel: options.bucketLabel,
+    fabricSku: options.fabricSku,
+    productSummary,
     fabricWidthCm,
     lengthCm,
     utilizationPct,
@@ -2339,6 +2428,7 @@ export function optimizeMultiGarmentMarker(
       ...options,
       markerName: `${options.markerName}-X${m}`,
       totalSpInMarker: options.totalSpInMarker * m,
+      productSpScale: (options.productSpScale || 1) * m,
       fastMode: true,
     });
     const fitsMaxTableLength = res.lengthCm <= maxLen;
@@ -2367,6 +2457,7 @@ export function optimizeMultiGarmentMarker(
       ...options,
       markerName: `${options.markerName}-X${winner.multiplier}`,
       totalSpInMarker: options.totalSpInMarker * winner.multiplier,
+      productSpScale: (options.productSpScale || 1) * winner.multiplier,
       fastMode: false,
     });
   }
@@ -2377,7 +2468,170 @@ export function optimizeMultiGarmentMarker(
   };
 }
 
-// ============ XUẤT FILE HPGL (.PLT) CHUẨN MÁY SƠ ĐỒ XƯỞNG ============
+// ============ CHUẨN GERBER ACCUMARK: MŨI TÊN CANH SỢI, NÉT ĐỨT & XUẤT .PLT ============
+
+function rotateDirectionVector(ux: number, uy: number, rotation: NestRotation): Point2D {
+  if (rotation === 0) return { x: ux, y: uy };
+  if (rotation === 180) return { x: -ux, y: -uy };
+  if (rotation === 90) return { x: uy, y: -ux };
+  return { x: -uy, y: ux };
+}
+
+/**
+ * Trích xuất chuẩn Gerber AccuMark cho từng mảnh đã giác:
+ * - Đường canh sợi liền kèm đầu mũi tên hướng đúng chiều xoay (0°/90°/180°/270°)
+ * - Tách riêng dấu bấm (solidNotches) và đường may/đường gấp nét đứt (dashedInternals + seamDashedPolygon)
+ */
+export function computeGerberPieceAnnotations(pl: PlacedMarkerPiece): GerberPieceAnnotation {
+  const box = computeBBox(pl.placedPolygon);
+  const center: Point2D = {
+    x: (box.minX + box.maxX) / 2,
+    y: (box.minY + box.maxY) / 2,
+  };
+  const minDim = Math.min(box.width, box.height);
+  const maxDim = Math.max(box.width, box.height);
+
+  // Xác định hướng canh sợi chuẩn gốc (dài theo canh sợi dọc vải, đầu cổ/mũi tên hướng về topEnd)
+  const piece = pl.piece;
+  const lm = detectPieceAnatomicalLandmarks(piece);
+  const isHorizontalSleeve = piece.category === "tay" && piece.widthUnits >= piece.heightUnits * 1.15;
+  const localGrainUx = isHorizontalSleeve
+    ? 1
+    : lm.lengthAxis === "x"
+      ? (lm.topEnd === "max" ? 1 : -1)
+      : 0;
+  const localGrainUy = isHorizontalSleeve
+    ? 0
+    : lm.lengthAxis === "y"
+      ? (lm.topEnd === "max" ? 1 : -1)
+      : 0;
+  const rotU = rotateDirectionVector(localGrainUx, localGrainUy, pl.rotationDeg);
+
+  const dashedIdxSet = new Set(piece.dashedInternalIndices || []);
+  let grainIdx = -1;
+  let grainBestLen = 0;
+
+  for (let i = 0; i < pl.placedInternals.length; i++) {
+    if (dashedIdxSet.has(i)) continue;
+    const ln = pl.placedInternals[i];
+    if (ln.length < 2) continue;
+    const a = ln[0];
+    const b = ln[ln.length - 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < Math.max(600, minDim * 0.22)) continue;
+    const align = Math.abs(dx * rotU.x + dy * rotU.y) / len;
+    if (align >= 0.85 && len > grainBestLen) {
+      grainBestLen = len;
+      grainIdx = i;
+    }
+  }
+
+  let grainArrow: GerberGrainArrow | null = null;
+  if (grainIdx >= 0) {
+    const ln = pl.placedInternals[grainIdx];
+    const a = ln[0];
+    const b = ln[ln.length - 1];
+    const dot = (b.x - a.x) * rotU.x + (b.y - a.y) * rotU.y;
+    const start = dot >= 0 ? a : b;
+    const tip = dot >= 0 ? b : a;
+    const dx = tip.x - start.x;
+    const dy = tip.y - start.y;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const ux = dx / len;
+    const uy = dy / len;
+    const px = -uy;
+    const py = ux;
+    const arrowLen = Math.max(180, Math.min(460, len * 0.11));
+    const wingSpan = arrowLen * 0.44;
+    grainArrow = {
+      start,
+      tip,
+      wing1: { x: tip.x - ux * arrowLen + px * wingSpan, y: tip.y - uy * arrowLen + py * wingSpan },
+      wing2: { x: tip.x - ux * arrowLen - px * wingSpan, y: tip.y - uy * arrowLen - py * wingSpan },
+      axisDeg: Math.round((Math.atan2(uy, ux) * 180) / Math.PI),
+    };
+  } else if (maxDim >= 900 && minDim >= 400 && pl.placedPolygon.length >= 3) {
+    // Tổng hợp đường canh sợi trung tâm chuẩn Gerber nếu mảnh gốc chưa vẽ sẵn (VD: TAY1 hoặc mảnh mới cắt tách)
+    const alongHorizontal = Math.abs(rotU.x) >= Math.abs(rotU.y);
+    const axisSpan = alongHorizontal ? box.width : box.height;
+    let halfLen = Math.min(axisSpan * 0.28, Math.max(axisSpan * 0.16, 2600));
+    if (halfLen * 2 > axisSpan * 0.72) halfLen = axisSpan * 0.32;
+
+    // Thử đặt ở tâm và co nhẹ nếu điểm đầu chạm vùng khoét cổ
+    let start: Point2D = {
+      x: center.x - rotU.x * halfLen,
+      y: center.y - rotU.y * halfLen,
+    };
+    let tip: Point2D = {
+      x: center.x + rotU.x * halfLen,
+      y: center.y + rotU.y * halfLen,
+    };
+    for (let shrink = 0; shrink < 3; shrink++) {
+      if (pointInPolygon(start.x, start.y, pl.placedPolygon) && pointInPolygon(tip.x, tip.y, pl.placedPolygon)) {
+        break;
+      }
+      halfLen *= 0.72;
+      start = { x: center.x - rotU.x * halfLen, y: center.y - rotU.y * halfLen };
+      tip = { x: center.x + rotU.x * halfLen, y: center.y + rotU.y * halfLen };
+    }
+    const len = Math.hypot(tip.x - start.x, tip.y - start.y);
+    if (len >= 400) {
+      const ux = (tip.x - start.x) / len;
+      const uy = (tip.y - start.y) / len;
+      const px = -uy;
+      const py = ux;
+      const arrowLen = Math.max(160, Math.min(440, len * 0.14));
+      const wingSpan = arrowLen * 0.44;
+      grainArrow = {
+        start,
+        tip,
+        wing1: { x: tip.x - ux * arrowLen + px * wingSpan, y: tip.y - uy * arrowLen + py * wingSpan },
+        wing2: { x: tip.x - ux * arrowLen - px * wingSpan, y: tip.y - uy * arrowLen - py * wingSpan },
+        axisDeg: Math.round((Math.atan2(uy, ux) * 180) / Math.PI),
+      };
+    }
+  }
+
+  const solidNotches: Point2D[][] = [];
+  const dashedInternals: Point2D[][] = [];
+  for (let i = 0; i < pl.placedInternals.length; i++) {
+    if (i === grainIdx) continue;
+    const ln = pl.placedInternals[i];
+    if (ln.length < 2) continue;
+    let totalLen = 0;
+    for (let k = 1; k < ln.length; k++) {
+      totalLen += Math.hypot(ln[k].x - ln[k - 1].x, ln[k].y - ln[k - 1].y);
+    }
+    if (dashedIdxSet.has(i) || totalLen >= 1600) {
+      dashedInternals.push(ln);
+    } else {
+      solidNotches.push(ln);
+    }
+  }
+
+  let seamDashedPolygon: Point2D[] | undefined;
+  if (piece.netPolygon && piece.netPolygon.length >= 3) {
+    seamDashedPolygon = transformPolygon(
+      piece.netPolygon,
+      piece.widthUnits,
+      piece.heightUnits,
+      pl.rotationDeg
+    ).map((pt) => ({
+      x: Math.round(pt.x + pl.xUnits),
+      y: Math.round(pt.y + pl.yUnits),
+    }));
+  }
+
+  return {
+    grainArrow,
+    solidNotches,
+    dashedInternals,
+    seamDashedPolygon,
+    center,
+  };
+}
 
 function formatMarkerLengthLabel(lengthCm: number): string {
   const meters = Math.floor(lengthCm / 100);
@@ -2402,12 +2656,17 @@ export function exportMarkerToPlt(marker: Omit<NestedMarkerResult, "pltContent">
     .map(([sz, cnt]) => `${sz}/${cnt}`)
     .join(",");
 
+  const modelSummary =
+    marker.productSummary && marker.productSummary.length > 1
+      ? `MODELS:${marker.productSummary.map((p) => `${p.productCode}(${p.spCount})`).join(",")} `
+      : "";
+
   const lines: string[] = [
     "IN;",
     "IP0,0,1016,1016;",
     "SC0,1000,0,1000;",
     "SP1;DI0.000,1.000;SI0.423,0.635;LO1;",
-    `PU249,0;LB${marker.markerName} SZ/QTY:${szSummary}${ETX}`,
+    `PU249,0;LB${marker.markerName} ${modelSummary}SZ/QTY:${szSummary}${ETX}`,
     `PU999,0;LBW=${marker.fabricWidthCm.toFixed(2)}CM L=${formatMarkerLengthLabel(marker.lengthCm)} U=${marker.utilizationPct.toFixed(2)}%${ETX}`,
     `PU1374,0;PD${maxX},0,${maxX},${maxY},1374,${maxY},1374,0;`,
     "DI1.000,0.000;SI0.212,0.318;LO5;",
@@ -2420,17 +2679,51 @@ export function exportMarkerToPlt(marker: Omit<NestedMarkerResult, "pltContent">
     const coords = polyPts.slice(1).map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(",");
     lines.push(`PU${Math.round(start.x)},${Math.round(start.y)};PD${coords};`);
 
-    for (const ln of pl.placedInternals) {
+    const ann = computeGerberPieceAnnotations(pl);
+
+    // Dấu bấm ngắn & nét liền nội vi
+    for (const ln of ann.solidNotches) {
       if (ln.length < 2) continue;
       const s0 = ln[0];
       const rest = ln.slice(1).map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(",");
       lines.push(`PU${Math.round(s0.x)},${Math.round(s0.y)};PD${rest};`);
     }
 
-    const box = computeBBox(pl.placedPolygon);
-    const cx = Math.round((box.minX + box.maxX) / 2);
-    const cy = Math.round((box.minY + box.maxY) / 2);
-    lines.push(`PU${cx},${Math.max(600, cy + 200)};LB${pl.piece.pieceName}${ETX}`);
+    // Mũi tên canh sợi chuẩn Gerber AccuMark (trục liền + đầu V mũi tên hướng chiều xoay)
+    if (ann.grainArrow) {
+      const { start: gs, tip: gt, wing1, wing2 } = ann.grainArrow;
+      lines.push(`PU${Math.round(gs.x)},${Math.round(gs.y)};PD${Math.round(gt.x)},${Math.round(gt.y)};`);
+      lines.push(
+        `PU${Math.round(wing1.x)},${Math.round(wing1.y)};PD${Math.round(gt.x)},${Math.round(gt.y)},${Math.round(wing2.x)},${Math.round(wing2.y)};`
+      );
+    }
+
+    // Đường may/gấp nét đứt chuẩn HPGL (LT3,40 -> LT)
+    if (ann.dashedInternals.length > 0 || (ann.seamDashedPolygon && ann.seamDashedPolygon.length >= 3)) {
+      lines.push("LT3,40;");
+      for (const ln of ann.dashedInternals) {
+        if (ln.length < 2) continue;
+        const s0 = ln[0];
+        const rest = ln.slice(1).map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(",");
+        lines.push(`PU${Math.round(s0.x)},${Math.round(s0.y)};PD${rest};`);
+      }
+      if (ann.seamDashedPolygon && ann.seamDashedPolygon.length >= 3) {
+        const netRing = [...ann.seamDashedPolygon, ann.seamDashedPolygon[0]];
+        const n0 = netRing[0];
+        const nRest = netRing.slice(1).map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(",");
+        lines.push(`PU${Math.round(n0.x)},${Math.round(n0.y)};PD${nRest};`);
+      }
+      lines.push("LT;");
+    }
+
+    const cx = Math.round(ann.center.x);
+    const cy = Math.round(ann.center.y);
+    const codeTag = (pl.piece.productCode || "").trim();
+    const pieceLabel =
+      codeTag && !pl.piece.pieceName.toUpperCase().startsWith(codeTag.toUpperCase())
+        ? `${codeTag} | ${pl.piece.pieceName}`
+        : pl.piece.pieceName;
+    lines.push(`PU${cx},${Math.max(600, cy + 200)};LB${pieceLabel}${ETX}`);
     lines.push(`PU${cx},${Math.max(550, cy)};LB${pl.piece.size}${ETX}`);
     lines.push(`PU${cx},${Math.max(500, cy - 200)};LB${pl.bundleCode}${ETX}`);
   }
