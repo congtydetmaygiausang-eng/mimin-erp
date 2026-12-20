@@ -1095,7 +1095,29 @@ const RASTER_CELL_UNITS = RASTER_CELL_CM * HPGL_UNITS_PER_CM; // 120 units = 3 m
 function maxContigBitsZeroOrOne(col: Uint32Array, totalBits: number, targetBit: 0 | 1): number {
   let best = 0;
   let cur = 0;
-  for (let bitIdx = 0; bitIdx < totalBits; bitIdx++) {
+  const fullWords = Math.floor(totalBits / 32);
+  const fullMatch = targetBit === 0 ? 0 : 0xffffffff;
+  const fullSkip = targetBit === 0 ? 0xffffffff : 0;
+
+  for (let w = 0; w < fullWords; w++) {
+    const word = col[w] >>> 0;
+    if (word === fullMatch) {
+      cur += 32;
+      if (cur > best) best = cur;
+    } else if (word === fullSkip) {
+      cur = 0;
+    } else {
+      for (let b = 0; b < 32; b++) {
+        if (((word >>> b) & 1) === targetBit) {
+          cur++;
+          if (cur > best) best = cur;
+        } else {
+          cur = 0;
+        }
+      }
+    }
+  }
+  for (let bitIdx = fullWords * 32; bitIdx < totalBits; bitIdx++) {
     const bit = (col[bitIdx >>> 5] >>> (bitIdx & 31)) & 1;
     if (bit === targetBit) {
       cur++;
@@ -1377,8 +1399,10 @@ export interface AutoNestOptions {
   totalSpInMarker: number;
   gapMm?: number;
   allowedRotations?: readonly NestRotation[];
-  /** Cho phép chi tiết dải phụ (lưng quần Q LUNG, nẹp, cổ dải hẹp) xoay đứng 90°/270° như Optitex (>90%), trong khi giữ 0°/180° cho thân & tay chính */
+  /** Cho phép chi tiết dải phụ (lưng quần Q LUNG, nẹp, cổ dải hẹp) xoay đứng 90°/270° như Optitex (>90%), trong khi giữ 0°/180° cho thân chính */
   allowAux90Deg?: boolean;
+  /** Cho phép Tay áo (TAY) xoay đứng 90°/270° để lấp kín khe dọc giữa các cột thân (khi vải không kén chiều) */
+  allowSleeve90Deg?: boolean;
   cmPerKg?: number;
   fastMode?: boolean;
 }
@@ -1396,6 +1420,7 @@ function runSingleNestPass(
 ): { placements: { entry: NestQueueEntry; xUnits: number; yUnits: number; tpl: RasterTemplate }[]; maxEndX: number; maxPlacedXUnits: number } {
   const boardCols: Uint32Array[] = [];
   const colEmptyCells: number[] = [];
+  const colEmptyPrefix: number[] = [0];
   const colMaxEmptyRun: number[] = [];
   const placements: { entry: NestQueueEntry; xUnits: number; yUnits: number; tpl: RasterTemplate }[] = [];
   const placedBoxes: { poly: Point2D[]; box: { minX: number; maxX: number; minY: number; maxY: number } }[] = [];
@@ -1405,8 +1430,8 @@ function runSingleNestPass(
   const HEADER_LEFT_MARGIN_UNITS = 1400;
   const BOTTOM_MARGIN_UNITS = 160;
   const usableMaxYUnits = BOTTOM_MARGIN_UNITS + boardHeightCells * RASTER_CELL_UNITS + 40;
-  const STEP_X = orderedQueue.length > 140 ? 2 : 1;
-  const STEP_Y = orderedQueue.length > 100 ? 3 : 2;
+  const STEP_X = orderedQueue.length > 45 ? 2 : 1;
+  const STEP_Y = orderedQueue.length > 45 ? 3 : 2;
 
   const hasCollisionAtUnits = (tpl: RasterTemplate, xUnits: number, yUnits: number): boolean => {
     if (xUnits < HEADER_LEFT_MARGIN_UNITS || yUnits < BOTTOM_MARGIN_UNITS) return true;
@@ -1436,7 +1461,7 @@ function runSingleNestPass(
     let best: { gx: number; gy: number; endX: number; rightEdge: number; contact: number; tpl: RasterTemplate } | null = null;
     const rotOrder = getPieceRotations(entry.piece, idx, startRotBias);
 
-    while (firstOpenCol < colEmptyCells.length && colEmptyCells[firstOpenCol] <= 4) {
+    while (firstOpenCol < colEmptyCells.length && colEmptyCells[firstOpenCol] <= 8) {
       firstOpenCol++;
     }
 
@@ -1455,11 +1480,15 @@ function runSingleNestPass(
         const midRunAvail = midCheckCol < colMaxEmptyRun.length ? colMaxEmptyRun[midCheckCol] : boardHeightCells;
         if (midRunAvail < tpl.midProbeMinRun) continue;
 
-        let availCells = 0;
-        for (let dx = 0; dx < tpl.wCells; dx++) {
-          const cx = gx + dx;
-          availCells += cx < colEmptyCells.length ? colEmptyCells[cx] : boardHeightCells;
-        }
+        const endCol = gx + tpl.wCells;
+        const prefLen = colEmptyCells.length;
+        const availCells =
+          (endCol <= prefLen
+            ? colEmptyPrefix[endCol]
+            : colEmptyPrefix[prefLen] + (endCol - prefLen) * boardHeightCells) -
+          (gx <= prefLen
+            ? colEmptyPrefix[gx]
+            : colEmptyPrefix[prefLen] + (gx - prefLen) * boardHeightCells);
         if (availCells < tpl.areaCells) continue;
 
         let colHasValid = false;
@@ -1577,7 +1606,9 @@ function runSingleNestPass(
     const finalGy = Math.max(0, Math.floor((yUnits - BOTTOM_MARGIN_UNITS) / RASTER_CELL_UNITS));
     stampRaster(boardCols, boardWordCount, best.tpl, finalGx, finalGy);
     while (colEmptyCells.length < finalGx + best.tpl.wCells) {
+      const nextPref = colEmptyPrefix[colEmptyPrefix.length - 1] + boardHeightCells;
       colEmptyCells.push(boardHeightCells);
+      colEmptyPrefix.push(nextPref);
       colMaxEmptyRun.push(boardHeightCells);
     }
     for (let dx = 0; dx < best.tpl.wCells; dx++) {
@@ -1593,6 +1624,9 @@ function runSingleNestPass(
       }
       colEmptyCells[cx] = Math.max(0, boardHeightCells - used);
       colMaxEmptyRun[cx] = maxContigBitsZeroOrOne(col, boardHeightCells, 0);
+    }
+    for (let c = finalGx; c < colEmptyCells.length; c++) {
+      colEmptyPrefix[c + 1] = colEmptyPrefix[c] + colEmptyCells[c];
     }
 
     const finalPoly = best.tpl.poly.map((p) => ({ x: Math.round(p.x + xUnits), y: Math.round(p.y + yUnits) }));
@@ -1652,15 +1686,19 @@ export function autoNestMarker(
       }
       return pairFlip ? ([270, 90, 180, 0] as const) : ([90, 270, 0, 180] as const);
     }
+    if (options.allowSleeve90Deg && p.category === "tay") {
+      const pairFlip = (idx + rotBias) % 2 === 1;
+      return pairFlip ? ([180, 0, 270, 90] as const) : ([0, 180, 90, 270] as const);
+    }
     if (rotations.length > 1 && (idx + rotBias) % 2 === 1) {
       return [rotations[1], rotations[0], ...rotations.slice(2)];
     }
     return rotations;
   };
 
-  // Xây dựng các thứ tự chiến lược tối ưu mật độ + 3 chiến lược học từ 15 ảnh Optitex (TINA-15/BAN-209/TINA-17)
+  // Xây dựng các thứ tự chiến lược tối ưu mật độ + học từ Optitex (trộn size 3XL+L+Tay theo từng cột)
   const nestStartMs = Date.now();
-  const timeBudgetMs = options.fastMode ? 1100 : 3500;
+  const timeBudgetMs = options.fastMode ? 1200 : 4500;
 
   const byAreaDesc = [...baseQueue].sort(
     (a, b) => b.piece.areaCm2 - a.piece.areaCm2 || b.piece.heightUnits - a.piece.heightUnits
@@ -1708,8 +1746,56 @@ export function autoNestMarker(
   const bodiesAscPocketQueue: NestQueueEntry[] = [...pureBodiesAsc, ...nonBodiesDesc];
   const bodiesDescPocketQueue: NestQueueEntry[] = [...pureBodiesDesc, ...nonBodiesDesc];
 
+  // Chiến lược Optitex 4 (Column-Mix Size Packing): ghép trộn size lớn+nhỏ + tay vào từng cột 180cm thay vì dồn hết tay ra đuôi bàn
+  const buildColumnMixQueue = (source: NestQueueEntry[], preferLargestFirst: boolean): NestQueueEntry[] => {
+    const usableH = usableHeightUnits / HPGL_UNITS_PER_CM;
+    const pool = [...source].sort((a, b) =>
+      preferLargestFirst ? b.piece.heightCm - a.piece.heightCm : a.piece.heightCm - b.piece.heightCm
+    );
+    const bodyCats = new Set(["than_truoc", "than_sau", "quan_than"]);
+    const remaining = [...pool];
+    const mixed: NestQueueEntry[] = [];
+    while (remaining.length > 0) {
+      let remH = usableH + 1.5; // cho phép lồng nhẹ phần eo/nách ~1.5 cm
+      // Chọn thân lớn nhất làm hạt nhân cột mới (nếu còn thân)
+      const firstIdx = remaining.findIndex((e) => bodyCats.has(e.piece.category));
+      const seedIdx = firstIdx >= 0 ? firstIdx : 0;
+      const seed = remaining.splice(seedIdx, 1)[0];
+      mixed.push(seed);
+      remH -= seed.piece.heightCm;
+      // Tìm thêm các thân vừa khớp phần chiều cao cột còn lại (VD: 3XL + 2XL + L hoặc XL + L + TAY)
+      while (remaining.length > 0 && remH >= 15) {
+        const fitIdx = remaining.findIndex((e) => {
+          const effH =
+            options.allowSleeve90Deg && e.piece.category === "tay"
+              ? Math.min(e.piece.heightCm, e.piece.widthCm)
+              : options.allowAux90Deg && isAuxiliaryStripPiece(e.piece)
+                ? Math.min(e.piece.heightCm, e.piece.widthCm)
+                : e.piece.heightCm;
+          return effH <= remH;
+        });
+        if (fitIdx < 0) break;
+        const picked = remaining.splice(fitIdx, 1)[0];
+        const usedH =
+          options.allowSleeve90Deg && picked.piece.category === "tay"
+            ? Math.min(picked.piece.heightCm, picked.piece.widthCm)
+            : options.allowAux90Deg && isAuxiliaryStripPiece(picked.piece)
+              ? Math.min(picked.piece.heightCm, picked.piece.widthCm)
+              : picked.piece.heightCm;
+        mixed.push(picked);
+        remH -= usedH;
+      }
+    }
+    return mixed;
+  };
+
+  const columnMixDescQueue = buildColumnMixQueue(byAreaDesc, true);
+  const columnMixAscQueue = buildColumnMixQueue(byAreaDesc, false);
+
   const strategyCandidates: { queue: NestQueueEntry[]; policy: "tight" | "outer_pocket"; rotBias: number }[] = [
     { queue: corridorQueue, policy: "outer_pocket", rotBias: 0 },
+    { queue: columnMixDescQueue, policy: "tight", rotBias: 0 },
+    { queue: columnMixAscQueue, policy: "outer_pocket", rotBias: 1 },
     { queue: byAreaDesc, policy: "tight", rotBias: 0 },
     { queue: bodiesDescPocketQueue, policy: "outer_pocket", rotBias: 0 },
     { queue: bodiesAscPocketQueue, policy: "outer_pocket", rotBias: 1 },
@@ -1722,10 +1808,11 @@ export function autoNestMarker(
       rotBias: 0,
     },
   ];
-  const activeStrategies = options.fastMode ? strategyCandidates.slice(0, 5) : strategyCandidates;
+  const activeStrategies = options.fastMode ? strategyCandidates.slice(0, 6) : strategyCandidates;
 
   let bestPass: ReturnType<typeof runSingleNestPass> | null = null;
   let bestOrderedQueue = baseQueue;
+  let bestPolicy: "tight" | "outer_pocket" = "tight";
 
   for (let sIdx = 0; sIdx < activeStrategies.length; sIdx++) {
     if (sIdx >= 2 && Date.now() - nestStartMs > timeBudgetMs) break;
@@ -1742,32 +1829,51 @@ export function autoNestMarker(
     if (!bestPass || pass.maxPlacedXUnits < bestPass.maxPlacedXUnits) {
       bestPass = pass;
       bestOrderedQueue = st.queue;
+      bestPolicy = st.policy;
     }
   }
 
-  // Tinh chỉnh cục bộ (Tail-Swap Refinement): đẩy mảnh bị lòi ra đuôi bàn lên xếp sớm hơn trong ngân sách thời gian
-  const swapRounds = options.fastMode ? 1 : 3;
+  // Tinh chỉnh cục bộ kiểu Simulated Annealing (nhiều vòng hoán đổi mảnh đuôi + đảo cặp cột)
+  const swapRounds = options.fastMode ? 2 : 18;
+  let saSeed = 133791;
+  const nextRand = () => {
+    saSeed = (saSeed * 1664525 + 1013904223) >>> 0;
+    return saSeed / 4294967296;
+  };
   if (bestPass && bestOrderedQueue.length >= 6) {
     for (let round = 0; round < swapRounds; round++) {
       if (Date.now() - nestStartMs > timeBudgetMs) break;
-      const tailThreshold = bestPass.maxPlacedXUnits * 0.78;
+      const tailThreshold = bestPass.maxPlacedXUnits * 0.72;
       const tailIdxs = bestPass.placements
         .map((pl, idx) => ({ idx, endX: pl.xUnits + pl.entry.piece.widthUnits, area: pl.entry.piece.areaCm2 }))
         .filter((item) => item.endX >= tailThreshold)
         .sort((a, b) => b.area - a.area)
-        .slice(0, 3);
+        .slice(0, 6);
 
-      if (tailIdxs.length === 0) break;
-      const targetIdx = tailIdxs[round % tailIdxs.length]?.idx ?? tailIdxs[0].idx;
       const mutated = [...bestOrderedQueue];
-      const [moved] = mutated.splice(targetIdx, 1);
-      const insertPos = Math.min(mutated.length - 1, Math.floor((round * mutated.length) / 5));
-      mutated.splice(insertPos, 0, moved);
+      if (tailIdxs.length > 0 && round % 3 !== 2) {
+        // Kéo 1 mảnh đang bị lòi ra đuôi vào vùng giữa/đầu để lấp hốc trống
+        const pick = tailIdxs[Math.floor(nextRand() * tailIdxs.length)];
+        const [moved] = mutated.splice(pick.idx, 1);
+        const insertPos = Math.min(mutated.length - 1, Math.floor(nextRand() * mutated.length * 0.65));
+        mutated.splice(insertPos, 0, moved);
+      } else {
+        // Hoán đổi chéo 2 mảnh ở nửa đầu và nửa sau (trộn size & tay vào hốc)
+        const i1 = Math.floor(nextRand() * mutated.length);
+        const i2 = Math.floor(nextRand() * mutated.length);
+        if (i1 !== i2) {
+          const tmp = mutated[i1];
+          mutated[i1] = mutated[i2];
+          mutated[i2] = tmp;
+        }
+      }
 
-      const pass = runSingleNestPass(mutated, boardHeightCells, boardWordCount, getPieceRotations, getRaster, round % 2, "tight");
+      const tryPolicy: "tight" | "outer_pocket" = round % 2 === 0 ? bestPolicy : (bestPolicy === "tight" ? "outer_pocket" : "tight");
+      const pass = runSingleNestPass(mutated, boardHeightCells, boardWordCount, getPieceRotations, getRaster, round % 2, tryPolicy);
       if (pass.maxPlacedXUnits < bestPass.maxPlacedXUnits) {
         bestPass = pass;
         bestOrderedQueue = mutated;
+        bestPolicy = tryPolicy;
       }
     }
   }

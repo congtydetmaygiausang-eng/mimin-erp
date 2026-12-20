@@ -1,0 +1,65 @@
+import {
+  autoNestMarker,
+  optimizeMultiGarmentMarker,
+  type AutoNestOptions,
+  type FabricColorGroup,
+  type MultiGarmentSearchCandidate,
+  type NestedMarkerResult,
+  type NestingPieceInput,
+} from "@/lib/plt-pattern-engine";
+
+export type PltWorkerJobItem = {
+  groupKey: FabricColorGroup;
+  groupLabel: string;
+  mode: "auto" | "manual";
+  groupItems: NestingPieceInput[];
+  options: AutoNestOptions & { maxTableLengthCm: number; maxMultiplier?: number };
+};
+
+export type PltWorkerResponse =
+  | { type: "progress"; label: string }
+  | {
+      type: "done";
+      results: NestedMarkerResult[];
+      candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>>;
+    }
+  | { type: "error"; message: string };
+
+self.onmessage = (event: MessageEvent<{ jobs: PltWorkerJobItem[] }>) => {
+  try {
+    const jobs = event.data?.jobs || [];
+    const results: NestedMarkerResult[] = [];
+    const candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>> = {};
+
+    for (const job of jobs) {
+      self.postMessage({
+        type: "progress",
+        label: `Đang tối ưu bàn ${job.groupLabel} (Column-Mix + Simulated Annealing)...`,
+      } satisfies PltWorkerResponse);
+
+      if (job.mode === "auto") {
+        const opt = optimizeMultiGarmentMarker(job.groupItems, job.options);
+        candMap[job.groupKey] = opt.candidates;
+        results.push(opt.best.result);
+      } else {
+        const res = autoNestMarker(job.groupItems, job.options);
+        candMap[job.groupKey] = [
+          {
+            multiplier: 1,
+            totalSp: job.options.totalSpInMarker,
+            result: res,
+            fitsMaxTableLength: res.lengthCm <= job.options.maxTableLengthCm,
+          },
+        ];
+        results.push(res);
+      }
+    }
+
+    self.postMessage({ type: "done", results, candMap } satisfies PltWorkerResponse);
+  } catch (err) {
+    self.postMessage({
+      type: "error",
+      message: err instanceof Error ? err.message : "Lỗi worker giác sơ đồ",
+    } satisfies PltWorkerResponse);
+  }
+};
