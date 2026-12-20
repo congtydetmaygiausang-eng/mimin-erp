@@ -26,9 +26,11 @@ import {
   DEFAULT_SPLICE_SEAM_CM,
   HPGL_UNITS_PER_CM,
   autoNestMarker,
+  optimizeMultiGarmentMarker,
   parsePltFile,
   splitPieceWithSeamAllowance,
   type FabricColorGroup,
+  type MultiGarmentSearchCandidate,
   type NestedMarkerResult,
   type NestingPieceInput,
   type PatternSpliceRule,
@@ -100,19 +102,28 @@ function downloadTextFile(content: string, filename: string) {
 
 export default function RapSoDoPltPage() {
   const pltInputRef = useRef<HTMLInputElement>(null);
+  const mergePltInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   const [khoVai, setKhoVai] = useState<KhoVai[]>([]);
   const [savedLibrary, setSavedLibrary] = useState<SavedPltTemplate[]>([]);
   const [parsedPlt, setParsedPlt] = useState<PltParsedFile | null>(null);
+  const [loadedFileNames, setLoadedFileNames] = useState<string[]>([]);
   const [rawPltText, setRawPltText] = useState<string>("");
 
   // Thông số sơ đồ & size
   const [fabricWidthCm, setFabricWidthCm] = useState<number>(182);
   const [cmPerKg, setCmPerKg] = useState<number>(190);
+  const [maxTableLengthCm, setMaxTableLengthCm] = useState<number>(1200);
+  const [tableBatchMode, setTableBatchMode] = useState<"auto" | "manual">("auto");
+  const [manualMultiplier, setManualMultiplier] = useState<number>(2);
+  const [isNestingRunning, setIsNestingRunning] = useState<boolean>(false);
   const [sizeQuantities, setSizeQuantities] = useState<Record<string, number>>({});
   const [pieceConfigs, setPieceConfigs] = useState<Record<string, PieceConfigState>>({});
   const [spliceRules, setSpliceRules] = useState<PatternSpliceRule[]>([]);
+  const [multiCandidatesByGroup, setMultiCandidatesByGroup] = useState<
+    Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>>
+  >({});
 
   // Ảnh mẫu áo mới & gán vải kho
   const [photoDataUrl, setPhotoDataUrl] = useState<string>("");
@@ -160,6 +171,7 @@ export default function RapSoDoPltPage() {
       }
       setRawPltText(raw);
       setParsedPlt(parsed);
+      setLoadedFileNames([fileName]);
       setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
 
       // Khởi tạo số lượng size mặc định = 1 cho các size có trong file
@@ -171,18 +183,19 @@ export default function RapSoDoPltPage() {
       setSizeQuantities(nextQty);
       setPreviewSize(allSizes[0] || "L");
 
-      // Khởi tạo config mặc định cho từng chi tiết rập
+      // Khởi tạo config mặc định cho từng chi tiết rập (tự nhận ×1 hoặc ×2/SP từ file .PLT gốc)
       const nextCfg: Record<string, PieceConfigState> = {};
       for (const tpl of parsed.templates) {
         nextCfg[tpl.pieceName] = {
           enabled: true,
           group: tpl.defaultGroup,
-          multiplier: 1,
+          multiplier: tpl.defaultMultiplier || 1,
         };
       }
       setPieceConfigs(nextCfg);
       setSpliceRules([]);
       setNestedMarkers([]);
+      setMultiCandidatesByGroup({});
       setSelectedCutTarget(parsed.templates[0]?.pieceName || "");
       setActiveRightTab("pieces");
 
@@ -194,10 +207,93 @@ export default function RapSoDoPltPage() {
     }
   };
 
+  /** Nạp thêm file .PLT khác vào cùng bàn giác (ghép nhiều mẫu áo/quần để tăng hiệu suất > 85–90%) */
+  const appendPltFromText = (raw: string, fileName: string) => {
+    if (!parsedPlt) {
+      loadPltFromText(raw, fileName);
+      return;
+    }
+    try {
+      const extra = parsePltFile(raw, fileName);
+      if (extra.pieces.length === 0) {
+        toast.error("File .PLT ghép thêm chưa có mảnh rập hợp lệ.");
+        return;
+      }
+      const existingNames = new Set(parsedPlt.templates.map((t) => t.pieceName));
+      const tagPrefix = extra.header.markerName
+        ? extra.header.markerName.replace(/[^A-Za-z0-9-_]/g, "").slice(0, 12)
+        : `M${loadedFileNames.length + 1}`;
+      const renamedPieces = extra.pieces.map((p) => ({
+        ...p,
+        id: `${tagPrefix}-${p.id}`,
+      }));
+      const renamedTemplates = extra.templates.map((tpl) => {
+        const finalName = existingNames.has(tpl.pieceName)
+          ? `${tagPrefix}-${tpl.pieceName}`
+          : tpl.pieceName;
+        existingNames.add(finalName);
+        const mappedBySize: Record<string, PltPiece> = {};
+        for (const [sz, piece] of Object.entries(tpl.piecesBySize)) {
+          mappedBySize[sz] = { ...piece, id: `${tagPrefix}-${piece.id}`, pieceName: finalName };
+        }
+        return {
+          ...tpl,
+          pieceName: finalName,
+          piecesBySize: mappedBySize,
+          samplePiece: { ...tpl.samplePiece, id: `${tagPrefix}-${tpl.samplePiece.id}`, pieceName: finalName },
+        };
+      });
+
+      const merged: PltParsedFile = {
+        ...parsedPlt,
+        header: {
+          ...parsedPlt.header,
+          markerName: `${parsedPlt.header.markerName}+${tagPrefix}`,
+        },
+        pieces: [...parsedPlt.pieces, ...renamedPieces],
+        templates: [...parsedPlt.templates, ...renamedTemplates],
+        unlabelledCount: parsedPlt.unlabelledCount + extra.unlabelledCount,
+      };
+      setParsedPlt(merged);
+      setLoadedFileNames((prev) => [...prev, fileName]);
+
+      const extraSizes = Array.from(new Set(renamedTemplates.flatMap((t) => t.sizes)));
+      setSizeQuantities((prev) => {
+        const next = { ...prev };
+        for (const sz of extraSizes) {
+          if (next[sz] === undefined) next[sz] = 1;
+        }
+        return next;
+      });
+      setPieceConfigs((prev) => {
+        const next = { ...prev };
+        for (const tpl of renamedTemplates) {
+          next[tpl.pieceName] = {
+            enabled: true,
+            group: tpl.defaultGroup,
+            multiplier: tpl.defaultMultiplier || 1,
+          };
+        }
+        return next;
+      });
+      setNestedMarkers([]);
+      setMultiCandidatesByGroup({});
+      toast.success(`Đã ghép thêm ${renamedTemplates.length} chi tiết từ "${fileName}" vào chung bàn giác!`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Lỗi ghép file .PLT");
+    }
+  };
+
   const handleUploadPlt = async (file?: File) => {
     if (!file) return;
     const text = await file.text();
     loadPltFromText(text, file.name);
+  };
+
+  const handleMergePlt = async (file?: File) => {
+    if (!file) return;
+    const text = await file.text();
+    appendPltFromText(text, file.name);
   };
 
   const handleSaveToLibrary = () => {
@@ -348,7 +444,7 @@ export default function RapSoDoPltPage() {
     [sizeQuantities]
   );
 
-  // Chạy giác sơ đồ tự động tách riêng từng nhóm Vải Chính / Phối 1 / Phối 2
+  // Chạy giác sơ đồ tự động: hỗ trợ tối ưu nhân bản nhiều áo (×1→×4) để tăng mật độ vải >90% và tiết kiệm định mức
   const handleRunAutoNesting = () => {
     if (!parsedPlt) {
       toast.error("Vui lòng upload file .PLT rập gốc trước.");
@@ -359,65 +455,102 @@ export default function RapSoDoPltPage() {
       return;
     }
 
-    const byGroup: Record<FabricColorGroup, NestingPieceInput[]> = {
-      chinh: [],
-      phoi1: [],
-      phoi2: [],
-    };
+    setIsNestingRunning(true);
+    window.setTimeout(() => {
+      try {
+        const byGroup: Record<FabricColorGroup, NestingPieceInput[]> = {
+          chinh: [],
+          phoi1: [],
+          phoi2: [],
+        };
 
-    for (const tpl of parsedPlt.templates) {
-      const cfg = pieceConfigs[tpl.pieceName];
-      if (cfg && !cfg.enabled) continue;
-      const mult = Math.max(1, cfg?.multiplier || 1);
-      const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
+        for (const tpl of parsedPlt.templates) {
+          const cfg = pieceConfigs[tpl.pieceName];
+          if (cfg && !cfg.enabled) continue;
+          const mult = Math.max(1, cfg?.multiplier || 1);
+          const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
 
-      for (const [sz, qtyRaw] of Object.entries(sizeQuantities)) {
-        const qty = Math.max(0, Math.round(Number(qtyRaw) || 0));
-        if (qty <= 0) continue;
-        const basePiece = tpl.piecesBySize[sz];
-        if (!basePiece) continue;
+          for (const [sz, qtyRaw] of Object.entries(sizeQuantities)) {
+            const qty = Math.max(0, Math.round(Number(qtyRaw) || 0));
+            if (qty <= 0) continue;
+            const basePiece = tpl.piecesBySize[sz];
+            if (!basePiece) continue;
 
-        if (rule) {
-          const { partA, partB } = splitPieceWithSeamAllowance(basePiece, rule);
-          if (partA) byGroup[rule.partAGroup].push({ templatePiece: partA, quantity: qty * mult, colorGroup: rule.partAGroup });
-          if (partB) byGroup[rule.partBGroup].push({ templatePiece: partB, quantity: qty * mult, colorGroup: rule.partBGroup });
-        } else {
-          const g = cfg?.group || tpl.defaultGroup;
-          byGroup[g].push({ templatePiece: basePiece, quantity: qty * mult, colorGroup: g });
+            if (rule) {
+              const { partA, partB } = splitPieceWithSeamAllowance(basePiece, rule);
+              if (partA) byGroup[rule.partAGroup].push({ templatePiece: partA, quantity: qty * mult, colorGroup: rule.partAGroup });
+              if (partB) byGroup[rule.partBGroup].push({ templatePiece: partB, quantity: qty * mult, colorGroup: rule.partBGroup });
+            } else {
+              const g = cfg?.group || tpl.defaultGroup;
+              byGroup[g].push({ templatePiece: basePiece, quantity: qty * mult, colorGroup: g });
+            }
+          }
         }
+
+        const baseMarkerTitle = (parsedPlt.header.markerName || "MIMIN-AUTO").replace(/\s+/g, "-");
+        const results: NestedMarkerResult[] = [];
+        const candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>> = {};
+
+        for (const groupKey of ["chinh", "phoi1", "phoi2"] as FabricColorGroup[]) {
+          const groupItems = byGroup[groupKey];
+          if (groupItems.length === 0) continue;
+          const vaiSku = selectedSkuByGroup[groupKey];
+          const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
+          const suffix = groupKey === "chinh" ? "CHINH" : groupKey === "phoi1" ? "PHOI-1" : "PHOI-2";
+          const colorTag = vaiObj ? `-${vaiObj.maVT}` : "";
+          const markerPrefix = `MK:${baseMarkerTitle}-${suffix}${colorTag}`;
+
+          if (tableBatchMode === "auto") {
+            const opt = optimizeMultiGarmentMarker(groupItems, {
+              colorGroup: groupKey,
+              markerName: markerPrefix,
+              fabricWidthCm,
+              totalSpInMarker,
+              gapMm: DEFAULT_NESTING_GAP_MM,
+              allowedRotations: ALLOWED_NESTING_ROTATIONS,
+              cmPerKg,
+              maxTableLengthCm,
+              maxMultiplier: 4,
+            });
+            candMap[groupKey] = opt.candidates;
+            results.push(opt.best.result);
+          } else {
+            const batchMult = Math.max(1, Math.min(6, manualMultiplier));
+            const scaledItems = groupItems.map((it) => ({ ...it, quantity: it.quantity * batchMult }));
+            const res = autoNestMarker(scaledItems, {
+              colorGroup: groupKey,
+              markerName: `${markerPrefix}-X${batchMult}`,
+              fabricWidthCm,
+              totalSpInMarker: totalSpInMarker * batchMult,
+              gapMm: DEFAULT_NESTING_GAP_MM,
+              allowedRotations: ALLOWED_NESTING_ROTATIONS,
+              cmPerKg,
+            });
+            candMap[groupKey] = [
+              {
+                multiplier: batchMult,
+                totalSp: totalSpInMarker * batchMult,
+                result: res,
+                fitsMaxTableLength: res.lengthCm <= maxTableLengthCm,
+              },
+            ];
+            results.push(res);
+          }
+        }
+
+        if (results.length === 0) {
+          toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
+          return;
+        }
+
+        setMultiCandidatesByGroup(candMap);
+        setNestedMarkers(results);
+        setActiveRightTab("markers");
+        toast.success(`Đã giác xong ${results.length} bàn sơ đồ (.PLT) tối ưu mật độ (0°/180° & 0mm)!`);
+      } finally {
+        setIsNestingRunning(false);
       }
-    }
-
-    const baseMarkerTitle = (parsedPlt.header.markerName || "MIMIN-AUTO").replace(/\s+/g, "-");
-    const results: NestedMarkerResult[] = [];
-    for (const groupKey of ["chinh", "phoi1", "phoi2"] as FabricColorGroup[]) {
-      const groupItems = byGroup[groupKey];
-      if (groupItems.length === 0) continue;
-      const vaiSku = selectedSkuByGroup[groupKey];
-      const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
-      const suffix = groupKey === "chinh" ? "CHINH" : groupKey === "phoi1" ? "PHOI-1" : "PHOI-2";
-      const colorTag = vaiObj ? `-${vaiObj.maVT}` : "";
-
-      const res = autoNestMarker(groupItems, {
-        colorGroup: groupKey,
-        markerName: `MK:${baseMarkerTitle}-${suffix}${colorTag}`,
-        fabricWidthCm,
-        totalSpInMarker,
-        gapMm: DEFAULT_NESTING_GAP_MM,
-        allowedRotations: ALLOWED_NESTING_ROTATIONS,
-        cmPerKg,
-      });
-      results.push(res);
-    }
-
-    if (results.length === 0) {
-      toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
-      return;
-    }
-
-    setNestedMarkers(results);
-    setActiveRightTab("markers");
-    toast.success(`Đã giác xong ${results.length} bàn sơ đồ (.PLT) với quy tắc 0°/180° & 0mm!`);
+    }, 30);
   };
 
   return (
@@ -448,6 +581,16 @@ export default function RapSoDoPltPage() {
               <Upload className="w-4 h-4" />
               Nạp Rập Gốc (.PLT)
             </button>
+            {parsedPlt && (
+              <button
+                type="button"
+                onClick={() => mergePltInputRef.current?.click()}
+                className="px-3.5 py-2 rounded-xl bg-emerald-100 text-teal-900 hover:bg-white font-bold text-xs shadow flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Ghép Thêm .PLT
+              </button>
+            )}
             <button
               type="button"
               onClick={() => photoInputRef.current?.click()}
@@ -459,11 +602,12 @@ export default function RapSoDoPltPage() {
             {parsedPlt && (
               <button
                 type="button"
+                disabled={isNestingRunning}
                 onClick={handleRunAutoNesting}
-                className="px-4 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs shadow flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60 font-bold text-xs shadow flex items-center gap-1.5 cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 text-amber-300" />
-                Tự Giác &amp; Xuất .PLT
+                {isNestingRunning ? "Đang tối ưu bàn giác..." : "Tự Giác & Xuất .PLT"}
               </button>
             )}
           </div>
@@ -475,6 +619,16 @@ export default function RapSoDoPltPage() {
           className="hidden"
           onChange={(e) => {
             void handleUploadPlt(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={mergePltInputRef}
+          type="file"
+          accept=".plt,.PLT"
+          className="hidden"
+          onChange={(e) => {
+            void handleMergePlt(e.target.files?.[0]);
             e.target.value = "";
           }}
         />
@@ -576,7 +730,7 @@ export default function RapSoDoPltPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
                 <label className="text-[11px] font-bold text-slate-600 block mb-1">Khổ vải (cm)</label>
                 <input
@@ -585,6 +739,18 @@ export default function RapSoDoPltPage() {
                   max={260}
                   value={fabricWidthCm}
                   onChange={(e) => setFabricWidthCm(Number(e.target.value) || 182)}
+                  className="input w-full text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-600 block mb-1">Bàn cắt tối đa (cm)</label>
+                <input
+                  type="number"
+                  min={200}
+                  max={3500}
+                  step={50}
+                  value={maxTableLengthCm}
+                  onChange={(e) => setMaxTableLengthCm(Number(e.target.value) || 1200)}
                   className="input w-full text-xs font-bold"
                 />
               </div>
@@ -599,6 +765,59 @@ export default function RapSoDoPltPage() {
                   className="input w-full text-xs font-bold"
                 />
               </div>
+            </div>
+
+            {loadedFileNames.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-bold text-slate-500">Đang gộp ({loadedFileNames.length}):</span>
+                {loadedFileNames.map((fn, idx) => (
+                  <span
+                    key={`${fn}-${idx}`}
+                    className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-semibold"
+                  >
+                    {fn}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black text-emerald-900 dark:text-emerald-200">
+                  Tối ưu đi nhiều áo trên 1 sơ đồ (tiết kiệm vải)
+                </span>
+                <select
+                  value={tableBatchMode}
+                  onChange={(e) => setTableBatchMode(e.target.value as "auto" | "manual")}
+                  className="input py-0.5 px-2 text-[11px] font-bold"
+                >
+                  <option value="auto">Tự tìm bội số U% cao nhất (×1→×4)</option>
+                  <option value="manual">Cố định theo bội số bàn</option>
+                </select>
+              </div>
+              {tableBatchMode === "manual" ? (
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <span className="font-semibold text-slate-600">Nhân số bộ trên bàn:</span>
+                  {[1, 2, 3, 4].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setManualMultiplier(m)}
+                      className={`px-2.5 py-0.5 rounded-lg font-bold border cursor-pointer ${
+                        manualMultiplier === m
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-white text-slate-600 border-slate-200"
+                      }`}
+                    >
+                      ×{m} ({totalSpInMarker * m} SP)
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[10.5px] text-emerald-800 dark:text-emerald-300">
+                  Hệ thống tự thử ×1, ×2, ×3, ×4 trong giới hạn bàn {maxTableLengthCm} cm và giữ phương án cho hiệu suất U% cao nhất.
+                </div>
+              )}
             </div>
 
             {parsedPlt && (
@@ -912,6 +1131,7 @@ export default function RapSoDoPltPage() {
                         >
                           <option value={1}>×1</option>
                           <option value={2}>×2</option>
+                          <option value={4}>×4</option>
                         </select>
                         {!hasSplit &&
                           (["chinh", "phoi1", "phoi2"] as FabricColorGroup[]).map((g) => (
@@ -941,11 +1161,12 @@ export default function RapSoDoPltPage() {
 
               <button
                 type="button"
+                disabled={isNestingRunning}
                 onClick={handleRunAutoNesting}
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 disabled:opacity-60 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 text-amber-200" />
-                Tự Động Tách Rập &amp; Giác Sơ Đồ Xuất .PLT
+                {isNestingRunning ? "Đang tối ưu nhiều áo trên sơ đồ..." : "Tự Động Tách Rập & Giác Sơ Đồ Xuất .PLT"}
               </button>
             </div>
           )}
@@ -1103,6 +1324,13 @@ export default function RapSoDoPltPage() {
                 const meta = COLOR_GROUP_META[marker.colorGroup];
                 const vaiSku = selectedSkuByGroup[marker.colorGroup];
                 const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
+                const candidates = multiCandidatesByGroup[marker.colorGroup] || [];
+                const uBadgeClass =
+                  marker.utilizationPct >= 90
+                    ? "bg-emerald-600 text-white border-emerald-700"
+                    : marker.utilizationPct >= 80
+                      ? "bg-teal-100 text-teal-800 border-teal-300"
+                      : "bg-amber-100 text-amber-800 border-amber-300";
                 const svgWUnits = Math.max(
                   4000,
                   Math.round(1400 + marker.lengthCm * HPGL_UNITS_PER_CM + 400)
@@ -1116,9 +1344,12 @@ export default function RapSoDoPltPage() {
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className={`text-xs font-black px-2.5 py-0.5 rounded-full border ${meta.badgeClass}`}>
                             {meta.label}
+                          </span>
+                          <span className={`text-xs font-black px-2.5 py-0.5 rounded-full border ${uBadgeClass}`}>
+                            U = {marker.utilizationPct.toFixed(2)}%
                           </span>
                           {vaiObj && (
                             <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
@@ -1127,8 +1358,8 @@ export default function RapSoDoPltPage() {
                           )}
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-mono">
-                          W={marker.fabricWidthCm.toFixed(2)}CM · L={marker.lengthCm.toFixed(2)}CM · U=
-                          {marker.utilizationPct.toFixed(2)}% · {marker.totalPieces} mảnh · Định mức{" "}
+                          W={marker.fabricWidthCm.toFixed(2)}CM · L={marker.lengthCm.toFixed(2)}CM ·{" "}
+                          {marker.totalSpInMarker} SP · {marker.totalPieces} mảnh · Định mức{" "}
                           <strong className="text-teal-700">{marker.dinhMucKgPerSp} kg/SP</strong>
                         </div>
                       </div>
@@ -1146,6 +1377,43 @@ export default function RapSoDoPltPage() {
                         Tải .PLT ({meta.label})
                       </button>
                     </div>
+
+                    {candidates.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] bg-slate-50 dark:bg-slate-800/70 rounded-xl p-2 border border-slate-200 dark:border-slate-700 print:hidden">
+                        <span className="font-bold text-slate-600">So sánh số áo/bàn:</span>
+                        {candidates.map((cand) => {
+                          const active = cand.result.markerName === marker.markerName;
+                          return (
+                            <button
+                              key={cand.multiplier}
+                              type="button"
+                              onClick={() =>
+                                setNestedMarkers((prev) =>
+                                  prev.map((m) => (m.colorGroup === marker.colorGroup ? cand.result : m))
+                                )
+                              }
+                              className={`px-2 py-0.5 rounded-lg font-bold border cursor-pointer ${
+                                active
+                                  ? "bg-emerald-600 text-white border-emerald-700"
+                                  : "bg-white text-slate-700 border-slate-200 hover:bg-emerald-50"
+                              }`}
+                            >
+                              ×{cand.multiplier} ({cand.totalSp} SP): U={cand.result.utilizationPct}% ·{" "}
+                              {cand.result.dinhMucKgPerSp}kg/SP
+                              {!cand.fitsMaxTableLength ? " (> dài bàn)" : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {marker.utilizationPct < 88 && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-1.5 print:hidden">
+                        {marker.totalPieces <= 20
+                          ? "Bàn ít chi tiết hoặc đường cong tách rời nên bị giới hạn hình học theo từng mảnh. Mẹo tăng U%: tăng bội số bàn (×2/×3/×4) hoặc bấm 'Ghép Thêm .PLT' để trộn thêm mã áo/chi tiết nhỏ lấp khe hở."
+                          : "Mẹo tiệm cận 88–90%: bấm 'Ghép Thêm .PLT' để trộn thêm chi tiết nhỏ (cổ, trụ, túi, tay) lấp khoảng trống giữa các thân lớn hoặc tăng bội số áo trên bàn dài."}
+                      </div>
+                    )}
 
                     {/* Bản vẽ SVG toàn bàn sơ đồ */}
                     <div className="rounded-xl border border-slate-300 bg-slate-50 p-2 overflow-x-auto">

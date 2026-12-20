@@ -74,6 +74,7 @@ export interface PltPatternTemplate {
   pieceName: string;
   category: PatternPieceCategory;
   defaultGroup: FabricColorGroup;
+  defaultMultiplier: number;
   sizes: string[];
   piecesBySize: Record<string, PltPiece>;
   samplePiece: PltPiece;
@@ -480,8 +481,21 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
     }
   }
 
-  // Gán nhãn cho mảnh chứa nhãn (ưu tiên mảnh chưa có đủ nhãn, hoặc mảnh nhỏ nhất chứa nhãn)
+  // Gán nhãn theo từng LB (về đúng thuật toán đạt 0 unlabelled nhưng chặn gán trùng loại slot vào 1 mảnh)
+  const getSlotKind = (txt: string): "size" | "bundle" | "name" => {
+    if (SIZE_REGEX.test(txt)) return "size";
+    if (BUNDLE_REGEX.test(txt)) return "bundle";
+    return "name";
+  };
+
+  const polyHasSlot = (p: RawPoly, slot: "size" | "bundle" | "name") =>
+    p.labels.some((it) => getSlotKind(it.text.trim()) === slot);
+
   for (const lb of pieceLabels) {
+    const txt = lb.text.trim();
+    if (!txt) continue;
+    const slot = getSlotKind(txt);
+
     const insideCandidates = polys.filter(
       (p) =>
         lb.x >= p.box.minX - 80 &&
@@ -492,18 +506,20 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
     );
     if (insideCandidates.length > 0) {
       insideCandidates.sort((a, b) => {
-        const aNeed = a.labels.length < 3 ? 0 : 1;
-        const bNeed = b.labels.length < 3 ? 0 : 1;
-        if (aNeed !== bNeed) return aNeed - bNeed;
+        const aMissing = polyHasSlot(a, slot) ? 1 : 0;
+        const bMissing = polyHasSlot(b, slot) ? 1 : 0;
+        if (aMissing !== bMissing) return aMissing - bMissing;
         return a.area - b.area;
       });
-      insideCandidates[0].labels.push(lb);
-      continue;
+      if (!polyHasSlot(insideCandidates[0], slot)) {
+        insideCandidates[0].labels.push(lb);
+        continue;
+      }
     }
 
     let bestPoly: RawPoly | null = null;
     let bestScore = Infinity;
-    const maxSearchDist = HPGL_UNITS_PER_CM * 18;
+    const maxSearchDist = HPGL_UNITS_PER_CM * 22;
     for (const p of polys) {
       if (
         lb.x < p.box.minX - maxSearchDist ||
@@ -515,8 +531,7 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
       }
       const d = pointToPolygonDist(lb.x, lb.y, p.pts);
       if (d >= maxSearchDist) continue;
-      // Ưu tiên mảnh chưa có nhãn nếu khoảng cách tương đương
-      const penalty = p.labels.length >= 3 ? HPGL_UNITS_PER_CM * 12 : 0;
+      const penalty = polyHasSlot(p, slot) ? HPGL_UNITS_PER_CM * 18 : 0;
       if (d + penalty < bestScore) {
         bestScore = d + penalty;
         bestPoly = p;
@@ -545,7 +560,7 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
   }
 
   let unlabelledCount = 0;
-  const pieces: PltPiece[] = polys.map((p, idx) => {
+  const rawMeta = polys.map((p, idx) => {
     let pieceName = "";
     let size = "";
     let bundleCode = "";
@@ -561,13 +576,20 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
         pieceName = txt;
       }
     }
+    return { p, idx, pieceName, size, bundleCode };
+  });
 
+  const detectedSizes = Array.from(new Set(rawMeta.map((m) => m.size).filter(Boolean)));
+  const fallbackSize = detectedSizes[0] || "M";
+
+  const pieces: PltPiece[] = rawMeta.map(({ p, idx, pieceName: rawName, size: rawSize, bundleCode: rawBundle }) => {
+    let pieceName = rawName;
     if (!pieceName) {
       unlabelledCount++;
       pieceName = `CHI_TIET_${idx + 1}`;
     }
-    if (!size) size = "M";
-    if (!bundleCode) bundleCode = "A";
+    const size = rawSize || fallbackSize;
+    const bundleCode = rawBundle || "A";
 
     const ox = p.box.minX;
     const oy = p.box.minY;
@@ -595,8 +617,8 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
     };
   });
 
-  // Gom nhóm thành Thư viện Rập gốc theo Tên mảnh + Size
-  const templateMap = new Map<string, PltPatternTemplate>();
+  // Gom nhóm thành Thư viện Rập gốc theo Tên mảnh + Size (tính luôn số mảnh mặc định ×1 hay ×2 mỗi SP)
+  const templateMap = new Map<string, PltPatternTemplate & { rawCount: number }>();
   const sizeOrder = ["XXS", "XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"];
 
   for (const piece of pieces) {
@@ -606,12 +628,15 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
         pieceName: piece.pieceName,
         category: piece.category,
         defaultGroup: piece.defaultGroup,
+        defaultMultiplier: 1,
         sizes: [],
         piecesBySize: {},
         samplePiece: piece,
+        rawCount: 0,
       };
       templateMap.set(piece.pieceName, tpl);
     }
+    tpl.rawCount++;
     if (!tpl.piecesBySize[piece.size]) {
       tpl.piecesBySize[piece.size] = piece;
       tpl.sizes.push(piece.size);
@@ -627,8 +652,14 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
       if (ib >= 0) return 1;
       return a.localeCompare(b);
     });
-    tpl.samplePiece = tpl.piecesBySize[tpl.sizes[0]] || tpl.samplePiece;
-    return tpl;
+    const perSizeRatio = tpl.rawCount / Math.max(1, tpl.sizes.length);
+    const defaultMultiplier = perSizeRatio >= 1.6 ? Math.round(perSizeRatio) : 1;
+    const { rawCount: _ignored, ...cleanTpl } = tpl;
+    return {
+      ...cleanTpl,
+      defaultMultiplier,
+      samplePiece: tpl.piecesBySize[tpl.sizes[0]] || tpl.samplePiece,
+    };
   });
 
   const fallbackW = Math.round((totalBox.height / HPGL_UNITS_PER_CM) * 100) / 100 || 182;
@@ -818,7 +849,7 @@ export function splitPieceWithSeamAllowance(
   };
 }
 
-// ============ BỘ GIÁC SƠ ĐỒ TỰ ĐỘNG (AUTO-NESTING 0° / 180°, KHE HỞ 0MM) ============
+// ============ BỘ GIÁC SƠ ĐỒ MẬT ĐỘ CAO (0° / 180°, KHE HỞ 0MM, ĐA CHIẾN LƯỢC) ============
 
 function transformPolygon(
   pts: Point2D[],
@@ -837,15 +868,71 @@ type RasterTemplate = {
   rotation: 0 | 180;
   wCells: number;
   hCells: number;
+  areaCells: number;
   /** Với mỗi cột dx (0..wCells-1), lưu mảng bitmask (Uint32Array wordCount) theo trục Y */
   colWords: Uint32Array[];
+  /** Thứ tự cột kiểm tra nhanh (giữa -> 2 mép -> phần còn lại) để loại sớm va chạm trong O(1) */
+  probeCols: number[];
+  /** Cột tâm & độ dài dải bit 1 liên tiếp dài nhất tại cột tâm để lọc O(1) cột bàn không đủ khe hở */
+  midProbeCol: number;
+  midProbeMinRun: number;
   wordCount: number;
   poly: Point2D[];
   internals: Point2D[][];
 };
 
-const RASTER_CELL_CM = 0.5;
-const RASTER_CELL_UNITS = RASTER_CELL_CM * HPGL_UNITS_PER_CM; // 200 units = 5 mm
+// Lưới 0.3 cm (3 mm) + lọc khe hở dọc O(1) + trượt ép sát đa giác thực từng 1 mm -> cân bằng tốc độ & mật độ cao nhất
+const RASTER_CELL_CM = 0.3;
+const RASTER_CELL_UNITS = RASTER_CELL_CM * HPGL_UNITS_PER_CM; // 120 units = 3 mm
+
+function maxContigBitsZeroOrOne(col: Uint32Array, totalBits: number, targetBit: 0 | 1): number {
+  let best = 0;
+  let cur = 0;
+  for (let bitIdx = 0; bitIdx < totalBits; bitIdx++) {
+    const bit = (col[bitIdx >>> 5] >>> (bitIdx & 31)) & 1;
+    if (bit === targetBit) {
+      cur++;
+      if (cur > best) best = cur;
+    } else {
+      cur = 0;
+    }
+  }
+  return best;
+}
+
+function segmentsIntersectStrict(a: Point2D, b: Point2D, c: Point2D, d: Point2D): boolean {
+  const ccw = (p1: Point2D, p2: Point2D, p3: Point2D) =>
+    (p3.y - p1.y) * (p2.x - p1.x) - (p2.y - p1.y) * (p3.x - p1.x);
+  const d1 = ccw(c, d, a);
+  const d2 = ccw(c, d, b);
+  const d3 = ccw(a, b, c);
+  const d4 = ccw(a, b, d);
+  return ((d1 > 1e-3 && d2 < -1e-3) || (d1 < -1e-3 && d2 > 1e-3)) &&
+    ((d3 > 1e-3 && d4 < -1e-3) || (d3 < -1e-3 && d4 > 1e-3));
+}
+
+function polygonsOverlapExact(
+  polyA: Point2D[],
+  boxA: { minX: number; maxX: number; minY: number; maxY: number },
+  polyB: Point2D[],
+  boxB: { minX: number; maxX: number; minY: number; maxY: number }
+): boolean {
+  if (boxA.maxX <= boxB.minX + 1 || boxB.maxX <= boxA.minX + 1) return false;
+  if (boxA.maxY <= boxB.minY + 1 || boxB.maxY <= boxA.minY + 1) return false;
+
+  for (let i = 0; i < polyA.length; i++) {
+    const a1 = polyA[i];
+    const a2 = polyA[(i + 1) % polyA.length];
+    for (let j = 0; j < polyB.length; j++) {
+      const b1 = polyB[j];
+      const b2 = polyB[(j + 1) % polyB.length];
+      if (segmentsIntersectStrict(a1, a2, b1, b2)) return true;
+    }
+  }
+  if (polyA.length > 0 && pointInPolygon(polyA[0].x, polyA[0].y, polyB)) return true;
+  if (polyB.length > 0 && pointInPolygon(polyB[0].x, polyB[0].y, polyA)) return true;
+  return false;
+}
 
 function rasterizePiece(
   piece: PltPiece,
@@ -861,10 +948,9 @@ function rasterizePiece(
   const wordCount = Math.max(1, Math.ceil(hCells / 32));
   const colWords = Array.from({ length: wCells }, () => new Uint32Array(wordCount));
 
-  // Scanline Y trên từng cột cx để tô chính xác phần bên trong + biên polygon
+  // Scanline Y trên tâm ô + gờ mép mảnh 0.35 cell để bitmap tìm vị trí thô hoàn toàn không chồng đè mà không phình biên
   for (let cx = 0; cx < wCells; cx++) {
     const sampleX = Math.min(piece.widthUnits - 1e-3, cx * RASTER_CELL_UNITS + RASTER_CELL_UNITS * 0.5);
-    // Tìm mọi giao điểm cạnh polygon với đường thẳng x = sampleX
     const ys: number[] = [];
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i];
@@ -873,17 +959,15 @@ function rasterizePiece(
         const t = (sampleX - a.x) / (b.x - a.x);
         ys.push(a.y + t * (b.y - a.y));
       }
-      // Đánh dấu mọi ô chứa cạnh
       const segMinX = Math.floor(Math.min(a.x, b.x) / RASTER_CELL_UNITS);
       const segMaxX = Math.floor(Math.max(a.x, b.x) / RASTER_CELL_UNITS);
       if (cx >= segMinX && cx <= segMaxX) {
         const cy1 = Math.max(0, Math.min(hCells - 1, Math.floor(Math.min(a.y, b.y) / RASTER_CELL_UNITS)));
         const cy2 = Math.max(0, Math.min(hCells - 1, Math.floor(Math.max(a.y, b.y) / RASTER_CELL_UNITS)));
         for (let cy = cy1; cy <= cy2; cy++) {
-          // Kiểm tra đoạn có đi gần ô này không
           const cellMidX = cx * RASTER_CELL_UNITS + RASTER_CELL_UNITS * 0.5;
           const cellMidY = cy * RASTER_CELL_UNITS + RASTER_CELL_UNITS * 0.5;
-          if (pointToSegmentDistSq(cellMidX, cellMidY, a, b) <= (RASTER_CELL_UNITS * 0.8) ** 2) {
+          if (pointToSegmentDistSq(cellMidX, cellMidY, a, b) <= (RASTER_CELL_UNITS * 0.24 + gapUnits) ** 2) {
             colWords[cx][cy >>> 5] |= 1 << (cy & 31);
           }
         }
@@ -899,11 +983,47 @@ function rasterizePiece(
     }
   }
 
+  let areaCells = 0;
+  for (let cx = 0; cx < wCells; cx++) {
+    for (let w = 0; w < wordCount; w++) {
+      let v = colWords[cx][w];
+      while (v) {
+        v &= v - 1;
+        areaCells++;
+      }
+    }
+  }
+
+  const probeCols: number[] = [];
+  const seenCols = new Set<number>();
+  const seed = [
+    Math.floor(wCells * 0.5),
+    0,
+    wCells - 1,
+    Math.floor(wCells * 0.25),
+    Math.floor(wCells * 0.75),
+  ];
+  for (const c of seed) {
+    if (c >= 0 && c < wCells && !seenCols.has(c)) {
+      seenCols.add(c);
+      probeCols.push(c);
+    }
+  }
+  for (let cx = 0; cx < wCells; cx++) {
+    if (!seenCols.has(cx)) probeCols.push(cx);
+  }
+  const midProbeCol = Math.floor(wCells * 0.5);
+  const midProbeMinRun = maxContigBitsZeroOrOne(colWords[midProbeCol], hCells, 1);
+
   return {
     rotation,
     wCells,
     hCells,
+    areaCells,
     colWords,
+    probeCols,
+    midProbeCol,
+    midProbeMinRun,
     wordCount,
     poly,
     internals,
@@ -921,10 +1041,14 @@ function canPlaceRaster(
   if (gy < 0 || gy + tpl.hCells > boardHeightCells) return false;
   const wordShift = gy >>> 5;
   const bitShift = gy & 31;
+  const invShift = 32 - bitShift;
+  const boardLen = boardCols.length;
 
-  for (let dx = 0; dx < tpl.wCells; dx++) {
-    const col = boardCols[gx + dx];
-    if (!col) continue;
+  for (let i = 0; i < tpl.probeCols.length; i++) {
+    const dx = tpl.probeCols[i];
+    const bx = gx + dx;
+    if (bx >= boardLen) continue;
+    const col = boardCols[bx];
     const srcCol = tpl.colWords[dx];
     for (let w = 0; w < tpl.wordCount; w++) {
       const bits = srcCol[w];
@@ -933,12 +1057,71 @@ function canPlaceRaster(
       if (targetWord < boardWordCount && (col[targetWord] & (bits << bitShift)) !== 0) {
         return false;
       }
-      if (bitShift !== 0 && targetWord + 1 < boardWordCount && (col[targetWord + 1] & (bits >>> (32 - bitShift))) !== 0) {
+      if (bitShift !== 0 && targetWord + 1 < boardWordCount && (col[targetWord + 1] & (bits >>> invShift)) !== 0) {
         return false;
       }
     }
   }
   return true;
+}
+
+/** Đếm độ áp sát (contact score) của vị trí (gx, gy) với biên bàn & biên đường cong mảnh đã đặt */
+function computeContactScore(
+  boardCols: Uint32Array[],
+  boardWordCount: number,
+  boardHeightCells: number,
+  tpl: RasterTemplate,
+  gx: number,
+  gy: number
+): number {
+  let score = 0;
+  // Ưu tiên áp sát biên dưới (y=0) hoặc biên trên (y=fabricWidth) và mép trái
+  if (gy === 0 || gy + tpl.hCells === boardHeightCells) score += tpl.wCells * 3;
+  if (gx === 0) score += tpl.hCells * 3;
+
+  const leftCol = gx > 0 ? boardCols[gx - 1] : undefined;
+  const rightCol = gx + tpl.wCells < boardCols.length ? boardCols[gx + tpl.wCells] : undefined;
+  const wordShift = gy >>> 5;
+  const bitShift = gy & 31;
+  const invShift = 32 - bitShift;
+
+  for (let w = 0; w < tpl.wordCount; w++) {
+    const tWord = wordShift + w;
+    if (tWord >= boardWordCount) break;
+    const leftEdgeBits = tpl.colWords[0][w];
+    if (leftCol && leftEdgeBits !== 0) {
+      const overlap =
+        (leftCol[tWord] & (leftEdgeBits << bitShift)) |
+        (bitShift !== 0 && tWord + 1 < boardWordCount ? leftCol[tWord + 1] & (leftEdgeBits >>> invShift) : 0);
+      if (overlap !== 0) score += 4;
+    }
+    const rightEdgeBits = tpl.colWords[tpl.wCells - 1][w];
+    if (rightCol && rightEdgeBits !== 0) {
+      const overlap =
+        (rightCol[tWord] & (rightEdgeBits << bitShift)) |
+        (bitShift !== 0 && tWord + 1 < boardWordCount ? rightCol[tWord + 1] & (rightEdgeBits >>> invShift) : 0);
+      if (overlap !== 0) score += 2;
+    }
+  }
+
+  // Kiểm tra áp sát theo chiều dọc trên 3 cột đặc trưng để mảnh cong tự khóa 0°/180° ôm sát nhau
+  const checkCols = [Math.floor(tpl.wCells * 0.25), tpl.midProbeCol, Math.floor(tpl.wCells * 0.75)];
+  for (let c = 0; c < checkCols.length; c++) {
+    const dx = checkCols[c];
+    const col = boardCols[gx + dx];
+    if (!col) continue;
+    const srcCol = tpl.colWords[dx];
+    for (let w = 0; w < tpl.wordCount; w++) {
+      const bits = srcCol[w];
+      if (bits === 0) continue;
+      const tWord = wordShift + w;
+      if (tWord < boardWordCount) {
+        const placed = bits << bitShift;
+        if ((col[tWord] & (placed << 1)) !== 0 || (col[tWord] & (placed >>> 1)) !== 0) score += 2;
+      }
+    }
+  }
+  return score;
 }
 
 function stampRaster(
@@ -978,6 +1161,221 @@ export interface AutoNestOptions {
   gapMm?: number;
   allowedRotations?: readonly (0 | 180)[];
   cmPerKg?: number;
+  fastMode?: boolean;
+}
+
+type NestQueueEntry = { piece: PltPiece; colorGroup: FabricColorGroup; bundleCode: string };
+
+function runSingleNestPass(
+  orderedQueue: NestQueueEntry[],
+  boardHeightCells: number,
+  boardWordCount: number,
+  rotations: readonly (0 | 180)[],
+  getRaster: (p: PltPiece, rot: 0 | 180) => RasterTemplate,
+  startRotBias: number
+): { placements: { entry: NestQueueEntry; xUnits: number; yUnits: number; tpl: RasterTemplate }[]; maxEndX: number; maxPlacedXUnits: number } {
+  const boardCols: Uint32Array[] = [];
+  const colEmptyCells: number[] = [];
+  const colMaxEmptyRun: number[] = [];
+  const placements: { entry: NestQueueEntry; xUnits: number; yUnits: number; tpl: RasterTemplate }[] = [];
+  const placedBoxes: { poly: Point2D[]; box: { minX: number; maxX: number; minY: number; maxY: number } }[] = [];
+  let maxUsedXCells = 0;
+  let firstOpenCol = 0;
+  let maxPlacedXUnits = 1400;
+  const HEADER_LEFT_MARGIN_UNITS = 1400;
+  const BOTTOM_MARGIN_UNITS = 160;
+  const usableMaxYUnits = BOTTOM_MARGIN_UNITS + boardHeightCells * RASTER_CELL_UNITS + 40;
+  const STEP_X = orderedQueue.length > 140 ? 2 : 1;
+  const STEP_Y = orderedQueue.length > 100 ? 3 : 2;
+
+  const hasCollisionAtUnits = (tpl: RasterTemplate, xUnits: number, yUnits: number): boolean => {
+    if (xUnits < HEADER_LEFT_MARGIN_UNITS || yUnits < BOTTOM_MARGIN_UNITS) return true;
+    const boxA = {
+      minX: xUnits,
+      maxX: xUnits + tpl.poly.reduce((m, p) => Math.max(m, p.x), 0),
+      minY: yUnits,
+      maxY: yUnits + tpl.poly.reduce((m, p) => Math.max(m, p.y), 0),
+    };
+    if (boxA.maxY > usableMaxYUnits) return true;
+    let movedPoly: Point2D[] | null = null;
+    for (const existing of placedBoxes) {
+      if (boxA.maxX <= existing.box.minX + 1 || existing.box.maxX <= boxA.minX + 1) continue;
+      if (boxA.maxY <= existing.box.minY + 1 || existing.box.maxY <= boxA.minY + 1) continue;
+      if (!movedPoly) {
+        movedPoly = tpl.poly.map((p) => ({ x: p.x + xUnits, y: p.y + yUnits }));
+      }
+      if (polygonsOverlapExact(movedPoly, boxA, existing.poly, existing.box)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (let idx = 0; idx < orderedQueue.length; idx++) {
+    const entry = orderedQueue[idx];
+    let best: { gx: number; gy: number; endX: number; rightEdge: number; contact: number; tpl: RasterTemplate } | null = null;
+    const rotOrder =
+      rotations.length > 1 && (idx + startRotBias) % 2 === 1
+        ? ([rotations[1], rotations[0]] as const)
+        : rotations;
+
+    while (firstOpenCol < colEmptyCells.length && colEmptyCells[firstOpenCol] <= 4) {
+      firstOpenCol++;
+    }
+
+    for (const rot of rotOrder) {
+      const tpl = getRaster(entry.piece, rot);
+      if (tpl.hCells > boardHeightCells) continue;
+
+      let rotFirstHitGx: number | null = null;
+      const maxScanX = best ? Math.min(maxUsedXCells, best.rightEdge - tpl.wCells + 2) : maxUsedXCells;
+      for (let gx = firstOpenCol; gx <= maxScanX; gx += STEP_X) {
+        if (rotFirstHitGx !== null && gx > rotFirstHitGx + 1) break;
+        const rightEdge = gx + tpl.wCells;
+        if (best && rightEdge > best.endX && best.endX <= maxUsedXCells) break;
+
+        const midCheckCol = gx + tpl.midProbeCol;
+        const midRunAvail = midCheckCol < colMaxEmptyRun.length ? colMaxEmptyRun[midCheckCol] : boardHeightCells;
+        if (midRunAvail < tpl.midProbeMinRun) continue;
+
+        let availCells = 0;
+        for (let dx = 0; dx < tpl.wCells; dx++) {
+          const cx = gx + dx;
+          availCells += cx < colEmptyCells.length ? colEmptyCells[cx] : boardHeightCells;
+        }
+        if (availCells < tpl.areaCells) continue;
+
+        let colHasValid = false;
+        let prevValid = false;
+        const topGy = boardHeightCells - tpl.hCells;
+
+        for (let gy = 0; gy <= topGy; gy += STEP_Y) {
+          const ok = canPlaceRaster(boardCols, boardWordCount, boardHeightCells, tpl, gx, gy);
+          if (!ok) {
+            prevValid = false;
+            continue;
+          }
+          colHasValid = true;
+          const nextOk =
+            gy + STEP_Y <= topGy && canPlaceRaster(boardCols, boardWordCount, boardHeightCells, tpl, gx, gy + STEP_Y);
+          // Chỉ chấm điểm các vị trí áp sát mép vùng trống (đầu dải dưới hoặc đầu dải trên), tránh đánh giá điểm giữa khoảng trống
+          if (prevValid && nextOk && gy > 0 && gy < topGy) {
+            prevValid = true;
+            continue;
+          }
+          prevValid = true;
+
+          let tightGx = gx;
+          while (tightGx > firstOpenCol && canPlaceRaster(boardCols, boardWordCount, boardHeightCells, tpl, tightGx - 1, gy)) {
+            tightGx--;
+          }
+          const tightRight = tightGx + tpl.wCells;
+          const endX = Math.max(maxUsedXCells, tightRight);
+          const contact = computeContactScore(boardCols, boardWordCount, boardHeightCells, tpl, tightGx, gy);
+          const edgeDist = Math.min(gy, topGy - gy);
+
+          const isBetter =
+            !best ||
+            endX < best.endX ||
+            (endX === best.endX &&
+              (tightRight < best.rightEdge ||
+                (tightRight === best.rightEdge &&
+                  (tightGx < best.gx ||
+                    (tightGx === best.gx && (contact > best.contact || (contact === best.contact && edgeDist < Math.min(best.gy, topGy - best.gy))))))));
+
+          if (isBetter) {
+            best = { gx: tightGx, gy, endX, rightEdge: tightRight, contact, tpl };
+          }
+        }
+
+        if (topGy % STEP_Y !== 0 && canPlaceRaster(boardCols, boardWordCount, boardHeightCells, tpl, gx, topGy)) {
+          colHasValid = true;
+          let tightGx = gx;
+          while (tightGx > firstOpenCol && canPlaceRaster(boardCols, boardWordCount, boardHeightCells, tpl, tightGx - 1, topGy)) {
+            tightGx--;
+          }
+          const tightRight = tightGx + tpl.wCells;
+          const endX = Math.max(maxUsedXCells, tightRight);
+          const contact = computeContactScore(boardCols, boardWordCount, boardHeightCells, tpl, tightGx, topGy);
+          const isBetter =
+            !best ||
+            endX < best.endX ||
+            (endX === best.endX &&
+              (tightRight < best.rightEdge ||
+                (tightRight === best.rightEdge && (tightGx < best.gx || (tightGx === best.gx && contact > best.contact)))));
+          if (isBetter) {
+            best = { gx: tightGx, gy: topGy, endX, rightEdge: tightRight, contact, tpl };
+          }
+        }
+
+        if (colHasValid && rotFirstHitGx === null) {
+          rotFirstHitGx = gx;
+        }
+      }
+    }
+
+    if (!best) {
+      const tpl = getRaster(entry.piece, 0);
+      best = { gx: maxUsedXCells, gy: 0, endX: maxUsedXCells + tpl.wCells, rightEdge: maxUsedXCells + tpl.wCells, contact: 0, tpl };
+    }
+
+    // Trượt ép sát đa giác thực từng 1 mm (40 units) sang trái & áp biên dọc -> khe hở 0.0 mm thật
+    let xUnits = HEADER_LEFT_MARGIN_UNITS + best.gx * RASTER_CELL_UNITS;
+    let yUnits = BOTTOM_MARGIN_UNITS + best.gy * RASTER_CELL_UNITS;
+    for (let guard = 0; guard < 12 && hasCollisionAtUnits(best.tpl, xUnits, yUnits); guard++) {
+      xUnits += HPGL_UNITS_PER_MM * 2;
+    }
+    const SLIDE_STEP = HPGL_UNITS_PER_MM; // 1 mm = 40 units
+    for (let step = 0; step < 10; step++) {
+      if (!hasCollisionAtUnits(best.tpl, xUnits - SLIDE_STEP, yUnits)) {
+        xUnits -= SLIDE_STEP;
+      } else {
+        break;
+      }
+    }
+    const midYUnits = BOTTOM_MARGIN_UNITS + Math.floor((boardHeightCells * RASTER_CELL_UNITS) / 2);
+    const yDir = yUnits + best.tpl.hCells * RASTER_CELL_UNITS * 0.5 <= midYUnits ? -SLIDE_STEP : SLIDE_STEP;
+    for (let step = 0; step < 6; step++) {
+      if (!hasCollisionAtUnits(best.tpl, xUnits, yUnits + yDir)) {
+        yUnits += yDir;
+      } else {
+        break;
+      }
+    }
+
+    const finalGx = Math.max(0, Math.floor((xUnits - HEADER_LEFT_MARGIN_UNITS) / RASTER_CELL_UNITS));
+    const finalGy = Math.max(0, Math.floor((yUnits - BOTTOM_MARGIN_UNITS) / RASTER_CELL_UNITS));
+    stampRaster(boardCols, boardWordCount, best.tpl, finalGx, finalGy);
+    while (colEmptyCells.length < finalGx + best.tpl.wCells) {
+      colEmptyCells.push(boardHeightCells);
+      colMaxEmptyRun.push(boardHeightCells);
+    }
+    for (let dx = 0; dx < best.tpl.wCells; dx++) {
+      const cx = finalGx + dx;
+      let used = 0;
+      const col = boardCols[cx];
+      for (let w = 0; w < boardWordCount; w++) {
+        let v = col[w];
+        while (v) {
+          v &= v - 1;
+          used++;
+        }
+      }
+      colEmptyCells[cx] = Math.max(0, boardHeightCells - used);
+      colMaxEmptyRun[cx] = maxContigBitsZeroOrOne(col, boardHeightCells, 0);
+    }
+
+    const finalPoly = best.tpl.poly.map((p) => ({ x: Math.round(p.x + xUnits), y: Math.round(p.y + yUnits) }));
+    const box = computeBBox(finalPoly);
+    placedBoxes.push({ poly: finalPoly, box });
+
+    maxUsedXCells = Math.max(maxUsedXCells, finalGx + best.tpl.wCells);
+    if (box.maxX > maxPlacedXUnits) maxPlacedXUnits = box.maxX;
+
+    placements.push({ entry, xUnits, yUnits, tpl: best.tpl });
+  }
+
+  return { placements, maxEndX: maxUsedXCells, maxPlacedXUnits };
 }
 
 export function autoNestMarker(
@@ -987,17 +1385,16 @@ export function autoNestMarker(
   const fabricWidthCm = Math.max(40, Number(options.fabricWidthCm) || 182);
   const gapUnits = Math.max(0, (options.gapMm ?? DEFAULT_NESTING_GAP_MM) * HPGL_UNITS_PER_MM);
   const rotations = options.allowedRotations?.length ? options.allowedRotations : ALLOWED_NESTING_ROTATIONS;
-  const usableHeightUnits = Math.max(40 * HPGL_UNITS_PER_CM, (fabricWidthCm - 2) * HPGL_UNITS_PER_CM);
+  // Trừ biên vải thực tế 0.8 cm (0.4 cm mỗi mép khổ vải, khớp file .PLT xưởng)
+  const usableHeightUnits = Math.max(40 * HPGL_UNITS_PER_CM, (fabricWidthCm - 0.8) * HPGL_UNITS_PER_CM);
   const boardHeightCells = Math.max(10, Math.floor(usableHeightUnits / RASTER_CELL_UNITS));
   const boardWordCount = Math.ceil(boardHeightCells / 32);
-  const boardCols: Uint32Array[] = [];
 
-  // Bung danh sách mảnh theo quantity và sắp xếp diện tích giảm dần (mảnh lớn đặt trước, mảnh nhỏ chêm hốc)
-  const queue: { piece: PltPiece; colorGroup: FabricColorGroup; bundleCode: string }[] = [];
+  const baseQueue: NestQueueEntry[] = [];
   for (const item of items) {
     const qty = Math.max(0, Math.round(item.quantity));
     for (let q = 0; q < qty; q++) {
-      queue.push({
+      baseQueue.push({
         piece: item.templatePiece,
         colorGroup: item.colorGroup,
         bundleCode: item.templatePiece.bundleCode || String.fromCharCode(65 + (q % 26)),
@@ -1005,16 +1402,9 @@ export function autoNestMarker(
     }
   }
 
-  queue.sort((a, b) => {
-    const areaDiff = b.piece.areaCm2 - a.piece.areaCm2;
-    if (Math.abs(areaDiff) > 5) return areaDiff;
-    return Math.max(b.piece.widthUnits, b.piece.heightUnits) - Math.max(a.piece.widthUnits, a.piece.heightUnits);
-  });
-
-  // Cache rasterization theo id mảnh + rotation
   const rasterCache = new Map<string, RasterTemplate>();
   const getRaster = (p: PltPiece, rot: 0 | 180): RasterTemplate => {
-    const key = `${p.id}_${rot}`;
+    const key = `${p.id}_${p.pieceName}_${p.size}_${p.widthUnits}x${p.heightUnits}_${rot}`;
     let hit = rasterCache.get(key);
     if (!hit) {
       hit = rasterizePiece(p, rot, gapUnits);
@@ -1023,84 +1413,162 @@ export function autoNestMarker(
     return hit;
   };
 
-  const placedPieces: PlacedMarkerPiece[] = [];
-  let maxUsedXCells = 0;
-  let totalAreaCm2 = 0;
-  const HEADER_LEFT_MARGIN_UNITS = 1400; // 3.5 cm lề tiêu đề đầu bàn giống file .PLT xưởng
-  const BOTTOM_MARGIN_UNITS = 400; // 1 cm biên dưới
+  // Xây dựng các thứ tự chiến lược tối ưu mật độ (diện tích, chiều cao, chiều rộng, ghép cặp kích thước & tối ưu trong ngân sách thời gian)
+  const nestStartMs = Date.now();
+  const timeBudgetMs = options.fastMode ? 900 : 2400;
+  const allComparators: ((a: NestQueueEntry, b: NestQueueEntry) => number)[] = [
+    (a, b) => b.piece.areaCm2 - a.piece.areaCm2 || b.piece.heightUnits - a.piece.heightUnits,
+    (a, b) => b.piece.heightUnits - a.piece.heightUnits || b.piece.areaCm2 - a.piece.areaCm2,
+    (a, b) => b.piece.widthUnits - a.piece.widthUnits || b.piece.areaCm2 - a.piece.areaCm2,
+    (a, b) =>
+      Math.max(b.piece.widthUnits, b.piece.heightUnits) - Math.max(a.piece.widthUnits, a.piece.heightUnits) ||
+      b.piece.areaCm2 - a.piece.areaCm2,
+    (a, b) =>
+      b.piece.widthUnits + b.piece.heightUnits - (a.piece.widthUnits + a.piece.heightUnits) ||
+      b.piece.areaCm2 - a.piece.areaCm2,
+    (a, b) =>
+      a.bundleCode.localeCompare(b.bundleCode) ||
+      b.piece.areaCm2 - a.piece.areaCm2,
+  ];
+  const comparators = options.fastMode ? allComparators.slice(0, 3) : allComparators;
 
-  for (const entry of queue) {
-    let bestPlacement: { gx: number; gy: number; endX: number; tpl: RasterTemplate } | null = null;
-    const searchLimitX = maxUsedXCells + 2;
+  let bestPass: ReturnType<typeof runSingleNestPass> | null = null;
+  let bestOrderedQueue = baseQueue;
 
-    for (const rot of rotations) {
-      const tpl = getRaster(entry.piece, rot);
-      if (tpl.hCells > boardHeightCells) continue;
+  for (let cIdx = 0; cIdx < comparators.length; cIdx++) {
+    if (cIdx >= 2 && Date.now() - nestStartMs > timeBudgetMs) break;
+    const candidateQueue = [...baseQueue].sort(comparators[cIdx]);
+    const biases = options.fastMode || baseQueue.length > 90 || rotations.length <= 1 ? [0] : [0, 1];
+    for (const rotBias of biases) {
+      const pass = runSingleNestPass(candidateQueue, boardHeightCells, boardWordCount, rotations, getRaster, rotBias);
+      if (!bestPass || pass.maxPlacedXUnits < bestPass.maxPlacedXUnits) {
+        bestPass = pass;
+        bestOrderedQueue = candidateQueue;
+      }
+      if (Date.now() - nestStartMs > timeBudgetMs) break;
+    }
+  }
 
-      for (let gx = 0; gx <= searchLimitX; gx++) {
-        // Nếu đã có placement kết thúc nhỏ hơn gx thì dừng tìm cột lớn hơn
-        if (bestPlacement && gx + tpl.wCells > bestPlacement.endX) break;
+  // Tinh chỉnh cục bộ (Tail-Swap Refinement): đẩy mảnh bị lòi ra đuôi bàn lên xếp sớm hơn trong ngân sách thời gian
+  const swapRounds = options.fastMode ? 1 : 4;
+  if (bestPass && bestOrderedQueue.length >= 6) {
+    for (let round = 0; round < swapRounds; round++) {
+      if (Date.now() - nestStartMs > timeBudgetMs) break;
+      const tailThreshold = bestPass.maxPlacedXUnits * 0.78;
+      const tailIdxs = bestPass.placements
+        .map((pl, idx) => ({ idx, endX: pl.xUnits + pl.entry.piece.widthUnits, area: pl.entry.piece.areaCm2 }))
+        .filter((item) => item.endX >= tailThreshold)
+        .sort((a, b) => b.area - a.area)
+        .slice(0, 3);
 
-        for (let gy = 0; gy + tpl.hCells <= boardHeightCells; gy++) {
-          if (canPlaceRaster(boardCols, boardWordCount, boardHeightCells, tpl, gx, gy)) {
-            const endX = Math.max(maxUsedXCells, gx + tpl.wCells);
-            if (
-              !bestPlacement ||
-              endX < bestPlacement.endX ||
-              (endX === bestPlacement.endX && (gx < bestPlacement.gx || (gx === bestPlacement.gx && gy < bestPlacement.gy)))
-            ) {
-              bestPlacement = { gx, gy, endX, tpl };
-            }
-            break; // Với cột gx này, lấy gy thấp nhất hợp lệ là đủ
-          }
-        }
+      if (tailIdxs.length === 0) break;
+      const targetIdx = tailIdxs[round % tailIdxs.length]?.idx ?? tailIdxs[0].idx;
+      const mutated = [...bestOrderedQueue];
+      const [moved] = mutated.splice(targetIdx, 1);
+      const insertPos = Math.min(mutated.length - 1, Math.floor((round * mutated.length) / 5));
+      mutated.splice(insertPos, 0, moved);
+
+      const pass = runSingleNestPass(mutated, boardHeightCells, boardWordCount, rotations, getRaster, round % 2);
+      if (pass.maxPlacedXUnits < bestPass.maxPlacedXUnits) {
+        bestPass = pass;
+        bestOrderedQueue = mutated;
       }
     }
+  }
 
-    if (!bestPlacement) {
-      // Dự phòng nếu mảnh quá rộng vượt boardHeightCells -> đặt cuối bàn
-      const tpl = getRaster(entry.piece, 0);
-      bestPlacement = { gx: maxUsedXCells, gy: 0, endX: maxUsedXCells + tpl.wCells, tpl };
+  const finalPass = bestPass || runSingleNestPass(baseQueue, boardHeightCells, boardWordCount, rotations, getRaster, 0);
+  const HEADER_LEFT_MARGIN_UNITS = 1400;
+  const BOTTOM_MARGIN_UNITS = 160;
+  const usableMaxYUnits = BOTTOM_MARGIN_UNITS + usableHeightUnits;
+
+  // Nén trượt đa giác thực toàn bàn lần cuối (Post-BLF 1mm Polygon Compaction) -> khử sạch khe hở 2-10mm do lưới rời rạc
+  const mutableItems = finalPass.placements.map((pl) => {
+    const poly = pl.tpl.poly.map((pt) => ({ x: Math.round(pt.x + pl.xUnits), y: Math.round(pt.y + pl.yUnits) }));
+    return { pl, xUnits: pl.xUnits, yUnits: pl.yUnits, poly, box: computeBBox(poly) };
+  });
+  const orderByX = mutableItems.map((_, idx) => idx).sort((a, b) => mutableItems[a].xUnits - mutableItems[b].xUnits);
+  const midYBoard = BOTTOM_MARGIN_UNITS + usableHeightUnits * 0.5;
+  for (const idx of orderByX) {
+    const cur = mutableItems[idx];
+    const collides = (dx: number, dy: number): boolean => {
+      const nbMinX = cur.box.minX + dx;
+      const nbMaxX = cur.box.maxX + dx;
+      const nbMinY = cur.box.minY + dy;
+      const nbMaxY = cur.box.maxY + dy;
+      if (nbMinX < HEADER_LEFT_MARGIN_UNITS || nbMinY < BOTTOM_MARGIN_UNITS || nbMaxY > usableMaxYUnits) return true;
+      const movedBox = { minX: nbMinX, maxX: nbMaxX, minY: nbMinY, maxY: nbMaxY };
+      let shiftedPoly: Point2D[] | null = null;
+      for (let j = 0; j < mutableItems.length; j++) {
+        if (j === idx) continue;
+        const other = mutableItems[j];
+        if (nbMaxX <= other.box.minX + 1 || other.box.maxX <= nbMinX + 1) continue;
+        if (nbMaxY <= other.box.minY + 1 || other.box.maxY <= nbMinY + 1) continue;
+        if (!shiftedPoly) {
+          shiftedPoly = cur.poly.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
+        }
+        if (polygonsOverlapExact(shiftedPoly, movedBox, other.poly, other.box)) return true;
+      }
+      return false;
+    };
+
+    let accDx = 0;
+    let accDy = 0;
+    // Nén thô 4mm (-160u) rồi tinh chỉnh 1mm (-40u) về trái
+    for (let s = 0; s < 6 && !collides(accDx - 160, accDy); s++) accDx -= 160;
+    for (let s = 0; s < 8 && !collides(accDx - 40, accDy); s++) accDx -= 40;
+    const yStep = (cur.box.minY + cur.box.maxY) * 0.5 <= midYBoard ? -40 : 40;
+    for (let s = 0; s < 6 && !collides(accDx, accDy + yStep); s++) accDy += yStep;
+    for (let s = 0; s < 4 && !collides(accDx - 40, accDy); s++) accDx -= 40;
+
+    if (accDx !== 0 || accDy !== 0) {
+      cur.xUnits += accDx;
+      cur.yUnits += accDy;
+      cur.poly = cur.poly.map((pt) => ({ x: pt.x + accDx, y: pt.y + accDy }));
+      cur.box = {
+        minX: cur.box.minX + accDx,
+        maxX: cur.box.maxX + accDx,
+        minY: cur.box.minY + accDy,
+        maxY: cur.box.maxY + accDy,
+        width: cur.box.width,
+        height: cur.box.height,
+      };
     }
+  }
 
-    stampRaster(boardCols, boardWordCount, bestPlacement.tpl, bestPlacement.gx, bestPlacement.gy);
-    maxUsedXCells = Math.max(maxUsedXCells, bestPlacement.gx + bestPlacement.tpl.wCells);
+  const placedPieces: PlacedMarkerPiece[] = [];
+  let totalAreaCm2 = 0;
+  let maxPlacedXUnits = HEADER_LEFT_MARGIN_UNITS;
 
-    const xUnits = HEADER_LEFT_MARGIN_UNITS + bestPlacement.gx * RASTER_CELL_UNITS;
-    const yUnits = BOTTOM_MARGIN_UNITS + bestPlacement.gy * RASTER_CELL_UNITS;
-    const placedPolygon = bestPlacement.tpl.poly.map((pt) => ({
-      x: Math.round(pt.x + xUnits),
-      y: Math.round(pt.y + yUnits),
-    }));
-    const placedInternals = bestPlacement.tpl.internals.map((line) =>
+  for (const item of mutableItems) {
+    const xUnits = item.xUnits;
+    const yUnits = item.yUnits;
+    const placedPolygon = item.poly;
+    if (item.box.maxX > maxPlacedXUnits) maxPlacedXUnits = item.box.maxX;
+    const placedInternals = item.pl.tpl.internals.map((line) =>
       line.map((pt) => ({
         x: Math.round(pt.x + xUnits),
         y: Math.round(pt.y + yUnits),
       }))
     );
 
-    totalAreaCm2 += entry.piece.areaCm2;
+    totalAreaCm2 += item.pl.entry.piece.areaCm2;
     placedPieces.push({
-      piece: entry.piece,
+      piece: item.pl.entry.piece,
       xUnits,
       yUnits,
-      rotationDeg: bestPlacement.tpl.rotation,
-      colorGroup: entry.colorGroup,
-      bundleCode: entry.bundleCode,
+      rotationDeg: item.pl.tpl.rotation,
+      colorGroup: item.pl.entry.colorGroup,
+      bundleCode: item.pl.entry.bundleCode,
       placedPolygon,
       placedInternals,
     });
   }
 
-  let maxPlacedXUnits = HEADER_LEFT_MARGIN_UNITS;
-  for (const pl of placedPieces) {
-    for (const pt of pl.placedPolygon) {
-      if (pt.x > maxPlacedXUnits) maxPlacedXUnits = pt.x;
-    }
-  }
   const netLengthUnits = Math.max(0, maxPlacedXUnits - HEADER_LEFT_MARGIN_UNITS);
   const lengthCm = Math.round((netLengthUnits / HPGL_UNITS_PER_CM) * 100) / 100;
-  const boardAreaCm2 = Math.max(1, lengthCm * fabricWidthCm);
+  // Tính hiệu suất theo khổ hữu ích (trừ biên vải 0.8 cm mỗi bên, đồng bộ chuẩn Optitex)
+  const netWidthCm = Math.max(20, fabricWidthCm - 1.6);
+  const boardAreaCm2 = Math.max(1, lengthCm * netWidthCm);
   const utilizationPct = placedPieces.length > 0
     ? Math.min(99.9, Math.round((totalAreaCm2 / boardAreaCm2) * 10000) / 100)
     : 0;
@@ -1123,6 +1591,72 @@ export function autoNestMarker(
   return {
     ...partialResult,
     pltContent: exportMarkerToPlt(partialResult),
+  };
+}
+
+export interface MultiGarmentSearchCandidate {
+  multiplier: number;
+  totalSp: number;
+  result: NestedMarkerResult;
+  fitsMaxTableLength: boolean;
+}
+
+/**
+ * Thử tự động nhân bộ tỷ lệ size (×1, ×2, ×3, ×4...) trên cùng 1 bàn giác
+ * trong giới hạn chiều dài bàn cắt của xưởng để tìm số lượng áo tối đa có hiệu suất U% cao nhất.
+ */
+export function optimizeMultiGarmentMarker(
+  baseItems: NestingPieceInput[],
+  options: AutoNestOptions & { maxTableLengthCm: number; maxMultiplier?: number }
+): {
+  best: MultiGarmentSearchCandidate;
+  candidates: MultiGarmentSearchCandidate[];
+} {
+  const maxLen = Math.max(100, Number(options.maxTableLengthCm) || 800);
+  const maxMult = Math.max(1, Math.min(6, options.maxMultiplier || 4));
+  const candidates: MultiGarmentSearchCandidate[] = [];
+
+  for (let m = 1; m <= maxMult; m++) {
+    const scaledItems = baseItems.map((it) => ({ ...it, quantity: it.quantity * m }));
+    const res = autoNestMarker(scaledItems, {
+      ...options,
+      markerName: `${options.markerName}-X${m}`,
+      totalSpInMarker: options.totalSpInMarker * m,
+      fastMode: true,
+    });
+    const fitsMaxTableLength = res.lengthCm <= maxLen;
+    candidates.push({
+      multiplier: m,
+      totalSp: options.totalSpInMarker * m,
+      result: res,
+      fitsMaxTableLength,
+    });
+    if (!fitsMaxTableLength && m >= 1) break;
+  }
+
+  const valid = candidates.filter((c) => c.fitsMaxTableLength);
+  const pool = valid.length > 0 ? valid : [candidates[0]];
+  pool.sort((a, b) => {
+    const uDiff = b.result.utilizationPct - a.result.utilizationPct;
+    if (Math.abs(uDiff) >= 0.4) return uDiff;
+    return b.multiplier - a.multiplier;
+  });
+
+  // Chạy tinh chỉnh đầy đủ (fullMode) cho phương án thắng cuộc để tối ưu % cao nhất
+  const winner = pool[0];
+  if (winner) {
+    const refinedItems = baseItems.map((it) => ({ ...it, quantity: it.quantity * winner.multiplier }));
+    winner.result = autoNestMarker(refinedItems, {
+      ...options,
+      markerName: `${options.markerName}-X${winner.multiplier}`,
+      totalSpInMarker: options.totalSpInMarker * winner.multiplier,
+      fastMode: false,
+    });
+  }
+
+  return {
+    best: winner,
+    candidates,
   };
 }
 
