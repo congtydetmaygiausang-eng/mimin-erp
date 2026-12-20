@@ -53,6 +53,14 @@ export interface PltPiece {
   widthCm: number;
   heightCm: number;
   areaCm2: number;
+  /** Chu vi đường cắt thực (cm) dùng cho định mức chỉ / thời gian cắt */
+  perimeterCm: number;
+  /** Số dấu bấm / nét nội vi trên mảnh */
+  notchCount: number;
+  /** Đường may bù khi tách phối (cm) */
+  seamAllowanceCm?: number;
+  /** Biên dạng thành phẩm (net line) trước khi cộng bù đường may, để vẽ nét đứt chuẩn CAD */
+  netPolygon?: Point2D[];
   /** Tọa độ đặt trong file .PLT gốc */
   markerX: number;
   markerY: number;
@@ -220,6 +228,30 @@ function pointToPolygonDist(px: number, py: number, poly: Point2D[]): number {
     if (dSq < minDistSq) minDistSq = dSq;
   }
   return Math.sqrt(minDistSq);
+}
+
+function polygonPerimeterCm(poly: Point2D[]): number {
+  if (poly.length < 2) return 0;
+  let totalUnits = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    totalUnits += Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  return Math.round((totalUnits / HPGL_UNITS_PER_CM) * 100) / 100;
+}
+
+function countNotchInternals(internals: Point2D[][]): number {
+  let count = 0;
+  for (const ln of internals) {
+    if (ln.length < 2) continue;
+    let len = 0;
+    for (let i = 1; i < ln.length; i++) {
+      len += Math.hypot(ln[i].x - ln[i - 1].x, ln[i].y - ln[i - 1].y);
+    }
+    if (len > 20 && len <= HPGL_UNITS_PER_CM * 4) count++;
+  }
+  return count;
 }
 
 // ============ PHÂN LOẠI TÊN CHI TIẾT & SIZE ============
@@ -519,8 +551,9 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
 
     let bestPoly: RawPoly | null = null;
     let bestScore = Infinity;
-    const maxSearchDist = HPGL_UNITS_PER_CM * 22;
+    const maxSearchDist = HPGL_UNITS_PER_CM * 28;
     for (const p of polys) {
+      if (polyHasSlot(p, slot)) continue;
       if (
         lb.x < p.box.minX - maxSearchDist ||
         lb.x > p.box.maxX + maxSearchDist ||
@@ -530,10 +563,8 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
         continue;
       }
       const d = pointToPolygonDist(lb.x, lb.y, p.pts);
-      if (d >= maxSearchDist) continue;
-      const penalty = polyHasSlot(p, slot) ? HPGL_UNITS_PER_CM * 18 : 0;
-      if (d + penalty < bestScore) {
-        bestScore = d + penalty;
+      if (d < bestScore && d < maxSearchDist) {
+        bestScore = d;
         bestPoly = p;
       }
     }
@@ -612,6 +643,8 @@ export function parsePltFile(rawText: string, fileName = "so-do.plt"): PltParsed
       widthCm: Math.round((p.box.width / HPGL_UNITS_PER_CM) * 100) / 100,
       heightCm: Math.round((p.box.height / HPGL_UNITS_PER_CM) * 100) / 100,
       areaCm2: Math.round(polygonAreaCm2(localPoly) * 100) / 100,
+      perimeterCm: polygonPerimeterCm(localPoly),
+      notchCount: countNotchInternals(localInternals),
       markerX: ox,
       markerY: oy,
     };
@@ -727,7 +760,9 @@ function buildFinalPieceFromPolygon(
   extraInternals: Point2D[][],
   nextName: string,
   nextGroup: FabricColorGroup,
-  suffixId: string
+  suffixId: string,
+  rawNetPoly?: Point2D[],
+  seamAllowanceCm?: number
 ): PltPiece | null {
   if (rawPoly.length < 3) return null;
   const box = computeBBox(rawPoly);
@@ -737,6 +772,10 @@ function buildFinalPieceFromPolygon(
   const localInternals = extraInternals
     .map((line) => line.map((p) => ({ x: p.x - box.minX, y: p.y - box.minY })))
     .filter((line) => line.length >= 2);
+  const netPolygon =
+    rawNetPoly && rawNetPoly.length >= 3
+      ? rawNetPoly.map((p) => ({ x: p.x - box.minX, y: p.y - box.minY }))
+      : undefined;
 
   return {
     ...base,
@@ -750,6 +789,10 @@ function buildFinalPieceFromPolygon(
     widthCm: Math.round((box.width / HPGL_UNITS_PER_CM) * 100) / 100,
     heightCm: Math.round((box.height / HPGL_UNITS_PER_CM) * 100) / 100,
     areaCm2: Math.round(polygonAreaCm2(localPoly) * 100) / 100,
+    perimeterCm: polygonPerimeterCm(localPoly),
+    notchCount: countNotchInternals(localInternals),
+    seamAllowanceCm,
+    netPolygon,
     derivedFrom: base.pieceName,
   };
 }
@@ -812,8 +855,10 @@ export function splitPieceWithSeamAllowance(
 
   // Part A giữ phần nx*x + ny*y <= d, bù +0.7cm về phía Part B -> d + seamUnits
   const polyA = clipPolygonHalfPlane(piece.polygon, nx, ny, d + seamUnits);
+  const netPolyA = clipPolygonHalfPlane(piece.polygon, nx, ny, d);
   // Part B giữ phần -(nx*x + ny*y) <= -d, bù +0.7cm về phía Part A -> -d + seamUnits
   const polyB = clipPolygonHalfPlane(piece.polygon, -nx, -ny, -d + seamUnits);
+  const netPolyB = clipPolygonHalfPlane(piece.polygon, -nx, -ny, -d);
 
   // Giữ đường may tham chiếu (dài 0.3cm notch 2 đầu mép cắt gốc nếu giao với rập)
   const seamLineMarker = seamUnits > 0 ? [[pStart, pEnd]] : [];
@@ -827,7 +872,9 @@ export function splitPieceWithSeamAllowance(
     }), ...seamLineMarker.filter(() => false)],
     rule.partALabel?.trim() || `${piece.pieceName} (CHÍNH)`,
     rule.partAGroup,
-    "A"
+    "A",
+    netPolyA,
+    seamCm
   );
 
   const partB = buildFinalPieceFromPolygon(
@@ -839,7 +886,9 @@ export function splitPieceWithSeamAllowance(
     }),
     rule.partBLabel?.trim() || `${piece.pieceName} (PHỐI)`,
     rule.partBGroup,
-    "B"
+    "B",
+    netPolyB,
+    seamCm
   );
 
   return {

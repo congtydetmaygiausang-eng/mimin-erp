@@ -44,6 +44,7 @@ import {
   type EdgeAnalysisPayload,
   type GarmentPhotoAnalysisResult,
 } from "@/lib/garment-photo-analyzer";
+import { CadPieceViewport } from "@/components/plt/CadPieceViewport";
 
 const STORAGE_LIBRARY_KEY = "mimin_plt_pattern_library_v1";
 
@@ -426,6 +427,8 @@ export default function RapSoDoPltPage() {
     const out: {
       piece: PltPiece;
       group: FabricColorGroup;
+      multiplier: number;
+      template?: PltParsedFile["templates"][number];
       isSplitResult: boolean;
       cutLine?: [{ x: number; y: number }, { x: number; y: number }];
       originalBeforeCut?: PltPiece;
@@ -434,6 +437,7 @@ export default function RapSoDoPltPage() {
     for (const tpl of parsedPlt.templates) {
       const cfg = pieceConfigs[tpl.pieceName];
       if (cfg && !cfg.enabled) continue;
+      const mult = Math.max(1, cfg?.multiplier || tpl.defaultMultiplier || 1);
       const basePiece = tpl.piecesBySize[targetSz] || tpl.samplePiece;
       const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
       if (rule) {
@@ -442,6 +446,8 @@ export default function RapSoDoPltPage() {
           out.push({
             piece: partA,
             group: rule.partAGroup,
+            multiplier: mult,
+            template: tpl,
             isSplitResult: true,
             cutLine: cutLinePreview,
             originalBeforeCut: basePiece,
@@ -451,6 +457,8 @@ export default function RapSoDoPltPage() {
           out.push({
             piece: partB,
             group: rule.partBGroup,
+            multiplier: mult,
+            template: tpl,
             isSplitResult: true,
             cutLine: cutLinePreview,
             originalBeforeCut: basePiece,
@@ -460,6 +468,8 @@ export default function RapSoDoPltPage() {
         out.push({
           piece: basePiece,
           group: cfg?.group || tpl.defaultGroup,
+          multiplier: mult,
+          template: tpl,
           isSplitResult: false,
         });
       }
@@ -1345,63 +1355,13 @@ export default function RapSoDoPltPage() {
               </button>
             </div>
           ) : activeRightTab === "pieces" ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {processedPreviewPieces.map((item, idx) => {
-                const { piece, group, isSplitResult } = item;
-                const meta = COLOR_GROUP_META[group];
-                const pad = 300;
-                const vbW = Math.max(1000, piece.widthUnits + pad * 2);
-                const vbH = Math.max(1000, piece.heightUnits + pad * 2);
-
-                return (
-                  <div
-                    key={`${piece.id}-${idx}`}
-                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-black text-slate-900 dark:text-white truncate">
-                          {piece.pieceName}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          Size {piece.size} · {piece.widthCm} × {piece.heightCm} cm · {piece.areaCm2} cm²
-                        </div>
-                      </div>
-                      <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${meta.badgeClass}`}>
-                        {meta.label}
-                        {isSplitResult ? " (+0.7cm)" : ""}
-                      </span>
-                    </div>
-
-                    <div className="bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-2 h-44 flex items-center justify-center">
-                      <svg
-                        viewBox={`${-pad} ${-pad} ${vbW} ${vbH}`}
-                        className="w-full h-full"
-                        preserveAspectRatio="xMidYMid meet"
-                      >
-                        <polygon
-                          points={renderPointsString(piece.polygon, piece.heightUnits)}
-                          fill={meta.fillHex}
-                          stroke={meta.strokeHex}
-                          strokeWidth={Math.max(40, vbW / 120)}
-                          strokeLinejoin="round"
-                        />
-                        {piece.internals.map((ln, lIdx) => (
-                          <polyline
-                            key={lIdx}
-                            points={renderPointsString(ln, piece.heightUnits)}
-                            fill="none"
-                            stroke="#475569"
-                            strokeWidth={Math.max(25, vbW / 180)}
-                            strokeDasharray="160,120"
-                          />
-                        ))}
-                      </svg>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <CadPieceViewport
+              items={processedPreviewPieces}
+              colorGroupMeta={COLOR_GROUP_META}
+              templates={parsedPlt.templates}
+              pieceConfigs={pieceConfigs}
+              spliceRules={spliceRules}
+            />
           ) : nestedMarkers.length === 0 ? (
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
               <Layers className="w-10 h-10 mx-auto text-emerald-500 opacity-70" />

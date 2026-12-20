@@ -35,6 +35,8 @@ function buildRectPiece(name: string, size: string, wCm: number, hCm: number): P
     widthCm: wCm,
     heightCm: hCm,
     areaCm2: wCm * hCm,
+    perimeterCm: (wCm + hCm) * 2,
+    notchCount: 0,
     markerX: 0,
     markerY: 0,
   };
@@ -104,6 +106,9 @@ test("2. splitPieceWithSeamAllowance adds exact +0.7 cm (280 units) seam allowan
   assert.ok(Math.abs(partB.heightCm - 30.7) < 0.02, `Expected 30.7cm, got ${partB.heightCm}`);
   assert.equal(partA.widthCm, 70);
   assert.equal(partB.widthCm, 70);
+  assert.equal(partA.seamAllowanceCm, 0.7);
+  assert.ok(partA.netPolygon && partA.netPolygon.length >= 4);
+  assert.ok(Math.abs(partA.perimeterCm - (70 + 20.7) * 2) < 0.05);
 });
 
 test("3. autoNestMarker obeys 0°/180° rotation, 0mm gap, stays within fabric width, and exports valid re-parsable .PLT", () => {
