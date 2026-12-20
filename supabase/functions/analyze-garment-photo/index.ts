@@ -47,6 +47,8 @@ QUY TẮC BẮT BUỘC:
 1. BỎ QUA HOÀN TOÀN nền tường, cửa, móc treo áo (hanger), ma-nơ-canh, bóng đổ và da người mẫu. Chỉ lấy màu vải thật của sản phẩm.
 2. Phân biệt rõ:
    - "Bo cổ dệt / bo tay dệt sẵn" (cổ sơ mi/polo bo sọc, viền bo tay dệt mỏng) KHÔNG phải là đường cắt phối trên thân áo và KHÔNG biến cả ống tay áo thành màu phối! Tuyệt đối KHÔNG bịa ra cắt ngang thân nếu thân áo liền 1 màu, và KHÔNG gán mảnh tay chính (VD: TAY, BO TRON MAU TAY, TAY-DOC-1) sang "phoi1" nếu chỉ có đường viền bo cửa tay khác màu (khi toàn bộ ống tay vẫn cùng màu thân áo → đặt hasContrastSleeve = false, hasCuffTrim = true, và giữ mảnh TAY ở "chinh").
+   - CHỐNG NHẦM HÌNH IN / LOGO NGỰC: Chữ in, hình in hoặc thêu nằm ở giữa ngực (2 bên sườn trái/phải của áo vẫn CÙNG 1 MÀU VẢI) tuyệt đối KHÔNG phải đường cắt phối rã rập → đặt anatomicalCut.isGraphicPrintOnly = true và anatomicalCut.cutShape = "none"!
+   - ĐỊNH VỊ MỐC GIẢI PHẪU (imageLandmarks): Đo tọa độ % chiều cao ảnh (0..100 từ mép trên ảnh xuống mép dưới) của chân cổ áo (neckY), ngang nách áo (armpitY) và mép gấu lai áo (hemY). Nếu trên THÂN hoặc TAY thật sự có đường nối hai mảnh vải khác màu chạy xuyên từ mép sườn trái sang mép sườn phải, đo thêm cutLeftY, cutMidY, cutRightY (%) và đặt targetRegion ("torso" | "sleeve") + cutShape ("horizontal" | "diagonal" | "v_cut" | "vertical_side").
    - CHỈ đặt spliceCut.axis = "horizontal" | "vertical" | "diagonal" khi trên THÂN hoặc TAY thật sự có mảng vải phối màu khác ghép nối vào nhau. Nếu thân áo trơn 1 màu, đặt spliceCut.axis = "none".
    - Nếu file .PLT đang chứa cả mảnh thân trơn lẫn mảnh phối sườn/tay phối (VD: TT SUON, TAY PHOI) nhưng ảnh mẫu KHÔNG có phối sườn / không có phối tay, bắt buộc đặt included = false cho mảnh thừa đó để tiết kiệm vải và không cắt nhầm!
    - Phân nhóm màu:
@@ -91,8 +93,26 @@ Trả về DUY NHẤT JSON đúng cấu trúc sau (không kèm giải thích ngo
       "reason": "Lý do ngắn gọn tiếng Việt"
     }
   ],
+  "imageLandmarks": {
+    "neckY": 16,
+    "armpitY": 36,
+    "hemY": 72,
+    "cutLeftY": null,
+    "cutMidY": null,
+    "cutRightY": null
+  },
+  "anatomicalCut": {
+    "targetRegion": "torso",
+    "cutShape": "none",
+    "fromTopPct": 38,
+    "deltaPct": 0,
+    "isGraphicPrintOnly": false,
+    "upperColorGroup": "phoi1",
+    "lowerColorGroup": "chinh",
+    "reason": "Giải thích ngắn tọa độ mốc cổ/nách/lai và vị trí đường cắt nếu có"
+  },
   "spliceCut": {
-    "axis": "none | horizontal | vertical | diagonal",
+    "axis": "none | horizontal | vertical | diagonal | v_cut",
     "positionPct": 38,
     "diagonalDeltaPct": 0,
     "targetCategories": ["than_truoc", "than_sau"],

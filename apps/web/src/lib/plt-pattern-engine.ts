@@ -99,7 +99,29 @@ export interface PltParsedFile {
   unlabelledCount: number;
 }
 
-export type SpliceCutAxis = "horizontal" | "vertical" | "diagonal";
+export type SpliceCutAxis = "horizontal" | "vertical" | "diagonal" | "v_cut";
+
+export interface PieceAnatomicalLandmarks {
+  /** Trục chiều dài chính của mảnh trên bàn .PLT ("x" cho thân nằm ngang, "y" cho tay hoặc mảnh đứng) */
+  lengthAxis: "x" | "y";
+  /** Đầu nào là phía Cổ/Vai/Đỉnh tay ("min" = gần 0, "max" = gần W hoặc H) */
+  topEnd: "min" | "max";
+  /** Vị trí điểm nách tính theo tỷ lệ từ đầu Cổ/Vai xuống đầu Lai/Cửa tay (0..1, thường ~0.32..0.38) */
+  armpitFromTopFrac: number;
+}
+
+export interface NormalizedGarmentCutSpec {
+  cutShape: "horizontal" | "diagonal" | "v_cut" | "vertical_side";
+  /** % tính từ đỉnh Cổ/Vai (0%) xuống Lai/Cửa tay (100%) — hoặc mép sườn trái→phải nếu vertical_side */
+  fromTopPct: number;
+  /** Độ lệch hai đầu mép cắt (%) cho diagonal hoặc độ sâu đỉnh V (%) cho v_cut */
+  deltaPct?: number;
+  upperColorGroup: FabricColorGroup;
+  lowerColorGroup: FabricColorGroup;
+  upperLabel?: string;
+  lowerLabel?: string;
+  seamAllowanceCm?: number;
+}
 
 export interface PatternSpliceRule {
   id: string;
@@ -934,6 +956,204 @@ function buildFinalPieceFromPolygon(
 }
 
 /**
+ * Tự động phân tích hình học đa giác mảnh rập (.PLT) để xác định trục dài (Cổ↔Lai hay ĐỉnhTay↔CửaTay)
+ * và đầu nào là Cổ/Vai vs đầu nào là Gấu/Cửa tay — bất kể mảnh đang nằm ngang, đứng hay xoay 180°.
+ */
+export function detectPieceAnatomicalLandmarks(piece: PltPiece): PieceAnatomicalLandmarks {
+  const W = Math.max(1, piece.widthUnits);
+  const H = Math.max(1, piece.heightUnits);
+  const poly = piece.polygon;
+
+  // Với TAY (BO TRON MAU TAY, TRU-TMDT-TAY-DOC-1), đầu cong đỉnh tay & cửa tay nằm dọc theo trục Y
+  if (piece.category === "tay" && W >= H * 1.15) {
+    const botPts = poly.filter((p) => p.y <= H * 0.14);
+    const topPts = poly.filter((p) => p.y >= H * 0.86);
+    const botSpanX = botPts.length ? Math.max(...botPts.map((p) => p.x)) - Math.min(...botPts.map((p) => p.x)) : W;
+    const topSpanX = topPts.length ? Math.max(...topPts.map((p) => p.x)) - Math.min(...topPts.map((p) => p.x)) : W;
+    // Đầu tay (cap) luôn hẹp ở chóp hơn cửa tay phẳng VÀ/HOẶC có mật độ đỉnh cong dày hơn
+    const topScore = (topPts.length - botPts.length) * 0.6 + (botSpanX - topSpanX) / Math.max(1, W * 0.05);
+    return {
+      lengthAxis: "y",
+      topEnd: topScore >= 0 ? "max" : "min",
+      armpitFromTopFrac: 0.45,
+    };
+  }
+
+  const lengthAxis: "x" | "y" = W >= H ? "x" : "y";
+  if (lengthAxis === "x") {
+    const leftPts = poly.filter((p) => p.x <= W * 0.12);
+    const rightPts = poly.filter((p) => p.x >= W * 0.88);
+    const leftSpanY = leftPts.length ? Math.max(...leftPts.map((p) => p.y)) - Math.min(...leftPts.map((p) => p.y)) : H;
+    const rightSpanY = rightPts.length ? Math.max(...rightPts.map((p) => p.y)) - Math.min(...rightPts.map((p) => p.y)) : H;
+    // Đầu Cổ/Vai có nhiều đỉnh cong khoét cổ/nách và bề rộng vai hẹp hơn mép gấu lai
+    const rightScore = (rightPts.length - leftPts.length) * 0.8 + (leftSpanY - rightSpanY) / Math.max(1, H * 0.05);
+    const topEnd: "min" | "max" = rightScore >= 0 ? "max" : "min";
+
+    // Tìm mốc góc nách (điểm dọc trục dài gần vùng 20%..45% từ cổ mà bề rộng đạt ≥ 95% ngực tối đa)
+    let armpitFromTopFrac = 0.34;
+    for (let step = 12; step <= 48; step += 2) {
+      const f = step / 100;
+      const xSample = topEnd === "max" ? W * (1 - f) : W * f;
+      const band = poly.filter((p) => Math.abs(p.x - xSample) <= W * 0.04);
+      if (band.length >= 2) {
+        const span = Math.max(...band.map((p) => p.y)) - Math.min(...band.map((p) => p.y));
+        if (span >= H * 0.94) {
+          armpitFromTopFrac = f;
+          break;
+        }
+      }
+    }
+    return { lengthAxis, topEnd, armpitFromTopFrac };
+  }
+
+  // Trường hợp mảnh thân đứng (H > W)
+  const botPts = poly.filter((p) => p.y <= H * 0.12);
+  const topPts = poly.filter((p) => p.y >= H * 0.88);
+  const botSpanX = botPts.length ? Math.max(...botPts.map((p) => p.x)) - Math.min(...botPts.map((p) => p.x)) : W;
+  const topSpanX = topPts.length ? Math.max(...topPts.map((p) => p.x)) - Math.min(...topPts.map((p) => p.x)) : W;
+  const topScore = (topPts.length - botPts.length) * 0.8 + (botSpanX - topSpanX) / Math.max(1, W * 0.05);
+  return {
+    lengthAxis: "y",
+    topEnd: topScore >= 0 ? "max" : "min",
+    armpitFromTopFrac: 0.34,
+  };
+}
+
+/**
+ * Ánh xạ đường cắt từ tọa độ áo mẫu (% từ Cổ/Vai xuống Lai) sang đúng rule cắt .PLT theo trục X/Y thực tế của rập.
+ */
+export function mapGarmentCutToPatternRule(
+  piece: PltPiece,
+  spec: NormalizedGarmentCutSpec,
+  ruleId = "AUTO-ANATOMY"
+): PatternSpliceRule {
+  const lm = detectPieceAnatomicalLandmarks(piece);
+  const pct = Math.max(8, Math.min(92, spec.fromTopPct));
+  const seamCm = spec.seamAllowanceCm ?? DEFAULT_SPLICE_SEAM_CM;
+
+  if (spec.cutShape === "vertical_side") {
+    const axis: SpliceCutAxis = lm.lengthAxis === "x" ? "horizontal" : "vertical";
+    return {
+      id: ruleId,
+      targetPieceName: piece.pieceName,
+      axis,
+      positionPct: pct,
+      seamAllowanceCm: seamCm,
+      partAGroup: spec.upperColorGroup,
+      partBGroup: spec.lowerColorGroup,
+      partALabel: spec.upperLabel || `${piece.pieceName} (SƯỜN PHỐI)`,
+      partBLabel: spec.lowerLabel || `${piece.pieceName} (THÂN CHÍNH)`,
+    };
+  }
+
+  // Cắt ngang ngực / chéo / chữ V / ngang ống tay theo chiều dài từ Cổ -> Lai (hoặc ĐỉnhTay -> CửaTay)
+  const isTopAtMax = lm.topEnd === "max";
+  const mappedPosPct = isTopAtMax ? Math.round((100 - pct) * 10) / 10 : Math.round(pct * 10) / 10;
+
+  if (lm.lengthAxis === "x") {
+    // Trục X là Cổ ↔ Lai:
+    // Part A (x <= cutX): là LAI/GẤU khi topEnd === "max", hoặc CỔ/TRÊN khi topEnd === "min"
+    const partAGroup = isTopAtMax ? spec.lowerColorGroup : spec.upperColorGroup;
+    const partBGroup = isTopAtMax ? spec.upperColorGroup : spec.lowerColorGroup;
+    const partALabel = isTopAtMax
+      ? spec.lowerLabel || `${piece.pieceName} (THÂN DƯỚI)`
+      : spec.upperLabel || `${piece.pieceName} (CÚP TRÊN)`;
+    const partBLabel = isTopAtMax
+      ? spec.upperLabel || `${piece.pieceName} (CÚP TRÊN)`
+      : spec.lowerLabel || `${piece.pieceName} (THÂN DƯỚI)`;
+
+    const axis: SpliceCutAxis =
+      spec.cutShape === "v_cut" ? "v_cut" : spec.cutShape === "diagonal" ? "diagonal" : "vertical";
+
+    return {
+      id: ruleId,
+      targetPieceName: piece.pieceName,
+      axis,
+      positionPct: Math.max(8, Math.min(92, mappedPosPct)),
+      diagonalDeltaPct: spec.deltaPct,
+      seamAllowanceCm: seamCm,
+      partAGroup,
+      partBGroup,
+      partALabel,
+      partBLabel,
+    };
+  }
+
+  // Trục Y là Cổ/ĐỉnhTay ↔ Lai/CửaTay: trong splitPieceWithSeamAllowance, "horizontal" lấy % từ đỉnh Y=H xuống
+  const posFromTopY = isTopAtMax ? pct : 100 - pct;
+  const partAGroup = isTopAtMax ? spec.upperColorGroup : spec.lowerColorGroup;
+  const partBGroup = isTopAtMax ? spec.lowerColorGroup : spec.upperColorGroup;
+
+  return {
+    id: ruleId,
+    targetPieceName: piece.pieceName,
+    axis: spec.cutShape === "diagonal" ? "diagonal" : "horizontal",
+    positionPct: Math.max(8, Math.min(92, Math.round(posFromTopY * 10) / 10)),
+    diagonalDeltaPct: spec.deltaPct,
+    seamAllowanceCm: seamCm,
+    partAGroup,
+    partBGroup,
+    partALabel: spec.upperLabel || `${piece.pieceName} (PHẦN TRÊN)`,
+    partBLabel: spec.lowerLabel || `${piece.pieceName} (PHẦN DƯỚI)`,
+  };
+}
+
+/** Nối 2 nửa đa giác cắt dọc đường chia y = splitY thành 1 đa giác khép kín duy nhất (cho V-cut) */
+function stitchHalvesAlongHorizontalY(lowerPoly: Point2D[], upperPoly: Point2D[], splitY: number): Point2D[] {
+  if (lowerPoly.length < 3) return upperPoly;
+  if (upperPoly.length < 3) return lowerPoly;
+  const TOL = 1.5;
+
+  const extractChainAvoidingMidChord = (poly: Point2D[], wantLeftToRightMid: boolean): Point2D[] => {
+    // Tìm cạnh nằm trên đường chia y = splitY
+    let chordIdx = -1;
+    let bestSpan = -1;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      if (Math.abs(a.y - splitY) <= TOL && Math.abs(b.y - splitY) <= TOL) {
+        const span = Math.abs(b.x - a.x);
+        if (span > bestSpan) {
+          bestSpan = span;
+          chordIdx = i;
+        }
+      }
+    }
+    if (chordIdx < 0) return poly;
+    const a = poly[chordIdx];
+    const b = poly[(chordIdx + 1) % poly.length];
+    // Chuỗi điểm ngoài đi từ (chordIdx + 1) vòng quanh ngoài tới chordIdx
+    const chain: Point2D[] = [];
+    for (let k = 1; k <= poly.length; k++) {
+      chain.push(poly[(chordIdx + k) % poly.length]);
+    }
+    // chain[0] == b, chain[last] == a
+    const isCurrentlyLeftToRightEnd = chain[0].x >= chain[chain.length - 1].x; // starts right -> ends left
+    return wantLeftToRightMid === isCurrentlyLeftToRightEnd ? chain : [...chain].reverse();
+  };
+
+  // lowerChain đi từ đầu phải y=splitY vòng xuống đáy về đầu trái y=splitY
+  const lowerChain = extractChainAvoidingMidChord(lowerPoly, true);
+  // upperChain đi từ đầu trái y=splitY vòng lên đỉnh về đầu phải y=splitY
+  const upperChain = extractChainAvoidingMidChord(upperPoly, false);
+
+  const combined = [...lowerChain, ...upperChain];
+  const deduped: Point2D[] = [];
+  for (const pt of combined) {
+    const prev = deduped[deduped.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 0.8) {
+      deduped.push(pt);
+    }
+  }
+  if (deduped.length > 2) {
+    const first = deduped[0];
+    const last = deduped[deduped.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) <= 0.8) deduped.pop();
+  }
+  return deduped;
+}
+
+/**
  * Cắt 1 mảnh rập thành 2 mảnh (A & B) theo đường cắt và tự động cộng thêm đường may
  * (mặc định +0.7 cm mỗi mép cắt) theo đúng biên dạng cong thực tế của rập gốc.
  */
@@ -946,6 +1166,89 @@ export function splitPieceWithSeamAllowance(
   const W = piece.widthUnits;
   const H = piece.heightUnits;
   const pct = Math.max(8, Math.min(92, rule.positionPct)) / 100;
+
+  if (rule.axis === "v_cut") {
+    // Cắt chữ V đối xứng theo chiều Y (đỉnh V nằm ở tâm Y=H/2 tại xTip; 2 cánh hướng về Y=0 và Y=H tại xEdge)
+    const xTip = W * pct;
+    const deltaX = W * (Math.max(-30, Math.min(30, rule.diagonalDeltaPct ?? -12)) / 100);
+    const xEdge = Math.max(W * 0.04, Math.min(W * 0.96, xTip + deltaX));
+    const yMid = H * 0.5;
+
+    // Nửa dưới: (xEdge, 0) -> (xTip, yMid)
+    const dx1 = xTip - xEdge;
+    const dy1 = yMid;
+    const len1 = Math.hypot(dx1, dy1) || 1;
+    const nx1 = dy1 / len1;
+    const ny1 = -dx1 / len1;
+    const d1 = nx1 * xEdge + ny1 * 0;
+
+    // Nửa trên: (xTip, yMid) -> (xEdge, H)
+    const dx2 = xEdge - xTip;
+    const dy2 = yMid;
+    const len2 = Math.hypot(dx2, dy2) || 1;
+    const nx2 = dy2 / len2;
+    const ny2 = -dx2 / len2;
+    const d2 = nx2 * xTip + ny2 * yMid;
+
+    const lowerHalf = clipPolygonHalfPlane(piece.polygon, 0, 1, yMid);
+    const upperHalf = clipPolygonHalfPlane(piece.polygon, 0, -1, -yMid);
+
+    const polyA = stitchHalvesAlongHorizontalY(
+      clipPolygonHalfPlane(lowerHalf, nx1, ny1, d1 + seamUnits),
+      clipPolygonHalfPlane(upperHalf, nx2, ny2, d2 + seamUnits),
+      yMid
+    );
+    const netPolyA = stitchHalvesAlongHorizontalY(
+      clipPolygonHalfPlane(lowerHalf, nx1, ny1, d1),
+      clipPolygonHalfPlane(upperHalf, nx2, ny2, d2),
+      yMid
+    );
+    const polyB = stitchHalvesAlongHorizontalY(
+      clipPolygonHalfPlane(lowerHalf, -nx1, -ny1, -d1 + seamUnits),
+      clipPolygonHalfPlane(upperHalf, -nx2, -ny2, -d2 + seamUnits),
+      yMid
+    );
+    const netPolyB = stitchHalvesAlongHorizontalY(
+      clipPolygonHalfPlane(lowerHalf, -nx1, -ny1, -d1),
+      clipPolygonHalfPlane(upperHalf, -nx2, -ny2, -d2),
+      yMid
+    );
+
+    const partA = buildFinalPieceFromPolygon(
+      piece,
+      polyA,
+      piece.internals.filter((line) => {
+        const m = line[Math.floor(line.length / 2)];
+        return m.y <= yMid ? nx1 * m.x + ny1 * m.y <= d1 + seamUnits : nx2 * m.x + ny2 * m.y <= d2 + seamUnits;
+      }),
+      rule.partALabel?.trim() || `${piece.pieceName} (V-A)`,
+      rule.partAGroup,
+      "A",
+      netPolyA,
+      seamCm
+    );
+    const partB = buildFinalPieceFromPolygon(
+      piece,
+      polyB,
+      piece.internals.filter((line) => {
+        const m = line[Math.floor(line.length / 2)];
+        return m.y <= yMid ? nx1 * m.x + ny1 * m.y >= d1 - seamUnits : nx2 * m.x + ny2 * m.y >= d2 - seamUnits;
+      }),
+      rule.partBLabel?.trim() || `${piece.pieceName} (V-B)`,
+      rule.partBGroup,
+      "B",
+      netPolyB,
+      seamCm
+    );
+    return {
+      partA,
+      partB,
+      cutLinePreview: [
+        { x: xEdge, y: 0 },
+        { x: xTip, y: yMid },
+      ],
+    };
+  }
 
   let pStart: Point2D;
   let pEnd: Point2D;
