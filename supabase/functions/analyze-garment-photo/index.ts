@@ -46,7 +46,7 @@ Hãy quan sát ảnh mẫu sản phẩm và đối chiếu với danh sách mả
 QUY TẮC BẮT BUỘC:
 1. BỎ QUA HOÀN TOÀN nền tường, cửa, móc treo áo (hanger), ma-nơ-canh, bóng đổ và da người mẫu. Chỉ lấy màu vải thật của sản phẩm.
 2. Phân biệt rõ:
-   - "Bo cổ dệt / bo tay dệt sẵn" (cổ sơ mi/polo bo sọc, viền bo tay dệt) KHÔNG phải là đường cắt phối trên thân áo. Tuyệt đối KHÔNG bịa ra cắt ngang thân nếu thân áo liền 1 màu!
+   - "Bo cổ dệt / bo tay dệt sẵn" (cổ sơ mi/polo bo sọc, viền bo tay dệt mỏng) KHÔNG phải là đường cắt phối trên thân áo và KHÔNG biến cả ống tay áo thành màu phối! Tuyệt đối KHÔNG bịa ra cắt ngang thân nếu thân áo liền 1 màu, và KHÔNG gán mảnh tay chính (VD: TAY, BO TRON MAU TAY, TAY-DOC-1) sang "phoi1" nếu chỉ có đường viền bo cửa tay khác màu (khi toàn bộ ống tay vẫn cùng màu thân áo → đặt hasContrastSleeve = false, hasCuffTrim = true, và giữ mảnh TAY ở "chinh").
    - CHỈ đặt spliceCut.axis = "horizontal" | "vertical" | "diagonal" khi trên THÂN hoặc TAY thật sự có mảng vải phối màu khác ghép nối vào nhau. Nếu thân áo trơn 1 màu, đặt spliceCut.axis = "none".
    - Nếu file .PLT đang chứa cả mảnh thân trơn lẫn mảnh phối sườn/tay phối (VD: TT SUON, TAY PHOI) nhưng ảnh mẫu KHÔNG có phối sườn / không có phối tay, bắt buộc đặt included = false cho mảnh thừa đó để tiết kiệm vải và không cắt nhầm!
    - Phân nhóm màu:
