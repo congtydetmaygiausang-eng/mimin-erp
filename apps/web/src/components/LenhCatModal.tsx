@@ -4013,6 +4013,16 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 gap-4">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xl font-bold text-teal-900 uppercase tracking-wide">Sơ đồ áo/quần (PLT)</h2>
+                <a
+                  href="/rap-so-do-plt"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+                  title="Upload mẫu áo + rập gốc .PLT để tự tách mảnh phối (+0.7cm) và giác sơ đồ xuất .PLT"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  Tách rập &amp; Giác .PLT
+                </a>
                 {isBo && <>
                   <button type="button" onClick={() => setLoaiSoDoPhoi("ao")} className={`px-2 py-1 rounded text-xs font-bold ${loaiSoDoPhoi === "ao" ? "bg-teal-700 text-white" : "bg-white text-teal-800 border border-teal-200"}`}>Phối áo</button>
                   <button type="button" onClick={() => setLoaiSoDoPhoi("quan")} className={`px-2 py-1 rounded text-xs font-bold ${loaiSoDoPhoi === "quan" ? "bg-teal-700 text-white" : "bg-white text-teal-800 border border-teal-200"}`}>Phối quần</button>
