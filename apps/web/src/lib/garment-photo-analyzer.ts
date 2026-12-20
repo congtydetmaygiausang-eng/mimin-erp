@@ -1,9 +1,9 @@
 /**
- * Bộ phân tích ảnh mẫu áo/quần thuần Client-Side (HTML5 Canvas) + tùy chọn Gemini Vision.
- * Mục tiêu: Khi anh Cường upload ảnh mẫu áo mới, tự động phát hiện:
- * 1. Màu Vải Chính & Màu Vải Phối (khớp sang Kho Vải Thành Phẩm)
- * 2. Bộ phận nào đang phối màu (Tay, Cổ/Trụ, Sườn, hoặc Cắt ngang/xéo thân áo)
- * 3. Đề xuất quy tắc cắt tách rập gốc kèm bù 0.7 cm đường may.
+ * Bộ phân tích ảnh mẫu áo/quần 2 lớp cho MIMIN ERP:
+ * - Lớp 1 (Client-Side Canvas): Lọc nền tường / móc treo áo đa vùng, tách vùng cổ/bo khỏi thân,
+ *   nhận diện phom phối thật (phối thân ngang, phối tay, phối sườn, bo cổ/tay) & gợi ý bật/tắt mảnh rập.
+ * - Lớp 2 (Supabase Edge Function `analyze-garment-photo` -> Gemini Vision): Hiểu ngữ nghĩa trang phục như thợ rập
+ *   khi đã cấu hình GEMINI_API_KEY hoặc OPENAI_API_KEY trên Supabase Secrets.
  */
 
 import type { KhoVai } from "@/lib/data/real-data";
@@ -29,15 +29,33 @@ export interface SuggestedPieceAssignment {
   pieceName: string;
   category: PatternPieceCategory;
   group: FabricColorGroup;
+  /** true = nên giữ/bật mảnh này trên sơ đồ; false = nên bỏ tick vì ảnh mẫu không có chi tiết phối đó */
+  included: boolean;
+  /** true = bo cổ / bo tay dệt riêng (không giác cắt chung với thân vải chính) */
+  isTrimOnly?: boolean;
   reason: string;
+}
+
+export interface GarmentStructuralFeatures {
+  garmentType: string;
+  collarType: string;
+  hasCollarTrim: boolean;
+  hasCuffTrim: boolean;
+  hasContrastSleeve: boolean;
+  hasSidePanelSplice: boolean;
+  hasColorBlockTorso: boolean;
+  hasPlacketContrast: boolean;
 }
 
 export interface GarmentPhotoAnalysisResult {
   colors: DetectedColorCluster[];
   assignments: SuggestedPieceAssignment[];
   suggestedSpliceRules: PatternSpliceRule[];
+  detectedStyle?: string;
+  garmentFeatures?: GarmentStructuralFeatures;
+  missingAiKey?: boolean;
   summary: string;
-  method: "local-vision" | "gemini-vision";
+  method: "local-vision" | "gemini-vision" | "openai-vision";
 }
 
 function rgbToHex({ r, g, b }: RgbColor): string {
@@ -67,7 +85,6 @@ export function classifyVietnameseColorName(rgb: RgbColor): string {
     return "Xám chì";
   }
 
-  // Sắc độ có màu
   if (r > g + 35 && r > b + 35) {
     if (lum < 0.35) return "Đỏ đô";
     if (g > 110 && b < 90) return "Cam / Bò";
@@ -76,7 +93,7 @@ export function classifyVietnameseColorName(rgb: RgbColor): string {
   if (r > 180 && g > 155 && b > 115 && sat < 0.38) return "Kem / Beige";
   if (r > 170 && g > 140 && b < 110) return "Vàng / Bò";
   if (r > 90 && g > 55 && b < 80 && lum < 0.45) return "Nâu";
-  if (g > r + 15 && g >= b) {
+  if (g > r + 10 && g >= b - 6) {
     if (lum < 0.35) return "Xanh rêu";
     return "Xanh lá";
   }
@@ -90,14 +107,14 @@ export function classifyVietnameseColorName(rgb: RgbColor): string {
 
 const FABRIC_COLOR_HINTS: { keywords: string[]; rgb: RgbColor }[] = [
   { keywords: ["trang", "white"], rgb: { r: 245, g: 245, b: 245 } },
-  { keywords: ["den", "black"], rgb: { r: 28, g: 30, b: 34 } },
+  { keywords: ["den cm", "den thuong", "den", "black"], rgb: { r: 28, g: 30, b: 34 } },
   { keywords: ["xam chi", "chi 035", "chi 066"], rgb: { r: 78, g: 82, b: 88 } },
   { keywords: ["xam trang", "xam ghi", "xam nhat"], rgb: { r: 195, g: 198, b: 202 } },
   { keywords: ["kem", "beige", "begi", "be"], rgb: { r: 222, g: 208, b: 184 } },
   { keywords: ["co ua", "bo 068", "bo ", "vang"], rgb: { r: 184, g: 148, b: 92 } },
   { keywords: ["nau", "ca phe"], rgb: { r: 105, g: 76, b: 56 } },
   { keywords: ["do do", "bm45", "do"], rgb: { r: 128, g: 28, b: 38 } },
-  { keywords: ["reu", "xanh la"], rgb: { r: 58, g: 92, b: 64 } },
+  { keywords: ["reu", "xanh la"], rgb: { r: 46, g: 84, b: 58 } },
   { keywords: ["xanh den", "navy"], rgb: { r: 24, g: 36, b: 64 } },
   { keywords: ["xanh nhot", "co vit"], rgb: { r: 28, g: 92, b: 108 } },
 ];
@@ -130,18 +147,80 @@ export function matchClusterToKhoVai(
   };
 }
 
-function quantizeAverageColor(pixels: RgbColor[]): RgbColor | null {
-  if (pixels.length === 0) return null;
-  let sr = 0, sg = 0, sb = 0;
-  for (const p of pixels) {
-    sr += p.r;
-    sg += p.g;
-    sb += p.b;
+export function matchLabelToKhoVai(
+  colorLabel: string,
+  hex: string | undefined,
+  khoVai: KhoVai[]
+): DetectedColorCluster["matchedKhoVai"] | undefined {
+  if (!khoVai || khoVai.length === 0) return undefined;
+  const norm = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .toLowerCase()
+      .trim();
+  const target = norm(colorLabel);
+  if (target) {
+    const exact = khoVai.find((v) => {
+      const n = norm(`${v.mauSac || ""} ${v.tenVT || ""}`);
+      return n.includes(target) || target.split(/[\s/]+/).every((tok) => tok.length >= 2 && n.includes(tok));
+    });
+    if (exact) {
+      return {
+        maVT: exact.maVT,
+        tenVT: exact.tenVT,
+        mauSac: exact.mauSac || exact.tenVT,
+        tonKho: Number(exact.tonKho) || 0,
+      };
+    }
   }
-  return { r: sr / pixels.length, g: sg / pixels.length, b: sb / pixels.length };
+  if (hex && /^#?[0-9a-fA-F]{6}$/.test(hex)) {
+    const clean = hex.startsWith("#") ? hex.slice(1) : hex;
+    const rgb: RgbColor = {
+      r: parseInt(clean.slice(0, 2), 16),
+      g: parseInt(clean.slice(2, 4), 16),
+      b: parseInt(clean.slice(4, 6), 16),
+    };
+    return matchClusterToKhoVai(rgb, khoVai);
+  }
+  return undefined;
 }
 
-/** Phân tích pixel trên Canvas để nhận diện vùng phối & đề xuất cắt tách trên rập gốc */
+function quantizeBuckets(pixels: RgbColor[], threshold = 30, maxBuckets = 8): { center: RgbColor; count: number }[] {
+  const buckets: { sum: RgbColor; count: number; center: RgbColor }[] = [];
+  const step = Math.max(1, Math.floor(pixels.length / 2800));
+  for (let i = 0; i < pixels.length; i += step) {
+    const px = pixels[i];
+    const hit = buckets.find((b) => colorDist(b.center, px) < threshold);
+    if (hit) {
+      hit.sum.r += px.r;
+      hit.sum.g += px.g;
+      hit.sum.b += px.b;
+      hit.count++;
+      hit.center = {
+        r: hit.sum.r / hit.count,
+        g: hit.sum.g / hit.count,
+        b: hit.sum.b / hit.count,
+      };
+    } else if (buckets.length < maxBuckets) {
+      buckets.push({ sum: { ...px }, count: 1, center: { ...px } });
+    }
+  }
+  buckets.sort((a, b) => b.count - a.count);
+  return buckets.map((b) => ({ center: b.center, count: b.count }));
+}
+
+function dominantColorOf(pixels: RgbColor[]): RgbColor | null {
+  if (pixels.length === 0) return null;
+  const buckets = quantizeBuckets(pixels, 28, 6);
+  return buckets[0]?.center || null;
+}
+
+/**
+ * Phân tích pixel trên Canvas để lọc nền/móc treo, tách vùng cổ & bo khỏi thân,
+ * phát hiện phối màu thực tế và tự đề xuất mảnh rập cần giữ/bỏ trên `.PLT`.
+ */
 export function analyzeGarmentPixelGrid(
   pixels: Uint8ClampedArray,
   width: number,
@@ -154,27 +233,44 @@ export function analyzeGarmentPixelGrid(
     return { r: pixels[idx], g: pixels[idx + 1], b: pixels[idx + 2] };
   };
 
-  // Lấy màu nền từ 4 góc ảnh
+  // Lấy nhiều cụm màu nền quanh 4 viền (trái, phải, trên) để lọc cả nền tường xám lẫn khung cửa sáng
   const bgSamples: RgbColor[] = [];
-  for (let y = 0; y < Math.min(8, height); y++) {
-    for (let x = 0; x < Math.min(8, width); x++) {
+  const edgeX = Math.max(4, Math.floor(width * 0.06));
+  const edgeY = Math.max(4, Math.floor(height * 0.06));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < edgeX; x++) {
       bgSamples.push(getPx(x, y));
       bgSamples.push(getPx(width - 1 - x, y));
     }
   }
-  const bgColor = quantizeAverageColor(bgSamples) || { r: 255, g: 255, b: 255 };
+  for (let y = 0; y < edgeY; y++) {
+    for (let x = edgeX; x < width - edgeX; x += 2) {
+      bgSamples.push(getPx(x, y));
+    }
+  }
+  const bgClusters = quantizeBuckets(bgSamples, 24, 5).slice(0, 4).map((b) => b.center);
+  if (bgClusters.length === 0) bgClusters.push({ r: 255, g: 255, b: 255 });
 
-  // Lọc các pixel áo (khác nền) và tìm khung bao
-  let minX = width, maxX = 0, minY = height, maxY = 0;
+  const minBgDist = (px: RgbColor): number => {
+    let best = Infinity;
+    for (const bg of bgClusters) {
+      const d = colorDist(px, bg);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  // Tách tiền cảnh áo và tìm khung bao thực chất ở giữa khung hình
   const fgMask = new Uint8Array(width * height);
   const fgPixels: RgbColor[] = [];
+  let minX = width, maxX = 0, minY = height, maxY = 0;
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * 4;
       if (pixels[idx + 3] < 120) continue;
       const px = getPx(x, y);
-      if (colorDist(px, bgColor) > 22) {
+      if (minBgDist(px) > 26) {
         fgMask[y * width + x] = 1;
         fgPixels.push(px);
         if (x < minX) minX = x;
@@ -185,12 +281,38 @@ export function analyzeGarmentPixelGrid(
     }
   }
 
-  // Fallback nếu ảnh chụp sát nền
-  if (fgPixels.length < (width * height) * 0.08) {
-    minX = Math.floor(width * 0.12);
-    maxX = Math.floor(width * 0.88);
-    minY = Math.floor(height * 0.08);
-    maxY = Math.floor(height * 0.92);
+  // Phục hồi các dải sọc/bo sáng màu (trắng, kem) nằm BÊN TRONG biên hai vai/thân áo (tránh bị bộ lọc nền loại nhầm)
+  for (let y = minY; y <= maxY; y++) {
+    let rowL = width;
+    let rowR = -1;
+    for (let x = minX; x <= maxX; x++) {
+      if (fgMask[y * width + x]) {
+        if (x < rowL) rowL = x;
+        if (x > rowR) rowR = x;
+      }
+    }
+    if (rowR - rowL >= width * 0.2) {
+      for (let x = rowL + 1; x < rowR; x++) {
+        if (!fgMask[y * width + x]) {
+          const idx = (y * width + x) * 4;
+          if (pixels[idx + 3] >= 120) {
+            const px = getPx(x, y);
+            if (minBgDist(px) > 10) {
+              fgMask[y * width + x] = 1;
+              fgPixels.push(px);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Fallback an toàn nếu áo trùng sát màu nền ở 1 vùng nào đó
+  if (fgPixels.length < width * height * 0.08) {
+    minX = Math.floor(width * 0.16);
+    maxX = Math.floor(width * 0.84);
+    minY = Math.floor(height * 0.10);
+    maxY = Math.floor(height * 0.90);
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
         fgMask[y * width + x] = 1;
@@ -199,26 +321,53 @@ export function analyzeGarmentPixelGrid(
     }
   }
 
-  // Gom cụm màu chính / phụ (K-greedy quantization)
-  const buckets: { sum: RgbColor; count: number; center: RgbColor }[] = [];
-  const step = Math.max(1, Math.floor(fgPixels.length / 2500));
-  for (let i = 0; i < fgPixels.length; i += step) {
-    const px = fgPixels[i];
-    const hit = buckets.find((b) => colorDist(b.center, px) < 34);
-    if (hit) {
-      hit.sum.r += px.r;
-      hit.sum.g += px.g;
-      hit.sum.b += px.b;
-      hit.count++;
-      hit.center = { r: hit.sum.r / hit.count, g: hit.sum.g / hit.count, b: hit.sum.b / hit.count };
-    } else if (buckets.length < 6) {
-      buckets.push({ sum: { ...px }, count: 1, center: { ...px } });
-    }
-  }
+  const fgW = Math.max(1, maxX - minX);
+  const fgH = Math.max(1, maxY - minY);
 
-  buckets.sort((a, b) => b.count - a.count);
-  const totalSampled = Math.max(1, buckets.reduce((s, b) => s + b.count, 0));
-  const significantBuckets = buckets.filter((b) => b.count / totalSampled >= 0.04).slice(0, 3);
+  const sampleRegionPixels = (x1Pct: number, x2Pct: number, y1Pct: number, y2Pct: number): RgbColor[] => {
+    const x1 = Math.max(0, Math.floor(minX + fgW * x1Pct));
+    const x2 = Math.min(width - 1, Math.floor(minX + fgW * x2Pct));
+    const y1 = Math.max(0, Math.floor(minY + fgH * y1Pct));
+    const y2 = Math.min(height - 1, Math.floor(minY + fgH * y2Pct));
+    const pts: RgbColor[] = [];
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        if (fgMask[y * width + x]) pts.push(getPx(x, y));
+      }
+    }
+    return pts;
+  };
+
+  // Lấy màu chủ đạo thân dưới & ngực tránh móc áo (y < 0.18) và tránh trụ giữa (x = 0.46..0.54)
+  const lowerBodyPts = sampleRegionPixels(0.32, 0.68, 0.50, 0.84);
+  const upperChestLeftPts = sampleRegionPixels(0.34, 0.46, 0.24, 0.40);
+  const upperChestRightPts = sampleRegionPixels(0.54, 0.66, 0.24, 0.40);
+  const upperChestPts = [...upperChestLeftPts, ...upperChestRightPts];
+  const lowerBody = dominantColorOf(lowerBodyPts);
+  const upperChest = dominantColorOf(upperChestPts);
+
+  const leftSleevePts = sampleRegionPixels(0.10, 0.25, 0.22, 0.42);
+  const rightSleevePts = sampleRegionPixels(0.75, 0.90, 0.22, 0.42);
+  const leftSleeve = dominantColorOf(leftSleevePts);
+  const rightSleeve = dominantColorOf(rightSleevePts);
+
+  const leftCuff = dominantColorOf(sampleRegionPixels(0.08, 0.22, 0.44, 0.54));
+  const rightCuff = dominantColorOf(sampleRegionPixels(0.78, 0.92, 0.44, 0.54));
+  const collarPts = sampleRegionPixels(0.42, 0.58, 0.01, 0.11);
+  const collarArea = dominantColorOf(collarPts);
+
+  const leftFlank = dominantColorOf(sampleRegionPixels(0.28, 0.35, 0.44, 0.76));
+  const rightFlank = dominantColorOf(sampleRegionPixels(0.65, 0.72, 0.44, 0.76));
+
+  // Thống kê cụm màu CHỈ từ vùng tiền cảnh thực (tránh bóng/nền sát mép)
+  const bodyCorePts = [
+    ...sampleRegionPixels(0.26, 0.74, 0.12, 0.86),
+    ...leftSleevePts,
+    ...rightSleevePts,
+  ];
+  const rawBuckets = quantizeBuckets(bodyCorePts.length > 50 ? bodyCorePts : fgPixels, 34, 6);
+  const totalSampled = Math.max(1, rawBuckets.reduce((s, b) => s + b.count, 0));
+  const significantBuckets = rawBuckets.filter((b) => b.count / totalSampled >= 0.04).slice(0, 3);
 
   const colors: DetectedColorCluster[] = significantBuckets.map((b) => ({
     rgb: b.center,
@@ -228,45 +377,37 @@ export function analyzeGarmentPixelGrid(
     matchedKhoVai: matchClusterToKhoVai(b.center, khoVai),
   }));
 
-  const fgW = Math.max(1, maxX - minX);
-  const fgH = Math.max(1, maxY - minY);
+  const primaryColor = lowerBody || colors[0]?.rgb || { r: 40, g: 40, b: 40 };
 
-  const avgRegionColor = (x1Pct: number, x2Pct: number, y1Pct: number, y2Pct: number): RgbColor | null => {
-    const x1 = Math.floor(minX + fgW * x1Pct);
-    const x2 = Math.floor(minX + fgW * x2Pct);
-    const y1 = Math.floor(minY + fgH * y1Pct);
-    const y2 = Math.floor(minY + fgH * y2Pct);
-    const pts: RgbColor[] = [];
-    for (let y = y1; y <= y2; y++) {
-      for (let x = x1; x <= x2; x++) {
-        if (fgMask[y * width + x]) pts.push(getPx(x, y));
-      }
-    }
-    return quantizeAverageColor(pts);
-  };
+  const hasContrastSleeve = Boolean(
+    (leftSleeve && colorDist(leftSleeve, primaryColor) > 46) ||
+      (rightSleeve && colorDist(rightSleeve, primaryColor) > 46)
+  );
+  const hasCollarTrim = Boolean(collarArea && colorDist(collarArea, primaryColor) > 42);
+  const hasCuffTrim = Boolean(
+    (leftCuff && colorDist(leftCuff, primaryColor) > 44) ||
+      (rightCuff && colorDist(rightCuff, primaryColor) > 44)
+  );
+  const hasSidePanelSplice = Boolean(
+    (leftFlank && colorDist(leftFlank, primaryColor) > 46) &&
+      (rightFlank && colorDist(rightFlank, primaryColor) > 46) &&
+      !hasContrastSleeve
+  );
 
-  const upperChest = avgRegionColor(0.32, 0.68, 0.14, 0.36);
-  const lowerBody = avgRegionColor(0.32, 0.68, 0.52, 0.84);
-  const leftSleeve = avgRegionColor(0.04, 0.24, 0.20, 0.52);
-  const rightSleeve = avgRegionColor(0.76, 0.96, 0.20, 0.52);
-  const collarArea = avgRegionColor(0.40, 0.60, 0.04, 0.18);
-
-  const primaryColor = colors[0]?.rgb || lowerBody || { r: 240, g: 240, b: 240 };
-  const sleeveDiffers =
-    (leftSleeve && colorDist(leftSleeve, primaryColor) > 36) ||
-    (rightSleeve && colorDist(rightSleeve, primaryColor) > 36);
-  const collarDiffers = collarArea && colorDist(collarArea, primaryColor) > 36;
-
-  // Quét dọc theo tâm thân áo để phát hiện đường cắt phối ngang thân
+  // Chỉ tìm đường cắt ngang thân trong vùng 22%..80% (tuyệt đối KHÔNG quét vùng cổ < 22% để tránh nhầm bo cổ thành đường cắt thân)
   let bestCutPct = 0;
   let bestRowContrast = 0;
-  if (upperChest && lowerBody && colorDist(upperChest, lowerBody) > 38) {
+  if (upperChest && lowerBody && colorDist(upperChest, lowerBody) > 48) {
     const bandColors: (RgbColor | null)[] = [];
     const bands = 20;
     for (let b = 0; b < bands; b++) {
-      bandColors.push(avgRegionColor(0.35, 0.65, b / bands, (b + 1) / bands));
+      const pts = [
+        ...sampleRegionPixels(0.35, 0.46, b / bands, (b + 1) / bands),
+        ...sampleRegionPixels(0.54, 0.65, b / bands, (b + 1) / bands),
+      ];
+      bandColors.push(pts.length >= 4 ? dominantColorOf(pts) : null);
     }
-    for (let b = 3; b < bands - 3; b++) {
+    for (let b = 5; b < bands - 4; b++) {
       const prev = bandColors[b - 1];
       const next = bandColors[b + 1];
       if (!prev || !next) continue;
@@ -277,46 +418,101 @@ export function analyzeGarmentPixelGrid(
       }
     }
   }
+  const hasColorBlockTorso = bestCutPct >= 24 && bestCutPct <= 78 && bestRowContrast > 46;
 
-  // Ánh xạ vào danh sách mảnh rập gốc
+  // Kiểm tra file .PLT có đang trộn lẫn giữa mảnh trơn (MINH VAN / TT) và mảnh phối (SUON / PHOI) hay không
+  const hasPlainTorsoOption = templates.some(
+    (t) =>
+      (t.category === "than_truoc" || t.category === "than_sau") &&
+      !t.pieceName.toUpperCase().includes("PHOI") &&
+      !t.pieceName.toUpperCase().includes("SUON")
+  );
+  const hasPlainSleeveOption = templates.some(
+    (t) => t.category === "tay" && !t.pieceName.toUpperCase().includes("PHOI")
+  );
+
   const assignments: SuggestedPieceAssignment[] = templates.map((tpl) => {
     const upperName = tpl.pieceName.toUpperCase();
-    if (upperName.includes("PHOI") || upperName.includes("SUON") || upperName.includes("COI")) {
+    const isSplicePiece = upperName.includes("PHOI") || upperName.includes("SUON") || upperName.includes("COI");
+
+    if (upperName.includes("SUON")) {
+      const keep = hasSidePanelSplice || !hasPlainTorsoOption;
+      return {
+        pieceName: tpl.pieceName,
+        category: tpl.category,
+        group: hasSidePanelSplice ? "phoi1" : "chinh",
+        included: keep,
+        reason: hasSidePanelSplice
+          ? "Ảnh mẫu có phối sườn riêng → Bật & gán Vải Phối 1"
+          : "Ảnh mẫu thân liền không phối sườn → Tự bỏ tick để khỏi cắt dư",
+      };
+    }
+
+    if (tpl.category === "tay" && upperName.includes("PHOI")) {
+      const keep = hasContrastSleeve || !hasPlainSleeveOption;
+      return {
+        pieceName: tpl.pieceName,
+        category: tpl.category,
+        group: hasContrastSleeve ? "phoi1" : "chinh",
+        included: keep,
+        reason: hasContrastSleeve
+          ? "Tay có phối/tách mảnh → Bật & gán Vải Phối 1"
+          : "Ảnh mẫu tay liền 1 màu → Bỏ tick mảnh tay phối dư",
+      };
+    }
+
+    if (tpl.category === "tay") {
+      return {
+        pieceName: tpl.pieceName,
+        category: tpl.category,
+        group: hasContrastSleeve ? "phoi1" : "chinh",
+        included: true,
+        reason: hasContrastSleeve
+          ? "Phát hiện vùng Tay khác màu Thân chính → Gán Vải Phối 1"
+          : "Tay cùng màu Thân chính",
+      };
+    }
+
+    if (tpl.category === "co_tru") {
+      return {
+        pieceName: tpl.pieceName,
+        category: tpl.category,
+        group: hasCollarTrim ? (colors.length >= 3 ? "phoi2" : "phoi1") : "chinh",
+        included: true,
+        isTrimOnly: hasCollarTrim,
+        reason: hasCollarTrim
+          ? "Cổ/Trụ có màu bo phối riêng (lưu ý nếu dùng bo dệt sẵn thì không giác vào vải chính)"
+          : "Cổ/Trụ đồng màu Vải Chính",
+      };
+    }
+
+    if (isSplicePiece) {
+      const keep = hasColorBlockTorso || hasSidePanelSplice;
       return {
         pieceName: tpl.pieceName,
         category: tpl.category,
         group: "phoi1",
-        reason: "Mảnh rập có tên phối/sườn sẵn trong rập gốc",
+        included: keep,
+        reason: keep ? "Mảnh phối màu khớp cấu trúc ảnh mẫu" : "Ảnh mẫu 1 màu trơn → Không cần mảng phối rời",
       };
     }
-    if (tpl.category === "tay" && sleeveDiffers) {
-      return {
-        pieceName: tpl.pieceName,
-        category: tpl.category,
-        group: "phoi1",
-        reason: "Phát hiện vùng Tay trên ảnh mẫu khác màu Thân chính",
-      };
-    }
-    if (tpl.category === "co_tru" && collarDiffers) {
-      return {
-        pieceName: tpl.pieceName,
-        category: tpl.category,
-        group: colors.length >= 3 ? "phoi2" : "phoi1",
-        reason: "Phát hiện Cổ/Trụ trên ảnh mẫu có màu phối riêng",
-      };
-    }
+
     return {
       pieceName: tpl.pieceName,
       category: tpl.category,
       group: "chinh",
-      reason: "Mảnh vải chính theo màu chủ đạo của mẫu",
+      included: true,
+      reason: "Mảnh thân/chi tiết chính theo màu chủ đạo",
     };
   });
 
   const suggestedSpliceRules: PatternSpliceRule[] = [];
-  if (bestCutPct >= 18 && bestCutPct <= 82) {
+  if (hasColorBlockTorso) {
     const torsoTargets = templates.filter(
-      (t) => (t.category === "than_truoc" || t.category === "than_sau") && !t.pieceName.toUpperCase().includes("PHOI")
+      (t) =>
+        (t.category === "than_truoc" || t.category === "than_sau") &&
+        !t.pieceName.toUpperCase().includes("PHOI") &&
+        !t.pieceName.toUpperCase().includes("SUON")
     );
     torsoTargets.forEach((t, idx) => {
       suggestedSpliceRules.push({
@@ -333,47 +529,263 @@ export function analyzeGarmentPixelGrid(
     });
   }
 
+  const features: GarmentStructuralFeatures = {
+    garmentType: templates.some((t) => t.category.startsWith("quan")) ? "Bộ / Quần" : "Áo Polo / Thun",
+    collarType: templates.some((t) => t.category === "co_tru") ? "Cổ trụ / Polo" : "Cổ tròn",
+    hasCollarTrim,
+    hasCuffTrim,
+    hasContrastSleeve,
+    hasSidePanelSplice,
+    hasColorBlockTorso,
+    hasPlacketContrast: false,
+  };
+
+  const partsDesc = [
+    hasColorBlockTorso ? `Cúp ngang thân (~${bestCutPct}%)` : "Thân liền 1 màu",
+    hasContrastSleeve ? "Tay phối khác màu" : hasCuffTrim ? "Tay đồng màu + Bo tay phối" : "Tay đồng màu",
+    hasCollarTrim ? "Bo cổ phối màu" : "Cổ đồng màu",
+    hasSidePanelSplice ? "Có phối sườn" : "Không phối sườn",
+  ];
   const colorText = colors.map((c) => `${c.labelVi} (${c.ratioPct}%)`).join(", ");
-  const cutNote =
-    suggestedSpliceRules.length > 0
-      ? ` Phát hiện đường phối ngang tại ~${bestCutPct}% chiều cao thân (đề xuất cắt + bù 0.7 cm đường may).`
-      : "";
-  const sleeveNote = sleeveDiffers ? " Tay có màu phối riêng." : "";
 
   return {
     colors,
     assignments,
     suggestedSpliceRules,
-    summary: `Nhận diện màu: ${colorText || "1 màu chính"}.${sleeveNote}${cutNote}`,
+    detectedStyle: `${features.garmentType} · ${partsDesc.join(" · ")}`,
+    garmentFeatures: features,
+    summary: `Nhận diện (${colors[0]?.labelVi || "1 màu"}): ${colorText || "1 màu chính"}. ${partsDesc.join(". ")}.`,
     method: "local-vision",
   };
 }
 
-/** Đọc File / dataURL ảnh thành Canvas và phân tích hoàn toàn trong trình duyệt */
-export async function analyzeGarmentPhotoFile(
+function resizeDataUrlToBase64Jpeg(
   imageDataUrl: string,
-  templates: PltPatternTemplate[],
-  khoVai: KhoVai[]
-): Promise<GarmentPhotoAnalysisResult> {
+  maxSide = 768
+): Promise<{ base64: string; mimeType: string; width: number; height: number; imageData: ImageData }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      const targetW = 140;
-      const targetH = Math.max(80, Math.round((img.height / Math.max(1, img.width)) * targetW));
-      const canvas = document.createElement("canvas");
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
+      const localW = 160;
+      const localH = Math.max(90, Math.round((img.height / Math.max(1, img.width)) * localW));
+      const localCanvas = document.createElement("canvas");
+      localCanvas.width = localW;
+      localCanvas.height = localH;
+      const localCtx = localCanvas.getContext("2d");
+      if (!localCtx) {
         reject(new Error("Trình duyệt không hỗ trợ Canvas 2D"));
         return;
       }
-      ctx.drawImage(img, 0, 0, targetW, targetH);
-      const imageData = ctx.getImageData(0, 0, targetW, targetH);
-      resolve(analyzeGarmentPixelGrid(imageData.data, targetW, targetH, templates, khoVai));
+      localCtx.drawImage(img, 0, 0, localW, localH);
+      const imageData = localCtx.getImageData(0, 0, localW, localH);
+
+      const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+      const aiW = Math.max(64, Math.round((img.width || maxSide) * scale));
+      const aiH = Math.max(64, Math.round((img.height || maxSide) * scale));
+      const aiCanvas = document.createElement("canvas");
+      aiCanvas.width = aiW;
+      aiCanvas.height = aiH;
+      const aiCtx = aiCanvas.getContext("2d");
+      let base64 = "";
+      if (aiCtx) {
+        aiCtx.drawImage(img, 0, 0, aiW, aiH);
+        const jpegUrl = aiCanvas.toDataURL("image/jpeg", 0.85);
+        base64 = jpegUrl.split(",")[1] || "";
+      }
+      resolve({ base64, mimeType: "image/jpeg", width: localW, height: localH, imageData });
     };
     img.onerror = () => reject(new Error("Không đọc được ảnh mẫu áo vừa tải lên"));
     img.src = imageDataUrl;
   });
+}
+
+export type EdgeAnalysisPayload = {
+  ok?: boolean;
+  reason?: string;
+  method?: "gemini-vision" | "openai-vision";
+  detectedStyle?: string;
+  summary?: string;
+  garmentFeatures?: Partial<GarmentStructuralFeatures>;
+  colors?: Array<{
+    labelVi: string;
+    hex: string;
+    ratioPct: number;
+    matchedMaVT?: string | null;
+  }>;
+  assignments?: Array<{
+    pieceName: string;
+    group: FabricColorGroup;
+    included: boolean;
+    isTrimOnly?: boolean;
+    reason: string;
+  }>;
+  spliceCut?: {
+    axis: "none" | "horizontal" | "vertical" | "diagonal";
+    positionPct?: number;
+    diagonalDeltaPct?: number;
+    targetCategories?: string[];
+    partAGroup?: FabricColorGroup;
+    partBGroup?: FabricColorGroup;
+  };
+};
+
+/**
+ * Phân tích ảnh mẫu áo thông minh:
+ * Ưu tiên gọi callback Vision (`invokeEdge` -> Supabase Edge Function `analyze-garment-photo`)
+ * để đọc ngữ nghĩa trang phục & quyết định rập chính xác; tự fallback về Canvas Local Vision khi offline hoặc chưa gắn AI key.
+ */
+export async function analyzeGarmentPhotoFile(
+  imageDataUrl: string,
+  templates: PltPatternTemplate[],
+  khoVai: KhoVai[],
+  options?: {
+    invokeEdge?: (payload: Record<string, unknown>) => Promise<EdgeAnalysisPayload | null>;
+  }
+): Promise<GarmentPhotoAnalysisResult> {
+  const { base64, mimeType, width, height, imageData } = await resizeDataUrlToBase64Jpeg(imageDataUrl);
+  const localResult = analyzeGarmentPixelGrid(imageData.data, width, height, templates, khoVai);
+
+  if (!options?.invokeEdge || !base64 || templates.length === 0) {
+    return localResult;
+  }
+
+  try {
+    const compactTemplates = templates.map((t) => ({
+      pieceName: t.pieceName,
+      category: t.category,
+      defaultGroup: t.defaultGroup,
+      widthCm: t.samplePiece.widthCm,
+      heightCm: t.samplePiece.heightCm,
+    }));
+    const compactKhoVai = khoVai.slice(0, 60).map((v) => ({
+      maVT: v.maVT,
+      tenVT: v.tenVT,
+      mauSac: v.mauSac || "",
+      tonKho: Number(v.tonKho) || 0,
+    }));
+
+    const data = await options.invokeEdge({
+      imageBase64: base64,
+      mimeType,
+      templates: compactTemplates,
+      khoVai: compactKhoVai,
+    });
+
+    if (!data || data.ok === false) {
+      return {
+        ...localResult,
+        missingAiKey: data?.reason === "missing_ai_key",
+      };
+    }
+
+    // Chuẩn hóa kết quả AI Vision về cấu trúc GarmentPhotoAnalysisResult
+    const colors: DetectedColorCluster[] = Array.isArray(data.colors) && data.colors.length > 0
+      ? data.colors.slice(0, 4).map((c) => {
+          const cleanHex = /^#?[0-9a-fA-F]{6}$/.test(c.hex || "")
+            ? (c.hex.startsWith("#") ? c.hex.toUpperCase() : `#${c.hex.toUpperCase()}`)
+            : "#334155";
+          const rgb: RgbColor = {
+            r: parseInt(cleanHex.slice(1, 3), 16),
+            g: parseInt(cleanHex.slice(3, 5), 16),
+            b: parseInt(cleanHex.slice(5, 7), 16),
+          };
+          const khoExact = c.matchedMaVT ? khoVai.find((v) => v.maVT === c.matchedMaVT) : undefined;
+          const matchedKhoVai = khoExact
+            ? {
+                maVT: khoExact.maVT,
+                tenVT: khoExact.tenVT,
+                mauSac: khoExact.mauSac || khoExact.tenVT,
+                tonKho: Number(khoExact.tonKho) || 0,
+              }
+            : matchLabelToKhoVai(c.labelVi || "", cleanHex, khoVai);
+          return {
+            rgb,
+            hex: cleanHex,
+            labelVi: c.labelVi || classifyVietnameseColorName(rgb),
+            ratioPct: Math.max(1, Math.min(100, Math.round(Number(c.ratioPct) || 0))),
+            matchedKhoVai,
+          };
+        })
+      : localResult.colors;
+
+    const assignMap = new Map((data.assignments || []).map((a) => [a.pieceName, a]));
+    const assignments: SuggestedPieceAssignment[] = templates.map((tpl) => {
+      const aiItem = assignMap.get(tpl.pieceName);
+      if (aiItem) {
+        return {
+          pieceName: tpl.pieceName,
+          category: tpl.category,
+          group: aiItem.group === "phoi1" || aiItem.group === "phoi2" ? aiItem.group : "chinh",
+          included: aiItem.included !== false,
+          isTrimOnly: Boolean(aiItem.isTrimOnly),
+          reason: aiItem.reason || "Đề xuất bởi AI Vision",
+        };
+      }
+      return (
+        localResult.assignments.find((x) => x.pieceName === tpl.pieceName) || {
+          pieceName: tpl.pieceName,
+          category: tpl.category,
+          group: tpl.defaultGroup,
+          included: true,
+          reason: "Giữ mặc định theo rập gốc",
+        }
+      );
+    });
+
+    const suggestedSpliceRules: PatternSpliceRule[] = [];
+    const cut = data.spliceCut;
+    if (cut && cut.axis && cut.axis !== "none") {
+      const pos = Math.max(15, Math.min(85, Math.round(Number(cut.positionPct) || 38)));
+      const cats = new Set(cut.targetCategories || ["than_truoc", "than_sau"]);
+      const targets = templates.filter(
+        (t) =>
+          cats.has(t.category) &&
+          !t.pieceName.toUpperCase().includes("PHOI") &&
+          !t.pieceName.toUpperCase().includes("SUON") &&
+          assignments.find((a) => a.pieceName === t.pieceName)?.included !== false
+      );
+      targets.forEach((t, idx) => {
+        suggestedSpliceRules.push({
+          id: `AI-CUT-${idx + 1}`,
+          targetPieceName: t.pieceName,
+          axis: cut.axis as "horizontal" | "vertical" | "diagonal",
+          positionPct: pos,
+          diagonalDeltaPct:
+            cut.axis === "diagonal" ? Number(cut.diagonalDeltaPct) || 16 : undefined,
+          seamAllowanceCm: DEFAULT_SPLICE_SEAM_CM,
+          partAGroup: cut.partAGroup || "phoi1",
+          partBGroup: cut.partBGroup || "chinh",
+          partALabel: `${t.pieceName} (PHỐI A)`,
+          partBLabel: `${t.pieceName} (CHÍNH B)`,
+        });
+      });
+    }
+
+    const feats = data.garmentFeatures;
+    const normalizedFeatures: GarmentStructuralFeatures | undefined = feats
+      ? {
+          garmentType: feats.garmentType || "Áo Polo / Thun",
+          collarType: feats.collarType || "Cổ trụ",
+          hasCollarTrim: Boolean(feats.hasCollarTrim),
+          hasCuffTrim: Boolean(feats.hasCuffTrim),
+          hasContrastSleeve: Boolean(feats.hasContrastSleeve),
+          hasSidePanelSplice: Boolean(feats.hasSidePanelSplice),
+          hasColorBlockTorso: Boolean(feats.hasColorBlockTorso),
+          hasPlacketContrast: Boolean(feats.hasPlacketContrast),
+        }
+      : localResult.garmentFeatures;
+
+    return {
+      colors,
+      assignments,
+      suggestedSpliceRules,
+      detectedStyle: data.detectedStyle || localResult.detectedStyle,
+      garmentFeatures: normalizedFeatures,
+      summary: data.summary || localResult.summary,
+      method: data.method === "openai-vision" ? "openai-vision" : "gemini-vision",
+    };
+  } catch {
+    return localResult;
+  }
 }
