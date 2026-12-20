@@ -27,6 +27,7 @@ import {
   DEFAULT_SPLICE_SEAM_CM,
   HPGL_UNITS_PER_CM,
   autoNestMarker,
+  computeGerberPieceAnnotations,
   mergePltSizeGradings,
   optimizeMultiGarmentMarker,
   parsePltFile,
@@ -50,6 +51,19 @@ import {
   type EdgeAnalysisPayload,
   type GarmentPhotoAnalysisResult,
 } from "@/lib/garment-photo-analyzer";
+import {
+  FLEXIBLE_BUCKET_META,
+  buildFlexibleMarkerJobs,
+  deriveDefaultProductCode,
+  getModelColorStyle,
+  getModelSlotTotalSp,
+  tagPieceWithProductCode,
+  type BucketBatchOverride,
+  type BucketTargetKey,
+  type PltModelSlot,
+  type PltPieceConfigState,
+  type TableMixRuleMode,
+} from "@/lib/plt-multi-marker";
 import type { PltWorkerJobItem, PltWorkerResponse } from "@/workers/plt-nesting.worker";
 import { CadPieceViewport } from "@/components/plt/CadPieceViewport";
 
@@ -141,8 +155,10 @@ export default function RapSoDoPltPage() {
 
   const [khoVai, setKhoVai] = useState<KhoVai[]>([]);
   const [savedLibrary, setSavedLibrary] = useState<SavedPltTemplate[]>([]);
-  const [parsedPlt, setParsedPlt] = useState<PltParsedFile | null>(null);
-  const [loadedFileNames, setLoadedFileNames] = useState<string[]>([]);
+  const [modelSlots, setModelSlots] = useState<PltModelSlot[]>([]);
+  const [activeSlotId, setActiveSlotId] = useState<string>("");
+  const [mixMode, setMixMode] = useState<TableMixRuleMode>("flexible-bucket");
+  const [masterAppendMode, setMasterAppendMode] = useState<boolean>(false);
   const [rawPltText, setRawPltText] = useState<string>("");
 
   // Thông số sơ đồ & size
@@ -151,15 +167,13 @@ export default function RapSoDoPltPage() {
   const [maxTableLengthCm, setMaxTableLengthCm] = useState<number>(1200);
   const [tableBatchMode, setTableBatchMode] = useState<"auto" | "manual">("auto");
   const [manualMultiplier, setManualMultiplier] = useState<number>(2);
+  const [bucketBatchOverrides, setBucketBatchOverrides] = useState<Record<string, BucketBatchOverride>>({});
   const [allowAux90Deg, setAllowAux90Deg] = useState<boolean>(true);
   const [allowSleeve90Deg, setAllowSleeve90Deg] = useState<boolean>(false);
   const [isNestingRunning, setIsNestingRunning] = useState<boolean>(false);
   const [nestingProgressLabel, setNestingProgressLabel] = useState<string>("");
-  const [sizeQuantities, setSizeQuantities] = useState<Record<string, number>>({});
-  const [pieceConfigs, setPieceConfigs] = useState<Record<string, PieceConfigState>>({});
-  const [spliceRules, setSpliceRules] = useState<PatternSpliceRule[]>([]);
   const [multiCandidatesByGroup, setMultiCandidatesByGroup] = useState<
-    Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>>
+    Record<string, MultiGarmentSearchCandidate[]>
   >({});
 
   // Ảnh mẫu áo mới & gán vải kho + Tự chọn Rập Gốc thông minh
@@ -167,14 +181,8 @@ export default function RapSoDoPltPage() {
   const [photoFileName, setPhotoFileName] = useState<string>("");
   const [photoAnalysis, setPhotoAnalysis] = useState<GarmentPhotoAnalysisResult | null>(null);
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
-  const [activeMasterId, setActiveMasterId] = useState<string | null>(DEFAULT_MASTER_PATTERN_ID);
   const [masterSelectionMode, setMasterSelectionMode] = useState<"auto" | "manual-custom">("auto");
   const [isLoadingMaster, setIsLoadingMaster] = useState<boolean>(false);
-  const [selectedSkuByGroup, setSelectedSkuByGroup] = useState<Record<FabricColorGroup, string>>({
-    chinh: "",
-    phoi1: "",
-    phoi2: "",
-  });
 
   // Form thêm đường cắt phối (+0.7cm)
   const [selectedCutTarget, setSelectedCutTarget] = useState<string>("");
@@ -188,27 +196,92 @@ export default function RapSoDoPltPage() {
   const [activeRightTab, setActiveRightTab] = useState<"pieces" | "markers">("pieces");
   const [previewSize, setPreviewSize] = useState<string>("");
   const [nestedMarkers, setNestedMarkers] = useState<NestedMarkerResult[]>([]);
-  const [markerColorMode, setMarkerColorMode] = useState<"by-size" | "by-group">("by-size");
+  const [markerColorMode, setMarkerColorMode] = useState<
+    "by-size" | "gerber-bw" | "by-model" | "by-group"
+  >("by-size");
   const [markerZoomPct, setMarkerZoomPct] = useState<100 | 160 | 240>(100);
+
+  const activeSlot = useMemo(
+    () => modelSlots.find((s) => s.id === activeSlotId) || modelSlots[0] || null,
+    [modelSlots, activeSlotId]
+  );
+  const parsedPlt = activeSlot?.parsed || null;
+  const activeMasterId = activeSlot?.masterId ?? null;
+  const sizeQuantities = activeSlot?.sizeQuantities || {};
+  const pieceConfigs = activeSlot?.pieceConfigs || {};
+  const spliceRules = activeSlot?.spliceRules || [];
+  const selectedSkuByGroup = activeSlot?.skuByGroup || { chinh: "", phoi1: "", phoi2: "" };
+  const loadedFileNames = useMemo(
+    () => modelSlots.flatMap((s) => s.fileNames.map((fn) => `${s.productCode}: ${fn}`)),
+    [modelSlots]
+  );
+  const allProductCodes = useMemo(() => modelSlots.map((s) => s.productCode), [modelSlots]);
+
+  const updateSlotById = (slotId: string, updater: (slot: PltModelSlot) => PltModelSlot) => {
+    setModelSlots((prev) => prev.map((s) => (s.id === slotId ? updater(s) : s)));
+  };
+
+  const setSizeQuantities = (
+    updater: Record<string, number> | ((prev: Record<string, number>) => Record<string, number>)
+  ) => {
+    if (!activeSlot) return;
+    updateSlotById(activeSlot.id, (slot) => ({
+      ...slot,
+      sizeQuantities: typeof updater === "function" ? updater(slot.sizeQuantities) : updater,
+    }));
+  };
+
+  const setPieceConfigs = (
+    updater:
+      | Record<string, PltPieceConfigState>
+      | ((prev: Record<string, PltPieceConfigState>) => Record<string, PltPieceConfigState>)
+  ) => {
+    if (!activeSlot) return;
+    updateSlotById(activeSlot.id, (slot) => ({
+      ...slot,
+      pieceConfigs: typeof updater === "function" ? updater(slot.pieceConfigs) : updater,
+    }));
+  };
+
+  const setSpliceRules = (
+    updater: PatternSpliceRule[] | ((prev: PatternSpliceRule[]) => PatternSpliceRule[])
+  ) => {
+    if (!activeSlot) return;
+    updateSlotById(activeSlot.id, (slot) => ({
+      ...slot,
+      spliceRules: typeof updater === "function" ? updater(slot.spliceRules) : updater,
+    }));
+  };
+
+  const setSelectedSkuByGroup = (
+    updater:
+      | Record<FabricColorGroup, string>
+      | ((prev: Record<FabricColorGroup, string>) => Record<FabricColorGroup, string>)
+  ) => {
+    if (!activeSlot) return;
+    updateSlotById(activeSlot.id, (slot) => ({
+      ...slot,
+      skuByGroup: typeof updater === "function" ? updater(slot.skuByGroup) : updater,
+    }));
+  };
 
   const applyParsedPltState = (
     parsed: PltParsedFile,
     raw: string,
     fileNames: string[],
-    masterId: string | null
+    masterId: string | null,
+    opts?: { append?: boolean; targetSlotId?: string; customProductCode?: string }
   ): Record<string, PieceConfigState> => {
     setRawPltText(raw);
-    setParsedPlt(parsed);
-    setLoadedFileNames(fileNames);
-    setActiveMasterId(masterId);
-    setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
+    if (!opts?.append) {
+      setFabricWidthCm(Math.round(parsed.header.widthCm) || 182);
+    }
 
     const allSizes = Array.from(new Set(parsed.templates.flatMap((t) => t.sizes)));
     const nextQty: Record<string, number> = {};
     allSizes.forEach((s) => {
       nextQty[s] = parsed.header.sizeQuantities[s] || 1;
     });
-    setSizeQuantities(nextQty);
     setPreviewSize(allSizes[0] || "L");
 
     const nextCfg: Record<string, PieceConfigState> = {};
@@ -219,8 +292,39 @@ export default function RapSoDoPltPage() {
         multiplier: tpl.defaultMultiplier || 1,
       };
     }
-    setPieceConfigs(nextCfg);
-    setSpliceRules([]);
+
+    const existingCodes = modelSlots.map((s) => s.productCode);
+    const defaultCode =
+      opts?.customProductCode || deriveDefaultProductCode(parsed, opts?.append ? existingCodes : []);
+    const slotId = opts?.append
+      ? `slot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
+      : opts?.targetSlotId || activeSlot?.id || `slot-${Date.now().toString(36)}`;
+
+    const newSlot: PltModelSlot = {
+      id: slotId,
+      productCode: defaultCode,
+      fileNames,
+      masterId,
+      parsed,
+      sizeQuantities: nextQty,
+      pieceConfigs: nextCfg,
+      spliceRules: [],
+      skuByGroup: { chinh: "", phoi1: "", phoi2: "" },
+      targetTableByGroup: {
+        chinh: "chinh",
+        phoi1: "phoi1",
+        phoi2: "phoi2",
+      },
+    };
+
+    if (opts?.append) {
+      setModelSlots((prev) => [...prev, newSlot]);
+    } else if (opts?.targetSlotId && modelSlots.length > 1) {
+      setModelSlots((prev) => prev.map((s) => (s.id === opts.targetSlotId ? newSlot : s)));
+    } else {
+      setModelSlots([newSlot]);
+    }
+    setActiveSlotId(slotId);
     setNestedMarkers([]);
     setMultiCandidatesByGroup({});
     setSelectedCutTarget(parsed.templates[0]?.pieceName || "");
@@ -235,6 +339,7 @@ export default function RapSoDoPltPage() {
       silent?: boolean;
       overridePhotoUrl?: string;
       overridePhotoName?: string;
+      append?: boolean;
     }
   ) => {
     setIsLoadingMaster(true);
@@ -260,21 +365,29 @@ export default function RapSoDoPltPage() {
           markerName: master.shortLabel,
         },
       };
-      setMasterSelectionMode("auto");
+      const shouldAppend = Boolean(opts?.append && modelSlots.length > 0);
+      if (!shouldAppend) {
+        setMasterSelectionMode("auto");
+      }
       const nextCfg = applyParsedPltState(
         merged,
         texts[0],
         master.fileUrls.map((u) => u.split("/").pop() || master.id),
-        master.id
+        master.id,
+        { append: shouldAppend, targetSlotId: activeSlot?.id }
       );
       if (opts?.reasonToast) {
         toast.success(opts.reasonToast);
       } else if (!opts?.silent) {
-        toast.success(`Đã nạp Rập Gốc "${master.shortLabel}" (${merged.pieces.length} mảnh)`);
+        toast.success(
+          shouldAppend
+            ? `Đã ghép thêm mẫu "${master.shortLabel}" (${merged.templates.length} chi tiết) lên bàn giác!`
+            : `Đã nạp Rập Gốc "${master.shortLabel}" (${merged.pieces.length} mảnh)`
+        );
       }
       const targetPhotoUrl = opts?.overridePhotoUrl ?? photoDataUrl;
       const targetPhotoName = opts?.overridePhotoName ?? photoFileName;
-      if (targetPhotoUrl) {
+      if (targetPhotoUrl && !shouldAppend) {
         await runPhotoAnalysis(targetPhotoUrl, merged.templates, nextCfg, {
           allowMasterAutoSwitch: false,
           fileName: targetPhotoName,
@@ -335,9 +448,9 @@ export default function RapSoDoPltPage() {
     }
   };
 
-  /** Nạp thêm file .PLT khác vào cùng bàn giác (ghép nhiều mẫu áo/quần để tăng hiệu suất > 85–90%) */
+  /** Nạp thêm file .PLT khác vào cùng bàn giác như 1 Mã SP độc lập */
   const appendPltFromText = (raw: string, fileName: string) => {
-    if (!parsedPlt) {
+    if (modelSlots.length === 0) {
       loadPltFromText(raw, fileName);
       return;
     }
@@ -347,66 +460,10 @@ export default function RapSoDoPltPage() {
         toast.error("File .PLT ghép thêm chưa có mảnh rập hợp lệ.");
         return;
       }
-      const existingNames = new Set(parsedPlt.templates.map((t) => t.pieceName));
-      const tagPrefix = extra.header.markerName
-        ? extra.header.markerName.replace(/[^A-Za-z0-9-_]/g, "").slice(0, 12)
-        : `M${loadedFileNames.length + 1}`;
-      const renamedPieces = extra.pieces.map((p) => ({
-        ...p,
-        id: `${tagPrefix}-${p.id}`,
-      }));
-      const renamedTemplates = extra.templates.map((tpl) => {
-        const finalName = existingNames.has(tpl.pieceName)
-          ? `${tagPrefix}-${tpl.pieceName}`
-          : tpl.pieceName;
-        existingNames.add(finalName);
-        const mappedBySize: Record<string, PltPiece> = {};
-        for (const [sz, piece] of Object.entries(tpl.piecesBySize)) {
-          mappedBySize[sz] = { ...piece, id: `${tagPrefix}-${piece.id}`, pieceName: finalName };
-        }
-        return {
-          ...tpl,
-          pieceName: finalName,
-          piecesBySize: mappedBySize,
-          samplePiece: { ...tpl.samplePiece, id: `${tagPrefix}-${tpl.samplePiece.id}`, pieceName: finalName },
-        };
-      });
-
-      const merged: PltParsedFile = {
-        ...parsedPlt,
-        header: {
-          ...parsedPlt.header,
-          markerName: `${parsedPlt.header.markerName}+${tagPrefix}`,
-        },
-        pieces: [...parsedPlt.pieces, ...renamedPieces],
-        templates: [...parsedPlt.templates, ...renamedTemplates],
-        unlabelledCount: parsedPlt.unlabelledCount + extra.unlabelledCount,
-      };
-      setParsedPlt(merged);
-      setLoadedFileNames((prev) => [...prev, fileName]);
-
-      const extraSizes = Array.from(new Set(renamedTemplates.flatMap((t) => t.sizes)));
-      setSizeQuantities((prev) => {
-        const next = { ...prev };
-        for (const sz of extraSizes) {
-          if (next[sz] === undefined) next[sz] = 1;
-        }
-        return next;
-      });
-      setPieceConfigs((prev) => {
-        const next = { ...prev };
-        for (const tpl of renamedTemplates) {
-          next[tpl.pieceName] = {
-            enabled: true,
-            group: tpl.defaultGroup,
-            multiplier: tpl.defaultMultiplier || 1,
-          };
-        }
-        return next;
-      });
-      setNestedMarkers([]);
-      setMultiCandidatesByGroup({});
-      toast.success(`Đã ghép thêm ${renamedTemplates.length} chi tiết từ "${fileName}" vào chung bàn giác!`);
+      applyParsedPltState(extra, raw, [fileName], null, { append: true });
+      toast.success(
+        `Đã ghép thêm "${extra.header.markerName || fileName}" (${extra.templates.length} chi tiết) — anh có thể đặt Mã SP & tỷ lệ size riêng cho mã này!`
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Lỗi ghép file .PLT");
     }
@@ -579,10 +636,10 @@ export default function RapSoDoPltPage() {
     toast.success(`Đã thêm đường cắt +0.7cm đường may cho "${selectedCutTarget}"`);
   };
 
-  // Tính danh sách mảnh sau khi cắt tách (+0.7cm) để xem trước theo previewSize
+  // Tính danh sách mảnh sau khi cắt tách (+0.7cm) cho tất cả các Mã SP đang phối
   const processedPreviewPieces = useMemo(() => {
-    if (!parsedPlt) return [];
-    const targetSz = previewSize || parsedPlt.templates[0]?.sizes[0] || "";
+    if (modelSlots.length === 0) return [];
+    const fallbackTargetSz = previewSize || activeSlot?.parsed.templates[0]?.sizes[0] || "";
     const out: {
       piece: PltPiece;
       group: FabricColorGroup;
@@ -593,58 +650,65 @@ export default function RapSoDoPltPage() {
       originalBeforeCut?: PltPiece;
     }[] = [];
 
-    for (const tpl of parsedPlt.templates) {
-      const cfg = pieceConfigs[tpl.pieceName];
-      if (cfg && !cfg.enabled) continue;
-      const mult = Math.max(1, cfg?.multiplier || tpl.defaultMultiplier || 1);
-      const basePiece = tpl.piecesBySize[targetSz] || tpl.samplePiece;
-      const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
-      if (rule) {
-        const { partA, partB, cutLinePreview } = splitPieceWithSeamAllowance(basePiece, rule);
-        if (partA) {
+    for (const slot of modelSlots) {
+      const slotFirstSz = slot.parsed.templates[0]?.sizes[0] || fallbackTargetSz;
+      for (const tpl of slot.parsed.templates) {
+        const cfg = slot.pieceConfigs[tpl.pieceName];
+        if (cfg && !cfg.enabled) continue;
+        const mult = Math.max(1, cfg?.multiplier || tpl.defaultMultiplier || 1);
+        const basePieceRaw =
+          tpl.piecesBySize[fallbackTargetSz] ||
+          tpl.piecesBySize[slotFirstSz] ||
+          tpl.samplePiece;
+        const basePiece = tagPieceWithProductCode(basePieceRaw, slot.id, slot.productCode);
+        const rule = slot.spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
+        if (rule) {
+          const { partA, partB, cutLinePreview } = splitPieceWithSeamAllowance(basePiece, rule);
+          if (partA) {
+            out.push({
+              piece: { ...partA, productCode: slot.productCode },
+              group: rule.partAGroup,
+              multiplier: mult,
+              template: tpl,
+              isSplitResult: true,
+              cutLine: cutLinePreview,
+              originalBeforeCut: basePiece,
+            });
+          }
+          if (partB) {
+            out.push({
+              piece: { ...partB, productCode: slot.productCode },
+              group: rule.partBGroup,
+              multiplier: mult,
+              template: tpl,
+              isSplitResult: true,
+              cutLine: cutLinePreview,
+              originalBeforeCut: basePiece,
+            });
+          }
+        } else {
           out.push({
-            piece: partA,
-            group: rule.partAGroup,
+            piece: basePiece,
+            group: cfg?.group || tpl.defaultGroup,
             multiplier: mult,
             template: tpl,
-            isSplitResult: true,
-            cutLine: cutLinePreview,
-            originalBeforeCut: basePiece,
+            isSplitResult: false,
           });
         }
-        if (partB) {
-          out.push({
-            piece: partB,
-            group: rule.partBGroup,
-            multiplier: mult,
-            template: tpl,
-            isSplitResult: true,
-            cutLine: cutLinePreview,
-            originalBeforeCut: basePiece,
-          });
-        }
-      } else {
-        out.push({
-          piece: basePiece,
-          group: cfg?.group || tpl.defaultGroup,
-          multiplier: mult,
-          template: tpl,
-          isSplitResult: false,
-        });
       }
     }
     return out;
-  }, [parsedPlt, previewSize, pieceConfigs, spliceRules]);
+  }, [modelSlots, previewSize, activeSlot]);
 
   const totalSpInMarker = useMemo(
-    () => Object.values(sizeQuantities).reduce((s, q) => s + Math.max(0, Number(q) || 0), 0),
-    [sizeQuantities]
+    () => modelSlots.reduce((s, slot) => s + getModelSlotTotalSp(slot), 0),
+    [modelSlots]
   );
 
   // Chạy giác sơ đồ tự động qua Web Worker nền (không đơ giao diện):
-  // tối ưu nhân bản nhiều áo (×1→×4) + Column-Mix + Simulated Annealing
+  // hỗ trợ ghép nhiều mẫu áo (từng mã SP có size & đích bàn riêng) + Chính/Phối không cố định + Column-Mix + SA
   const handleRunAutoNesting = () => {
-    if (!parsedPlt) {
+    if (modelSlots.length === 0) {
       toast.error("Vui lòng upload file .PLT rập gốc trước.");
       return;
     }
@@ -653,79 +717,53 @@ export default function RapSoDoPltPage() {
       return;
     }
 
-    const byGroup: Record<FabricColorGroup, NestingPieceInput[]> = {
-      chinh: [],
-      phoi1: [],
-      phoi2: [],
-    };
+    const planned = buildFlexibleMarkerJobs({
+      slots: modelSlots,
+      mixMode,
+      khoVai,
+      fallbackSkuByGroup: selectedSkuByGroup,
+      tableBatchMode,
+      manualMultiplier,
+      bucketBatchOverrides,
+    });
 
-    for (const tpl of parsedPlt.templates) {
-      const cfg = pieceConfigs[tpl.pieceName];
-      if (cfg && !cfg.enabled) continue;
-      const mult = Math.max(1, cfg?.multiplier || 1);
-      const rule = spliceRules.find((r) => r.targetPieceName === tpl.pieceName);
-
-      for (const [sz, qtyRaw] of Object.entries(sizeQuantities)) {
-        const qty = Math.max(0, Math.round(Number(qtyRaw) || 0));
-        if (qty <= 0) continue;
-        const basePiece = tpl.piecesBySize[sz];
-        if (!basePiece) continue;
-
-        if (rule) {
-          const { partA, partB } = splitPieceWithSeamAllowance(basePiece, rule);
-          if (partA) byGroup[rule.partAGroup].push({ templatePiece: partA, quantity: qty * mult, colorGroup: rule.partAGroup });
-          if (partB) byGroup[rule.partBGroup].push({ templatePiece: partB, quantity: qty * mult, colorGroup: rule.partBGroup });
-        } else {
-          const g = cfg?.group || tpl.defaultGroup;
-          byGroup[g].push({ templatePiece: basePiece, quantity: qty * mult, colorGroup: g });
-        }
-      }
-    }
-
-    const baseMarkerTitle = (parsedPlt.header.markerName || "MIMIN-AUTO").replace(/\s+/g, "-");
-    const jobs: PltWorkerJobItem[] = [];
-    for (const groupKey of ["chinh", "phoi1", "phoi2"] as FabricColorGroup[]) {
-      const groupItems = byGroup[groupKey];
-      if (groupItems.length === 0) continue;
-      const vaiSku = selectedSkuByGroup[groupKey];
-      const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
-      const suffix = groupKey === "chinh" ? "CHINH" : groupKey === "phoi1" ? "PHOI-1" : "PHOI-2";
-      const colorTag = vaiObj ? `-${vaiObj.maVT}` : "";
-      const markerPrefix = `MK:${baseMarkerTitle}-${suffix}${colorTag}`;
-      const batchMult = Math.max(1, Math.min(6, manualMultiplier));
-
-      jobs.push({
-        groupKey,
-        groupLabel: COLOR_GROUP_META[groupKey].label,
-        mode: tableBatchMode,
-        groupItems:
-          tableBatchMode === "auto"
-            ? groupItems
-            : groupItems.map((it) => ({ ...it, quantity: it.quantity * batchMult })),
-        options: {
-          colorGroup: groupKey,
-          markerName: tableBatchMode === "auto" ? markerPrefix : `${markerPrefix}-X${batchMult}`,
-          fabricWidthCm,
-          totalSpInMarker: tableBatchMode === "auto" ? totalSpInMarker : totalSpInMarker * batchMult,
-          gapMm: DEFAULT_NESTING_GAP_MM,
-          allowedRotations: ALLOWED_NESTING_ROTATIONS,
-          allowAux90Deg,
-          allowSleeve90Deg,
-          cmPerKg,
-          maxTableLengthCm,
-          maxMultiplier: 4,
-        },
-      });
-    }
-
-    if (jobs.length === 0) {
+    if (planned.length === 0) {
       toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
       return;
     }
 
+    const jobs: PltWorkerJobItem[] = planned.map((p) => ({
+      bucketKey: p.bucketKey,
+      groupKey: p.groupKey,
+      groupLabel: p.bucketLabel,
+      mode: p.mode,
+      groupItems:
+        p.mode === "auto"
+          ? p.items
+          : p.items.map((it) => ({ ...it, quantity: it.quantity * p.manualMultiplier })),
+      options: {
+        colorGroup: p.groupKey,
+        markerName: p.mode === "auto" ? p.markerPrefix : `${p.markerPrefix}-X${p.manualMultiplier}`,
+        bucketId: p.bucketKey,
+        bucketLabel: p.bucketLabel,
+        fabricSku: p.fabricSku,
+        baseProductSp: p.baseProductSp,
+        productSpScale: p.mode === "auto" ? 1 : p.manualMultiplier,
+        fabricWidthCm,
+        totalSpInMarker: p.mode === "auto" ? p.totalSpInMarker : p.totalSpInMarker * p.manualMultiplier,
+        gapMm: DEFAULT_NESTING_GAP_MM,
+        allowedRotations: ALLOWED_NESTING_ROTATIONS,
+        allowAux90Deg,
+        allowSleeve90Deg,
+        cmPerKg,
+        maxTableLengthCm,
+        maxMultiplier: 4,
+      },
+    }));
+
     const finishNesting = (
       results: NestedMarkerResult[],
-      candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>>
+      candMap: Record<string, MultiGarmentSearchCandidate[]>
     ) => {
       if (results.length === 0) {
         toast.error("Không có mảnh nào khớp với size đã chọn số lượng.");
@@ -740,15 +778,16 @@ export default function RapSoDoPltPage() {
     const runInlineFallback = () => {
       try {
         const results: NestedMarkerResult[] = [];
-        const candMap: Partial<Record<FabricColorGroup, MultiGarmentSearchCandidate[]>> = {};
+        const candMap: Record<string, MultiGarmentSearchCandidate[]> = {};
         for (const job of jobs) {
+          const mapKey = job.bucketKey || job.groupKey;
           if (job.mode === "auto") {
             const opt = optimizeMultiGarmentMarker(job.groupItems, job.options);
-            candMap[job.groupKey] = opt.candidates;
+            candMap[mapKey] = opt.candidates;
             results.push(opt.best.result);
           } else {
             const res = autoNestMarker(job.groupItems, job.options);
-            candMap[job.groupKey] = [
+            candMap[mapKey] = [
               {
                 multiplier: 1,
                 totalSp: job.options.totalSpInMarker,
@@ -975,19 +1014,36 @@ export default function RapSoDoPltPage() {
               )}
             </div>
 
-            {/* KHO RẬP GỐC CHUẨN XƯỞNG MIMIN (Tự động chọn rập hay dùng nhất #1) */}
+            {/* KHO RẬP GỐC CHUẨN XƯỞNG MIMIN (Nạp 1 rập hoặc ghép nhiều rập thành 1 bàn hỗn hợp) */}
             <div className="rounded-xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800 p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-black text-teal-900 dark:text-teal-200">
-                  Kho Rập Gốc Chuẩn MIMIN {isLoadingMaster ? "(Đang nạp...)" : "(Tự nạp #1 hay dùng nhất)"}
+                  Kho Rập Gốc Chuẩn MIMIN {isLoadingMaster ? "(Đang nạp...)" : "(#1 hay dùng nhất)"}
                 </span>
-                <span className="text-[10px] font-bold text-teal-700 dark:text-teal-300">
-                  {masterSelectionMode === "auto" ? "Tự khớp theo ảnh mẫu" : "Đang dùng file .PLT riêng"}
-                </span>
+                <div className="inline-flex rounded-lg border border-teal-300 bg-white p-0.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setMasterAppendMode(false)}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      !masterAppendMode ? "bg-teal-700 text-white" : "text-teal-800 hover:bg-teal-50"
+                    }`}
+                  >
+                    Nạp thay mẫu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMasterAppendMode(true)}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      masterAppendMode ? "bg-emerald-600 text-white" : "text-emerald-700 hover:bg-emerald-50"
+                    }`}
+                  >
+                    + Ghép thêm mẫu
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {MIMIN_MASTER_PATTERNS.map((master) => {
-                  const isActive = activeMasterId === master.id;
+                  const isActive = modelSlots.some((s) => s.masterId === master.id);
                   const isRecommended = photoAnalysis?.masterRecommendation?.pattern.id === master.id;
                   return (
                     <button
@@ -995,13 +1051,14 @@ export default function RapSoDoPltPage() {
                       type="button"
                       disabled={isLoadingMaster}
                       title={master.description}
-                      onClick={() => void loadMasterPattern(master)}
+                      onClick={() => void loadMasterPattern(master, { append: masterAppendMode })}
                       className={`text-[11px] px-2.5 py-1 rounded-lg border font-bold transition cursor-pointer flex items-center gap-1 ${
                         isActive
                           ? "bg-teal-700 text-white border-teal-700 shadow-sm"
                           : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400 hover:bg-teal-50"
                       }`}
                     >
+                      {masterAppendMode && <Plus className="w-3 h-3" />}
                       {master.usageRank === 1 && <span>★</span>}
                       {isRecommended && !isActive && <Sparkles className="w-3 h-3 text-amber-500" />}
                       <span>{master.shortLabel}</span>
@@ -1009,9 +1066,14 @@ export default function RapSoDoPltPage() {
                   );
                 })}
               </div>
-              {activeMasterId && (
+              {activeMasterId && !masterAppendMode && (
                 <div className="text-[10.5px] text-teal-800 dark:text-teal-300">
                   {MIMIN_MASTER_PATTERNS.find((m) => m.id === activeMasterId)?.description}
+                </div>
+              )}
+              {masterAppendMode && (
+                <div className="text-[10.5px] font-semibold text-emerald-800">
+                  Bấm vào bất kỳ mẫu rập nào ở trên để ghép thêm vào cùng bàn giác (tối đa hiệu suất &gt;90%).
                 </div>
               )}
             </div>
@@ -1143,33 +1205,202 @@ export default function RapSoDoPltPage() {
               </label>
             </div>
 
-            {parsedPlt && (
-              <div>
-                <label className="text-[11px] font-bold text-slate-600 block mb-1.5">
-                  Tỷ lệ / Số lượng SP từng size trong 1 bàn sơ đồ:
+            {modelSlots.length > 0 && (
+              <div className="space-y-2.5 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black text-slate-700 dark:text-slate-200">
+                    Các Mã Sản Phẩm trên bàn ({modelSlots.length} mã · Tổng {totalSpInMarker} SP gốc):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => mergePltInputRef.current?.click()}
+                    className="text-[10.5px] font-bold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Ghép file .PLT khác
+                  </button>
+                </div>
+
+                {/* Chế độ phối bàn Chính / Phối không cố định */}
+                <label className="flex items-start gap-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800 px-2.5 py-2 text-[10.5px] text-indigo-950 dark:text-indigo-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mixMode === "merge-by-sku"}
+                    onChange={(e) => setMixMode(e.target.checked ? "merge-by-sku" : "flexible-bucket")}
+                    className="mt-0.5 rounded border-indigo-300 text-indigo-600"
+                  />
+                  <span>
+                    <strong>Tự gom chung bàn theo Mã Vải Kho (không cố định Chính/Phối):</strong> Nếu Chính của mã này &amp; Phối của mã kia chọn cùng 1 mã vải (VD VAI-01), hệ thống tự trộn chung thành 1 sơ đồ.
+                  </span>
                 </label>
-                <div className="flex flex-wrap gap-2">
-                  {Object.keys(sizeQuantities).map((sz) => (
-                    <div
-                      key={sz}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                    >
-                      <span className="text-xs font-black text-teal-700 dark:text-teal-300">{sz}:</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={20}
-                        value={sizeQuantities[sz] ?? 0}
-                        onChange={(e) =>
-                          setSizeQuantities((prev) => ({
-                            ...prev,
-                            [sz]: Math.max(0, Math.round(Number(e.target.value) || 0)),
-                          }))
-                        }
-                        className="w-11 text-center text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded px-1 py-0.5"
-                      />
-                    </div>
-                  ))}
+
+                <div className="space-y-2">
+                  {modelSlots.map((slot, sIdx) => {
+                    const isFocused = activeSlot?.id === slot.id;
+                    const slotSp = getModelSlotTotalSp(slot);
+                    const slotColor = getModelColorStyle(slot.productCode, allProductCodes);
+                    return (
+                      <div
+                        key={slot.id}
+                        className={`rounded-xl border p-2.5 space-y-2 transition ${
+                          isFocused
+                            ? "border-teal-500 bg-teal-50/30 dark:bg-teal-950/10"
+                            : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: slotColor.fill }}
+                            />
+                            <span className="text-[10.5px] font-bold text-slate-500 shrink-0">
+                              Mã #{sIdx + 1}:
+                            </span>
+                            <input
+                              type="text"
+                              value={slot.productCode}
+                              onChange={(e) =>
+                                updateSlotById(slot.id, (prev) => ({
+                                  ...prev,
+                                  productCode: e.target.value.slice(0, 20),
+                                }))
+                              }
+                              placeholder="VD: TPJ-350"
+                              className="input py-0.5 px-2 text-xs font-black w-32 bg-white dark:bg-slate-900"
+                            />
+                            <span className="text-[10.5px] font-semibold text-slate-500 truncate">
+                              ({slotSp} SP · {slot.parsed.templates.length} CT)
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setActiveSlotId(slot.id)}
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border cursor-pointer ${
+                                isFocused
+                                  ? "bg-teal-600 text-white border-teal-600"
+                                  : "bg-white text-slate-600 border-slate-200 hover:bg-teal-50"
+                              }`}
+                            >
+                              {isFocused ? "Đang chỉnh CT" : "Chỉnh chi tiết"}
+                            </button>
+                            {modelSlots.length > 1 && (
+                              <button
+                                type="button"
+                                title="Xóa mẫu này khỏi bàn"
+                                onClick={() => {
+                                  const remaining = modelSlots.filter((x) => x.id !== slot.id);
+                                  setModelSlots(remaining);
+                                  if (activeSlot?.id === slot.id && remaining[0]) {
+                                    setActiveSlotId(remaining[0].id);
+                                  }
+                                  setNestedMarkers([]);
+                                }}
+                                className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Tỷ lệ size riêng cho từng mã SP */}
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.keys(slot.sizeQuantities).map((sz) => (
+                            <div
+                              key={sz}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                            >
+                              <span className="text-[11px] font-black text-teal-700 dark:text-teal-300">
+                                {sz}:
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={50}
+                                value={slot.sizeQuantities[sz] ?? 0}
+                                onChange={(e) =>
+                                  updateSlotById(slot.id, (prev) => ({
+                                    ...prev,
+                                    sizeQuantities: {
+                                      ...prev.sizeQuantities,
+                                      [sz]: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                                    },
+                                  }))
+                                }
+                                className="w-10 text-center text-[11px] font-bold bg-transparent outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Phân bổ bàn Chính / Phối không cố định (hiển thị luôn để điều hướng tự do) */}
+                        <div className="grid grid-cols-1 gap-1 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                          {(["chinh", "phoi1", "phoi2"] as FabricColorGroup[]).map((g) => {
+                            const usedCount = Object.values(slot.pieceConfigs).filter(
+                              (c) => c.enabled && c.group === g
+                            ).length;
+                            const hasSpliceTarget = slot.spliceRules.some(
+                              (r) => r.partAGroup === g || r.partBGroup === g
+                            );
+                            if (usedCount === 0 && !hasSpliceTarget && g !== "chinh") return null;
+                            return (
+                              <div key={g} className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border font-bold w-14 text-center shrink-0 ${COLOR_GROUP_META[g].badgeClass}`}
+                                >
+                                  {g === "chinh" ? "Chính" : g === "phoi1" ? "Phối 1" : "Phối 2"}
+                                </span>
+                                <span className="text-slate-400">→</span>
+                                <select
+                                  value={slot.targetTableByGroup[g] || g}
+                                  onChange={(e) =>
+                                    updateSlotById(slot.id, (prev) => ({
+                                      ...prev,
+                                      targetTableByGroup: {
+                                        ...prev.targetTableByGroup,
+                                        [g]: e.target.value as BucketTargetKey,
+                                      },
+                                    }))
+                                  }
+                                  className="input py-0.5 px-1.5 text-[10.5px] font-semibold flex-1 min-w-[130px] bg-white"
+                                >
+                                  {(Object.keys(FLEXIBLE_BUCKET_META) as Array<Exclude<BucketTargetKey, "self">>).map(
+                                    (bk) => (
+                                      <option key={bk} value={bk}>
+                                        {FLEXIBLE_BUCKET_META[bk].label}
+                                      </option>
+                                    )
+                                  )}
+                                  <option value="self">
+                                    Tách bàn riêng cho {slot.productCode}
+                                  </option>
+                                </select>
+                                <select
+                                  value={slot.skuByGroup[g] || ""}
+                                  onChange={(e) =>
+                                    updateSlotById(slot.id, (prev) => ({
+                                      ...prev,
+                                      skuByGroup: { ...prev.skuByGroup, [g]: e.target.value },
+                                    }))
+                                  }
+                                  className="input py-0.5 px-1.5 text-[10.5px] w-36 bg-white"
+                                >
+                                  <option value="">— Mã vải kho —</option>
+                                  {khoVai.map((v) => (
+                                    <option key={v.maVT} value={v.maVT}>
+                                      {v.maVT} · {v.mauSac || v.tenVT}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1391,12 +1622,35 @@ export default function RapSoDoPltPage() {
           {/* BƯỚC 3: PHÂN MẢNH & THÊM ĐƯỜNG CẮT PHỐI MỚI (+0.7CM) */}
           {parsedPlt && (
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-              <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-fuchsia-600 text-white text-xs flex items-center justify-center">
-                  3
-                </span>
-                Gán Vải Từng Mảnh &amp; Cắt Phối Mới (+0.7 cm Đường May)
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-fuchsia-600 text-white text-xs flex items-center justify-center">
+                    3
+                  </span>
+                  Gán Vải Từng Mảnh &amp; Cắt Phối Mới (+0.7 cm)
+                </h2>
+                {modelSlots.length > 1 && (
+                  <div className="flex flex-wrap gap-1">
+                    {modelSlots.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveSlotId(s.id);
+                          setSelectedCutTarget(s.parsed.templates[0]?.pieceName || "");
+                        }}
+                        className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg border cursor-pointer ${
+                          activeSlot?.id === s.id
+                            ? "bg-fuchsia-600 text-white border-fuchsia-600"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-fuchsia-50"
+                        }`}
+                      >
+                        {s.productCode}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Khung cắt chia mảnh rập mới */}
               <div className="rounded-xl bg-fuchsia-50/70 dark:bg-fuchsia-950/20 border border-fuchsia-200 dark:border-fuchsia-800 p-3 space-y-2.5">
@@ -1698,7 +1952,7 @@ export default function RapSoDoPltPage() {
 
             {nestedMarkers.length > 0 && activeRightTab === "markers" && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
                   <button
                     type="button"
                     onClick={() => setMarkerColorMode("by-size")}
@@ -1709,6 +1963,28 @@ export default function RapSoDoPltPage() {
                     }`}
                   >
                     Màu theo Size (Optitex)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarkerColorMode("gerber-bw")}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      markerColorMode === "gerber-bw"
+                        ? "bg-slate-900 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Chuẩn Gerber (Mũi tên · Nét đen)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarkerColorMode("by-model")}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      markerColorMode === "by-model"
+                        ? "bg-teal-600 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Màu theo Mã SP
                   </button>
                   <button
                     type="button"
@@ -1785,11 +2061,13 @@ export default function RapSoDoPltPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              {nestedMarkers.map((marker) => {
+              {nestedMarkers.map((marker, mIdx) => {
                 const meta = COLOR_GROUP_META[marker.colorGroup];
-                const vaiSku = selectedSkuByGroup[marker.colorGroup];
+                const bucketKey = marker.bucketId || marker.colorGroup;
+                const vaiSku = marker.fabricSku || selectedSkuByGroup[marker.colorGroup];
                 const vaiObj = vaiSku ? khoVai.find((v) => v.maVT === vaiSku) : undefined;
-                const candidates = multiCandidatesByGroup[marker.colorGroup] || [];
+                const candidates =
+                  multiCandidatesByGroup[bucketKey] || multiCandidatesByGroup[marker.colorGroup] || [];
                 const uBadgeClass =
                   marker.utilizationPct >= 90
                     ? "bg-emerald-600 text-white border-emerald-700"
@@ -1813,17 +2091,18 @@ export default function RapSoDoPltPage() {
                     : `${Math.round((baseWidthPct * markerZoomPct) / 100)}%`;
                 const lenMeters = Math.floor(marker.lengthCm / 100);
                 const lenRemCm = (marker.lengthCm - lenMeters * 100).toFixed(2);
+                const badgeTitle = marker.bucketLabel || meta.label;
 
                 return (
                   <div
-                    key={marker.colorGroup}
+                    key={`${bucketKey}-${mIdx}`}
                     className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3 break-inside-avoid"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`text-xs font-black px-2.5 py-0.5 rounded-full border ${meta.badgeClass}`}>
-                            {meta.label}
+                            {badgeTitle}
                           </span>
                           <span className={`text-xs font-black px-2.5 py-0.5 rounded-full border ${uBadgeClass}`}>
                             U = {marker.utilizationPct.toFixed(2)}%
@@ -1839,6 +2118,26 @@ export default function RapSoDoPltPage() {
                           {marker.totalSpInMarker} SP · {marker.totalPieces} mảnh · Định mức{" "}
                           <strong className="text-teal-700">{marker.dinhMucKgPerSp} kg/SP</strong>
                         </div>
+                        {marker.productSummary && marker.productSummary.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            <span className="text-[10.5px] font-bold text-slate-500">Mã SP trên bàn:</span>
+                            {marker.productSummary.map((ps) => {
+                              const mc = getModelColorStyle(ps.productCode, allProductCodes);
+                              return (
+                                <span
+                                  key={ps.productCode}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-slate-100 text-slate-800 border border-slate-200"
+                                >
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full"
+                                    style={{ backgroundColor: mc.fill }}
+                                  />
+                                  {ps.productCode}: {ps.spCount} SP ({ps.pieceCount} mảnh)
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
 
                       <button
@@ -1851,13 +2150,13 @@ export default function RapSoDoPltPage() {
                         className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 shadow cursor-pointer print:hidden"
                       >
                         <Download className="w-4 h-4" />
-                        Tải .PLT ({meta.label})
+                        Tải .PLT
                       </button>
                     </div>
 
                     {candidates.length > 1 && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] bg-slate-50 dark:bg-slate-800/70 rounded-xl p-2 border border-slate-200 dark:border-slate-700 print:hidden">
-                        <span className="font-bold text-slate-600">So sánh số áo/bàn:</span>
+                        <span className="font-bold text-slate-600">Bội số bàn này (chọn độc lập):</span>
                         {candidates.map((cand) => {
                           const active = cand.result.markerName === marker.markerName;
                           return (
@@ -1866,7 +2165,9 @@ export default function RapSoDoPltPage() {
                               type="button"
                               onClick={() =>
                                 setNestedMarkers((prev) =>
-                                  prev.map((m) => (m.colorGroup === marker.colorGroup ? cand.result : m))
+                                  prev.map((m) =>
+                                    (m.bucketId || m.colorGroup) === bucketKey ? cand.result : m
+                                  )
                                 )
                               }
                               className={`px-2 py-0.5 rounded-lg font-bold border cursor-pointer ${
@@ -1959,43 +2260,181 @@ export default function RapSoDoPltPage() {
                           const ph = maxPy - minPy;
                           const cx = (minPx + maxPx) / 2;
                           const cy = (minPy + maxPy) / 2;
+                          const isGerberBw = markerColorMode === "gerber-bw";
                           const sizeStyle = getOptitexSizeStyle(pl.piece.size);
-                          const fillColor = markerColorMode === "by-size" ? sizeStyle.fill : meta.fillHex;
-                          const strokeColor = markerColorMode === "by-size" ? "#1e293b" : meta.strokeHex;
-                          const labelColor = markerColorMode === "by-size" ? sizeStyle.text : "#0f172a";
-                          const fontSize = Math.max(240, Math.min(680, Math.round(Math.min(pw, ph) * 0.18)));
-                          const showLabel = pw >= 1600 && ph >= 1200;
+                          const modelStyle = getModelColorStyle(pl.piece.productCode || "", allProductCodes);
+                          const fillColor = isGerberBw
+                            ? "#ffffff"
+                            : markerColorMode === "by-size"
+                              ? sizeStyle.fill
+                              : markerColorMode === "by-model"
+                                ? modelStyle.fill
+                                : meta.fillHex;
+                          const strokeColor = isGerberBw
+                            ? "#0f172a"
+                            : markerColorMode === "by-group"
+                              ? meta.strokeHex
+                              : "#1e293b";
+                          const labelColor = isGerberBw
+                            ? "#0f172a"
+                            : markerColorMode === "by-size"
+                              ? sizeStyle.text
+                              : markerColorMode === "by-model"
+                                ? modelStyle.text
+                                : "#0f172a";
+                          const grainColor = isGerberBw
+                            ? "#0f172a"
+                            : markerColorMode === "by-group"
+                              ? "#0f172a"
+                              : "rgba(15,23,42,0.82)";
+                          const dashedStrokeColor = isGerberBw
+                            ? "#334155"
+                            : markerColorMode === "by-group"
+                              ? "#475569"
+                              : "rgba(255,255,255,0.88)";
+
+                          const ann = computeGerberPieceAnnotations(pl);
+                          const ga = ann.grainArrow;
+                          const gaMidY = ga ? svgHUnits - (ga.start.y + ga.tip.y) / 2 : cy;
+                          const gaIsNearHoriz = ga ? Math.abs(ga.tip.x - ga.start.x) > Math.abs(ga.tip.y - ga.start.y) : true;
+                          const textY =
+                            ga && gaIsNearHoriz && Math.abs(gaMidY - cy) < ph * 0.16 && ph >= 1800
+                              ? cy - Math.max(460, ph * 0.11)
+                              : cy;
+
+                          const fontSize = Math.max(210, Math.min(600, Math.round(Math.min(pw, ph) * 0.15)));
+                          const pCode = (pl.piece.productCode || "").trim();
+                          const shortPieceName = pl.piece.pieceName.slice(0, 18);
+                          const showGerberStacked = isGerberBw && pw >= 1700 && ph >= 1300;
+                          const showTwoLineLabel = !showGerberStacked && Boolean(pCode && pw >= 1800 && ph >= 1800);
+                          const showSingleLineLabel = !showGerberStacked && !showTwoLineLabel && pw >= 1400 && ph >= 1000;
+                          const showCompactLabel =
+                            !showGerberStacked && !showTwoLineLabel && !showSingleLineLabel && pw >= 850 && ph >= 540;
 
                           return (
                             <g key={pIdx}>
+                              <title>
+                                {`${pCode ? `[${pCode}] ` : ""}${pl.piece.pieceName} · Size ${pl.piece.size} · ${pl.rotationDeg}° · Bó ${pl.bundleCode}`}
+                              </title>
                               <polygon
                                 points={ptsStr}
                                 fill={fillColor}
                                 stroke={strokeColor}
-                                strokeWidth={52}
+                                strokeWidth={isGerberBw ? 42 : 52}
                                 strokeLinejoin="round"
                               />
-                              {pl.placedInternals.map((ln, lIdx) => (
+                              {/* Đường thành phẩm nét đứt (Seam allowance net line) */}
+                              {ann.seamDashedPolygon && ann.seamDashedPolygon.length >= 3 && (
+                                <polygon
+                                  points={renderPointsString(ann.seamDashedPolygon, svgHUnits)}
+                                  fill="none"
+                                  stroke={dashedStrokeColor}
+                                  strokeWidth={28}
+                                  strokeDasharray="180 120"
+                                />
+                              )}
+                              {/* Đường gấp / đường may nội vi nét đứt (LT3,40) */}
+                              {ann.dashedInternals.map((ln, lIdx) => (
                                 <polyline
-                                  key={lIdx}
+                                  key={`dash-${lIdx}`}
                                   points={renderPointsString(ln, svgHUnits)}
                                   fill="none"
-                                  stroke={markerColorMode === "by-size" ? "rgba(255,255,255,0.85)" : "#475569"}
-                                  strokeWidth={36}
-                                  strokeDasharray="240 140"
+                                  stroke={dashedStrokeColor}
+                                  strokeWidth={32}
+                                  strokeDasharray="220 130"
                                 />
                               ))}
-                              {showLabel && (
+                              {/* Dấu bấm ngắn nội vi (Notches) */}
+                              {ann.solidNotches.map((ln, nIdx) => (
+                                <polyline
+                                  key={`notch-${nIdx}`}
+                                  points={renderPointsString(ln, svgHUnits)}
+                                  fill="none"
+                                  stroke={grainColor}
+                                  strokeWidth={34}
+                                />
+                              ))}
+                              {/* Mũi tên canh sợi chuẩn Gerber AccuMark (trục liền + đầu mũi tên tam giác sắc nét) */}
+                              {ga && (
+                                <g>
+                                  <line
+                                    x1={ga.start.x}
+                                    y1={svgHUnits - ga.start.y}
+                                    x2={ga.tip.x}
+                                    y2={svgHUnits - ga.tip.y}
+                                    stroke={grainColor}
+                                    strokeWidth={34}
+                                  />
+                                  <polygon
+                                    points={`${ga.tip.x.toFixed(0)},${(svgHUnits - ga.tip.y).toFixed(0)} ${ga.wing1.x.toFixed(0)},${(svgHUnits - ga.wing1.y).toFixed(0)} ${ga.wing2.x.toFixed(0)},${(svgHUnits - ga.wing2.y).toFixed(0)}`}
+                                    fill={grainColor}
+                                  />
+                                </g>
+                              )}
+                              {/* Nhãn chuẩn Gerber AccuMark 3 dòng: Mã · Tên chi tiết / Bó / Size (Góc°) */}
+                              {showGerberStacked && (
                                 <text
                                   x={cx}
-                                  y={cy}
+                                  y={textY}
+                                  textAnchor="middle"
+                                  dominantBaseline="middle"
+                                  fontSize={Math.max(200, Math.min(440, Math.round(fontSize * 0.78)))}
+                                  fontWeight="800"
+                                  fill={labelColor}
+                                >
+                                  <tspan x={cx} dy="-0.7em">
+                                    {pCode ? `${pCode} · ` : ""}{shortPieceName}
+                                  </tspan>
+                                  <tspan x={cx} dy="1.15em" fontSize={Math.max(175, Math.min(370, Math.round(fontSize * 0.68)))}>
+                                    BÓ {pl.bundleCode}
+                                  </tspan>
+                                  <tspan x={cx} dy="1.15em" fontSize={Math.max(195, Math.min(420, Math.round(fontSize * 0.78)))}>
+                                    {pl.piece.size} ({pl.rotationDeg}°)
+                                  </tspan>
+                                </text>
+                              )}
+                              {showTwoLineLabel && (
+                                <text
+                                  x={cx}
+                                  y={textY}
                                   textAnchor="middle"
                                   dominantBaseline="middle"
                                   fontSize={fontSize}
                                   fontWeight="800"
                                   fill={labelColor}
                                 >
-                                  {pl.piece.size} ({pl.rotationDeg}°)
+                                  <tspan x={cx} dy="-0.38em">
+                                    {pCode}
+                                  </tspan>
+                                  <tspan x={cx} dy="1.2em" fontSize={Math.round(fontSize * 0.88)}>
+                                    {pl.piece.size} ({pl.rotationDeg}°)
+                                  </tspan>
+                                </text>
+                              )}
+                              {showSingleLineLabel && (
+                                <text
+                                  x={cx}
+                                  y={textY}
+                                  textAnchor="middle"
+                                  dominantBaseline="middle"
+                                  fontSize={Math.max(200, Math.round(fontSize * 0.86))}
+                                  fontWeight="800"
+                                  fill={labelColor}
+                                >
+                                  {pCode ? `${pCode}·` : ""}{pl.piece.size} ({pl.rotationDeg}°)
+                                </text>
+                              )}
+                              {showCompactLabel && (
+                                <text
+                                  x={cx}
+                                  y={textY}
+                                  textAnchor="middle"
+                                  dominantBaseline="middle"
+                                  fontSize={Math.max(160, Math.round(Math.min(pw, ph) * 0.24))}
+                                  fontWeight="800"
+                                  fill={labelColor}
+                                >
+                                  {pCode ? `${pCode}·` : ""}{pl.piece.size}
                                 </text>
                               )}
                             </g>

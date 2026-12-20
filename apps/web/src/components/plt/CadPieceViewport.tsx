@@ -4,6 +4,7 @@ import { useState } from "react";
 import { LayoutGrid, Maximize2, Printer, Ruler, Table2, X } from "lucide-react";
 import {
   HPGL_UNITS_PER_CM,
+  computeGerberPieceAnnotations,
   type FabricColorGroup,
   type PatternSpliceRule,
   type PltPatternTemplate,
@@ -168,25 +169,58 @@ function CadPieceSvg({
           />
         )}
 
-        {/* Nét nội vi & dấu bấm (Notches) từ file .PLT gốc */}
-        {piece.internals.map((ln, lIdx) => (
-          <polyline
-            key={lIdx}
-            points={toSvgPts(ln, piece.heightUnits)}
-            fill="none"
-            stroke="#dc2626"
-            strokeWidth={strokeW * 0.75}
-          />
-        ))}
-
-        {/* Đường canh sợi ngang (Grainline 0°/180°) */}
-        {piece.widthUnits >= 1800 && (
-          <g stroke="#0f172a" strokeWidth={strokeW * 0.6} fill="none" opacity={0.68}>
-            <line x1={grainX1} y1={grainY} x2={grainX2} y2={grainY} />
-            <polyline points={`${grainX1 + arrowSize},${grainY - arrowSize * 0.45} ${grainX1},${grainY} ${grainX1 + arrowSize},${grainY + arrowSize * 0.45}`} />
-            <polyline points={`${grainX2 - arrowSize},${grainY - arrowSize * 0.45} ${grainX2},${grainY} ${grainX2 - arrowSize},${grainY + arrowSize * 0.45}`} />
-          </g>
-        )}
+        {/* Mũi tên canh sợi, nét đứt & dấu bấm chuẩn Gerber AccuMark */}
+        {(() => {
+          const ann = computeGerberPieceAnnotations({
+            piece,
+            xUnits: 0,
+            yUnits: 0,
+            rotationDeg: 0,
+            colorGroup: piece.defaultGroup,
+            bundleCode: piece.bundleCode,
+            placedPolygon: piece.polygon,
+            placedInternals: piece.internals,
+          });
+          return (
+            <>
+              {ann.dashedInternals.map((ln, lIdx) => (
+                <polyline
+                  key={`d-${lIdx}`}
+                  points={toSvgPts(ln, piece.heightUnits)}
+                  fill="none"
+                  stroke="#dc2626"
+                  strokeWidth={strokeW * 0.7}
+                  strokeDasharray={`${strokeW * 3},${strokeW * 2}`}
+                />
+              ))}
+              {ann.solidNotches.map((ln, nIdx) => (
+                <polyline
+                  key={`n-${nIdx}`}
+                  points={toSvgPts(ln, piece.heightUnits)}
+                  fill="none"
+                  stroke="#dc2626"
+                  strokeWidth={strokeW * 0.75}
+                />
+              ))}
+              {ann.grainArrow && (
+                <g opacity={0.85}>
+                  <line
+                    x1={ann.grainArrow.start.x}
+                    y1={piece.heightUnits - ann.grainArrow.start.y}
+                    x2={ann.grainArrow.tip.x}
+                    y2={piece.heightUnits - ann.grainArrow.tip.y}
+                    stroke="#0f172a"
+                    strokeWidth={strokeW * 0.75}
+                  />
+                  <polygon
+                    points={`${ann.grainArrow.tip.x.toFixed(0)},${(piece.heightUnits - ann.grainArrow.tip.y).toFixed(0)} ${ann.grainArrow.wing1.x.toFixed(0)},${(piece.heightUnits - ann.grainArrow.wing1.y).toFixed(0)} ${ann.grainArrow.wing2.x.toFixed(0)},${(piece.heightUnits - ann.grainArrow.wing2.y).toFixed(0)}`}
+                    fill="#0f172a"
+                  />
+                </g>
+              )}
+            </>
+          );
+        })()}
 
         {/* Nhãn thông số chuẩn CAD giữa lòng mảnh */}
         <text
@@ -280,8 +314,13 @@ export function CadPieceViewport({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs font-black text-slate-900 dark:text-white truncate">
-                      {piece.pieceName}
+                    <div className="text-xs font-black text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                      {piece.productCode && (
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-800 text-white shrink-0">
+                          {piece.productCode}
+                        </span>
+                      )}
+                      <span className="truncate">{piece.pieceName}</span>
                     </div>
                     <div className="text-[10.5px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
                       <span className="font-bold text-slate-700 dark:text-slate-300">Size {piece.size}</span>

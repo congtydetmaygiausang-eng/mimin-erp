@@ -553,6 +553,11 @@ export function analyzeGarmentPixelGrid(
           : "Thân áo liền 1 màu, không có đường cắt rã thân.",
   };
 
+  const placketPts = sampleRegionPixels(0.46, 0.54, 0.14, 0.34);
+  const placketCol = dominantColorOf(placketPts);
+  const chestSideCol = upperChest || primaryColor;
+  const hasPlacketContrast = Boolean(placketCol && chestSideCol && colorDist(placketCol, chestSideCol) > 30);
+
   // Kiểm tra file .PLT có đang trộn lẫn giữa mảnh trơn (MINH VAN / TT) và mảnh phối (SUON / PHOI) hay không
   const hasPlainTorsoOption = templates.some(
     (t) =>
@@ -607,6 +612,20 @@ export function analyzeGarmentPixelGrid(
     }
 
     if (tpl.category === "co_tru") {
+      const isMainPlacket =
+        upperName.includes("TRU") && !upperName.includes("CO") && !upperName.includes("PHOI");
+      if (isMainPlacket) {
+        return {
+          pieceName: tpl.pieceName,
+          category: tpl.category,
+          group: hasPlacketContrast ? (colors.length >= 3 ? "phoi2" : "phoi1") : "chinh",
+          included: true,
+          isTrimOnly: false,
+          reason: hasPlacketContrast
+            ? "Trụ nút phối khác màu thân → Gán Vải Phối"
+            : "Trụ áo cùng màu thân chính → Giữ ở Vải Chính để lấp khe sơ đồ",
+        };
+      }
       return {
         pieceName: tpl.pieceName,
         category: tpl.category,
@@ -704,11 +723,6 @@ export function analyzeGarmentPixelGrid(
   const isAoFromHint = /\b(ao|polo|thun|tee|t-shirt)\b/.test(lowerHint) && !/\b(bo|set|quan)\b/.test(lowerHint);
   const detectedIsBo = isSetFromHint || (!isAoFromHint && (aspectTall >= 1.42 || hasTwoLegSplit || hasSideBySideSet));
 
-  const placketPts = sampleRegionPixels(0.46, 0.54, 0.14, 0.34);
-  const placketCol = dominantColorOf(placketPts);
-  const chestSideCol = upperChest || primaryColor;
-  const hasPlacketContrast = Boolean(placketCol && chestSideCol && colorDist(placketCol, chestSideCol) > 30);
-
   const neckFillCenter = foregroundCoverageIn(0.43, 0.57, 0.02, 0.11);
   const hasZipperHint = /\b(khoa|zip|keo)\b/.test(lowerHint);
   const hasTronHint = /\b(tron|co tron|crew|round|t-shirt|tee)\b/.test(lowerHint);
@@ -765,10 +779,49 @@ export function analyzeGarmentPixelGrid(
   };
 }
 
+function fallbackLocalResultWithoutDom(
+  templates: PltPatternTemplate[],
+  fileNameHint?: string
+): GarmentPhotoAnalysisResult {
+  const assignments: SuggestedPieceAssignment[] = templates.map((t) => ({
+    pieceName: t.pieceName,
+    category: t.category,
+    group: t.defaultGroup,
+    included: true,
+    reason: "Giữ mặc định theo rập gốc",
+  }));
+  return {
+    colors: [],
+    assignments,
+    suggestedSpliceRules: [],
+    detectedStyle: "Áo Polo cổ trụ · Thân liền 1 màu",
+    masterRecommendation: recommendMasterPattern({
+      garmentType: "Áo Polo",
+      collarType: "Cổ trụ",
+      hasColorBlockTorso: false,
+      hasSidePanelSplice: false,
+      hasContrastSleeve: false,
+      fileNameHint,
+    }),
+    summary: "Phân tích mặc định theo rập gốc.",
+    method: "local-vision",
+  };
+}
+
 function resizeDataUrlToBase64Jpeg(
   imageDataUrl: string,
   maxSide = 768
-): Promise<{ base64: string; mimeType: string; width: number; height: number; imageData: ImageData }> {
+): Promise<{ base64: string; mimeType: string; width: number; height: number; imageData: ImageData | null }> {
+  if (typeof Image === "undefined" || typeof document === "undefined") {
+    const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(imageDataUrl || "");
+    return Promise.resolve({
+      base64: match ? match[2] : "",
+      mimeType: match ? match[1] : "image/jpeg",
+      width: 160,
+      height: 160,
+      imageData: null,
+    });
+  }
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -862,14 +915,16 @@ export async function analyzeGarmentPhotoFile(
   }
 ): Promise<GarmentPhotoAnalysisResult> {
   const { base64, mimeType, width, height, imageData } = await resizeDataUrlToBase64Jpeg(imageDataUrl);
-  const localResult = analyzeGarmentPixelGrid(
-    imageData.data,
-    width,
-    height,
-    templates,
-    khoVai,
-    options?.fileName
-  );
+  const localResult = imageData
+    ? analyzeGarmentPixelGrid(
+        imageData.data,
+        width,
+        height,
+        templates,
+        khoVai,
+        options?.fileName
+      )
+    : fallbackLocalResultWithoutDom(templates, options?.fileName);
 
   if (!options?.invokeEdge || !base64 || templates.length === 0) {
     return localResult;
@@ -935,16 +990,41 @@ export async function analyzeGarmentPhotoFile(
       : localResult.colors;
 
     const feats = data.garmentFeatures;
+    const primaryColorPct = colors[0]?.ratioPct ?? 100;
+    const secondaryTotalPct =
+      colors.length > 1
+        ? colors.slice(1).reduce((sum, c) => sum + (Number(c.ratioPct) || 0), 0)
+        : Math.max(0, 100 - primaryColorPct);
+    const normalizedStyleText = `${data.detectedStyle || ""} ${data.summary || ""}`
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase();
+    const mentionsCuffOrCollarTrim = /\b(bo\s*tay|vien\s*tay|bo\s*co|vien\s*co)\b/.test(
+      normalizedStyleText
+    );
+    const mentionsExplicitPlacketContrast = /\b(tru\s*phoi|phoi\s*tru|nep\s*phoi|tru\s*khac\s*mau)\b/.test(
+      normalizedStyleText
+    );
+    const onlyTrimBudget = secondaryTotalPct > 0 && secondaryTotalPct <= 22 && mentionsCuffOrCollarTrim;
+    const effectiveHasContrastSleeve = feats
+      ? Boolean(feats.hasContrastSleeve) && !(onlyTrimBudget && Boolean(feats.hasCuffTrim || mentionsCuffOrCollarTrim))
+      : localResult.garmentFeatures?.hasContrastSleeve ?? false;
+    const effectiveHasPlacketContrast = feats
+      ? Boolean(feats.hasPlacketContrast) && !(onlyTrimBudget && !mentionsExplicitPlacketContrast)
+      : localResult.garmentFeatures?.hasPlacketContrast ?? false;
+
     const normalizedFeatures: GarmentStructuralFeatures | undefined = feats
       ? {
           garmentType: feats.garmentType || "Áo Polo / Thun",
           collarType: feats.collarType || "Cổ trụ",
           hasCollarTrim: Boolean(feats.hasCollarTrim),
           hasCuffTrim: Boolean(feats.hasCuffTrim),
-          hasContrastSleeve: Boolean(feats.hasContrastSleeve),
+          hasContrastSleeve: effectiveHasContrastSleeve,
           hasSidePanelSplice: Boolean(feats.hasSidePanelSplice),
           hasColorBlockTorso: Boolean(feats.hasColorBlockTorso),
-          hasPlacketContrast: Boolean(feats.hasPlacketContrast),
+          hasPlacketContrast: effectiveHasPlacketContrast,
         }
       : localResult.garmentFeatures;
 
@@ -957,11 +1037,20 @@ export async function analyzeGarmentPhotoFile(
           tpl.category === "tay" &&
           !upperName.includes("PHOI") &&
           !upperName.includes("CUA TAY");
-        // Khóa logic an toàn: nếu ống tay cùng màu thân chính (chỉ phối viền bo tay mỏng), tuyệt đối giữ TAY ở Vải Chính
+        const isMainPlacket =
+          tpl.category === "co_tru" &&
+          upperName.includes("TRU") &&
+          !upperName.includes("CO") &&
+          !upperName.includes("PHOI");
+        // Khóa logic an toàn: nếu ống tay / trụ áo cùng màu thân chính (chỉ phối viền bo cổ/bo tay), giữ ở Vải Chính
         const forceMainSleeve = Boolean(
           isPlainSleeve && normalizedFeatures && !normalizedFeatures.hasContrastSleeve
         );
-        const group: FabricColorGroup = forceMainSleeve
+        const forceMainPlacket = Boolean(
+          isMainPlacket && normalizedFeatures && !normalizedFeatures.hasPlacketContrast
+        );
+        const forceMain = forceMainSleeve || forceMainPlacket;
+        const group: FabricColorGroup = forceMain
           ? "chinh"
           : aiItem.group === "phoi1" || aiItem.group === "phoi2"
             ? aiItem.group
@@ -971,10 +1060,12 @@ export async function analyzeGarmentPhotoFile(
           category: tpl.category,
           group,
           included: aiItem.included !== false,
-          isTrimOnly: Boolean(aiItem.isTrimOnly),
+          isTrimOnly: forceMain ? false : Boolean(aiItem.isTrimOnly),
           reason: forceMainSleeve
             ? "Ống tay cùng màu thân (chỉ phối viền bo cửa tay) → Giữ ở Vải Chính để giác tối ưu"
-            : aiItem.reason || "Đề xuất bởi AI Vision",
+            : forceMainPlacket
+              ? "Trụ áo cùng màu thân chính → Giữ ở Vải Chính để lấp khe sơ đồ"
+              : aiItem.reason || "Đề xuất bởi AI Vision",
         };
       }
       return (
