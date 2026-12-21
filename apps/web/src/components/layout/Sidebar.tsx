@@ -38,6 +38,7 @@ import {
   ScanLine,
   Factory,
   Palette,
+  Paintbrush,
   Database,
   LogIn,
   LogOut,
@@ -250,6 +251,7 @@ const NAV: NavItem[] = [
       { href: "/so-do-chien-luoc", label: "Sơ Đồ Chiến Lược", icon: Palette, iconColor: "text-sky-600", permModule: "so-do-chien-luoc" },
       { href: "/cong-thuc-dinh-muc", label: "Công thức định mức", icon: Calculator, iconColor: "text-teal-600", permModule: "lenh-cat" },
       { href: "/rap-so-do-plt", label: "Rập & Giác Sơ Đồ (.PLT)", icon: Scissors, iconColor: "text-emerald-600", permModule: "lenh-cat" },
+      { href: "/studio-phoi-mau", label: "Studio Phối Màu Kho Vải", icon: Paintbrush, iconColor: "text-cyan-600", permModule: "lenh-cat" },
       { href: "/mau-da-thich", label: "Mẫu đã thích", icon: Heart, iconColor: "text-rose-400", permModule: "so-do-chien-luoc" },
       { href: "/bang-tin", label: "Bảng tin", icon: MessageSquare, iconColor: "text-pink-500", permModule: "so-do-chien-luoc" },
     ]

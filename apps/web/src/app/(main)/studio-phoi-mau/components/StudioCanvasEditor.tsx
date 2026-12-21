@@ -1,0 +1,473 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  Wand2,
+  Paintbrush,
+  Eraser,
+  Scissors,
+  RotateCcw,
+  RotateCw,
+  Eye,
+  ZoomIn,
+  ZoomOut,
+  Sparkles,
+  Scan,
+} from "lucide-react";
+import type { GarmentLayer } from "@/lib/studio-phoi-mau-engine";
+
+export type StudioToolMode =
+  | "wand"
+  | "brush"
+  | "erase_to_body"
+  | "bg_erase"
+  | "bg_restore";
+
+interface StudioCanvasEditorProps {
+  width: number;
+  height: number;
+  sourceRgba: Uint8ClampedArray;
+  renderedRgba: Uint8ClampedArray;
+  layerMap: Int16Array;
+  layers: GarmentLayer[];
+  activeLayerIndex: number;
+  activeTool: StudioToolMode;
+  onToolChange: (tool: StudioToolMode) => void;
+  wandTolerance: number;
+  onWandToleranceChange: (v: number) => void;
+  wandContiguous: boolean;
+  onWandContiguousChange: (v: boolean) => void;
+  brushRadius: number;
+  onBrushRadiusChange: (v: number) => void;
+  showOriginal: boolean;
+  onShowOriginalChange: (v: boolean) => void;
+  showLayerOutline: boolean;
+  onShowLayerOutlineChange: (v: boolean) => void;
+  transparentPreview: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onCanvasClick: (x: number, y: number) => void;
+  onBrushStroke: (points: { x: number; y: number }[]) => void;
+}
+
+const TOOL_ITEMS: {
+  key: StudioToolMode;
+  label: string;
+  title: string;
+  icon: typeof Wand2;
+}[] = [
+  {
+    key: "wand",
+    label: "Chọn 1 chạm",
+    title: "Bấm vào bo cổ, sọc vai, thân hoặc logo để gán vào Layer đang chọn",
+    icon: Wand2,
+  },
+  {
+    key: "brush",
+    label: "Cọ thêm (+)",
+    title: "Vẽ thêm pixel vào Layer đang chọn",
+    icon: Paintbrush,
+  },
+  {
+    key: "erase_to_body",
+    label: "Trả về Thân",
+    title: "Tẩy vùng chọn nhầm quay lại Layer Thân & Tay (Vải chính)",
+    icon: Eraser,
+  },
+  {
+    key: "bg_erase",
+    label: "Xóa nền sót",
+    title: "Bấm 1 chạm vào vùng nền thừa (VD khe tay, sofa) để xóa nền",
+    icon: Scissors,
+  },
+  {
+    key: "bg_restore",
+    label: "Khôi phục áo",
+    title: "Bấm vào phần áo bị lẹm nền để lấy lại",
+    icon: Sparkles,
+  },
+];
+
+export function StudioCanvasEditor({
+  width,
+  height,
+  sourceRgba,
+  renderedRgba,
+  layerMap,
+  layers,
+  activeLayerIndex,
+  activeTool,
+  onToolChange,
+  wandTolerance,
+  onWandToleranceChange,
+  wandContiguous,
+  onWandContiguousChange,
+  brushRadius,
+  onBrushRadiusChange,
+  showOriginal,
+  onShowOriginalChange,
+  showLayerOutline,
+  onShowLayerOutlineChange,
+  transparentPreview,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onCanvasClick,
+  onBrushStroke,
+}: StudioCanvasEditorProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingPointsRef = useRef<{ x: number; y: number }[]>([]);
+  const isPointerDownRef = useRef(false);
+  const [zoom, setZoom] = useState(1);
+
+  // Paint main preview pixels
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || width <= 0 || height <= 0) return;
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const src = showOriginal ? sourceRgba : renderedRgba;
+    if (src.length !== width * height * 4) return;
+    const copy = new Uint8ClampedArray(src.length);
+    copy.set(src);
+    const imgData = new ImageData(copy, width, height);
+    ctx.putImageData(imgData, 0, 0);
+  }, [width, height, sourceRgba, renderedRgba, showOriginal]);
+
+  // Paint dashed/tinted outline for active layer
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (!overlay || width <= 0 || height <= 0) return;
+    overlay.width = width;
+    overlay.height = height;
+    const ctx = overlay.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+
+    if (!showLayerOutline || showOriginal || activeLayerIndex < 0 || activeLayerIndex >= layers.length) {
+      return;
+    }
+
+    const img = ctx.createImageData(width, height);
+    const data = img.data;
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const idx = y * width + x;
+        if (layerMap[idx] !== activeLayerIndex) continue;
+        const isEdge =
+          layerMap[idx - 1] !== activeLayerIndex ||
+          layerMap[idx + 1] !== activeLayerIndex ||
+          layerMap[idx - width] !== activeLayerIndex ||
+          layerMap[idx + width] !== activeLayerIndex;
+        if (isEdge) {
+          const o = idx * 4;
+          const dash = ((x + y) >> 2) % 2 === 0;
+          data[o] = dash ? 20 : 255;
+          data[o + 1] = dash ? 184 : 255;
+          data[o + 2] = dash ? 166 : 255;
+          data[o + 3] = 240;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, [width, height, layerMap, activeLayerIndex, layers.length, showLayerOutline, showOriginal]);
+
+  const toCanvasCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * width);
+    const y = Math.round(((e.clientY - rect.top) / Math.max(1, rect.height)) * height);
+    return {
+      x: Math.max(0, Math.min(width - 1, x)),
+      y: Math.max(0, Math.min(height - 1, y)),
+    };
+  };
+
+  const isBrushTool = activeTool === "brush" || activeTool === "erase_to_body";
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const pt = toCanvasCoords(e);
+    if (isBrushTool) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      isPointerDownRef.current = true;
+      drawingPointsRef.current = [pt];
+      const ov = overlayRef.current?.getContext("2d");
+      if (ov) {
+        ov.fillStyle = activeTool === "brush" ? "rgba(20,184,166,0.45)" : "rgba(244,63,94,0.4)";
+        ov.beginPath();
+        ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
+        ov.fill();
+      }
+    } else {
+      onCanvasClick(pt.x, pt.y);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isPointerDownRef.current || !isBrushTool) return;
+    const pt = toCanvasCoords(e);
+    const pts = drawingPointsRef.current;
+    const last = pts[pts.length - 1];
+    if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 2) return;
+    pts.push(pt);
+    const ov = overlayRef.current?.getContext("2d");
+    if (ov) {
+      ov.fillStyle = activeTool === "brush" ? "rgba(20,184,166,0.45)" : "rgba(244,63,94,0.4)";
+      ov.beginPath();
+      ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
+      ov.fill();
+    }
+  };
+
+  const finishStroke = () => {
+    if (!isPointerDownRef.current) return;
+    isPointerDownRef.current = false;
+    const pts = drawingPointsRef.current;
+    drawingPointsRef.current = [];
+    if (pts.length > 0) onBrushStroke(pts);
+  };
+
+  const activeLayerName = layers[activeLayerIndex]?.name || "Chưa chọn layer";
+
+  return (
+    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden flex flex-col">
+      {/* Tool Rail */}
+      <div className="p-2.5 sm:p-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/50 space-y-2.5">
+        <div className="tab-scroll-mobile items-center gap-1.5 pb-0.5">
+          {TOOL_ITEMS.map((tool) => {
+            const Icon = tool.icon;
+            const active = activeTool === tool.key;
+            return (
+              <button
+                key={tool.key}
+                type="button"
+                title={tool.title}
+                onClick={() => onToolChange(tool.key)}
+                className={`min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? "bg-teal-700 text-white border-teal-700 shadow-xs"
+                    : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-teal-50 dark:hover:bg-teal-950/30"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tool.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Contextual Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {(activeTool === "wand" || activeTool === "bg_erase" || activeTool === "bg_restore") && (
+              <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 dark:text-slate-300">
+                <span>Độ nhạy:</span>
+                <input
+                  type="range"
+                  min={4}
+                  max={55}
+                  value={wandTolerance}
+                  onChange={(e) => onWandToleranceChange(Number(e.target.value))}
+                  className="w-20 accent-teal-600"
+                />
+                <span className="font-mono font-bold text-teal-700 dark:text-teal-300 w-6">
+                  {wandTolerance}
+                </span>
+              </label>
+            )}
+
+            {activeTool === "wand" && (
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => onWandContiguousChange(true)}
+                  className={`px-2 py-1 rounded-md font-bold cursor-pointer transition ${
+                    wandContiguous
+                      ? "bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-2xs"
+                      : "text-slate-500"
+                  }`}
+                >
+                  Liền kề
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onWandContiguousChange(false)}
+                  className={`px-2 py-1 rounded-md font-bold cursor-pointer transition ${
+                    !wandContiguous
+                      ? "bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-2xs"
+                      : "text-slate-500"
+                  }`}
+                  title="Chọn tất cả pixel cùng màu trên áo (VD: chọn cả 2 sọc vai cùng lúc)"
+                >
+                  Cùng màu
+                </button>
+              </div>
+            )}
+
+            {isBrushTool && (
+              <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 dark:text-slate-300">
+                <span>Cỡ cọ:</span>
+                <input
+                  type="range"
+                  min={4}
+                  max={48}
+                  value={brushRadius}
+                  onChange={(e) => onBrushRadiusChange(Number(e.target.value))}
+                  className="w-24 accent-teal-600"
+                />
+                <span className="font-mono font-bold text-teal-700 dark:text-teal-300 w-8">
+                  {brushRadius}px
+                </span>
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              title="Hoàn tác"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 disabled:opacity-35 cursor-pointer hover:bg-slate-100"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              title="Làm lại"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 disabled:opacity-35 cursor-pointer hover:bg-slate-100"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onShowLayerOutlineChange(!showLayerOutline)}
+              title="Hiện/ẩn viền vùng Layer đang chọn"
+              className={`px-2 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                showLayerOutline
+                  ? "bg-teal-50 text-teal-800 border-teal-300 dark:bg-teal-950/50 dark:text-teal-300"
+                  : "bg-white dark:bg-slate-900 text-slate-500 border-slate-200 dark:border-slate-700"
+              }`}
+            >
+              <Scan className="w-3.5 h-3.5" />
+              <span>Viền</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onShowOriginalChange(!showOriginal)}
+              title="So sánh với ảnh gốc chưa đổi màu"
+              className={`px-2 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                showOriginal
+                  ? "bg-amber-500 text-white border-amber-500"
+                  : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>{showOriginal ? "Ảnh gốc" : "So sánh"}</span>
+            </button>
+            <div className="inline-flex items-center gap-0.5 ml-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
+                className="p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded cursor-pointer"
+                aria-label="Thu nhỏ"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono font-bold text-[10.5px] px-1 min-w-[36px] text-center">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+                className="p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded cursor-pointer"
+                aria-label="Phóng to"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Canvas Viewport */}
+      <div
+        className="relative overflow-auto flex items-center justify-center p-3 sm:p-5 min-h-[340px] sm:min-h-[460px] max-h-[72vh]"
+        style={
+          transparentPreview
+            ? {
+                backgroundImage:
+                  "linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)",
+                backgroundSize: "20px 20px",
+                backgroundPosition: "0 0, 0 10px, 10px -10px, -10px 0px",
+                backgroundColor: "#f8fafc",
+              }
+            : { backgroundColor: "#ffffff" }
+        }
+      >
+        <div
+          className="relative shadow-md rounded-lg overflow-hidden select-none"
+          style={{
+            width: `${Math.round(zoom * 100)}%`,
+            maxWidth: `${Math.round(width * zoom)}px`,
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishStroke}
+            onPointerCancel={finishStroke}
+            onPointerLeave={finishStroke}
+            style={{ touchAction: isBrushTool ? "none" : "manipulation" }}
+            className={`block w-full h-auto ${
+              activeTool === "wand"
+                ? "cursor-crosshair"
+                : isBrushTool
+                  ? "cursor-cell"
+                  : "cursor-pointer"
+            }`}
+          />
+          <canvas
+            ref={overlayRef}
+            className="absolute inset-0 w-full h-full pointer-events-none"
+          />
+        </div>
+      </div>
+
+      {/* Footer status strip */}
+      <div className="px-3 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+        <div>
+          Layer đang chọn:{" "}
+          <b className="text-teal-700 dark:text-teal-300">{activeLayerName}</b>
+          <span className="text-slate-400 mx-1.5">·</span>
+          <span className="font-mono">
+            {width}×{height}px
+          </span>
+        </div>
+        <div className="text-slate-500 dark:text-slate-400">
+          {activeTool === "wand"
+            ? "Chạm vào chi tiết trên áo để gán vào Layer đang chọn"
+            : activeTool === "brush"
+              ? "Kéo giữ để tô thêm vùng vào Layer đang chọn"
+              : activeTool === "erase_to_body"
+                ? "Kéo giữ để trả vùng nhầm về Thân & Tay"
+                : activeTool === "bg_erase"
+                  ? "Bấm vào vùng nền thừa (khe tay, góc ảnh) để xóa"
+                  : "Bấm vào phần áo bị lẹm mất để khôi phục lại"}
+        </div>
+      </div>
+    </div>
+  );
+}

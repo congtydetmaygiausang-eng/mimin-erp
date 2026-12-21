@@ -29,6 +29,7 @@
     "src/lib/data/lenh-cat-sync-utils.test.ts",
     "src/lib/kho-vai-nhap-utils.test.ts",
     "src/lib/plt-pattern-engine.test.ts",
-    "src/lib/doi-soat-gia-cong.test.ts"
+    "src/lib/doi-soat-gia-cong.test.ts",
+    "src/lib/studio-phoi-mau-engine.test.ts"
   ]
 }

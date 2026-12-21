@@ -279,6 +279,256 @@ export function OrderThumbButton({
   );
 }
 
+export function OrderMobileCardList({
+  lines,
+  showWorkshopColumn = false,
+  emptyMessage = "Không có mã lệnh cắt nào để hiển thị.",
+  onZoomImage,
+}: {
+  lines: GiaCongOrderLineItem[];
+  showWorkshopColumn?: boolean;
+  emptyMessage?: string;
+  onZoomImage: (payload: ZoomPreviewState) => void;
+}) {
+  const gallery = buildOrderGallery(lines);
+
+  if (lines.length === 0) {
+    return (
+      <div className="py-8 px-4 text-center text-slate-400 text-xs bg-white dark:bg-slate-900">
+        {emptyMessage}
+      </div>
+    );
+  }
+
+  return (
+    <div className="divide-y divide-slate-200/80 dark:divide-slate-800 bg-white dark:bg-slate-900">
+      {lines.map((line, i) => {
+        const loaiInfo = getLineLoaiSPInfo(line);
+        const visibleColors = line.dsMauNames.slice(0, 4);
+        const extraColorCount = Math.max(0, line.dsMauNames.length - visibleColors.length);
+        const cutDiff = line.slCatThucTe > 0 && line.soLuong !== line.slCatThucTe;
+        const packDiff =
+          line.duDieuKienChotTrongKy && line.slDongGoiNK > 0 && line.soLuong !== line.slDongGoiNK;
+
+        return (
+          <div
+            key={line.key}
+            className={`p-2.5 sm:p-3 space-y-2 transition-colors ${
+              line.thieuDonGia || line.donGiaBatThuong
+                ? "bg-amber-50/70 dark:bg-amber-950/20"
+                : "bg-white dark:bg-slate-900"
+            }`}
+          >
+            {/* Row 1: # + LC link + maSP + Brand | Status */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                <span className="text-[11px] font-bold text-slate-400 font-mono">
+                  #{i + 1}
+                </span>
+                <Link
+                  href={`/lenh-cat?id=${encodeURIComponent(line.lenhCatId)}`}
+                  onClick={(e) => e.stopPropagation()}
+                  title={`Bấm để mở lệnh cắt ${line.lenhCatId}`}
+                  className="inline-flex items-center gap-1 text-sm font-mono font-black tracking-tight text-teal-700 dark:text-teal-400 hover:underline"
+                >
+                  <span>{line.lenhCatId}</span>
+                  <ExternalLink className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                </Link>
+                <span className="font-mono font-extrabold text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
+                  {line.maSP}
+                </span>
+                {line.thuongHieu && (
+                  <BrandLogoBadge thuongHieu={line.thuongHieu} size="xs" />
+                )}
+              </div>
+
+              <div className="shrink-0">
+                {!line.duDieuKienChotTrongKy ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 whitespace-nowrap">
+                    <Clock className="w-3 h-3" /> Chưa chốt
+                  </span>
+                ) : line.thieuDonGia ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
+                    <AlertTriangle className="w-3 h-3" /> Thiếu đơn giá
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 whitespace-nowrap">
+                    <CheckCircle2 className="w-3 h-3" /> Đủ ĐK chốt
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Row 2: Thumbnail + Info */}
+            <div className="flex items-start gap-2.5">
+              <OrderThumbButton
+                src={line.hinhAnh}
+                maSP={line.maSP}
+                tenSP={line.tenSP}
+                onZoom={(resolvedSrc) =>
+                  onZoomImage({
+                    src: resolvedSrc,
+                    alt: `${line.lenhCatId} · ${line.maSP}${line.tenSP ? ` - ${line.tenSP}` : ""}`,
+                    badge: line.maSP,
+                    gallery: gallery.includes(resolvedSrc)
+                      ? gallery
+                      : [resolvedSrc, ...gallery],
+                  })
+                }
+              />
+
+              <div className="flex-1 min-w-0 space-y-1">
+                {(line.tenSP || line.khachHang) && (
+                  <div className="text-[13px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                    {line.tenSP && <span>{line.tenSP}</span>}
+                    {line.tenSP && line.khachHang && (
+                      <span className="text-slate-400 font-normal mx-1">·</span>
+                    )}
+                    {line.khachHang && (
+                      <span className="text-indigo-700 dark:text-indigo-300 text-[12px] font-semibold">
+                        KH: {line.khachHang}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+                  <span
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded border font-bold whitespace-nowrap ${loaiInfo.style}`}
+                  >
+                    {loaiInfo.label}
+                  </span>
+                  <span
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded border font-bold whitespace-nowrap ${STAGE_BADGE_STYLE[line.stageCategory]}`}
+                  >
+                    {GIA_CONG_STAGE_LABELS[line.stageCategory]}
+                  </span>
+                  {line.thuongHieuNormalized === "ManPJ" && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800 whitespace-nowrap">
+                      {line.coCheManPJ === "chi-ho-thu-lai" ? "Chi hộ" : "Man PJ tự chi"}
+                    </span>
+                  )}
+                </div>
+
+                {showWorkshopColumn && (
+                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex flex-wrap items-center gap-x-1.5">
+                    <span className="truncate">{line.tenXuong}</span>
+                    <span className="font-mono font-normal text-[10px] text-slate-400">
+                      {line.maXuong}
+                    </span>
+                  </div>
+                )}
+
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono">
+                  <span>Tạo: {formatOrderDateVN(line.ngayTaoLenh)}</span>
+                  {line.duDieuKienChotTrongKy ? (
+                    <span className="text-slate-700 dark:text-slate-300 font-semibold">
+                      Về kho: {formatOrderDateVN(line.ngayDongGoiNhapKho || line.ngayVeCongTy)}{" "}
+                      <span className="font-sans font-normal text-slate-400">
+                        ({getSourceDateLabel(line)})
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="font-sans text-amber-700 dark:text-amber-400 font-medium">
+                      Chờ đóng gói NK
+                    </span>
+                  )}
+                </div>
+
+                {visibleColors.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {visibleColors.map((mau) => (
+                      <span
+                        key={mau}
+                        className="inline-flex items-center px-1.5 py-[1px] rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700"
+                      >
+                        {mau}
+                      </span>
+                    ))}
+                    {extraColorCount > 0 && (
+                      <span className="text-[10px] font-bold text-slate-400">
+                        +{extraColorCount} màu
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <OrderAuditBadges line={line} />
+              </div>
+            </div>
+
+            {/* Row 3: 3-column metrics bar */}
+            <div className="grid grid-cols-3 gap-1.5 bg-slate-50/90 dark:bg-slate-800/50 px-2 py-1.5 rounded-xl border border-slate-100 dark:border-slate-700/80 text-center">
+              <div className="min-w-0">
+                <div className="text-[9.5px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                  SL tính công
+                </div>
+                <div className="font-mono font-black text-xs text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                  {line.soLuong.toLocaleString("vi-VN")}
+                </div>
+                <div className="text-[9.5px] text-slate-400 leading-tight">
+                  {SOURCE_QTY_LABEL[line.nguonSL]}
+                </div>
+                {(line.slCatThucTe > 0 ||
+                  (line.duDieuKienChotTrongKy && line.slDongGoiNK > 0)) && (
+                  <div className="text-[9px] font-mono flex flex-wrap justify-center gap-x-1 mt-0.5 leading-tight">
+                    {line.slCatThucTe > 0 && (
+                      <span className={cutDiff ? "text-amber-700 dark:text-amber-400 font-bold" : "text-slate-400"}>
+                        Cắt:{line.slCatThucTe.toLocaleString("vi-VN")}
+                      </span>
+                    )}
+                    {line.duDieuKienChotTrongKy && line.slDongGoiNK > 0 && (
+                      <span className={packDiff ? "text-rose-700 dark:text-rose-400 font-bold" : "text-slate-400"}>
+                        ĐG:{line.slDongGoiNK.toLocaleString("vi-VN")}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {(line.slLoi > 0 || line.slPhePham > 0) && (
+                  <div className="text-[9px] font-bold text-rose-600 dark:text-rose-400 leading-tight mt-0.5">
+                    Lỗi: {line.slLoi}
+                    {line.slPhePham > 0 ? ` · PP:${line.slPhePham}` : ""}
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0 flex flex-col justify-center">
+                <div className="text-[9.5px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                  Đơn giá
+                </div>
+                <div className="font-mono font-bold text-xs text-slate-700 dark:text-slate-200 mt-0.5 tabular-nums break-words">
+                  {line.thieuDonGia ? (
+                    <span className="text-amber-600 font-bold inline-flex items-center gap-0.5 justify-center">
+                      <AlertTriangle className="w-3 h-3 shrink-0" /> 0 đ
+                    </span>
+                  ) : (
+                    formatVND(line.donGia)
+                  )}
+                </div>
+              </div>
+
+              <div className="min-w-0 flex flex-col justify-center">
+                <div className="text-[9.5px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                  {line.duDieuKienChotTrongKy ? "Thành tiền" : "Tạm tính"}
+                </div>
+                <div
+                  className={`font-mono font-black text-xs mt-0.5 tabular-nums break-words ${
+                    line.duDieuKienChotTrongKy
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-amber-700 dark:text-amber-400"
+                  }`}
+                >
+                  {formatVND(line.thanhTien)}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function WorkshopOrdersSubTable({
   lines,
   showWorkshopColumn = false,
@@ -294,8 +544,17 @@ export function WorkshopOrdersSubTable({
   const colSpan = showWorkshopColumn ? 10 : 9;
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[960px] text-left text-xs border-collapse">
+    <>
+      <div className="block md:hidden">
+        <OrderMobileCardList
+          lines={lines}
+          showWorkshopColumn={showWorkshopColumn}
+          emptyMessage={emptyMessage}
+          onZoomImage={onZoomImage}
+        />
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full min-w-[960px] text-left text-xs border-collapse">
         <thead>
           <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 text-[10px] font-bold uppercase tracking-wider">
             <th className="py-2.5 px-2.5 w-9 text-center">#</th>
@@ -495,5 +754,6 @@ export function WorkshopOrdersSubTable({
         </tbody>
       </table>
     </div>
+    </>
   );
 }

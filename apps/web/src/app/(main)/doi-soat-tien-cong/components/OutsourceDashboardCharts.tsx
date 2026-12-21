@@ -85,9 +85,9 @@ export function OutsourceDashboardCharts({
   const maxWorkshopVal = topWorkshops[0]?.tongTienChot || 1;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
       {/* CARD 1: DONUT CƠ CẤU THEO KHÂU */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-3.5 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide flex items-center gap-1.5">
             <PieChart className="w-4 h-4 text-teal-600 dark:text-teal-400" />
@@ -99,7 +99,7 @@ export function OutsourceDashboardCharts({
         </div>
 
         <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-4 my-auto">
-          <div className="relative w-32 h-32 shrink-0">
+          <div className="relative w-28 h-28 sm:w-32 sm:h-32 shrink-0">
             <svg viewBox="0 0 110 110" className="w-full h-full -rotate-90">
               <circle
                 cx="55"
@@ -168,7 +168,7 @@ export function OutsourceDashboardCharts({
       </div>
 
       {/* CARD 2: TIẾN ĐỘ CHỐT LƯƠNG & DÒNG TIỀN NGÀY 10 */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-3.5 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-4">
         <div className="flex items-center justify-between gap-2">
           <div className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide flex items-center gap-1.5">
             <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -195,7 +195,7 @@ export function OutsourceDashboardCharts({
               style={{ width: `${pctOrdersSettled}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 gap-2">
+          <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 gap-x-2 gap-y-1">
             <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Đã chốt: {totals.tongMaLenhDaChot} mã ({pctValueSettled}% giá trị)
@@ -230,15 +230,15 @@ export function OutsourceDashboardCharts({
             />
           </div>
           <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <div className="rounded-lg bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-900 px-2.5 py-1.5">
+            <div className="rounded-lg bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-900 px-2.5 py-1.5 min-w-0">
               <div className="text-sky-700 dark:text-sky-300 font-semibold">Đã tạm ứng ({pctAdvanced}%)</div>
-              <div className="font-mono font-black text-sky-800 dark:text-sky-200">
+              <div className="font-mono font-black text-xs sm:text-sm text-sky-800 dark:text-sky-200 break-words">
                 {formatVND(totals.tongDaTamUng)}
               </div>
             </div>
-            <div className="rounded-lg bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-900 px-2.5 py-1.5">
+            <div className="rounded-lg bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-900 px-2.5 py-1.5 min-w-0">
               <div className="text-teal-700 dark:text-teal-300 font-semibold">Còn trả 10 ({pctRemaining}%)</div>
-              <div className="font-mono font-black text-teal-800 dark:text-teal-200">
+              <div className="font-mono font-black text-xs sm:text-sm text-teal-800 dark:text-teal-200 break-words">
                 {formatVND(totals.tongConPhaiTraNgay10)}
               </div>
             </div>
@@ -247,7 +247,7 @@ export function OutsourceDashboardCharts({
       </div>
 
       {/* CARD 3: TOP 6 XƯỞNG CÓ CÔNG NỢ CAO NHẤT */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-3.5 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide flex items-center gap-1.5">
             <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -263,7 +263,7 @@ export function OutsourceDashboardCharts({
             Chưa có xưởng nào chốt công nợ trong {period.labelThang}
           </div>
         ) : (
-          <div className="space-y-2.5 my-auto">
+          <div className="space-y-3 sm:space-y-2.5 my-auto">
             {topWorkshops.map((w, idx) => {
               const pct = Math.max(4, Math.round((w.tongTienChot / maxWorkshopVal) * 100));
               return (
@@ -271,7 +271,7 @@ export function OutsourceDashboardCharts({
                   key={w.maXuong}
                   type="button"
                   onClick={() => onSelectWorkshop(w.maXuong)}
-                  className="w-full text-left group cursor-pointer"
+                  className="w-full text-left group cursor-pointer py-0.5"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs mb-1">
                     <div className="flex items-center gap-1.5 min-w-0 flex-1">
