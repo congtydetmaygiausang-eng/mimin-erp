@@ -89,8 +89,17 @@ function getErrorMessage(error: unknown): string {
   return String(error || "Lỗi không xác định");
 }
 
+type NhapTruocVaiInfo = {
+  kg: number;
+  loId?: string;
+  ghiChu?: string;
+  at: string;
+  by: string;
+};
+
 export default function KhoVaiPage() {
   const { user } = useSession();
+  const { themGiaoDich } = useKho();
   const isAdmin = canEdit(user?.role, "kho-vai");
   const [inventory, setInventory] = useState<KhoVai[]>(() => {
     if (typeof window !== "undefined") {
@@ -125,6 +134,24 @@ export default function KhoVaiPage() {
   const [showNhap, setShowNhap] = useState<string | null>(null);
   const [showNhapMode, setShowNhapMode] = useState<"lo" | "ncc">("lo");
   const [showNhapLoId, setShowNhapLoId] = useState<string | null>(null);
+  const [nhapTruocMap, setNhapTruocMap] = useState<Record<string, NhapTruocVaiInfo>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = localStorage.getItem("mimin_vai_nhap_truoc_map");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [nhapTruocModal, setNhapTruocModal] = useState<{
+    mode: "nhap" | "tra";
+    vai: KhoVai;
+    loId?: string;
+  } | null>(null);
+  const [nhapTruocKg, setNhapTruocKg] = useState<string>("");
+  const [nhapTruocLoId, setNhapTruocLoId] = useState<string>("");
+  const [nhapTruocGhiChu, setNhapTruocGhiChu] = useState<string>("");
+  const [nhapTruocSaving, setNhapTruocSaving] = useState(false);
   const [showTaoMa, setShowTaoMa] = useState(false);
   const [uploadingVT, setUploadingVT] = useState<string | null>(null);
   const [editingVT, setEditingVT] = useState<string | null>(null);
@@ -608,6 +635,160 @@ export default function KhoVaiPage() {
     setShowNhapMode("lo");
     setShowNhapLoId(loId || null);
     setShowNhap(maVT);
+  };
+
+  const saveNhapTruocMap = (next: Record<string, NhapTruocVaiInfo>) => {
+    setNhapTruocMap(next);
+    try {
+      localStorage.setItem("mimin_vai_nhap_truoc_map", JSON.stringify(next));
+    } catch { /* ignore */ }
+  };
+
+  const openNhapTruocModal = (
+    mode: "nhap" | "tra",
+    vai: KhoVai,
+    options?: { loId?: string; defaultKg?: number }
+  ) => {
+    const existing = nhapTruocMap[vai.maVT];
+    const initialKg =
+      mode === "tra"
+        ? Number(options?.defaultKg ?? existing?.kg ?? 0)
+        : Number(options?.defaultKg ?? 0);
+    setNhapTruocKg(initialKg > 0 ? String(initialKg) : "");
+    setNhapTruocLoId(options?.loId || existing?.loId || "");
+    setNhapTruocGhiChu(
+      mode === "nhap"
+        ? "Nhập trước khi lô nhuộm về"
+        : "Trả lại hàng nhập trước sau khi lô nhuộm đã về"
+    );
+    setNhapTruocModal({ mode, vai, loId: options?.loId });
+  };
+
+  const handleSubmitNhapTruocModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nhapTruocModal) return;
+    const { mode, vai } = nhapTruocModal;
+    const kg = Math.round((Number(nhapTruocKg) || 0) * 100) / 100;
+    if (!Number.isFinite(kg) || kg <= 0) {
+      toast.error("Vui lòng nhập số kg hợp lệ (> 0).");
+      return;
+    }
+    const prevTonKho = Number(vai.tonKho) || 0;
+    const existing = nhapTruocMap[vai.maVT];
+    if (mode === "tra") {
+      if (kg > prevTonKho + 0.01) {
+        toast.error(`Số kg trả lại (${kg}kg) vượt quá tồn kho hiện tại (${prevTonKho}kg).`);
+        return;
+      }
+      if (existing && kg > existing.kg + 0.01) {
+        toast.error(`Số kg trả lại (${kg}kg) vượt quá số đã nhập trước (${existing.kg}kg).`);
+        return;
+      }
+    }
+
+    setNhapTruocSaving(true);
+    const today = new Date().toISOString().slice(0, 10);
+    const nguoiThucHien = user?.name || "Admin";
+    const donGia = Number(vai.donGia) || 0;
+    const loPrefix = nhapTruocLoId.trim() ? `[Lô ${nhapTruocLoId.trim()}] ` : "";
+    const noteText = `${loPrefix}${nhapTruocGhiChu.trim() || (mode === "nhap" ? "Nhập trước khi nhuộm về" : "Trả lại hàng nhập trước")}`;
+
+    try {
+      if (mode === "nhap") {
+        const res = nhapKho(vai.maVT, kg, user, noteText, {
+          ngay: today,
+          donGia,
+          nguonNhap: "Nhập trước khi nhuộm về",
+          nguoiThucHien,
+        });
+        if (!res.ok) {
+          toast.error(res.message);
+          return;
+        }
+        const updated = getInventoryByMaVT(vai.maVT);
+        if (updated) {
+          try {
+            await upsertInventoryItem(updated);
+          } catch (err) {
+            updateVaiInfo(vai.maVT, { tonKho: prevTonKho }, { skipRemoteSync: true });
+            toast.error(`Chưa lưu được tồn kho lên Supabase: ${getErrorMessage(err)}`);
+            return;
+          }
+        }
+        await themGiaoDich({
+          ngay: today,
+          loai: "NHAP",
+          loaiKho: "vai",
+          maVT: vai.maVT,
+          tenVT: vai.tenVT,
+          soLuong: kg,
+          donVi: "kg",
+          donGia,
+          thanhTien: Math.round(kg * donGia),
+          nguonNhap: "Nhập trước khi nhuộm về",
+          nguoiThucHien,
+          ghiChu: noteText,
+        });
+        const nextKg = Math.round(((existing?.kg || 0) + kg) * 100) / 100;
+        saveNhapTruocMap({
+          ...nhapTruocMap,
+          [vai.maVT]: {
+            kg: nextKg,
+            loId: nhapTruocLoId.trim() || existing?.loId,
+            ghiChu: noteText,
+            at: new Date().toISOString(),
+            by: nguoiThucHien,
+          },
+        });
+        toast.success(`Đã nhập trước +${kg.toLocaleString("vi-VN")}kg cho ${vai.maVT} (${vai.mauSac || vai.tenVT})`);
+      } else {
+        const nextTonKho = Math.max(0, Math.round((prevTonKho - kg) * 100) / 100);
+        updateVaiInfo(vai.maVT, { tonKho: nextTonKho });
+        const updated = getInventoryByMaVT(vai.maVT);
+        if (updated) {
+          try {
+            await upsertInventoryItem(updated);
+          } catch (err) {
+            updateVaiInfo(vai.maVT, { tonKho: prevTonKho }, { skipRemoteSync: true });
+            toast.error(`Chưa lưu được tồn kho lên Supabase: ${getErrorMessage(err)}`);
+            return;
+          }
+        }
+        await themGiaoDich({
+          ngay: today,
+          loai: "XUAT",
+          loaiKho: "vai",
+          maVT: vai.maVT,
+          tenVT: vai.tenVT,
+          soLuong: kg,
+          donVi: "kg",
+          donGia,
+          thanhTien: Math.round(kg * donGia),
+          nguonNhap: "Trả lại hàng nhập trước",
+          nguoiThucHien,
+          ghiChu: noteText,
+        });
+        const remain = Math.round(((existing?.kg || kg) - kg) * 100) / 100;
+        const nextMap = { ...nhapTruocMap };
+        if (remain <= 0.01) {
+          delete nextMap[vai.maVT];
+        } else {
+          nextMap[vai.maVT] = {
+            ...(existing || { at: new Date().toISOString(), by: nguoiThucHien }),
+            kg: remain,
+            ghiChu: noteText,
+            at: new Date().toISOString(),
+            by: nguoiThucHien,
+          };
+        }
+        saveNhapTruocMap(nextMap);
+        toast.success(`Đã trả lại -${kg.toLocaleString("vi-VN")}kg hàng nhập trước cho ${vai.maVT} (${vai.mauSac || vai.tenVT})`);
+      }
+      refresh();
+      setNhapTruocModal(null);
+    } finally {
+      setNhapTruocSaving(false);
+    }
   };
 
   // Báo cáo theo LSX
@@ -1164,6 +1345,14 @@ export default function KhoVaiPage() {
                                   <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">
                                     ≈ {(v.tonKho / 20).toFixed(1)} cây · {(v.tonKho * 2).toFixed(0)}m
                                   </span>
+                                  {nhapTruocMap[v.maVT]?.kg > 0 && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold whitespace-nowrap"
+                                      title={`Đang nhập trước ${nhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg chờ lô nhuộm về`}
+                                    >
+                                      Ứng trước: +{nhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")} kg
+                                    </span>
+                                  )}
                                 </div>
                               </td>
 
@@ -1192,6 +1381,28 @@ export default function KhoVaiPage() {
                               {/* Thao tác (CỐ ĐỊNH PHẢI - KHÔNG BAO GIỜ BỊ CHE KHUẤT) */}
                               <td className="py-2.5 px-3 text-center whitespace-nowrap sticky right-0 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800 z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
                                 <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                  {nhapTruocMap[v.maVT]?.kg > 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openNhapTruocModal("tra", v)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm transition hover:scale-105 cursor-pointer whitespace-nowrap shrink-0"
+                                      title={`Đã nhập trước ${nhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg — bấm để trả lại khi lô nhuộm đã nhập kho`}
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" />
+                                      <span>Trả lại ({nhapTruocMap[v.maVT].kg}kg)</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => openNhapTruocModal("nhap", v)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs flex items-center gap-1 shadow-sm transition hover:scale-105 cursor-pointer whitespace-nowrap shrink-0"
+                                      title="Nhập trước số lượng vải khi lô nhuộm chưa về kho"
+                                    >
+                                      <ArrowDownToLine className="w-3.5 h-3.5 stroke-[2.2]" />
+                                      <span>Nhập trước</span>
+                                    </button>
+                                  )}
+
                                   <button
                                     type="button"
                                     onClick={() => handleNhapKho(v.maVT)}
@@ -1380,7 +1591,26 @@ export default function KhoVaiPage() {
                       </div>
 
                       {/* Footer Actions — chỉ nhập số lượng (đơn giá chốt ở tab Danh mục vải) */}
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-1.5">
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-1.5">
+                        {nhapTruocMap[v.maVT]?.kg > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => openNhapTruocModal("tra", v)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center gap-1 transition cursor-pointer"
+                            title="Trả lại số lượng đã nhập trước"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Trả lại ({nhapTruocMap[v.maVT].kg}kg)
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openNhapTruocModal("nhap", v)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs flex items-center gap-1 transition cursor-pointer"
+                            title="Nhập trước khi lô nhuộm chưa về"
+                          >
+                            <ArrowDownToLine className="w-3 h-3" /> Nhập trước
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setDeletingVai(v)}
@@ -1601,6 +1831,9 @@ export default function KhoVaiPage() {
         {tab === "doinhapkho" && (
           <LoVaiDoiNhapKhoTab
             inventory={inventory}
+            nhapTruocMap={nhapTruocMap}
+            onOpenNhapTruoc={(vai, loId, defaultKg) => openNhapTruocModal("nhap", vai, { loId, defaultKg })}
+            onOpenTraLai={(vai, loId, defaultKg) => openNhapTruocModal("tra", vai, { loId, defaultKg })}
             onNhapKho={(maVT, loId) => handleNhapKho(maVT, loId)}
             onApplyGiaVon={(maVT, donGia) => {
               setInventory((prev) => prev.map((v) => (v.maVT === maVT ? { ...v, donGia } : v)));
@@ -2499,6 +2732,154 @@ export default function KhoVaiPage() {
                 </button>
               </div>
             </div>
+          )}
+        </ResponsiveModal>
+
+        {/* Modal Nhập trước / Trả lại hàng nhập trước */}
+        <ResponsiveModal
+          open={Boolean(nhapTruocModal)}
+          onClose={() => !nhapTruocSaving && setNhapTruocModal(null)}
+          maxWidth="md"
+          className="bg-white dark:bg-[#1C2128] overflow-hidden"
+        >
+          {nhapTruocModal && (
+            <form onSubmit={handleSubmitNhapTruocModal} className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                      nhapTruocModal.mode === "nhap"
+                        ? "bg-amber-50 border-amber-200 text-amber-700"
+                        : "bg-orange-50 border-orange-200 text-orange-700"
+                    }`}
+                  >
+                    {nhapTruocModal.mode === "nhap" ? (
+                      <ArrowDownToLine className="w-5 h-5" />
+                    ) : (
+                      <RotateCcw className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      {nhapTruocModal.mode === "nhap"
+                        ? "Nhập trước khi nhuộm về"
+                        : "Trả lại hàng đã nhập trước"}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Mã <span className="font-mono font-bold text-slate-700">{nhapTruocModal.vai.maVT}</span> ·{" "}
+                      <span className="font-semibold">{nhapTruocModal.vai.mauSac || nhapTruocModal.vai.tenVT}</span> · Tồn hiện tại:{" "}
+                      <span className="font-mono font-bold text-teal-700">
+                        {Number(nhapTruocModal.vai.tonKho || 0).toLocaleString("vi-VN")} kg
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={nhapTruocSaving}
+                  onClick={() => setNhapTruocModal(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {nhapTruocModal.mode === "tra" && nhapTruocMap[nhapTruocModal.vai.maVT] && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                  Đang ghi nhận nhập trước:{" "}
+                  <span className="font-mono font-extrabold">
+                    +{nhapTruocMap[nhapTruocModal.vai.maVT].kg.toLocaleString("vi-VN")} kg
+                  </span>
+                  {nhapTruocMap[nhapTruocModal.vai.maVT].loId
+                    ? ` (Lô ${nhapTruocMap[nhapTruocModal.vai.maVT].loId})`
+                    : ""}
+                  . Khi trả lại, hệ thống sẽ trừ đúng số kg này khỏi tồn kho để không bị cộng trùng.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    {nhapTruocModal.mode === "nhap" ? "Số lượng nhập trước (kg) *" : "Số lượng trả lại (kg) *"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    required
+                    value={nhapTruocKg}
+                    onChange={(e) => setNhapTruocKg(e.target.value)}
+                    placeholder="VD: 200"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                  {Number(nhapTruocKg) > 0 && (
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      ≈ {(Number(nhapTruocKg) / 20).toFixed(1)} cây · {(Number(nhapTruocKg) * 2).toFixed(0)} m
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Mã lô nhuộm (tuỳ chọn)
+                  </label>
+                  <input
+                    type="text"
+                    value={nhapTruocLoId}
+                    onChange={(e) => setNhapTruocLoId(e.target.value)}
+                    placeholder="VD: IDLSXV-202612..."
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Ghi chú
+                </label>
+                <input
+                  type="text"
+                  value={nhapTruocGhiChu}
+                  onChange={(e) => setNhapTruocGhiChu(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={nhapTruocSaving}
+                  onClick={() => setNhapTruocModal(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={nhapTruocSaving}
+                  className={`px-4 py-2 rounded-xl text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60 ${
+                    nhapTruocModal.mode === "nhap"
+                      ? "bg-amber-600 hover:bg-amber-700"
+                      : "bg-orange-600 hover:bg-orange-700"
+                  }`}
+                >
+                  {nhapTruocSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : nhapTruocModal.mode === "nhap" ? (
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {nhapTruocSaving
+                      ? "Đang lưu..."
+                      : nhapTruocModal.mode === "nhap"
+                      ? "Xác nhận nhập trước"
+                      : "Xác nhận trả lại"}
+                  </span>
+                </button>
+              </div>
+            </form>
           )}
         </ResponsiveModal>
 
@@ -3590,10 +3971,16 @@ function Stat({ icon, label, value, color }: { icon: React.ReactNode; label: str
 
 function LoVaiDoiNhapKhoTab({
   inventory,
+  nhapTruocMap = {},
+  onOpenNhapTruoc,
+  onOpenTraLai,
   onNhapKho,
   onApplyGiaVon,
 }: {
   inventory: KhoVai[];
+  nhapTruocMap?: Record<string, NhapTruocVaiInfo>;
+  onOpenNhapTruoc?: (vai: KhoVai, loId?: string, defaultKg?: number) => void;
+  onOpenTraLai?: (vai: KhoVai, loId?: string, defaultKg?: number) => void;
   onNhapKho: (maVT: string, loId?: string) => void;
   onApplyGiaVon?: (maVT: string, donGia: number) => void;
 }) {
@@ -3833,6 +4220,7 @@ function LoVaiDoiNhapKhoTab({
                 const giaVonTP = Number(d?.giaVonVaiTP) || Number(r.gia_von_vai) || 0;
                 const hhNhuom = d?.hhNhuomPt != null ? Number(d.hhNhuomPt) : null;
                 const matched = findMatchingVai(r.mau_nhuom);
+                const preInfo = matched ? nhapTruocMap[matched.maVT] : undefined;
                 const applied = appliedMap[r.id];
                 return (
                   <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
@@ -3968,6 +4356,17 @@ function LoVaiDoiNhapKhoTab({
                               </button>
                             )
                           )}
+                          {preInfo && preInfo.kg > 0 && onOpenTraLai && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenTraLai(matched, r.id, preInfo.kg)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                              title={`Trả lại ${preInfo.kg}kg đã nhập trước`}
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Trả lại ({preInfo.kg}kg)
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onNhapKho(matched.maVT, r.id)}
@@ -3977,6 +4376,32 @@ function LoVaiDoiNhapKhoTab({
                             <ArrowDownToLine className="w-3 h-3" />
                             Nhập kho
                           </button>
+                        </div>
+                      ) : !isDone && matched ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          {preInfo && preInfo.kg > 0 && onOpenTraLai ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenTraLai(matched, r.id, preInfo.kg)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                              title={`Trả lại ${preInfo.kg}kg đã nhập trước`}
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Trả lại ({preInfo.kg}kg)
+                            </button>
+                          ) : onOpenNhapTruoc ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenNhapTruoc(matched, r.id, Number(r.so_kg_det_thuc_te || 0))}
+                              className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                              title={`Nhập trước số lượng từ lô ${r.id} khi nhuộm chưa về`}
+                            >
+                              <ArrowDownToLine className="w-3 h-3" />
+                              Nhập trước
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )}
                         </div>
                       ) : isDone && !matched ? (
                         <span className="text-[11px] text-amber-600 font-semibold">Chưa khớp mã vải</span>
