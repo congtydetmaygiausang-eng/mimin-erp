@@ -44,6 +44,7 @@ import {
 } from "@/lib/doi-soat-gia-cong-export";
 import {
   OrderAuditBadges,
+  OrderMobileCardList,
   OrderQtyMilestones,
   OrderThumbButton,
   STAGE_BADGE_STYLE,
@@ -215,15 +216,15 @@ export function WorkshopDetailModal({
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 bg-black/60 backdrop-blur-xs animate-fade-in overflow-y-auto"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/60 backdrop-blur-xs animate-fade-in"
         onClick={onClose}
       >
         <div
-          className="bg-white dark:bg-slate-900 rounded-2xl max-w-6xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto"
+          className="bg-white dark:bg-slate-900 rounded-none sm:rounded-2xl max-w-6xl w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col shadow-2xl border-0 sm:border border-slate-200 dark:border-slate-800 overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="bg-gradient-to-r from-teal-950 via-teal-900 to-slate-900 text-white p-4 sm:p-5 flex items-start justify-between gap-4 shrink-0">
+          <div className="bg-gradient-to-r from-teal-950 via-teal-900 to-slate-900 text-white p-3.5 sm:p-5 flex items-start justify-between gap-3 sm:gap-4 shrink-0">
             <div className="space-y-1.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-500/20 text-teal-200 border border-teal-400/30 font-mono">
@@ -269,13 +270,13 @@ export function WorkshopDetailModal({
                   <button
                     type="button"
                     onClick={handleCopyBank}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-teal-100 transition cursor-pointer"
+                    className="inline-flex items-center flex-wrap gap-1.5 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-teal-100 transition cursor-pointer max-w-full text-left"
                     title="Copy STK để chuyển khoản ngày 10"
                   >
-                    <CreditCard className="w-3.5 h-3.5" />
-                    <span className="font-mono font-bold">{workshop.soTaiKhoan || "—"}</span>
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <span className="font-mono font-bold break-all">{workshop.soTaiKhoan || "—"}</span>
                     <span>{workshop.nganHang ? `· ${workshop.nganHang}` : ""}</span>
-                    <Copy className="w-3 h-3 opacity-80" />
+                    <Copy className="w-3 h-3 opacity-80 shrink-0" />
                   </button>
                 )}
               </div>
@@ -283,7 +284,7 @@ export function WorkshopDetailModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer shrink-0"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer shrink-0"
               aria-label="Đóng"
             >
               <X className="w-5 h-5" />
@@ -291,14 +292,14 @@ export function WorkshopDetailModal({
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 space-y-4 sm:space-y-5">
             {/* 4 KPI cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
-                  Tổng mã lệnh cắt ({period.labelThang})
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+              <div className="p-2.5 sm:p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 min-w-0">
+                <div className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                  Tổng mã lệnh ({period.labelThang})
                 </div>
-                <div className="text-2xl font-black font-mono text-slate-900 dark:text-white mt-1">
+                <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 dark:text-white mt-1 leading-tight">
                   {workshop.tongMaLenhTrongThang}
                   <span className="text-xs font-bold text-slate-500 ml-1">mã</span>
                 </div>
@@ -313,11 +314,11 @@ export function WorkshopDetailModal({
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
-                <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wide">
-                  Công nợ chốt (Đóng gói NK)
+              <div className="p-2.5 sm:p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 min-w-0">
+                <div className="text-[10.5px] sm:text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wide">
+                  Công nợ chốt (ĐG NK)
                 </div>
-                <div className="text-xl sm:text-2xl font-black font-mono text-emerald-700 dark:text-emerald-400 mt-1 truncate">
+                <div className="text-[15px] sm:text-xl font-black font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-1 break-words leading-tight">
                   {formatVND(workshop.tongTienChot)}
                 </div>
                 <div className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 mt-1 font-mono">
@@ -325,14 +326,14 @@ export function WorkshopDetailModal({
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800">
-                <div className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 uppercase tracking-wide">
+              <div className="p-2.5 sm:p-3.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 min-w-0">
+                <div className="text-[10.5px] sm:text-[11px] font-semibold text-sky-700 dark:text-sky-300 uppercase tracking-wide">
                   Điều chỉnh &amp; Tạm ứng
                 </div>
-                <div className="text-lg sm:text-xl font-black font-mono text-sky-700 dark:text-sky-400 mt-1 truncate">
+                <div className="text-[15px] sm:text-xl font-black font-mono tabular-nums text-sky-700 dark:text-sky-400 mt-1 break-words leading-tight">
                   − {formatVND(workshop.daTamUngTrongKy)}
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 font-mono">
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 font-mono break-words">
                   {workshop.dsTamUng.length} phiếu TƯ
                   {workshop.tongDieuChinhNet !== 0 && (
                     <span
@@ -347,27 +348,27 @@ export function WorkshopDetailModal({
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-teal-50 dark:bg-teal-950/40 border-2 border-teal-500/60">
-                <div className="text-[11px] font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wide">
-                  Còn phát lương {period.ngayPhatLuongLabel}
+              <div className="p-2.5 sm:p-3.5 rounded-xl bg-teal-50 dark:bg-teal-950/40 border-2 border-teal-500/60 min-w-0">
+                <div className="text-[10.5px] sm:text-[11px] font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wide">
+                  Còn trả {period.ngayPhatLuongLabel}
                 </div>
-                <div className="text-xl sm:text-2xl font-black font-mono text-teal-800 dark:text-teal-200 mt-1 truncate">
+                <div className="text-[15px] sm:text-xl font-black font-mono tabular-nums text-teal-800 dark:text-teal-200 mt-1 break-words leading-tight">
                   {formatVND(workshop.conPhaiTraNgay10)}
                 </div>
-                <div className="text-[11px] text-teal-700/80 dark:text-teal-300/80 mt-1">
+                <div className="text-[10.5px] sm:text-[11px] text-teal-700/80 dark:text-teal-300/80 mt-1">
                   {workshop.soDuChuyenKySau > 0 ? (
                     <span className="font-bold text-amber-700 dark:text-amber-300">
                       Dư ứng chuyển kỳ sau: {formatVND(workshop.soDuChuyenKySau)}
                     </span>
                   ) : (
-                    "= Chốt kỳ ± Điều chỉnh − Tạm ứng"
+                    "= Chốt kỳ ± ĐC − Tạm ứng"
                   )}
                 </div>
               </div>
             </div>
 
             {/* Subtotal bar by stage */}
-            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-xs">
+            <div className="tab-scroll-mobile sm:flex-wrap items-center gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs">
               <span className="font-bold text-slate-600 dark:text-slate-300 uppercase text-[11px] mr-1">
                 Cơ cấu chốt kỳ:
               </span>
@@ -406,7 +407,14 @@ export function WorkshopDetailModal({
               </div>
 
               <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900 overflow-hidden">
-                <div className="overflow-x-auto">
+                <div className="block md:hidden">
+                  <OrderMobileCardList
+                    lines={workshop.linesDaChot}
+                    emptyMessage={`Chưa có mã lệnh cắt nào hoàn thành đóng gói nhập kho trong ${period.labelThang}.`}
+                    onZoomImage={(payload) => setZoomImage(payload)}
+                  />
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full min-w-[940px] text-left text-xs">
                     <thead className="bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border-b border-emerald-200/70 dark:border-emerald-900 text-[11px] font-bold uppercase tracking-wider">
                       <tr>
@@ -596,7 +604,14 @@ export function WorkshopDetailModal({
                 </div>
               ) : (
                 <div className="rounded-xl border border-amber-200/80 dark:border-amber-900 overflow-hidden">
-                  <div className="overflow-x-auto">
+                  <div className="block md:hidden">
+                    <OrderMobileCardList
+                      lines={workshop.linesChuaChot}
+                      emptyMessage="Không có mã lệnh cắt nào đang chờ giao / chưa đóng gói nhập kho."
+                      onZoomImage={(payload) => setZoomImage(payload)}
+                    />
+                  </div>
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full min-w-[900px] text-left text-xs">
                       <thead className="bg-amber-50/90 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-b border-amber-200/70 dark:border-amber-900 text-[11px] font-bold uppercase tracking-wider">
                         <tr>
@@ -787,7 +802,7 @@ export function WorkshopDetailModal({
                     <select
                       value={adjNhom}
                       onChange={(e) => setAdjNhom(e.target.value as AdjustmentCategory)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                     >
                       {ADJUSTMENT_CATEGORIES.map((cat) => (
                         <option key={cat} value={cat}>
@@ -801,13 +816,13 @@ export function WorkshopDetailModal({
                       value={adjSoTien}
                       onChange={(e) => setAdjSoTien(e.target.value)}
                       placeholder="Số tiền (VNĐ) *"
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
                     />
                     <input
                       type="date"
                       value={adjNgay}
                       onChange={(e) => setAdjNgay(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
                     />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -816,28 +831,28 @@ export function WorkshopDetailModal({
                       value={adjLyDo}
                       onChange={(e) => setAdjLyDo(e.target.value)}
                       placeholder="Lý do chi tiết (VD: Đền 5 áo rách vải, ship hộ...) *"
-                      className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="min-h-[40px] sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
                     <input
                       type="text"
                       value={adjMaLC}
                       onChange={(e) => setAdjMaLC(e.target.value)}
                       placeholder="Mã lệnh liên quan (tùy chọn)"
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
                     />
                   </div>
-                  <div className="flex justify-end gap-2">
+                  <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setShowAdjForm(false)}
-                      className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
                       disabled={savingAdj}
-                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-60"
                     >
                       {savingAdj ? "Đang lưu..." : "Lưu điều chỉnh"}
                     </button>
@@ -851,6 +866,65 @@ export function WorkshopDetailModal({
                 </div>
               ) : (
                 <div className="rounded-xl border border-indigo-200 dark:border-indigo-900 overflow-hidden">
+                  <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                    {workshop.dsDieuChinh.map((adj) => (
+                      <div key={adj.id} className="p-3 flex items-start justify-between gap-2.5 text-xs">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                adj.loai === "cong"
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                  : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                              }`}
+                            >
+                              {adj.loai === "cong" ? "+ Cộng thêm" : "− Khấu trừ"}
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              {ADJUSTMENT_CATEGORY_LABELS[adj.nhom] || adj.nhom}
+                            </span>
+                            <span className="text-[10.5px] font-mono text-slate-400">
+                              {formatOrderDateVN(adj.ngay)}
+                            </span>
+                          </div>
+                          <div className="text-slate-800 dark:text-slate-100 font-medium break-words">
+                            {adj.lyDo}
+                            {adj.maLenhCat && (
+                              <span className="ml-1.5 font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                {adj.maLenhCat}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className={`font-mono font-black text-sm ${
+                              adj.loai === "cong"
+                                ? "text-emerald-700 dark:text-emerald-400"
+                                : "text-rose-700 dark:text-rose-400"
+                            }`}
+                          >
+                            {adj.loai === "cong" ? "+" : "−"} {formatVND(adj.soTien)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={deletingAdjId === adj.id}
+                          onClick={async () => {
+                            setDeletingAdjId(adj.id);
+                            try {
+                              await onDeleteAdjustment(adj.id);
+                            } finally {
+                              setDeletingAdjId(null);
+                            }
+                          }}
+                          title="Xóa khoản điều chỉnh này"
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-indigo-50 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 border-b border-indigo-200 dark:border-indigo-900 text-[11px] font-bold uppercase">
                       <tr>
@@ -919,6 +993,7 @@ export function WorkshopDetailModal({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -952,18 +1027,18 @@ export function WorkshopDetailModal({
                       value={advSoTien}
                       onChange={(e) => setAdvSoTien(e.target.value)}
                       placeholder="Số tiền tạm ứng (VNĐ) *"
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
                     />
                     <input
                       type="date"
                       value={advNgay}
                       onChange={(e) => setAdvNgay(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
                     />
                     <select
                       value={advHinhThuc}
                       onChange={(e) => setAdvHinhThuc(e.target.value as "chuyen_khoan" | "tien_mat")}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                     >
                       <option value="chuyen_khoan">Chuyển khoản</option>
                       <option value="tien_mat">Tiền mặt</option>
@@ -973,7 +1048,7 @@ export function WorkshopDetailModal({
                       value={advMaLC}
                       onChange={(e) => setAdvMaLC(e.target.value)}
                       placeholder="Mã lệnh cắt (tùy chọn)"
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
                     />
                   </div>
                   <input
@@ -981,20 +1056,20 @@ export function WorkshopDetailModal({
                     value={advNoiDung}
                     onChange={(e) => setAdvNoiDung(e.target.value)}
                     placeholder={`Nội dung (tự động gắn ${workshop.maXuong} - ${workshop.tenXuong} vào Sổ quỹ Thu Chi)`}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    className="min-h-[40px] w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                   />
-                  <div className="flex justify-end gap-2">
+                  <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setShowAdvForm(false)}
-                      className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
                     >
                       Hủy
                     </button>
                     <button
                       type="submit"
                       disabled={savingAdv}
-                      className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer disabled:opacity-60"
                     >
                       {savingAdv ? "Đang tạo..." : "Lưu vào Sổ quỹ Thu Chi"}
                     </button>
@@ -1056,6 +1131,29 @@ export function WorkshopDetailModal({
                 </div>
               ) : (
                 <div className="rounded-xl border border-sky-200 dark:border-sky-900 overflow-hidden">
+                  <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                    {workshop.dsTamUng.map((tu) => (
+                      <div key={tu.id} className="p-3 space-y-1 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono font-bold text-slate-800 dark:text-slate-100 truncate">
+                              {tu.id}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                              {formatOrderDateVN(tu.ngay)}
+                            </span>
+                          </div>
+                          <span className="font-mono font-black text-sky-700 dark:text-sky-400 shrink-0">
+                            {formatVND(tu.soTien)}
+                          </span>
+                        </div>
+                        <div className="text-slate-700 dark:text-slate-300 break-words">
+                          {tu.noiDung || tu.nguoiNhan || "Tạm ứng gia công"}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-200 border-b border-sky-200 dark:border-sky-900 text-[11px] font-bold uppercase">
                       <tr>
@@ -1084,37 +1182,38 @@ export function WorkshopDetailModal({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
             </div>
           </div>
 
           {/* Footer */}
-          <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="text-[11px] text-slate-500">
+          <div className="p-3 sm:p-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
+            <div className="hidden sm:block text-[11px] text-slate-500">
               Quy định: Chỉ chốt công khi hàng đã về công ty &amp; hoàn thành <b>Đóng gói / Nhập kho</b> · Phát lương ngày <b>{period.ngayPhatLuongLabel}</b>{lastSyncedLabel ? <> · Dữ liệu đồng bộ lúc <b className="font-mono">{lastSyncedLabel}</b></> : null}.
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={handlePrint}
-                className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] justify-center px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Printer className="w-4 h-4 text-teal-600" />
-                <span>In phiếu đối soát A4</span>
+                <Printer className="w-4 h-4 text-teal-600 shrink-0" />
+                <span>In A4</span>
               </button>
               <button
                 type="button"
                 onClick={handleExport}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] justify-center px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                <span>Xuất Excel xưởng này</span>
+                <Download className="w-4 h-4 shrink-0" />
+                <span>Xuất Excel</span>
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white text-xs font-bold cursor-pointer"
+                className="col-span-2 sm:col-span-1 min-h-[40px] justify-center px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white text-xs font-bold cursor-pointer"
               >
                 Đóng
               </button>

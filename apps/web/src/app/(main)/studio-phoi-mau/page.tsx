@@ -1,0 +1,1545 @@
+"use client";
+
+// ============ STUDIO PHỐI MÀU KHO VẢI (TÁCH LỚP 2.5D & SVG CORELDRAW) ============
+// 100% client-side (Static Export compatible):
+// - Tự động tách nền (Border-seeded CIELAB + Sobel Edge Barrier)
+// - Tự động tách Layer chi tiết (K-Means++ CIELAB) + Chọn 1 chạm + Cọ tinh chỉnh
+// - Đổi màu 2.5D giữ nguyên nếp vải, ánh sáng, gân bo từ bảng màu Kho Vải MIMIN ERP
+// - Xuất ảnh Studio ghép 4 màu (2000×2000 PNG) + Bảng kê kho vải + File SVG CorelDRAW
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
+import {
+  Upload,
+  Paintbrush,
+  Layers,
+  Lock,
+  Unlock,
+  Eye,
+  EyeOff,
+  Plus,
+  Trash2,
+  Search,
+  X,
+  RefreshCw,
+  Save,
+  FolderOpen,
+  Download,
+  SlidersHorizontal,
+  Sparkles,
+  Check,
+  RotateCcw,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { KhoVai } from "@/lib/data/real-data";
+import {
+  getAllInventory,
+  subscribeInventoryChanges,
+  syncInventoryWithSupabase,
+} from "@/lib/inventory-engine";
+import {
+  buildStudioFabricCatalog,
+  readCustomFabricHexOverrides,
+  saveCustomFabricHexOverride,
+  type StudioFabricSwatch,
+} from "@/lib/fabric-color-palette";
+import {
+  applyBrushToLayerMap,
+  applyMaskToLayerMap,
+  autoDetectGarmentLayers,
+  magicSelectRegion,
+  recolorGarment25D,
+  recountLayerPixels,
+  refineBackgroundFlood,
+  removeBackgroundSmart,
+  type ColorwaySlot,
+  type FabricWeaveType,
+  type GarmentLayer,
+} from "@/lib/studio-phoi-mau-engine";
+import {
+  StudioCanvasEditor,
+  type StudioToolMode,
+} from "./components/StudioCanvasEditor";
+import { FourColorwayStudioPanel } from "./components/FourColorwayStudioPanel";
+
+const MAX_WORKING_SIZE = 720;
+const MASTER_TEMPLATE_STORAGE_KEY = "mimin_studio_master_templates_v1";
+
+interface SnapshotState {
+  fgMask: Uint8Array;
+  layerMap: Int16Array;
+  layers: GarmentLayer[];
+}
+
+interface SavedTemplateMeta {
+  id: string;
+  name: string;
+  savedAt: string;
+  width: number;
+  height: number;
+  layerCount: number;
+  sourceDataUrl: string;
+  fgMaskRle: number[];
+  layerMapRle: number[];
+  layers: GarmentLayer[];
+}
+
+function encodeRle(arr: ArrayLike<number>): number[] {
+  const out: number[] = [];
+  if (arr.length === 0) return out;
+  let val = arr[0];
+  let run = 1;
+  for (let i = 1; i < arr.length; i++) {
+    if (arr[i] === val) {
+      run++;
+    } else {
+      out.push(val, run);
+      val = arr[i];
+      run = 1;
+    }
+  }
+  out.push(val, run);
+  return out;
+}
+
+function decodeRleUint8(rle: number[], expectedLen: number): Uint8Array {
+  const out = new Uint8Array(expectedLen);
+  let pos = 0;
+  for (let i = 0; i < rle.length - 1; i += 2) {
+    const val = rle[i];
+    const run = rle[i + 1];
+    for (let k = 0; k < run && pos < expectedLen; k++) {
+      out[pos++] = val;
+    }
+  }
+  return out;
+}
+
+function decodeRleInt16(rle: number[], expectedLen: number): Int16Array {
+  const out = new Int16Array(expectedLen);
+  let pos = 0;
+  for (let i = 0; i < rle.length - 1; i += 2) {
+    const val = rle[i];
+    const run = rle[i + 1];
+    for (let k = 0; k < run && pos < expectedLen; k++) {
+      out[pos++] = val;
+    }
+  }
+  return out;
+}
+
+function createInitialColorways(): ColorwaySlot[] {
+  return [
+    { id: "cw-1", title: "Trắng", assignments: {} },
+    { id: "cw-2", title: "Gừng 040", assignments: {} },
+    { id: "cw-3", title: "Đen CM 030", assignments: {} },
+    { id: "cw-4", title: "Xanh đá 08", assignments: {} },
+  ];
+}
+
+function readImageToRgba(file: File): Promise<{
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+  dataUrl: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Không đọc được file ảnh."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Định dạng ảnh không hợp lệ."));
+      img.onload = () => {
+        const scale = Math.min(1, MAX_WORKING_SIZE / Math.max(img.width, img.height));
+        const width = Math.max(32, Math.round(img.width * scale));
+        const height = Math.max(32, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Trình duyệt không hỗ trợ Canvas 2D."));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const imgData = ctx.getImageData(0, 0, width, height);
+        resolve({
+          rgba: new Uint8ClampedArray(imgData.data),
+          width,
+          height,
+          dataUrl: canvas.toDataURL("image/png"),
+        });
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function readDataUrlToRgba(dataUrl: string): Promise<{
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+}> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error("Không tải được ảnh phôi đã lưu."));
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return reject(new Error("Không khởi tạo được Canvas."));
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, img.width, img.height);
+      resolve({
+        rgba: new Uint8ClampedArray(data.data),
+        width: img.width,
+        height: img.height,
+      });
+    };
+    img.src = dataUrl;
+  });
+}
+
+const WEAVE_OPTIONS: { key: FabricWeaveType; label: string }[] = [
+  { key: "none", label: "Mượt gốc" },
+  { key: "cotton", label: "Cotton" },
+  { key: "pique", label: "Cá sấu" },
+  { key: "poly", label: "Thun lạnh" },
+];
+
+export default function StudioPhoiMauPage() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Live Kho Vải inventory
+  const [inventory, setInventory] = useState<KhoVai[]>(() =>
+    typeof window !== "undefined" ? getAllInventory() : []
+  );
+  const [syncingKho, setSyncingKho] = useState(false);
+  const [customHexMap, setCustomHexMap] = useState<Record<string, string>>({});
+  const [onlyInStock, setOnlyInStock] = useState(false);
+  const [fabricSearch, setFabricSearch] = useState("");
+  const [editingHexCode, setEditingHexCode] = useState<string | null>(null);
+
+  // Image & segmentation state
+  const [sourceRgba, setSourceRgba] = useState<Uint8ClampedArray | null>(null);
+  const [sourceDataUrl, setSourceDataUrl] = useState<string>("");
+  const [imgSize, setImgSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const [fgMask, setFgMask] = useState<Uint8Array | null>(null);
+  const [layerMap, setLayerMap] = useState<Int16Array | null>(null);
+  const [layers, setLayers] = useState<GarmentLayer[]>([]);
+  const [activeLayerIndex, setActiveLayerIndex] = useState(0);
+  const [processing, setProcessing] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Segmentation tuning
+  const [removeBgEnabled, setRemoveBgEnabled] = useState(true);
+  const [bgTolerance, setBgTolerance] = useState(22);
+  const [maxClusters, setMaxClusters] = useState(4);
+
+  // Editor tool state
+  const [activeTool, setActiveTool] = useState<StudioToolMode>("wand");
+  const [wandTolerance, setWandTolerance] = useState(18);
+  const [wandContiguous, setWandContiguous] = useState(true);
+  const [brushRadius, setBrushRadius] = useState(14);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [showLayerOutline, setShowLayerOutline] = useState(true);
+
+  // History
+  const [undoStack, setUndoStack] = useState<SnapshotState[]>([]);
+  const [redoStack, setRedoStack] = useState<SnapshotState[]>([]);
+
+  // Recolor options & 4 colorways
+  const [shadingStrength, setShadingStrength] = useState(1.0);
+  const [weave, setWeave] = useState<FabricWeaveType>("none");
+  const [weaveIntensity, setWeaveIntensity] = useState(0.45);
+  const [colorways, setColorways] = useState<ColorwaySlot[]>(() => createInitialColorways());
+  const [activeColorwayIndex, setActiveColorwayIndex] = useState(0);
+  const [productCode, setProductCode] = useState("07");
+  const [brandName, setBrandName] = useState("POLOMIMIN");
+  const [exportBg, setExportBg] = useState<"white" | "transparent">("white");
+
+  // Saved templates
+  const [savedTemplates, setSavedTemplates] = useState<SavedTemplateMeta[]>([]);
+  const [templateName, setTemplateName] = useState("");
+  const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
+
+  useEffect(() => {
+    setCustomHexMap(readCustomFabricHexOverrides());
+    setInventory(getAllInventory());
+    const unsub = subscribeInventoryChanges(() => setInventory(getAllInventory()));
+    setSyncingKho(true);
+    void syncInventoryWithSupabase()
+      .then(() => setInventory(getAllInventory()))
+      .finally(() => setSyncingKho(false));
+
+    try {
+      const raw = window.localStorage.getItem(MASTER_TEMPLATE_STORAGE_KEY);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setSavedTemplates(parsed as SavedTemplateMeta[]);
+        }
+      }
+    } catch {
+      // ignore corrupted template storage
+    }
+    return () => unsub();
+  }, []);
+
+  const fabricCatalog = useMemo(
+    () => buildStudioFabricCatalog(inventory, customHexMap),
+    [inventory, customHexMap]
+  );
+
+  const fabricByCode = useMemo(() => {
+    const map = new Map<string, StudioFabricSwatch>();
+    for (const sw of fabricCatalog) {
+      map.set(sw.maMoi.toUpperCase(), sw);
+      map.set(sw.maVT.toUpperCase(), sw);
+    }
+    return map;
+  }, [fabricCatalog]);
+
+  const filteredFabrics = useMemo(() => {
+    const q = fabricSearch.trim().toLowerCase();
+    return fabricCatalog.filter((sw) => {
+      if (onlyInStock && sw.tonKho <= 0) return false;
+      if (!q) return true;
+      return (
+        sw.maMoi.toLowerCase().includes(q) ||
+        sw.maVT.toLowerCase().includes(q) ||
+        sw.tenChuan.toLowerCase().includes(q) ||
+        sw.mauSac.toLowerCase().includes(q)
+      );
+    });
+  }, [fabricCatalog, onlyInStock, fabricSearch]);
+
+  const resolveAssignmentSwatch = useCallback(
+    (codeOrHex: string | undefined): StudioFabricSwatch | undefined => {
+      if (!codeOrHex || codeOrHex.startsWith("#")) return undefined;
+      return fabricByCode.get(codeOrHex.trim().toUpperCase());
+    },
+    [fabricByCode]
+  );
+
+  const resolveAssignmentHex = useCallback(
+    (codeOrHex: string | undefined): string | undefined => {
+      if (!codeOrHex) return undefined;
+      if (/^#[0-9a-fA-F]{6}$/.test(codeOrHex)) return codeOrHex;
+      return fabricByCode.get(codeOrHex.trim().toUpperCase())?.hex;
+    },
+    [fabricByCode]
+  );
+
+  const pushSnapshot = useCallback(() => {
+    if (!fgMask || !layerMap) return;
+    setUndoStack((prev) => [
+      ...prev.slice(-14),
+      {
+        fgMask: new Uint8Array(fgMask),
+        layerMap: new Int16Array(layerMap),
+        layers: layers.map((l) => ({ ...l })),
+      },
+    ]);
+    setRedoStack([]);
+  }, [fgMask, layerMap, layers]);
+
+  const handleUndo = () => {
+    if (undoStack.length === 0 || !fgMask || !layerMap) return;
+    const prev = undoStack[undoStack.length - 1];
+    setRedoStack((r) => [
+      ...r,
+      { fgMask: new Uint8Array(fgMask), layerMap: new Int16Array(layerMap), layers: layers.map((l) => ({ ...l })) },
+    ]);
+    setUndoStack((u) => u.slice(0, -1));
+    setFgMask(prev.fgMask);
+    setLayerMap(prev.layerMap);
+    setLayers(prev.layers);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0 || !fgMask || !layerMap) return;
+    const next = redoStack[redoStack.length - 1];
+    setUndoStack((u) => [
+      ...u,
+      { fgMask: new Uint8Array(fgMask), layerMap: new Int16Array(layerMap), layers: layers.map((l) => ({ ...l })) },
+    ]);
+    setRedoStack((r) => r.slice(0, -1));
+    setFgMask(next.fgMask);
+    setLayerMap(next.layerMap);
+    setLayers(next.layers);
+  };
+
+  const runSegmentationPipeline = useCallback(
+    (
+      rgba: Uint8ClampedArray,
+      width: number,
+      height: number,
+      doRemoveBg: boolean,
+      tol: number,
+      clusters: number
+    ) => {
+      const nextFg = doRemoveBg
+        ? removeBackgroundSmart(rgba, width, height, { tolerance: tol, feather: true })
+        : new Uint8Array(width * height).fill(255);
+      const { layers: detected, layerMap: nextMap } = autoDetectGarmentLayers(
+        rgba,
+        nextFg,
+        width,
+        height,
+        { maxClusters: clusters }
+      );
+      setFgMask(nextFg);
+      setLayerMap(nextMap);
+      setLayers(detected);
+      setActiveLayerIndex(0);
+      setUndoStack([]);
+      setRedoStack([]);
+    },
+    []
+  );
+
+  const handleLoadFile = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith("image/")) {
+        toast.error("Vui lòng chọn file ảnh (JPG, PNG, WEBP).");
+        return;
+      }
+      setProcessing(true);
+      try {
+        const loaded = await readImageToRgba(file);
+        setSourceRgba(loaded.rgba);
+        setSourceDataUrl(loaded.dataUrl);
+        setImgSize({ width: loaded.width, height: loaded.height });
+        setShowOriginal(false);
+        runSegmentationPipeline(
+          loaded.rgba,
+          loaded.width,
+          loaded.height,
+          removeBgEnabled,
+          bgTolerance,
+          maxClusters
+        );
+        const autoName = file.name.replace(/\.[^.]+$/, "");
+        setTemplateName(autoName.slice(0, 32));
+        toast.success("Đã tách nền & phân lớp chi tiết tự động!");
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Không thể xử lý ảnh.");
+      } finally {
+        setProcessing(false);
+      }
+    },
+    [removeBgEnabled, bgTolerance, maxClusters, runSegmentationPipeline]
+  );
+
+  // Support Ctrl+V image paste directly on the page
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) {
+            void handleLoadFile(f);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [handleLoadFile]);
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) void handleLoadFile(f);
+  };
+
+  const handleRerunSegment = () => {
+    if (!sourceRgba || imgSize.width === 0) return;
+    setProcessing(true);
+    setTimeout(() => {
+      runSegmentationPipeline(
+        sourceRgba,
+        imgSize.width,
+        imgSize.height,
+        removeBgEnabled,
+        bgTolerance,
+        maxClusters
+      );
+      setProcessing(false);
+      toast.success("Đã chạy lại tách nền & phân lớp!");
+    }, 10);
+  };
+
+  // Interactive canvas actions
+  const handleCanvasClick = useCallback(
+    (x: number, y: number) => {
+      if (!sourceRgba || !fgMask || !layerMap || imgSize.width === 0) return;
+      const { width, height } = imgSize;
+
+      if (activeTool === "bg_erase" || activeTool === "bg_restore") {
+        pushSnapshot();
+        const nextFg = refineBackgroundFlood(
+          sourceRgba,
+          fgMask,
+          width,
+          height,
+          x,
+          y,
+          activeTool === "bg_erase" ? "erase" : "restore",
+          wandTolerance
+        );
+        const nextMap = new Int16Array(layerMap);
+        for (let i = 0; i < nextFg.length; i++) {
+          if (nextFg[i] < 40) nextMap[i] = -1;
+          else if (nextMap[i] === -1) nextMap[i] = 0;
+        }
+        setFgMask(nextFg);
+        setLayerMap(nextMap);
+        setLayers((prev) => recountLayerPixels(nextMap, prev));
+        return;
+      }
+
+      if (activeTool === "wand") {
+        if (activeLayerIndex < 0 || activeLayerIndex >= layers.length) return;
+        const sel = magicSelectRegion(sourceRgba, fgMask, width, height, x, y, {
+          tolerance: wandTolerance,
+          contiguous: wandContiguous,
+        });
+        let selectedCount = 0;
+        for (let i = 0; i < sel.length; i++) {
+          if (sel[i] > 0) selectedCount++;
+        }
+        if (selectedCount === 0) {
+          toast.info("Điểm chạm nằm ngoài vùng áo — hãy chọn lại hoặc dùng công cụ Khôi phục áo.");
+          return;
+        }
+        pushSnapshot();
+        const nextMap = applyMaskToLayerMap(layerMap, fgMask, sel, activeLayerIndex);
+        setLayerMap(nextMap);
+        setLayers((prev) => recountLayerPixels(nextMap, prev));
+        toast.success(
+          `Đã gán ${selectedCount.toLocaleString("vi-VN")} px vào "${layers[activeLayerIndex].name}"`
+        );
+      }
+    },
+    [
+      sourceRgba,
+      fgMask,
+      layerMap,
+      imgSize,
+      activeTool,
+      wandTolerance,
+      wandContiguous,
+      activeLayerIndex,
+      layers,
+      pushSnapshot,
+    ]
+  );
+
+  const handleBrushStroke = useCallback(
+    (points: { x: number; y: number }[]) => {
+      if (!fgMask || !layerMap || imgSize.width === 0 || points.length === 0) return;
+      const targetIdx = activeTool === "erase_to_body" ? 0 : activeLayerIndex;
+      if (targetIdx < 0 || targetIdx >= layers.length) return;
+      pushSnapshot();
+      let nextMap: Int16Array = new Int16Array(layerMap);
+      for (const pt of points) {
+        nextMap = applyBrushToLayerMap(
+          nextMap,
+          fgMask,
+          imgSize.width,
+          imgSize.height,
+          pt.x,
+          pt.y,
+          brushRadius,
+          targetIdx
+        );
+      }
+      setLayerMap(nextMap);
+      setLayers((prev) => recountLayerPixels(nextMap, prev));
+    },
+    [fgMask, layerMap, imgSize, activeTool, activeLayerIndex, layers.length, brushRadius, pushSnapshot]
+  );
+
+  // Layer actions
+  const handleAddLayer = () => {
+    const newId = `layer-custom-${Date.now()}`;
+    const newLayer: GarmentLayer = {
+      id: newId,
+      name: `Chi tiết #${layers.length + 1}`,
+      role: "custom",
+      locked: false,
+      visible: true,
+      previewColor: "#0F766E",
+      originalLab: [50, 0, 0],
+      pixelCount: 0,
+    };
+    setLayers((prev) => [...prev, newLayer]);
+    setActiveLayerIndex(layers.length);
+    toast.info(`Đã thêm "${newLayer.name}" — dùng Chọn 1 chạm hoặc Cọ để gán vùng.`);
+  };
+
+  const handleDeleteLayer = (idx: number) => {
+    if (idx === 0 || !layerMap) {
+      toast.warning("Không thể xóa Layer Thân & Tay (Vải chính).");
+      return;
+    }
+    pushSnapshot();
+    const removed = layers[idx];
+    const nextMap = new Int16Array(layerMap);
+    for (let i = 0; i < nextMap.length; i++) {
+      if (nextMap[i] === idx) nextMap[i] = 0;
+      else if (nextMap[i] > idx) nextMap[i] -= 1;
+    }
+    const nextLayers = recountLayerPixels(
+      nextMap,
+      layers.filter((_, i) => i !== idx)
+    );
+    setLayerMap(nextMap);
+    setLayers(nextLayers);
+    setActiveLayerIndex(Math.max(0, Math.min(activeLayerIndex, nextLayers.length - 1)));
+    setColorways((prev) =>
+      prev.map((cw) => {
+        const nextAssign = { ...cw.assignments };
+        delete nextAssign[removed.id];
+        return { ...cw, assignments: nextAssign };
+      })
+    );
+  };
+
+  const handleAssignFabric = (swatch: StudioFabricSwatch) => {
+    const activeLayer = layers[activeLayerIndex];
+    if (!activeLayer) return;
+    if (activeLayer.locked) {
+      toast.warning(`"${activeLayer.name}" đang khóa giữ gốc — bấm mở khóa để đổi màu.`);
+      return;
+    }
+    setColorways((prev) =>
+      prev.map((cw, idx) => {
+        if (idx !== activeColorwayIndex) return cw;
+        const nextTitle =
+          activeLayer.role === "body" ? swatch.tenChuan : cw.title;
+        return {
+          ...cw,
+          title: nextTitle,
+          assignments: {
+            ...cw.assignments,
+            [activeLayer.id]: swatch.maMoi,
+          },
+        };
+      })
+    );
+  };
+
+  const handleClearLayerAssignment = (layerId: string) => {
+    setColorways((prev) =>
+      prev.map((cw, idx) => {
+        if (idx !== activeColorwayIndex) return cw;
+        const nextAssign = { ...cw.assignments };
+        delete nextAssign[layerId];
+        return { ...cw, assignments: nextAssign };
+      })
+    );
+  };
+
+  const handleAutoPairContrasts = () => {
+    if (layers.length === 0) return;
+    const bodyLayer = layers[0];
+    const accents = layers.filter((l, i) => i > 0 && !l.locked);
+
+    const pickFirst = (codes: string[]) =>
+      codes.find((c) => fabricByCode.has(c)) || fabricCatalog[0]?.maMoi || "VAI-01";
+
+    const presets = [
+      { title: "Trắng", body: pickFirst(["VAI-01", "VAI-27"]), accent: pickFirst(["VAI-12", "VAI-13"]) },
+      { title: "Gừng 040", body: pickFirst(["VAI-04", "VAI-03"]), accent: pickFirst(["VAI-13", "VAI-12"]) },
+      { title: "Đen CM 030", body: pickFirst(["VAI-13", "VAI-14"]), accent: pickFirst(["VAI-01", "VAI-03"]) },
+      { title: "Xanh đá 08", body: pickFirst(["VAI-16", "VAI-11"]), accent: pickFirst(["VAI-12", "VAI-01"]) },
+    ];
+
+    setColorways(
+      presets.map((p, idx) => {
+        const assign: Record<string, string> = { [bodyLayer.id]: p.body };
+        accents.forEach((a) => {
+          assign[a.id] = p.accent;
+        });
+        return { id: `cw-${idx + 1}`, title: p.title, assignments: assign };
+      })
+    );
+    toast.success("Đã tự gợi ý phối tương phản Bo/Sọc từ Kho Vải cho 4 áo!");
+  };
+
+  // Active canvas rendered pixels
+  const renderedRgba = useMemo(() => {
+    if (!sourceRgba || !fgMask || !layerMap || imgSize.width === 0) {
+      return new Uint8ClampedArray(0);
+    }
+    const cw = colorways[activeColorwayIndex];
+    const hexMap: Record<string, string | null> = {};
+    if (cw) {
+      for (const layer of layers) {
+        hexMap[layer.id] = resolveAssignmentHex(cw.assignments[layer.id]) ?? null;
+      }
+    }
+    return recolorGarment25D(
+      sourceRgba,
+      fgMask,
+      layerMap,
+      layers,
+      hexMap,
+      imgSize.width,
+      imgSize.height,
+      {
+        shadingStrength,
+        weave,
+        weaveIntensity,
+        backgroundHex: exportBg === "white" ? "#FFFFFF" : null,
+      }
+    );
+  }, [
+    sourceRgba,
+    fgMask,
+    layerMap,
+    layers,
+    colorways,
+    activeColorwayIndex,
+    imgSize,
+    shadingStrength,
+    weave,
+    weaveIntensity,
+    exportBg,
+    resolveAssignmentHex,
+  ]);
+
+  // Save / Load Master Template
+  const handleSaveTemplateLocal = () => {
+    if (!sourceDataUrl || !fgMask || !layerMap || imgSize.width === 0) {
+      toast.warning("Chưa có ảnh phôi để lưu.");
+      return;
+    }
+    const tpl: SavedTemplateMeta = {
+      id: `tpl-${Date.now()}`,
+      name: templateName.trim() || `Phôi ${productCode || "mới"}`,
+      savedAt: new Date().toISOString(),
+      width: imgSize.width,
+      height: imgSize.height,
+      layerCount: layers.length,
+      sourceDataUrl,
+      fgMaskRle: encodeRle(fgMask),
+      layerMapRle: encodeRle(layerMap),
+      layers: layers.map((l) => ({ ...l })),
+    };
+
+    try {
+      const next = [tpl, ...savedTemplates].slice(0, 6);
+      window.localStorage.setItem(MASTER_TEMPLATE_STORAGE_KEY, JSON.stringify(next));
+      setSavedTemplates(next);
+      toast.success(`Đã lưu phôi tách lớp "${tpl.name}"!`);
+    } catch {
+      // Fallback: download JSON when localStorage is full
+      handleExportTemplateJson(tpl);
+      toast.info("Bộ nhớ trình duyệt đầy — em đã tải file phôi `.json` về máy cho anh!");
+    }
+  };
+
+  const handleExportTemplateJson = (override?: SavedTemplateMeta) => {
+    if (!sourceDataUrl || !fgMask || !layerMap || imgSize.width === 0) return;
+    const tpl: SavedTemplateMeta = override || {
+      id: `tpl-${Date.now()}`,
+      name: templateName.trim() || `Phôi ${productCode || "mới"}`,
+      savedAt: new Date().toISOString(),
+      width: imgSize.width,
+      height: imgSize.height,
+      layerCount: layers.length,
+      sourceDataUrl,
+      fgMaskRle: encodeRle(fgMask),
+      layerMapRle: encodeRle(layerMap),
+      layers: layers.map((l) => ({ ...l })),
+    };
+    const blob = new Blob([JSON.stringify(tpl)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `phoi-${(productCode || "ao").replace(/\s+/g, "-")}.mimin.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const applySavedTemplate = async (tpl: SavedTemplateMeta) => {
+    setProcessing(true);
+    try {
+      const loaded = await readDataUrlToRgba(tpl.sourceDataUrl);
+      const len = loaded.width * loaded.height;
+      setSourceRgba(loaded.rgba);
+      setSourceDataUrl(tpl.sourceDataUrl);
+      setImgSize({ width: loaded.width, height: loaded.height });
+      setFgMask(decodeRleUint8(tpl.fgMaskRle, len));
+      setLayerMap(decodeRleInt16(tpl.layerMapRle, len));
+      setLayers(tpl.layers);
+      setActiveLayerIndex(0);
+      setTemplateName(tpl.name);
+      setShowTemplatesDrawer(false);
+      toast.success(`Đã mở phôi "${tpl.name}"!`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không mở được phôi đã lưu.");
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleImportTemplateJson = async (file: File) => {
+    try {
+      const txt = await file.text();
+      const tpl = JSON.parse(txt) as SavedTemplateMeta;
+      if (!tpl.sourceDataUrl || !Array.isArray(tpl.fgMaskRle) || !Array.isArray(tpl.layers)) {
+        throw new Error("File phôi không đúng định dạng MIMIN.");
+      }
+      await applySavedTemplate(tpl);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không đọc được file phôi JSON.");
+    }
+  };
+
+  const activeLayer = layers[activeLayerIndex];
+  const activeColorway = colorways[activeColorwayIndex];
+
+  return (
+    <div className="space-y-3 sm:space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden pb-6 safe-padding-bottom">
+      {/* Executive Header */}
+      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-r from-teal-950 via-teal-900 to-slate-900 text-white p-3.5 sm:p-5 md:p-6 shadow-sm border border-teal-800/60 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+        <div className="absolute -right-16 -top-16 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="relative z-10 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
+              <Paintbrush className="w-3.5 h-3.5 text-cyan-300" />
+              CÔNG CỤ NỘI BỘ · STUDIO 2.5D
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+              {fabricCatalog.length} mã vải kho
+            </span>
+          </div>
+          <h1 className="text-xl sm:text-2xl md:text-3xl font-black tracking-tight text-white">
+            Studio Phối Màu Kho Vải
+          </h1>
+          <p className="text-slate-300 text-xs sm:text-sm max-w-3xl">
+            Tách nền tự động, tách từng chi tiết (<b className="text-white">Thân, Bo cổ, Sọc vai, Logo</b>) giữ nguyên <b className="text-emerald-300">khối nếp vải 2.5D</b> thật của áo mẫu · Đổ thẳng màu từ <b className="text-white">Kho Vải MIMIN</b> · Xuất ảnh ghép <b className="text-white">4 màu PNG</b> &amp; file <b className="text-cyan-300">.SVG CorelDRAW</b>.
+          </p>
+        </div>
+
+        <div className="relative z-10 grid grid-cols-2 sm:flex sm:items-center gap-2 w-full md:w-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setSyncingKho(true);
+              void syncInventoryWithSupabase()
+                .then(() => {
+                  setInventory(getAllInventory());
+                  toast.success("Đã đồng bộ tồn kho vải mới nhất!");
+                })
+                .finally(() => setSyncingKho(false));
+            }}
+            disabled={syncingKho}
+            className="min-h-[40px] justify-center text-xs px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingKho ? "animate-spin" : ""}`} />
+            <span>Đồng bộ kho</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTemplatesDrawer((v) => !v)}
+            className="min-h-[40px] justify-center text-xs px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Phôi đã lưu ({savedTemplates.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="col-span-2 sm:col-span-1 min-h-[40px] justify-center text-xs px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Tải ảnh áo mẫu</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Hidden inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleLoadFile(f);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={jsonInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleImportTemplateJson(f);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Saved Templates Drawer */}
+      {showTemplatesDrawer && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+              Thư viện phôi áo đã tách lớp
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => jsonInputRef.current?.click()}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" /> Nhập file `.json`
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTemplatesDrawer(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {savedTemplates.length === 0 ? (
+            <div className="text-xs text-slate-400 py-4 text-center">
+              Chưa có phôi nào được lưu. Tách xong 1 mẫu áo anh bấm <b>Lưu phôi</b> để lần sau mở ra đổi màu trong 10 giây.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+              {savedTemplates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 p-2 bg-slate-50 dark:bg-slate-800/50 space-y-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void applySavedTemplate(tpl)}
+                    className="w-full aspect-square rounded-lg overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer block"
+                  >
+                    <img
+                      src={tpl.sourceDataUrl}
+                      alt={tpl.name}
+                      className="w-full h-full object-contain"
+                    />
+                  </button>
+                  <div className="text-[11px] font-bold truncate text-slate-800 dark:text-slate-100">
+                    {tpl.name}
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-slate-500">
+                    <span>{tpl.layerCount} layer</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = savedTemplates.filter((x) => x.id !== tpl.id);
+                        setSavedTemplates(next);
+                        window.localStorage.setItem(MASTER_TEMPLATE_STORAGE_KEY, JSON.stringify(next));
+                      }}
+                      className="text-rose-500 hover:underline cursor-pointer"
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Upload Dropzone when no image loaded */}
+      {!sourceRgba || !fgMask || !layerMap ? (
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+          className={`rounded-2xl border-2 border-dashed p-8 sm:p-14 text-center cursor-pointer transition bg-white/90 dark:bg-slate-900/90 space-y-4 ${
+            isDragging
+              ? "border-teal-500 bg-teal-50/70 dark:bg-teal-950/30"
+              : "border-slate-300 dark:border-slate-700 hover:border-teal-500"
+          }`}
+        >
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 flex items-center justify-center text-teal-600">
+            {processing ? (
+              <RefreshCw className="w-8 h-8 animate-spin" />
+            ) : (
+              <Upload className="w-8 h-8" />
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+              {processing
+                ? "Đang tách nền & phân tích từng chi tiết áo..."
+                : "Thả ảnh áo mẫu vào đây, bấm để chọn file, hoặc dán Ctrl+V"}
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+              Hỗ trợ JPG / PNG / WEBP. Hệ thống xử lý <b>100% trực tiếp trên máy</b> (tốc độ nhanh, bảo mật mẫu thiết kế): tự tách nền, tự phân tách <b>Thân / Bo cổ / Sọc vai / Logo</b>, giữ nguyên nếp vải 2.5D và nối thẳng vào <b>Kho Vải MIMIN ERP</b>.
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-2 pt-2 text-[11px] font-bold">
+            <span className="px-3 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+              1. Tách nền 1 chạm
+            </span>
+            <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+              2. Tách Layer từng chi tiết
+            </span>
+            <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+              3. Đổ màu Kho Vải + Xuất 4 màu / SVG Corel
+            </span>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Main Workspace Grid */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 sm:gap-4 items-start">
+            {/* LEFT: Interactive Canvas Editor */}
+            <div className="xl:col-span-7 space-y-3 min-w-0">
+              {/* Auto-Segmentation Bar */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={removeBgEnabled}
+                      onChange={(e) => setRemoveBgEnabled(e.target.checked)}
+                      className="rounded accent-teal-600"
+                    />
+                    <span>Tách nền tự động</span>
+                  </label>
+
+                  {removeBgEnabled && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      <span>Ngưỡng nền:</span>
+                      <input
+                        type="range"
+                        min={8}
+                        max={48}
+                        value={bgTolerance}
+                        onChange={(e) => setBgTolerance(Number(e.target.value))}
+                        className="w-20 accent-teal-600"
+                      />
+                      <span className="font-mono font-bold text-teal-700 w-5">{bgTolerance}</span>
+                    </label>
+                  )}
+
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <span>Số cụm:</span>
+                    <select
+                      value={maxClusters}
+                      onChange={(e) => setMaxClusters(Number(e.target.value))}
+                      className="px-1.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono font-bold"
+                    >
+                      {[2, 3, 4, 5, 6].map((n) => (
+                        <option key={n} value={n}>
+                          {n} lớp
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleRerunSegment}
+                    disabled={processing}
+                    className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Tách lại tự động</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Đổi ảnh</span>
+                  </button>
+                </div>
+              </div>
+
+              <StudioCanvasEditor
+                width={imgSize.width}
+                height={imgSize.height}
+                sourceRgba={sourceRgba}
+                renderedRgba={renderedRgba}
+                layerMap={layerMap}
+                layers={layers}
+                activeLayerIndex={activeLayerIndex}
+                activeTool={activeTool}
+                onToolChange={setActiveTool}
+                wandTolerance={wandTolerance}
+                onWandToleranceChange={setWandTolerance}
+                wandContiguous={wandContiguous}
+                onWandContiguousChange={setWandContiguous}
+                brushRadius={brushRadius}
+                onBrushRadiusChange={setBrushRadius}
+                showOriginal={showOriginal}
+                onShowOriginalChange={setShowOriginal}
+                showLayerOutline={showLayerOutline}
+                onShowLayerOutlineChange={setShowLayerOutline}
+                transparentPreview={exportBg === "transparent"}
+                canUndo={undoStack.length > 0}
+                canRedo={redoStack.length > 0}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onCanvasClick={handleCanvasClick}
+                onBrushStroke={handleBrushStroke}
+              />
+
+              {/* Save Master Template Strip */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={templateName}
+                  onChange={(e) => setTemplateName(e.target.value)}
+                  placeholder="Tên phôi tách lớp (VD: Áo sọc vai LIONPRO 07)"
+                  className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                />
+                <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleSaveTemplateLocal}
+                    className="min-h-[38px] justify-center px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Lưu phôi</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportTemplateJson()}
+                    className="min-h-[38px] justify-center px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải .JSON</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* RIGHT: Layers Panel + Shading/Weave + Kho Vải Picker */}
+            <div className="xl:col-span-5 space-y-3 min-w-0">
+              {/* 1. Layer Manager */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 space-y-2.5 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-teal-600" />
+                    <span>Chi tiết Layer ({layers.length})</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={handleAddLayer}
+                    className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Thêm layer
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5">
+                  {layers.map((layer, idx) => {
+                    const isSelected = idx === activeLayerIndex;
+                    const assignedCode = activeColorway?.assignments[layer.id];
+                    const assignedSw = resolveAssignmentSwatch(assignedCode);
+                    const assignedHex = resolveAssignmentHex(assignedCode) || layer.previewColor;
+
+                    return (
+                      <div
+                        key={layer.id}
+                        onClick={() => setActiveLayerIndex(idx)}
+                        className={`rounded-xl border p-2 flex items-center gap-2 transition cursor-pointer ${
+                          isSelected
+                            ? "border-teal-600 bg-teal-50/70 dark:bg-teal-950/30"
+                            : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-teal-300"
+                        }`}
+                      >
+                        <span
+                          className="w-7 h-7 rounded-lg border border-black/15 shrink-0 shadow-2xs"
+                          style={{ backgroundColor: layer.locked ? layer.previewColor : assignedHex }}
+                          title={`Màu hiện tại: ${assignedHex}`}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <input
+                            type="text"
+                            value={layer.name}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              setLayers((prev) =>
+                                prev.map((l, i) => (i === idx ? { ...l, name: e.target.value } : l))
+                              )
+                            }
+                            className="w-full bg-transparent text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:bg-white dark:focus:bg-slate-900 rounded px-1 -ml-1"
+                          />
+                          <div className="text-[10px] text-slate-500 flex items-center gap-1.5 truncate">
+                            <span className="font-mono">
+                              {Math.round(layer.pixelCount / 100) / 10}k px
+                            </span>
+                            {layer.locked ? (
+                              <span className="text-amber-700 font-bold">· Khóa giữ gốc</span>
+                            ) : assignedSw ? (
+                              <span className="text-teal-700 dark:text-teal-300 font-bold truncate">
+                                · {assignedSw.maMoi} {assignedSw.tenChuan}
+                              </span>
+                            ) : (
+                              <span>· Giữ màu gốc</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          {assignedCode && !layer.locked && (
+                            <button
+                              type="button"
+                              onClick={() => handleClearLayerAssignment(layer.id)}
+                              title="Bỏ đổi màu (quay về gốc)"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLayers((prev) =>
+                                prev.map((l, i) => (i === idx ? { ...l, locked: !l.locked } : l))
+                              )
+                            }
+                            title={layer.locked ? "Mở khóa để đổi màu" : "Khóa giữ nguyên màu gốc (VD: Logo/Mạc)"}
+                            className={`p-1.5 rounded-lg cursor-pointer ${
+                              layer.locked
+                                ? "bg-amber-100 text-amber-800"
+                                : "text-slate-400 hover:bg-white hover:text-slate-700"
+                            }`}
+                          >
+                            {layer.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLayers((prev) =>
+                                prev.map((l, i) => (i === idx ? { ...l, visible: !l.visible } : l))
+                              )
+                            }
+                            title={layer.visible ? "Ẩn layer" : "Hiện layer"}
+                            className="p-1.5 rounded-lg text-slate-400 hover:bg-white hover:text-slate-700 cursor-pointer"
+                          >
+                            {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-rose-500" />}
+                          </button>
+                          {idx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLayer(idx)}
+                              title="Xóa layer (trả vùng về Thân & Tay)"
+                              className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* 2.5D Shading & Fabric Weave */}
+                <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-teal-600" />
+                      Giữ nếp vải &amp; ánh sáng 2.5D
+                    </span>
+                    <span className="font-mono font-black text-teal-700">
+                      {Math.round(shadingStrength * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={1.3}
+                    step={0.05}
+                    value={shadingStrength}
+                    onChange={(e) => setShadingStrength(Number(e.target.value))}
+                    className="w-full accent-teal-600"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+                    <span className="font-bold text-slate-600 dark:text-slate-300">Vân vải:</span>
+                    <div className="flex flex-wrap gap-1">
+                      {WEAVE_OPTIONS.map((w) => (
+                        <button
+                          key={w.key}
+                          type="button"
+                          onClick={() => setWeave(w.key)}
+                          className={`px-2 py-1 rounded-lg font-bold border text-[10.5px] cursor-pointer ${
+                            weave === w.key
+                              ? "bg-teal-700 text-white border-teal-700"
+                              : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+                          }`}
+                        >
+                          {w.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {weave !== "none" && (
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={weaveIntensity}
+                      onChange={(e) => setWeaveIntensity(Number(e.target.value))}
+                      className="w-full accent-teal-600"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* 2. Kho Vải MIMIN ERP Color Picker */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 space-y-2.5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-1.5">
+                    <Paintbrush className="w-4 h-4 text-emerald-600" />
+                    <span>
+                      Kho Vải →{" "}
+                      <span className="text-teal-700 dark:text-teal-300">
+                        {activeLayer?.name || "Layer"}
+                      </span>
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                    Đang chỉnh: Áo {activeColorwayIndex + 1}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={fabricSearch}
+                      onChange={(e) => setFabricSearch(e.target.value)}
+                      placeholder="Tìm mã VAI-08, Rêu, Gừng, Xanh đá..."
+                      className="w-full min-h-[36px] pl-8 pr-7 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                    />
+                    {fabricSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setFabricSearch("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyInStock((v) => !v)}
+                    className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-bold border shrink-0 cursor-pointer ${
+                      onlyInStock
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+                    }`}
+                  >
+                    Còn tồn
+                  </button>
+                </div>
+
+                {/* Inline Hex Calibrator */}
+                {editingHexCode && (() => {
+                  const target = fabricCatalog.find((x) => x.maMoi === editingHexCode);
+                  if (!target) return null;
+                  return (
+                    <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={target.hex}
+                          onChange={(e) => {
+                            const next = saveCustomFabricHexOverride(target.maMoi, e.target.value);
+                            setCustomHexMap(next);
+                          }}
+                          className="w-8 h-8 rounded cursor-pointer border border-slate-300"
+                        />
+                        <div>
+                          <div className="font-bold text-slate-800 dark:text-white">
+                            Hiệu chuẩn màu {target.maMoi}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-500">
+                            {target.tenChuan} · {target.hex}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {target.isCustomHex && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = saveCustomFabricHexOverride(target.maMoi, null);
+                              setCustomHexMap(next);
+                              toast.info(`Đã đặt lại màu mặc định cho ${target.maMoi}`);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Mặc định
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingHexCode(null)}
+                          className="px-2 py-1 rounded-lg bg-teal-700 text-white text-[10.5px] font-bold cursor-pointer"
+                        >
+                          Xong
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Fabric Swatch Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[340px] overflow-y-auto pr-0.5">
+                  {filteredFabrics.length === 0 ? (
+                    <div className="col-span-full py-6 text-center text-xs text-slate-400">
+                      Không tìm thấy mã vải phù hợp.
+                    </div>
+                  ) : (
+                    filteredFabrics.map((sw) => {
+                      const isAssigned =
+                        activeLayer &&
+                        activeColorway?.assignments[activeLayer.id]?.toUpperCase() ===
+                          sw.maMoi.toUpperCase();
+                      return (
+                        <div
+                          key={sw.id}
+                          onClick={() => handleAssignFabric(sw)}
+                          className={`group rounded-xl border p-1.5 cursor-pointer transition space-y-1 relative ${
+                            isAssigned
+                              ? "border-teal-600 ring-2 ring-teal-500/20 bg-teal-50/70 dark:bg-teal-950/35"
+                              : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-teal-400"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <div
+                              className="w-8 h-8 rounded-lg border border-black/15 shrink-0 relative overflow-hidden"
+                              style={{ backgroundColor: sw.hex }}
+                            >
+                              {isAssigned && (
+                                <span className="absolute inset-0 bg-black/25 flex items-center justify-center text-white">
+                                  <Check className="w-4 h-4 stroke-[3]" />
+                                </span>
+                              )}
+                            </div>
+                            <img
+                              src={sw.swatchUrl}
+                              alt={sw.tenChuan}
+                              loading="lazy"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
+                              className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingHexCode(editingHexCode === sw.maMoi ? null : sw.maMoi);
+                              }}
+                              title="Hiệu chuẩn mã màu Hex cho mã vải này"
+                              className="ml-auto p-1 rounded text-[10px] font-mono text-slate-400 hover:text-teal-700 hover:bg-white cursor-pointer"
+                            >
+                              Hex
+                            </button>
+                          </div>
+                          <div className="leading-tight">
+                            <div className="text-[11px] font-black text-slate-800 dark:text-slate-100 truncate">
+                              {sw.tenChuan}
+                            </div>
+                            <div className="flex items-center justify-between gap-1 text-[10px] font-mono mt-0.5">
+                              <span className="text-slate-500 font-bold">{sw.maMoi}</span>
+                              <span
+                                className={
+                                  sw.tonKho > 0
+                                    ? "text-emerald-700 dark:text-emerald-400 font-bold"
+                                    : "text-slate-400"
+                                }
+                              >
+                                {sw.tonKho > 0 ? `${sw.tonKho}kg` : "0kg"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4-Colorway Studio Catalog & SVG CorelDRAW Export */}
+          <FourColorwayStudioPanel
+            width={imgSize.width}
+            height={imgSize.height}
+            sourceRgba={sourceRgba}
+            fgMask={fgMask}
+            layerMap={layerMap}
+            layers={layers}
+            fabricCatalog={fabricCatalog}
+            colorways={colorways}
+            activeColorwayIndex={activeColorwayIndex}
+            onSelectColorway={setActiveColorwayIndex}
+            onUpdateColorwayTitle={(idx, title) =>
+              setColorways((prev) =>
+                prev.map((cw, i) => (i === idx ? { ...cw, title } : cw))
+              )
+            }
+            onAutoPairContrasts={handleAutoPairContrasts}
+            shadingStrength={shadingStrength}
+            weave={weave}
+            weaveIntensity={weaveIntensity}
+            productCode={productCode}
+            onProductCodeChange={setProductCode}
+            brandName={brandName}
+            onBrandNameChange={setBrandName}
+            exportBg={exportBg}
+            onExportBgChange={setExportBg}
+            resolveAssignmentHex={resolveAssignmentHex}
+            resolveAssignmentSwatch={resolveAssignmentSwatch}
+          />
+        </>
+      )}
+    </div>
+  );
+}

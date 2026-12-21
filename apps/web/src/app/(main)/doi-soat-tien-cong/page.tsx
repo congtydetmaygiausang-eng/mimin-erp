@@ -82,6 +82,7 @@ import {
   buildOrderGallery,
   type ZoomPreviewState,
 } from "./components/OutsourceOrderRowCells";
+import { WorkshopMobileCardList } from "./components/WorkshopMobileCardList";
 
 type StageFilter = "all" | GiaCongStageCategory;
 type TableViewMode = "by_workshop" | "by_order";
@@ -652,9 +653,9 @@ function DoiSoatTienCongContent() {
   );
 
   return (
-    <div className="space-y-4 animate-fade-in w-full pb-8">
+    <div className="space-y-3 sm:space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden pb-6 safe-padding-bottom">
       {/* Executive Header */}
-      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-r from-teal-950 via-teal-900 to-slate-900 text-white p-5 sm:p-6 shadow-sm border border-teal-800/60 flex flex-wrap items-center justify-between gap-4">
+      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-r from-teal-950 via-teal-900 to-slate-900 text-white p-3.5 sm:p-5 md:p-6 shadow-sm border border-teal-800/60 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
         <div className="absolute -right-16 -top-16 w-64 h-64 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="relative z-10 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -703,41 +704,41 @@ function DoiSoatTienCongContent() {
           </p>
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center gap-2">
+        <div className="relative z-10 grid grid-cols-2 sm:flex sm:items-center gap-2 w-full md:w-auto shrink-0">
           <button
             type="button"
             onClick={() => void syncAllSources({ force: true, showToast: true })}
             disabled={isSyncingManual}
-            className="text-xs px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer disabled:opacity-60"
+            className="min-h-[40px] justify-center text-xs px-3 sm:px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer disabled:opacity-60 whitespace-nowrap"
             title="Đồng bộ lại ngay dữ liệu mới nhất từ Supabase"
           >
-            <RefreshCw className={`w-4 h-4 ${isSyncingManual ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-4 h-4 shrink-0 ${isSyncingManual ? "animate-spin" : ""}`} />
             <span>Đồng bộ ngay</span>
           </button>
           <button
             type="button"
             onClick={handleExportMonthly}
-            className="text-xs px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+            className="min-h-[40px] justify-center text-xs px-3 sm:px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer whitespace-nowrap"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4 shrink-0" />
             <span>Xuất Excel tháng</span>
           </button>
         </div>
       </div>
 
       {/* Month & Filter Toolbar */}
-      <div className="bg-white/95 dark:bg-slate-900/95 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white/95 dark:bg-slate-900/95 rounded-2xl p-3 sm:p-4 md:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3 sm:space-y-3.5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
               {/* Month Stepper + Dropdown */}
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 flex items-center justify-center border border-teal-200/60 dark:border-teal-800/60 shrink-0">
                   <Calendar className="w-4 h-4" />
                 </div>
-                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 flex-1 sm:flex-none min-w-0">
                   <button
                     type="button"
                     onClick={() => setSelectedKy((k) => shiftPayrollMonth(k, -1))}
-                    className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                    className="p-1.5 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer shrink-0"
                     title="Tháng trước"
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -745,7 +746,7 @@ function DoiSoatTienCongContent() {
                   <select
                     value={selectedKy}
                     onChange={(e) => setSelectedKy(e.target.value)}
-                    className="bg-transparent text-xs sm:text-sm font-black text-teal-800 dark:text-teal-300 px-2 py-1 focus:outline-none cursor-pointer"
+                    className="bg-transparent text-xs sm:text-sm font-black text-teal-800 dark:text-teal-300 px-2 py-1 focus:outline-none cursor-pointer flex-1 sm:flex-none min-w-0 text-center"
                   >
                     {Array.from(new Set([selectedKy, ...availableMonths]))
                       .sort((a, b) => b.localeCompare(a))
@@ -761,13 +762,13 @@ function DoiSoatTienCongContent() {
                   <button
                     type="button"
                     onClick={() => setSelectedKy((k) => shiftPayrollMonth(k, 1))}
-                    className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                    className="p-1.5 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer shrink-0"
                     title="Tháng sau"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug w-full sm:w-auto">
                   <div>
                     Kỳ chốt hàng về: <b className="text-slate-800 dark:text-slate-200">{period.tuNgayLabel} – {period.denNgayLabel}</b>
                   </div>
@@ -778,11 +779,11 @@ function DoiSoatTienCongContent() {
               </div>
 
               {/* Scope Toggle */}
-              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() => setCreatedMonthOnly(false)}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  className={`min-h-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition cursor-pointer text-center whitespace-nowrap ${
                     !createdMonthOnly
                       ? "bg-teal-700 text-white shadow-xs"
                       : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
@@ -793,7 +794,7 @@ function DoiSoatTienCongContent() {
                 <button
                   type="button"
                   onClick={() => setCreatedMonthOnly(true)}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  className={`min-h-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition cursor-pointer text-center whitespace-nowrap ${
                     createdMonthOnly
                       ? "bg-teal-700 text-white shadow-xs"
                       : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
@@ -805,9 +806,9 @@ function DoiSoatTienCongContent() {
             </div>
 
             {/* Row 1.5: Brand Scope Switcher (Tách riêng Man PJ khỏi chi ngày 10 của Polomimin) */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1 uppercase tracking-wide">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="tab-scroll-mobile sm:flex-wrap items-center gap-1.5 w-full sm:w-auto pb-0.5 sm:pb-0">
+                <span className="hidden sm:inline text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1 uppercase tracking-wide">
                   Phạm vi thương hiệu:
                 </span>
                 {([
@@ -823,7 +824,7 @@ function DoiSoatTienCongContent() {
                     key={opt.key}
                     type="button"
                     onClick={() => setBrandScope(opt.key)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap ${
                       brandScope === opt.key
                         ? opt.activeCls
                         : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
@@ -833,7 +834,7 @@ function DoiSoatTienCongContent() {
                   </button>
                 ))}
               </div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400">
                 {brandScope === "polomimin"
                   ? "Đang loại trừ toàn bộ lệnh Man PJ khỏi tổng chi ngày 10 của Polomimin."
                   : brandScope === "manpj"
@@ -843,8 +844,8 @@ function DoiSoatTienCongContent() {
             </div>
 
             {/* Row 2: Stage chips, active filter, search */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="tab-scroll-mobile sm:flex-wrap items-center gap-1.5 w-full sm:w-auto pb-0.5 sm:pb-0">
                 {([
                   { key: "all", label: "Tất cả công đoạn" },
                   { key: "may_ao", label: "May áo" },
@@ -857,7 +858,7 @@ function DoiSoatTienCongContent() {
                       key={chip.key}
                       type="button"
                       onClick={() => setStageFilter(chip.key)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap ${
                         active
                           ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900"
                           : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
@@ -870,7 +871,7 @@ function DoiSoatTienCongContent() {
                 <button
                   type="button"
                   onClick={() => setOnlyActiveWorkshops((v) => !v)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ml-1 ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer sm:ml-1 shrink-0 whitespace-nowrap ${
                     onlyActiveWorkshops
                       ? "bg-teal-50 text-teal-800 border-teal-300 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800"
                       : "bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
@@ -880,20 +881,20 @@ function DoiSoatTienCongContent() {
                 </button>
               </div>
 
-              <div className="relative w-full sm:w-80">
+              <div className="relative w-full sm:w-80 shrink-0">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Tìm xưởng, mã GC, SĐT, LC-2026..., mã SP..."
-                  className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  className="w-full min-h-[40px] pl-9 pr-8 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -903,10 +904,10 @@ function DoiSoatTienCongContent() {
 
             {brandScope === "polomimin" &&
               (manPjSummary.tongTienChot > 0 || manPjSummary.tongTienChuaChot > 0) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800 px-3.5 py-2 text-xs text-indigo-900 dark:text-indigo-200">
-                  <div className="flex items-start gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800 px-3 sm:px-3.5 py-2.5 text-xs text-indigo-900 dark:text-indigo-200">
+                  <div className="flex items-start gap-2 min-w-0">
                     <Scale className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600 dark:text-indigo-400" />
-                    <span>
+                    <span className="leading-snug break-words">
                       Đã tách riêng <b>Man PJ</b> khỏi tổng chi ngày 10 của Polomimin:{" "}
                       <b>{manPjSummary.soMaLenhDaChot}</b> mã đã chốt (
                       <b className="font-mono">{formatVND(manPjSummary.tongTienChot)}</b>: Tự chi{" "}
@@ -919,7 +920,7 @@ function DoiSoatTienCongContent() {
                   <button
                     type="button"
                     onClick={() => setBrandScope("manpj")}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer shrink-0"
+                    className="w-full sm:w-auto text-center px-3 py-2 sm:py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer shrink-0"
                   >
                     Xem riêng Man PJ
                   </button>
@@ -927,7 +928,7 @@ function DoiSoatTienCongContent() {
               )}
 
             {brandScope === "all" && (
-              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 sm:px-3.5 py-2 text-xs">
                 <span className="font-bold text-slate-700 dark:text-slate-200">Tách bạch 2 hãng:</span>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 font-bold">
                   Polomimin thực chi ngày {period.ngayPhatLuongLabel.slice(0, 5)}:{" "}
@@ -942,7 +943,7 @@ function DoiSoatTienCongContent() {
           </div>
 
           {/* 6 KPI Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
             <KPICard
               label="Xưởng gia công"
               value={`${totals.soXuongCoCongNoChot} / ${totals.soXuongPhatSinh}`}
@@ -1046,7 +1047,7 @@ function DoiSoatTienCongContent() {
                     : "Sạch cảnh báo"}
                 </span>
               </div>
-              {auditFilter !== "all" && (
+              {auditFilter !== "all" ? (
                 <button
                   type="button"
                   onClick={() => setAuditFilter("all")}
@@ -1054,9 +1055,11 @@ function DoiSoatTienCongContent() {
                 >
                   Bỏ lọc kiểm toán
                 </button>
+              ) : (
+                <span className="text-[10px] font-semibold text-slate-400 md:hidden">Vuốt ngang →</span>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="tab-scroll-mobile md:flex-wrap items-center gap-1.5 pb-0.5 md:pb-0">
               {([
                 {
                   key: "all" as AuditFilter,
@@ -1144,9 +1147,9 @@ function DoiSoatTienCongContent() {
 
           {/* Interactive Workshop Reconciliation Table */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80 dark:bg-slate-800/50">
+            <div className="p-3 sm:p-4 md:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/80 dark:bg-slate-800/50">
               <div className="flex flex-wrap items-center gap-2">
-                <Building2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <Building2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                 <span className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider">
                   Danh sách đối soát công nợ xưởng gia công · {period.labelThang}
                 </span>
@@ -1164,31 +1167,31 @@ function DoiSoatTienCongContent() {
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-300/70 dark:border-slate-700 text-[11px]">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto">
+                <div className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-300/70 dark:border-slate-700 text-[11px] w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setTableViewMode("by_workshop")}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                    className={`min-h-[36px] sm:min-h-0 justify-center inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
                       tableViewMode === "by_workshop"
                         ? "bg-teal-700 text-white shadow-xs"
                         : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
                     }`}
                   >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>Theo xưởng (Mở rộng)</span>
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span>Theo xưởng</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setTableViewMode("by_order")}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                    className={`min-h-[36px] sm:min-h-0 justify-center inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
                       tableViewMode === "by_order"
                         ? "bg-teal-700 text-white shadow-xs"
                         : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
                     }`}
                   >
-                    <List className="w-3.5 h-3.5" />
-                    <span>Chi tiết mã lệnh (Có ảnh)</span>
+                    <List className="w-3.5 h-3.5 shrink-0" />
+                    <span>Chi tiết mã lệnh</span>
                   </button>
                 </div>
 
@@ -1196,21 +1199,44 @@ function DoiSoatTienCongContent() {
                   <button
                     type="button"
                     onClick={handleToggleExpandAll}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-teal-50 dark:hover:bg-teal-950/30 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                    className="w-full sm:w-auto justify-center inline-flex items-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-teal-50 dark:hover:bg-teal-950/30 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer whitespace-nowrap"
                   >
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform ${
                         allExpandableVisible ? "rotate-180 text-teal-600" : ""
                       }`}
                     />
-                    <span>{allExpandableVisible ? "Thu gọn" : "Mở tất cả lệnh"}</span>
+                    <span>{allExpandableVisible ? "Thu gọn tất cả" : "Mở tất cả lệnh"}</span>
                   </button>
                 )}
               </div>
             </div>
 
             {tableViewMode === "by_workshop" ? (
-              <div className="overflow-x-auto">
+              <>
+                <div className="block md:hidden">
+                  <WorkshopMobileCardList
+                    workshops={visibleWorkshops}
+                    period={period}
+                    brandScope={brandScope}
+                    expandedWorkshops={expandedWorkshops}
+                    onToggleExpand={toggleWorkshopExpanded}
+                    onOpenDetail={(maXuong) => setSelectedWorkshopMa(maXuong)}
+                    onPrintWorkshop={(w) => {
+                      const ok = openWorkshopPayrollPrintWindow(w, period, brandScope);
+                      if (!ok) {
+                        toast.error(
+                          "Trình duyệt đang chặn popup in — vui lòng cho phép popup rồi thử lại."
+                        );
+                      }
+                    }}
+                    filterLinesByStage={filterLinesByStage}
+                    formatAuditLabel={formatWorkshopAuditLabel}
+                    onZoomImage={(payload) => setZoomImage(payload)}
+                    visibleTotals={visibleTotals}
+                  />
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                 <table className="w-full min-w-[1160px] text-left text-xs sm:text-sm border-collapse">
                   <thead>
                     <tr className="border-b-2 border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
@@ -1594,6 +1620,7 @@ function DoiSoatTienCongContent() {
                   )}
                 </table>
               </div>
+              </>
             ) : (
               <div>
                 <WorkshopOrdersSubTable
@@ -1603,13 +1630,13 @@ function DoiSoatTienCongContent() {
                   onZoomImage={(payload) => setZoomImage(payload)}
                 />
                 {flatOrderLines.length > 0 && (
-                  <div className="px-4 py-3 bg-slate-100 dark:bg-slate-800/90 border-t-2 border-slate-300 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs font-bold">
+                  <div className="px-3 sm:px-4 py-3 bg-slate-100 dark:bg-slate-800/90 border-t-2 border-slate-300 dark:border-slate-700 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 sm:gap-3 text-xs font-bold">
                     <div className="text-slate-700 dark:text-slate-200">
                       Tổng cộng:{" "}
                       <span className="font-mono">{flatOrderLines.length}</span> dòng công đoạn ·{" "}
                       <span className="font-mono">{flatOrderTotals.soMaLenh}</span> mã lệnh cắt
                     </div>
-                    <div className="flex flex-wrap items-center gap-4 font-mono">
+                    <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-4 font-mono">
                       <span className="text-slate-700 dark:text-slate-200">
                         SL chốt: {flatOrderTotals.tongSLChot.toLocaleString("vi-VN")} sp
                       </span>
@@ -1688,17 +1715,17 @@ function KPICard({
   sub?: string;
 }) {
   return (
-    <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:shadow-sm transition-all flex flex-col justify-between">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">{label}</span>
-        <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${iconBg}`}>
+    <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs rounded-xl sm:rounded-2xl p-2.5 sm:p-4 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:shadow-sm transition-all flex flex-col justify-between min-w-0">
+      <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+        <span className="text-[10.5px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">{label}</span>
+        <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center shrink-0 ${iconBg}`}>
           {icon}
         </div>
       </div>
-      <div className={`text-sm sm:text-base xl:text-lg font-black font-mono tracking-tight my-1.5 truncate ${valueClass}`}>
+      <div className={`text-[15px] sm:text-base xl:text-lg font-black font-mono tabular-nums tracking-tight my-1 sm:my-1.5 break-words leading-tight ${valueClass}`}>
         {value}
       </div>
-      {sub && <div className="text-[11px] font-medium text-slate-400 truncate">{sub}</div>}
+      {sub && <div className="text-[10.5px] sm:text-[11px] font-medium text-slate-400 leading-snug break-words">{sub}</div>}
     </div>
   );
 }
