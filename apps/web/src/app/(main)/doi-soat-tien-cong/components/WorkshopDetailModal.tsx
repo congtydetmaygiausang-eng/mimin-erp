@@ -17,6 +17,10 @@ import {
   Download,
   ExternalLink,
   PackageCheck,
+  Plus,
+  Trash2,
+  Scale,
+  ArrowRightLeft,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Portal } from "@/components/ui/Portal";
@@ -24,7 +28,11 @@ import { BrandLogoBadge } from "@/components/ui/BrandLogoBadge";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { formatVND } from "@/lib/data/real-data";
 import {
+  ADJUSTMENT_CATEGORY_LABELS,
   GIA_CONG_STAGE_LABELS,
+  type AdjustmentCategory,
+  type BrandScope,
+  type GiaCongAdjustmentItem,
   type GiaCongStageCategory,
   type PayrollPeriodInfo,
   type WorkshopPayrollSummary,
@@ -35,8 +43,9 @@ import {
   openWorkshopPayrollPrintWindow,
 } from "@/lib/doi-soat-gia-cong-export";
 import {
+  OrderAuditBadges,
+  OrderQtyMilestones,
   OrderThumbButton,
-  SOURCE_QTY_LABEL,
   STAGE_BADGE_STYLE,
   buildOrderGallery,
   formatOrderDateVN,
@@ -44,24 +53,82 @@ import {
   type ZoomPreviewState,
 } from "./OutsourceOrderRowCells";
 
+const ADJUSTMENT_CATEGORIES: AdjustmentCategory[] = [
+  "den_loi",
+  "phu_lieu_ship",
+  "cong_sua_thuong",
+  "ton_ky_truoc",
+  "khac",
+];
+
+function getTodayIsoInPeriod(period: PayrollPeriodInfo): string {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today >= period.tuNgay && today <= period.denNgay) return today;
+  return period.denNgay;
+}
+
 export function WorkshopDetailModal({
   workshop,
   period,
+  brandScope,
   lastSyncedLabel,
+  onAddAdjustment,
+  onDeleteAdjustment,
+  onCreateAdvance,
+  onConvertSuspectExpense,
   onClose,
 }: {
   workshop: WorkshopPayrollSummary;
   period: PayrollPeriodInfo;
+  brandScope: BrandScope;
   lastSyncedLabel?: string;
+  onAddAdjustment: (input: Omit<GiaCongAdjustmentItem, "id" | "createdAt">) => Promise<void>;
+  onDeleteAdjustment: (id: string) => Promise<void>;
+  onCreateAdvance: (input: {
+    soTien: number;
+    ngay: string;
+    hinhThuc: "chuyen_khoan" | "tien_mat";
+    maLenhCat?: string;
+    noiDung: string;
+  }) => Promise<void>;
+  onConvertSuspectExpense: (expenseId: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [zoomImage, setZoomImage] = useState<ZoomPreviewState | null>(null);
+
+  // Inline form: Điều chỉnh công nợ (+/-)
+  const [showAdjForm, setShowAdjForm] = useState(false);
+  const [adjLoai, setAdjLoai] = useState<"cong" | "tru">("tru");
+  const [adjNhom, setAdjNhom] = useState<AdjustmentCategory>("den_loi");
+  const [adjSoTien, setAdjSoTien] = useState("");
+  const [adjLyDo, setAdjLyDo] = useState("");
+  const [adjMaLC, setAdjMaLC] = useState("");
+  const [adjNgay, setAdjNgay] = useState(() => getTodayIsoInPeriod(period));
+  const [savingAdj, setSavingAdj] = useState(false);
+  const [deletingAdjId, setDeletingAdjId] = useState<string | null>(null);
+
+  // Inline form: Tạo phiếu Tạm ứng / Chi trả
+  const [showAdvForm, setShowAdvForm] = useState(false);
+  const [advSoTien, setAdvSoTien] = useState("");
+  const [advNgay, setAdvNgay] = useState(() => getTodayIsoInPeriod(period));
+  const [advHinhThuc, setAdvHinhThuc] = useState<"chuyen_khoan" | "tien_mat">("chuyen_khoan");
+  const [advMaLC, setAdvMaLC] = useState("");
+  const [advNoiDung, setAdvNoiDung] = useState("");
+  const [savingAdv, setSavingAdv] = useState(false);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
 
   const allLines = useMemo(
     () => [...workshop.linesDaChot, ...workshop.linesChuaChot],
     [workshop.linesDaChot, workshop.linesChuaChot]
   );
   const workshopGallery = useMemo(() => buildOrderGallery(allLines), [allLines]);
+
+  const brandScopePill =
+    brandScope === "manpj"
+      ? { label: "Man PJ (Tách riêng)", cls: "bg-indigo-500/30 text-indigo-100 border-indigo-300/40" }
+      : brandScope === "all"
+        ? { label: "Tổng hợp 2 hãng", cls: "bg-amber-500/30 text-amber-100 border-amber-300/40" }
+        : { label: "Polomimin (Chi ngày 10)", cls: "bg-emerald-500/25 text-emerald-100 border-emerald-300/40" };
 
   const handleCopyBank = () => {
     const info = [workshop.soTaiKhoan, workshop.nganHang, workshop.tenXuong]
@@ -75,15 +142,74 @@ export function WorkshopDetailModal({
   };
 
   const handlePrint = () => {
-    const ok = openWorkshopPayrollPrintWindow(workshop, period);
+    const ok = openWorkshopPayrollPrintWindow(workshop, period, brandScope);
     if (!ok) {
       toast.error("Trình duyệt đang chặn popup in — vui lòng cho phép popup rồi thử lại.");
     }
   };
 
   const handleExport = () => {
-    exportWorkshopPayrollExcel(workshop, period);
+    exportWorkshopPayrollExcel(workshop, period, brandScope);
     toast.success(`Đã xuất Excel đối soát cho ${workshop.tenXuong}`);
+  };
+
+  const handleSubmitAdj = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Math.round(Number(String(adjSoTien).replace(/[^\d]/g, "")) || 0);
+    if (amount <= 0) {
+      toast.error("Vui lòng nhập số tiền điều chỉnh lớn hơn 0.");
+      return;
+    }
+    if (!adjLyDo.trim()) {
+      toast.error("Vui lòng nhập rõ lý do cộng/trừ để minh bạch với xưởng.");
+      return;
+    }
+    setSavingAdj(true);
+    try {
+      await onAddAdjustment({
+        ky: period.ky,
+        maXuong: workshop.maXuong,
+        brandScope: brandScope === "manpj" ? "manpj" : "polomimin",
+        loai: adjLoai,
+        nhom: adjNhom,
+        soTien: amount,
+        lyDo: adjLyDo.trim(),
+        maLenhCat: adjMaLC.trim() || undefined,
+        ngay: adjNgay || getTodayIsoInPeriod(period),
+      });
+      setAdjSoTien("");
+      setAdjLyDo("");
+      setAdjMaLC("");
+      setShowAdjForm(false);
+    } finally {
+      setSavingAdj(false);
+    }
+  };
+
+  const handleSubmitAdv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Math.round(Number(String(advSoTien).replace(/[^\d]/g, "")) || 0);
+    if (amount <= 0) {
+      toast.error("Vui lòng nhập số tiền tạm ứng / chi trả lớn hơn 0.");
+      return;
+    }
+    setSavingAdv(true);
+    try {
+      const defaultDesc = `${brandScope === "manpj" ? "[Man PJ] " : ""}Tạm ứng gia công ${period.labelThang} - ${workshop.tenXuong}`;
+      await onCreateAdvance({
+        soTien: amount,
+        ngay: advNgay || getTodayIsoInPeriod(period),
+        hinhThuc: advHinhThuc,
+        maLenhCat: advMaLC.trim() || undefined,
+        noiDung: advNoiDung.trim() || defaultDesc,
+      });
+      setAdvSoTien("");
+      setAdvMaLC("");
+      setAdvNoiDung("");
+      setShowAdvForm(false);
+    } finally {
+      setSavingAdv(false);
+    }
   };
 
   return (
@@ -103,12 +229,20 @@ export function WorkshopDetailModal({
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-500/20 text-teal-200 border border-teal-400/30 font-mono">
                   {workshop.maXuong}
                 </span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${brandScopePill.cls}`}>
+                  {brandScopePill.label}
+                </span>
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/10 text-slate-200">
                   {workshop.chuyenMon}
                 </span>
                 {workshop.isCustomWorkshop && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30">
                     Xưởng ngoài danh bạ tĩnh
+                  </span>
+                )}
+                {workshop.thieuSTK && workshop.conPhaiTraNgay10 > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/25 text-rose-100 border border-rose-300/40 inline-flex items-center gap-1">
+                    <AlertTriangle className="w-3 h-3" /> Thiếu STK ngân hàng
                   </span>
                 )}
               </div>
@@ -193,13 +327,23 @@ export function WorkshopDetailModal({
 
               <div className="p-3.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800">
                 <div className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 uppercase tracking-wide">
-                  Đã tạm ứng trong kỳ
+                  Điều chỉnh &amp; Tạm ứng
                 </div>
-                <div className="text-xl sm:text-2xl font-black font-mono text-sky-700 dark:text-sky-400 mt-1 truncate">
-                  {formatVND(workshop.daTamUngTrongKy)}
+                <div className="text-lg sm:text-xl font-black font-mono text-sky-700 dark:text-sky-400 mt-1 truncate">
+                  − {formatVND(workshop.daTamUngTrongKy)}
                 </div>
-                <div className="text-[11px] text-sky-800/80 dark:text-sky-300/80 mt-1">
-                  {workshop.dsTamUng.length} phiếu chi tạm ứng
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 font-mono">
+                  {workshop.dsTamUng.length} phiếu TƯ
+                  {workshop.tongDieuChinhNet !== 0 && (
+                    <span
+                      className={`ml-1.5 font-bold ${
+                        workshop.tongDieuChinhNet > 0 ? "text-emerald-700" : "text-rose-700"
+                      }`}
+                    >
+                      · ĐC: {workshop.tongDieuChinhNet > 0 ? "+" : ""}
+                      {formatVND(workshop.tongDieuChinhNet)}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -211,7 +355,13 @@ export function WorkshopDetailModal({
                   {formatVND(workshop.conPhaiTraNgay10)}
                 </div>
                 <div className="text-[11px] text-teal-700/80 dark:text-teal-300/80 mt-1">
-                  = Chốt kỳ − Đã tạm ứng
+                  {workshop.soDuChuyenKySau > 0 ? (
+                    <span className="font-bold text-amber-700 dark:text-amber-300">
+                      Dư ứng chuyển kỳ sau: {formatVND(workshop.soDuChuyenKySau)}
+                    </span>
+                  ) : (
+                    "= Chốt kỳ ± Điều chỉnh − Tạm ứng"
+                  )}
                 </div>
               </div>
             </div>
@@ -235,10 +385,10 @@ export function WorkshopDetailModal({
                   </span>
                 );
               })}
-              {workshop.soDongThieuDonGia > 0 && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 font-bold ml-auto">
+              {workshop.auditIssueCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-300 bg-rose-50 text-rose-800 font-bold ml-auto">
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  {workshop.soDongThieuDonGia} dòng chưa nhập đơn giá (0 đ)
+                  {workshop.auditIssueCount} dòng có cảnh báo kiểm toán
                 </span>
               )}
             </div>
@@ -257,7 +407,7 @@ export function WorkshopDetailModal({
 
               <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900 overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[920px] text-left text-xs">
+                  <table className="w-full min-w-[940px] text-left text-xs">
                     <thead className="bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border-b border-emerald-200/70 dark:border-emerald-900 text-[11px] font-bold uppercase tracking-wider">
                       <tr>
                         <th className="py-2.5 px-2.5 w-9 text-center">#</th>
@@ -265,7 +415,7 @@ export function WorkshopDetailModal({
                         <th className="py-2.5 px-3">Mã lệnh cắt &amp; SP</th>
                         <th className="py-2.5 px-2.5 text-center">Công đoạn</th>
                         <th className="py-2.5 px-2.5 text-center">Ngày về kho / ĐG</th>
-                        <th className="py-2.5 px-3 text-right">SL SP</th>
+                        <th className="py-2.5 px-3 text-right">SL (3 mốc)</th>
                         <th className="py-2.5 px-3 text-right">Đơn giá</th>
                         <th className="py-2.5 px-3 text-right">Thành tiền</th>
                         <th className="py-2.5 px-3 text-center">Trạng thái</th>
@@ -287,7 +437,7 @@ export function WorkshopDetailModal({
                             <tr
                               key={line.key}
                               className={`transition-colors ${
-                                line.thieuDonGia
+                                line.thieuDonGia || line.donGiaBatThuong
                                   ? "bg-amber-50/60 dark:bg-amber-950/15 hover:bg-amber-100/50"
                                   : i % 2 === 1
                                     ? "bg-slate-50/40 dark:bg-slate-800/20 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20"
@@ -331,6 +481,11 @@ export function WorkshopDetailModal({
                                       {loaiInfo.label}
                                     </span>
                                     {line.thuongHieu && <BrandLogoBadge thuongHieu={line.thuongHieu} size="xs" />}
+                                    {line.thuongHieuNormalized === "ManPJ" && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border bg-indigo-50 text-indigo-800 border-indigo-200 whitespace-nowrap">
+                                        {line.coCheManPJ === "chi-ho-thu-lai" ? "Chi hộ" : "Man PJ tự chi"}
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
                                     <span>Tạo: {formatOrderDateVN(line.ngayTaoLenh)}</span>
@@ -356,6 +511,7 @@ export function WorkshopDetailModal({
                                       )}
                                     </div>
                                   )}
+                                  <OrderAuditBadges line={line} />
                                 </div>
                               </td>
                               <td className="py-2.5 px-2.5 text-center">
@@ -376,16 +532,15 @@ export function WorkshopDetailModal({
                                       ? "Đóng gói HT"
                                       : line.nguonNgay === "nhap_kho"
                                         ? "Nhập kho HT"
-                                        : "Cập nhật CĐ"}
+                                        : line.nguonNgay === "ngay_cap_nhat"
+                                          ? "Ngày cập nhật"
+                                          : line.nguonNgay === "ngay_tao"
+                                            ? "Ngày tạo lệnh"
+                                            : "Cập nhật CĐ"}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono">
-                                <div className="font-bold text-slate-900 dark:text-white">
-                                  {line.soLuong.toLocaleString("vi-VN")}
-                                </div>
-                                <div className="text-[10px] font-sans text-slate-400">
-                                  {SOURCE_QTY_LABEL[line.nguonSL]}
-                                </div>
+                              <td className="py-2.5 px-3 text-right">
+                                <OrderQtyMilestones line={line} />
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
                                 {line.thieuDonGia ? (
@@ -393,7 +548,9 @@ export function WorkshopDetailModal({
                                     <AlertTriangle className="w-3 h-3" /> 0 đ
                                   </span>
                                 ) : (
-                                  formatVND(line.donGia)
+                                  <span className={line.donGiaBatThuong ? "text-amber-700 font-black" : ""}>
+                                    {formatVND(line.donGia)}
+                                  </span>
                                 )}
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-700 dark:text-emerald-400">
@@ -439,7 +596,7 @@ export function WorkshopDetailModal({
               ) : (
                 <div className="rounded-xl border border-amber-200/80 dark:border-amber-900 overflow-hidden">
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[880px] text-left text-xs">
+                    <table className="w-full min-w-[900px] text-left text-xs">
                       <thead className="bg-amber-50/90 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-b border-amber-200/70 dark:border-amber-900 text-[11px] font-bold uppercase tracking-wider">
                         <tr>
                           <th className="py-2.5 px-2.5 w-9 text-center">#</th>
@@ -447,7 +604,7 @@ export function WorkshopDetailModal({
                           <th className="py-2.5 px-3">Mã lệnh cắt &amp; SP</th>
                           <th className="py-2.5 px-2.5 text-center">Công đoạn</th>
                           <th className="py-2.5 px-2.5 text-center">Ngày tạo</th>
-                          <th className="py-2.5 px-3 text-right">SL dự kiến / HT</th>
+                          <th className="py-2.5 px-3 text-right">SL (3 mốc)</th>
                           <th className="py-2.5 px-3 text-right">Đơn giá</th>
                           <th className="py-2.5 px-3 text-right">Tạm tính</th>
                           <th className="py-2.5 px-3 text-center">Ghi chú</th>
@@ -504,6 +661,11 @@ export function WorkshopDetailModal({
                                       {loaiInfo.label}
                                     </span>
                                     {line.thuongHieu && <BrandLogoBadge thuongHieu={line.thuongHieu} size="xs" />}
+                                    {line.thuongHieuNormalized === "ManPJ" && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border bg-indigo-50 text-indigo-800 border-indigo-200 whitespace-nowrap">
+                                        {line.coCheManPJ === "chi-ho-thu-lai" ? "Chi hộ" : "Man PJ tự chi"}
+                                      </span>
+                                    )}
                                   </div>
                                   {(line.tenSP || line.khachHang) && (
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
@@ -530,6 +692,7 @@ export function WorkshopDetailModal({
                                       )}
                                     </div>
                                   )}
+                                  <OrderAuditBadges line={line} />
                                 </div>
                               </td>
                               <td className="py-2.5 px-2.5 text-center">
@@ -542,8 +705,8 @@ export function WorkshopDetailModal({
                               <td className="py-2.5 px-2.5 text-center font-mono text-slate-600 dark:text-slate-300">
                                 {formatOrderDateVN(line.ngayTaoLenh)}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-semibold">
-                                {line.soLuong.toLocaleString("vi-VN")}
+                              <td className="py-2.5 px-3 text-right">
+                                <OrderQtyMilestones line={line} />
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono text-slate-600 dark:text-slate-300">
                                 {formatVND(line.donGia)}
@@ -564,13 +727,332 @@ export function WorkshopDetailModal({
               )}
             </div>
 
-            {/* BẢNG 3: TẠM ỨNG TRONG KỲ */}
-            {workshop.dsTamUng.length > 0 && (
-              <div className="space-y-2">
+            {/* BẢNG 3: ĐIỀU CHỈNH CÔNG NỢ KỲ NÀY (+/-) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs sm:text-sm font-black text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5 uppercase tracking-wide">
+                  <Scale className="w-4 h-4" />
+                  3. Điều chỉnh công nợ kỳ này (+ Cộng thêm / − Khấu trừ) ({workshop.dsDieuChinh.length} khoản)
+                </h3>
+                <div className="flex items-center gap-2">
+                  {workshop.tongDieuChinhNet !== 0 && (
+                    <span
+                      className={`text-xs font-mono font-black ${
+                        workshop.tongDieuChinhNet > 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400"
+                      }`}
+                    >
+                      Thuần: {workshop.tongDieuChinhNet > 0 ? "+" : ""}
+                      {formatVND(workshop.tongDieuChinhNet)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowAdjForm((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{showAdjForm ? "Đóng form" : "Thêm điều chỉnh"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {showAdjForm && (
+                <form
+                  onSubmit={(e) => void handleSubmitAdj(e)}
+                  className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/25 p-3.5 space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                      <button
+                        type="button"
+                        onClick={() => setAdjLoai("tru")}
+                        className={`flex-1 py-1.5 rounded-md font-bold text-[11px] transition cursor-pointer ${
+                          adjLoai === "tru" ? "bg-rose-600 text-white" : "text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        − Khấu trừ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdjLoai("cong")}
+                        className={`flex-1 py-1.5 rounded-md font-bold text-[11px] transition cursor-pointer ${
+                          adjLoai === "cong" ? "bg-emerald-600 text-white" : "text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        + Cộng thêm
+                      </button>
+                    </div>
+                    <select
+                      value={adjNhom}
+                      onChange={(e) => setAdjNhom(e.target.value as AdjustmentCategory)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                    >
+                      {ADJUSTMENT_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {ADJUSTMENT_CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={adjSoTien}
+                      onChange={(e) => setAdjSoTien(e.target.value)}
+                      placeholder="Số tiền (VNĐ) *"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
+                    />
+                    <input
+                      type="date"
+                      value={adjNgay}
+                      onChange={(e) => setAdjNgay(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      value={adjLyDo}
+                      onChange={(e) => setAdjLyDo(e.target.value)}
+                      placeholder="Lý do chi tiết (VD: Đền 5 áo rách vải, ship hộ...) *"
+                      className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                    <input
+                      type="text"
+                      value={adjMaLC}
+                      onChange={(e) => setAdjMaLC(e.target.value)}
+                      placeholder="Mã lệnh liên quan (tùy chọn)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdjForm(false)}
+                      className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingAdj}
+                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {savingAdj ? "Đang lưu..." : "Lưu điều chỉnh"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {workshop.dsDieuChinh.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-4 text-center text-xs text-slate-400">
+                  Chưa có khoản cộng thêm / khấu trừ nào trong {period.labelThang}.
+                </div>
+              ) : (
+                <div className="rounded-xl border border-indigo-200 dark:border-indigo-900 overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-indigo-50 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 border-b border-indigo-200 dark:border-indigo-900 text-[11px] font-bold uppercase">
+                      <tr>
+                        <th className="py-2 px-3">Ngày</th>
+                        <th className="py-2 px-3">Loại</th>
+                        <th className="py-2 px-3">Nhóm</th>
+                        <th className="py-2 px-3">Lý do</th>
+                        <th className="py-2 px-3 text-right">Số tiền</th>
+                        <th className="py-2 px-2.5 w-10 text-center" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                      {workshop.dsDieuChinh.map((adj) => (
+                        <tr key={adj.id}>
+                          <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300">
+                            {formatOrderDateVN(adj.ngay)}
+                          </td>
+                          <td className="py-2 px-3">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                adj.loai === "cong"
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                  : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                              }`}
+                            >
+                              {adj.loai === "cong" ? "+ Cộng thêm" : "− Khấu trừ"}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-slate-600 dark:text-slate-300">
+                            {ADJUSTMENT_CATEGORY_LABELS[adj.nhom] || adj.nhom}
+                          </td>
+                          <td className="py-2 px-3 text-slate-800 dark:text-slate-100">
+                            {adj.lyDo}
+                            {adj.maLenhCat && (
+                              <span className="ml-1.5 font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                {adj.maLenhCat}
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right font-mono font-bold ${
+                              adj.loai === "cong" ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400"
+                            }`}
+                          >
+                            {adj.loai === "cong" ? "+" : "−"} {formatVND(adj.soTien)}
+                          </td>
+                          <td className="py-2 px-2.5 text-center">
+                            <button
+                              type="button"
+                              disabled={deletingAdjId === adj.id}
+                              onClick={async () => {
+                                setDeletingAdjId(adj.id);
+                                try {
+                                  await onDeleteAdjustment(adj.id);
+                                } finally {
+                                  setDeletingAdjId(null);
+                                }
+                              }}
+                              title="Xóa khoản điều chỉnh này"
+                              className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* BẢNG 4: TẠM ỨNG / CHI TRẢ TRONG KỲ + PHÁT HIỆN PHIẾU CHI KHÁC */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs sm:text-sm font-black text-sky-800 dark:text-sky-300 flex items-center gap-1.5 uppercase tracking-wide">
                   <Wallet className="w-4 h-4" />
-                  3. Tạm ứng / Chi trả trong {period.labelThang} ({workshop.dsTamUng.length} phiếu)
+                  4. Tạm ứng / Chi trả trong {period.labelThang} ({workshop.dsTamUng.length} phiếu)
                 </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvForm((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{showAdvForm ? "Đóng form" : "Tạo phiếu Tạm ứng / Chi trả"}</span>
+                </button>
+              </div>
+
+              {showAdvForm && (
+                <form
+                  onSubmit={(e) => void handleSubmitAdv(e)}
+                  className="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/25 p-3.5 space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={advSoTien}
+                      onChange={(e) => setAdvSoTien(e.target.value)}
+                      placeholder="Số tiền tạm ứng (VNĐ) *"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
+                    />
+                    <input
+                      type="date"
+                      value={advNgay}
+                      onChange={(e) => setAdvNgay(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                    />
+                    <select
+                      value={advHinhThuc}
+                      onChange={(e) => setAdvHinhThuc(e.target.value as "chuyen_khoan" | "tien_mat")}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                    >
+                      <option value="chuyen_khoan">Chuyển khoản</option>
+                      <option value="tien_mat">Tiền mặt</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={advMaLC}
+                      onChange={(e) => setAdvMaLC(e.target.value)}
+                      placeholder="Mã lệnh cắt (tùy chọn)"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={advNoiDung}
+                    onChange={(e) => setAdvNoiDung(e.target.value)}
+                    placeholder={`Nội dung (tự động gắn ${workshop.maXuong} - ${workshop.tenXuong} vào Sổ quỹ Thu Chi)`}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvForm(false)}
+                      className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingAdv}
+                      className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {savingAdv ? "Đang tạo..." : "Lưu vào Sổ quỹ Thu Chi"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {workshop.dsChiNghiTamUng.length > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 dark:border-amber-800 p-3 space-y-2 text-xs">
+                  <div className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      Phát hiện {workshop.dsChiNghiTamUng.length} phiếu chi mục khác có nhắc đến xưởng này (chưa được trừ vào công nợ):
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {workshop.dsChiNghiTamUng.map((exp) => (
+                      <div
+                        key={exp.id}
+                        className="flex flex-wrap items-center justify-between gap-2 bg-white/90 dark:bg-slate-900 rounded-lg border border-amber-200 dark:border-amber-900 px-2.5 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{exp.id}</span>
+                          <span className="mx-1.5 text-slate-300">·</span>
+                          <span className="font-mono text-slate-500">{formatOrderDateVN(exp.ngay)}</span>
+                          <span className="mx-1.5 text-slate-300">·</span>
+                          <span className="font-mono font-bold text-amber-700 dark:text-amber-400">
+                            {formatVND(exp.soTien)}
+                          </span>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                            {exp.noiDung || exp.nguoiNhan} <span className="text-slate-400">(mục: {exp.danhMuc})</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={convertingId === exp.id}
+                          onClick={async () => {
+                            setConvertingId(exp.id);
+                            try {
+                              await onConvertSuspectExpense(exp.id);
+                            } finally {
+                              setConvertingId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition cursor-pointer shrink-0 disabled:opacity-60"
+                        >
+                          <ArrowRightLeft className="w-3 h-3" />
+                          <span>{convertingId === exp.id ? "Đang gắn..." : "Gắn làm Tạm ứng xưởng này"}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {workshop.dsTamUng.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-4 text-center text-xs text-slate-400">
+                  Chưa có phiếu tạm ứng / chi trả gia công nào trong {period.labelThang}.
+                </div>
+              ) : (
                 <div className="rounded-xl border border-sky-200 dark:border-sky-900 overflow-hidden">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-200 border-b border-sky-200 dark:border-sky-900 text-[11px] font-bold uppercase">
@@ -601,8 +1083,8 @@ export function WorkshopDetailModal({
                     </tbody>
                   </table>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {/* Footer */}

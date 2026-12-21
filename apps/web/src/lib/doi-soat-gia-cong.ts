@@ -15,11 +15,76 @@ import type { KiemDemRecord } from "./kiem-dem-gia-cong";
 
 export type GiaCongStageCategory = "may_ao" | "may_quan" | "in_theu";
 
+export type BrandScope = "polomimin" | "manpj" | "all";
+
+export type OutsourceAuditFlag =
+  | "qty_mismatch"
+  | "no_kiem_dem"
+  | "price_issue"
+  | "fallback_date"
+  | "duplicate_stage";
+
+export type AdjustmentCategory =
+  | "den_loi"
+  | "phu_lieu_ship"
+  | "cong_sua_thuong"
+  | "ton_ky_truoc"
+  | "khac";
+
+export const ADJUSTMENT_CATEGORY_LABELS: Record<AdjustmentCategory, string> = {
+  den_loi: "Đền lỗi / Hư vải",
+  phu_lieu_ship: "Phụ liệu / Ship hộ",
+  cong_sua_thuong: "Công sửa / Thưởng gấp",
+  ton_ky_truoc: "Chuyển kỳ trước",
+  khac: "Điều chỉnh khác",
+};
+
+export const STAGE_UNIT_PRICE_BOUNDS: Record<GiaCongStageCategory, { min: number; max: number }> = {
+  may_ao: { min: 2000, max: 45000 },
+  may_quan: { min: 2000, max: 45000 },
+  in_theu: { min: 300, max: 25000 },
+};
+
 export const GIA_CONG_STAGE_LABELS: Record<GiaCongStageCategory, string> = {
   may_ao: "May áo",
   may_quan: "May quần",
   in_theu: "In / Thêu",
 };
+
+export function normalizeOrderBrand(thuongHieu?: string | null): "Polomimin" | "ManPJ" {
+  const norm = String(thuongHieu || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  if (norm === "manpj" || norm === "mpj") return "ManPJ";
+  return "Polomimin";
+}
+
+export interface GiaCongAdjustmentItem {
+  id: string;
+  ky: string; // YYYY-MM
+  maXuong: string;
+  brandScope: "polomimin" | "manpj";
+  loai: "cong" | "tru";
+  nhom: AdjustmentCategory;
+  soTien: number;
+  lyDo: string;
+  maLenhCat?: string;
+  ngay: string; // YYYY-MM-DD
+  nguoiTao?: string;
+  createdAt: string;
+}
+
+export interface SuspectWorkshopExpense {
+  id: string;
+  ngay: string;
+  soTien: number;
+  danhMuc: string;
+  nguoiNhan?: string;
+  noiDung: string;
+  maXuong: string;
+  tenXuong: string;
+}
 
 export interface ThuChiTamUngInput {
   id: string;
@@ -58,6 +123,8 @@ export interface GiaCongOrderLineItem {
   loaiSP: string;
   hinhAnh: string;
   thuongHieu?: string;
+  thuongHieuNormalized: "Polomimin" | "ManPJ";
+  coCheManPJ?: "tinh-ho-khong-chi" | "chi-ho-thu-lai";
   khachHang?: string;
   dsMauNames: string[];
   stageCategory: GiaCongStageCategory;
@@ -71,14 +138,27 @@ export interface GiaCongOrderLineItem {
   ngayDongGoiNhapKho: string; // YYYY-MM-DD (nếu đã đóng gói/nhập kho)
   ngayVeCongTy: string;     // YYYY-MM-DD dùng để xác định kỳ chốt lương
   kyChot: string;           // YYYY-MM
-  nguonNgay: "kiem_dem" | "dong_goi" | "nhap_kho" | "cong_doan" | "ngay_tao";
+  nguonNgay: "kiem_dem" | "dong_goi" | "nhap_kho" | "cong_doan" | "ngay_cap_nhat" | "ngay_tao";
   daDongGoiNhapKho: boolean;
   duDieuKienChotTrongKy: boolean;
   soLuong: number;
   nguonSL: "kiem_dem" | "cong_doan_dat" | "cong_doan_ht" | "dong_goi" | "lenh_cat_thuc_te" | "lenh_cat_du_kien";
+  slCatThucTe: number;
+  slDuKien: number;
+  slDongGoiNK: number;
+  slKiemDemDat: number;
+  slLoi: number;
+  slPhePham: number;
+  coPhieuKiemDem: boolean;
+  chenhLechCatVsTinhCong: number;
+  chenhLechTinhCongVsDongGoi: number;
   donGia: number;
   thanhTien: number;        // = Math.round(soLuong * donGia)
   thieuDonGia: boolean;
+  donGiaBatThuong: boolean;
+  ngayFallback: boolean;
+  auditFlags: OutsourceAuditFlag[];
+  auditNotes: string[];
   trangThaiLenh: string;
   trangThaiCD?: string;
 }
@@ -124,15 +204,24 @@ export interface WorkshopPayrollSummary {
   // Tiền & số lượng đang làm / chưa đóng gói nhập kho (chưa tính lương kỳ này)
   tongSLChuaChot: number;
   tongTienDuKienChuaChot: number;
+  // Điều chỉnh cộng/trừ kỳ này
+  tongCongThem: number;
+  tongKhauTru: number;
+  tongDieuChinhNet: number; // = tongCongThem - tongKhauTru
   // Tạm ứng / chi trả gia công trong kỳ
   daTamUngTrongKy: number;
   conPhaiTraNgay10: number;
-  // Cảnh báo dữ liệu
+  soDuChuyenKySau: number;
+  // Cảnh báo dữ liệu & kiểm toán
   soDongThieuDonGia: number;
+  thieuSTK: boolean;
+  auditIssueCount: number;
   // Chi tiết dòng
   linesDaChot: GiaCongOrderLineItem[];
   linesChuaChot: GiaCongOrderLineItem[];
   dsTamUng: GiaCongTamUngItem[];
+  dsDieuChinh: GiaCongAdjustmentItem[];
+  dsChiNghiTamUng: SuspectWorkshopExpense[];
 }
 
 export interface MonthlyOutsourceTotals {
@@ -147,17 +236,47 @@ export interface MonthlyOutsourceTotals {
   tongTienMayQuan: number;
   tongTienInTheu: number;
   tongTienChot: number;
+  tongTienChotPolomimin: number;
+  tongTienChotManPJ: number;
+  tongCongThem: number;
+  tongKhauTru: number;
+  tongDieuChinhNet: number;
   tongTienDuKienChuaChot: number;
   tongDaTamUng: number;
   tongConPhaiTraNgay10: number;
+  tongConPhaiTraNgay10Polomimin: number;
   tongDongThieuDonGia: number;
+}
+
+export interface ManPjPeriodSummary {
+  soXuong: number;
+  soMaLenhDaChot: number;
+  soMaLenhChuaChot: number;
+  tongTienChot: number;
+  tongTienTuChi: number;
+  tongTienChiHo: number;
+  tongTienChuaChot: number;
+}
+
+export interface OutsourceAuditSummary {
+  qtyMismatchCount: number;
+  noKiemDemCount: number;
+  priceIssueCount: number;
+  fallbackDateCount: number;
+  duplicateStageCount: number;
+  missingBankWorkshopCount: number;
+  suspectThuChiCount: number;
+  totalAlerts: number;
 }
 
 export interface MonthlyOutsourceReconciliationResult {
   period: PayrollPeriodInfo;
+  brandScope: BrandScope;
   createdMonthOnly: boolean;
   workshops: WorkshopPayrollSummary[];
   totals: MonthlyOutsourceTotals;
+  manPjSummary: ManPjPeriodSummary;
+  auditSummary: OutsourceAuditSummary;
 }
 
 export interface BuildReconciliationOptions {
@@ -166,6 +285,8 @@ export interface BuildReconciliationOptions {
   partners: DoiTacGiaCong[];
   kiemDemRecords?: KiemDemRecord[];
   thuChiList?: ThuChiTamUngInput[];
+  adjustments?: GiaCongAdjustmentItem[];
+  brandScope?: BrandScope;
   createdMonthOnly?: boolean;
   includeCurrentMonthCarryoverInProgress?: boolean;
 }
@@ -616,12 +737,20 @@ function ensureWorkshopBucket(
     tongTienChot: 0,
     tongSLChuaChot: 0,
     tongTienDuKienChuaChot: 0,
+    tongCongThem: 0,
+    tongKhauTru: 0,
+    tongDieuChinhNet: 0,
     daTamUngTrongKy: 0,
     conPhaiTraNgay10: 0,
+    soDuChuyenKySau: 0,
     soDongThieuDonGia: 0,
+    thieuSTK: !String(p?.soTaiKhoan || "").trim(),
+    auditIssueCount: 0,
     linesDaChot: [],
     linesChuaChot: [],
     dsTamUng: [],
+    dsDieuChinh: [],
+    dsChiNghiTamUng: [],
   };
   map.set(resolved.maXuong, bucket);
   return bucket;
@@ -709,25 +838,45 @@ export function buildMonthlyOutsourceReconciliation(
   options: BuildReconciliationOptions
 ): MonthlyOutsourceReconciliationResult {
   const period = buildPayrollPeriodInfo(options.ky);
+  const brandScope: BrandScope = options.brandScope ?? "polomimin";
   const createdMonthOnly = Boolean(options.createdMonthOnly);
   const includeCurrentMonthCarryover = options.includeCurrentMonthCarryoverInProgress ?? true;
   const isViewingCurrentMonth = period.ky === getCurrentMonthKy();
   const kiemDemRecords = options.kiemDemRecords || [];
   const thuChiList = options.thuChiList || [];
+  const adjustments = options.adjustments || [];
   const partners = options.partners || [];
 
   // Chỉ mục kiểm đếm hợp lệ theo (lenhCatId, congDoan)
-  const kiemDemMap = new Map<string, { tongDat: number; lastDate: string }>();
+  const kiemDemMap = new Map<string, { tongDat: number; tongLoi: number; lastDate: string }>();
   for (const rec of kiemDemRecords) {
     if (rec.trangThai === "da_huy") continue;
     const mapKey = `${rec.lenhCatId}::${rec.congDoan}`;
-    const prev = kiemDemMap.get(mapKey) || { tongDat: 0, lastDate: "" };
+    const prev = kiemDemMap.get(mapKey) || { tongDat: 0, tongLoi: 0, lastDate: "" };
     const recDate = toIsoDateOnly(rec.ngayGiaoThucTe);
     kiemDemMap.set(mapKey, {
       tongDat: prev.tongDat + Math.max(0, Number(rec.slDat) || 0),
+      tongLoi: prev.tongLoi + Math.max(0, Number(rec.slLoi) || 0),
       lastDate: recDate > prev.lastDate ? recDate : prev.lastDate,
     });
   }
+
+  // Tập mã lệnh Man PJ để tách tạm ứng chính xác theo thương hiệu
+  const manPjOrderIds = new Set<string>();
+  for (const lc of options.orders) {
+    if (normalizeOrderBrand(lc.thuongHieu) === "ManPJ") {
+      manPjOrderIds.add(String(lc.id || "").trim().toUpperCase());
+    }
+  }
+
+  // Theo dõi riêng tổng hợp Man PJ trong kỳ (luôn tính dù đang ở chế độ lọc Polomimin)
+  const manPjWorkshops = new Set<string>();
+  const manPjSettledOrders = new Set<string>();
+  const manPjPendingOrders = new Set<string>();
+  let manPjTienChot = 0;
+  let manPjTienTuChi = 0;
+  let manPjTienChiHo = 0;
+  let manPjTienChuaChot = 0;
 
   // Khởi tạo trước tất cả đối tác trong danh bạ (để thống kê cả xưởng chưa phát sinh nếu người dùng bỏ lọc)
   const workshopMap = new Map<string, WorkshopPayrollSummary>();
@@ -751,11 +900,27 @@ export function buildMonthlyOutsourceReconciliation(
     const hinhAnh = resolveOrderThumbUrl(lc);
     const dsMauNames = extractUniqueColorNames(lc);
     const thuongHieu = String(lc.thuongHieu || "").trim() || undefined;
+    const thuongHieuNormalized = normalizeOrderBrand(lc.thuongHieu);
+    const coCheManPJ: "tinh-ho-khong-chi" | "chi-ho-thu-lai" | undefined =
+      thuongHieuNormalized === "ManPJ"
+        ? lc.coCheManPJ === "chi-ho-thu-lai"
+          ? "chi-ho-thu-lai"
+          : "tinh-ho-khong-chi"
+        : undefined;
     const khachHang = String(lc.khachHang || "").trim() || undefined;
     const ngayCapNhat = toIsoDateOnly(
       (lc as { ngayCapNhat?: string; updatedAt?: string }).ngayCapNhat ||
       (lc as { ngayCapNhat?: string; updatedAt?: string }).updatedAt
     );
+
+    const dsMauCutSum = Array.isArray(lc.dsMau)
+      ? lc.dsMau.reduce((s, m) => s + Math.max(0, Number(m?.slThucTe) || 0), 0)
+      : 0;
+    const slCatThucTe =
+      Math.max(0, Number(lc.tongSLThucTe) || 0) > 0
+        ? Math.max(0, Number(lc.tongSLThucTe) || 0)
+        : dsMauCutSum;
+    const slDuKien = Math.max(0, Number(lc.tongSL) || 0);
 
     const pc = Array.isArray(lc.phanCong) ? lc.phanCong : [];
     for (let idx = 0; idx < pc.length; idx++) {
@@ -789,7 +954,7 @@ export function buildMonthlyOutsourceReconciliation(
         nguonNgay = "cong_doan";
       } else if (ngayCapNhat && settled) {
         ngayVeCongTy = ngayCapNhat;
-        nguonNgay = "dong_goi";
+        nguonNgay = "ngay_cap_nhat";
       } else {
         ngayVeCongTy = ngayTaoLenh;
         nguonNgay = "ngay_tao";
@@ -814,11 +979,11 @@ export function buildMonthlyOutsourceReconciliation(
       let nguonSL: GiaCongOrderLineItem["nguonSL"] = "lenh_cat_du_kien";
       const cdDat = Math.max(0, Number(cd.soLuongDatCuoi) || 0);
       const cdHT = Math.max(0, Number(cd.soLuongHoanThanh) || 0);
-      const cutActual = Math.max(0, Number(lc.tongSLThucTe) || 0);
-      const plannedQty = Math.max(0, Number(lc.tongSL) || 0);
+      const slKiemDemDat = kdInfo?.tongDat || 0;
+      const coPhieuKiemDem = Boolean(kdInfo && kdInfo.tongDat > 0);
 
-      if (kdInfo && kdInfo.tongDat > 0) {
-        soLuong = kdInfo.tongDat;
+      if (coPhieuKiemDem) {
+        soLuong = slKiemDemDat;
         nguonSL = "kiem_dem";
       } else if (cdDat > 0) {
         soLuong = cdDat;
@@ -829,11 +994,11 @@ export function buildMonthlyOutsourceReconciliation(
       } else if (dongGoiQty > 0) {
         soLuong = dongGoiQty;
         nguonSL = "dong_goi";
-      } else if (cutActual > 0) {
-        soLuong = cutActual;
+      } else if (slCatThucTe > 0) {
+        soLuong = slCatThucTe;
         nguonSL = "lenh_cat_thuc_te";
       } else {
-        soLuong = plannedQty;
+        soLuong = slDuKien;
         nguonSL = "lenh_cat_du_kien";
       }
 
@@ -841,6 +1006,91 @@ export function buildMonthlyOutsourceReconciliation(
       const donGia = Math.max(0, Number(cd.donGia) || 0);
       const thanhTien = Math.round(soLuong * donGia);
       const thieuDonGia = donGia <= 0 && soLuong > 0;
+
+      // Luôn cập nhật thống kê tách riêng Man PJ dù đang ở chế độ lọc nào
+      if (thuongHieuNormalized === "ManPJ") {
+        manPjWorkshops.add(resolved.maXuong);
+        if (isSettledInPeriod) {
+          manPjSettledOrders.add(lc.id);
+          manPjTienChot += thanhTien;
+          if (coCheManPJ === "chi-ho-thu-lai") {
+            manPjTienChiHo += thanhTien;
+          } else {
+            manPjTienTuChi += thanhTien;
+          }
+        } else {
+          manPjPendingOrders.add(lc.id);
+          manPjTienChuaChot += thanhTien;
+        }
+      }
+
+      // Lọc theo phạm vi thương hiệu đang xem (mặc định "polomimin" -> tách hẳn Man PJ)
+      if (brandScope === "polomimin" && thuongHieuNormalized === "ManPJ") continue;
+      if (brandScope === "manpj" && thuongHieuNormalized !== "ManPJ") continue;
+
+      const slLoi = Math.max(kdInfo?.tongLoi || 0, Math.max(0, Number(cd.soLuongLoi) || 0));
+      const slPhePham = Math.max(0, Number(cd.soLuongPhePham) || 0);
+      const chenhLechCatVsTinhCong = slCatThucTe > 0 ? soLuong - slCatThucTe : 0;
+      const chenhLechTinhCongVsDongGoi =
+        isSettledInPeriod && dongGoiQty > 0 ? soLuong - dongGoiQty : 0;
+
+      const bounds = STAGE_UNIT_PRICE_BOUNDS[stageCategory];
+      const donGiaBatThuong = donGia > 0 && (donGia < bounds.min || donGia > bounds.max);
+      const ngayFallback =
+        isSettledInPeriod &&
+        (nguonNgay === "ngay_cap_nhat" || nguonNgay === "cong_doan" || nguonNgay === "ngay_tao");
+
+      const auditFlags: OutsourceAuditFlag[] = [];
+      const auditNotes: string[] = [];
+
+      if (
+        (slCatThucTe > 0 && soLuong !== slCatThucTe) ||
+        (isSettledInPeriod && dongGoiQty > 0 && soLuong !== dongGoiQty) ||
+        slLoi > 0 ||
+        slPhePham > 0
+      ) {
+        auditFlags.push("qty_mismatch");
+        const parts: string[] = [];
+        if (slCatThucTe > 0 && soLuong !== slCatThucTe) {
+          parts.push(`Cắt ${slCatThucTe} ≠ Tính công ${soLuong}`);
+        }
+        if (isSettledInPeriod && dongGoiQty > 0 && soLuong !== dongGoiQty) {
+          parts.push(`Tính công ${soLuong} ≠ Đóng gói ${dongGoiQty}`);
+        }
+        if (slLoi > 0) parts.push(`Lỗi ${slLoi} sp`);
+        if (slPhePham > 0) parts.push(`Phế phẩm ${slPhePham} sp`);
+        auditNotes.push(parts.join(" · "));
+      }
+
+      if (!coPhieuKiemDem && (nguonSL === "lenh_cat_du_kien" || nguonSL === "lenh_cat_thuc_te")) {
+        auditFlags.push("no_kiem_dem");
+        auditNotes.push(
+          nguonSL === "lenh_cat_du_kien"
+            ? "Chưa có phiếu kiểm đếm (đang lấy SL dự kiến)"
+            : "Chưa có phiếu kiểm đếm (đang lấy SL cắt thực tế)"
+        );
+      }
+
+      if (thieuDonGia) {
+        auditFlags.push("price_issue");
+        auditNotes.push("Thiếu đơn giá (0 đ)");
+      } else if (donGiaBatThuong) {
+        auditFlags.push("price_issue");
+        auditNotes.push(
+          `Đơn giá ${donGia.toLocaleString("vi-VN")} đ bất thường (ngưỡng ${bounds.min.toLocaleString("vi-VN")}–${bounds.max.toLocaleString("vi-VN")} đ)`
+        );
+      }
+
+      if (ngayFallback) {
+        auditFlags.push("fallback_date");
+        const dateSourceText =
+          nguonNgay === "ngay_cap_nhat"
+            ? "ngày cập nhật"
+            : nguonNgay === "cong_doan"
+              ? "ngày HT công đoạn"
+              : "ngày tạo lệnh";
+        auditNotes.push(`Thiếu ngày đóng gói chuẩn (đang dùng ${dateSourceText})`);
+      }
 
       const line: GiaCongOrderLineItem = {
         key: `${lc.id}::${stageCategory}::${cd.id || idx}::${resolved.maXuong}`,
@@ -850,6 +1100,8 @@ export function buildMonthlyOutsourceReconciliation(
         loaiSP: lc.loaiSP || "",
         hinhAnh,
         thuongHieu,
+        thuongHieuNormalized,
+        coCheManPJ,
         khachHang,
         dsMauNames,
         stageCategory,
@@ -868,9 +1120,22 @@ export function buildMonthlyOutsourceReconciliation(
         duDieuKienChotTrongKy: isSettledInPeriod,
         soLuong,
         nguonSL,
+        slCatThucTe,
+        slDuKien,
+        slDongGoiNK: dongGoiQty,
+        slKiemDemDat,
+        slLoi,
+        slPhePham,
+        coPhieuKiemDem,
+        chenhLechCatVsTinhCong,
+        chenhLechTinhCongVsDongGoi,
         donGia,
         thanhTien,
         thieuDonGia,
+        donGiaBatThuong,
+        ngayFallback,
+        auditFlags,
+        auditNotes,
         trangThaiLenh: lc.trangThai,
         trangThaiCD: cd.trangThaiCD,
       };
@@ -884,9 +1149,10 @@ export function buildMonthlyOutsourceReconciliation(
     }
   }
 
-  // Cộng tạm ứng / chi trả gia công trong kỳ từ Sổ quỹ Thu Chi
+  // Cộng tạm ứng / chi trả gia công & phát hiện phiếu chi khác nghi là tạm ứng xưởng
+  let polomiminAdvanceTotal = 0;
   for (const tc of thuChiList) {
-    if (!isGiaCongAdvance(tc)) continue;
+    if (tc.loai !== "chi") continue;
     const tcDate = toIsoDateOnly(tc.ngay);
     if (tcDate.slice(0, 7) !== period.ky) continue;
 
@@ -896,17 +1162,70 @@ export function buildMonthlyOutsourceReconciliation(
       const m = rawTen.match(/\b(GC-[A-Z0-9-]+)\b/i);
       if (m) rawMa = m[1].toUpperCase();
     }
-    const resolved = canonicalizeWorkshop(rawMa, rawTen, partners);
+
+    if (isGiaCongAdvance(tc)) {
+      const maLcUpper = String(tc.maLenhCat || "").trim().toUpperCase();
+      const normContent = normalizeSearchText(`${tc.noiDung || ""} ${tc.nguoiNhan || ""}`);
+      const isManPjAdvance =
+        (maLcUpper && manPjOrderIds.has(maLcUpper)) ||
+        normContent.includes("man pj") ||
+        normContent.includes("manpj");
+
+      if (!isManPjAdvance) {
+        polomiminAdvanceTotal += Math.max(0, Number(tc.soTien) || 0);
+      }
+
+      if (brandScope === "polomimin" && isManPjAdvance) continue;
+      if (brandScope === "manpj" && !isManPjAdvance) continue;
+
+      const resolved = canonicalizeWorkshop(rawMa, rawTen, partners);
+      const bucket = ensureWorkshopBucket(workshopMap, resolved);
+      bucket.dsTamUng.push({
+        id: tc.id,
+        ngay: tcDate,
+        soTien: Math.max(0, Number(tc.soTien) || 0),
+        hinhThuc: tc.hinhThuc,
+        noiDung: tc.noiDung || "",
+        maLenhCat: tc.maLenhCat,
+        nguoiNhan: tc.nguoiNhan,
+      });
+    } else if (tc.danhMuc !== "tam_ung") {
+      // Phát hiện phiếu chi ở danh mục khác (VD: "khac") nhưng có nhắc đúng tên/mã xưởng trong danh bạ
+      const resolved = canonicalizeWorkshop(rawMa, rawTen, partners);
+      if (!resolved.isCustomWorkshop && resolved.partner) {
+        const normHay = normalizeSearchText(`${tc.maDoiTac || ""} ${tc.nguoiNhan || ""} ${tc.noiDung || ""}`);
+        const hasExplicitGcCode = /\bgc-[a-z0-9-]+\b/i.test(
+          `${tc.maDoiTac || ""} ${tc.nguoiNhan || ""} ${tc.noiDung || ""}`
+        );
+        if (hasExplicitGcCode || partnerNameMatches(resolved.partner, normHay)) {
+          const bucket = ensureWorkshopBucket(workshopMap, resolved);
+          bucket.dsChiNghiTamUng.push({
+            id: tc.id,
+            ngay: tcDate,
+            soTien: Math.max(0, Number(tc.soTien) || 0),
+            danhMuc: tc.danhMuc,
+            nguoiNhan: tc.nguoiNhan,
+            noiDung: tc.noiDung || "",
+            maXuong: resolved.maXuong,
+            tenXuong: resolved.tenXuong,
+          });
+        }
+      }
+    }
+  }
+
+  // Áp dụng các khoản Điều chỉnh công nợ (+/-) trong kỳ theo (ky, maXuong, brandScope)
+  let polomiminAdjNetTotal = 0;
+  for (const adj of adjustments) {
+    if (adj.ky !== period.ky) continue;
+    const signed = adj.loai === "cong" ? Math.max(0, Number(adj.soTien) || 0) : -Math.max(0, Number(adj.soTien) || 0);
+    if (adj.brandScope === "polomimin") {
+      polomiminAdjNetTotal += signed;
+    }
+    if (brandScope !== "all" && adj.brandScope !== brandScope) continue;
+    const resolved = canonicalizeWorkshop(adj.maXuong, "", partners);
     const bucket = ensureWorkshopBucket(workshopMap, resolved);
-    bucket.dsTamUng.push({
-      id: tc.id,
-      ngay: tcDate,
-      soTien: Math.max(0, Number(tc.soTien) || 0),
-      hinhThuc: tc.hinhThuc,
-      noiDung: tc.noiDung || "",
-      maLenhCat: tc.maLenhCat,
-      nguoiNhan: tc.nguoiNhan,
-    });
+    bucket.dsDieuChinh.push(adj);
   }
 
   // Hoàn tất thống kê từng xưởng & tổng toàn kỳ
@@ -922,12 +1241,43 @@ export function buildMonthlyOutsourceReconciliation(
   let tongTienMayQuan = 0;
   let tongTienInTheu = 0;
   let tongTienChot = 0;
+  let tongTienChotPolomimin = 0;
+  let tongTienChotManPJ = 0;
+  let tongCongThem = 0;
+  let tongKhauTru = 0;
+  let tongDieuChinhNet = 0;
   let tongTienDuKienChuaChot = 0;
   let tongDaTamUng = 0;
   let tongConPhaiTraNgay10 = 0;
   let tongDongThieuDonGia = 0;
 
+  let qtyMismatchCount = 0;
+  let noKiemDemCount = 0;
+  let priceIssueCount = 0;
+  let fallbackDateCount = 0;
+  let duplicateStageCount = 0;
+  let missingBankWorkshopCount = 0;
+  let suspectThuChiCount = 0;
+
+  const markDuplicateStages = (lines: GiaCongOrderLineItem[]) => {
+    const counts = new Map<string, number>();
+    for (const line of lines) {
+      const k = `${line.lenhCatId}::${line.stageCategory}`;
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    for (const line of lines) {
+      const k = `${line.lenhCatId}::${line.stageCategory}`;
+      if ((counts.get(k) || 0) > 1 && !line.auditFlags.includes("duplicate_stage")) {
+        line.auditFlags.push("duplicate_stage");
+        line.auditNotes.push("Lệnh bị gán trùng công đoạn trên cùng xưởng");
+      }
+    }
+  };
+
   for (const bucket of workshopMap.values()) {
+    markDuplicateStages(bucket.linesDaChot);
+    markDuplicateStages(bucket.linesChuaChot);
+
     bucket.linesDaChot.sort((a, b) =>
       b.ngayVeCongTy.localeCompare(a.ngayVeCongTy) || a.lenhCatId.localeCompare(b.lenhCatId)
     );
@@ -935,6 +1285,8 @@ export function buildMonthlyOutsourceReconciliation(
       b.ngayTaoLenh.localeCompare(a.ngayTaoLenh) || a.lenhCatId.localeCompare(b.lenhCatId)
     );
     bucket.dsTamUng.sort((a, b) => b.ngay.localeCompare(a.ngay));
+    bucket.dsDieuChinh.sort((a, b) => b.ngay.localeCompare(a.ngay) || b.createdAt.localeCompare(a.createdAt));
+    bucket.dsChiNghiTamUng.sort((a, b) => b.ngay.localeCompare(a.ngay));
 
     const settledIds = new Set<string>();
     const pendingIds = new Set<string>();
@@ -942,6 +1294,15 @@ export function buildMonthlyOutsourceReconciliation(
       may_ao: new Set<string>(),
       may_quan: new Set<string>(),
       in_theu: new Set<string>(),
+    };
+
+    const tallyAuditFlags = (line: GiaCongOrderLineItem) => {
+      if (line.auditFlags.length > 0) bucket.auditIssueCount += 1;
+      if (line.auditFlags.includes("qty_mismatch")) qtyMismatchCount += 1;
+      if (line.auditFlags.includes("no_kiem_dem")) noKiemDemCount += 1;
+      if (line.auditFlags.includes("price_issue")) priceIssueCount += 1;
+      if (line.auditFlags.includes("fallback_date")) fallbackDateCount += 1;
+      if (line.auditFlags.includes("duplicate_stage")) duplicateStageCount += 1;
     };
 
     for (const line of bucket.linesDaChot) {
@@ -956,7 +1317,10 @@ export function buildMonthlyOutsourceReconciliation(
       st.tongTien += line.thanhTien;
       bucket.tongSLDaChot += line.soLuong;
       bucket.tongTienChot += line.thanhTien;
+      if (line.thuongHieuNormalized === "ManPJ") tongTienChotManPJ += line.thanhTien;
+      else tongTienChotPolomimin += line.thanhTien;
       if (line.thieuDonGia) bucket.soDongThieuDonGia += 1;
+      tallyAuditFlags(line);
     }
 
     for (const line of bucket.linesChuaChot) {
@@ -966,6 +1330,7 @@ export function buildMonthlyOutsourceReconciliation(
       bucket.tongSLChuaChot += line.soLuong;
       bucket.tongTienDuKienChuaChot += line.thanhTien;
       if (line.thieuDonGia) bucket.soDongThieuDonGia += 1;
+      tallyAuditFlags(line);
     }
 
     bucket.theoCongDoan.may_ao.soMaLenh = stageOrderSets.may_ao.size;
@@ -979,17 +1344,39 @@ export function buildMonthlyOutsourceReconciliation(
     bucket.soMaLenhChuaChot = pendingIds.size;
     bucket.tongMaLenhTrongThang = allIds.size;
 
-    bucket.daTamUngTrongKy = bucket.dsTamUng.reduce((s, item) => s + item.soTien, 0);
-    bucket.conPhaiTraNgay10 = Math.max(0, bucket.tongTienChot - bucket.daTamUngTrongKy);
+    bucket.tongCongThem = bucket.dsDieuChinh
+      .filter((a) => a.loai === "cong")
+      .reduce((s, a) => s + Math.max(0, Number(a.soTien) || 0), 0);
+    bucket.tongKhauTru = bucket.dsDieuChinh
+      .filter((a) => a.loai === "tru")
+      .reduce((s, a) => s + Math.max(0, Number(a.soTien) || 0), 0);
+    bucket.tongDieuChinhNet = bucket.tongCongThem - bucket.tongKhauTru;
 
-    if (bucket.tongMaLenhTrongThang > 0 || bucket.daTamUngTrongKy > 0) soXuongPhatSinh += 1;
-    if (bucket.tongTienChot > 0) soXuongCoCongNoChot += 1;
+    bucket.daTamUngTrongKy = bucket.dsTamUng.reduce((s, item) => s + item.soTien, 0);
+    const netPayable = bucket.tongTienChot + bucket.tongDieuChinhNet - bucket.daTamUngTrongKy;
+    bucket.conPhaiTraNgay10 = Math.max(0, netPayable);
+    bucket.soDuChuyenKySau = Math.max(0, -netPayable);
+
+    const hasActivity =
+      bucket.tongMaLenhTrongThang > 0 ||
+      bucket.daTamUngTrongKy > 0 ||
+      bucket.dsDieuChinh.length > 0;
+    if (hasActivity) soXuongPhatSinh += 1;
+    if (bucket.tongTienChot > 0 || bucket.conPhaiTraNgay10 > 0) soXuongCoCongNoChot += 1;
+
+    if (bucket.conPhaiTraNgay10 > 0 && bucket.thieuSTK) {
+      missingBankWorkshopCount += 1;
+    }
+    suspectThuChiCount += bucket.dsChiNghiTamUng.length;
 
     tongSLDaChot += bucket.tongSLDaChot;
     tongTienMayAo += bucket.theoCongDoan.may_ao.tongTien;
     tongTienMayQuan += bucket.theoCongDoan.may_quan.tongTien;
     tongTienInTheu += bucket.theoCongDoan.in_theu.tongTien;
     tongTienChot += bucket.tongTienChot;
+    tongCongThem += bucket.tongCongThem;
+    tongKhauTru += bucket.tongKhauTru;
+    tongDieuChinhNet += bucket.tongDieuChinhNet;
     tongTienDuKienChuaChot += bucket.tongTienDuKienChuaChot;
     tongDaTamUng += bucket.daTamUngTrongKy;
     tongConPhaiTraNgay10 += bucket.conPhaiTraNgay10;
@@ -1000,14 +1387,32 @@ export function buildMonthlyOutsourceReconciliation(
 
   workshops.sort(
     (a, b) =>
+      b.conPhaiTraNgay10 - a.conPhaiTraNgay10 ||
       b.tongTienChot - a.tongTienChot ||
       b.tongMaLenhTrongThang - a.tongMaLenhTrongThang ||
       b.tongTienDuKienChuaChot - a.tongTienDuKienChuaChot ||
       a.tenXuong.localeCompare(b.tenXuong, "vi")
   );
 
+  const tongConPhaiTraNgay10Polomimin =
+    brandScope === "polomimin"
+      ? tongConPhaiTraNgay10
+      : brandScope === "manpj"
+        ? 0
+        : Math.max(0, tongTienChotPolomimin + polomiminAdjNetTotal - polomiminAdvanceTotal);
+
+  const totalAlerts =
+    qtyMismatchCount +
+    noKiemDemCount +
+    priceIssueCount +
+    fallbackDateCount +
+    duplicateStageCount +
+    missingBankWorkshopCount +
+    suspectThuChiCount;
+
   return {
     period,
+    brandScope,
     createdMonthOnly,
     workshops,
     totals: {
@@ -1022,10 +1427,35 @@ export function buildMonthlyOutsourceReconciliation(
       tongTienMayQuan,
       tongTienInTheu,
       tongTienChot,
+      tongTienChotPolomimin,
+      tongTienChotManPJ,
+      tongCongThem,
+      tongKhauTru,
+      tongDieuChinhNet,
       tongTienDuKienChuaChot,
       tongDaTamUng,
       tongConPhaiTraNgay10,
+      tongConPhaiTraNgay10Polomimin,
       tongDongThieuDonGia,
+    },
+    manPjSummary: {
+      soXuong: manPjWorkshops.size,
+      soMaLenhDaChot: manPjSettledOrders.size,
+      soMaLenhChuaChot: manPjPendingOrders.size,
+      tongTienChot: manPjTienChot,
+      tongTienTuChi: manPjTienTuChi,
+      tongTienChiHo: manPjTienChiHo,
+      tongTienChuaChot: manPjTienChuaChot,
+    },
+    auditSummary: {
+      qtyMismatchCount,
+      noKiemDemCount,
+      priceIssueCount,
+      fallbackDateCount,
+      duplicateStageCount,
+      missingBankWorkshopCount,
+      suspectThuChiCount,
+      totalAlerts,
     },
   };
 }

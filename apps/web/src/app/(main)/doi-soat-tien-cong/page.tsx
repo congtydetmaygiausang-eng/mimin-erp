@@ -32,9 +32,12 @@ import {
   Printer,
   List,
   Layers,
+  ShieldAlert,
+  Scale,
 } from "lucide-react";
 import { toast } from "sonner";
 import ImageLightbox from "@/components/ui/ImageLightbox";
+import { useSession } from "@/components/session-provider";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
@@ -42,8 +45,10 @@ import { DOI_TAC_GIA_CONG } from "@/lib/doi-tac-gia-cong";
 import { mergeOutsourcePartners, normalizeSearchText } from "@/lib/assignee-search";
 import { useKiemDemGiaCong } from "@/lib/use-kiem-dem-gia-cong";
 import {
+  capNhatGiaoDich,
   getDanhSachThuChi,
   syncFromSupabase as syncThuChiFromSupabase,
+  themGiaoDich,
   type GiaoDichThuChi,
 } from "@/lib/data/thu-chi";
 import { formatVND } from "@/lib/data/real-data";
@@ -51,9 +56,19 @@ import {
   buildMonthlyOutsourceReconciliation,
   collectAvailablePayrollMonths,
   shiftPayrollMonth,
+  type BrandScope,
+  type GiaCongAdjustmentItem,
   type GiaCongStageCategory,
+  type OutsourceAuditFlag,
   type WorkshopPayrollSummary,
 } from "@/lib/doi-soat-gia-cong";
+import {
+  DOI_SOAT_ADJUSTMENTS_EVENT,
+  deleteAdjustment,
+  loadAdjustmentsFromSupabase,
+  readLocalAdjustments,
+  saveAdjustment,
+} from "@/lib/doi-soat-gia-cong-adjustments";
 import {
   exportMonthlyOutsourceExcel,
   formatPhoneVN,
@@ -70,6 +85,15 @@ import {
 
 type StageFilter = "all" | GiaCongStageCategory;
 type TableViewMode = "by_workshop" | "by_order";
+type AuditFilter = "all" | OutsourceAuditFlag | "missing_bank" | "suspect_thu_chi";
+
+const LINE_AUDIT_FLAGS: ReadonlySet<string> = new Set([
+  "qty_mismatch",
+  "no_kiem_dem",
+  "price_issue",
+  "fallback_date",
+  "duplicate_stage",
+]);
 
 function getCurrentMonthKy(): string {
   const now = new Date();
@@ -85,11 +109,14 @@ export default function DoiSoatTienCongPage() {
 }
 
 function DoiSoatTienCongContent() {
+  const { user } = useSession();
+
   // Real data stores cho đối soát gia công
   const { dsLenhCat, loading: loadingLenhCat, refreshLenhCat } = useLenhCat();
   const { list: dbPartners, deletedCodes, loading: loadingPartners } = useDoiTac();
   const { records: kiemDemRecords, loading: loadingKiemDem, refresh: refreshKiemDem } = useKiemDemGiaCong();
   const [thuChiList, setThuChiList] = useState<GiaoDichThuChi[]>([]);
+  const [adjustments, setAdjustments] = useState<GiaCongAdjustmentItem[]>([]);
   const [loadingThuChi, setLoadingThuChi] = useState(false);
 
   // Trạng thái Realtime & đồng bộ đa bảng
@@ -99,9 +126,11 @@ function DoiSoatTienCongContent() {
   const [showCharts, setShowCharts] = useState(true);
   const lastSyncMsRef = useRef(0);
 
-  // Kỳ đối soát tháng
+  // Kỳ đối soát tháng & phạm vi thương hiệu (mặc định tách riêng Man PJ khỏi chi ngày 10 Polomimin)
   const [selectedKy, setSelectedKy] = useState<string>(() => getCurrentMonthKy());
+  const [brandScope, setBrandScope] = useState<BrandScope>("polomimin");
   const [stageFilter, setStageFilter] = useState<StageFilter>("all");
+  const [auditFilter, setAuditFilter] = useState<AuditFilter>("all");
   const [createdMonthOnly, setCreatedMonthOnly] = useState(false);
   const [onlyActiveWorkshops, setOnlyActiveWorkshops] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -135,6 +164,9 @@ function DoiSoatTienCongContent() {
               setThuChiList(res.data);
             }
           }),
+          loadAdjustmentsFromSupabase().then((items) => {
+            setAdjustments(items);
+          }),
         ]);
         setLastSyncedAt(new Date());
         if (options?.showToast) {
@@ -151,6 +183,7 @@ function DoiSoatTienCongContent() {
   // Khởi tạo dữ liệu Thu Chi & lắng nghe Realtime đa bảng (lenh_cat, thu_chi_noi_bo, kiem_dem_gia_cong, nha_cung_cap)
   useEffect(() => {
     setThuChiList(getDanhSachThuChi());
+    setAdjustments(readLocalAdjustments());
     void syncAllSources({ force: true });
 
     let active = true;
@@ -195,11 +228,13 @@ function DoiSoatTienCongContent() {
     };
 
     const onLocalThuChi = () => refreshThuChiNow();
+    const onLocalAdj = () => setAdjustments(readLocalAdjustments());
     const onStorage = (ev: StorageEvent) => {
       if (!ev.key) return;
       if (ev.key === "mimin_thu_chi_noi_bo") refreshThuChiNow();
       else if (ev.key === "mimin_lenh_cat_v4") scheduleLenhCat();
       else if (ev.key === "mimin_kiem_dem_gia_cong_v1") scheduleKiemDem();
+      else if (ev.key === "mimin_doi_soat_gc_adjustments_v1") onLocalAdj();
     };
     const onResume = () => {
       if (document.visibilityState === "visible") {
@@ -208,6 +243,7 @@ function DoiSoatTienCongContent() {
     };
 
     window.addEventListener("mimin_thu_chi_updated", onLocalThuChi);
+    window.addEventListener(DOI_SOAT_ADJUSTMENTS_EVENT, onLocalAdj);
     window.addEventListener("storage", onStorage);
     window.addEventListener("focus", onResume);
     window.addEventListener("online", onResume);
@@ -248,6 +284,18 @@ function DoiSoatTienCongContent() {
             if (active) setLastSyncedAt(new Date());
           }
         )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "mau_chi_phi" },
+          () => {
+            void loadAdjustmentsFromSupabase().then((items) => {
+              if (active) {
+                setAdjustments(items);
+                setLastSyncedAt(new Date());
+              }
+            });
+          }
+        )
         .subscribe((status) => {
           if (!active) return;
           if (status === "SUBSCRIBED") setRealtimeStatus("live");
@@ -266,6 +314,7 @@ function DoiSoatTienCongContent() {
       if (debounceKiemDem) clearTimeout(debounceKiemDem);
       clearInterval(intervalId);
       window.removeEventListener("mimin_thu_chi_updated", onLocalThuChi);
+      window.removeEventListener(DOI_SOAT_ADJUSTMENTS_EVENT, onLocalAdj);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("focus", onResume);
       window.removeEventListener("online", onResume);
@@ -301,23 +350,39 @@ function DoiSoatTienCongContent() {
         partners,
         kiemDemRecords,
         thuChiList,
+        adjustments,
+        brandScope,
         createdMonthOnly,
       }),
-    [selectedKy, dsLenhCat, partners, kiemDemRecords, thuChiList, createdMonthOnly]
+    [selectedKy, dsLenhCat, partners, kiemDemRecords, thuChiList, adjustments, brandScope, createdMonthOnly]
   );
 
-  const { period, totals } = reconciliation;
+  const { period, totals, manPjSummary, auditSummary } = reconciliation;
 
   const visibleWorkshops = useMemo(() => {
     const q = normalizeSearchText(searchQuery);
     return reconciliation.workshops.filter((w) => {
-      if (onlyActiveWorkshops && w.tongMaLenhTrongThang === 0 && w.daTamUngTrongKy === 0) {
+      if (
+        onlyActiveWorkshops &&
+        w.tongMaLenhTrongThang === 0 &&
+        w.daTamUngTrongKy === 0 &&
+        w.dsDieuChinh.length === 0 &&
+        w.dsChiNghiTamUng.length === 0
+      ) {
         return false;
       }
       if (stageFilter !== "all") {
         const hasSettled = w.theoCongDoan[stageFilter].soDong > 0;
         const hasPending = w.linesChuaChot.some((l) => l.stageCategory === stageFilter);
         if (!hasSettled && !hasPending) return false;
+      }
+      if (auditFilter === "missing_bank") {
+        if (!(w.conPhaiTraNgay10 > 0 && w.thieuSTK)) return false;
+      } else if (auditFilter === "suspect_thu_chi") {
+        if (w.dsChiNghiTamUng.length === 0) return false;
+      } else if (auditFilter !== "all") {
+        const allLines = [...w.linesDaChot, ...w.linesChuaChot];
+        if (!allLines.some((l) => l.auditFlags.includes(auditFilter))) return false;
       }
       if (q) {
         const hay = normalizeSearchText(
@@ -336,7 +401,7 @@ function DoiSoatTienCongContent() {
       }
       return true;
     });
-  }, [reconciliation.workshops, onlyActiveWorkshops, stageFilter, searchQuery]);
+  }, [reconciliation.workshops, onlyActiveWorkshops, stageFilter, auditFilter, searchQuery]);
 
   const visibleTotals = useMemo(() => {
     return visibleWorkshops.reduce(
@@ -348,6 +413,7 @@ function DoiSoatTienCongContent() {
         slMayQuan: acc.slMayQuan + w.theoCongDoan.may_quan.tongSL,
         slInTheu: acc.slInTheu + w.theoCongDoan.in_theu.tongSL,
         tienChot: acc.tienChot + w.tongTienChot,
+        dieuChinhNet: acc.dieuChinhNet + w.tongDieuChinhNet,
         tienChuaChot: acc.tienChuaChot + w.tongTienDuKienChuaChot,
         daTamUng: acc.daTamUng + w.daTamUngTrongKy,
         conTra: acc.conTra + w.conPhaiTraNgay10,
@@ -360,6 +426,7 @@ function DoiSoatTienCongContent() {
         slMayQuan: 0,
         slInTheu: 0,
         tienChot: 0,
+        dieuChinhNet: 0,
         tienChuaChot: 0,
         daTamUng: 0,
         conTra: 0,
@@ -368,10 +435,28 @@ function DoiSoatTienCongContent() {
   }, [visibleWorkshops]);
 
   const filterLinesByStage = useCallback(
-    (lines: WorkshopPayrollSummary["linesDaChot"]) =>
-      stageFilter === "all" ? lines : lines.filter((l) => l.stageCategory === stageFilter),
-    [stageFilter]
+    (lines: WorkshopPayrollSummary["linesDaChot"]) => {
+      let next =
+        stageFilter === "all" ? lines : lines.filter((l) => l.stageCategory === stageFilter);
+      if (LINE_AUDIT_FLAGS.has(auditFilter)) {
+        next = next.filter((l) => l.auditFlags.includes(auditFilter as OutsourceAuditFlag));
+      }
+      return next;
+    },
+    [stageFilter, auditFilter]
   );
+
+  const handleAuditFilterClick = useCallback((next: AuditFilter) => {
+    setAuditFilter((prev) => {
+      const target = prev === next && next !== "all" ? "all" : next;
+      if (LINE_AUDIT_FLAGS.has(target)) {
+        setTableViewMode("by_order");
+      } else if (target === "missing_bank" || target === "suspect_thu_chi") {
+        setTableViewMode("by_workshop");
+      }
+      return target;
+    });
+  }, []);
 
   const flatOrderLines = useMemo(() => {
     const settled = visibleWorkshops
@@ -439,6 +524,88 @@ function DoiSoatTienCongContent() {
     exportMonthlyOutsourceExcel(reconciliation);
     toast.success(`Đã xuất Excel đối soát gia công ${period.labelThang}`);
   };
+
+  const handleAddAdjustment = useCallback(
+    async (input: Omit<GiaCongAdjustmentItem, "id" | "createdAt">) => {
+      const { items, synced } = await saveAdjustment({
+        ...input,
+        nguoiTao: user?.name || user?.email || "Kế toán",
+      });
+      setAdjustments(items);
+      if (synced) {
+        toast.success("Đã lưu điều chỉnh công nợ & đồng bộ Supabase!");
+      } else {
+        toast.warning("Đã lưu tạm trên máy này (chưa đồng bộ được Supabase).");
+      }
+    },
+    [user]
+  );
+
+  const handleDeleteAdjustment = useCallback(async (id: string) => {
+    const { items, synced } = await deleteAdjustment(id);
+    setAdjustments(items);
+    if (synced) toast.success("Đã xóa khoản điều chỉnh công nợ.");
+    else toast.warning("Đã xóa cục bộ (chưa đồng bộ được Supabase).");
+  }, []);
+
+  const handleCreateAdvance = useCallback(
+    async (
+      workshop: WorkshopPayrollSummary,
+      input: {
+        soTien: number;
+        ngay: string;
+        hinhThuc: "chuyen_khoan" | "tien_mat";
+        maLenhCat?: string;
+        noiDung: string;
+      }
+    ) => {
+      const { item, supabaseError } = await themGiaoDich({
+        loai: "chi",
+        danhMuc: "tam_ung",
+        soTien: input.soTien,
+        hinhThuc: input.hinhThuc,
+        ngay: input.ngay,
+        nguoiThucHien: user?.name || "Kế toán",
+        nguoiNhan: `${workshop.maXuong} - ${workshop.tenXuong}`,
+        noiDung: input.noiDung,
+        loaiTamUng: "gia_cong",
+        maDoiTac: workshop.maXuong,
+        tenDoiTac: workshop.tenXuong,
+        maLenhCat: input.maLenhCat,
+        nguoiNhap: user?.name,
+        emailNguoiNhap: user?.email,
+        roleNguoiNhap: user?.role,
+      });
+      setThuChiList(getDanhSachThuChi());
+      setLastSyncedAt(new Date());
+      if (supabaseError) {
+        toast.warning(`Đã tạo phiếu ${item.id} cục bộ nhưng lỗi đồng bộ Supabase: ${supabaseError}`);
+      } else {
+        toast.success(`Đã tạo phiếu tạm ứng ${item.id} & trừ ngay vào công nợ xưởng!`);
+      }
+    },
+    [user]
+  );
+
+  const handleConvertSuspectExpense = useCallback(
+    async (workshop: WorkshopPayrollSummary, expenseId: string) => {
+      const { supabaseError } = await capNhatGiaoDich(expenseId, {
+        danhMuc: "tam_ung",
+        loaiTamUng: "gia_cong",
+        maDoiTac: workshop.maXuong,
+        tenDoiTac: workshop.tenXuong,
+        nguoiNhan: `${workshop.maXuong} - ${workshop.tenXuong}`,
+      });
+      setThuChiList(getDanhSachThuChi());
+      setLastSyncedAt(new Date());
+      if (supabaseError) {
+        toast.warning(`Đã gắn cục bộ nhưng lỗi Supabase: ${supabaseError}`);
+      } else {
+        toast.success(`Đã gắn phiếu ${expenseId} làm tạm ứng của ${workshop.tenXuong}!`);
+      }
+    },
+    []
+  );
 
   return (
     <div className="space-y-4 animate-fade-in w-full pb-8">
@@ -593,6 +760,44 @@ function DoiSoatTienCongContent() {
               </div>
             </div>
 
+            {/* Row 1.5: Brand Scope Switcher (Tách riêng Man PJ khỏi chi ngày 10 của Polomimin) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1 uppercase tracking-wide">
+                  Phạm vi thương hiệu:
+                </span>
+                {([
+                  { key: "polomimin", label: "Polomimin (Chi ngày 10)", activeCls: "bg-emerald-700 text-white border-emerald-700 shadow-xs" },
+                  {
+                    key: "manpj",
+                    label: `Man PJ (Tách riêng)${manPjSummary.soMaLenhDaChot + manPjSummary.soMaLenhChuaChot > 0 ? ` · ${manPjSummary.soMaLenhDaChot + manPjSummary.soMaLenhChuaChot} mã` : ""}`,
+                    activeCls: "bg-indigo-700 text-white border-indigo-700 shadow-xs",
+                  },
+                  { key: "all", label: "Tất cả (2 hãng)", activeCls: "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 shadow-xs" },
+                ] as { key: BrandScope; label: string; activeCls: string }[]).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setBrandScope(opt.key)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      brandScope === opt.key
+                        ? opt.activeCls
+                        : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {brandScope === "polomimin"
+                  ? "Đang loại trừ toàn bộ lệnh Man PJ khỏi tổng chi ngày 10 của Polomimin."
+                  : brandScope === "manpj"
+                    ? "Chỉ hiển thị công nợ Man PJ (không cộng vào quỹ chi Polomimin)."
+                    : "Hiển thị cả 2 hãng nhưng luôn tách riêng số thực chi Polomimin."}
+              </span>
+            </div>
+
             {/* Row 2: Stage chips, active filter, search */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -652,11 +857,41 @@ function DoiSoatTienCongContent() {
               </div>
             </div>
 
-            {totals.tongDongThieuDonGia > 0 && (
-              <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                <span>
-                  Phát hiện <b>{totals.tongDongThieuDonGia}</b> dòng công đoạn gia công đang có <b>đơn giá = 0 đ</b> (đã gắn nhãn cảnh báo màu vàng trong bảng chi tiết để kế toán kiểm tra lại trước ngày phát lương {period.ngayPhatLuongLabel}).
+            {brandScope === "polomimin" &&
+              (manPjSummary.tongTienChot > 0 || manPjSummary.tongTienChuaChot > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800 px-3.5 py-2 text-xs text-indigo-900 dark:text-indigo-200">
+                  <div className="flex items-start gap-2">
+                    <Scale className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600 dark:text-indigo-400" />
+                    <span>
+                      Đã tách riêng <b>Man PJ</b> khỏi tổng chi ngày 10 của Polomimin:{" "}
+                      <b>{manPjSummary.soMaLenhDaChot}</b> mã đã chốt (
+                      <b className="font-mono">{formatVND(manPjSummary.tongTienChot)}</b>: Tự chi{" "}
+                      <b className="font-mono">{formatVND(manPjSummary.tongTienTuChi)}</b> · Chi hộ{" "}
+                      <b className="font-mono">{formatVND(manPjSummary.tongTienChiHo)}</b>) ·{" "}
+                      <b>{manPjSummary.soMaLenhChuaChot}</b> mã đang làm (
+                      <b className="font-mono">{formatVND(manPjSummary.tongTienChuaChot)}</b>).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBrandScope("manpj")}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer shrink-0"
+                  >
+                    Xem riêng Man PJ
+                  </button>
+                </div>
+              )}
+
+            {brandScope === "all" && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs">
+                <span className="font-bold text-slate-700 dark:text-slate-200">Tách bạch 2 hãng:</span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 font-bold">
+                  Polomimin thực chi ngày {period.ngayPhatLuongLabel.slice(0, 5)}:{" "}
+                  <span className="font-mono">{formatVND(totals.tongConPhaiTraNgay10Polomimin)}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200 font-bold">
+                  Man PJ tách riêng (chốt kỳ):{" "}
+                  <span className="font-mono">{formatVND(totals.tongTienChotManPJ)}</span>
                 </span>
               </div>
             )}
@@ -689,20 +924,28 @@ function DoiSoatTienCongContent() {
               sub={`${totals.tongSLDaChot.toLocaleString("vi-VN")} sp hoàn thành`}
             />
             <KPICard
-              label="Đã tạm ứng trong kỳ"
+              label="Điều chỉnh & Tạm ứng"
               value={formatVND(totals.tongDaTamUng)}
               icon={<CheckCircle2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />}
               iconBg="bg-sky-50 dark:bg-sky-950/40"
               valueClass="text-sky-600 dark:text-sky-400"
-              sub="Phiếu chi Thu Chi nội bộ"
+              sub={
+                totals.tongDieuChinhNet !== 0
+                  ? `ĐC: ${totals.tongDieuChinhNet > 0 ? "+" : ""}${formatVND(totals.tongDieuChinhNet)}`
+                  : "Phiếu chi Thu Chi nội bộ"
+              }
             />
             <KPICard
-              label={`Còn chi ngày ${period.ngayPhatLuongLabel.slice(0, 5)}`}
+              label={`Còn chi ngày ${period.ngayPhatLuongLabel.slice(0, 5)}${brandScope === "polomimin" ? " (Polo)" : brandScope === "manpj" ? " (Man PJ)" : ""}`}
               value={formatVND(totals.tongConPhaiTraNgay10)}
               icon={<TrendingDown className="w-4 h-4 text-teal-700 dark:text-teal-300" />}
               iconBg="bg-teal-100 dark:bg-teal-950/60"
               valueClass="text-teal-700 dark:text-teal-300"
-              sub="= Chốt kỳ − Đã tạm ứng"
+              sub={
+                brandScope === "all"
+                  ? `Polo thực chi: ${formatVND(totals.tongConPhaiTraNgay10Polomimin)}`
+                  : "= Chốt kỳ ± ĐC − Tạm ứng"
+              }
             />
             <KPICard
               label="Đang làm (Chưa chốt)"
@@ -735,6 +978,124 @@ function DoiSoatTienCongContent() {
                 onSelectWorkshop={(ma) => setSelectedWorkshopMa(ma)}
               />
             )}
+          </div>
+
+          {/* Thanh Kiểm Toán Sai Lệch Tự Động trước khi chốt (Pre-Close Audit Checklist) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider flex items-center gap-1.5">
+                <ShieldAlert
+                  className={`w-4 h-4 ${
+                    auditSummary.totalAlerts > 0 ? "text-amber-600" : "text-emerald-600"
+                  }`}
+                />
+                <span>Kiểm toán sai lệch trước khi chốt ({period.labelThang})</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                    auditSummary.totalAlerts > 0
+                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                      : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  }`}
+                >
+                  {auditSummary.totalAlerts > 0
+                    ? `${auditSummary.totalAlerts} cảnh báo`
+                    : "Sạch cảnh báo"}
+                </span>
+              </div>
+              {auditFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => setAuditFilter("all")}
+                  className="text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                >
+                  Bỏ lọc kiểm toán
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                {
+                  key: "all" as AuditFilter,
+                  label: "Tất cả",
+                  count: null as number | null,
+                  activeCls: "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900",
+                },
+                {
+                  key: "qty_mismatch" as AuditFilter,
+                  label: "Lệch SL / Có lỗi",
+                  count: auditSummary.qtyMismatchCount,
+                  activeCls: "bg-rose-600 text-white border-rose-600",
+                },
+                {
+                  key: "no_kiem_dem" as AuditFilter,
+                  label: "Chưa kiểm đếm",
+                  count: auditSummary.noKiemDemCount,
+                  activeCls: "bg-orange-600 text-white border-orange-600",
+                },
+                {
+                  key: "price_issue" as AuditFilter,
+                  label: "Thiếu / Lệch giá",
+                  count: auditSummary.priceIssueCount,
+                  activeCls: "bg-amber-600 text-white border-amber-600",
+                },
+                {
+                  key: "fallback_date" as AuditFilter,
+                  label: "Thiếu ngày ĐG",
+                  count: auditSummary.fallbackDateCount,
+                  activeCls: "bg-sky-600 text-white border-sky-600",
+                },
+                {
+                  key: "duplicate_stage" as AuditFilter,
+                  label: "Trùng công đoạn",
+                  count: auditSummary.duplicateStageCount,
+                  activeCls: "bg-fuchsia-600 text-white border-fuchsia-600",
+                },
+                {
+                  key: "missing_bank" as AuditFilter,
+                  label: "Xưởng thiếu STK",
+                  count: auditSummary.missingBankWorkshopCount,
+                  activeCls: "bg-red-600 text-white border-red-600",
+                },
+                {
+                  key: "suspect_thu_chi" as AuditFilter,
+                  label: "Chi khác nghi TƯ",
+                  count: auditSummary.suspectThuChiCount,
+                  activeCls: "bg-indigo-600 text-white border-indigo-600",
+                },
+              ]).map((pill) => {
+                const isActive = auditFilter === pill.key;
+                const hasItems = pill.count === null || pill.count > 0;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => handleAuditFilterClick(pill.key)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      isActive
+                        ? pill.activeCls
+                        : hasItems
+                          ? "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
+                          : "bg-slate-50/60 dark:bg-slate-800/40 text-slate-400 border-slate-200/70 dark:border-slate-800"
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    {pill.count !== null && (
+                      <span
+                        className={`font-mono px-1.5 py-[1px] rounded-full text-[10px] ${
+                          isActive
+                            ? "bg-white/25 text-white"
+                            : pill.count > 0
+                              ? "bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-300"
+                              : "bg-slate-200/70 text-slate-500 dark:bg-slate-700 dark:text-slate-400"
+                        }`}
+                      >
+                        {pill.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Interactive Workshop Reconciliation Table */}
@@ -916,6 +1277,43 @@ function DoiSoatTienCongContent() {
                                           <AlertTriangle className="w-2.5 h-2.5" /> Thiếu giá
                                         </span>
                                       )}
+                                      {w.thieuSTK && w.conPhaiTraNgay10 > 0 && (
+                                        <span
+                                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold"
+                                          title="Xưởng chưa có số tài khoản ngân hàng"
+                                        >
+                                          Thiếu STK
+                                        </span>
+                                      )}
+                                      {w.tongDieuChinhNet !== 0 && (
+                                        <span
+                                          className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                                            w.tongDieuChinhNet > 0
+                                              ? "bg-emerald-100 text-emerald-800"
+                                              : "bg-rose-100 text-rose-800"
+                                          }`}
+                                          title="Tổng điều chỉnh cộng/trừ công nợ kỳ này"
+                                        >
+                                          ĐC: {w.tongDieuChinhNet > 0 ? "+" : ""}
+                                          {formatVND(w.tongDieuChinhNet)}
+                                        </span>
+                                      )}
+                                      {w.dsChiNghiTamUng.length > 0 && (
+                                        <span
+                                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold"
+                                          title={`Có ${w.dsChiNghiTamUng.length} phiếu chi mục khác nghi là tạm ứng xưởng này`}
+                                        >
+                                          Nghi TƯ: {w.dsChiNghiTamUng.length}
+                                        </span>
+                                      )}
+                                      {w.auditIssueCount > 0 && (
+                                        <span
+                                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold"
+                                          title={`${w.auditIssueCount} dòng lệnh có cảnh báo kiểm toán`}
+                                        >
+                                          KT: {w.auditIssueCount}
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 mt-0.5">
                                       <span className="font-mono font-semibold text-slate-600 dark:text-slate-300">
@@ -1025,7 +1423,7 @@ function DoiSoatTienCongContent() {
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      const ok = openWorkshopPayrollPrintWindow(w, period);
+                                      const ok = openWorkshopPayrollPrintWindow(w, period, brandScope);
                                       if (!ok) {
                                         toast.error(
                                           "Trình duyệt đang chặn popup in — vui lòng cho phép popup rồi thử lại."
@@ -1121,9 +1519,23 @@ function DoiSoatTienCongContent() {
                           {formatVND(visibleTotals.tienChuaChot)}
                         </td>
                         <td className="py-3.5 px-3 text-right font-mono text-xs text-sky-600 dark:text-sky-400">
-                          {visibleTotals.daTamUng > 0
-                            ? `- ${formatVND(visibleTotals.daTamUng)}`
-                            : "0 đ"}
+                          <div>
+                            {visibleTotals.daTamUng > 0
+                              ? `- ${formatVND(visibleTotals.daTamUng)}`
+                              : "0 đ"}
+                          </div>
+                          {visibleTotals.dieuChinhNet !== 0 && (
+                            <div
+                              className={`text-[10px] font-bold ${
+                                visibleTotals.dieuChinhNet > 0
+                                  ? "text-emerald-700 dark:text-emerald-400"
+                                  : "text-rose-700 dark:text-rose-400"
+                              }`}
+                            >
+                              ĐC: {visibleTotals.dieuChinhNet > 0 ? "+" : ""}
+                              {formatVND(visibleTotals.dieuChinhNet)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-3.5 text-right font-mono text-teal-800 dark:text-teal-200">
                           {formatVND(visibleTotals.conTra)}
@@ -1174,7 +1586,14 @@ function DoiSoatTienCongContent() {
         <WorkshopDetailModal
           workshop={selectedWorkshop}
           period={period}
+          brandScope={brandScope}
           lastSyncedLabel={lastSyncedLabel}
+          onAddAdjustment={handleAddAdjustment}
+          onDeleteAdjustment={handleDeleteAdjustment}
+          onCreateAdvance={(input) => handleCreateAdvance(selectedWorkshop, input)}
+          onConvertSuspectExpense={(expenseId) =>
+            handleConvertSuspectExpense(selectedWorkshop, expenseId)
+          }
           onClose={() => setSelectedWorkshopMa(null)}
         />
       )}

@@ -6,6 +6,7 @@ import {
   canonicalizeWorkshop,
   resolveOrderThumbUrl,
   shiftPayrollMonth,
+  type GiaCongAdjustmentItem,
 } from "./doi-soat-gia-cong";
 import {
   buildWorkshopPayrollPrintHtml,
@@ -402,9 +403,10 @@ test("resolveOrderThumbUrl & buildMonthlyOutsourceReconciliation trích xuất �
     "/product-models/TPJ-340.png"
   );
 
-  // Kiểm tra populate trên GiaCongOrderLineItem
+  // Kiểm tra populate trên GiaCongOrderLineItem (dùng brandScope: "all" vì lệnh test là ManPJ)
   const rec = buildMonthlyOutsourceReconciliation({
     ky: "2026-12",
+    brandScope: "all",
     orders: [
       makeOrder({
         id: "LC-2026-0500",
@@ -456,4 +458,243 @@ test("resolveOrderThumbUrl & buildMonthlyOutsourceReconciliation trích xuất �
   assert.equal(line.thuongHieu, "ManPJ");
   assert.equal(line.khachHang, "Chị Tina");
   assert.deepEqual(line.dsMauNames, ["Đen", "Trắng"]);
+});
+
+test("tách riêng Man PJ khỏi tổng chi ngày 10 của Polomimin và tách đúng tạm ứng theo thương hiệu", () => {
+  const orders: LenhCat[] = [
+    makeOrder({
+      id: "LC-POLO-01",
+      maSP: "POLO-01",
+      loaiSP: "AoTru",
+      thuongHieu: "Polomimin",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-02",
+      tongSL: 500,
+      tongSLThucTe: 500,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRU-001", nguoiTen: "NGUYỄN THỊ NGỌC LIỄU", donGia: 10000, soLuongDatCuoi: 500, ngayHoanThanh: "2026-12-12" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 500, ngayHoanThanh: "2026-12-12" }),
+      ],
+    }),
+    makeOrder({
+      id: "LC-MPJ-01",
+      maSP: "MPJ-01",
+      loaiSP: "AoTru",
+      thuongHieu: "ManPJ",
+      coCheManPJ: "tinh-ho-khong-chi",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-03",
+      tongSL: 300,
+      tongSLThucTe: 300,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRU-001", nguoiTen: "NGUYỄN THỊ NGỌC LIỄU", donGia: 10000, soLuongDatCuoi: 300, ngayHoanThanh: "2026-12-15" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 300, ngayHoanThanh: "2026-12-15" }),
+      ],
+    }),
+    makeOrder({
+      id: "LC-MPJ-02",
+      maSP: "MPJ-02",
+      loaiSP: "AoTru",
+      thuongHieu: "ManPJ",
+      coCheManPJ: "chi-ho-thu-lai",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-04",
+      tongSL: 200,
+      tongSLThucTe: 200,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRU-001", nguoiTen: "NGUYỄN THỊ NGỌC LIỄU", donGia: 10000, soLuongDatCuoi: 200, ngayHoanThanh: "2026-12-16" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 200, ngayHoanThanh: "2026-12-16" }),
+      ],
+    }),
+  ];
+
+  const thuChiList = [
+    {
+      id: "TC-POLO",
+      loai: "chi" as const,
+      danhMuc: "tam_ung",
+      soTien: 1000000,
+      ngay: "2026-12-10",
+      loaiTamUng: "gia_cong" as const,
+      maDoiTac: "GC-TRU-001",
+      tenDoiTac: "NGUYỄN THỊ NGỌC LIỄU",
+      maLenhCat: "LC-POLO-01",
+      noiDung: "Tạm ứng Polo",
+    },
+    {
+      id: "TC-MPJ",
+      loai: "chi" as const,
+      danhMuc: "tam_ung",
+      soTien: 500000,
+      ngay: "2026-12-11",
+      loaiTamUng: "gia_cong" as const,
+      maDoiTac: "GC-TRU-001",
+      tenDoiTac: "NGUYỄN THỊ NGỌC LIỄU",
+      maLenhCat: "LC-MPJ-02",
+      noiDung: "Tạm ứng Man PJ",
+    },
+  ];
+
+  // Mặc định: polomimin -> tuyệt đối KHÔNG cộng Man PJ
+  const polo = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    orders,
+    partners: DOI_TAC_GIA_CONG,
+    thuChiList,
+  });
+  assert.equal(polo.brandScope, "polomimin");
+  assert.equal(polo.totals.tongTienChot, 5_000_000);
+  assert.equal(polo.totals.tongDaTamUng, 1_000_000);
+  assert.equal(polo.totals.tongConPhaiTraNgay10, 4_000_000);
+  assert.equal(polo.manPjSummary.soMaLenhDaChot, 2);
+  assert.equal(polo.manPjSummary.tongTienChot, 5_000_000);
+  assert.equal(polo.manPjSummary.tongTienTuChi, 3_000_000);
+  assert.equal(polo.manPjSummary.tongTienChiHo, 2_000_000);
+
+  // Man PJ riêng
+  const mpj = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    brandScope: "manpj",
+    orders,
+    partners: DOI_TAC_GIA_CONG,
+    thuChiList,
+  });
+  assert.equal(mpj.totals.tongTienChot, 5_000_000);
+  assert.equal(mpj.totals.tongDaTamUng, 500_000);
+  assert.equal(mpj.totals.tongConPhaiTraNgay10, 4_500_000);
+  assert.equal(mpj.totals.tongConPhaiTraNgay10Polomimin, 0);
+
+  // Tất cả 2 hãng: vẫn tách đúng tongConPhaiTraNgay10Polomimin = 4.000.000
+  const all = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    brandScope: "all",
+    orders,
+    partners: DOI_TAC_GIA_CONG,
+    thuChiList,
+  });
+  assert.equal(all.totals.tongTienChot, 10_000_000);
+  assert.equal(all.totals.tongTienChotPolomimin, 5_000_000);
+  assert.equal(all.totals.tongTienChotManPJ, 5_000_000);
+  assert.equal(all.totals.tongConPhaiTraNgay10Polomimin, 4_000_000);
+});
+
+test("bắt chính xác 5 cờ kiểm toán sai lệch, phát hiện phiếu chi khác nghi tạm ứng và tính đúng điều chỉnh (+/-) + in A4", () => {
+  const orders: LenhCat[] = [
+    makeOrder({
+      id: "LC-AUDIT-01",
+      maSP: "AU-01",
+      loaiSP: "AoTru",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-05",
+      tongSL: 750,
+      tongSLThucTe: 750,
+      phanCong: [
+        // Cắt 750, đóng gói 730, đơn giá bất thường 90.000 đ/áo, trùng 2 dòng may_ao
+        makeStage({ id: "may_ao_1", tenCongDoan: "May áo", nguoiMa: "GC-TRU-001", nguoiTen: "NGUYỄN THỊ NGỌC LIỄU", donGia: 90000, soLuongDatCuoi: 0, soLuongHoanThanh: 0 }),
+        makeStage({ id: "may_ao_2", tenCongDoan: "May áo", nguoiMa: "GC-TRU-001", nguoiTen: "NGUYỄN THỊ NGỌC LIỄU", donGia: 9000, soLuongDatCuoi: 0, soLuongHoanThanh: 0 }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 730, ngayHoanThanh: "" }),
+      ],
+    }),
+  ];
+
+  // gán ngày cập nhật fallback trên lệnh
+  (orders[0] as unknown as { updatedAt: string }).updatedAt = "2026-12-18T09:00:00Z";
+
+  const thuChiList = [
+    {
+      id: "TC-KHAC-01",
+      loai: "chi" as const,
+      danhMuc: "khac",
+      soTien: 2000000,
+      ngay: "2026-12-14",
+      nguoiNhan: "Chị Liễu",
+      noiDung: "Ứng trước tiền may GC-TRU-001",
+    },
+  ];
+
+  const adjustments: GiaCongAdjustmentItem[] = [
+    {
+      id: "ADJ-1",
+      ky: "2026-12",
+      maXuong: "GC-TRU-001",
+      brandScope: "polomimin",
+      loai: "cong",
+      nhom: "cong_sua_thuong",
+      soTien: 500000,
+      lyDo: "Thưởng tiến độ gấp",
+      ngay: "2026-12-20",
+      createdAt: "2026-12-20T09:00:00Z",
+    },
+    {
+      id: "ADJ-2",
+      ky: "2026-12",
+      maXuong: "GC-TRU-001",
+      brandScope: "polomimin",
+      loai: "tru",
+      nhom: "den_loi",
+      soTien: 1200000,
+      lyDo: "Khấu trừ 10 áo rách vải",
+      maLenhCat: "LC-AUDIT-01",
+      ngay: "2026-12-20",
+      createdAt: "2026-12-20T09:05:00Z",
+    },
+    // Khác kỳ -> phải bị bỏ qua
+    {
+      id: "ADJ-OLD",
+      ky: "2026-11",
+      maXuong: "GC-TRU-001",
+      brandScope: "polomimin",
+      loai: "tru",
+      nhom: "khac",
+      soTien: 9999999,
+      lyDo: "Tháng 11",
+      ngay: "2026-11-25",
+      createdAt: "2026-11-25T09:00:00Z",
+    },
+  ];
+
+  const customPartners = DOI_TAC_GIA_CONG.map((p) =>
+    p.ma === "GC-TRU-001" ? { ...p, soTaiKhoan: "" } : p
+  );
+
+  const rec = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    orders,
+    partners: customPartners,
+    thuChiList,
+    adjustments,
+  });
+
+  const lieu = rec.workshops.find((w) => w.maXuong === "GC-TRU-001");
+  assert.ok(lieu);
+  assert.equal(lieu.thieuSTK, true);
+  assert.equal(lieu.dsChiNghiTamUng.length, 1);
+  assert.equal(lieu.dsChiNghiTamUng[0].id, "TC-KHAC-01");
+  assert.equal(rec.auditSummary.suspectThuChiCount, 1);
+  assert.equal(rec.auditSummary.missingBankWorkshopCount, 1);
+  assert.equal(rec.auditSummary.priceIssueCount, 1); // 90.000 đ/áo bất thường
+  assert.equal(rec.auditSummary.fallbackDateCount, 2); // cả 2 dòng dùng updatedAt
+  assert.equal(rec.auditSummary.duplicateStageCount, 2); // 2 dòng may_ao trùng nhau
+  assert.equal(rec.auditSummary.qtyMismatchCount, 2); // 730 != 750
+
+  // Điều chỉnh net = +500.000 - 1.200.000 = -700.000
+  assert.equal(lieu.tongCongThem, 500_000);
+  assert.equal(lieu.tongKhauTru, 1_200_000);
+  assert.equal(lieu.tongDieuChinhNet, -700_000);
+  // 730 * (90.000 + 9.000) = 72.270.000 - 700.000 = 71.570.000
+  assert.equal(lieu.tongTienChot, 72_270_000);
+  assert.equal(lieu.conPhaiTraNgay10, 71_570_000);
+  assert.equal(lieu.soDuChuyenKySau, 0);
+
+  // Phiếu in A4 phải hiển thị mục Điều chỉnh công nợ & nhãn POLOMIMIN
+  const html = buildWorkshopPayrollPrintHtml(lieu, rec.period, {
+    origin: "https://mimin.vn",
+    printedAtLabel: "21/12/2026 17:40",
+    brandScope: "polomimin",
+  });
+  assert.ok(html.includes("POLOMIMIN"));
+  assert.ok(html.includes("Điều chỉnh công nợ kỳ này"));
+  assert.ok(html.includes("Thưởng tiến độ gấp"));
+  assert.ok(html.includes("Khấu trừ 10 áo rách vải"));
+  assert.ok(html.includes("71.570.000 đ"));
 });
