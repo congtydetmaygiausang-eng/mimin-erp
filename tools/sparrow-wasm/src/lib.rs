@@ -101,7 +101,7 @@ pub fn solve_strip_packing_json(
                 x: tx,
                 y: ty,
                 rotation_deg: pi.transformation.rotation.to_degrees(),
-                reflected: pi.transformation.reflection,
+                reflected: pi.transformation.reflected,
             }
         })
         .collect();
