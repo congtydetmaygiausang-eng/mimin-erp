@@ -56,6 +56,10 @@ export interface GiaCongOrderLineItem {
   maSP: string;
   tenSP: string;
   loaiSP: string;
+  hinhAnh: string;
+  thuongHieu?: string;
+  khachHang?: string;
+  dsMauNames: string[];
   stageCategory: GiaCongStageCategory;
   stageId: string;
   tenCongDoan: string;
@@ -624,6 +628,48 @@ function ensureWorkshopBucket(
 }
 
 /**
+ * Giải quyết URL ảnh đại diện của Lệnh cắt (đồng bộ quy tắc với bảng Lệnh cắt):
+ * ưu tiên `lc.hinhAnh` (bỏ PDF sơ đồ `/phieu-cat/`), sau đó `lc.dsMau[].img`,
+ * `lc.hinhMauInTheu`, cuối cùng là fallback `/product-models/${cleanMaSP}.png`.
+ */
+export function resolveOrderThumbUrl(lc: Pick<LenhCat, "maSP" | "hinhAnh" | "hinhMauInTheu" | "dsMau">): string {
+  const isValidImage = (url?: string): url is string => {
+    const trimmed = String(url || "").trim();
+    return Boolean(trimmed) && !trimmed.includes("/phieu-cat/");
+  };
+
+  if (isValidImage(lc.hinhAnh)) {
+    return lc.hinhAnh.trim();
+  }
+  const mauList = Array.isArray(lc.dsMau) ? lc.dsMau : [];
+  for (const m of mauList) {
+    if (isValidImage(m?.img)) {
+      return m.img.trim();
+    }
+  }
+  if (isValidImage(lc.hinhMauInTheu)) {
+    return lc.hinhMauInTheu.trim();
+  }
+  const cleanMaSP = String(lc.maSP || "").trim().toUpperCase();
+  return cleanMaSP ? `/product-models/${cleanMaSP}.png` : "";
+}
+
+function extractUniqueColorNames(lc: Pick<LenhCat, "dsMau">): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const mauList = Array.isArray(lc.dsMau) ? lc.dsMau : [];
+  for (const m of mauList) {
+    const name = String(m?.ten || "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(name);
+  }
+  return result;
+}
+
+/**
  * Thu thập danh sách tất cả các tháng (YYYY-MM) có dữ liệu lệnh cắt / đóng gói / kiểm đếm,
  * cộng thêm tháng hiện tại, sắp xếp giảm dần (mới nhất trước).
  */
@@ -702,6 +748,10 @@ export function buildMonthlyOutsourceReconciliation(
     if (createdMonthOnly && taoKy !== period.ky) continue;
 
     const { settled, ngayDongGoi, ngayNhapKho, dongGoiQty } = isOrderPackedAndSettled(lc);
+    const hinhAnh = resolveOrderThumbUrl(lc);
+    const dsMauNames = extractUniqueColorNames(lc);
+    const thuongHieu = String(lc.thuongHieu || "").trim() || undefined;
+    const khachHang = String(lc.khachHang || "").trim() || undefined;
     const ngayCapNhat = toIsoDateOnly(
       (lc as { ngayCapNhat?: string; updatedAt?: string }).ngayCapNhat ||
       (lc as { ngayCapNhat?: string; updatedAt?: string }).updatedAt
@@ -798,6 +848,10 @@ export function buildMonthlyOutsourceReconciliation(
         maSP: lc.maSP || lc.id,
         tenSP: lc.tenSP || "",
         loaiSP: lc.loaiSP || "",
+        hinhAnh,
+        thuongHieu,
+        khachHang,
+        dsMauNames,
         stageCategory,
         stageId: cd.id || stageCategory,
         tenCongDoan: cd.tenCongDoan || GIA_CONG_STAGE_LABELS[stageCategory],

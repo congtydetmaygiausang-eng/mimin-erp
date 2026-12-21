@@ -4,6 +4,7 @@ import {
   buildMonthlyOutsourceReconciliation,
   buildPayrollPeriodInfo,
   canonicalizeWorkshop,
+  resolveOrderThumbUrl,
   shiftPayrollMonth,
 } from "./doi-soat-gia-cong";
 import {
@@ -353,4 +354,106 @@ test("formatPhoneVN, numberToVietnameseWords và buildWorkshopPayrollPrintHtml c
   assert.ok(html.includes('<base href="https://mimin.vn/" />'));
   assert.ok(html.includes("HỒ MINH SANG"));
   assert.ok(html.includes("Tám triệu hai trăm năm mươi nghìn đồng"));
+});
+
+test("resolveOrderThumbUrl & buildMonthlyOutsourceReconciliation trích xuất đúng ảnh SP, bỏ PDF /phieu-cat/, thương hiệu, khách hàng và danh sách màu", () => {
+  // Ưu tiên hinhAnh hợp lệ
+  assert.equal(
+    resolveOrderThumbUrl({
+      maSP: "TPJ-337",
+      hinhAnh: "https://cdn.example.com/tpj-337.jpg",
+      hinhMauInTheu: "https://cdn.example.com/print.png",
+      dsMau: [{ ten: "Đen", img: "https://cdn.example.com/mau-den.jpg" } as any],
+    }),
+    "https://cdn.example.com/tpj-337.jpg"
+  );
+
+  // Bỏ qua /phieu-cat/ (PDF sơ đồ) -> lấy từ dsMau[].img hợp lệ
+  assert.equal(
+    resolveOrderThumbUrl({
+      maSP: "TPJ-338",
+      hinhAnh: "/phieu-cat/so-do-tpj-338.pdf",
+      dsMau: [
+        { ten: "Đen", img: "/phieu-cat/mau-den.pdf" } as any,
+        { ten: "Trắng", img: "https://cdn.example.com/mau-trang.jpg" } as any,
+      ],
+    }),
+    "https://cdn.example.com/mau-trang.jpg"
+  );
+
+  // Không có ảnh hinhAnh / dsMau -> lấy hinhMauInTheu
+  assert.equal(
+    resolveOrderThumbUrl({
+      maSP: "TPJ-339",
+      hinhAnh: "",
+      hinhMauInTheu: "https://cdn.example.com/in-theu.png",
+      dsMau: [],
+    }),
+    "https://cdn.example.com/in-theu.png"
+  );
+
+  // Không có ảnh nào -> fallback /product-models/${maSP}.png
+  assert.equal(
+    resolveOrderThumbUrl({
+      maSP: "tpj-340 ",
+      hinhAnh: "/phieu-cat/only-pdf.pdf",
+      dsMau: [],
+    }),
+    "/product-models/TPJ-340.png"
+  );
+
+  // Kiểm tra populate trên GiaCongOrderLineItem
+  const rec = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    orders: [
+      makeOrder({
+        id: "LC-2026-0500",
+        maSP: "TINA-20",
+        tenSP: "Bộ cổ tròn Tina 20",
+        loaiSP: "BoCoTron",
+        thuongHieu: "ManPJ",
+        khachHang: "Chị Tina",
+        hinhAnh: "/phieu-cat/tina-20.pdf",
+        dsMau: [
+          { ten: "Đen", img: "https://cdn.example.com/tina20-den.jpg" } as any,
+          { ten: "Trắng", img: "https://cdn.example.com/tina20-trang.jpg" } as any,
+          { ten: "đen", img: "" } as any, // trùng khác hoa/thường -> loại bỏ
+        ],
+        trangThai: "HoanThanh",
+        ngayTao: "2026-12-08",
+        tongSL: 500,
+        phanCong: [
+          makeStage({
+            id: "may_quan",
+            tenCongDoan: "May quần",
+            nguoiMa: "GC-QUAN-001",
+            nguoiTen: "NGUYỄN THỊ NGỌC DUNG",
+            donGia: 11000,
+            soLuongDatCuoi: 500,
+            ngayHoanThanh: "2026-12-15",
+          }),
+          makeStage({
+            id: "dong_goi",
+            tenCongDoan: "Đóng gói",
+            loaiNguoi: "noi_bo",
+            nguoiMa: "TO_DONG_GOI",
+            nguoiTen: "Tổ Đóng Gói",
+            trangThaiCD: "hoan_thanh",
+            soLuongHoanThanh: 500,
+            ngayHoanThanh: "2026-12-15",
+          }),
+        ],
+      }),
+    ],
+    partners: DOI_TAC_GIA_CONG,
+  });
+
+  const dung = rec.workshops.find((w) => w.maXuong === "GC-QUAN-001");
+  assert.ok(dung);
+  const line = dung.linesDaChot[0];
+  assert.ok(line);
+  assert.equal(line.hinhAnh, "https://cdn.example.com/tina20-den.jpg");
+  assert.equal(line.thuongHieu, "ManPJ");
+  assert.equal(line.khachHang, "Chị Tina");
+  assert.deepEqual(line.dsMauNames, ["Đen", "Trắng"]);
 });
