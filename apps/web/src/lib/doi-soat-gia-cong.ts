@@ -541,8 +541,7 @@ function stripWorkshopPrefixes(normText: string): string {
 
 function matchesPhraseBoundary(haystack: string, phrase: string): boolean {
   if (!haystack || !phrase) return false;
-  if (phrase.includes(" ")) return haystack.includes(phrase);
-  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(haystack);
 }
 
@@ -593,9 +592,9 @@ function partnerNameMatches(partner: DoiTacGiaCong, normTen: string): boolean {
     return true;
   }
   const strippedPartner = stripWorkshopPrefixes(normalizeSearchText(partner.tenDonVi || ""));
-  if (strippedPartner && normTen.includes(strippedPartner)) return true;
+  if (strippedPartner && matchesPhraseBoundary(normTen, strippedPartner)) return true;
   const contact = normalizeSearchText(partner.nguoiLienHe || "");
-  if (contact && contact.length >= 4 && normTen.includes(contact)) return true;
+  if (contact && contact.length >= 4 && matchesPhraseBoundary(normTen, contact)) return true;
   return false;
 }
 
@@ -1190,13 +1189,24 @@ export function buildMonthlyOutsourceReconciliation(
         nguoiNhan: tc.nguoiNhan,
       });
     } else if (tc.danhMuc !== "tam_ung") {
-      // Phát hiện phiếu chi ở danh mục khác (VD: "khac") nhưng có nhắc đúng tên/mã xưởng trong danh bạ
+      // Phát hiện phiếu chi ở danh mục khác (VD: "khac") nhưng có nhắc đúng tên/mã xưởng trong danh bạ.
+      // Bỏ qua các danh mục chi phí vận hành nội bộ rõ ràng trừ khi có ghi tường minh mã GC-*.
+      const INTERNAL_EXPENSE_CATEGORIES = new Set([
+        "an_uong",
+        "dien_nuoc",
+        "mat_bang",
+        "vat_dung",
+        "sua_chua",
+        "tiep_khach",
+      ]);
+      const rawHay = `${tc.maDoiTac || ""} ${tc.nguoiNhan || ""} ${tc.noiDung || ""}`;
+      const hasExplicitGcCode = /\bgc-[a-z0-9-]+\b/i.test(rawHay);
+      if (!hasExplicitGcCode && INTERNAL_EXPENSE_CATEGORIES.has(tc.danhMuc)) {
+        continue;
+      }
       const resolved = canonicalizeWorkshop(rawMa, rawTen, partners);
       if (!resolved.isCustomWorkshop && resolved.partner) {
-        const normHay = normalizeSearchText(`${tc.maDoiTac || ""} ${tc.nguoiNhan || ""} ${tc.noiDung || ""}`);
-        const hasExplicitGcCode = /\bgc-[a-z0-9-]+\b/i.test(
-          `${tc.maDoiTac || ""} ${tc.nguoiNhan || ""} ${tc.noiDung || ""}`
-        );
+        const normHay = normalizeSearchText(rawHay);
         if (hasExplicitGcCode || partnerNameMatches(resolved.partner, normHay)) {
           const bucket = ensureWorkshopBucket(workshopMap, resolved);
           bucket.dsChiNghiTamUng.push({

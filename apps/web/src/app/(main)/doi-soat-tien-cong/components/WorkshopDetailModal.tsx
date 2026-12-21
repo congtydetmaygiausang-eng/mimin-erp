@@ -468,13 +468,14 @@ export function WorkshopDetailModal({
                                 <div className="space-y-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <Link
-                                      href={`/lenh-cat?search=${encodeURIComponent(line.lenhCatId)}`}
-                                      className="inline-flex items-center gap-1 font-mono font-black text-teal-700 dark:text-teal-400 hover:underline"
+                                      href={`/lenh-cat?id=${encodeURIComponent(line.lenhCatId)}`}
+                                      title={`Bấm để mở lệnh cắt ${line.lenhCatId}`}
+                                      className="inline-flex items-center gap-1 text-sm font-mono font-black tracking-tight text-teal-700 dark:text-teal-400 hover:underline"
                                     >
                                       <span>{line.lenhCatId}</span>
-                                      <ExternalLink className="w-3 h-3 opacity-70" />
+                                      <ExternalLink className="w-3.5 h-3.5 opacity-75" />
                                     </Link>
-                                    <span className="font-mono font-bold text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
+                                    <span className="font-mono font-extrabold text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
                                       {line.maSP}
                                     </span>
                                     <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${loaiInfo.style}`}>
@@ -648,13 +649,14 @@ export function WorkshopDetailModal({
                                 <div className="space-y-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <Link
-                                      href={`/lenh-cat?search=${encodeURIComponent(line.lenhCatId)}`}
-                                      className="inline-flex items-center gap-1 font-mono font-black text-slate-800 dark:text-slate-100 hover:underline"
+                                      href={`/lenh-cat?id=${encodeURIComponent(line.lenhCatId)}`}
+                                      title={`Bấm để mở lệnh cắt ${line.lenhCatId}`}
+                                      className="inline-flex items-center gap-1 text-sm font-mono font-black tracking-tight text-slate-800 dark:text-slate-100 hover:underline"
                                     >
                                       <span>{line.lenhCatId}</span>
-                                      <ExternalLink className="w-3 h-3 opacity-60" />
+                                      <ExternalLink className="w-3.5 h-3.5 opacity-70" />
                                     </Link>
-                                    <span className="font-mono font-bold text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
+                                    <span className="font-mono font-extrabold text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
                                       {line.maSP}
                                     </span>
                                     <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${loaiInfo.style}`}>

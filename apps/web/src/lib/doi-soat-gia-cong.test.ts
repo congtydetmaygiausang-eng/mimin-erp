@@ -698,3 +698,47 @@ test("bắt chính xác 5 cờ kiểm toán sai lệch, phát hiện phiếu chi
   assert.ok(html.includes("Khấu trừ 10 áo rách vải"));
   assert.ok(html.includes("71.570.000 đ"));
 });
+
+test("matchesPhraseBoundary không bắt nhầm 'Đồ ship anh Sang' thành xưởng 'anh Sản' và bỏ qua chi vận hành nội bộ", () => {
+  const rec = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    orders: [],
+    partners: DOI_TAC_GIA_CONG,
+    thuChiList: [
+      {
+        id: "TC-20261201-5095",
+        loai: "chi",
+        danhMuc: "khac",
+        soTien: 90000,
+        ngay: "2026-12-01",
+        nguoiNhan: "",
+        noiDung: "Đồ ship anh Sang",
+      },
+      {
+        id: "TC-NOI-BO-AN-UONG",
+        loai: "chi",
+        danhMuc: "an_uong",
+        soTien: 350000,
+        ngay: "2026-12-05",
+        nguoiNhan: "",
+        noiDung: "Cơm trưa anh Long",
+      },
+      {
+        id: "TC-EXPLICIT-GC",
+        loai: "chi",
+        danhMuc: "khac",
+        soTien: 1500000,
+        ngay: "2026-12-08",
+        nguoiNhan: "GC-TRU-007",
+        noiDung: "Chuyển tạm ứng xưởng GC-TRU-007",
+      },
+    ],
+  });
+
+  assert.equal(rec.auditSummary.suspectThuChiCount, 1);
+  const san = rec.workshops.find((w) => w.maXuong === "GC-TRU-007");
+  assert.ok(san);
+  assert.deepEqual(san.dsChiNghiTamUng.map((x) => x.id), ["TC-EXPLICIT-GC"]);
+  const longW = rec.workshops.find((w) => w.maXuong === "GC-ALL-01");
+  assert.equal(longW?.dsChiNghiTamUng.length ?? 0, 0);
+});
