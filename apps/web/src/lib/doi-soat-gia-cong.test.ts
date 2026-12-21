@@ -1,0 +1,276 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildMonthlyOutsourceReconciliation,
+  buildPayrollPeriodInfo,
+  canonicalizeWorkshop,
+  shiftPayrollMonth,
+} from "./doi-soat-gia-cong";
+import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
+import type { LenhCat } from "./data/lenh-cat-store";
+import type { KiemDemRecord } from "./kiem-dem-gia-cong";
+
+function makeOrder(partial: Partial<LenhCat> & Pick<LenhCat, "id" | "maSP" | "loaiSP" | "trangThai" | "ngayTao" | "phanCong">): LenhCat {
+  return {
+    loaiLenh: "SanXuat",
+    tenSP: partial.maSP,
+    tongSL: 400,
+    hanHoanThanh: partial.ngayTao,
+    tiLeSize: "1:2:2:1",
+    dsMau: [],
+    dsPhuLieu: [],
+    chiPhiCoDinh: {},
+    phuTrachCat: "NV01",
+    phienBanDinhMuc: 1,
+    ...partial,
+  } as LenhCat;
+}
+
+function makeStage(partial: Record<string, unknown>) {
+  return {
+    id: "may_ao",
+    tenCongDoan: "May áo",
+    donGia: 9000,
+    soLuong: 400,
+    thanhTien: 0, // mô phỏng dữ liệu thật hay lưu thanhTien = 0
+    daThanhToan: 0,
+    conLai: 0,
+    trangThaiTT: "chua_thanh_toan",
+    loaiNguoi: "xuong_ngoai",
+    nguoiMa: "GC-TRON-001",
+    nguoiTen: "Xưởng may tròn anh Trai",
+    ...partial,
+  } as any;
+}
+
+test("buildPayrollPeriodInfo & shiftPayrollMonth tính đúng ngày cuối tháng và ngày phát lương ngày 10 tháng sau", () => {
+  const dec = buildPayrollPeriodInfo("2026-12");
+  assert.equal(dec.tuNgay, "2026-12-01");
+  assert.equal(dec.denNgay, "2026-12-31");
+  assert.equal(dec.ngayPhatLuong, "2027-01-10");
+  assert.equal(dec.ngayPhatLuongLabel, "10/01/2027");
+  assert.equal(dec.lastDayOfMonth, 31);
+
+  const feb = buildPayrollPeriodInfo("2026-02");
+  assert.equal(feb.denNgay, "2026-02-28");
+  assert.equal(feb.ngayPhatLuong, "2026-03-10");
+
+  assert.equal(shiftPayrollMonth("2026-12", 1), "2027-01");
+  assert.equal(shiftPayrollMonth("2027-01", -1), "2026-12");
+});
+
+test("canonicalizeWorkshop gộp chuẩn mã cũ, sửa xung đột mã/tên (Bảo Ngân vs Trung Nha Trang) và giữ xưởng mới", () => {
+  const dung1 = canonicalizeWorkshop("GC-MAYQUAN-01", "Xưởng may quần chị Dung", DOI_TAC_GIA_CONG);
+  const dung2 = canonicalizeWorkshop("XUONG-MAY-QUAN-DUNG", "Xưởng may quần chị Dung", DOI_TAC_GIA_CONG);
+  const dung3 = canonicalizeWorkshop("GC-QUAN-001", "NGUYỄN THỊ NGỌC DUNG", DOI_TAC_GIA_CONG);
+  assert.equal(dung1.maXuong, "GC-QUAN-001");
+  assert.equal(dung2.maXuong, "GC-QUAN-001");
+  assert.equal(dung3.maXuong, "GC-QUAN-001");
+
+  // Xung đột trên LC-2026-0001: nguoiMa=GC-IN-007 nhưng tên là Bảo Ngân -> phải về GC-IN-001
+  const baoNgan = canonicalizeWorkshop("GC-IN-007", "Xưởng in/thêu Bảo Ngân", DOI_TAC_GIA_CONG);
+  assert.equal(baoNgan.maXuong, "GC-IN-001");
+
+  const trung = canonicalizeWorkshop("GC-IN-007", "Xưởng in anh Trung Nha Trang", DOI_TAC_GIA_CONG);
+  assert.equal(trung.maXuong, "GC-IN-007");
+
+  const custom = canonicalizeWorkshop("GC-2658", "Xưởng may quần Tâm Đoàn", DOI_TAC_GIA_CONG);
+  assert.equal(custom.maXuong, "GC-2658");
+  assert.equal(custom.isCustomWorkshop, true);
+});
+
+test("buildMonthlyOutsourceReconciliation tính đúng công nợ đóng gói nhập kho, tách đơn đang làm, trừ tạm ứng và cảnh báo thiếu giá", () => {
+  const orders: LenhCat[] = [
+    // 1. Lệnh đã HoanThanh, dong_goi ngày 14/12/2026, thanhTien=0 -> PHẢI tính donGia * soLuong
+    makeOrder({
+      id: "LC-2026-0389",
+      maSP: "TINA-13",
+      loaiSP: "BoCoTron",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-07",
+      tongSL: 750,
+      tongSLThucTe: 750,
+      phanCong: [
+        makeStage({ id: "cat", tenCongDoan: "Cắt bộ", loaiNguoi: "noi_bo", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 2300, soLuongHoanThanh: 750 }),
+        makeStage({ id: "in_theu", tenCongDoan: "Thêu", nguoiMa: "GC-IN-002", nguoiTen: "Xưởng thêu chị Hạnh", donGia: 2000, soLuongDatCuoi: 750, ngayHoanThanh: "2026-12-14" }),
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRON-006", nguoiTen: "Xưởng may tròn cô Liên", donGia: 9000, soLuongDatCuoi: 750, ngayHoanThanh: "2026-12-14" }),
+        makeStage({ id: "may_quan", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "NGUYỄN THỊ NGỌC DUNG", donGia: 11000, soLuongDatCuoi: 750, ngayHoanThanh: "2026-12-14" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750, ngayHoanThanh: "2026-12-14" }),
+      ],
+    }),
+    // 2. Lệnh DangCat nhưng dong_goi & nhap_kho đã hoan_thanh (mẫu LC-2026-0391) -> PHẢI được chốt lương
+    makeOrder({
+      id: "LC-2026-0391",
+      maSP: "TINA-16",
+      loaiSP: "BoCoTron",
+      trangThai: "DangCat",
+      ngayTao: "2026-12-09",
+      tongSL: 750,
+      tongSLThucTe: 750,
+      phanCong: [
+        makeStage({ id: "may_quan", tenCongDoan: "May quần", nguoiMa: "GC-MAYQUAN-01", nguoiTen: "Xưởng may quần chị Dung", donGia: 10000, soLuongHoanThanh: 750 }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750, ngayHoanThanh: "2026-12-14" }),
+        makeStage({ id: "nhap_kho", tenCongDoan: "Nhập kho", loaiNguoi: "noi_bo", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", trangThaiCD: "hoan_thanh", ngayHoanThanh: "2026-12-14" }),
+      ],
+    }),
+    // 3. Lệnh DangCat CHƯA đóng gói nhập kho -> đếm vào tổng mã lệnh nhưng KHÔNG cộng vào tiền chốt kỳ
+    makeOrder({
+      id: "LC-2026-0413",
+      maSP: "TPJ-351",
+      loaiSP: "BoCoTron",
+      trangThai: "DangCat",
+      ngayTao: "2026-12-20",
+      tongSL: 400,
+      phanCong: [
+        makeStage({ id: "may_quan", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 11000 }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói" }),
+      ],
+    }),
+    // 4. Lệnh tạo tháng 11 nhưng đóng gói nhập kho tháng 12 -> tính vào kỳ 12 khi createdMonthOnly=false, loại khi createdMonthOnly=true
+    makeOrder({
+      id: "LC-2026-0300",
+      maSP: "M300",
+      loaiSP: "AoTru",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-11-20",
+      tongSL: 500,
+      tongSLThucTe: 500,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRU-008", nguoiTen: "GC chị Vân cổ tròn trụ", donGia: 0, soLuongHoanThanh: 500 }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 500, ngayHoanThanh: "2026-12-10" }),
+      ],
+    }),
+    // 5. Lệnh đóng gói ở tháng 11 -> KHÔNG tính vào kỳ 12
+    makeOrder({
+      id: "LC-2026-0200",
+      maSP: "M200",
+      loaiSP: "AoCoTron",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-11-01",
+      tongSL: 300,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai", donGia: 9000, soLuongHoanThanh: 300, ngayHoanThanh: "2026-11-25" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 300, ngayHoanThanh: "2026-11-26" }),
+      ],
+    }),
+    // 6. Lệnh Nháp & lệnh bị ẩn -> LOẠI HOÀN TOÀN
+    makeOrder({
+      id: "LC-2026-0422",
+      maSP: "TRANG-10",
+      loaiSP: "AoCoTron",
+      trangThai: "Nhap",
+      ngayTao: "2026-12-21",
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 9000 }),
+      ],
+    }),
+    makeOrder({
+      id: "LC-2026-0423",
+      maSP: "HIDDEN",
+      loaiSP: "AoCoTron",
+      trangThai: "HoanThanh",
+      daAn: true,
+      ngayTao: "2026-12-10",
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 9000, soLuongHoanThanh: 100 }),
+      ],
+    }),
+  ];
+
+  // Kiểm đếm thực tế ghi đè SL đạt cho LC-2026-0389 may_quan (740 thay vì 750)
+  const kiemDemRecords: KiemDemRecord[] = [
+    {
+      id: "KD-1",
+      lenhCatId: "LC-2026-0389",
+      maSP: "TINA-13",
+      tenSP: "TINA-13",
+      loaiSP: "BoCoTron",
+      congDoan: "may_quan",
+      maXuong: "GC-QUAN-001",
+      tenXuong: "Xưởng may quần chị Dung",
+      ngayGiaoThucTe: "2026-12-15T10:00:00",
+      kyDoiSoat: "2026-12",
+      slDat: 740,
+      slLoi: 10,
+      chotHoanTat: true,
+      lyDoChot: "",
+      nguoiGiao: "Dung",
+      maNvNhan: "NV01",
+      tenNvNhan: "Kim Chi",
+      hinhAnhUrls: [],
+      chuKyNguoiGiaoUrl: "",
+      chuKyNguoiNhanUrl: "",
+      ghiChu: "",
+      trangThai: "hop_le",
+      createdAt: "2026-12-15T10:00:00",
+      updatedAt: "2026-12-15T10:00:00",
+    },
+  ];
+
+  const thuChiList = [
+    {
+      id: "TC-20261212-001",
+      loai: "chi" as const,
+      danhMuc: "tam_ung",
+      soTien: 5000000,
+      ngay: "2026-12-12",
+      nguoiNhan: "GC-QUAN-001 - Xưởng may quần chị Dung",
+      noiDung: "Tạm ứng may quần tháng 12",
+      loaiTamUng: "gia_cong" as const,
+    },
+    {
+      id: "TC-20261112-001",
+      loai: "chi" as const,
+      danhMuc: "tam_ung",
+      soTien: 2000000,
+      ngay: "2026-11-12",
+      nguoiNhan: "GC-QUAN-001 - Xưởng may quần chị Dung",
+      noiDung: "Tạm ứng tháng 11 (không trừ kỳ 12)",
+      loaiTamUng: "gia_cong" as const,
+    },
+  ];
+
+  const res = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    orders,
+    partners: DOI_TAC_GIA_CONG,
+    kiemDemRecords,
+    thuChiList,
+    createdMonthOnly: false,
+  });
+
+  const dung = res.workshops.find((w) => w.maXuong === "GC-QUAN-001");
+  assert.ok(dung, "Phải có xưởng chị Dung (GC-QUAN-001)");
+  assert.equal(dung.tongMaLenhTrongThang, 3); // 0389, 0391 (đã chốt) + 0413 (đang làm); loại 0422 & 0423
+  assert.equal(dung.soMaLenhDaChot, 2);
+  assert.equal(dung.soMaLenhChuaChot, 1);
+  // 0389: 740 (từ kiểm đếm) * 11,000 = 8,140,000
+  // 0391: 750 * 10,000 = 7,500,000
+  assert.equal(dung.tongTienChot, 15_640_000);
+  assert.equal(dung.tongTienDuKienChuaChot, 4_400_000); // 400 * 11,000
+  assert.equal(dung.daTamUngTrongKy, 5_000_000); // chỉ trừ tạm ứng tháng 12
+  assert.equal(dung.conPhaiTraNgay10, 10_640_000);
+
+  // Kiểm tra xưởng chị Vân (LC-2026-0300) bị đánh dấu thiếu đơn giá (= 0)
+  const van = res.workshops.find((w) => w.maXuong === "GC-TRU-008");
+  assert.ok(van);
+  assert.equal(van.soMaLenhDaChot, 1);
+  assert.equal(van.soDongThieuDonGia, 1);
+  assert.equal(van.linesDaChot[0].thieuDonGia, true);
+
+  // Kiểm tra anh Trai (LC-2026-0200 đóng gói tháng 11) không lọt vào kỳ tháng 12
+  const trai = res.workshops.find((w) => w.maXuong === "GC-TRON-001");
+  assert.equal(trai?.tongMaLenhTrongThang, 0);
+
+  // Chế độ "Chỉ lệnh tạo trong tháng": loại LC-2026-0300 (tạo tháng 11)
+  const resCreatedOnly = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    orders,
+    partners: DOI_TAC_GIA_CONG,
+    kiemDemRecords,
+    thuChiList,
+    createdMonthOnly: true,
+  });
+  const vanCreatedOnly = resCreatedOnly.workshops.find((w) => w.maXuong === "GC-TRU-008");
+  assert.equal(vanCreatedOnly?.soMaLenhDaChot, 0);
+});

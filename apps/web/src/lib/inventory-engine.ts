@@ -128,11 +128,34 @@ export interface TruTonKhoResult {
 }
 
 import { supabase, isSupabaseEnabled } from "./supabase/client";
+import { safeSet } from "./safe-storage";
 
 const TON_KHO_KEY = "mimin_kho_vai_inventory";
 const KHO_VAI_DELETED_KEY = "mimin_kho_vai_deleted";
 
 const KHO_VAI_LOAI = "Vai";
+
+let memoryInventory: Record<string, KhoVai> | null = null;
+let memoryInventoryStorageRef: unknown = null;
+
+function filterDeletedInventory(inv: Record<string, KhoVai>): Record<string, KhoVai> {
+  const deletedSet = new Set(readDeletedVaiSkus());
+  if (deletedSet.size === 0) return { ...inv };
+  const filtered: Record<string, KhoVai> = {};
+  for (const [k, v] of Object.entries(inv)) {
+    if (!deletedSet.has(k.trim().toUpperCase())) {
+      filtered[k] = v;
+    }
+  }
+  return filtered;
+}
+
+function writeInventoryCache(inv: Record<string, KhoVai>): void {
+  const snapshot: Record<string, KhoVai> = { ...inv };
+  memoryInventory = snapshot;
+  memoryInventoryStorageRef = typeof localStorage !== "undefined" ? localStorage : null;
+  safeSet(TON_KHO_KEY, JSON.stringify(snapshot));
+}
 
 export function readDeletedVaiSkus(): string[] {
   if (typeof window === "undefined") return [];
@@ -407,18 +430,13 @@ export async function deleteInventoryItem(
   if (typeof window !== "undefined") {
     const inv = getInventory();
     const targetUpper = cleanSku.toUpperCase();
-    let changed = false;
     const next: Record<string, KhoVai> = {};
     for (const [k, v] of Object.entries(inv)) {
-      if (k.trim().toUpperCase() === targetUpper) {
-        changed = true;
-      } else {
+      if (k.trim().toUpperCase() !== targetUpper) {
         next[k] = v;
       }
     }
-    if (changed) {
-      localStorage.setItem(TON_KHO_KEY, JSON.stringify(next));
-    }
+    writeInventoryCache(next);
     removeVaiImage(cleanSku);
     removeChiTietGia3Khau(cleanSku);
   }
@@ -430,28 +448,35 @@ export async function deleteInventoryItem(
 
 export function getInventory(): Record<string, KhoVai> {
   if (typeof window === "undefined") return {};
+  const storageRef = typeof localStorage !== "undefined" ? localStorage : null;
   try {
-    const raw = localStorage.getItem(TON_KHO_KEY);
+    const raw = storageRef?.getItem(TON_KHO_KEY) ?? null;
     if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, KhoVai>;
-      const deletedSet = new Set(readDeletedVaiSkus());
-      if (deletedSet.size === 0) return parsed;
-      const filtered: Record<string, KhoVai> = {};
-      for (const [k, v] of Object.entries(parsed)) {
-        if (!deletedSet.has(k.trim().toUpperCase())) {
-          filtered[k] = v;
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, KhoVai>;
+        if (Object.keys(record).length > 0) {
+          const filtered = filterDeletedInventory(record);
+          memoryInventory = { ...filtered };
+          memoryInventoryStorageRef = storageRef;
+          return filtered;
         }
+        memoryInventory = {};
+        memoryInventoryStorageRef = storageRef;
+        return {};
       }
-      return filtered;
     }
   } catch {}
+  if (memoryInventory !== null && memoryInventoryStorageRef === storageRef) {
+    return filterDeletedInventory(memoryInventory);
+  }
   // Supabase là nguồn dữ liệu chính. Không tự sinh lại danh mục/tồn kho mẫu
   // khi kho thật đang trống hoặc người quản trị vừa xoá toàn bộ dữ liệu vải.
   return {};
 }
 
 export function saveInventory(inv: Record<string, KhoVai>) {
-  localStorage.setItem(TON_KHO_KEY, JSON.stringify(inv));
+  writeInventoryCache(inv);
   
   // Async fire-and-forget sync to Supabase
   if (isSupabaseEnabled && supabase) {
@@ -537,25 +562,26 @@ export function applyFabricStockUpdatesToLocalCache(
 
   try {
     const current = getInventory();
+    const next: Record<string, KhoVai> = { ...current };
     let changed = false;
     for (const [sku, nextTonKho] of entries) {
       const cleanSku = String(sku || "").trim();
       if (!cleanSku) continue;
-      const matchedKey = current[cleanSku]
+      const matchedKey = next[cleanSku]
         ? cleanSku
-        : Object.keys(current).find((k) => k.trim().toUpperCase() === cleanSku.toUpperCase());
-      const existing = matchedKey ? current[matchedKey] : undefined;
+        : Object.keys(next).find((k) => k.trim().toUpperCase() === cleanSku.toUpperCase());
+      const existing = matchedKey ? next[matchedKey] : undefined;
       if (matchedKey && existing) {
         const normalized = Math.max(0, Math.round((Number(nextTonKho) || 0) * 10000) / 10000);
         const nextTonCay = Math.round((normalized / 20) * 100) / 100;
         if (existing.tonKho !== normalized || existing.tonCay !== nextTonCay) {
-          current[matchedKey] = { ...existing, tonKho: normalized, tonCay: nextTonCay };
+          next[matchedKey] = { ...existing, tonKho: normalized, tonCay: nextTonCay };
           changed = true;
         }
       }
     }
     if (changed) {
-      localStorage.setItem(TON_KHO_KEY, JSON.stringify(current));
+      writeInventoryCache(next);
       window.dispatchEvent(new CustomEvent(KHO_VAI_LOCAL_UPDATED_EVENT));
     }
   } catch {
@@ -642,7 +668,7 @@ export async function syncInventoryWithSupabase(options?: {
         );
       });
       // Kể cả khi Supabase trả về mảng rỗng vẫn phải xoá cache cũ trên máy.
-      localStorage.setItem(TON_KHO_KEY, JSON.stringify(remoteInventory));
+      writeInventoryCache(remoteInventory);
       if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
         window.dispatchEvent(new CustomEvent(KHO_VAI_LOCAL_UPDATED_EVENT));
       }
@@ -806,14 +832,25 @@ export function nhapKho(
     donGia?: number;           // đ/kg, mặc định lấy từ v.donGia
     nguonNhap?: string;        // NCC, mặc định rỗng
     nguoiThucHien?: string;    // Người thực hiện, mặc định user.name
+    fallbackItem?: KhoVai;     // Dự phòng khi UI/caller đã có mã vải hợp lệ nhưng cache bị xóa/đầy
+    skipRemoteSync?: boolean;  // Caller tự await upsertInventoryItem nên không fire-and-forget toàn bộ kho
   }
 ): TruTonKhoResult {
   const inv = getInventory();
   const targetUpper = String(maVT || "").trim().toUpperCase();
-  const matchedKey = inv[maVT]
+  let matchedKey = inv[maVT]
     ? maVT
     : Object.keys(inv).find((k) => k.trim().toUpperCase() === targetUpper);
-  const v = matchedKey ? inv[matchedKey] : undefined;
+  let v = matchedKey ? inv[matchedKey] : undefined;
+  if (
+    (!v || !matchedKey) &&
+    options?.fallbackItem &&
+    options.fallbackItem.maVT.trim().toUpperCase() === targetUpper
+  ) {
+    removeDeletedVaiSku(options.fallbackItem.maVT);
+    matchedKey = options.fallbackItem.maVT.trim();
+    v = { ...options.fallbackItem, maVT: matchedKey };
+  }
   if (!v || !matchedKey) {
     return { ok: false, message: `Vải ${maVT} không có trong kho` };
   }
@@ -821,8 +858,15 @@ export function nhapKho(
   const tonKhoSau = round(tonKhoTruoc + soLuong, 2);
   // Cập nhật đơn giá nếu có truyền vào (giúp đồng bộ giá mới nhất từ NCC)
   const donGiaMoi = options?.donGia ?? v.donGia;
-  inv[matchedKey] = { ...v, tonKho: tonKhoSau, donGia: donGiaMoi };
-  saveInventory(inv);
+  const nextInv: Record<string, KhoVai> = {
+    ...inv,
+    [matchedKey]: { ...v, tonKho: tonKhoSau, donGia: donGiaMoi },
+  };
+  if (options?.skipRemoteSync) {
+    writeInventoryCache(nextInv);
+  } else {
+    saveInventory(nextInv);
+  }
 
   // Build mô tả audit log đầy đủ hơn
   const nguonNhap = options?.nguonNhap ? ` NCC=${options.nguonNhap}` : "";
@@ -830,12 +874,12 @@ export function nhapKho(
   const nguoiThucHien = options?.nguoiThucHien ? ` bởi ${options.nguoiThucHien}` : "";
   const ngayDesc = options?.ngay ? ` ngày ${options.ngay}` : "";
 
-  logAudit({
+  void logAudit({
     user, action: "create", module: "kho-vai",
     description: `Nhập kho ${v.tenVT}: +${soLuong}kg (${tonKhoTruoc}kg → ${tonKhoSau}kg)${donGiaDesc}${nguonNhap}${nguoiThucHien}${ngayDesc}. ${ghiChu}`,
     resourceId: maVT, success: true,
     newValue: { soLuong, donGia: donGiaMoi, nguonNhap, nguoiThucHien: options?.nguoiThucHien, ngay: options?.ngay, ghiChu },
-  });
+  }).catch(() => undefined);
 
   return {
     ok: true, maVT, tenVT: v.tenVT,
@@ -845,6 +889,8 @@ export function nhapKho(
 }
 
 export function resetInventory() {
+  memoryInventory = null;
+  memoryInventoryStorageRef = null;
   localStorage.removeItem(TON_KHO_KEY);
 }
 
@@ -873,14 +919,19 @@ export function updateVaiInfo(
   options?: { skipRemoteSync?: boolean }
 ): boolean {
   const inv = getInventory();
-  if (!inv[maVT]) return false;
-  inv[maVT] = { ...inv[maVT], ...update };
+  const targetUpper = String(maVT || "").trim().toUpperCase();
+  const matchedKey = inv[maVT]
+    ? maVT
+    : Object.keys(inv).find((k) => k.trim().toUpperCase() === targetUpper);
+  if (!matchedKey || !inv[matchedKey]) return false;
+  const nextInv: Record<string, KhoVai> = {
+    ...inv,
+    [matchedKey]: { ...inv[matchedKey], ...update },
+  };
   if (options?.skipRemoteSync) {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(TON_KHO_KEY, JSON.stringify(inv));
-    }
+    writeInventoryCache(nextInv);
   } else {
-    saveInventory(inv);
+    saveInventory(nextInv);
   }
   return true;
 }
@@ -890,10 +941,13 @@ export function addNewVai(vai: Omit<KhoVai, "tonKho"> & { tonKho?: number }): bo
   removeDeletedVaiSku(vai.maVT);
   const inv = getInventory();
   if (inv[vai.maVT]) return false; // đã tồn tại
-  inv[vai.maVT] = { ...vai, tonKho: vai.tonKho ?? 0 };
+  const nextInv: Record<string, KhoVai> = {
+    ...inv,
+    [vai.maVT]: { ...vai, tonKho: vai.tonKho ?? 0 },
+  };
   // Mẫu mới đã được caller ghi và chờ Supabase xác nhận trước. Chỉ cập nhật cache
   // tại đây để tránh mỗi lần thêm lại upsert toàn bộ danh sách, gây nghẽn khi nhập liên tục.
-  localStorage.setItem(TON_KHO_KEY, JSON.stringify(inv));
+  writeInventoryCache(nextInv);
   return true;
 }
 

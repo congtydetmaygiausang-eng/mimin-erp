@@ -3283,17 +3283,27 @@ function VaiNhapKho({
       tonKhoHienTai: vt?.tonKho || 0,
     });
 
-    const prevTonKho = Number(vt.tonKho) || 0;
-    const prevDonGia = Number(vt.donGia) || 0;
+    if (!getInventoryByMaVT(maVT)) {
+      await syncInventoryWithSupabase();
+    }
+    const latestVt = getInventoryByMaVT(maVT) || vt;
+    const prevTonKho = Number(latestVt.tonKho) || 0;
+    const prevDonGia = Number(latestVt.donGia) || 0;
     const r = nhapKho(maVT, form.soLuong, user, ghiChuClean, {
       ngay: form.ngay,
       donGia: donGiaKhoHienTai,
       nguonNhap: nguonNhapFinal,
       nguoiThucHien: form.nguoiThucHien,
+      fallbackItem: latestVt,
+      skipRemoteSync: true,
     });
 
     if (r.ok) {
-      const updated = getInventoryByMaVT(maVT);
+      const updated = getInventoryByMaVT(maVT) || {
+        ...latestVt,
+        tonKho: r.tonKhoSau ?? prevTonKho + form.soLuong,
+        donGia: donGiaKhoHienTai,
+      };
       if (updated) {
         try {
           await upsertInventoryItem(updated);

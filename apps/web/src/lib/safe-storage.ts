@@ -21,7 +21,6 @@ const MIMIN_CACHE_KEYS_TRIMMABLE = [
   "mimin_phieu_dat_ncc_phu_lieu_v1",
   "mimin_kho_vai_v2",
   "mimin_khach_hang_v2",
-  "mimin_kho_vai_inventory",
   "mimin_thu_chi_noi_bo",
   "mimin_lo_soi",
   "mimin_lo_moc",
@@ -29,21 +28,35 @@ const MIMIN_CACHE_KEYS_TRIMMABLE = [
   "mimin_mau_chi_phi",
 ];
 
+function getStorage(): Storage | null {
+  if (typeof window !== "undefined" && window.localStorage) {
+    return window.localStorage;
+  }
+  if (typeof localStorage !== "undefined") {
+    return localStorage;
+  }
+  return null;
+}
+
 function clearOldCaches() {
+  const storage = getStorage();
+  if (!storage) return;
   for (const key of MIMIN_CACHE_KEYS_OLD) {
-    try { localStorage.removeItem(key); } catch {}
+    try { storage.removeItem(key); } catch {}
   }
 }
 
 function tryFreeSpace() {
   clearOldCaches();
+  const storage = getStorage();
+  if (!storage) return;
   for (const key of MIMIN_CACHE_KEYS_TRIMMABLE) {
     try {
-      const raw = localStorage.getItem(key);
+      const raw = storage.getItem(key);
       if (!raw) continue;
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 200) {
-        localStorage.setItem(key, JSON.stringify(parsed.slice(0, 200)));
+        storage.setItem(key, JSON.stringify(parsed.slice(0, 200)));
       }
     } catch {}
   }
@@ -51,23 +64,31 @@ function tryFreeSpace() {
 
 function nukeLargestCaches() {
   // Last resort: remove ALL caches — they all re-sync from Supabase on mount
+  const storage = getStorage();
+  if (!storage) return;
   for (const key of MIMIN_CACHE_KEYS_TRIMMABLE) {
-    try { localStorage.removeItem(key); } catch {}
+    try { storage.removeItem(key); } catch {}
   }
   const alsoRemove = ["mimin_audit_log_v1", "mimin_notified_keys_v1", "mimin_lenh_cat_deleted_v4",
     "mimin_lenh_cat_hidden_v4", "mimin_lenh_cat_deleted_ids"];
   for (const key of alsoRemove) {
-    try { localStorage.removeItem(key); } catch {}
+    try { storage.removeItem(key); } catch {}
   }
 }
 
 function rawSetItem(key: string, value: string): void {
-  const rawFn = (window as unknown as { __miminRawSetItem?: (k: string, v: string) => void }).__miminRawSetItem;
-  if (typeof rawFn === "function") {
-    rawFn.call(window.localStorage, key, value);
-    return;
+  if (typeof window !== "undefined" && window.localStorage) {
+    const rawFn = (window as unknown as { __miminRawSetItem?: (k: string, v: string) => void }).__miminRawSetItem;
+    if (typeof rawFn === "function") {
+      rawFn.call(window.localStorage, key, value);
+      return;
+    }
   }
-  window.localStorage.setItem(key, value);
+  const storage = getStorage();
+  if (!storage) {
+    throw new Error("No storage");
+  }
+  storage.setItem(key, value);
 }
 
 /**
@@ -75,7 +96,7 @@ function rawSetItem(key: string, value: string): void {
  * Falls back gracefully — never throws.
  */
 export function safeSet(key: string, value: string): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" && typeof localStorage === "undefined") return false;
   try {
     rawSetItem(key, value);
     return true;

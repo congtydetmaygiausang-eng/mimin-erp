@@ -1,27 +1,76 @@
 "use client";
 
-// ============ ĐỐI SOÁT TIỀN CÔNG (Dashboard tổng hợp) ============
-// Dashboard cho Kế toán & Giám đốc theo dõi toàn bộ tiền công:
-// - 6 KPI tổng quan (tổng tiền, đã TT, còn nợ, khiếu nại, khóa, nhân sự có công)
-// - Biểu đồ 7 trạng thái (CSS bar chart)
-// - Tiến độ thanh toán (progress bar với số tiền VNĐ đầy đủ)
-// - Bảng tổng hợp theo 7 trạng thái (số lượng + tổng tiền + sản lượng)
-// - Top 10 người có tiền công cao nhất
-// - Bảng tổng hợp theo công đoạn
-// - Filter theo thời gian (hôm nay / 7 ngày / 30 ngày / tất cả)
+// ============ ĐỐI SOÁT TIỀN CÔNG GIA CÔNG THEO THÁNG ============
+// Kết nối trực tiếp dữ liệu thật từ Lệnh cắt, Danh sách xưởng gia công,
+// Phiếu kiểm đếm gia công và Sổ quỹ Thu Chi (tạm ứng gia công):
+// - Chỉ chốt công nợ các lệnh đã hoàn thành đến bước Đóng gói / Nhập kho thành công
+//   và giao hàng về công ty từ đầu tháng đến cuối tháng (01 -> 28/29/30/31).
+// - Ngày phát lương gia công: ngày 10 của tháng kế tiếp.
+// - Thành tiền = Đơn giá × Tổng SL (tách rõ May áo / May quần / In-Thêu).
+// - Giữ tab phụ "7 trạng thái (Phiếu cũ)" để không mất luồng đối soát cũ.
 
 import { useState, useMemo, useEffect, Suspense } from "react";
-import {
-  Wallet2, TrendingUp, TrendingDown, AlertTriangle, Lock, Users,
-  CheckCircle2, Clock, DollarSign, BarChart3, Package, Calendar,
-  ChevronRight, Wallet, FileText, Activity,
-} from "lucide-react";
 import Link from "next/link";
+import {
+  Wallet2,
+  TrendingUp,
+  TrendingDown,
+  AlertTriangle,
+  Lock,
+  Users,
+  CheckCircle2,
+  Clock,
+  DollarSign,
+  BarChart3,
+  Package,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Wallet,
+  FileText,
+  Activity,
+  Search,
+  Download,
+  Building2,
+  PackageCheck,
+  Eye,
+  X,
+  Info,
+  Loader2,
+} from "lucide-react";
+import { toast } from "sonner";
 import { useDoiSoat, TRANG_THAI_DOI_SOAT, TRANG_THAI_STYLE } from "@/lib/data/doi-soat-store";
 import { getDoiSoatKPI, topNguoiTienCong } from "@/lib/doi-soat-helper";
-import { formatVND, formatVNDShort } from "@/lib/data/real-data";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import { useDoiTac } from "@/lib/data/doi-tac-store";
+import { DOI_TAC_GIA_CONG } from "@/lib/doi-tac-gia-cong";
+import { mergeOutsourcePartners, normalizeSearchText } from "@/lib/assignee-search";
+import { useKiemDemGiaCong } from "@/lib/use-kiem-dem-gia-cong";
+import {
+  getDanhSachThuChi,
+  syncFromSupabase as syncThuChiFromSupabase,
+  type GiaoDichThuChi,
+} from "@/lib/data/thu-chi";
+import { formatVND } from "@/lib/data/real-data";
+import {
+  GIA_CONG_STAGE_LABELS,
+  buildMonthlyOutsourceReconciliation,
+  collectAvailablePayrollMonths,
+  shiftPayrollMonth,
+  type GiaCongStageCategory,
+  type WorkshopPayrollSummary,
+} from "@/lib/doi-soat-gia-cong";
+import { exportMonthlyOutsourceExcel } from "@/lib/doi-soat-gia-cong-export";
+import { WorkshopDetailModal } from "./components/WorkshopDetailModal";
 
+type MainTab = "gia_cong" | "legacy";
 type TimeFilter = "all" | "today" | "week" | "month";
+type StageFilter = "all" | GiaCongStageCategory;
+
+function getCurrentMonthKy(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
 
 export default function DoiSoatTienCongPage() {
   return (
@@ -32,17 +81,651 @@ export default function DoiSoatTienCongPage() {
 }
 
 function DoiSoatTienCongContent() {
+  const [mainTab, setMainTab] = useState<MainTab>("gia_cong");
+
+  // Real data stores cho đối soát gia công
+  const { dsLenhCat, loading: loadingLenhCat } = useLenhCat();
+  const { list: dbPartners, deletedCodes, loading: loadingPartners } = useDoiTac();
+  const { records: kiemDemRecords, loading: loadingKiemDem } = useKiemDemGiaCong();
+  const [thuChiList, setThuChiList] = useState<GiaoDichThuChi[]>([]);
+  const [loadingThuChi, setLoadingThuChi] = useState(false);
+
+  // Kỳ đối soát tháng
+  const [selectedKy, setSelectedKy] = useState<string>(() => getCurrentMonthKy());
+  const [stageFilter, setStageFilter] = useState<StageFilter>("all");
+  const [createdMonthOnly, setCreatedMonthOnly] = useState(false);
+  const [onlyActiveWorkshops, setOnlyActiveWorkshops] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedWorkshopMa, setSelectedWorkshopMa] = useState<string | null>(null);
+
+  // Tải Sổ quỹ Thu Chi để tự động khấu trừ tạm ứng gia công trong kỳ
+  useEffect(() => {
+    setThuChiList(getDanhSachThuChi());
+    let active = true;
+    setLoadingThuChi(true);
+    void syncThuChiFromSupabase()
+      .then((res) => {
+        if (active && Array.isArray(res.data)) {
+          setThuChiList(res.data);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoadingThuChi(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const partners = useMemo(
+    () => mergeOutsourcePartners(dbPartners, DOI_TAC_GIA_CONG, deletedCodes),
+    [dbPartners, deletedCodes]
+  );
+
+  const availableMonths = useMemo(
+    () => collectAvailablePayrollMonths(dsLenhCat, kiemDemRecords, getCurrentMonthKy()),
+    [dsLenhCat, kiemDemRecords]
+  );
+
+  const reconciliation = useMemo(
+    () =>
+      buildMonthlyOutsourceReconciliation({
+        ky: selectedKy,
+        orders: dsLenhCat,
+        partners,
+        kiemDemRecords,
+        thuChiList,
+        createdMonthOnly,
+      }),
+    [selectedKy, dsLenhCat, partners, kiemDemRecords, thuChiList, createdMonthOnly]
+  );
+
+  const { period, totals } = reconciliation;
+
+  const visibleWorkshops = useMemo(() => {
+    const q = normalizeSearchText(searchQuery);
+    return reconciliation.workshops.filter((w) => {
+      if (onlyActiveWorkshops && w.tongMaLenhTrongThang === 0 && w.daTamUngTrongKy === 0) {
+        return false;
+      }
+      if (stageFilter !== "all") {
+        const hasSettled = w.theoCongDoan[stageFilter].soDong > 0;
+        const hasPending = w.linesChuaChot.some((l) => l.stageCategory === stageFilter);
+        if (!hasSettled && !hasPending) return false;
+      }
+      if (q) {
+        const hay = normalizeSearchText(
+          [
+            w.maXuong,
+            w.tenXuong,
+            w.nguoiLienHe,
+            w.sdt,
+            ...w.maLenhDaChotIds,
+            ...w.maLenhChuaChotIds,
+            ...w.linesDaChot.map((l) => l.maSP),
+            ...w.linesChuaChot.map((l) => l.maSP),
+          ].join(" ")
+        );
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [reconciliation.workshops, onlyActiveWorkshops, stageFilter, searchQuery]);
+
+  const visibleTotals = useMemo(() => {
+    return visibleWorkshops.reduce(
+      (acc, w) => ({
+        tongMaLenh: acc.tongMaLenh + w.tongMaLenhTrongThang,
+        daChot: acc.daChot + w.soMaLenhDaChot,
+        chuaChot: acc.chuaChot + w.soMaLenhChuaChot,
+        slMayAo: acc.slMayAo + w.theoCongDoan.may_ao.tongSL,
+        slMayQuan: acc.slMayQuan + w.theoCongDoan.may_quan.tongSL,
+        slInTheu: acc.slInTheu + w.theoCongDoan.in_theu.tongSL,
+        tienChot: acc.tienChot + w.tongTienChot,
+        tienChuaChot: acc.tienChuaChot + w.tongTienDuKienChuaChot,
+        daTamUng: acc.daTamUng + w.daTamUngTrongKy,
+        conTra: acc.conTra + w.conPhaiTraNgay10,
+      }),
+      {
+        tongMaLenh: 0,
+        daChot: 0,
+        chuaChot: 0,
+        slMayAo: 0,
+        slMayQuan: 0,
+        slInTheu: 0,
+        tienChot: 0,
+        tienChuaChot: 0,
+        daTamUng: 0,
+        conTra: 0,
+      }
+    );
+  }, [visibleWorkshops]);
+
+  const selectedWorkshop: WorkshopPayrollSummary | null = useMemo(() => {
+    if (!selectedWorkshopMa) return null;
+    return reconciliation.workshops.find((w) => w.maXuong === selectedWorkshopMa) || null;
+  }, [reconciliation.workshops, selectedWorkshopMa]);
+
+  const isLoadingAny = loadingLenhCat || loadingPartners || loadingKiemDem || loadingThuChi;
+
+  const handleExportMonthly = () => {
+    exportMonthlyOutsourceExcel(reconciliation);
+    toast.success(`Đã xuất Excel đối soát gia công ${period.labelThang}`);
+  };
+
+  return (
+    <div className="space-y-4 animate-fade-in w-full pb-8">
+      {/* Executive Header */}
+      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-r from-teal-950 via-teal-900 to-slate-900 text-white p-5 sm:p-6 shadow-sm border border-teal-800/60 flex flex-wrap items-center justify-between gap-4">
+        <div className="absolute -right-16 -top-16 w-64 h-64 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="relative z-10 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/30">
+              <Wallet2 className="w-3.5 h-3.5 text-teal-400" />
+              MIMIN ERP · KẾ TOÁN TIỀN CÔNG
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+              Chốt hàng về {period.tuNgayLabel} – {period.denNgayLabel}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30">
+              Phát lương ngày {period.ngayPhatLuongLabel}
+            </span>
+          </div>
+          <h1 className="text-xl sm:text-2xl md:text-3xl font-black tracking-tight flex flex-wrap items-center gap-2.5 text-white">
+            <span>Đối Soát Tiền Công Gia Công</span>
+            {isLoadingAny && <Loader2 className="w-5 h-5 animate-spin text-teal-300" />}
+          </h1>
+          <p className="text-slate-300 text-xs sm:text-sm max-w-3xl">
+            Tổng hợp thực tế từ <b className="text-white">Lệnh cắt</b>, <b className="text-white">Danh sách gia công</b> &amp; <b className="text-white">Tạm ứng Thu Chi</b> · Chỉ chốt lương các lệnh đã hoàn thành <b className="text-emerald-300">Đóng gói / Nhập kho</b> thành công.
+          </p>
+        </div>
+
+        <div className="relative z-10 flex flex-wrap items-center gap-2">
+          {mainTab === "gia_cong" && (
+            <button
+              type="button"
+              onClick={handleExportMonthly}
+              className="text-xs px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Xuất Excel tháng</span>
+            </button>
+          )}
+          <Link
+            href="/doi-soat"
+            className="text-xs px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 flex items-center gap-1.5 transition font-semibold backdrop-blur-md shadow-xs"
+          >
+            <FileText className="w-4 h-4 text-teal-300" />
+            <span>Bảng chi tiết</span>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Main View Switcher */}
+      <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs w-fit">
+        <button
+          type="button"
+          onClick={() => setMainTab("gia_cong")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            mainTab === "gia_cong"
+              ? "bg-teal-700 text-white shadow-xs"
+              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Building2 className="w-4 h-4" />
+          <span>Gia công theo tháng ({period.labelThang})</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              mainTab === "gia_cong" ? "bg-white/20 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {totals.soXuongPhatSinh}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab("legacy")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            mainTab === "legacy"
+              ? "bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
+              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Activity className="w-4 h-4" />
+          <span>7 trạng thái (Phiếu cũ)</span>
+        </button>
+      </div>
+
+      {mainTab === "gia_cong" ? (
+        <>
+          {/* Month & Filter Toolbar */}
+          <div className="bg-white/95 dark:bg-slate-900/95 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Month Stepper + Dropdown */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 flex items-center justify-center border border-teal-200/60 dark:border-teal-800/60 shrink-0">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedKy((k) => shiftPayrollMonth(k, -1))}
+                    className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                    title="Tháng trước"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <select
+                    value={selectedKy}
+                    onChange={(e) => setSelectedKy(e.target.value)}
+                    className="bg-transparent text-xs sm:text-sm font-black text-teal-800 dark:text-teal-300 px-2 py-1 focus:outline-none cursor-pointer"
+                  >
+                    {Array.from(new Set([selectedKy, ...availableMonths]))
+                      .sort((a, b) => b.localeCompare(a))
+                      .map((m) => {
+                        const [y, mm] = m.split("-");
+                        return (
+                          <option key={m} value={m} className="text-slate-900">
+                            Tháng {mm}/{y}
+                          </option>
+                        );
+                      })}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedKy((k) => shiftPayrollMonth(k, 1))}
+                    className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                    title="Tháng sau"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                  <div>
+                    Kỳ chốt hàng về: <b className="text-slate-800 dark:text-slate-200">{period.tuNgayLabel} – {period.denNgayLabel}</b>
+                  </div>
+                  <div>
+                    Phát lương gia công: <b className="text-emerald-700 dark:text-emerald-400">{period.ngayPhatLuongLabel}</b> · Điều kiện: <b className="text-slate-700 dark:text-slate-300">Đóng gói nhập kho thành công</b>
+                  </div>
+                </div>
+              </div>
+
+              {/* Scope Toggle */}
+              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setCreatedMonthOnly(false)}
+                  className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                    !createdMonthOnly
+                      ? "bg-teal-700 text-white shadow-xs"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
+                  }`}
+                >
+                  Đóng gói NK trong tháng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreatedMonthOnly(true)}
+                  className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                    createdMonthOnly
+                      ? "bg-teal-700 text-white shadow-xs"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
+                  }`}
+                >
+                  Chỉ lệnh tạo trong tháng
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Stage chips, active filter, search */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([
+                  { key: "all", label: "Tất cả công đoạn" },
+                  { key: "may_ao", label: "May áo" },
+                  { key: "may_quan", label: "May quần" },
+                  { key: "in_theu", label: "In / Thêu" },
+                ] as { key: StageFilter; label: string }[]).map((chip) => {
+                  const active = stageFilter === chip.key;
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      onClick={() => setStageFilter(chip.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        active
+                          ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900"
+                          : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setOnlyActiveWorkshops((v) => !v)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ml-1 ${
+                    onlyActiveWorkshops
+                      ? "bg-teal-50 text-teal-800 border-teal-300 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800"
+                      : "bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+                  }`}
+                >
+                  {onlyActiveWorkshops ? "✓ Chỉ xưởng có phát sinh" : "Hiện tất cả danh bạ"}
+                </button>
+              </div>
+
+              <div className="relative w-full sm:w-80">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm xưởng, mã GC, SĐT, LC-2026..., mã SP..."
+                  className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {totals.tongDongThieuDonGia > 0 && (
+              <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>
+                  Phát hiện <b>{totals.tongDongThieuDonGia}</b> dòng công đoạn gia công đang có <b>đơn giá = 0 đ</b> (đã gắn nhãn cảnh báo màu vàng trong bảng chi tiết để kế toán kiểm tra lại trước ngày phát lương {period.ngayPhatLuongLabel}).
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* 6 KPI Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <KPICard
+              label="Xưởng gia công"
+              value={`${totals.soXuongCoCongNoChot} / ${totals.soXuongPhatSinh}`}
+              icon={<Building2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />}
+              iconBg="bg-teal-50 dark:bg-teal-950/40"
+              valueClass="text-slate-900 dark:text-white"
+              sub="Có công chốt / nhận lệnh"
+            />
+            <KPICard
+              label="Tổng mã lệnh cắt"
+              value={`${totals.tongMaLenhNhanTrongThang} mã`}
+              icon={<PackageCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
+              iconBg="bg-indigo-50 dark:bg-indigo-950/40"
+              valueClass="text-indigo-700 dark:text-indigo-400"
+              sub={`${totals.tongMaLenhDaChot} đã chốt · ${totals.tongMaLenhChuaChot} đang làm`}
+            />
+            <KPICard
+              label={`Công nợ chốt ${period.labelThang}`}
+              value={formatVND(totals.tongTienChot)}
+              icon={<Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+              iconBg="bg-emerald-50 dark:bg-emerald-950/40"
+              valueClass="text-emerald-600 dark:text-emerald-400"
+              sub={`${totals.tongSLDaChot.toLocaleString("vi-VN")} sp hoàn thành`}
+            />
+            <KPICard
+              label="Đã tạm ứng trong kỳ"
+              value={formatVND(totals.tongDaTamUng)}
+              icon={<CheckCircle2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />}
+              iconBg="bg-sky-50 dark:bg-sky-950/40"
+              valueClass="text-sky-600 dark:text-sky-400"
+              sub="Phiếu chi Thu Chi nội bộ"
+            />
+            <KPICard
+              label={`Còn chi ngày ${period.ngayPhatLuongLabel.slice(0, 5)}`}
+              value={formatVND(totals.tongConPhaiTraNgay10)}
+              icon={<TrendingDown className="w-4 h-4 text-teal-700 dark:text-teal-300" />}
+              iconBg="bg-teal-100 dark:bg-teal-950/60"
+              valueClass="text-teal-700 dark:text-teal-300"
+              sub="= Chốt kỳ − Đã tạm ứng"
+            />
+            <KPICard
+              label="Đang làm (Chưa chốt)"
+              value={formatVND(totals.tongTienDuKienChuaChot)}
+              icon={<Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
+              iconBg="bg-amber-50 dark:bg-amber-950/40"
+              valueClass="text-amber-600 dark:text-amber-400"
+              sub={`${totals.tongMaLenhChuaChot} mã chưa đóng gói NK`}
+            />
+          </div>
+
+          {/* Stage Breakdown Strip */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-slate-500 uppercase tracking-wider text-[11px] flex items-center gap-1.5 mr-1">
+                <BarChart3 className="w-4 h-4 text-teal-600" />
+                Cơ cấu tiền công đã chốt ({period.labelThang}):
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-semibold">
+                {GIA_CONG_STAGE_LABELS.may_ao}: <b className="font-mono">{formatVND(totals.tongTienMayAo)}</b>
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-semibold">
+                {GIA_CONG_STAGE_LABELS.may_quan}: <b className="font-mono">{formatVND(totals.tongTienMayQuan)}</b>
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 font-semibold">
+                {GIA_CONG_STAGE_LABELS.in_theu}: <b className="font-mono">{formatVND(totals.tongTienInTheu)}</b>
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 flex items-center gap-1">
+              <Info className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+              <span>Bấm vào bất kỳ xưởng nào để xem chi tiết từng mã lệnh cắt &amp; in phiếu đối soát A4.</span>
+            </div>
+          </div>
+
+          {/* Interactive Workshop Reconciliation Table */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-800/40">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <span className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider">
+                  Danh sách đối soát công nợ xưởng gia công · {period.labelThang}
+                </span>
+              </div>
+              <span className="text-xs text-slate-500">
+                Hiển thị <b className="font-mono text-slate-800 dark:text-slate-200">{visibleWorkshops.length}</b> xưởng
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[980px] text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th className="py-3 px-3 w-10 text-center">#</th>
+                    <th className="py-3 px-3.5">Xưởng gia công</th>
+                    <th className="py-3 px-3 text-center">Mã lệnh cắt<div className="text-[9px] font-medium normal-case text-slate-400">Tổng / Chốt / Đang làm</div></th>
+                    <th className="py-3 px-3 text-right">SL chốt theo khâu<div className="text-[9px] font-medium normal-case text-slate-400">May áo · Quần · In/Thêu</div></th>
+                    <th className="py-3 px-3.5 text-right">Công nợ chốt kỳ</th>
+                    <th className="py-3 px-3 text-right">Đang làm (Chưa chốt)</th>
+                    <th className="py-3 px-3 text-right">Đã tạm ứng</th>
+                    <th className="py-3 px-3.5 text-right">Còn trả {period.ngayPhatLuongLabel.slice(0, 5)}</th>
+                    <th className="py-3 px-3 text-center w-24">Chi tiết</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {visibleWorkshops.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
+                        Không có xưởng gia công nào khớp điều kiện lọc trong {period.labelThang}.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleWorkshops.map((w, idx) => (
+                      <tr
+                        key={w.maXuong}
+                        onClick={() => setSelectedWorkshopMa(w.maXuong)}
+                        className="hover:bg-teal-50/50 dark:hover:bg-teal-950/20 transition-colors cursor-pointer group"
+                      >
+                        <td className="py-3 px-3 text-center text-xs text-slate-400 font-mono">
+                          {idx + 1}
+                        </td>
+                        <td className="py-3 px-3.5">
+                          <div className="flex items-start gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300 flex items-center gap-1.5 flex-wrap">
+                                <span>{w.tenXuong}</span>
+                                {w.soDongThieuDonGia > 0 && (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold"
+                                    title={`${w.soDongThieuDonGia} dòng chưa nhập đơn giá`}
+                                  >
+                                    <AlertTriangle className="w-2.5 h-2.5" /> Thiếu giá
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 mt-0.5">
+                                <span className="font-mono font-semibold text-slate-500 dark:text-slate-400">
+                                  {w.maXuong}
+                                </span>
+                                <span>· {w.chuyenMon}</span>
+                                {w.sdt && <span>· {w.sdt}</span>}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-center font-mono">
+                          <div className="inline-flex items-center gap-1.5 text-xs">
+                            <span className="font-black text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
+                              {w.tongMaLenhTrongThang}
+                            </span>
+                            <span className="text-slate-300">/</span>
+                            <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                              {w.soMaLenhDaChot}
+                            </span>
+                            <span className="text-slate-300">/</span>
+                            <span className="font-bold text-amber-600 dark:text-amber-400">
+                              {w.soMaLenhChuaChot}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-[11px]">
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {w.tongSLDaChot.toLocaleString("vi-VN")} sp
+                          </div>
+                          <div className="text-[10px] text-slate-400 flex items-center justify-end gap-1.5 flex-wrap">
+                            {w.theoCongDoan.may_ao.tongSL > 0 && (
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                Áo:{w.theoCongDoan.may_ao.tongSL.toLocaleString("vi-VN")}
+                              </span>
+                            )}
+                            {w.theoCongDoan.may_quan.tongSL > 0 && (
+                              <span className="text-sky-600 dark:text-sky-400">
+                                Quần:{w.theoCongDoan.may_quan.tongSL.toLocaleString("vi-VN")}
+                              </span>
+                            )}
+                            {w.theoCongDoan.in_theu.tongSL > 0 && (
+                              <span className="text-violet-600 dark:text-violet-400">
+                                I/T:{w.theoCongDoan.in_theu.tongSL.toLocaleString("vi-VN")}
+                              </span>
+                            )}
+                            {w.tongSLDaChot === 0 && <span>—</span>}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                          {formatVND(w.tongTienChot)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs text-amber-600 dark:text-amber-400">
+                          {w.tongTienDuKienChuaChot > 0 ? formatVND(w.tongTienDuKienChuaChot) : "—"}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs text-sky-600 dark:text-sky-400">
+                          {w.daTamUngTrongKy > 0 ? `- ${formatVND(w.daTamUngTrongKy)}` : "—"}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono font-black text-teal-800 dark:text-teal-200">
+                          {formatVND(w.conPhaiTraNgay10)}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedWorkshopMa(w.maXuong);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-600 dark:hover:text-white text-[11px] font-bold transition cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Xem</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {visibleWorkshops.length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-t-2 border-slate-200 dark:border-slate-700 font-black text-xs sm:text-sm">
+                      <td className="py-3.5 px-3" colSpan={2}>
+                        Tổng cộng ({visibleWorkshops.length} xưởng đang hiển thị)
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono text-xs">
+                        <span>{visibleTotals.tongMaLenh}</span>
+                        <span className="text-slate-400 mx-1">/</span>
+                        <span className="text-emerald-700 dark:text-emerald-400">{visibleTotals.daChot}</span>
+                        <span className="text-slate-400 mx-1">/</span>
+                        <span className="text-amber-600 dark:text-amber-400">{visibleTotals.chuaChot}</span>
+                      </td>
+                      <td className="py-3.5 px-3 text-right font-mono text-xs">
+                        {(visibleTotals.slMayAo + visibleTotals.slMayQuan + visibleTotals.slInTheu).toLocaleString("vi-VN")} sp
+                      </td>
+                      <td className="py-3.5 px-3.5 text-right font-mono text-emerald-700 dark:text-emerald-400">
+                        {formatVND(visibleTotals.tienChot)}
+                      </td>
+                      <td className="py-3.5 px-3 text-right font-mono text-xs text-amber-600 dark:text-amber-400">
+                        {formatVND(visibleTotals.tienChuaChot)}
+                      </td>
+                      <td className="py-3.5 px-3 text-right font-mono text-xs text-sky-600 dark:text-sky-400">
+                        {visibleTotals.daTamUng > 0 ? `- ${formatVND(visibleTotals.daTamUng)}` : "0 đ"}
+                      </td>
+                      <td className="py-3.5 px-3.5 text-right font-mono text-teal-800 dark:text-teal-200">
+                        {formatVND(visibleTotals.conTra)}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+
+          <div className="text-[11px] text-slate-500 text-center px-2">
+            💡 <b>Ghi chú đối soát:</b> Các lệnh cắt đã hoàn thành <b>Đóng gói / Nhập kho</b> đều được tính chuẩn theo công thức <b>Đơn giá × Tổng SL sản phẩm</b> (ưu tiên SL kiểm đếm giao về thực tế). Lệnh đang gia công chưa nhập kho được tách riêng, chưa cộng vào kỳ phát lương <b>{period.ngayPhatLuongLabel}</b>.
+          </div>
+        </>
+      ) : (
+        <LegacyDoiSoatTab />
+      )}
+
+      {selectedWorkshop && (
+        <WorkshopDetailModal
+          workshop={selectedWorkshop}
+          period={period}
+          onClose={() => setSelectedWorkshopMa(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ============ TAB PHỤ: ĐỐI SOÁT 7 TRẠNG THÁI (PHIẾU CŨ) ============
+function LegacyDoiSoatTab() {
   const { doiSoat, reset } = useDoiSoat();
   const [timeFilter, setTimeFilter] = useState<TimeFilter>("all");
 
-  // Tự động nạp dữ liệu ban đầu nếu mảng đối soát rỗng
   useEffect(() => {
     if (doiSoat.length === 0) {
       reset();
     }
   }, [doiSoat.length, reset]);
 
-  // Lọc theo thời gian (dựa trên ngayGiao)
   const filtered = useMemo(() => {
     if (timeFilter === "all") return doiSoat;
     const today = new Date();
@@ -66,19 +749,16 @@ function DoiSoatTienCongContent() {
   const kpi = useMemo(() => getDoiSoatKPI(filtered), [filtered]);
   const top10 = useMemo(() => topNguoiTienCong(filtered, 10), [filtered]);
 
-  // Số người có tiền công (unique)
   const soNguoiCoTienCong = useMemo(() => {
     const set = new Set<string>();
     filtered.forEach((d) => set.add(d.nguoiThucHienMa || d.nguoiThucHien));
     return set.size;
   }, [filtered]);
 
-  // Tiến độ thanh toán (% so với tổng thực nhận)
   const tyLeThanhToan = kpi.tongThucNhan > 0
     ? Math.round((kpi.tongDaThanhToan / kpi.tongThucNhan) * 100)
     : 0;
 
-  // Max tiền để normalize bar chart
   const maxTien = Math.max(
     ...TRANG_THAI_DOI_SOAT.map((t) => kpi.theoTrangThai[t].tien),
     1
@@ -89,199 +769,109 @@ function DoiSoatTienCongContent() {
   );
 
   return (
-    <div className="space-y-4 animate-fade-in w-full">
-      {/* Header (Teal Emerald Executive Theme - chuẩn Bảng Lương) */}
-      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-r from-teal-950 via-teal-900 to-slate-900 text-white p-5 sm:p-6 shadow-sm border border-teal-800/60 flex flex-wrap items-center justify-between gap-4">
-        <div className="absolute -right-16 -top-16 w-64 h-64 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/30 mb-2">
-            <Wallet2 className="w-3.5 h-3.5 text-teal-400" />
-            <span>MIMIN ERP · KẾ TOÁN TIỀN CÔNG</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl md:text-3xl font-black tracking-tight flex items-center gap-2.5 text-white">
-            <span>Đối Soát Tiền Công</span>
-            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-teal-400/20 text-teal-200 border border-teal-400/30 font-bold">
-              Tổng hợp 7 trạng thái
-            </span>
-          </h1>
-          <p className="text-slate-300 mt-1.5 text-xs sm:text-sm">
-            Theo dõi tiến độ thanh toán & đối chiếu tiền công theo 7 trạng thái · <b className="text-white">{filtered.length}</b> bản ghi · <b className="text-white">{soNguoiCoTienCong}</b> người thực hiện
-          </p>
-        </div>
-        <div className="relative z-10 flex items-center gap-2">
-          <Link
-            href="/doi-soat"
-            className="text-xs px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 flex items-center gap-2 transition font-semibold backdrop-blur-md shadow-xs"
-          >
-            <FileText className="w-4 h-4 text-teal-300" />
-            <span>Mở bảng đối soát chi tiết</span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-          </Link>
-        </div>
-      </div>
-
-      {/* Time filter toolbar */}
-      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 flex items-center justify-center font-bold border border-teal-200/60 dark:border-teal-800/60 shrink-0">
-            <Calendar className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-              <span>Kỳ đối soát dữ liệu</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-semibold border border-teal-200/60 dark:border-teal-800/60">
-                Thời gian
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Lọc theo ngày giao nhận công đoạn & đối chiếu công nợ
-            </div>
-          </div>
+    <div className="space-y-4">
+      <div className="bg-white/95 dark:bg-slate-900/95 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+          Dữ liệu phiếu công đoạn cũ · {filtered.length} bản ghi · {soNguoiCoTienCong} người thực hiện
         </div>
         <div className="flex items-center gap-1.5 bg-slate-100/90 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
           {([
-            { v: "all", label: "Tất cả thời gian", icon: <Activity className="w-3.5 h-3.5" /> },
-            { v: "today", label: "Hôm nay", icon: <Calendar className="w-3.5 h-3.5" /> },
-            { v: "week", label: "7 ngày gần nhất", icon: <Clock className="w-3.5 h-3.5" /> },
-            { v: "month", label: "30 ngày gần nhất", icon: <Calendar className="w-3.5 h-3.5" /> },
-          ] as { v: TimeFilter; label: string; icon: any }[]).map((t) => {
-            const isActive = timeFilter === t.v;
-            return (
-              <button
-                key={t.v}
-                onClick={() => setTimeFilter(t.v)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${isActive
+            { v: "all", label: "Tất cả thời gian" },
+            { v: "today", label: "Hôm nay" },
+            { v: "week", label: "7 ngày" },
+            { v: "month", label: "30 ngày" },
+          ] as { v: TimeFilter; label: string }[]).map((t) => (
+            <button
+              key={t.v}
+              type="button"
+              onClick={() => setTimeFilter(t.v)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                timeFilter === t.v
                   ? "bg-teal-700 text-white shadow-xs"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700"
-                  }`}
-              >
-                {t.icon}
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* 6 KPI chính */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <KPICard
           label="Tổng tiền công"
           value={formatVND(kpi.tongThucNhan)}
-          icon={<Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+          icon={<Wallet className="w-4 h-4 text-emerald-600" />}
           iconBg="bg-emerald-50 dark:bg-emerald-950/40"
-          valueClass="text-emerald-600 dark:text-emerald-400"
+          valueClass="text-emerald-600"
           sub={`${filtered.length} phiếu công đoạn`}
         />
         <KPICard
           label="Đã thanh toán"
           value={formatVND(kpi.tongDaThanhToan)}
-          icon={<CheckCircle2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />}
+          icon={<CheckCircle2 className="w-4 h-4 text-sky-600" />}
           iconBg="bg-sky-50 dark:bg-sky-950/40"
-          valueClass="text-sky-600 dark:text-sky-400"
+          valueClass="text-sky-600"
           sub={`${tyLeThanhToan}% tiến độ chi trả`}
         />
         <KPICard
           label="Tiền công còn nợ"
           value={formatVND(kpi.tongConNo)}
-          icon={<TrendingDown className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
+          icon={<TrendingDown className="w-4 h-4 text-amber-600" />}
           iconBg="bg-amber-50 dark:bg-amber-950/40"
-          valueClass={kpi.tongConNo > 0 ? "text-amber-600 dark:text-amber-400" : "text-slate-900 dark:text-white"}
+          valueClass={kpi.tongConNo > 0 ? "text-amber-600" : "text-slate-900 dark:text-white"}
           sub={kpi.tongConNo > 0 ? "Cần thanh toán tiếp" : "Đã thanh toán đủ"}
         />
         <KPICard
           label="Khiếu nại công"
           value={`${kpi.tongKhiieuNai} vụ`}
-          icon={<AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />}
+          icon={<AlertTriangle className="w-4 h-4 text-rose-600" />}
           iconBg="bg-rose-50 dark:bg-rose-950/40"
-          valueClass={kpi.tongKhiieuNai > 0 ? "text-rose-600 dark:text-rose-400 font-black" : "text-slate-900 dark:text-white"}
-          sub={kpi.tongKhiieuNai > 0 ? "Chờ xử lý giải quyết" : "Không có khiếu nại"}
+          valueClass={kpi.tongKhiieuNai > 0 ? "text-rose-600 font-black" : "text-slate-900 dark:text-white"}
+          sub={kpi.tongKhiieuNai > 0 ? "Chờ xử lý" : "Không có"}
         />
         <KPICard
           label="Nhân sự nhận công"
           value={`${soNguoiCoTienCong} người`}
-          icon={<Users className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
+          icon={<Users className="w-4 h-4 text-indigo-600" />}
           iconBg="bg-indigo-50 dark:bg-indigo-950/40"
-          valueClass="text-slate-900 dark:text-white"
           sub="Nhân viên & đối tác"
         />
         <KPICard
           label="Đã khóa sổ"
           value={`${kpi.tongLocked} phiếu`}
           icon={<Lock className="w-4 h-4 text-slate-500" />}
-          iconBg="bg-slate-100 dark:bg-slate-800"
-          valueClass="text-slate-900 dark:text-white"
           sub="Đã chốt an toàn"
         />
       </div>
 
-      {/* Tiến độ thanh toán */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2 uppercase tracking-wide">
-            <BarChart3 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-            <span>Tiến độ thanh toán tiền công</span>
-          </div>
-          <div className="flex items-center gap-2 text-xs font-bold">
-            <span className="text-emerald-600 dark:text-emerald-400 font-mono text-sm font-black">
-              {tyLeThanhToan}%
-            </span>
-            <span className="text-slate-400 mx-1">·</span>
-            <span className="font-mono text-emerald-700 dark:text-emerald-400 font-bold">
-              {formatVND(kpi.tongDaThanhToan)}
-            </span>
-            <span className="text-slate-400 font-normal">/</span>
-            <span className="font-mono text-slate-600 dark:text-slate-300 font-bold">
-              {formatVND(kpi.tongThucNhan)}
-            </span>
-          </div>
-        </div>
-        <div className="h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden p-0.5">
-          <div
-            className="h-full bg-gradient-to-r from-teal-500 to-emerald-500 transition-all duration-500 rounded-full shadow-2xs"
-            style={{ width: `${tyLeThanhToan}%` }}
-          />
-        </div>
-        <div className="flex justify-between text-[11px] text-slate-400 font-mono mt-2 font-semibold">
-          <span>0% Bắt đầu</span>
-          <span>25%</span>
-          <span>50% Nửa kỳ</span>
-          <span>75%</span>
-          <span>100% Hoàn tất</span>
-        </div>
-      </div>
-
-      {/* Bảng 7 trạng thái */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs">
         <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-4 flex items-center gap-2 uppercase tracking-wide">
-          <Activity className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+          <Activity className="w-4 h-4 text-teal-600" />
           <span>Phân bổ theo 7 trạng thái đối soát</span>
         </div>
-        <div className="space-y-3.5">
+        <div className="space-y-3">
           {TRANG_THAI_DOI_SOAT.map((t) => {
             const data = kpi.theoTrangThai[t];
             const s = TRANG_THAI_STYLE[t];
             const pct = maxTien > 0 ? (data.tien / maxTien) * 100 : 0;
             return (
-              <div key={t} className="group">
-                <div className="flex items-center justify-between text-xs mb-1.5 gap-3">
+              <div key={t}>
+                <div className="flex items-center justify-between text-xs mb-1 gap-3">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${s.bg} ${s.color}`}>
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${s.bg} ${s.color}`}>
                       {t}
                     </span>
-                    <span className="text-slate-400 font-medium text-[11px] truncate">
-                      · <b className="text-slate-600 dark:text-slate-300 font-semibold">{data.count}</b> bản ghi · <b className="text-slate-600 dark:text-slate-300 font-semibold">{data.soLuong.toLocaleString()}</b> sp
+                    <span className="text-slate-400 text-[11px] truncate">
+                      · {data.count} bản ghi · {data.soLuong.toLocaleString()} sp
                     </span>
                   </div>
-                  <div className="font-mono font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-200 shrink-0 text-right">
+                  <div className="font-mono font-bold text-xs text-slate-800 dark:text-slate-200 shrink-0">
                     {formatVND(data.tien)}
                   </div>
                 </div>
                 <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full ${s.bg.replace("/15", "")} transition-all duration-500 rounded-full`}
-                    style={{ width: `${pct}%` }}
-                  />
+                  <div className={`h-full ${s.bg.replace("/15", "")} rounded-full`} style={{ width: `${pct}%` }} />
                 </div>
               </div>
             );
@@ -289,158 +879,99 @@ function DoiSoatTienCongContent() {
         </div>
       </div>
 
-      {/* Grid 2 cột: Top 10 + Theo công đoạn */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Top 10 người có tiền công cao nhất */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-3.5 flex items-center gap-2 uppercase tracking-wide">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-3 flex items-center gap-2 uppercase tracking-wide">
             <TrendingUp className="w-4 h-4 text-amber-500" />
             <span>Top 10 nhân sự có tiền công cao nhất</span>
           </div>
           {top10.length === 0 ? (
-            <div className="text-xs text-slate-400 text-center py-8">Chưa có dữ liệu</div>
+            <div className="text-xs text-slate-400 text-center py-6">Chưa có dữ liệu</div>
           ) : (
-            <div className="space-y-3">
-              {top10.map((p, i) => {
-                const maxTopTien = top10[0]?.tongTien || 1;
-                const pct = (p.tongTien / maxTopTien) * 100;
+            <div className="space-y-2.5">
+              {top10.map((p, i) => (
+                <div key={p.ma} className="flex items-center gap-2.5 text-xs">
+                  <span className="w-5 h-5 rounded-md bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] font-black shrink-0">
+                    {i + 1}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-bold truncate">{p.ten}</div>
+                    <div className="text-[10px] text-slate-400 font-mono">{p.ma} · {p.tongSL.toLocaleString()} sp</div>
+                  </div>
+                  <div className="font-mono font-bold text-emerald-600 shrink-0">{formatVND(p.tongTien)}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-3 flex items-center gap-2 uppercase tracking-wide">
+            <Package className="w-4 h-4 text-indigo-500" />
+            <span>Phân bổ tiền công theo công đoạn</span>
+          </div>
+          <div className="space-y-2.5">
+            {Object.entries(kpi.theoCongDoan)
+              .sort((a, b) => b[1].tien - a[1].tien)
+              .map(([cd, data]) => {
+                const pct = maxCongDoan > 0 ? (data.tien / maxCongDoan) * 100 : 0;
                 return (
-                  <div key={p.ma} className="group">
-                    <div className="flex items-center gap-2.5 text-xs mb-1.5">
-                      <span className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black shrink-0 ${i === 0 ? "bg-amber-500 text-white shadow-2xs"
-                        : i === 1 ? "bg-slate-400 text-white"
-                          : i === 2 ? "bg-amber-700 text-white"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
-                        }`}>{i + 1}</span>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold text-slate-800 dark:text-slate-200 truncate">{p.ten}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">
-                          {p.ma} · {p.tongSL.toLocaleString()} sp · {p.soBanGhi} phiếu
-                        </div>
-                      </div>
-                      <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0 text-xs sm:text-sm text-right">
-                        {formatVND(p.tongTien)}
-                      </div>
+                  <div key={cd}>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-bold">{cd}</span>
+                      <span className="font-mono font-bold text-indigo-600">{formatVND(data.tien)}</span>
                     </div>
-                    <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden ml-7.5">
-                      <div
-                        className="h-full bg-emerald-500 transition-all duration-500 rounded-full"
-                        style={{ width: `${pct}%` }}
-                      />
+                    <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 );
               })}
-            </div>
-          )}
-        </div>
-
-        {/* Theo công đoạn */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-3.5 flex items-center gap-2 uppercase tracking-wide">
-            <Package className="w-4 h-4 text-indigo-500" />
-            <span>Phân bổ tiền công theo công đoạn</span>
           </div>
-          {Object.keys(kpi.theoCongDoan).length === 0 ? (
-            <div className="text-xs text-slate-400 text-center py-8">Chưa có dữ liệu</div>
-          ) : (
-            <div className="space-y-3">
-              {Object.entries(kpi.theoCongDoan)
-                .sort((a, b) => b[1].tien - a[1].tien)
-                .map(([cd, data]) => {
-                  const pct = maxCongDoan > 0 ? (data.tien / maxCongDoan) * 100 : 0;
-                  return (
-                    <div key={cd}>
-                      <div className="flex items-center justify-between text-xs mb-1.5 gap-2">
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <span className="font-bold text-slate-800 dark:text-slate-200">{cd}</span>
-                          <span className="text-slate-400 text-[10px] truncate">· {data.count} phiếu · {data.soLuong.toLocaleString()} sp</span>
-                        </div>
-                        <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400 text-xs sm:text-sm shrink-0 text-right">
-                          {formatVND(data.tien)}
-                        </div>
-                      </div>
-                      <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-indigo-500 transition-all duration-500 rounded-full"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Bảng tóm tắt 7 trạng thái (data table) */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-slate-50/50 dark:bg-slate-800/40">
-          <DollarSign className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-            Bảng tổng hợp số liệu 7 trạng thái
-          </span>
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-slate-50/50 dark:bg-slate-800/40">
+          <DollarSign className="w-4 h-4 text-emerald-600" />
+          <span className="text-xs font-bold uppercase tracking-wider">Bảng tổng hợp số liệu 7 trạng thái</span>
         </div>
-        <div className="overflow-x-auto p-1 sm:p-2">
-          <table className="w-full min-w-[700px] text-xs sm:text-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[650px] text-xs">
             <thead>
-              <tr className="text-left border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-bold uppercase text-slate-500">
                 <th className="p-3 w-10 text-center">#</th>
-                <th className="p-3">Trạng thái</th>
+                <th className="p-3 text-left">Trạng thái</th>
                 <th className="p-3 text-right">Số bản ghi</th>
                 <th className="p-3 text-right">Sản lượng (sp)</th>
                 <th className="p-3 text-right">Tổng tiền</th>
-                <th className="p-3 text-right">% Tổng</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {TRANG_THAI_DOI_SOAT.map((t, i) => {
                 const data = kpi.theoTrangThai[t];
                 const s = TRANG_THAI_STYLE[t];
-                const pct = kpi.tongThucNhan > 0
-                  ? ((data.tien / kpi.tongThucNhan) * 100).toFixed(1)
-                  : "0";
                 return (
-                  <tr key={t} className="border-b hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="p-3 text-xs opacity-50 text-center">{i + 1}</td>
+                  <tr key={t}>
+                    <td className="p-3 text-center opacity-50">{i + 1}</td>
                     <td className="p-3">
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold ${s.bg} ${s.color}`}>
-                        {t}
-                      </span>
+                      <span className={`inline-flex px-2 py-0.5 rounded-md font-bold ${s.bg} ${s.color}`}>{t}</span>
                     </td>
-                    <td className="p-3 text-right font-mono font-semibold">{data.count}</td>
+                    <td className="p-3 text-right font-mono">{data.count}</td>
                     <td className="p-3 text-right font-mono">{data.soLuong.toLocaleString()}</td>
-                    <td className="p-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200">{formatVND(data.tien)}</td>
-                    <td className="p-3 text-right font-mono text-xs opacity-70">{pct}%</td>
+                    <td className="p-3 text-right font-mono font-bold">{formatVND(data.tien)}</td>
                   </tr>
                 );
               })}
-              {/* Tổng */}
-              <tr className="bg-slate-50/80 dark:bg-slate-800/60 font-bold border-t-2 border-slate-200 dark:border-slate-700">
-                <td className="p-3 font-bold" colSpan={2}>Tổng cộng</td>
-                <td className="p-3 text-right font-mono font-black">{filtered.length}</td>
-                <td className="p-3 text-right font-mono font-black">
-                  {TRANG_THAI_DOI_SOAT.reduce((sum, t) => sum + kpi.theoTrangThai[t].soLuong, 0).toLocaleString()}
-                </td>
-                <td className="p-3 text-right font-mono font-black text-emerald-600 dark:text-emerald-400">{formatVND(kpi.tongThucNhan)}</td>
-                <td className="p-3 text-right font-mono font-black">100%</td>
-              </tr>
             </tbody>
           </table>
         </div>
-      </div>
-
-      {/* Footer note */}
-      <div className="text-[11px] opacity-60 text-center pb-4 text-slate-500">
-        💡 Dashboard tổng hợp số liệu tiền công · <Link href="/doi-soat" className="underline hover:text-teal-600">Mở bảng đối soát chi tiết</Link> để thực hiện xác nhận, thanh toán và xử lý khiếu nại.
       </div>
     </div>
   );
 }
 
 // ============ Sub Components ============
-
 function KPICard({
   label,
   value,
@@ -457,14 +988,16 @@ function KPICard({
   sub?: string;
 }) {
   return (
-    <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:shadow-sm transition-all flex flex-col justify-between">
+    <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:shadow-sm transition-all flex flex-col justify-between">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">{label}</span>
+        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">{label}</span>
         <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${iconBg}`}>
           {icon}
         </div>
       </div>
-      <div className={`text-base sm:text-lg xl:text-xl font-black font-mono tracking-tight my-1.5 truncate ${valueClass}`}>{value}</div>
+      <div className={`text-sm sm:text-base xl:text-lg font-black font-mono tracking-tight my-1.5 truncate ${valueClass}`}>
+        {value}
+      </div>
       {sub && <div className="text-[11px] font-medium text-slate-400 truncate">{sub}</div>}
     </div>
   );
