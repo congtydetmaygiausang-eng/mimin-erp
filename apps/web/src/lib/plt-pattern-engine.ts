@@ -203,6 +203,8 @@ export interface NestedMarkerResult {
   dinhMucKgPerSp: number;
   totalSpInMarker: number;
   pltContent: string;
+  /** Bộ engine tối ưu đã sinh ra bàn sơ đồ này */
+  engineUsed?: "sparrow-wasm" | "js-fast";
 }
 
 // ============ HÌNH HỌC CƠ BẢN 2D ============
@@ -1423,7 +1425,7 @@ function transformPolygon(
   }));
 }
 
-function isAuxiliaryStripPiece(piece: PltPiece): boolean {
+export function isAuxiliaryStripPiece(piece: PltPiece): boolean {
   if (piece.category === "quan_lung" || piece.category === "co_tru") return true;
   if (piece.category === "than_truoc" || piece.category === "than_sau" || piece.category === "quan_than") {
     return false;
@@ -1440,6 +1442,9 @@ type RasterTemplate = {
   areaCells: number;
   /** Với mỗi cột dx (0..wCells-1), lưu mảng bitmask (Uint32Array wordCount) theo trục Y */
   colWords: Uint32Array[];
+  /** Mức độ phẳng/đặc ở mép trái (2 cột đầu) & mép phải (2 cột cuối) để khóa 0°↔180° chống hốc chết */
+  leftSolidFrac: number;
+  rightSolidFrac: number;
   /** Thứ tự cột kiểm tra nhanh (giữa -> 2 mép -> phần còn lại) để loại sớm va chạm trong O(1) */
   probeCols: number[];
   /** Cột tâm & độ dài dải bit 1 liên tiếp dài nhất tại cột tâm để lọc O(1) cột bàn không đủ khe hở */
@@ -1608,12 +1613,29 @@ function rasterizePiece(
   const midProbeCol = Math.floor(wCells * 0.5);
   const midProbeMinRun = maxContigBitsZeroOrOne(colWords[midProbeCol], hCells, 1);
 
+  const countColBits = (colIdx: number): number => {
+    const col = colWords[Math.max(0, Math.min(wCells - 1, colIdx))];
+    let c = 0;
+    for (let w = 0; w < wordCount; w++) {
+      let v = col[w];
+      while (v) {
+        v &= v - 1;
+        c++;
+      }
+    }
+    return c;
+  };
+  const leftSolidFrac = countColBits(Math.min(1, wCells - 1)) / Math.max(1, hCells);
+  const rightSolidFrac = countColBits(Math.max(0, wCells - 2)) / Math.max(1, hCells);
+
   return {
     rotation,
     wCells,
     hCells,
     areaCells,
     colWords,
+    leftSolidFrac,
+    rightSolidFrac,
     probeCols,
     midProbeCol,
     midProbeMinRun,
@@ -1658,7 +1680,14 @@ function canPlaceRaster(
   return true;
 }
 
-/** Đếm độ áp sát (contact score) của vị trí (gx, gy) với biên bàn & biên đường cong mảnh đã đặt */
+function popcount32(v: number): number {
+  let x = v >>> 0;
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return ((((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24);
+}
+
+/** Đếm độ áp sát thật (popcount theo từng cell biên + phạt hốc kẹt giữa tường phẳng & cổ khoét cong) */
 function computeContactScore(
   boardCols: Uint32Array[],
   boardWordCount: number,
@@ -1668,36 +1697,70 @@ function computeContactScore(
   gy: number
 ): number {
   let score = 0;
-  // Ưu tiên áp sát biên dưới (y=0) hoặc biên trên (y=fabricWidth) và mép trái
-  if (gy === 0 || gy + tpl.hCells === boardHeightCells) score += tpl.wCells * 3;
-  if (gx === 0) score += tpl.hCells * 3;
+  // Áp sát biên trên / biên dưới khổ vải (lưu ý: tính điểm tỷ lệ với chiều dài mảnh áp biên)
+  if (gy === 0 || gy + tpl.hCells === boardHeightCells) score += tpl.wCells * 4;
+  if (gx === 0) {
+    // Mép đầu bàn (x=0) thẳng tuyệt đối -> ưu tiên đặt cạnh phẳng (0° gấu lai) áp sát 0mm, phạt cạnh cổ khoét hốc
+    score += tpl.hCells * 4;
+    if (tpl.wCells >= 40) {
+      if (tpl.leftSolidFrac >= 0.84) score += 260;
+      else if (tpl.leftSolidFrac < 0.72) score -= 220;
+    }
+  }
 
   const leftCol = gx > 0 ? boardCols[gx - 1] : undefined;
+  const leftCol2 = gx > 1 ? boardCols[gx - 2] : undefined;
   const rightCol = gx + tpl.wCells < boardCols.length ? boardCols[gx + tpl.wCells] : undefined;
   const wordShift = gy >>> 5;
   const bitShift = gy & 31;
   const invShift = 32 - bitShift;
 
+  let leftOverlapBits = 0;
+  let leftWallBits = 0;
+  let trappedPocketBits = 0;
+  const lookCol1 = tpl.colWords[Math.min(1, tpl.wCells - 1)];
+  const lookCol3 = tpl.colWords[Math.min(4, tpl.wCells - 1)];
+
   for (let w = 0; w < tpl.wordCount; w++) {
     const tWord = wordShift + w;
     if (tWord >= boardWordCount) break;
     const leftEdgeBits = tpl.colWords[0][w];
-    if (leftCol && leftEdgeBits !== 0) {
-      const overlap =
-        (leftCol[tWord] & (leftEdgeBits << bitShift)) |
-        (bitShift !== 0 && tWord + 1 < boardWordCount ? leftCol[tWord + 1] & (leftEdgeBits >>> invShift) : 0);
-      if (overlap !== 0) score += 4;
+    if (leftCol) {
+      const boardBits = leftCol[tWord];
+      const boardPrevBits = leftCol2 ? leftCol2[tWord] : boardBits;
+      const wallMask = boardBits | boardPrevBits;
+      leftWallBits += popcount32(wallMask);
+      if (leftEdgeBits !== 0) {
+        const kissMask =
+          (wallMask & (leftEdgeBits << bitShift)) |
+          (bitShift !== 0 && tWord + 1 < boardWordCount ? leftCol[tWord + 1] & (leftEdgeBits >>> invShift) : 0);
+        leftOverlapBits += popcount32(kissMask);
+      }
+      // Phạt nặng nếu bên trái là bức tường phẳng (wallMask có bit) mà bên phải trong 1.2cm đầu của mảnh lại trống rỗng (hốc cổ kẹt giữa!)
+      const edgeOccupied = (leftEdgeBits | lookCol1[w] | lookCol3[w]) << bitShift;
+      const trapped = wallMask & ~edgeOccupied;
+      trappedPocketBits += popcount32(trapped);
     }
     const rightEdgeBits = tpl.colWords[tpl.wCells - 1][w];
     if (rightCol && rightEdgeBits !== 0) {
       const overlap =
         (rightCol[tWord] & (rightEdgeBits << bitShift)) |
         (bitShift !== 0 && tWord + 1 < boardWordCount ? rightCol[tWord + 1] & (rightEdgeBits >>> invShift) : 0);
-      if (overlap !== 0) score += 2;
+      score += popcount32(overlap) * 2;
     }
   }
 
-  // Kiểm tra áp sát theo chiều dọc VÀ đường cong xéo trên 5 cột đặc trưng để mảnh cong/tam giác tự khóa 0°↔180° (răng cưa)
+  score += leftOverlapBits * 6;
+  // Nếu tường bên trái đặc phẳng (>= 80% chiều cao mảnh) nhưng chỉ chạm vài điểm mỏm vai -> phạt mạnh để lật đầu phẳng (180°↔0°) áp sát tường!
+  if (tpl.wCells >= 40 && leftWallBits >= tpl.hCells * 0.65) {
+    if (tpl.leftSolidFrac >= 0.84) {
+      score += 240;
+    } else if (trappedPocketBits > tpl.hCells * 0.28) {
+      score -= Math.min(340, trappedPocketBits * 3);
+    }
+  }
+
+  // Kiểm tra áp sát theo chiều dọc trên 5 cột đặc trưng để mảnh tam giác/cong khóa răng cưa
   const checkCols = [
     0,
     Math.floor(tpl.wCells * 0.25),
@@ -1717,7 +1780,7 @@ function computeContactScore(
       const tWord = wordShift + w;
       if (tWord < boardWordCount) {
         const placed = bits << bitShift;
-        if ((col[tWord] & (placed << 1)) !== 0 || (col[tWord] & (placed >>> 1)) !== 0) score += 3;
+        if ((col[tWord] & (placed << 1)) !== 0 || (col[tWord] & (placed >>> 1)) !== 0) score += 4;
         if (prevCol && (prevCol[tWord] & placed) !== 0) score += 2;
       }
     }
@@ -1797,8 +1860,8 @@ function runSingleNestPass(
   const HEADER_LEFT_MARGIN_UNITS = 1400;
   const BOTTOM_MARGIN_UNITS = 160;
   const usableMaxYUnits = BOTTOM_MARGIN_UNITS + boardHeightCells * RASTER_CELL_UNITS + 40;
-  const STEP_X = orderedQueue.length > 45 ? 2 : 1;
-  const STEP_Y = orderedQueue.length > 45 ? 3 : 2;
+  const STEP_X = orderedQueue.length > 75 ? 2 : 1;
+  const STEP_Y = orderedQueue.length > 75 ? 3 : 2;
 
   const hasCollisionAtUnits = (tpl: RasterTemplate, xUnits: number, yUnits: number): boolean => {
     if (xUnits < HEADER_LEFT_MARGIN_UNITS || yUnits < BOTTOM_MARGIN_UNITS) return true;
@@ -1839,7 +1902,8 @@ function runSingleNestPass(
       let rotFirstHitGx: number | null = null;
       const maxScanX = best ? Math.min(maxUsedXCells, best.rightEdge - tpl.wCells + 2) : maxUsedXCells;
       for (let gx = firstOpenCol; gx <= maxScanX; gx += STEP_X) {
-        if (rotFirstHitGx !== null && gx > rotFirstHitGx + 1) break;
+        if (rotFirstHitGx !== null && best && best.endX <= maxUsedXCells && gx > rotFirstHitGx + 8) break;
+        if (rotFirstHitGx !== null && gx > rotFirstHitGx + 18) break;
         const rightEdge = gx + tpl.wCells;
         if (best && rightEdge > best.endX && best.endX <= maxUsedXCells) break;
 
@@ -1895,19 +1959,19 @@ function runSingleNestPass(
               ? contact + (tightRight <= maxUsedXCells ? 18 : 0)
               : contact;
 
+          const curBestYDist = best ? Math.min(best.gy, topGy - best.gy) : 0;
+          const endDiff = best ? endX - best.endX : -9999;
+          const curScore = endX * 22 + tightRight * 10 - effectiveContact * 0.14 + policyEdgePenalty * 0.6;
+          const bestScore = best
+            ? best.endX * 22 + best.rightEdge * 10 - best.contact * 0.14 + (placementPolicy === "outer_pocket" && isLargeTorso ? curBestYDist * 2 : curBestYDist) * 0.6
+            : Infinity;
+
           const isBetter =
             !best ||
-            endX < best.endX ||
-            (endX === best.endX &&
-              (tightRight < best.rightEdge ||
-                (tightRight === best.rightEdge &&
-                  (tightGx < best.gx ||
-                    (tightGx === best.gx &&
-                      (placementPolicy === "outer_pocket" && isLargeTorso
-                        ? policyEdgePenalty < Math.min(best.gy, topGy - best.gy) * 2 ||
-                          (policyEdgePenalty === Math.min(best.gy, topGy - best.gy) * 2 && effectiveContact > best.contact)
-                        : effectiveContact > best.contact ||
-                          (effectiveContact === best.contact && policyEdgePenalty < Math.min(best.gy, topGy - best.gy))))))));
+            endDiff < -2 ||
+            (endDiff <= 2 &&
+              (curScore < bestScore - 1e-4 ||
+                (Math.abs(curScore - bestScore) <= 1e-4 && tightGx < best.gx)));
 
           if (isBetter) {
             best = { gx: tightGx, gy, endX, rightEdge: tightRight, contact: effectiveContact, tpl };
@@ -1945,23 +2009,29 @@ function runSingleNestPass(
       best = { gx: maxUsedXCells, gy: 0, endX: maxUsedXCells + tpl.wCells, rightEdge: maxUsedXCells + tpl.wCells, contact: 0, tpl };
     }
 
-    // Trượt ép sát đa giác thực từng 1 mm (40 units) sang trái & áp biên dọc -> khe hở 0.0 mm thật
+    // Trượt ép sát đa giác thực 2D (-X và chéo ±Y) để mảnh lọt sâu vào đường cong nách/cổ -> khe hở 0.0 mm thật
     let xUnits = HEADER_LEFT_MARGIN_UNITS + best.gx * RASTER_CELL_UNITS;
     let yUnits = BOTTOM_MARGIN_UNITS + best.gy * RASTER_CELL_UNITS;
     for (let guard = 0; guard < 12 && hasCollisionAtUnits(best.tpl, xUnits, yUnits); guard++) {
       xUnits += HPGL_UNITS_PER_MM * 2;
     }
     const SLIDE_STEP = HPGL_UNITS_PER_MM; // 1 mm = 40 units
-    for (let step = 0; step < 10; step++) {
+    for (let step = 0; step < 22; step++) {
       if (!hasCollisionAtUnits(best.tpl, xUnits - SLIDE_STEP, yUnits)) {
         xUnits -= SLIDE_STEP;
+      } else if (!hasCollisionAtUnits(best.tpl, xUnits - SLIDE_STEP, yUnits - SLIDE_STEP)) {
+        xUnits -= SLIDE_STEP;
+        yUnits -= SLIDE_STEP;
+      } else if (!hasCollisionAtUnits(best.tpl, xUnits - SLIDE_STEP, yUnits + SLIDE_STEP)) {
+        xUnits -= SLIDE_STEP;
+        yUnits += SLIDE_STEP;
       } else {
         break;
       }
     }
     const midYUnits = BOTTOM_MARGIN_UNITS + Math.floor((boardHeightCells * RASTER_CELL_UNITS) / 2);
     const yDir = yUnits + best.tpl.hCells * RASTER_CELL_UNITS * 0.5 <= midYUnits ? -SLIDE_STEP : SLIDE_STEP;
-    for (let step = 0; step < 6; step++) {
+    for (let step = 0; step < 8; step++) {
       if (!hasCollisionAtUnits(best.tpl, xUnits, yUnits + yDir)) {
         yUnits += yDir;
       } else {
@@ -2063,9 +2133,9 @@ export function autoNestMarker(
     return rotations;
   };
 
-  // Xây dựng các thứ tự chiến lược tối ưu mật độ + học từ Optitex (trộn size 3XL+L+Tay theo từng cột)
+  // Xây dựng các thứ tự chiến lược tối ưu mật độ + học từ Gerber AccuMark & Optitex
   const nestStartMs = Date.now();
-  const timeBudgetMs = options.fastMode ? 1200 : 4500;
+  const timeBudgetMs = options.fastMode ? 1300 : 5200;
 
   const byAreaDesc = [...baseQueue].sort(
     (a, b) => b.piece.areaCm2 - a.piece.areaCm2 || b.piece.heightUnits - a.piece.heightUnits
@@ -2073,6 +2143,79 @@ export function autoNestMarker(
   const byHeightDesc = [...baseQueue].sort(
     (a, b) => b.piece.heightUnits - a.piece.heightUnits || b.piece.areaCm2 - a.piece.areaCm2
   );
+  // Chiến lược Gerber Sleeve-Corridor Wave (chuẩn bo-tron 87-90%+):
+  // Ghép đôi 1 thân cao nhất + 1 thân thấp nhất (VD 3XL+L ≈ 110cm) ở 2 biên (outer_pocket), chừa hành lang giữa 70-74cm để nhồi trọn 3 dải tay!
+  const buildGerberCorridorWaveQueue = (bigToSmall: boolean): NestQueueEntry[] => {
+    const torsPool = [...byAreaDesc.filter(
+      (e) => e.piece.category === "than_truoc" || e.piece.category === "than_sau" || e.piece.category === "quan_than"
+    )].sort((a, b) => b.piece.heightUnits - a.piece.heightUnits || b.piece.areaCm2 - a.piece.areaCm2);
+    const pairedTorsos: NestQueueEntry[] = [];
+    let lo = 0;
+    let hi = torsPool.length - 1;
+    while (lo <= hi) {
+      if (bigToSmall) {
+        pairedTorsos.push(torsPool[lo++]);
+        if (lo <= hi) pairedTorsos.push(torsPool[hi--]);
+      } else {
+        pairedTorsos.push(torsPool[hi--]);
+        if (lo <= hi) pairedTorsos.push(torsPool[lo++]);
+      }
+    }
+    const sleeves = byAreaDesc.filter((e) => e.piece.category === "tay");
+    const smalls = byAreaDesc.filter(
+      (e) =>
+        e.piece.category !== "than_truoc" &&
+        e.piece.category !== "than_sau" &&
+        e.piece.category !== "quan_than" &&
+        e.piece.category !== "tay"
+    );
+    const out: NestQueueEntry[] = [];
+    let ti = 0;
+    let si = 0;
+    let mi = 0;
+    let wave = 0;
+    while (ti < pairedTorsos.length || si < sleeves.length || mi < smalls.length) {
+      const torsoCount = wave % 2 === 0 ? 2 : 3;
+      const sleeveCount = wave % 2 === 0 ? 3 : 1;
+      for (let k = 0; k < torsoCount && ti < pairedTorsos.length; k++) out.push(pairedTorsos[ti++]);
+      for (let k = 0; k < sleeveCount && si < sleeves.length; k++) out.push(sleeves[si++]);
+      if (mi < smalls.length) {
+        const sTake = Math.min(2, smalls.length - mi);
+        for (let k = 0; k < sTake; k++) out.push(smalls[mi++]);
+      }
+      wave++;
+    }
+    return out;
+  };
+  const gerberCorridorWaveDesc = buildGerberCorridorWaveQueue(true);
+  const gerberCorridorWaveAsc = buildGerberCorridorWaveQueue(false);
+  // Chiến lược Gerber Paired-Mirror: ghép cặp Thân theo nhóm cao gần nhau + chèn Tay/Trụ/Cổ sau mỗi cụm để nhồi kín khe hở giữa cặp thân
+  const buildGerberPairedQueue = (): NestQueueEntry[] => {
+    const torsos = byAreaDesc.filter(
+      (e) => e.piece.category === "than_truoc" || e.piece.category === "than_sau" || e.piece.category === "quan_than"
+    );
+    const sleeves = byAreaDesc.filter((e) => e.piece.category === "tay");
+    const smalls = byAreaDesc.filter(
+      (e) =>
+        e.piece.category !== "than_truoc" &&
+        e.piece.category !== "than_sau" &&
+        e.piece.category !== "quan_than" &&
+        e.piece.category !== "tay"
+    );
+    const out: NestQueueEntry[] = [];
+    let ti = 0;
+    let si = 0;
+    let mi = 0;
+    const perClusterSleeves = Math.max(1, Math.ceil(sleeves.length / Math.max(1, Math.ceil(torsos.length / 4))));
+    const perClusterSmalls = Math.max(1, Math.ceil(smalls.length / Math.max(1, Math.ceil(torsos.length / 4))));
+    while (ti < torsos.length || si < sleeves.length || mi < smalls.length) {
+      for (let k = 0; k < 4 && ti < torsos.length; k++) out.push(torsos[ti++]);
+      for (let k = 0; k < perClusterSleeves && si < sleeves.length; k++) out.push(sleeves[si++]);
+      for (let k = 0; k < perClusterSmalls && mi < smalls.length; k++) out.push(smalls[mi++]);
+    }
+    return out;
+  };
+  const gerberPairedQueue = buildGerberPairedQueue();
   // Chiến lược Optitex 1: Xen kẽ cụm Thân lớn -> cụm Tay/Phối vừa để mảnh nhỏ chui vào hốc giữa trước khi cột sau bịt kín
   const bigPieces = byAreaDesc.filter((e) => e.piece.areaCm2 >= 1100);
   const mediumPieces = byAreaDesc.filter((e) => e.piece.areaCm2 >= 260 && e.piece.areaCm2 < 1100);
@@ -2160,6 +2303,9 @@ export function autoNestMarker(
   const columnMixAscQueue = buildColumnMixQueue(byAreaDesc, false);
 
   const strategyCandidates: { queue: NestQueueEntry[]; policy: "tight" | "outer_pocket"; rotBias: number }[] = [
+    { queue: gerberCorridorWaveDesc, policy: "outer_pocket", rotBias: 0 },
+    { queue: gerberCorridorWaveAsc, policy: "outer_pocket", rotBias: 1 },
+    { queue: gerberPairedQueue, policy: "tight", rotBias: 0 },
     { queue: corridorQueue, policy: "outer_pocket", rotBias: 0 },
     { queue: columnMixDescQueue, policy: "tight", rotBias: 0 },
     { queue: columnMixAscQueue, policy: "outer_pocket", rotBias: 1 },
@@ -2175,14 +2321,14 @@ export function autoNestMarker(
       rotBias: 0,
     },
   ];
-  const activeStrategies = options.fastMode ? strategyCandidates.slice(0, 6) : strategyCandidates;
+  const activeStrategies = options.fastMode ? strategyCandidates.slice(0, 7) : strategyCandidates;
 
   let bestPass: ReturnType<typeof runSingleNestPass> | null = null;
   let bestOrderedQueue = baseQueue;
   let bestPolicy: "tight" | "outer_pocket" = "tight";
 
   for (let sIdx = 0; sIdx < activeStrategies.length; sIdx++) {
-    if (sIdx >= 2 && Date.now() - nestStartMs > timeBudgetMs) break;
+    if (sIdx >= 3 && Date.now() - nestStartMs > timeBudgetMs) break;
     const st = activeStrategies[sIdx];
     const pass = runSingleNestPass(
       st.queue,
@@ -2201,7 +2347,7 @@ export function autoNestMarker(
   }
 
   // Tinh chỉnh cục bộ kiểu Simulated Annealing (nhiều vòng hoán đổi mảnh đuôi + đảo cặp cột)
-  const swapRounds = options.fastMode ? 2 : 18;
+  const swapRounds = options.fastMode ? 5 : 18;
   let saSeed = 133791;
   const nextRand = () => {
     saSeed = (saSeed * 1664525 + 1013904223) >>> 0;
@@ -2283,12 +2429,12 @@ export function autoNestMarker(
     let accDx = 0;
     let accDy = 0;
     // Nén thô 4mm (-160u) rồi tinh chỉnh 1mm (-40u) về trái + trượt chéo NFP theo đường xéo tam giác/đường cong
-    for (let s = 0; s < 6 && !collides(accDx - 160, accDy); s++) accDx -= 160;
-    for (let s = 0; s < 8 && !collides(accDx - 40, accDy); s++) accDx -= 40;
+    for (let s = 0; s < 10 && !collides(accDx - 160, accDy); s++) accDx -= 160;
+    for (let s = 0; s < 14 && !collides(accDx - 40, accDy); s++) accDx -= 40;
     const yStep = (cur.box.minY + cur.box.maxY) * 0.5 <= midYBoard ? -40 : 40;
-    for (let s = 0; s < 6 && !collides(accDx, accDy + yStep); s++) accDy += yStep;
+    for (let s = 0; s < 8 && !collides(accDx, accDy + yStep); s++) accDy += yStep;
     // Trượt chéo (-X, -Y) và (-X, +Y) để mảnh tam giác/cổ cong lọt sâu vào khe răng cưa
-    for (let s = 0; s < 6; s++) {
+    for (let s = 0; s < 14; s++) {
       if (!collides(accDx - 40, accDy - 40)) {
         accDx -= 40;
         accDy -= 40;
@@ -2299,7 +2445,7 @@ export function autoNestMarker(
         break;
       }
     }
-    for (let s = 0; s < 4 && !collides(accDx - 40, accDy); s++) accDx -= 40;
+    for (let s = 0; s < 6 && !collides(accDx - 40, accDy); s++) accDx -= 40;
 
     if (accDx !== 0 || accDy !== 0) {
       cur.xUnits += accDx;
@@ -2419,10 +2565,16 @@ export function optimizeMultiGarmentMarker(
   candidates: MultiGarmentSearchCandidate[];
 } {
   const maxLen = Math.max(100, Number(options.maxTableLengthCm) || 800);
-  const maxMult = Math.max(1, Math.min(6, options.maxMultiplier || 4));
+  const baseMaxMult = Math.max(1, Math.min(8, options.maxMultiplier || 4));
   const candidates: MultiGarmentSearchCandidate[] = [];
 
-  for (let m = 1; m <= maxMult; m++) {
+  for (let m = 1; m <= 8; m++) {
+    // Sau ×4, chỉ tiếp tục thử ×6 / ×8 nếu chiều dài bàn còn ngắn (nhiều chi tiết nhỏ cổ/bo/trụ < 250cm cần bàn dài để lấp khoảng trống 90%+)
+    if (m > baseMaxMult) {
+      if (m === 5 || m === 7) continue;
+      const lastCand = candidates[candidates.length - 1];
+      if (!lastCand || lastCand.result.lengthCm > Math.min(250, maxLen * 0.3) || lastCand.result.utilizationPct >= 90) break;
+    }
     const scaledItems = baseItems.map((it) => ({ ...it, quantity: it.quantity * m }));
     const res = autoNestMarker(scaledItems, {
       ...options,
@@ -2449,18 +2601,24 @@ export function optimizeMultiGarmentMarker(
     return b.multiplier - a.multiplier;
   });
 
-  // Chạy tinh chỉnh đầy đủ (fullMode) cho phương án thắng cuộc để tối ưu % cao nhất
-  const winner = pool[0];
-  if (winner) {
-    const refinedItems = baseItems.map((it) => ({ ...it, quantity: it.quantity * winner.multiplier }));
-    winner.result = autoNestMarker(refinedItems, {
+  // Chạy tinh chỉnh đầy đủ (fullMode) cho top-2 phương án tốt nhất để không bỏ sót bội số đạt U% cao hơn
+  for (let k = 0; k < Math.min(2, pool.length); k++) {
+    const cand = pool[k];
+    const refinedItems = baseItems.map((it) => ({ ...it, quantity: it.quantity * cand.multiplier }));
+    cand.result = autoNestMarker(refinedItems, {
       ...options,
-      markerName: `${options.markerName}-X${winner.multiplier}`,
-      totalSpInMarker: options.totalSpInMarker * winner.multiplier,
-      productSpScale: (options.productSpScale || 1) * winner.multiplier,
+      markerName: `${options.markerName}-X${cand.multiplier}`,
+      totalSpInMarker: options.totalSpInMarker * cand.multiplier,
+      productSpScale: (options.productSpScale || 1) * cand.multiplier,
       fastMode: false,
     });
   }
+  pool.sort((a, b) => {
+    const uDiff = b.result.utilizationPct - a.result.utilizationPct;
+    if (Math.abs(uDiff) >= 0.35) return uDiff;
+    return b.multiplier - a.multiplier;
+  });
+  const winner = pool[0];
 
   return {
     best: winner,

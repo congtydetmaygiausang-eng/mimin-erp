@@ -64,6 +64,7 @@ import {
   type PltPieceConfigState,
   type TableMixRuleMode,
 } from "@/lib/plt-multi-marker";
+import type { NestingEngineMode } from "@/lib/plt-sparrow-wasm";
 import type { PltWorkerJobItem, PltWorkerResponse } from "@/workers/plt-nesting.worker";
 import { CadPieceViewport } from "@/components/plt/CadPieceViewport";
 
@@ -171,6 +172,8 @@ export default function RapSoDoPltPage() {
   const [bucketBatchOverrides, setBucketBatchOverrides] = useState<Record<string, BucketBatchOverride>>({});
   const [allowAux90Deg, setAllowAux90Deg] = useState<boolean>(true);
   const [allowSleeve90Deg, setAllowSleeve90Deg] = useState<boolean>(false);
+  const [nestingEngine, setNestingEngine] = useState<NestingEngineMode>("sparrow-wasm");
+  const [sparrowBudgetSec, setSparrowBudgetSec] = useState<8 | 15 | 30>(15);
   const [isNestingRunning, setIsNestingRunning] = useState<boolean>(false);
   const [nestingProgressLabel, setNestingProgressLabel] = useState<string>("");
   const [multiCandidatesByGroup, setMultiCandidatesByGroup] = useState<
@@ -839,11 +842,15 @@ export default function RapSoDoPltPage() {
       return;
     }
 
+    const baseOrigin = typeof window !== "undefined" ? window.location.origin : "";
     const jobs: PltWorkerJobItem[] = planned.map((p) => ({
       bucketKey: p.bucketKey,
       groupKey: p.groupKey,
       groupLabel: p.bucketLabel,
       mode: p.mode,
+      engineMode: nestingEngine,
+      sparrowTimeBudgetSec: sparrowBudgetSec,
+      baseOrigin,
       groupItems:
         p.mode === "auto"
           ? p.items
@@ -918,12 +925,13 @@ export default function RapSoDoPltPage() {
     if (typeof Worker !== "undefined") {
       try {
         const worker = new Worker(new URL("@/workers/plt-nesting.worker.ts", import.meta.url));
+        const guardMs = Math.max(90000, jobs.length * (sparrowBudgetSec + 30) * 1000);
         const guardTimer = window.setTimeout(() => {
           worker.terminate();
           setIsNestingRunning(false);
           setNestingProgressLabel("");
-          toast.error("Quá thời gian giác sơ đồ, anh giảm số lượng size/bội số thử lại nhé.");
-        }, 45000);
+          toast.error("Quá thời gian giác sơ đồ, anh giảm số lượng size/bội số hoặc thời gian nén thử lại nhé.");
+        }, guardMs);
 
         worker.onmessage = (ev: MessageEvent<PltWorkerResponse>) => {
           const msg = ev.data;
@@ -937,6 +945,9 @@ export default function RapSoDoPltPage() {
           setIsNestingRunning(false);
           setNestingProgressLabel("");
           if (msg.type === "done") {
+            if (msg.wasmFallbackNotice) {
+              toast.info(msg.wasmFallbackNotice);
+            }
             finishNesting(msg.results, msg.candMap);
           } else {
             toast.error(msg.message);
@@ -1262,6 +1273,54 @@ export default function RapSoDoPltPage() {
             )}
 
             <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-emerald-200/70">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-black text-emerald-900 dark:text-emerald-200">
+                    Lõi giác sơ đồ:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNestingEngine("sparrow-wasm")}
+                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border cursor-pointer transition ${
+                      nestingEngine === "sparrow-wasm"
+                        ? "bg-violet-600 text-white border-violet-600 shadow-sm"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    Sparrow WASM (Rust · ~90%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNestingEngine("js-fast")}
+                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border cursor-pointer transition ${
+                      nestingEngine === "js-fast"
+                        ? "bg-slate-700 text-white border-slate-700 shadow-sm"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    JS Nhanh
+                  </button>
+                </div>
+                {nestingEngine === "sparrow-wasm" && (
+                  <div className="flex items-center gap-1 text-[10.5px]">
+                    <span className="font-semibold text-slate-600">Nén/bàn:</span>
+                    {([8, 15, 30] as const).map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setSparrowBudgetSec(sec)}
+                        className={`px-2 py-0.5 rounded-md font-bold border cursor-pointer ${
+                          sparrowBudgetSec === sec
+                            ? "bg-violet-100 text-violet-800 border-violet-400"
+                            : "bg-white text-slate-600 border-slate-200"
+                        }`}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-black text-emerald-900 dark:text-emerald-200">
                   Tối ưu đi nhiều áo trên 1 sơ đồ (tiết kiệm vải)
@@ -1348,18 +1407,54 @@ export default function RapSoDoPltPage() {
                   </div>
                 </div>
 
-                {/* Chế độ phối bàn Chính / Phối không cố định */}
-                <label className="flex items-start gap-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800 px-2.5 py-2 text-[10.5px] text-indigo-950 dark:text-indigo-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={mixMode === "merge-by-sku"}
-                    onChange={(e) => setMixMode(e.target.checked ? "merge-by-sku" : "flexible-bucket")}
-                    className="mt-0.5 rounded border-indigo-300 text-indigo-600"
-                  />
-                  <span>
-                    <strong>Tự gom chung bàn theo Mã Vải Kho (không cố định Chính/Phối):</strong> Nếu Chính của mã này &amp; Phối của mã kia chọn cùng 1 mã vải (VD VAI-01), hệ thống tự trộn chung thành 1 sơ đồ.
-                  </span>
-                </label>
+                {/* Chế độ gom bàn khi đi nhiều mẫu (không cố định Chính/Phối) */}
+                <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800 p-2.5 space-y-1.5">
+                  <div className="text-[10.5px] font-black text-indigo-950 dark:text-indigo-200">
+                    Cách gộp bàn sơ đồ cho {modelSlots.length} mẫu (không cố định Chính/Phối):
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-bold">
+                    {([
+                      {
+                        id: "single-all-models",
+                        label: "Đi 1 Bàn Duy Nhất (Tất cả mẫu)",
+                      },
+                      {
+                        id: "merge-chinh-phoi",
+                        label: "1 Bàn Chính + 1 Bàn Phối chung",
+                      },
+                      {
+                        id: "merge-by-sku",
+                        label: "Tự gom theo Mã Vải Kho trùng",
+                      },
+                      {
+                        id: "flexible-bucket",
+                        label: "Tự chỉnh bàn 1..5 từng nhóm",
+                      },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setMixMode(opt.id)}
+                        className={`px-2 py-1.5 rounded-lg border text-left cursor-pointer transition ${
+                          mixMode === opt.id
+                            ? "bg-indigo-600 text-white border-indigo-700 shadow-sm"
+                            : "bg-white text-indigo-900 border-indigo-200 hover:bg-indigo-100/70"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="text-[10px] text-indigo-800/90 dark:text-indigo-300">
+                    {mixMode === "single-all-models"
+                      ? "Gộp toàn bộ chi tiết của tất cả mẫu thành 1 bàn tổng để các mảnh nhỏ chui lấp hốc đạt U% cao nhất."
+                      : mixMode === "merge-chinh-phoi"
+                        ? "Gom tất cả Vải Chính vào 1 bàn Chính và tất cả Vải Phối vào 1 bàn Phối (bất kể khác mã SP)."
+                        : mixMode === "merge-by-sku"
+                          ? "Tự gộp các nhóm Chính/Phối dùng cùng 1 Mã Vải Kho (VD cùng VAI-01) vào chung 1 bàn."
+                          : "Dùng dropdown Bàn 1..5 bên dưới để điều hướng tự do từng nhóm của từng mã."}
+                  </div>
+                </div>
 
                 <div className="space-y-2">
                   {modelSlots.map((slot, sIdx) => {
@@ -2303,6 +2398,15 @@ export default function RapSoDoPltPage() {
                           </span>
                           <span className={`text-xs font-black px-2.5 py-0.5 rounded-full border ${uBadgeClass}`}>
                             U = {marker.utilizationPct.toFixed(2)}%
+                          </span>
+                          <span
+                            className={`text-[10.5px] font-black px-2 py-0.5 rounded-full border ${
+                              marker.engineUsed === "sparrow-wasm"
+                                ? "bg-violet-100 text-violet-800 border-violet-300"
+                                : "bg-slate-100 text-slate-600 border-slate-300"
+                            }`}
+                          >
+                            {marker.engineUsed === "sparrow-wasm" ? "Sparrow WASM" : "JS"}
                           </span>
                           {vaiObj && (
                             <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
