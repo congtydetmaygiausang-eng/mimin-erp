@@ -100,7 +100,8 @@ pub fn solve_strip_packing_json(
                 item_id: pi.item_id,
                 x: tx,
                 y: ty,
-                rotation_deg: pi.transformation.rotation.to_degrees(),
+                // jagua-rs 2.0.0 ExtTransformation.rotation is ALREADY in degrees!
+                rotation_deg: pi.transformation.rotation,
                 reflected: pi.transformation.reflected,
             }
         })
