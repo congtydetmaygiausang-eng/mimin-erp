@@ -10,6 +10,7 @@ import {
   labToRgb,
   magicSelectRegion,
   recolorGarment25D,
+  refineGarmentSubjectMask,
   removeBackgroundSmart,
   rgbToLab,
   type GarmentLayer,
@@ -262,4 +263,125 @@ test("resolveKhoVaiColorHex maps key Polomimin warehouse fabrics accurately", ()
     ),
     "#223311"
   );
+});
+
+test("removeBackgroundSmart keeps white flatlay shirt on light-gray sofa and removes orange corner amp", () => {
+  const width = 80;
+  const height = 80;
+  // Light-gray sofa background (#D2D6DC) close in luminance to a white shirt
+  const rgba = makeSolidBuffer(width, height, [210, 214, 220]);
+  // Bright orange Marshall amp in top-right corner (#D9531E) touching border
+  paintRect(rgba, width, 62, 0, 80, 18, [217, 83, 30]);
+  // White central garment shirt (#F7F8FA) with dark navy collar (#0F1B35)
+  paintRect(rgba, width, 20, 14, 60, 68, [247, 248, 250]);
+  paintRect(rgba, width, 32, 14, 48, 21, [15, 27, 53]);
+
+  const mask = removeBackgroundSmart(rgba, width, height, { tolerance: 22 });
+
+  // Count surviving shirt pixels
+  let shirtTotal = 0;
+  let shirtKept = 0;
+  for (let y = 14; y < 68; y++) {
+    for (let x = 20; x < 60; x++) {
+      shirtTotal++;
+      if (mask[y * width + x] >= 128) shirtKept++;
+    }
+  }
+  assert.ok(
+    shirtKept / shirtTotal >= 0.7,
+    `Expected >=70% of white shirt kept, got ${((shirtKept / shirtTotal) * 100).toFixed(1)}%`
+  );
+
+  // Orange corner amp must be completely removed
+  let ampKept = 0;
+  for (let y = 0; y < 18; y++) {
+    for (let x = 62; x < 80; x++) {
+      if (mask[y * width + x] >= 128) ampKept++;
+    }
+  }
+  assert.equal(ampKept, 0, `Expected 0 corner amp pixels kept, got ${ampKept}`);
+});
+
+test("refineGarmentSubjectMask drops stray island and fills enclosed chest logo hole", () => {
+  const width = 40;
+  const height = 40;
+  const raw = new Uint8Array(width * height);
+
+  // Main shirt block (20x24 = 480 px)
+  for (let y = 8; y < 32; y++) {
+    for (let x = 10; x < 30; x++) {
+      raw[y * width + x] = 255;
+    }
+  }
+  // Small enclosed interior logo hole (3x3 = 9 px, ~1.9% < 8%)
+  for (let y = 16; y < 19; y++) {
+    for (let x = 22; x < 25; x++) {
+      raw[y * width + x] = 0;
+    }
+  }
+  // Tiny stray background island (3x3 = 9 px)
+  for (let y = 1; y < 4; y++) {
+    for (let x = 1; x < 4; x++) {
+      raw[y * width + x] = 255;
+    }
+  }
+
+  const refined = refineGarmentSubjectMask(raw, width, height, {
+    minComponentRatio: 0.12,
+    fillMaxHoleRatio: 0.08,
+    feather: false,
+  });
+
+  // Interior logo hole must be filled back to 255
+  assert.equal(refined[17 * width + 23], 255);
+  // Stray corner island must be eliminated
+  assert.equal(refined[2 * width + 2], 0);
+  // Main shirt stays intact
+  assert.equal(refined[25 * width + 20], 255);
+});
+
+test("autoDetectGarmentLayers supports subjectMode lower and both with separate pants layer", () => {
+  const width = 60;
+  const height = 80;
+  const rgba = makeSolidBuffer(width, height, [235, 238, 242]);
+  const upperMask = new Uint8Array(width * height);
+  const lowerMask = new Uint8Array(width * height);
+  const fg = new Uint8Array(width * height);
+
+  // White shirt top zone (y: 8..40) with navy collar
+  for (let y = 8; y < 40; y++) {
+    for (let x = 14; x < 46; x++) {
+      upperMask[y * width + x] = 255;
+      fg[y * width + x] = 255;
+    }
+  }
+  paintRect(rgba, width, 22, 8, 38, 14, [15, 27, 53]);
+
+  // Charcoal pants bottom zone (y: 42..72)
+  paintRect(rgba, width, 16, 42, 44, 72, [45, 50, 56]);
+  for (let y = 42; y < 72; y++) {
+    for (let x = 16; x < 44; x++) {
+      lowerMask[y * width + x] = 255;
+      fg[y * width + x] = 255;
+    }
+  }
+
+  // mode = "both" keeps dedicated "Quần (Vải quần)" layer
+  const bothRes = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 4,
+    subjectMode: "both",
+    subjectZones: { upperMask, lowerMask },
+  });
+  const pantsLayer = bothRes.layers.find((l) => l.id === "layer-pants");
+  assert.ok(pantsLayer, "Expected dedicated layer-pants when subjectMode='both'");
+  assert.equal(pantsLayer.name, "Quần (Vải quần)");
+  assert.ok(pantsLayer.pixelCount > 0);
+  assert.equal(bothRes.layers[0].name, "Thân & Tay Áo (Vải chính)");
+
+  // mode = "lower" names base layer "Quần (Vải chính)"
+  const lowerRes = autoDetectGarmentLayers(rgba, lowerMask, width, height, {
+    maxClusters: 3,
+    subjectMode: "lower",
+  });
+  assert.equal(lowerRes.layers[0].name, "Quần (Vải chính)");
 });
