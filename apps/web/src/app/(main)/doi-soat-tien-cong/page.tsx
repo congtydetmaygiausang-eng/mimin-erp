@@ -9,7 +9,7 @@
 // - Thành tiền = Đơn giá × Tổng SL (tách rõ May áo / May quần / In-Thêu).
 // - Giữ tab phụ "7 trạng thái (Phiếu cũ)" để không mất luồng đối soát cũ.
 
-import { useState, useMemo, useEffect, Suspense } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import {
   Wallet2,
@@ -37,8 +37,11 @@ import {
   X,
   Info,
   Loader2,
+  RefreshCw,
+  Printer,
 } from "lucide-react";
 import { toast } from "sonner";
+import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
 import { useDoiSoat, TRANG_THAI_DOI_SOAT, TRANG_THAI_STYLE } from "@/lib/data/doi-soat-store";
 import { getDoiSoatKPI, topNguoiTienCong } from "@/lib/doi-soat-helper";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
@@ -60,8 +63,13 @@ import {
   type GiaCongStageCategory,
   type WorkshopPayrollSummary,
 } from "@/lib/doi-soat-gia-cong";
-import { exportMonthlyOutsourceExcel } from "@/lib/doi-soat-gia-cong-export";
+import {
+  exportMonthlyOutsourceExcel,
+  formatPhoneVN,
+  openWorkshopPayrollPrintWindow,
+} from "@/lib/doi-soat-gia-cong-export";
 import { WorkshopDetailModal } from "./components/WorkshopDetailModal";
+import { OutsourceDashboardCharts } from "./components/OutsourceDashboardCharts";
 
 type MainTab = "gia_cong" | "legacy";
 type TimeFilter = "all" | "today" | "week" | "month";
@@ -84,11 +92,18 @@ function DoiSoatTienCongContent() {
   const [mainTab, setMainTab] = useState<MainTab>("gia_cong");
 
   // Real data stores cho đối soát gia công
-  const { dsLenhCat, loading: loadingLenhCat } = useLenhCat();
+  const { dsLenhCat, loading: loadingLenhCat, refreshLenhCat } = useLenhCat();
   const { list: dbPartners, deletedCodes, loading: loadingPartners } = useDoiTac();
-  const { records: kiemDemRecords, loading: loadingKiemDem } = useKiemDemGiaCong();
+  const { records: kiemDemRecords, loading: loadingKiemDem, refresh: refreshKiemDem } = useKiemDemGiaCong();
   const [thuChiList, setThuChiList] = useState<GiaoDichThuChi[]>([]);
   const [loadingThuChi, setLoadingThuChi] = useState(false);
+
+  // Trạng thái Realtime & đồng bộ đa bảng
+  const [realtimeStatus, setRealtimeStatus] = useState<"connecting" | "live" | "offline">("connecting");
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [isSyncingManual, setIsSyncingManual] = useState(false);
+  const [showCharts, setShowCharts] = useState(true);
+  const lastSyncMsRef = useRef(0);
 
   // Kỳ đối soát tháng
   const [selectedKy, setSelectedKy] = useState<string>(() => getCurrentMonthKy());
@@ -98,25 +113,169 @@ function DoiSoatTienCongContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedWorkshopMa, setSelectedWorkshopMa] = useState<string | null>(null);
 
-  // Tải Sổ quỹ Thu Chi để tự động khấu trừ tạm ứng gia công trong kỳ
+  const syncAllSources = useCallback(
+    async (options?: { force?: boolean; showToast?: boolean }) => {
+      const nowMs = Date.now();
+      if (!options?.force && nowMs - lastSyncMsRef.current < 5_000) return;
+      lastSyncMsRef.current = nowMs;
+      if (options?.showToast) setIsSyncingManual(true);
+      setLoadingThuChi(true);
+      try {
+        await Promise.allSettled([
+          refreshLenhCat(),
+          refreshKiemDem(),
+          syncThuChiFromSupabase().then((res) => {
+            if (Array.isArray(res.data)) {
+              setThuChiList(res.data);
+            }
+          }),
+        ]);
+        setLastSyncedAt(new Date());
+        if (options?.showToast) {
+          toast.success("Đã đồng bộ dữ liệu đối soát mới nhất!");
+        }
+      } finally {
+        setLoadingThuChi(false);
+        if (options?.showToast) setIsSyncingManual(false);
+      }
+    },
+    [refreshLenhCat, refreshKiemDem]
+  );
+
+  // Khởi tạo dữ liệu Thu Chi & lắng nghe Realtime đa bảng (lenh_cat, thu_chi_noi_bo, kiem_dem_gia_cong, nha_cung_cap)
   useEffect(() => {
     setThuChiList(getDanhSachThuChi());
+    void syncAllSources({ force: true });
+
     let active = true;
-    setLoadingThuChi(true);
-    void syncThuChiFromSupabase()
-      .then((res) => {
-        if (active && Array.isArray(res.data)) {
-          setThuChiList(res.data);
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoadingThuChi(false);
-      });
+    let debounceLenhCat: ReturnType<typeof setTimeout> | null = null;
+    let debounceThuChi: ReturnType<typeof setTimeout> | null = null;
+    let debounceKiemDem: ReturnType<typeof setTimeout> | null = null;
+
+    const refreshThuChiNow = () => {
+      if (debounceThuChi) clearTimeout(debounceThuChi);
+      debounceThuChi = setTimeout(() => {
+        if (!active) return;
+        setThuChiList(getDanhSachThuChi());
+        void syncThuChiFromSupabase()
+          .then((res) => {
+            if (active && Array.isArray(res.data)) {
+              setThuChiList(res.data);
+              setLastSyncedAt(new Date());
+            }
+          })
+          .catch(() => undefined);
+      }, 250);
+    };
+
+    const scheduleLenhCat = () => {
+      if (debounceLenhCat) clearTimeout(debounceLenhCat);
+      debounceLenhCat = setTimeout(() => {
+        if (!active) return;
+        void refreshLenhCat().then(() => {
+          if (active) setLastSyncedAt(new Date());
+        });
+      }, 300);
+    };
+
+    const scheduleKiemDem = () => {
+      if (debounceKiemDem) clearTimeout(debounceKiemDem);
+      debounceKiemDem = setTimeout(() => {
+        if (!active) return;
+        void refreshKiemDem().then(() => {
+          if (active) setLastSyncedAt(new Date());
+        });
+      }, 300);
+    };
+
+    const onLocalThuChi = () => refreshThuChiNow();
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key) return;
+      if (ev.key === "mimin_thu_chi_noi_bo") refreshThuChiNow();
+      else if (ev.key === "mimin_lenh_cat_v4") scheduleLenhCat();
+      else if (ev.key === "mimin_kiem_dem_gia_cong_v1") scheduleKiemDem();
+    };
+    const onResume = () => {
+      if (document.visibilityState === "visible") {
+        void syncAllSources({ force: false });
+      }
+    };
+
+    window.addEventListener("mimin_thu_chi_updated", onLocalThuChi);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onResume);
+    window.addEventListener("online", onResume);
+    window.addEventListener("mimin:pwa-resume", onResume);
+    document.addEventListener("visibilitychange", onResume);
+
+    // Đồng bộ an toàn mỗi 45 giây khi tab đang mở (chống rớt WebSocket im lặng)
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void syncAllSources({ force: false });
+      }
+    }, 45_000);
+
+    let channel: ReturnType<NonNullable<typeof supabase>["channel"]> | null = null;
+    if (isSupabaseEnabled && supabase) {
+      setRealtimeStatus("connecting");
+      channel = supabase
+        .channel(`doi-soat-gia-cong-live-${Math.random().toString(36).slice(2)}`)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "lenh_cat" },
+          () => scheduleLenhCat()
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "thu_chi_noi_bo" },
+          () => refreshThuChiNow()
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "kiem_dem_gia_cong" },
+          () => scheduleKiemDem()
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "nha_cung_cap" },
+          () => {
+            if (active) setLastSyncedAt(new Date());
+          }
+        )
+        .subscribe((status) => {
+          if (!active) return;
+          if (status === "SUBSCRIBED") setRealtimeStatus("live");
+          else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            setRealtimeStatus("offline");
+          }
+        });
+    } else {
+      setRealtimeStatus("offline");
+    }
+
     return () => {
       active = false;
+      if (debounceLenhCat) clearTimeout(debounceLenhCat);
+      if (debounceThuChi) clearTimeout(debounceThuChi);
+      if (debounceKiemDem) clearTimeout(debounceKiemDem);
+      clearInterval(intervalId);
+      window.removeEventListener("mimin_thu_chi_updated", onLocalThuChi);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onResume);
+      window.removeEventListener("online", onResume);
+      window.removeEventListener("mimin:pwa-resume", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+      if (channel) void supabase?.removeChannel(channel);
     };
-  }, []);
+  }, [syncAllSources, refreshLenhCat, refreshKiemDem]);
+
+  const lastSyncedLabel = lastSyncedAt
+    ? lastSyncedAt.toLocaleTimeString("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : "";
 
   const partners = useMemo(
     () => mergeOutsourcePartners(dbPartners, DOI_TAC_GIA_CONG, deletedCodes),
@@ -231,6 +390,31 @@ function DoiSoatTienCongContent() {
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30">
               Phát lương ngày {period.ngayPhatLuongLabel}
             </span>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                realtimeStatus === "live"
+                  ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
+                  : realtimeStatus === "connecting"
+                    ? "bg-sky-500/20 text-sky-200 border-sky-400/40"
+                    : "bg-amber-500/20 text-amber-200 border-amber-400/40"
+              }`}
+              title="Tự động đồng bộ realtime từ lệnh cắt, kiểm đếm, danh bạ xưởng và tạm ứng thu chi"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  realtimeStatus === "live"
+                    ? "bg-emerald-400 animate-pulse"
+                    : realtimeStatus === "connecting"
+                      ? "bg-sky-400 animate-pulse"
+                      : "bg-amber-400"
+                }`}
+              />
+              {realtimeStatus === "live"
+                ? `LIVE Realtime${lastSyncedLabel ? ` · ${lastSyncedLabel}` : ""}`
+                : realtimeStatus === "connecting"
+                  ? "Đang kết nối realtime..."
+                  : "Tự đồng bộ 45s"}
+            </span>
           </div>
           <h1 className="text-xl sm:text-2xl md:text-3xl font-black tracking-tight flex flex-wrap items-center gap-2.5 text-white">
             <span>Đối Soát Tiền Công Gia Công</span>
@@ -243,14 +427,26 @@ function DoiSoatTienCongContent() {
 
         <div className="relative z-10 flex flex-wrap items-center gap-2">
           {mainTab === "gia_cong" && (
-            <button
-              type="button"
-              onClick={handleExportMonthly}
-              className="text-xs px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Xuất Excel tháng</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void syncAllSources({ force: true, showToast: true })}
+                disabled={isSyncingManual}
+                className="text-xs px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer disabled:opacity-60"
+                title="Đồng bộ lại ngay dữ liệu mới nhất từ Supabase"
+              >
+                <RefreshCw className={`w-4 h-4 ${isSyncingManual ? "animate-spin" : ""}`} />
+                <span>Đồng bộ ngay</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportMonthly}
+                className="text-xs px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Xuất Excel tháng</span>
+              </button>
+            </>
           )}
           <Link
             href="/doi-soat"
@@ -500,27 +696,27 @@ function DoiSoatTienCongContent() {
             />
           </div>
 
-          {/* Stage Breakdown Strip */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-bold text-slate-500 uppercase tracking-wider text-[11px] flex items-center gap-1.5 mr-1">
+          {/* Dashboard Biểu đồ trực quan */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
                 <BarChart3 className="w-4 h-4 text-teal-600" />
-                Cơ cấu tiền công đã chốt ({period.labelThang}):
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-semibold">
-                {GIA_CONG_STAGE_LABELS.may_ao}: <b className="font-mono">{formatVND(totals.tongTienMayAo)}</b>
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-semibold">
-                {GIA_CONG_STAGE_LABELS.may_quan}: <b className="font-mono">{formatVND(totals.tongTienMayQuan)}</b>
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 font-semibold">
-                {GIA_CONG_STAGE_LABELS.in_theu}: <b className="font-mono">{formatVND(totals.tongTienInTheu)}</b>
-              </span>
+                <span>Dashboard biểu đồ đối soát {period.labelThang}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCharts((v) => !v)}
+                className="text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+              >
+                {showCharts ? "Ẩn biểu đồ" : "Hiện biểu đồ"}
+              </button>
             </div>
-            <div className="text-[11px] text-slate-500 flex items-center gap-1">
-              <Info className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-              <span>Bấm vào bất kỳ xưởng nào để xem chi tiết từng mã lệnh cắt &amp; in phiếu đối soát A4.</span>
-            </div>
+            {showCharts && (
+              <OutsourceDashboardCharts
+                reconciliation={reconciliation}
+                onSelectWorkshop={(ma) => setSelectedWorkshopMa(ma)}
+              />
+            )}
           </div>
 
           {/* Interactive Workshop Reconciliation Table */}
@@ -549,7 +745,7 @@ function DoiSoatTienCongContent() {
                     <th className="py-3 px-3 text-right">Đang làm (Chưa chốt)</th>
                     <th className="py-3 px-3 text-right">Đã tạm ứng</th>
                     <th className="py-3 px-3.5 text-right">Còn trả {period.ngayPhatLuongLabel.slice(0, 5)}</th>
-                    <th className="py-3 px-3 text-center w-24">Chi tiết</th>
+                    <th className="py-3 px-3 text-center w-36">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -588,7 +784,7 @@ function DoiSoatTienCongContent() {
                                   {w.maXuong}
                                 </span>
                                 <span>· {w.chuyenMon}</span>
-                                {w.sdt && <span>· {w.sdt}</span>}
+                                {w.sdt && <span className="font-mono">· {formatPhoneVN(w.sdt)}</span>}
                               </div>
                             </div>
                           </div>
@@ -644,17 +840,34 @@ function DoiSoatTienCongContent() {
                           {formatVND(w.conPhaiTraNgay10)}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedWorkshopMa(w.maXuong);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-600 dark:hover:text-white text-[11px] font-bold transition cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Xem</span>
-                          </button>
+                          <div className="inline-flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const ok = openWorkshopPayrollPrintWindow(w, period);
+                                if (!ok) {
+                                  toast.error("Trình duyệt đang chặn popup in — vui lòng cho phép popup rồi thử lại.");
+                                }
+                              }}
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-600 text-slate-600 hover:text-white dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-emerald-600 dark:hover:text-white transition cursor-pointer"
+                              title={`In phiếu đối soát A4 gửi ${w.tenXuong}`}
+                              aria-label="In A4"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedWorkshopMa(w.maXuong);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-600 dark:hover:text-white text-[11px] font-bold transition cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Xem</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -708,6 +921,7 @@ function DoiSoatTienCongContent() {
         <WorkshopDetailModal
           workshop={selectedWorkshop}
           period={period}
+          lastSyncedLabel={lastSyncedLabel}
           onClose={() => setSelectedWorkshopMa(null)}
         />
       )}

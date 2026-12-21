@@ -29,6 +29,7 @@ import {
 } from "@/lib/doi-soat-gia-cong";
 import {
   exportWorkshopPayrollExcel,
+  formatPhoneVN,
   openWorkshopPayrollPrintWindow,
 } from "@/lib/doi-soat-gia-cong-export";
 
@@ -60,10 +61,12 @@ function formatDateVN(isoDate?: string): string {
 export function WorkshopDetailModal({
   workshop,
   period,
+  lastSyncedLabel,
   onClose,
 }: {
   workshop: WorkshopPayrollSummary;
   period: PayrollPeriodInfo;
+  lastSyncedLabel?: string;
   onClose: () => void;
 }) {
   const handleCopyBank = () => {
@@ -129,9 +132,9 @@ export function WorkshopDetailModal({
                   Ngày phát lương: <b className="text-emerald-300">{period.ngayPhatLuongLabel}</b>
                 </span>
                 {workshop.sdt && (
-                  <span className="inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-1 font-mono">
                     <Phone className="w-3.5 h-3.5 text-slate-400" />
-                    {workshop.sdt}
+                    {formatPhoneVN(workshop.sdt)}
                   </span>
                 )}
                 {(workshop.soTaiKhoan || workshop.nganHang) && (
@@ -496,7 +499,7 @@ export function WorkshopDetailModal({
           {/* Footer */}
           <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="text-[11px] text-slate-500">
-              Quy định: Chỉ chốt công khi hàng đã về công ty &amp; hoàn thành <b>Đóng gói / Nhập kho</b> · Phát lương ngày <b>{period.ngayPhatLuongLabel}</b>.
+              Quy định: Chỉ chốt công khi hàng đã về công ty &amp; hoàn thành <b>Đóng gói / Nhập kho</b> · Phát lương ngày <b>{period.ngayPhatLuongLabel}</b>{lastSyncedLabel ? <> · Dữ liệu đồng bộ lúc <b className="font-mono">{lastSyncedLabel}</b></> : null}.
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button

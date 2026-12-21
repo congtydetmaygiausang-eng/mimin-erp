@@ -6,6 +6,11 @@ import {
   canonicalizeWorkshop,
   shiftPayrollMonth,
 } from "./doi-soat-gia-cong";
+import {
+  buildWorkshopPayrollPrintHtml,
+  formatPhoneVN,
+  numberToVietnameseWords,
+} from "./doi-soat-gia-cong-export";
 import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
 import type { LenhCat } from "./data/lenh-cat-store";
 import type { KiemDemRecord } from "./kiem-dem-gia-cong";
@@ -273,4 +278,79 @@ test("buildMonthlyOutsourceReconciliation tính đúng công nợ đóng gói nh
   });
   const vanCreatedOnly = resCreatedOnly.workshops.find((w) => w.maXuong === "GC-TRU-008");
   assert.equal(vanCreatedOnly?.soMaLenhDaChot, 0);
+});
+
+test("formatPhoneVN, numberToVietnameseWords và buildWorkshopPayrollPrintHtml chuẩn A4 đầy đủ thông tin công ty", () => {
+  assert.equal(formatPhoneVN("383373415"), "0383373415");
+  assert.equal(formatPhoneVN("0909802852"), "0909802852");
+  assert.equal(formatPhoneVN(""), "");
+
+  assert.equal(numberToVietnameseWords(0), "Không đồng");
+  assert.equal(
+    numberToVietnameseWords(36639000),
+    "Ba mươi sáu triệu sáu trăm ba mươi chín nghìn đồng"
+  );
+  assert.equal(
+    numberToVietnameseWords(168794000),
+    "Một trăm sáu mươi tám triệu bảy trăm chín mươi bốn nghìn đồng"
+  );
+  assert.equal(
+    numberToVietnameseWords(1005000),
+    "Một triệu không trăm lẻ năm nghìn đồng"
+  );
+
+  const period = buildPayrollPeriodInfo("2026-12");
+  const rec = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    orders: [
+      makeOrder({
+        id: "LC-2026-0389",
+        maSP: "TINA-13",
+        loaiSP: "BoCoTron",
+        trangThai: "HoanThanh",
+        ngayTao: "2026-12-07",
+        tongSL: 750,
+        tongSLThucTe: 750,
+        phanCong: [
+          makeStage({
+            id: "may_quan",
+            tenCongDoan: "May quần",
+            nguoiMa: "GC-QUAN-001",
+            nguoiTen: "NGUYỄN THỊ NGỌC DUNG",
+            donGia: 11000,
+            soLuongDatCuoi: 750,
+            ngayHoanThanh: "2026-12-14",
+          }),
+          makeStage({
+            id: "dong_goi",
+            tenCongDoan: "Đóng gói",
+            loaiNguoi: "noi_bo",
+            nguoiMa: "TO_DONG_GOI",
+            nguoiTen: "Tổ Đóng Gói",
+            trangThaiCD: "hoan_thanh",
+            soLuongHoanThanh: 750,
+            ngayHoanThanh: "2026-12-14",
+          }),
+        ],
+      }),
+    ],
+    partners: DOI_TAC_GIA_CONG,
+  });
+
+  const dung = rec.workshops.find((w) => w.maXuong === "GC-QUAN-001");
+  assert.ok(dung);
+  const html = buildWorkshopPayrollPrintHtml(dung, period, {
+    origin: "https://mimin.vn",
+    printedAtLabel: "21/12/2026 16:30",
+  });
+
+  assert.ok(html.includes("CÔNG TY TNHH DỆT MAY GIÀU SANG"));
+  assert.ok(html.includes("0318507560"));
+  assert.ok(html.includes("13/4E2, ấp 3, Đường Xuân Thới Sơn 19"));
+  assert.ok(html.includes("0774480916"));
+  assert.ok(html.includes("size: A4 portrait"));
+  assert.ok(html.includes("min-height: 277mm"));
+  assert.ok(html.includes('<base href="https://mimin.vn/" />'));
+  assert.ok(html.includes("HỒ MINH SANG"));
+  assert.ok(html.includes("Tám triệu hai trăm năm mươi nghìn đồng"));
 });
