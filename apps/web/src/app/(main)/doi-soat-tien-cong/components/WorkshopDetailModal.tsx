@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   X,
@@ -19,10 +20,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Portal } from "@/components/ui/Portal";
+import { BrandLogoBadge } from "@/components/ui/BrandLogoBadge";
+import ImageLightbox from "@/components/ui/ImageLightbox";
 import { formatVND } from "@/lib/data/real-data";
 import {
   GIA_CONG_STAGE_LABELS,
-  type GiaCongOrderLineItem,
   type GiaCongStageCategory,
   type PayrollPeriodInfo,
   type WorkshopPayrollSummary,
@@ -32,31 +34,15 @@ import {
   formatPhoneVN,
   openWorkshopPayrollPrintWindow,
 } from "@/lib/doi-soat-gia-cong-export";
-
-const STAGE_BADGE_STYLE: Record<GiaCongStageCategory, string> = {
-  may_ao:
-    "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800",
-  may_quan:
-    "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800",
-  in_theu:
-    "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800",
-};
-
-const SOURCE_QTY_LABEL: Record<GiaCongOrderLineItem["nguonSL"], string> = {
-  kiem_dem: "Kiểm đếm",
-  cong_doan_dat: "SL đạt",
-  cong_doan_ht: "SL HT",
-  dong_goi: "Đóng gói",
-  lenh_cat_thuc_te: "Cắt thực tế",
-  lenh_cat_du_kien: "Dự kiến",
-};
-
-function formatDateVN(isoDate?: string): string {
-  if (!isoDate) return "—";
-  const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return isoDate;
-  return `${m[3]}/${m[2]}/${m[1]}`;
-}
+import {
+  OrderThumbButton,
+  SOURCE_QTY_LABEL,
+  STAGE_BADGE_STYLE,
+  buildOrderGallery,
+  formatOrderDateVN,
+  getLineLoaiSPInfo,
+  type ZoomPreviewState,
+} from "./OutsourceOrderRowCells";
 
 export function WorkshopDetailModal({
   workshop,
@@ -69,6 +55,14 @@ export function WorkshopDetailModal({
   lastSyncedLabel?: string;
   onClose: () => void;
 }) {
+  const [zoomImage, setZoomImage] = useState<ZoomPreviewState | null>(null);
+
+  const allLines = useMemo(
+    () => [...workshop.linesDaChot, ...workshop.linesChuaChot],
+    [workshop.linesDaChot, workshop.linesChuaChot]
+  );
+  const workshopGallery = useMemo(() => buildOrderGallery(allLines), [allLines]);
+
   const handleCopyBank = () => {
     const info = [workshop.soTaiKhoan, workshop.nganHang, workshop.tenXuong]
       .filter(Boolean)
@@ -263,21 +257,21 @@ export function WorkshopDetailModal({
 
               <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900 overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[780px] text-left text-xs">
+                  <table className="w-full min-w-[920px] text-left text-xs">
                     <thead className="bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border-b border-emerald-200/70 dark:border-emerald-900 text-[11px] font-bold uppercase tracking-wider">
                       <tr>
                         <th className="py-2.5 px-2.5 w-9 text-center">#</th>
-                        <th className="py-2.5 px-3">Mã lệnh cắt</th>
-                        <th className="py-2.5 px-3">Mã SP / Loại</th>
+                        <th className="py-2.5 px-2.5 w-[64px] text-center">Ảnh SP</th>
+                        <th className="py-2.5 px-3">Mã lệnh cắt &amp; SP</th>
                         <th className="py-2.5 px-2.5 text-center">Công đoạn</th>
                         <th className="py-2.5 px-2.5 text-center">Ngày về kho / ĐG</th>
                         <th className="py-2.5 px-3 text-right">SL SP</th>
                         <th className="py-2.5 px-3 text-right">Đơn giá</th>
                         <th className="py-2.5 px-3 text-right">Thành tiền</th>
-                        <th className="py-2.5 px-3">Trạng thái</th>
+                        <th className="py-2.5 px-3 text-center">Trạng thái</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                    <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800 bg-white dark:bg-slate-900">
                       {workshop.linesDaChot.length === 0 ? (
                         <tr>
                           <td colSpan={9} className="py-8 text-center text-slate-400">
@@ -285,88 +279,140 @@ export function WorkshopDetailModal({
                           </td>
                         </tr>
                       ) : (
-                        workshop.linesDaChot.map((line, i) => (
-                          <tr
-                            key={line.key}
-                            className={`hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 transition ${
-                              line.thieuDonGia ? "bg-amber-50/50 dark:bg-amber-950/10" : ""
-                            }`}
-                          >
-                            <td className="py-2.5 px-2.5 text-center text-slate-400">{i + 1}</td>
-                            <td className="py-2.5 px-3">
-                              <Link
-                                href={`/lenh-cat?search=${encodeURIComponent(line.lenhCatId)}`}
-                                className="inline-flex items-center gap-1 font-mono font-bold text-teal-700 dark:text-teal-400 hover:underline"
-                              >
-                                <span>{line.lenhCatId}</span>
-                                <ExternalLink className="w-3 h-3 opacity-70" />
-                              </Link>
-                              <div className="text-[10px] text-slate-400">
-                                Tạo: {formatDateVN(line.ngayTaoLenh)}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="font-bold text-slate-800 dark:text-slate-100">
-                                {line.maSP}
-                              </div>
-                              <div className="text-[10px] text-slate-400 truncate max-w-[170px]">
-                                {line.loaiSP || "—"}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center">
-                              <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${STAGE_BADGE_STYLE[line.stageCategory]}`}
-                              >
-                                {GIA_CONG_STAGE_LABELS[line.stageCategory]}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center font-mono">
-                              <div className="font-semibold text-slate-700 dark:text-slate-200">
-                                {formatDateVN(line.ngayDongGoiNhapKho || line.ngayVeCongTy)}
-                              </div>
-                              <div className="text-[10px] text-slate-400">
-                                {line.nguonNgay === "kiem_dem"
-                                  ? "Phiếu giao về"
-                                  : line.nguonNgay === "dong_goi"
-                                    ? "Đóng gói HT"
-                                    : line.nguonNgay === "nhap_kho"
-                                      ? "Nhập kho HT"
-                                      : "Cập nhật CĐ"}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono">
-                              <div className="font-bold text-slate-900 dark:text-white">
-                                {line.soLuong.toLocaleString("vi-VN")}
-                              </div>
-                              <div className="text-[10px] text-slate-400">
-                                {SOURCE_QTY_LABEL[line.nguonSL]}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
-                              {line.thieuDonGia ? (
-                                <span className="text-amber-600 font-bold inline-flex items-center gap-1">
-                                  <AlertTriangle className="w-3 h-3" /> 0 đ
+                        workshop.linesDaChot.map((line, i) => {
+                          const loaiInfo = getLineLoaiSPInfo(line);
+                          const visibleColors = line.dsMauNames.slice(0, 3);
+                          const extraColors = Math.max(0, line.dsMauNames.length - visibleColors.length);
+                          return (
+                            <tr
+                              key={line.key}
+                              className={`transition-colors ${
+                                line.thieuDonGia
+                                  ? "bg-amber-50/60 dark:bg-amber-950/15 hover:bg-amber-100/50"
+                                  : i % 2 === 1
+                                    ? "bg-slate-50/40 dark:bg-slate-800/20 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20"
+                                    : "hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20"
+                              }`}
+                            >
+                              <td className="py-2.5 px-2.5 text-center text-slate-400 font-mono">{i + 1}</td>
+                              <td className="py-2 px-2.5">
+                                <div className="flex justify-center">
+                                  <OrderThumbButton
+                                    src={line.hinhAnh}
+                                    maSP={line.maSP}
+                                    tenSP={line.tenSP}
+                                    onZoom={(resolvedSrc) =>
+                                      setZoomImage({
+                                        src: resolvedSrc,
+                                        alt: `${line.lenhCatId} · ${line.maSP}${line.tenSP ? ` - ${line.tenSP}` : ""}`,
+                                        badge: line.maSP,
+                                        gallery: workshopGallery.includes(resolvedSrc)
+                                          ? workshopGallery
+                                          : [resolvedSrc, ...workshopGallery],
+                                      })
+                                    }
+                                  />
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Link
+                                      href={`/lenh-cat?search=${encodeURIComponent(line.lenhCatId)}`}
+                                      className="inline-flex items-center gap-1 font-mono font-black text-teal-700 dark:text-teal-400 hover:underline"
+                                    >
+                                      <span>{line.lenhCatId}</span>
+                                      <ExternalLink className="w-3 h-3 opacity-70" />
+                                    </Link>
+                                    <span className="font-mono font-bold text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
+                                      {line.maSP}
+                                    </span>
+                                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${loaiInfo.style}`}>
+                                      {loaiInfo.label}
+                                    </span>
+                                    {line.thuongHieu && <BrandLogoBadge thuongHieu={line.thuongHieu} size="xs" />}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
+                                    <span>Tạo: {formatOrderDateVN(line.ngayTaoLenh)}</span>
+                                    {line.tenSP && <span className="mx-1">· {line.tenSP}</span>}
+                                    {line.khachHang && (
+                                      <span className="text-indigo-700 dark:text-indigo-300 font-semibold ml-1">
+                                        (KH: {line.khachHang})
+                                      </span>
+                                    )}
+                                  </div>
+                                  {visibleColors.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {visibleColors.map((mau) => (
+                                        <span
+                                          key={mau}
+                                          className="inline-flex items-center px-1.5 py-[1px] rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700"
+                                        >
+                                          {mau}
+                                        </span>
+                                      ))}
+                                      {extraColors > 0 && (
+                                        <span className="text-[10px] font-bold text-slate-400">+{extraColors} màu</span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${STAGE_BADGE_STYLE[line.stageCategory]}`}
+                                >
+                                  {GIA_CONG_STAGE_LABELS[line.stageCategory]}
                                 </span>
-                              ) : (
-                                formatVND(line.donGia)
-                              )}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-700 dark:text-emerald-400">
-                              {formatVND(line.thanhTien)}
-                            </td>
-                            <td className="py-2.5 px-3">
-                              {line.thieuDonGia ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 whitespace-nowrap">
-                                  Thiếu đơn giá
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap">
-                                  <CheckCircle2 className="w-3 h-3" /> Đủ ĐK chốt
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-                        ))
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-mono">
+                                <div className="font-semibold text-slate-700 dark:text-slate-200">
+                                  {formatOrderDateVN(line.ngayDongGoiNhapKho || line.ngayVeCongTy)}
+                                </div>
+                                <div className="text-[10px] font-sans text-slate-400">
+                                  {line.nguonNgay === "kiem_dem"
+                                    ? "Phiếu giao về"
+                                    : line.nguonNgay === "dong_goi"
+                                      ? "Đóng gói HT"
+                                      : line.nguonNgay === "nhap_kho"
+                                        ? "Nhập kho HT"
+                                        : "Cập nhật CĐ"}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono">
+                                <div className="font-bold text-slate-900 dark:text-white">
+                                  {line.soLuong.toLocaleString("vi-VN")}
+                                </div>
+                                <div className="text-[10px] font-sans text-slate-400">
+                                  {SOURCE_QTY_LABEL[line.nguonSL]}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
+                                {line.thieuDonGia ? (
+                                  <span className="text-amber-600 font-bold inline-flex items-center gap-1">
+                                    <AlertTriangle className="w-3 h-3" /> 0 đ
+                                  </span>
+                                ) : (
+                                  formatVND(line.donGia)
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-700 dark:text-emerald-400">
+                                {formatVND(line.thanhTien)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                {line.thieuDonGia ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 whitespace-nowrap">
+                                    Thiếu đơn giá
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap">
+                                    <CheckCircle2 className="w-3 h-3" /> Đủ ĐK chốt
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -393,61 +439,124 @@ export function WorkshopDetailModal({
               ) : (
                 <div className="rounded-xl border border-amber-200/80 dark:border-amber-900 overflow-hidden">
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[740px] text-left text-xs">
+                    <table className="w-full min-w-[880px] text-left text-xs">
                       <thead className="bg-amber-50/90 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-b border-amber-200/70 dark:border-amber-900 text-[11px] font-bold uppercase tracking-wider">
                         <tr>
                           <th className="py-2.5 px-2.5 w-9 text-center">#</th>
-                          <th className="py-2.5 px-3">Mã lệnh cắt</th>
-                          <th className="py-2.5 px-3">Mã SP / Loại</th>
+                          <th className="py-2.5 px-2.5 w-[64px] text-center">Ảnh SP</th>
+                          <th className="py-2.5 px-3">Mã lệnh cắt &amp; SP</th>
                           <th className="py-2.5 px-2.5 text-center">Công đoạn</th>
                           <th className="py-2.5 px-2.5 text-center">Ngày tạo</th>
                           <th className="py-2.5 px-3 text-right">SL dự kiến / HT</th>
                           <th className="py-2.5 px-3 text-right">Đơn giá</th>
                           <th className="py-2.5 px-3 text-right">Tạm tính</th>
-                          <th className="py-2.5 px-3">Ghi chú</th>
+                          <th className="py-2.5 px-3 text-center">Ghi chú</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
-                        {workshop.linesChuaChot.map((line, i) => (
-                          <tr key={line.key} className="hover:bg-amber-50/30 dark:hover:bg-amber-950/15 transition">
-                            <td className="py-2.5 px-2.5 text-center text-slate-400">{i + 1}</td>
-                            <td className="py-2.5 px-3">
-                              <Link
-                                href={`/lenh-cat?search=${encodeURIComponent(line.lenhCatId)}`}
-                                className="inline-flex items-center gap-1 font-mono font-bold text-slate-700 dark:text-slate-200 hover:underline"
-                              >
-                                <span>{line.lenhCatId}</span>
-                                <ExternalLink className="w-3 h-3 opacity-60" />
-                              </Link>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="font-bold text-slate-800 dark:text-slate-100">{line.maSP}</div>
-                              <div className="text-[10px] text-slate-400">{line.loaiSP || "—"}</div>
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center">
-                              <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${STAGE_BADGE_STYLE[line.stageCategory]}`}
-                              >
-                                {GIA_CONG_STAGE_LABELS[line.stageCategory]}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center font-mono text-slate-600 dark:text-slate-300">
-                              {formatDateVN(line.ngayTaoLenh)}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-semibold">
-                              {line.soLuong.toLocaleString("vi-VN")}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-slate-600 dark:text-slate-300">
-                              {formatVND(line.donGia)}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-700 dark:text-amber-400">
-                              {formatVND(line.thanhTien)}
-                            </td>
-                            <td className="py-2.5 px-3 text-[11px] text-amber-700 dark:text-amber-300 font-semibold whitespace-nowrap">
-                              Chờ đóng gói NK
-                            </td>
-                          </tr>
-                        ))}
+                      <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                        {workshop.linesChuaChot.map((line, i) => {
+                          const loaiInfo = getLineLoaiSPInfo(line);
+                          const visibleColors = line.dsMauNames.slice(0, 3);
+                          const extraColors = Math.max(0, line.dsMauNames.length - visibleColors.length);
+                          return (
+                            <tr
+                              key={line.key}
+                              className={`transition-colors ${
+                                i % 2 === 1
+                                  ? "bg-slate-50/40 dark:bg-slate-800/20 hover:bg-amber-50/30 dark:hover:bg-amber-950/15"
+                                  : "hover:bg-amber-50/30 dark:hover:bg-amber-950/15"
+                              }`}
+                            >
+                              <td className="py-2.5 px-2.5 text-center text-slate-400 font-mono">{i + 1}</td>
+                              <td className="py-2 px-2.5">
+                                <div className="flex justify-center">
+                                  <OrderThumbButton
+                                    src={line.hinhAnh}
+                                    maSP={line.maSP}
+                                    tenSP={line.tenSP}
+                                    onZoom={(resolvedSrc) =>
+                                      setZoomImage({
+                                        src: resolvedSrc,
+                                        alt: `${line.lenhCatId} · ${line.maSP}${line.tenSP ? ` - ${line.tenSP}` : ""}`,
+                                        badge: line.maSP,
+                                        gallery: workshopGallery.includes(resolvedSrc)
+                                          ? workshopGallery
+                                          : [resolvedSrc, ...workshopGallery],
+                                      })
+                                    }
+                                  />
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Link
+                                      href={`/lenh-cat?search=${encodeURIComponent(line.lenhCatId)}`}
+                                      className="inline-flex items-center gap-1 font-mono font-black text-slate-800 dark:text-slate-100 hover:underline"
+                                    >
+                                      <span>{line.lenhCatId}</span>
+                                      <ExternalLink className="w-3 h-3 opacity-60" />
+                                    </Link>
+                                    <span className="font-mono font-bold text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
+                                      {line.maSP}
+                                    </span>
+                                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${loaiInfo.style}`}>
+                                      {loaiInfo.label}
+                                    </span>
+                                    {line.thuongHieu && <BrandLogoBadge thuongHieu={line.thuongHieu} size="xs" />}
+                                  </div>
+                                  {(line.tenSP || line.khachHang) && (
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
+                                      {line.tenSP && <span>{line.tenSP}</span>}
+                                      {line.khachHang && (
+                                        <span className="text-indigo-700 dark:text-indigo-300 font-semibold ml-1">
+                                          (KH: {line.khachHang})
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  {visibleColors.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {visibleColors.map((mau) => (
+                                        <span
+                                          key={mau}
+                                          className="inline-flex items-center px-1.5 py-[1px] rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700"
+                                        >
+                                          {mau}
+                                        </span>
+                                      ))}
+                                      {extraColors > 0 && (
+                                        <span className="text-[10px] font-bold text-slate-400">+{extraColors} màu</span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${STAGE_BADGE_STYLE[line.stageCategory]}`}
+                                >
+                                  {GIA_CONG_STAGE_LABELS[line.stageCategory]}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-center font-mono text-slate-600 dark:text-slate-300">
+                                {formatOrderDateVN(line.ngayTaoLenh)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold">
+                                {line.soLuong.toLocaleString("vi-VN")}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono text-slate-600 dark:text-slate-300">
+                                {formatVND(line.donGia)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-700 dark:text-amber-400">
+                                {formatVND(line.thanhTien)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center text-[11px] text-amber-700 dark:text-amber-300 font-semibold whitespace-nowrap">
+                                Chờ đóng gói NK
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -479,7 +588,7 @@ export function WorkshopDetailModal({
                             {tu.id}
                           </td>
                           <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300">
-                            {formatDateVN(tu.ngay)}
+                            {formatOrderDateVN(tu.ngay)}
                           </td>
                           <td className="py-2 px-3 text-slate-700 dark:text-slate-200">
                             {tu.noiDung || tu.nguoiNhan || "Tạm ứng gia công"}
@@ -529,6 +638,28 @@ export function WorkshopDetailModal({
           </div>
         </div>
       </div>
+
+      <ImageLightbox
+        src={zoomImage?.src ?? null}
+        alt={zoomImage?.alt}
+        badge={zoomImage?.badge}
+        gallery={zoomImage?.gallery}
+        onChange={(newSrc) => {
+          setZoomImage((prev) => {
+            if (!prev) return null;
+            const matchedLine = allLines.find((l) => l.hinhAnh === newSrc);
+            return {
+              ...prev,
+              src: newSrc,
+              alt: matchedLine
+                ? `${matchedLine.lenhCatId} · ${matchedLine.maSP}${matchedLine.tenSP ? ` - ${matchedLine.tenSP}` : ""}`
+                : prev.alt,
+              badge: matchedLine ? matchedLine.maSP : prev.badge,
+            };
+          });
+        }}
+        onClose={() => setZoomImage(null)}
+      />
     </Portal>
   );
 }

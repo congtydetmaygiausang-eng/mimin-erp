@@ -7,43 +7,35 @@
 //   và giao hàng về công ty từ đầu tháng đến cuối tháng (01 -> 28/29/30/31).
 // - Ngày phát lương gia công: ngày 10 của tháng kế tiếp.
 // - Thành tiền = Đơn giá × Tổng SL (tách rõ May áo / May quần / In-Thêu).
-// - Giữ tab phụ "7 trạng thái (Phiếu cũ)" để không mất luồng đối soát cũ.
 
-import { useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
-import Link from "next/link";
+import { Fragment, useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
 import {
   Wallet2,
-  TrendingUp,
   TrendingDown,
   AlertTriangle,
-  Lock,
-  Users,
   CheckCircle2,
   Clock,
-  DollarSign,
   BarChart3,
-  Package,
   Calendar,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Wallet,
-  FileText,
-  Activity,
   Search,
   Download,
   Building2,
   PackageCheck,
   Eye,
   X,
-  Info,
   Loader2,
   RefreshCw,
   Printer,
+  List,
+  Layers,
 } from "lucide-react";
 import { toast } from "sonner";
+import ImageLightbox from "@/components/ui/ImageLightbox";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
-import { useDoiSoat, TRANG_THAI_DOI_SOAT, TRANG_THAI_STYLE } from "@/lib/data/doi-soat-store";
-import { getDoiSoatKPI, topNguoiTienCong } from "@/lib/doi-soat-helper";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { DOI_TAC_GIA_CONG } from "@/lib/doi-tac-gia-cong";
@@ -56,7 +48,6 @@ import {
 } from "@/lib/data/thu-chi";
 import { formatVND } from "@/lib/data/real-data";
 import {
-  GIA_CONG_STAGE_LABELS,
   buildMonthlyOutsourceReconciliation,
   collectAvailablePayrollMonths,
   shiftPayrollMonth,
@@ -70,10 +61,15 @@ import {
 } from "@/lib/doi-soat-gia-cong-export";
 import { WorkshopDetailModal } from "./components/WorkshopDetailModal";
 import { OutsourceDashboardCharts } from "./components/OutsourceDashboardCharts";
+import {
+  OrderThumbButton,
+  WorkshopOrdersSubTable,
+  buildOrderGallery,
+  type ZoomPreviewState,
+} from "./components/OutsourceOrderRowCells";
 
-type MainTab = "gia_cong" | "legacy";
-type TimeFilter = "all" | "today" | "week" | "month";
 type StageFilter = "all" | GiaCongStageCategory;
+type TableViewMode = "by_workshop" | "by_order";
 
 function getCurrentMonthKy(): string {
   const now = new Date();
@@ -89,8 +85,6 @@ export default function DoiSoatTienCongPage() {
 }
 
 function DoiSoatTienCongContent() {
-  const [mainTab, setMainTab] = useState<MainTab>("gia_cong");
-
   // Real data stores cho đối soát gia công
   const { dsLenhCat, loading: loadingLenhCat, refreshLenhCat } = useLenhCat();
   const { list: dbPartners, deletedCodes, loading: loadingPartners } = useDoiTac();
@@ -112,6 +106,18 @@ function DoiSoatTienCongContent() {
   const [onlyActiveWorkshops, setOnlyActiveWorkshops] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedWorkshopMa, setSelectedWorkshopMa] = useState<string | null>(null);
+  const [tableViewMode, setTableViewMode] = useState<TableViewMode>("by_workshop");
+  const [expandedWorkshops, setExpandedWorkshops] = useState<Set<string>>(() => new Set());
+  const [zoomImage, setZoomImage] = useState<ZoomPreviewState | null>(null);
+
+  const toggleWorkshopExpanded = useCallback((maXuong: string) => {
+    setExpandedWorkshops((prev) => {
+      const next = new Set(prev);
+      if (next.has(maXuong)) next.delete(maXuong);
+      else next.add(maXuong);
+      return next;
+    });
+  }, []);
 
   const syncAllSources = useCallback(
     async (options?: { force?: boolean; showToast?: boolean }) => {
@@ -361,6 +367,67 @@ function DoiSoatTienCongContent() {
     );
   }, [visibleWorkshops]);
 
+  const filterLinesByStage = useCallback(
+    (lines: WorkshopPayrollSummary["linesDaChot"]) =>
+      stageFilter === "all" ? lines : lines.filter((l) => l.stageCategory === stageFilter),
+    [stageFilter]
+  );
+
+  const flatOrderLines = useMemo(() => {
+    const settled = visibleWorkshops
+      .flatMap((w) => filterLinesByStage(w.linesDaChot))
+      .sort(
+        (a, b) =>
+          b.ngayVeCongTy.localeCompare(a.ngayVeCongTy) ||
+          a.lenhCatId.localeCompare(b.lenhCatId)
+      );
+    const pending = visibleWorkshops
+      .flatMap((w) => filterLinesByStage(w.linesChuaChot))
+      .sort(
+        (a, b) =>
+          b.ngayTaoLenh.localeCompare(a.ngayTaoLenh) ||
+          a.lenhCatId.localeCompare(b.lenhCatId)
+      );
+    return [...settled, ...pending];
+  }, [visibleWorkshops, filterLinesByStage]);
+
+  const flatOrderTotals = useMemo(() => {
+    const orderIds = new Set<string>();
+    let tongSLChot = 0;
+    let tongTienChot = 0;
+    let tongTienChuaChot = 0;
+    for (const line of flatOrderLines) {
+      orderIds.add(line.lenhCatId);
+      if (line.duDieuKienChotTrongKy) {
+        tongSLChot += line.soLuong;
+        tongTienChot += line.thanhTien;
+      } else {
+        tongTienChuaChot += line.thanhTien;
+      }
+    }
+    return {
+      soMaLenh: orderIds.size,
+      tongSLChot,
+      tongTienChot,
+      tongTienChuaChot,
+    };
+  }, [flatOrderLines]);
+
+  const allExpandableVisible = useMemo(
+    () =>
+      visibleWorkshops.length > 0 &&
+      visibleWorkshops.every((w) => expandedWorkshops.has(w.maXuong)),
+    [visibleWorkshops, expandedWorkshops]
+  );
+
+  const handleToggleExpandAll = () => {
+    if (allExpandableVisible) {
+      setExpandedWorkshops(new Set());
+    } else {
+      setExpandedWorkshops(new Set(visibleWorkshops.map((w) => w.maXuong)));
+    }
+  };
+
   const selectedWorkshop: WorkshopPayrollSummary | null = useMemo(() => {
     if (!selectedWorkshopMa) return null;
     return reconciliation.workshops.find((w) => w.maXuong === selectedWorkshopMa) || null;
@@ -426,78 +493,29 @@ function DoiSoatTienCongContent() {
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center gap-2">
-          {mainTab === "gia_cong" && (
-            <>
-              <button
-                type="button"
-                onClick={() => void syncAllSources({ force: true, showToast: true })}
-                disabled={isSyncingManual}
-                className="text-xs px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer disabled:opacity-60"
-                title="Đồng bộ lại ngay dữ liệu mới nhất từ Supabase"
-              >
-                <RefreshCw className={`w-4 h-4 ${isSyncingManual ? "animate-spin" : ""}`} />
-                <span>Đồng bộ ngay</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportMonthly}
-                className="text-xs px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Xuất Excel tháng</span>
-              </button>
-            </>
-          )}
-          <Link
-            href="/doi-soat"
-            className="text-xs px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 flex items-center gap-1.5 transition font-semibold backdrop-blur-md shadow-xs"
+          <button
+            type="button"
+            onClick={() => void syncAllSources({ force: true, showToast: true })}
+            disabled={isSyncingManual}
+            className="text-xs px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer disabled:opacity-60"
+            title="Đồng bộ lại ngay dữ liệu mới nhất từ Supabase"
           >
-            <FileText className="w-4 h-4 text-teal-300" />
-            <span>Bảng chi tiết</span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-          </Link>
+            <RefreshCw className={`w-4 h-4 ${isSyncingManual ? "animate-spin" : ""}`} />
+            <span>Đồng bộ ngay</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportMonthly}
+            className="text-xs px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Xuất Excel tháng</span>
+          </button>
         </div>
       </div>
 
-      {/* Main View Switcher */}
-      <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs w-fit">
-        <button
-          type="button"
-          onClick={() => setMainTab("gia_cong")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-            mainTab === "gia_cong"
-              ? "bg-teal-700 text-white shadow-xs"
-              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Gia công theo tháng ({period.labelThang})</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
-              mainTab === "gia_cong" ? "bg-white/20 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-            }`}
-          >
-            {totals.soXuongPhatSinh}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMainTab("legacy")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-            mainTab === "legacy"
-              ? "bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
-              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          }`}
-        >
-          <Activity className="w-4 h-4" />
-          <span>7 trạng thái (Phiếu cũ)</span>
-        </button>
-      </div>
-
-      {mainTab === "gia_cong" ? (
-        <>
-          {/* Month & Filter Toolbar */}
-          <div className="bg-white/95 dark:bg-slate-900/95 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3.5">
+      {/* Month & Filter Toolbar */}
+      <div className="bg-white/95 dark:bg-slate-900/95 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Month Stepper + Dropdown */}
               <div className="flex flex-wrap items-center gap-2.5">
@@ -720,202 +738,437 @@ function DoiSoatTienCongContent() {
           </div>
 
           {/* Interactive Workshop Reconciliation Table */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-800/40">
-              <div className="flex items-center gap-2">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80 dark:bg-slate-800/50">
+              <div className="flex flex-wrap items-center gap-2">
                 <Building2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                 <span className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider">
                   Danh sách đối soát công nợ xưởng gia công · {period.labelThang}
                 </span>
+                <span className="text-[11px] text-slate-500 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700">
+                  {tableViewMode === "by_workshop" ? (
+                    <>
+                      <b className="font-mono text-slate-800 dark:text-slate-200">{visibleWorkshops.length}</b> xưởng
+                    </>
+                  ) : (
+                    <>
+                      <b className="font-mono text-slate-800 dark:text-slate-200">{flatOrderLines.length}</b> dòng ·{" "}
+                      <b className="font-mono text-slate-800 dark:text-slate-200">{flatOrderTotals.soMaLenh}</b> mã lệnh
+                    </>
+                  )}
+                </span>
               </div>
-              <span className="text-xs text-slate-500">
-                Hiển thị <b className="font-mono text-slate-800 dark:text-slate-200">{visibleWorkshops.length}</b> xưởng
-              </span>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-300/70 dark:border-slate-700 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setTableViewMode("by_workshop")}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                      tableViewMode === "by_workshop"
+                        ? "bg-teal-700 text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Theo xưởng (Mở rộng)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTableViewMode("by_order")}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                      tableViewMode === "by_order"
+                        ? "bg-teal-700 text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5" />
+                    <span>Chi tiết mã lệnh (Có ảnh)</span>
+                  </button>
+                </div>
+
+                {tableViewMode === "by_workshop" && visibleWorkshops.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleToggleExpandAll}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-teal-50 dark:hover:bg-teal-950/30 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        allExpandableVisible ? "rotate-180 text-teal-600" : ""
+                      }`}
+                    />
+                    <span>{allExpandableVisible ? "Thu gọn" : "Mở tất cả lệnh"}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-left text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    <th className="py-3 px-3 w-10 text-center">#</th>
-                    <th className="py-3 px-3.5">Xưởng gia công</th>
-                    <th className="py-3 px-3 text-center">Mã lệnh cắt<div className="text-[9px] font-medium normal-case text-slate-400">Tổng / Chốt / Đang làm</div></th>
-                    <th className="py-3 px-3 text-right">SL chốt theo khâu<div className="text-[9px] font-medium normal-case text-slate-400">May áo · Quần · In/Thêu</div></th>
-                    <th className="py-3 px-3.5 text-right">Công nợ chốt kỳ</th>
-                    <th className="py-3 px-3 text-right">Đang làm (Chưa chốt)</th>
-                    <th className="py-3 px-3 text-right">Đã tạm ứng</th>
-                    <th className="py-3 px-3.5 text-right">Còn trả {period.ngayPhatLuongLabel.slice(0, 5)}</th>
-                    <th className="py-3 px-3 text-center w-36">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {visibleWorkshops.length === 0 ? (
-                    <tr>
-                      <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
-                        Không có xưởng gia công nào khớp điều kiện lọc trong {period.labelThang}.
-                      </td>
+            {tableViewMode === "by_workshop" ? (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[1160px] text-left text-xs sm:text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b-2 border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      <th className="py-3 px-2.5 w-16 text-center">#</th>
+                      <th className="py-3 px-3.5 min-w-[215px]">Xưởng gia công</th>
+                      <th className="py-3 px-3 min-w-[185px]">
+                        Hình ảnh mã lệnh
+                        <div className="text-[9px] font-medium normal-case text-slate-400">
+                          Bấm ảnh phóng to · Bấm dòng mở rộng
+                        </div>
+                      </th>
+                      <th className="py-3 px-3 text-center">
+                        Mã lệnh cắt
+                        <div className="text-[9px] font-medium normal-case text-slate-400">
+                          Tổng / Chốt / Đang làm
+                        </div>
+                      </th>
+                      <th className="py-3 px-3 text-right">
+                        SL chốt theo khâu
+                        <div className="text-[9px] font-medium normal-case text-slate-400">
+                          May áo · Quần · In/Thêu
+                        </div>
+                      </th>
+                      <th className="py-3 px-3.5 text-right">Công nợ chốt kỳ</th>
+                      <th className="py-3 px-3 text-right">Đang làm (Chưa chốt)</th>
+                      <th className="py-3 px-3 text-right">Đã tạm ứng</th>
+                      <th className="py-3 px-3.5 text-right">
+                        Còn trả {period.ngayPhatLuongLabel.slice(0, 5)}
+                      </th>
+                      <th className="py-3 px-3 text-center w-36">Thao tác</th>
                     </tr>
-                  ) : (
-                    visibleWorkshops.map((w, idx) => (
-                      <tr
-                        key={w.maXuong}
-                        onClick={() => setSelectedWorkshopMa(w.maXuong)}
-                        className="hover:bg-teal-50/50 dark:hover:bg-teal-950/20 transition-colors cursor-pointer group"
-                      >
-                        <td className="py-3 px-3 text-center text-xs text-slate-400 font-mono">
-                          {idx + 1}
-                        </td>
-                        <td className="py-3 px-3.5">
-                          <div className="flex items-start gap-2">
-                            <div className="min-w-0">
-                              <div className="font-bold text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300 flex items-center gap-1.5 flex-wrap">
-                                <span>{w.tenXuong}</span>
-                                {w.soDongThieuDonGia > 0 && (
-                                  <span
-                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold"
-                                    title={`${w.soDongThieuDonGia} dòng chưa nhập đơn giá`}
-                                  >
-                                    <AlertTriangle className="w-2.5 h-2.5" /> Thiếu giá
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 mt-0.5">
-                                <span className="font-mono font-semibold text-slate-500 dark:text-slate-400">
-                                  {w.maXuong}
-                                </span>
-                                <span>· {w.chuyenMon}</span>
-                                {w.sdt && <span className="font-mono">· {formatPhoneVN(w.sdt)}</span>}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-center font-mono">
-                          <div className="inline-flex items-center gap-1.5 text-xs">
-                            <span className="font-black text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
-                              {w.tongMaLenhTrongThang}
-                            </span>
-                            <span className="text-slate-300">/</span>
-                            <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                              {w.soMaLenhDaChot}
-                            </span>
-                            <span className="text-slate-300">/</span>
-                            <span className="font-bold text-amber-600 dark:text-amber-400">
-                              {w.soMaLenhChuaChot}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono text-[11px]">
-                          <div className="font-bold text-slate-800 dark:text-slate-200">
-                            {w.tongSLDaChot.toLocaleString("vi-VN")} sp
-                          </div>
-                          <div className="text-[10px] text-slate-400 flex items-center justify-end gap-1.5 flex-wrap">
-                            {w.theoCongDoan.may_ao.tongSL > 0 && (
-                              <span className="text-emerald-600 dark:text-emerald-400">
-                                Áo:{w.theoCongDoan.may_ao.tongSL.toLocaleString("vi-VN")}
-                              </span>
-                            )}
-                            {w.theoCongDoan.may_quan.tongSL > 0 && (
-                              <span className="text-sky-600 dark:text-sky-400">
-                                Quần:{w.theoCongDoan.may_quan.tongSL.toLocaleString("vi-VN")}
-                              </span>
-                            )}
-                            {w.theoCongDoan.in_theu.tongSL > 0 && (
-                              <span className="text-violet-600 dark:text-violet-400">
-                                I/T:{w.theoCongDoan.in_theu.tongSL.toLocaleString("vi-VN")}
-                              </span>
-                            )}
-                            {w.tongSLDaChot === 0 && <span>—</span>}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                          {formatVND(w.tongTienChot)}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs text-amber-600 dark:text-amber-400">
-                          {w.tongTienDuKienChuaChot > 0 ? formatVND(w.tongTienDuKienChuaChot) : "—"}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono text-xs text-sky-600 dark:text-sky-400">
-                          {w.daTamUngTrongKy > 0 ? `- ${formatVND(w.daTamUngTrongKy)}` : "—"}
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-mono font-black text-teal-800 dark:text-teal-200">
-                          {formatVND(w.conPhaiTraNgay10)}
-                        </td>
-                        <td className="py-3 px-3 text-center">
-                          <div className="inline-flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const ok = openWorkshopPayrollPrintWindow(w, period);
-                                if (!ok) {
-                                  toast.error("Trình duyệt đang chặn popup in — vui lòng cho phép popup rồi thử lại.");
-                                }
-                              }}
-                              className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-600 text-slate-600 hover:text-white dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-emerald-600 dark:hover:text-white transition cursor-pointer"
-                              title={`In phiếu đối soát A4 gửi ${w.tenXuong}`}
-                              aria-label="In A4"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedWorkshopMa(w.maXuong);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-600 dark:hover:text-white text-[11px] font-bold transition cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>Xem</span>
-                            </button>
-                          </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {visibleWorkshops.length === 0 ? (
+                      <tr>
+                        <td colSpan={10} className="py-12 text-center text-slate-400 text-xs">
+                          Không có xưởng gia công nào khớp điều kiện lọc trong {period.labelThang}.
                         </td>
                       </tr>
-                    ))
+                    ) : (
+                      visibleWorkshops.map((w, idx) => {
+                        const isExpanded = expandedWorkshops.has(w.maXuong);
+                        const workshopLines = [
+                          ...filterLinesByStage(w.linesDaChot),
+                          ...filterLinesByStage(w.linesChuaChot),
+                        ];
+                        const workshopGallery = buildOrderGallery(workshopLines);
+                        const uniqueOrderPreviews: typeof workshopLines = [];
+                        const seenIds = new Set<string>();
+                        for (const l of workshopLines) {
+                          if (seenIds.has(l.lenhCatId)) continue;
+                          seenIds.add(l.lenhCatId);
+                          uniqueOrderPreviews.push(l);
+                        }
+                        const previewSlice = uniqueOrderPreviews.slice(0, 4);
+                        const extraOrderCount = Math.max(
+                          0,
+                          uniqueOrderPreviews.length - previewSlice.length
+                        );
+
+                        return (
+                          <Fragment key={w.maXuong}>
+                            <tr
+                              onClick={() => toggleWorkshopExpanded(w.maXuong)}
+                              className={`border-b border-slate-200/90 dark:border-slate-800 transition-colors cursor-pointer group ${
+                                isExpanded
+                                  ? "bg-teal-50/70 dark:bg-teal-950/30"
+                                  : "even:bg-slate-50/50 dark:even:bg-slate-800/20 hover:bg-teal-50/50 dark:hover:bg-teal-950/20"
+                              }`}
+                            >
+                              <td className="py-3 px-2.5 text-center">
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleWorkshopExpanded(w.maXuong);
+                                    }}
+                                    title={isExpanded ? "Thu gọn danh sách lệnh" : "Mở rộng danh sách lệnh"}
+                                    aria-label={isExpanded ? "Thu gọn" : "Mở rộng"}
+                                    className={`w-6 h-6 rounded-md border flex items-center justify-center transition cursor-pointer ${
+                                      isExpanded
+                                        ? "bg-teal-600 border-teal-600 text-white"
+                                        : "bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-500 hover:border-teal-500 hover:text-teal-600"
+                                    }`}
+                                  >
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform ${
+                                        isExpanded ? "rotate-180" : ""
+                                      }`}
+                                    />
+                                  </button>
+                                  <span className="text-xs text-slate-500 font-mono w-5 text-center">
+                                    {idx + 1}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3.5">
+                                <div className="flex items-start gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300 flex items-center gap-1.5 flex-wrap">
+                                      <span>{w.tenXuong}</span>
+                                      {w.soDongThieuDonGia > 0 && (
+                                        <span
+                                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold"
+                                          title={`${w.soDongThieuDonGia} dòng chưa nhập đơn giá`}
+                                        >
+                                          <AlertTriangle className="w-2.5 h-2.5" /> Thiếu giá
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 mt-0.5">
+                                      <span className="font-mono font-semibold text-slate-600 dark:text-slate-300">
+                                        {w.maXuong}
+                                      </span>
+                                      <span>· {w.chuyenMon}</span>
+                                      {w.sdt && <span className="font-mono">· {formatPhoneVN(w.sdt)}</span>}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                {previewSlice.length === 0 ? (
+                                  <span className="text-[11px] text-slate-400">Chưa có lệnh</span>
+                                ) : (
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {previewSlice.map((line) => (
+                                      <OrderThumbButton
+                                        key={`${w.maXuong}-${line.lenhCatId}`}
+                                        src={line.hinhAnh}
+                                        maSP={line.maSP}
+                                        tenSP={line.tenSP}
+                                        compact
+                                        onZoom={(resolvedSrc) =>
+                                          setZoomImage({
+                                            src: resolvedSrc,
+                                            alt: `${line.lenhCatId} · ${line.maSP}${line.tenSP ? ` - ${line.tenSP}` : ""}`,
+                                            badge: line.maSP,
+                                            gallery: workshopGallery.includes(resolvedSrc)
+                                              ? workshopGallery
+                                              : [resolvedSrc, ...workshopGallery],
+                                          })
+                                        }
+                                      />
+                                    ))}
+                                    {extraOrderCount > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleWorkshopExpanded(w.maXuong);
+                                        }}
+                                        className="h-11 px-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 cursor-pointer transition"
+                                        title={`Xem thêm ${extraOrderCount} mã lệnh khác`}
+                                      >
+                                        +{extraOrderCount}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-center font-mono">
+                                <div className="inline-flex items-center gap-1.5 text-xs">
+                                  <span className="font-black text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                                    {w.tongMaLenhTrongThang}
+                                  </span>
+                                  <span className="text-slate-300">/</span>
+                                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                    {w.soMaLenhDaChot}
+                                  </span>
+                                  <span className="text-slate-300">/</span>
+                                  <span className="font-bold text-amber-600 dark:text-amber-400">
+                                    {w.soMaLenhChuaChot}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono text-[11px]">
+                                <div className="font-bold text-slate-800 dark:text-slate-200">
+                                  {w.tongSLDaChot.toLocaleString("vi-VN")} sp
+                                </div>
+                                <div className="text-[10px] text-slate-500 flex items-center justify-end gap-1.5 flex-wrap">
+                                  {w.theoCongDoan.may_ao.tongSL > 0 && (
+                                    <span className="text-emerald-600 dark:text-emerald-400">
+                                      Áo:{w.theoCongDoan.may_ao.tongSL.toLocaleString("vi-VN")}
+                                    </span>
+                                  )}
+                                  {w.theoCongDoan.may_quan.tongSL > 0 && (
+                                    <span className="text-sky-600 dark:text-sky-400">
+                                      Quần:{w.theoCongDoan.may_quan.tongSL.toLocaleString("vi-VN")}
+                                    </span>
+                                  )}
+                                  {w.theoCongDoan.in_theu.tongSL > 0 && (
+                                    <span className="text-violet-600 dark:text-violet-400">
+                                      I/T:{w.theoCongDoan.in_theu.tongSL.toLocaleString("vi-VN")}
+                                    </span>
+                                  )}
+                                  {w.tongSLDaChot === 0 && <span>—</span>}
+                                </div>
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                {formatVND(w.tongTienChot)}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono text-xs text-amber-600 dark:text-amber-400">
+                                {w.tongTienDuKienChuaChot > 0
+                                  ? formatVND(w.tongTienDuKienChuaChot)
+                                  : "—"}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono text-xs text-sky-600 dark:text-sky-400">
+                                {w.daTamUngTrongKy > 0 ? `- ${formatVND(w.daTamUngTrongKy)}` : "—"}
+                              </td>
+                              <td className="py-3 px-3.5 text-right font-mono font-black text-teal-800 dark:text-teal-200">
+                                {formatVND(w.conPhaiTraNgay10)}
+                              </td>
+                              <td className="py-3 px-3 text-center">
+                                <div className="inline-flex items-center justify-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const ok = openWorkshopPayrollPrintWindow(w, period);
+                                      if (!ok) {
+                                        toast.error(
+                                          "Trình duyệt đang chặn popup in — vui lòng cho phép popup rồi thử lại."
+                                        );
+                                      }
+                                    }}
+                                    className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-600 text-slate-600 hover:text-white dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-emerald-600 dark:hover:text-white transition cursor-pointer"
+                                    title={`In phiếu đối soát A4 gửi ${w.tenXuong}`}
+                                    aria-label="In A4"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedWorkshopMa(w.maXuong);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-600 dark:hover:text-white text-[11px] font-bold transition cursor-pointer border border-teal-200/80 dark:border-teal-800"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                    <span>Xem</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr className="bg-slate-50/95 dark:bg-slate-950/60 border-b-2 border-teal-200/80 dark:border-teal-900">
+                                <td colSpan={10} className="p-3 sm:p-4">
+                                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden shadow-2xs">
+                                    <div className="px-3.5 py-2.5 bg-teal-50/80 dark:bg-teal-950/40 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                      <div className="font-bold text-teal-900 dark:text-teal-200 flex flex-wrap items-center gap-2">
+                                        <span>Chi tiết mã lệnh cắt · {w.tenXuong}</span>
+                                        <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                                          {w.soMaLenhDaChot} đã chốt
+                                        </span>
+                                        <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                                          {w.soMaLenhChuaChot} đang làm
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedWorkshopMa(w.maXuong)}
+                                        className="text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                        <span>Mở bảng chi tiết &amp; tạm ứng</span>
+                                      </button>
+                                    </div>
+                                    <WorkshopOrdersSubTable
+                                      lines={workshopLines}
+                                      emptyMessage={`Xưởng ${w.tenXuong} chưa có mã lệnh cắt nào trong ${period.labelThang} khớp bộ lọc hiện tại.`}
+                                      onZoomImage={(payload) => setZoomImage(payload)}
+                                    />
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })
+                    )}
+                  </tbody>
+                  {visibleWorkshops.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-slate-100 dark:bg-slate-800/90 border-t-2 border-slate-300 dark:border-slate-700 font-black text-xs sm:text-sm">
+                        <td className="py-3.5 px-3" colSpan={3}>
+                          Tổng cộng ({visibleWorkshops.length} xưởng đang hiển thị)
+                        </td>
+                        <td className="py-3.5 px-3 text-center font-mono text-xs">
+                          <span>{visibleTotals.tongMaLenh}</span>
+                          <span className="text-slate-400 mx-1">/</span>
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            {visibleTotals.daChot}
+                          </span>
+                          <span className="text-slate-400 mx-1">/</span>
+                          <span className="text-amber-600 dark:text-amber-400">
+                            {visibleTotals.chuaChot}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono text-xs">
+                          {(
+                            visibleTotals.slMayAo +
+                            visibleTotals.slMayQuan +
+                            visibleTotals.slInTheu
+                          ).toLocaleString("vi-VN")}{" "}
+                          sp
+                        </td>
+                        <td className="py-3.5 px-3.5 text-right font-mono text-emerald-700 dark:text-emerald-400">
+                          {formatVND(visibleTotals.tienChot)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono text-xs text-amber-600 dark:text-amber-400">
+                          {formatVND(visibleTotals.tienChuaChot)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono text-xs text-sky-600 dark:text-sky-400">
+                          {visibleTotals.daTamUng > 0
+                            ? `- ${formatVND(visibleTotals.daTamUng)}`
+                            : "0 đ"}
+                        </td>
+                        <td className="py-3.5 px-3.5 text-right font-mono text-teal-800 dark:text-teal-200">
+                          {formatVND(visibleTotals.conTra)}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
                   )}
-                </tbody>
-                {visibleWorkshops.length > 0 && (
-                  <tfoot>
-                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-t-2 border-slate-200 dark:border-slate-700 font-black text-xs sm:text-sm">
-                      <td className="py-3.5 px-3" colSpan={2}>
-                        Tổng cộng ({visibleWorkshops.length} xưởng đang hiển thị)
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono text-xs">
-                        <span>{visibleTotals.tongMaLenh}</span>
-                        <span className="text-slate-400 mx-1">/</span>
-                        <span className="text-emerald-700 dark:text-emerald-400">{visibleTotals.daChot}</span>
-                        <span className="text-slate-400 mx-1">/</span>
-                        <span className="text-amber-600 dark:text-amber-400">{visibleTotals.chuaChot}</span>
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs">
-                        {(visibleTotals.slMayAo + visibleTotals.slMayQuan + visibleTotals.slInTheu).toLocaleString("vi-VN")} sp
-                      </td>
-                      <td className="py-3.5 px-3.5 text-right font-mono text-emerald-700 dark:text-emerald-400">
-                        {formatVND(visibleTotals.tienChot)}
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs text-amber-600 dark:text-amber-400">
-                        {formatVND(visibleTotals.tienChuaChot)}
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs text-sky-600 dark:text-sky-400">
-                        {visibleTotals.daTamUng > 0 ? `- ${formatVND(visibleTotals.daTamUng)}` : "0 đ"}
-                      </td>
-                      <td className="py-3.5 px-3.5 text-right font-mono text-teal-800 dark:text-teal-200">
-                        {formatVND(visibleTotals.conTra)}
-                      </td>
-                      <td />
-                    </tr>
-                  </tfoot>
+                </table>
+              </div>
+            ) : (
+              <div>
+                <WorkshopOrdersSubTable
+                  lines={flatOrderLines}
+                  showWorkshopColumn
+                  emptyMessage={`Không có mã lệnh cắt nào khớp điều kiện lọc trong ${period.labelThang}.`}
+                  onZoomImage={(payload) => setZoomImage(payload)}
+                />
+                {flatOrderLines.length > 0 && (
+                  <div className="px-4 py-3 bg-slate-100 dark:bg-slate-800/90 border-t-2 border-slate-300 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs font-bold">
+                    <div className="text-slate-700 dark:text-slate-200">
+                      Tổng cộng:{" "}
+                      <span className="font-mono">{flatOrderLines.length}</span> dòng công đoạn ·{" "}
+                      <span className="font-mono">{flatOrderTotals.soMaLenh}</span> mã lệnh cắt
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 font-mono">
+                      <span className="text-slate-700 dark:text-slate-200">
+                        SL chốt: {flatOrderTotals.tongSLChot.toLocaleString("vi-VN")} sp
+                      </span>
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        Đã chốt: {formatVND(flatOrderTotals.tongTienChot)}
+                      </span>
+                      <span className="text-amber-700 dark:text-amber-400">
+                        Chưa chốt: {formatVND(flatOrderTotals.tongTienChuaChot)}
+                      </span>
+                    </div>
+                  </div>
                 )}
-              </table>
-            </div>
+              </div>
+            )}
           </div>
 
-          <div className="text-[11px] text-slate-500 text-center px-2">
-            💡 <b>Ghi chú đối soát:</b> Các lệnh cắt đã hoàn thành <b>Đóng gói / Nhập kho</b> đều được tính chuẩn theo công thức <b>Đơn giá × Tổng SL sản phẩm</b> (ưu tiên SL kiểm đếm giao về thực tế). Lệnh đang gia công chưa nhập kho được tách riêng, chưa cộng vào kỳ phát lương <b>{period.ngayPhatLuongLabel}</b>.
-          </div>
-        </>
-      ) : (
-        <LegacyDoiSoatTab />
-      )}
+      <div className="text-[11px] text-slate-500 text-center px-2">
+        💡 <b>Ghi chú đối soát:</b> Các lệnh cắt đã hoàn thành <b>Đóng gói / Nhập kho</b> đều được tính chuẩn theo công thức <b>Đơn giá × Tổng SL sản phẩm</b> (ưu tiên SL kiểm đếm giao về thực tế). Lệnh đang gia công chưa nhập kho được tách riêng, chưa cộng vào kỳ phát lương <b>{period.ngayPhatLuongLabel}</b>.
+      </div>
 
       {selectedWorkshop && (
         <WorkshopDetailModal
@@ -925,262 +1178,28 @@ function DoiSoatTienCongContent() {
           onClose={() => setSelectedWorkshopMa(null)}
         />
       )}
-    </div>
-  );
-}
 
-// ============ TAB PHỤ: ĐỐI SOÁT 7 TRẠNG THÁI (PHIẾU CŨ) ============
-function LegacyDoiSoatTab() {
-  const { doiSoat, reset } = useDoiSoat();
-  const [timeFilter, setTimeFilter] = useState<TimeFilter>("all");
-
-  useEffect(() => {
-    if (doiSoat.length === 0) {
-      reset();
-    }
-  }, [doiSoat.length, reset]);
-
-  const filtered = useMemo(() => {
-    if (timeFilter === "all") return doiSoat;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStr = today.toISOString().split("T")[0];
-    const weekAgo = new Date(today);
-    weekAgo.setDate(weekAgo.getDate() - 7);
-    const monthAgo = new Date(today);
-    monthAgo.setMonth(monthAgo.getMonth() - 1);
-
-    return doiSoat.filter((d) => {
-      const ngay = d.ngayGiao;
-      if (!ngay) return false;
-      if (timeFilter === "today") return ngay === todayStr;
-      if (timeFilter === "week") return new Date(ngay) >= weekAgo;
-      if (timeFilter === "month") return new Date(ngay) >= monthAgo;
-      return true;
-    });
-  }, [doiSoat, timeFilter]);
-
-  const kpi = useMemo(() => getDoiSoatKPI(filtered), [filtered]);
-  const top10 = useMemo(() => topNguoiTienCong(filtered, 10), [filtered]);
-
-  const soNguoiCoTienCong = useMemo(() => {
-    const set = new Set<string>();
-    filtered.forEach((d) => set.add(d.nguoiThucHienMa || d.nguoiThucHien));
-    return set.size;
-  }, [filtered]);
-
-  const tyLeThanhToan = kpi.tongThucNhan > 0
-    ? Math.round((kpi.tongDaThanhToan / kpi.tongThucNhan) * 100)
-    : 0;
-
-  const maxTien = Math.max(
-    ...TRANG_THAI_DOI_SOAT.map((t) => kpi.theoTrangThai[t].tien),
-    1
-  );
-  const maxCongDoan = Math.max(
-    ...Object.values(kpi.theoCongDoan).map((v) => v.tien),
-    1
-  );
-
-  return (
-    <div className="space-y-4">
-      <div className="bg-white/95 dark:bg-slate-900/95 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-          Dữ liệu phiếu công đoạn cũ · {filtered.length} bản ghi · {soNguoiCoTienCong} người thực hiện
-        </div>
-        <div className="flex items-center gap-1.5 bg-slate-100/90 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
-          {([
-            { v: "all", label: "Tất cả thời gian" },
-            { v: "today", label: "Hôm nay" },
-            { v: "week", label: "7 ngày" },
-            { v: "month", label: "30 ngày" },
-          ] as { v: TimeFilter; label: string }[]).map((t) => (
-            <button
-              key={t.v}
-              type="button"
-              onClick={() => setTimeFilter(t.v)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                timeFilter === t.v
-                  ? "bg-teal-700 text-white shadow-xs"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        <KPICard
-          label="Tổng tiền công"
-          value={formatVND(kpi.tongThucNhan)}
-          icon={<Wallet className="w-4 h-4 text-emerald-600" />}
-          iconBg="bg-emerald-50 dark:bg-emerald-950/40"
-          valueClass="text-emerald-600"
-          sub={`${filtered.length} phiếu công đoạn`}
-        />
-        <KPICard
-          label="Đã thanh toán"
-          value={formatVND(kpi.tongDaThanhToan)}
-          icon={<CheckCircle2 className="w-4 h-4 text-sky-600" />}
-          iconBg="bg-sky-50 dark:bg-sky-950/40"
-          valueClass="text-sky-600"
-          sub={`${tyLeThanhToan}% tiến độ chi trả`}
-        />
-        <KPICard
-          label="Tiền công còn nợ"
-          value={formatVND(kpi.tongConNo)}
-          icon={<TrendingDown className="w-4 h-4 text-amber-600" />}
-          iconBg="bg-amber-50 dark:bg-amber-950/40"
-          valueClass={kpi.tongConNo > 0 ? "text-amber-600" : "text-slate-900 dark:text-white"}
-          sub={kpi.tongConNo > 0 ? "Cần thanh toán tiếp" : "Đã thanh toán đủ"}
-        />
-        <KPICard
-          label="Khiếu nại công"
-          value={`${kpi.tongKhiieuNai} vụ`}
-          icon={<AlertTriangle className="w-4 h-4 text-rose-600" />}
-          iconBg="bg-rose-50 dark:bg-rose-950/40"
-          valueClass={kpi.tongKhiieuNai > 0 ? "text-rose-600 font-black" : "text-slate-900 dark:text-white"}
-          sub={kpi.tongKhiieuNai > 0 ? "Chờ xử lý" : "Không có"}
-        />
-        <KPICard
-          label="Nhân sự nhận công"
-          value={`${soNguoiCoTienCong} người`}
-          icon={<Users className="w-4 h-4 text-indigo-600" />}
-          iconBg="bg-indigo-50 dark:bg-indigo-950/40"
-          sub="Nhân viên & đối tác"
-        />
-        <KPICard
-          label="Đã khóa sổ"
-          value={`${kpi.tongLocked} phiếu`}
-          icon={<Lock className="w-4 h-4 text-slate-500" />}
-          sub="Đã chốt an toàn"
-        />
-      </div>
-
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs">
-        <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-4 flex items-center gap-2 uppercase tracking-wide">
-          <Activity className="w-4 h-4 text-teal-600" />
-          <span>Phân bổ theo 7 trạng thái đối soát</span>
-        </div>
-        <div className="space-y-3">
-          {TRANG_THAI_DOI_SOAT.map((t) => {
-            const data = kpi.theoTrangThai[t];
-            const s = TRANG_THAI_STYLE[t];
-            const pct = maxTien > 0 ? (data.tien / maxTien) * 100 : 0;
-            return (
-              <div key={t}>
-                <div className="flex items-center justify-between text-xs mb-1 gap-3">
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${s.bg} ${s.color}`}>
-                      {t}
-                    </span>
-                    <span className="text-slate-400 text-[11px] truncate">
-                      · {data.count} bản ghi · {data.soLuong.toLocaleString()} sp
-                    </span>
-                  </div>
-                  <div className="font-mono font-bold text-xs text-slate-800 dark:text-slate-200 shrink-0">
-                    {formatVND(data.tien)}
-                  </div>
-                </div>
-                <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div className={`h-full ${s.bg.replace("/15", "")} rounded-full`} style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-3 flex items-center gap-2 uppercase tracking-wide">
-            <TrendingUp className="w-4 h-4 text-amber-500" />
-            <span>Top 10 nhân sự có tiền công cao nhất</span>
-          </div>
-          {top10.length === 0 ? (
-            <div className="text-xs text-slate-400 text-center py-6">Chưa có dữ liệu</div>
-          ) : (
-            <div className="space-y-2.5">
-              {top10.map((p, i) => (
-                <div key={p.ma} className="flex items-center gap-2.5 text-xs">
-                  <span className="w-5 h-5 rounded-md bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] font-black shrink-0">
-                    {i + 1}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-bold truncate">{p.ten}</div>
-                    <div className="text-[10px] text-slate-400 font-mono">{p.ma} · {p.tongSL.toLocaleString()} sp</div>
-                  </div>
-                  <div className="font-mono font-bold text-emerald-600 shrink-0">{formatVND(p.tongTien)}</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-3 flex items-center gap-2 uppercase tracking-wide">
-            <Package className="w-4 h-4 text-indigo-500" />
-            <span>Phân bổ tiền công theo công đoạn</span>
-          </div>
-          <div className="space-y-2.5">
-            {Object.entries(kpi.theoCongDoan)
-              .sort((a, b) => b[1].tien - a[1].tien)
-              .map(([cd, data]) => {
-                const pct = maxCongDoan > 0 ? (data.tien / maxCongDoan) * 100 : 0;
-                return (
-                  <div key={cd}>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-bold">{cd}</span>
-                      <span className="font-mono font-bold text-indigo-600">{formatVND(data.tien)}</span>
-                    </div>
-                    <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-slate-50/50 dark:bg-slate-800/40">
-          <DollarSign className="w-4 h-4 text-emerald-600" />
-          <span className="text-xs font-bold uppercase tracking-wider">Bảng tổng hợp số liệu 7 trạng thái</span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[650px] text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-bold uppercase text-slate-500">
-                <th className="p-3 w-10 text-center">#</th>
-                <th className="p-3 text-left">Trạng thái</th>
-                <th className="p-3 text-right">Số bản ghi</th>
-                <th className="p-3 text-right">Sản lượng (sp)</th>
-                <th className="p-3 text-right">Tổng tiền</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {TRANG_THAI_DOI_SOAT.map((t, i) => {
-                const data = kpi.theoTrangThai[t];
-                const s = TRANG_THAI_STYLE[t];
-                return (
-                  <tr key={t}>
-                    <td className="p-3 text-center opacity-50">{i + 1}</td>
-                    <td className="p-3">
-                      <span className={`inline-flex px-2 py-0.5 rounded-md font-bold ${s.bg} ${s.color}`}>{t}</span>
-                    </td>
-                    <td className="p-3 text-right font-mono">{data.count}</td>
-                    <td className="p-3 text-right font-mono">{data.soLuong.toLocaleString()}</td>
-                    <td className="p-3 text-right font-mono font-bold">{formatVND(data.tien)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <ImageLightbox
+        src={zoomImage?.src ?? null}
+        alt={zoomImage?.alt}
+        badge={zoomImage?.badge}
+        gallery={zoomImage?.gallery}
+        onChange={(newSrc) => {
+          setZoomImage((prev) => {
+            if (!prev) return null;
+            const matchedLine = flatOrderLines.find((l) => l.hinhAnh === newSrc);
+            return {
+              ...prev,
+              src: newSrc,
+              alt: matchedLine
+                ? `${matchedLine.lenhCatId} · ${matchedLine.maSP}${matchedLine.tenSP ? ` - ${matchedLine.tenSP}` : ""}`
+                : prev.alt,
+              badge: matchedLine ? matchedLine.maSP : prev.badge,
+            };
+          });
+        }}
+        onClose={() => setZoomImage(null)}
+      />
     </div>
   );
 }
