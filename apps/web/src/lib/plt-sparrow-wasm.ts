@@ -316,7 +316,8 @@ export function buildMarkerResultFromSparrowOutput(
   const bundleCursor = new Map<number, number>();
   const placedPieces: PlacedMarkerPiece[] = [];
   let totalAreaCm2 = 0;
-  let maxPlacedXUnits = HEADER_LEFT_MARGIN_UNITS;
+  let globalMinX = Number.POSITIVE_INFINITY;
+  let globalMinY = Number.POSITIVE_INFINITY;
 
   for (const pl of sparrowOut.placements) {
     const meta = itemLookup.get(pl.item_id);
@@ -331,7 +332,8 @@ export function buildMarkerResultFromSparrowOutput(
     );
 
     const box = computeBBox(placedPolygon);
-    if (box.maxX > maxPlacedXUnits) maxPlacedXUnits = box.maxX;
+    if (box.minX < globalMinX) globalMinX = box.minX;
+    if (box.minY < globalMinY) globalMinY = box.minY;
 
     const curIdx = bundleCursor.get(pl.item_id) || 0;
     bundleCursor.set(pl.item_id, curIdx + 1);
@@ -350,6 +352,28 @@ export function buildMarkerResultFromSparrowOutput(
       placedPolygon,
       placedInternals,
     });
+  }
+
+  // Dịch toàn bộ bàn về sát biên trái/dưới chuẩn (khắc phục sai số âm vài mm từ jagua-rs container origin)
+  const shiftX = Number.isFinite(globalMinX) ? Math.round(HEADER_LEFT_MARGIN_UNITS - globalMinX) : 0;
+  const shiftY = Number.isFinite(globalMinY) ? Math.round(BOTTOM_MARGIN_UNITS - globalMinY) : 0;
+  let maxPlacedXUnits = HEADER_LEFT_MARGIN_UNITS;
+  if (shiftX !== 0 || shiftY !== 0) {
+    for (const pl of placedPieces) {
+      pl.xUnits += shiftX;
+      pl.yUnits += shiftY;
+      pl.placedPolygon = pl.placedPolygon.map((pt) => ({ x: pt.x + shiftX, y: pt.y + shiftY }));
+      pl.placedInternals = pl.placedInternals.map((line) =>
+        line.map((pt) => ({ x: pt.x + shiftX, y: pt.y + shiftY }))
+      );
+      const b = computeBBox(pl.placedPolygon);
+      if (b.maxX > maxPlacedXUnits) maxPlacedXUnits = b.maxX;
+    }
+  } else {
+    for (const pl of placedPieces) {
+      const b = computeBBox(pl.placedPolygon);
+      if (b.maxX > maxPlacedXUnits) maxPlacedXUnits = b.maxX;
+    }
   }
 
   const netLengthUnits = Math.max(0, maxPlacedXUnits - HEADER_LEFT_MARGIN_UNITS);
@@ -445,7 +469,7 @@ export async function loadSparrowWasmModule(
         return null;
       }
 
-      await mod.default(wasmBytes);
+      await mod.default({ module_or_path: wasmBytes } as unknown as BufferSource);
       cachedWasmModule = mod;
       return mod;
     } catch {
