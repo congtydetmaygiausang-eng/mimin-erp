@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { COMPANY_INFO } from "./company-info";
 import {
   GIA_CONG_STAGE_LABELS,
   type GiaCongOrderLineItem,
@@ -25,6 +26,78 @@ function formatDateVN(isoDate?: string): string {
   const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return isoDate;
   return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+/** Chuẩn hóa số điện thoại Việt Nam (thêm số 0 ở đầu nếu DB lưu 9 chữ số bắt đầu bằng 3/5/7/8/9). */
+export function formatPhoneVN(sdt?: string): string {
+  const raw = String(sdt || "").trim();
+  if (!raw) return "";
+  const compact = raw.replace(/\s+/g, "");
+  if (/^[35789]\d{8}$/.test(compact)) {
+    return `0${compact}`;
+  }
+  return raw;
+}
+
+const VN_DIGITS = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
+const VN_UNITS = ["", " nghìn", " triệu", " tỷ", " nghìn tỷ", " triệu tỷ"];
+
+function readThreeDigitsVN(n: number, showZeroHundred: boolean): string {
+  const tram = Math.floor(n / 100);
+  const chuc = Math.floor((n % 100) / 10);
+  const donVi = n % 10;
+  const parts: string[] = [];
+
+  if (tram > 0 || showZeroHundred) {
+    parts.push(`${VN_DIGITS[tram]} trăm`);
+  }
+
+  if (chuc > 1) {
+    parts.push(`${VN_DIGITS[chuc]} mươi`);
+    if (donVi === 1) parts.push("mốt");
+    else if (donVi === 5) parts.push("lăm");
+    else if (donVi > 0) parts.push(VN_DIGITS[donVi]);
+  } else if (chuc === 1) {
+    parts.push("mười");
+    if (donVi === 5) parts.push("lăm");
+    else if (donVi > 0) parts.push(VN_DIGITS[donVi]);
+  } else if (donVi > 0) {
+    if (tram > 0 || showZeroHundred) {
+      parts.push("lẻ");
+    }
+    parts.push(VN_DIGITS[donVi]);
+  }
+
+  return parts.join(" ");
+}
+
+/** Chuyển số tiền VNĐ (nguyên) sang chữ tiếng Việt chuẩn chứng từ kế toán. */
+export function numberToVietnameseWords(amount: number): string {
+  const rounded = Math.round(Number(amount) || 0);
+  if (rounded === 0) return "Không đồng";
+  const isNegative = rounded < 0;
+  let remaining = Math.abs(rounded);
+
+  const groups: number[] = [];
+  while (remaining > 0) {
+    groups.push(remaining % 1000);
+    remaining = Math.floor(remaining / 1000);
+  }
+
+  const parts: string[] = [];
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const val = groups[i];
+    if (val === 0) continue;
+    const hasHigherNonZero = i < groups.length - 1;
+    const text = readThreeDigitsVN(val, hasHigherNonZero);
+    if (text) {
+      parts.push(`${text}${VN_UNITS[i] || ""}`);
+    }
+  }
+
+  const joined = parts.join(" ").replace(/\s+/g, " ").trim();
+  const capitalized = joined.charAt(0).toUpperCase() + joined.slice(1);
+  return `${isNegative ? "Âm " : ""}${capitalized} đồng`;
 }
 
 function lineToExcelRow(line: GiaCongOrderLineItem, statusLabel: string) {
@@ -76,7 +149,7 @@ export function exportMonthlyOutsourceExcel(
     "Số dòng thiếu đơn giá": w.soDongThieuDonGia,
     "STK": w.soTaiKhoan,
     "Ngân hàng": w.nganHang,
-    "SĐT": w.sdt,
+    "SĐT": formatPhoneVN(w.sdt),
   }));
 
   const detailRows: Record<string, string | number>[] = [];
@@ -123,7 +196,10 @@ export function exportWorkshopPayrollExcel(
     "Số lượng SP": workshop.tongSLDaChot,
     "Đơn giá (đ)": 0,
     "Thành tiền (đ)": workshop.tongTienChot,
-    "Cảnh báo": workshop.daTamUngTrongKy > 0 ? `Trừ tạm ứng: ${formatMoneyVN(workshop.daTamUngTrongKy)} | Còn trả: ${formatMoneyVN(workshop.conPhaiTraNgay10)}` : "",
+    "Cảnh báo":
+      workshop.daTamUngTrongKy > 0
+        ? `Trừ tạm ứng: ${formatMoneyVN(workshop.daTamUngTrongKy)} | Còn trả: ${formatMoneyVN(workshop.conPhaiTraNgay10)}`
+        : "",
   });
 
   const pendingRows = workshop.linesChuaChot.map((line, i) => ({
@@ -153,146 +229,605 @@ export function exportWorkshopPayrollExcel(
   XLSX.writeFile(wb, `DoiSoat_${safeCode}_${period.ky}.xlsx`);
 }
 
-/** Tạo HTML phiếu in A4 đối soát tiền công gia công tháng. */
+function getStageBadgeCss(cat: GiaCongOrderLineItem["stageCategory"]): string {
+  if (cat === "may_ao") return "background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;";
+  if (cat === "may_quan") return "background:#f0f9ff;color:#075985;border:1px solid #bae6fd;";
+  return "background:#f5f3ff;color:#5b21b6;border:1px solid #ddd6fe;";
+}
+
+/**
+ * Tạo HTML phiếu in A4 đối soát tiền công gia công chuẩn chứng từ MIMIN ERP:
+ * - Đầy đủ thông tin pháp lý công ty (`COMPANY_INFO`): logo, tên Việt/Anh, MST, địa chỉ trụ sở, hotline, nhãn hiệu, đại diện.
+ * - Bố cục full-height A4 (`190mm × 277mm`), cân đối sát lề không thừa khoảng trắng.
+ * - Tự co giãn đệm dòng theo số lượng lệnh cắt, tự ngắt trang hợp lý khi bảng dài.
+ */
 export function buildWorkshopPayrollPrintHtml(
   workshop: WorkshopPayrollSummary,
-  period: PayrollPeriodInfo
+  period: PayrollPeriodInfo,
+  options?: { origin?: string; printedAtLabel?: string }
 ): string {
+  const rowCount = workshop.linesDaChot.length;
+  const cellPad = rowCount <= 8 ? "6px 7px" : rowCount <= 16 ? "4.5px 6px" : "3.5px 5px";
+  const fontSizeTable = rowCount <= 16 ? "10.5px" : "9.5px";
+  const phoneFormatted = formatPhoneVN(workshop.sdt);
+  const printedAt =
+    options?.printedAtLabel ||
+    new Date().toLocaleString("vi-VN", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  const docCode = `DSGC-${workshop.maXuong}-${period.ky.replace("-", "")}`;
+  const baseTag = options?.origin
+    ? `<base href="${escapeHtml(options.origin.replace(/\/+$/, ""))}/" />`
+    : "";
+
   const settledRowsHtml = workshop.linesDaChot
     .map(
       (line, idx) => `
-      <tr>
+      <tr class="${idx % 2 === 1 ? "row-alt" : ""}">
         <td class="c">${idx + 1}</td>
-        <td class="mono b">${escapeHtml(line.lenhCatId)}</td>
-        <td>${escapeHtml(line.maSP)}<div class="sub">${escapeHtml(line.loaiSP)}</div></td>
-        <td class="c">${escapeHtml(GIA_CONG_STAGE_LABELS[line.stageCategory])}</td>
-        <td class="c">${escapeHtml(formatDateVN(line.ngayDongGoiNhapKho))}</td>
-        <td class="r mono">${line.soLuong.toLocaleString("vi-VN")}</td>
-        <td class="r mono">${line.donGia.toLocaleString("vi-VN")}</td>
-        <td class="r mono b">${line.thanhTien.toLocaleString("vi-VN")}</td>
+        <td class="mono b">${escapeHtml(line.lenhCatId)}<div class="sub">Tạo: ${escapeHtml(formatDateVN(line.ngayTaoLenh))}</div></td>
+        <td><span class="b">${escapeHtml(line.maSP)}</span><div class="sub">${escapeHtml(line.loaiSP || "—")}</div></td>
+        <td class="c"><span class="stage-pill" style="${getStageBadgeCss(line.stageCategory)}">${escapeHtml(GIA_CONG_STAGE_LABELS[line.stageCategory])}</span></td>
+        <td class="c mono">${escapeHtml(formatDateVN(line.ngayDongGoiNhapKho || line.ngayVeCongTy))}</td>
+        <td class="r mono b">${line.soLuong.toLocaleString("vi-VN")}</td>
+        <td class="r mono">${line.thieuDonGia ? `<span style="color:#b45309;font-weight:700">0 đ*</span>` : line.donGia.toLocaleString("vi-VN")}</td>
+        <td class="r mono b" style="color:#065f46">${line.thanhTien.toLocaleString("vi-VN")}</td>
       </tr>`
     )
     .join("");
 
-  const advanceRowsHtml =
+  const advanceSectionHtml =
     workshop.dsTamUng.length > 0
       ? `
-      <h3>II. Các khoản tạm ứng / chi trả trong ${escapeHtml(period.labelThang)}</h3>
-      <table>
-        <thead>
-          <tr>
-            <th style="width:40px">STT</th>
-            <th style="width:120px">Mã phiếu</th>
-            <th style="width:95px">Ngày chi</th>
-            <th>Nội dung</th>
-            <th style="width:120px" class="r">Số tiền (đ)</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${workshop.dsTamUng
-            .map(
-              (tu, i) => `
+      <div class="section">
+        <div class="sec-head">
+          <span>II. Các khoản tạm ứng / chi trả trong ${escapeHtml(period.labelThang)}</span>
+          <span class="mono" style="color:#0369a1">- ${formatMoneyVN(workshop.daTamUngTrongKy)}</span>
+        </div>
+        <table>
+          <thead>
             <tr>
-              <td class="c">${i + 1}</td>
-              <td class="mono">${escapeHtml(tu.id)}</td>
-              <td class="c">${escapeHtml(formatDateVN(tu.ngay))}</td>
-              <td>${escapeHtml(tu.noiDung)}</td>
-              <td class="r mono b">${tu.soTien.toLocaleString("vi-VN")}</td>
-            </tr>`
-            )
-            .join("")}
-        </tbody>
-      </table>`
+              <th style="width:32px">STT</th>
+              <th style="width:118px">Mã phiếu chi</th>
+              <th style="width:82px">Ngày chi</th>
+              <th>Nội dung tạm ứng / chi trả</th>
+              <th style="width:110px" class="r">Số tiền (đ)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${workshop.dsTamUng
+              .map(
+                (tu, i) => `
+              <tr class="${i % 2 === 1 ? "row-alt" : ""}">
+                <td class="c">${i + 1}</td>
+                <td class="mono b">${escapeHtml(tu.id)}</td>
+                <td class="c mono">${escapeHtml(formatDateVN(tu.ngay))}</td>
+                <td>${escapeHtml(tu.noiDung || tu.nguoiNhan || "Tạm ứng gia công")}</td>
+                <td class="r mono b" style="color:#0369a1">${tu.soTien.toLocaleString("vi-VN")}</td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+      : "";
+
+  const pendingNoteHtml =
+    workshop.soMaLenhChuaChot > 0
+      ? `
+      <div class="pending-strip">
+        <div class="pending-title">Đơn hàng đang gia công chuyển kỳ sau (CHƯA tính vào kỳ lương ${escapeHtml(period.ngayPhatLuongLabel)}):</div>
+        <div class="pending-body">
+          <b>${workshop.soMaLenhChuaChot} mã lệnh cắt</b> (${escapeHtml(workshop.maLenhChuaChotIds.slice(0, 10).join(", "))}${workshop.maLenhChuaChotIds.length > 10 ? ", ..." : ""}) · SL dự kiến: <b>${workshop.tongSLChuaChot.toLocaleString("vi-VN")} sp</b> · Giá trị tạm tính: <b>${formatMoneyVN(workshop.tongTienDuKienChuaChot)}</b> (chờ hàng giao về công ty &amp; hoàn thành Đóng gói / Nhập kho).
+        </div>
+      </div>`
+      : "";
+
+  const missingPriceNote =
+    workshop.soDongThieuDonGia > 0
+      ? `<div style="color:#b45309;font-weight:700;margin-top:3px">* Lưu ý: Có ${workshop.soDongThieuDonGia} dòng đang để đơn giá 0 đ — đề nghị đối chiếu bổ sung trước ngày phát lương.</div>`
       : "";
 
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <title>Đối soát công nợ ${escapeHtml(workshop.tenXuong)} - ${escapeHtml(period.labelThang)}</title>
+  ${baseTag}
+  <title>Phiếu đối soát ${escapeHtml(workshop.tenXuong)} - ${escapeHtml(period.labelThang)}</title>
   <style>
-    * { box-sizing: border-box; }
-    body { font-family: Arial, "Segoe UI", sans-serif; color: #0f172a; margin: 0; padding: 18px 22px; font-size: 12px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f766e; padding-bottom: 10px; margin-bottom: 14px; }
-    .brand { font-size: 18px; font-weight: 900; color: #0f766e; letter-spacing: 0.4px; }
-    .title { font-size: 16px; font-weight: 800; margin: 4px 0 2px; }
-    .meta { font-size: 11px; color: #475569; line-height: 1.5; }
-    .box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; }
-    .k { color: #64748b; }
-    .v { font-weight: 700; color: #0f172a; }
-    h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.3px; color: #0f766e; margin: 14px 0 6px; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
-    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; font-size: 11px; }
-    th { background: #f1f5f9; font-weight: 700; text-transform: uppercase; font-size: 10px; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: #e2e8f0;
+      font-family: Arial, "Segoe UI", Tahoma, sans-serif;
+      color: #0f172a;
+      font-size: 11px;
+      line-height: 1.38;
+    }
+    .no-print {
+      width: 190mm;
+      margin: 0 auto 10px;
+      background: #0f172a;
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+    .no-print button {
+      border: none;
+      border-radius: 7px;
+      padding: 6px 14px;
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+      margin-left: 6px;
+    }
+    .btn-print { background: #10b981; color: #fff; }
+    .btn-close { background: #334155; color: #e2e8f0; }
+
+    .a4-sheet {
+      width: 190mm;
+      min-height: 277mm;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 8mm 8mm 7mm;
+      box-shadow: 0 8px 30px rgba(15, 23, 42, 0.16);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .top-content { flex: 1 0 auto; }
+
+    /* OFFICIAL COMPANY HEADER */
+    .co-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      border-bottom: 2.5px solid #0f766e;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+    .co-left { display: flex; gap: 10px; align-items: flex-start; flex: 1; min-width: 0; }
+    .co-logo {
+      width: 52px;
+      height: 52px;
+      object-fit: contain;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 2px;
+      background: #fff;
+      flex-shrink: 0;
+    }
+    .co-name { font-size: 14px; font-weight: 900; color: #0f766e; letter-spacing: 0.2px; line-height: 1.2; }
+    .co-en { font-size: 9.5px; font-weight: 700; color: #475569; letter-spacing: 0.4px; margin-bottom: 2px; }
+    .co-meta { font-size: 9.5px; color: #334155; line-height: 1.38; }
+    .co-right {
+      text-align: right;
+      min-width: 165px;
+      flex-shrink: 0;
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      border-radius: 8px;
+      padding: 6px 9px;
+    }
+    .doc-badge { font-size: 9.5px; font-weight: 900; color: #0f766e; text-transform: uppercase; letter-spacing: 0.4px; }
+    .doc-code { font-size: 10px; font-family: Consolas, monospace; font-weight: 700; color: #0f172a; margin: 2px 0; }
+    .doc-date { font-size: 9px; color: #475569; line-height: 1.35; }
+
+    /* TITLE BAND */
+    .title-band {
+      text-align: center;
+      margin: 6px 0 9px;
+    }
+    .title-main { font-size: 17px; font-weight: 900; color: #0f172a; letter-spacing: 0.4px; margin: 0; text-transform: uppercase; }
+    .title-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+
+    /* WORKSHOP INFO BOX */
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 6px 14px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-left: 4px solid #0f766e;
+      border-radius: 6px;
+      padding: 8px 11px;
+      margin-bottom: 10px;
+      font-size: 10.5px;
+    }
+    .info-row { display: flex; gap: 5px; align-items: baseline; }
+    .info-k { color: #64748b; min-width: 96px; flex-shrink: 0; }
+    .info-v { font-weight: 700; color: #0f172a; word-break: break-word; }
+
+    /* MINI KPI STRIP */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .kpi-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 6px 8px;
+      background: #fff;
+    }
+    .kpi-box.highlight { background: #ecfdf5; border-color: #10b981; }
+    .kpi-l { font-size: 8.5px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.25px; }
+    .kpi-v { font-size: 13px; font-weight: 900; font-family: Consolas, monospace; color: #0f172a; margin-top: 2px; }
+    .kpi-box.highlight .kpi-v { color: #065f46; }
+    .kpi-s { font-size: 8.5px; color: #64748b; margin-top: 1px; }
+
+    /* SECTION & TABLE */
+    .section { margin-bottom: 9px; }
+    .sec-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: #0f766e;
+      letter-spacing: 0.2px;
+      padding: 3px 0 4px;
+      border-bottom: 1.5px solid #cbd5e1;
+      margin-bottom: 4px;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: ${cellPad};
+      font-size: ${fontSizeTable};
+      vertical-align: middle;
+    }
+    th {
+      background: #0f766e;
+      color: #ffffff;
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 9px;
+      letter-spacing: 0.2px;
+      text-align: center;
+      border-color: #0d665f;
+    }
+    .row-alt { background: #f8fafc; }
+    .tfoot-row td {
+      background: #f0fdfa;
+      font-weight: 900;
+      border-top: 2px solid #0f766e;
+      color: #0f172a;
+    }
     .c { text-align: center; }
     .r { text-align: right; }
     .b { font-weight: 700; }
     .mono { font-family: Consolas, "Courier New", monospace; }
-    .sub { font-size: 10px; color: #64748b; }
-    .totals { width: 340px; margin-left: auto; margin-top: 8px; border: 1.5px solid #0f766e; border-radius: 8px; overflow: hidden; }
-    .totals-row { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid #e2e8f0; }
-    .totals-row:last-child { border-bottom: none; background: #ecfdf5; font-size: 13px; font-weight: 900; color: #065f46; }
-    .sign { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 28px; text-align: center; font-size: 11px; }
-    .sign .role { font-weight: 700; text-transform: uppercase; margin-bottom: 48px; }
-    @media print { body { padding: 0; } @page { size: A4 portrait; margin: 12mm; } }
+    .sub { font-size: 8.5px; color: #64748b; font-weight: 400; margin-top: 1px; }
+    .stage-pill {
+      display: inline-block;
+      padding: 1.5px 6px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* PENDING ORDERS NOTE */
+    .pending-strip {
+      background: #fffbeb;
+      border: 1px dashed #f59e0b;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 9.5px;
+      color: #78350f;
+      margin-bottom: 10px;
+    }
+    .pending-title { font-weight: 800; color: #92400e; margin-bottom: 1px; }
+
+    /* BOTTOM ANCHORED SUMMARY + SIGNATURES */
+    .bottom-block {
+      margin-top: 10px;
+      page-break-inside: avoid;
+      flex-shrink: 0;
+    }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 10px;
+      align-items: stretch;
+      margin-bottom: 14px;
+    }
+    .notes-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: #f8fafc;
+      font-size: 9.5px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .words-line {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      padding: 5px 8px;
+      margin: 4px 0 6px;
+      font-size: 10px;
+      font-style: italic;
+      font-weight: 700;
+      color: #0f766e;
+    }
+    .stage-mini {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 5px;
+    }
+    .stage-mini span {
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 700;
+    }
+
+    .totals-box {
+      border: 1.5px solid #0f766e;
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .totals-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5.5px 10px;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 10.5px;
+    }
+    .totals-row.grand {
+      background: #0f766e;
+      color: #ffffff;
+      border-bottom: none;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 900;
+    }
+
+    .sign-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      text-align: center;
+      margin-top: 6px;
+      padding-top: 8px;
+      border-top: 1px solid #e2e8f0;
+    }
+    .sign-role { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #0f172a; }
+    .sign-hint { font-size: 8.5px; color: #64748b; font-style: italic; margin-top: 1px; }
+    .sign-space { height: 52px; }
+    .sign-name { font-size: 10.5px; font-weight: 800; color: #0f172a; }
+
+    .legal-footer {
+      margin-top: 10px;
+      padding-top: 5px;
+      border-top: 1px dashed #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      font-size: 8.5px;
+      color: #64748b;
+    }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .no-print { display: none !important; }
+      .a4-sheet {
+        width: 100%;
+        min-height: 280mm;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+      }
+      @page {
+        size: A4 portrait;
+        margin: 8mm 10mm;
+      }
+    }
   </style>
 </head>
 <body>
-  <div class="header">
+  <div class="no-print">
     <div>
-      <div class="brand">MIMIN ERP · POLOMIMIN</div>
-      <div class="title">PHIẾU ĐỐI SOÁT TIỀN CÔNG GIA CÔNG</div>
-      <div class="meta">Kỳ chốt hàng về: <b>${escapeHtml(period.tuNgayLabel)} – ${escapeHtml(period.denNgayLabel)}</b> · Ngày phát lương: <b>${escapeHtml(period.ngayPhatLuongLabel)}</b></div>
+      <b>Xem trước bản in A4</b> · ${escapeHtml(workshop.tenXuong)} (${escapeHtml(period.labelThang)})
     </div>
-    <div class="meta" style="text-align:right">
-      <div>Mã xưởng: <b>${escapeHtml(workshop.maXuong)}</b></div>
-      <div>In ngày: <b>${escapeHtml(new Date().toLocaleDateString("vi-VN"))}</b></div>
+    <div>
+      <button class="btn-print" onclick="window.print()">In phiếu A4 / Lưu PDF</button>
+      <button class="btn-close" onclick="window.close()">Đóng</button>
     </div>
   </div>
 
-  <div class="box">
-    <div><span class="k">Đơn vị gia công:</span> <span class="v">${escapeHtml(workshop.tenXuong)}</span></div>
-    <div><span class="k">Chuyên môn:</span> <span class="v">${escapeHtml(workshop.chuyenMon)}</span></div>
-    <div><span class="k">Người liên hệ / SĐT:</span> <span class="v">${escapeHtml(workshop.nguoiLienHe || "—")} ${workshop.sdt ? `· ${escapeHtml(workshop.sdt)}` : ""}</span></div>
-    <div><span class="k">Tài khoản nhận lương:</span> <span class="v">${escapeHtml(workshop.soTaiKhoan || "Chưa cập nhật")} ${workshop.nganHang ? `(${escapeHtml(workshop.nganHang)})` : ""}</span></div>
-    <div><span class="k">Tổng mã lệnh chốt:</span> <span class="v">${workshop.soMaLenhDaChot} mã (đã đóng gói nhập kho)</span></div>
-    <div><span class="k">Còn đang làm (chưa chốt):</span> <span class="v">${workshop.soMaLenhChuaChot} mã</span></div>
-  </div>
+  <div class="a4-sheet">
+    <div class="top-content">
+      <!-- HEADER CÔNG TY -->
+      <div class="co-header">
+        <div class="co-left">
+          <img src="${escapeHtml(COMPANY_INFO.logoUrl)}" alt="Logo" class="co-logo" onerror="this.style.display='none'" />
+          <div>
+            <div class="co-name">${escapeHtml(COMPANY_INFO.tenTiengViet)}</div>
+            <div class="co-en">${escapeHtml(COMPANY_INFO.tenTiengAnh)} · POLOMIMIN® &amp; MAN PJ®</div>
+            <div class="co-meta">
+              MST: <b>${escapeHtml(COMPANY_INFO.maSoThue)}</b> · Hotline: <b>${escapeHtml(COMPANY_INFO.dienThoai)}</b><br />
+              Địa chỉ: ${escapeHtml(COMPANY_INFO.diaChiTruSoChinh)}
+            </div>
+          </div>
+        </div>
+        <div class="co-right">
+          <div class="doc-badge">Phiếu Đối Soát Công Nợ</div>
+          <div class="doc-code">${escapeHtml(docCode)}</div>
+          <div class="doc-date">
+            Kỳ chốt: <b>${escapeHtml(period.tuNgayLabel)} – ${escapeHtml(period.denNgayLabel)}</b><br />
+            Ngày phát lương: <b>${escapeHtml(period.ngayPhatLuongLabel)}</b><br />
+            Ngày in: ${escapeHtml(printedAt)}
+          </div>
+        </div>
+      </div>
 
-  <h3>I. Chi tiết mã lệnh cắt đã hoàn thành đóng gói nhập kho</h3>
-  <table>
-    <thead>
-      <tr>
-        <th style="width:34px">STT</th>
-        <th style="width:110px">Mã lệnh cắt</th>
-        <th>Mã SP / Loại</th>
-        <th style="width:76px">Công đoạn</th>
-        <th style="width:82px">Ngày về kho</th>
-        <th style="width:68px" class="r">SL SP</th>
-        <th style="width:82px" class="r">Đơn giá (đ)</th>
-        <th style="width:105px" class="r">Thành tiền (đ)</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${settledRowsHtml || `<tr><td colspan="8" class="c" style="padding:14px;color:#64748b">Chưa có mã lệnh cắt đủ điều kiện chốt lương trong kỳ này.</td></tr>`}
-    </tbody>
-  </table>
+      <!-- TIÊU ĐỀ -->
+      <div class="title-band">
+        <h1 class="title-main">Bảng Đối Soát Tiền Công Gia Công ${escapeHtml(period.labelThang)}</h1>
+        <div class="title-sub">
+          Căn cứ các lệnh cắt đã giao hàng về công ty &amp; hoàn thành <b>Đóng gói / Nhập kho</b> từ ${escapeHtml(period.tuNgayLabel)} đến ${escapeHtml(period.denNgayLabel)}
+        </div>
+      </div>
 
-  ${advanceRowsHtml}
+      <!-- THÔNG TIN XƯỞNG -->
+      <div class="info-grid">
+        <div class="info-row"><span class="info-k">Đơn vị gia công:</span><span class="info-v">${escapeHtml(workshop.tenXuong)}</span></div>
+        <div class="info-row"><span class="info-k">Mã xưởng / Chuyên:</span><span class="info-v mono">${escapeHtml(workshop.maXuong)} · ${escapeHtml(workshop.chuyenMon)}</span></div>
+        <div class="info-row"><span class="info-k">Người liên hệ:</span><span class="info-v">${escapeHtml(workshop.nguoiLienHe || "—")}${phoneFormatted ? ` · SĐT: ${escapeHtml(phoneFormatted)}` : ""}</span></div>
+        <div class="info-row"><span class="info-k">Tài khoản nhận:</span><span class="info-v mono">${escapeHtml(workshop.soTaiKhoan || "Chưa cập nhật")}${workshop.nganHang ? ` (${escapeHtml(workshop.nganHang)})` : ""}</span></div>
+        ${workshop.maSoThue && !/^[-—]+$/.test(workshop.maSoThue.trim()) ? `<div class="info-row"><span class="info-k">MST đối tác:</span><span class="info-v mono">${escapeHtml(workshop.maSoThue)}</span></div>` : `<div class="info-row"><span class="info-k">Phụ trách chi:</span><span class="info-v">${escapeHtml(COMPANY_INFO.tenTiengViet)}</span></div>`}
+        <div class="info-row"><span class="info-k">Lịch phát lương:</span><span class="info-v" style="color:#0f766e">Ngày ${escapeHtml(period.ngayPhatLuongLabel)} (chuyển khoản)</span></div>
+      </div>
 
-  <div class="totals">
-    <div class="totals-row"><span>May áo (${workshop.theoCongDoan.may_ao.tongSL.toLocaleString("vi-VN")} sp)</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.may_ao.tongTien)}</span></div>
-    <div class="totals-row"><span>May quần (${workshop.theoCongDoan.may_quan.tongSL.toLocaleString("vi-VN")} sp)</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.may_quan.tongTien)}</span></div>
-    <div class="totals-row"><span>In / Thêu (${workshop.theoCongDoan.in_theu.tongSL.toLocaleString("vi-VN")} sp)</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.in_theu.tongTien)}</span></div>
-    <div class="totals-row"><span>Tổng tiền công chốt kỳ</span><span class="mono b">${formatMoneyVN(workshop.tongTienChot)}</span></div>
-    <div class="totals-row"><span>Đã tạm ứng trong kỳ</span><span class="mono b">- ${formatMoneyVN(workshop.daTamUngTrongKy)}</span></div>
-    <div class="totals-row"><span>Thực trả ngày ${escapeHtml(period.ngayPhatLuongLabel)}</span><span class="mono">${formatMoneyVN(workshop.conPhaiTraNgay10)}</span></div>
-  </div>
+      <!-- 4 KPI MINI -->
+      <div class="kpi-strip">
+        <div class="kpi-box">
+          <div class="kpi-l">Mã lệnh chốt kỳ</div>
+          <div class="kpi-v">${workshop.soMaLenhDaChot} mã</div>
+          <div class="kpi-s">Tổng nhận tháng: ${workshop.tongMaLenhTrongThang} mã</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-l">Tổng SL hoàn thành</div>
+          <div class="kpi-v">${workshop.tongSLDaChot.toLocaleString("vi-VN")} sp</div>
+          <div class="kpi-s">${workshop.linesDaChot.length} dòng công đoạn</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-l">Đã tạm ứng trong kỳ</div>
+          <div class="kpi-v" style="color:#0369a1">${formatMoneyVN(workshop.daTamUngTrongKy)}</div>
+          <div class="kpi-s">${workshop.dsTamUng.length} phiếu chi</div>
+        </div>
+        <div class="kpi-box highlight">
+          <div class="kpi-l">Thực nhận ${escapeHtml(period.ngayPhatLuongLabel)}</div>
+          <div class="kpi-v">${formatMoneyVN(workshop.conPhaiTraNgay10)}</div>
+          <div class="kpi-s">= Chốt kỳ − Tạm ứng</div>
+        </div>
+      </div>
 
-  <div class="sign">
-    <div><div class="role">Đại diện xưởng gia công</div><div>(Ký &amp; ghi rõ họ tên)</div></div>
-    <div><div class="role">Kế toán công nợ</div><div>(Ký &amp; ghi rõ họ tên)</div></div>
-    <div><div class="role">Ban Giám Đốc duyệt chi</div><div>(Ký &amp; ghi rõ họ tên)</div></div>
+      <!-- BẢNG CHI TIẾT LỆNH CẮT -->
+      <div class="section">
+        <div class="sec-head">
+          <span>I. Chi tiết mã lệnh cắt đã hoàn thành đóng gói nhập kho (Đủ điều kiện chốt lương)</span>
+          <span class="mono">${workshop.soMaLenhDaChot} mã · ${formatMoneyVN(workshop.tongTienChot)}</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:28px">STT</th>
+              <th style="width:94px">Mã lệnh cắt</th>
+              <th>Mã SP / Loại</th>
+              <th style="width:66px">Công đoạn</th>
+              <th style="width:68px">Ngày về kho</th>
+              <th style="width:54px">SL SP</th>
+              <th style="width:66px">Đơn giá</th>
+              <th style="width:86px">Thành tiền (đ)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              settledRowsHtml ||
+              `<tr><td colspan="8" class="c" style="padding:18px;color:#64748b">Chưa có mã lệnh cắt đủ điều kiện chốt lương trong ${escapeHtml(period.labelThang)}.</td></tr>`
+            }
+            ${
+              rowCount > 0
+                ? `<tr class="tfoot-row">
+                    <td colspan="5" class="r">CỘNG TIỀN CÔNG CHỐT KỲ (${workshop.soMaLenhDaChot} mã lệnh cắt)</td>
+                    <td class="r mono">${workshop.tongSLDaChot.toLocaleString("vi-VN")}</td>
+                    <td class="c">—</td>
+                    <td class="r mono" style="color:#065f46">${workshop.tongTienChot.toLocaleString("vi-VN")}</td>
+                  </tr>`
+                : ""
+            }
+          </tbody>
+        </table>
+      </div>
+
+      ${advanceSectionHtml}
+      ${pendingNoteHtml}
+    </div>
+
+    <!-- KHỐI TỔNG KẾT + BẰNG CHỮ + CHỮ KÝ GHIM ĐÁY TRANG A4 -->
+    <div class="bottom-block">
+      <div class="summary-grid">
+        <div class="notes-box">
+          <div>
+            <div class="stage-mini">
+              <span style="background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0">May áo: ${workshop.theoCongDoan.may_ao.tongSL.toLocaleString("vi-VN")} sp · ${formatMoneyVN(workshop.theoCongDoan.may_ao.tongTien)}</span>
+              <span style="background:#f0f9ff;color:#075985;border:1px solid #bae6fd">May quần: ${workshop.theoCongDoan.may_quan.tongSL.toLocaleString("vi-VN")} sp · ${formatMoneyVN(workshop.theoCongDoan.may_quan.tongTien)}</span>
+              <span style="background:#f5f3ff;color:#5b21b6;border:1px solid #ddd6fe">In/Thêu: ${workshop.theoCongDoan.in_theu.tongSL.toLocaleString("vi-VN")} sp · ${formatMoneyVN(workshop.theoCongDoan.in_theu.tongTien)}</span>
+            </div>
+            <div style="font-weight:700;color:#334155">Số tiền thực nhận bằng chữ:</div>
+            <div class="words-line">${escapeHtml(numberToVietnameseWords(workshop.conPhaiTraNgay10))}</div>
+          </div>
+          <div style="color:#475569;line-height:1.38">
+            <b>Quy định đối soát:</b> Chỉ chốt thanh toán các đơn đã giao về công ty và hoàn thành <b>Đóng gói / Nhập kho</b> từ ngày 01 đến cuối tháng. Quý xưởng vui lòng kiểm tra và phản hồi trước ngày 08 hàng tháng để công ty chi lương đúng ngày <b>${escapeHtml(period.ngayPhatLuongLabel)}</b>.
+            ${missingPriceNote}
+          </div>
+        </div>
+
+        <div class="totals-box">
+          <div>
+            <div class="totals-row"><span>Tổng tiền công May áo</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.may_ao.tongTien)}</span></div>
+            <div class="totals-row"><span>Tổng tiền công May quần</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.may_quan.tongTien)}</span></div>
+            <div class="totals-row"><span>Tổng tiền công In / Thêu</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.in_theu.tongTien)}</span></div>
+            <div class="totals-row" style="background:#f8fafc"><span><b>Tổng công nợ chốt kỳ</b></span><span class="mono b">${formatMoneyVN(workshop.tongTienChot)}</span></div>
+            <div class="totals-row"><span>Trừ đã tạm ứng trong kỳ</span><span class="mono b" style="color:#0369a1">- ${formatMoneyVN(workshop.daTamUngTrongKy)}</span></div>
+          </div>
+          <div class="totals-row grand">
+            <span>THỰC TRẢ ${escapeHtml(period.ngayPhatLuongLabel.slice(0, 5))}</span>
+            <span class="mono">${formatMoneyVN(workshop.conPhaiTraNgay10)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sign-grid">
+        <div>
+          <div class="sign-role">Đại diện xưởng gia công</div>
+          <div class="sign-hint">(Ký, ghi rõ họ tên xác nhận số liệu)</div>
+          <div class="sign-space"></div>
+          <div class="sign-name">${escapeHtml(workshop.nguoiLienHe || workshop.tenXuong)}</div>
+        </div>
+        <div>
+          <div class="sign-role">Kế toán công nợ</div>
+          <div class="sign-hint">(Ký, ghi rõ họ tên lập bảng)</div>
+          <div class="sign-space"></div>
+          <div class="sign-name">Phòng Kế Toán</div>
+        </div>
+        <div>
+          <div class="sign-role">Giám đốc duyệt chi</div>
+          <div class="sign-hint">(Ký tên &amp; đóng dấu)</div>
+          <div class="sign-space"></div>
+          <div class="sign-name">${escapeHtml(COMPANY_INFO.nguoiDaiDien)}</div>
+        </div>
+      </div>
+
+      <div class="legal-footer">
+        <span>${escapeHtml(COMPANY_INFO.tenTiengViet)} · MST: ${escapeHtml(COMPANY_INFO.maSoThue)} · ĐT: ${escapeHtml(COMPANY_INFO.dienThoai)}</span>
+        <span>Chứng từ in tự động từ MIMIN ERP · Mã: ${escapeHtml(docCode)}</span>
+      </div>
+    </div>
   </div>
 </body>
 </html>`;
@@ -303,15 +838,14 @@ export function openWorkshopPayrollPrintWindow(
   period: PayrollPeriodInfo
 ): boolean {
   if (typeof window === "undefined") return false;
-  const html = buildWorkshopPayrollPrintHtml(workshop, period);
-  const win = window.open("", "_blank", "width=960,height=780");
+  const html = buildWorkshopPayrollPrintHtml(workshop, period, {
+    origin: window.location.origin,
+  });
+  const win = window.open("", "_blank", "width=980,height=840");
   if (!win) return false;
   win.document.open();
   win.document.write(html);
   win.document.close();
   win.focus();
-  setTimeout(() => {
-    try { win.print(); } catch {}
-  }, 250);
   return true;
 }
