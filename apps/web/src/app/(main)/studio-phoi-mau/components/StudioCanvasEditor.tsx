@@ -409,15 +409,15 @@ export function StudioCanvasEditor({
             ? {
                 backgroundImage:
                   "linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)",
-                backgroundSize: "20px 20px",
-                backgroundPosition: "0 0, 0 10px, 10px -10px, -10px 0px",
-                backgroundColor: "#f8fafc",
+                backgroundSize: "18px 18px",
+                backgroundPosition: "0 0, 0 9px, 9px -9px, -9px 0px",
+                backgroundColor: "#f1f5f9",
               }
             : { backgroundColor: "#ffffff" }
         }
       >
         <div
-          className="relative shadow-md rounded-lg overflow-hidden select-none"
+          className="relative rounded-lg overflow-hidden select-none drop-shadow-[0_6px_18px_rgba(15,23,42,0.14)]"
           style={{
             width: `${Math.round(zoom * 100)}%`,
             maxWidth: `${Math.round(width * zoom)}px`,

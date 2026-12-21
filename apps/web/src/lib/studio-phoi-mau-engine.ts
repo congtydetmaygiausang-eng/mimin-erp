@@ -50,8 +50,21 @@ export interface MagicSelectOptions {
   edgeBarrier?: number;
 }
 
+export type GarmentSubjectMode = "upper" | "lower" | "both";
+
 export interface AutoSegmentOptions {
   maxClusters?: number;
+  subjectMode?: GarmentSubjectMode;
+  subjectZones?: {
+    upperMask?: Uint8Array | null;
+    lowerMask?: Uint8Array | null;
+  };
+}
+
+export interface RefineSubjectMaskOptions {
+  minComponentRatio?: number;
+  fillMaxHoleRatio?: number;
+  feather?: boolean;
 }
 
 export interface RecolorOptions {
@@ -298,122 +311,19 @@ function clusterBorderSeeds(
   return clusters.slice(0, maxSeeds).map((c) => c.center);
 }
 
-export function removeBackgroundSmart(
-  rgba: Uint8ClampedArray,
-  width: number,
-  height: number,
-  options?: RemoveBackgroundOptions
-): Uint8Array {
-  const count = width * height;
-  const tolerance = clamp(options?.tolerance ?? 22, 4, 70);
-  const edgeSensitivity = clamp(options?.edgeSensitivity ?? 16, 4, 60);
-  const feather = options?.feather !== false;
+// ---------- 2. SMART BACKGROUND REMOVAL & GARMENT SUBJECT REFINEMENT ----------
 
-  const labBuf = buildLabBuffer(rgba, count);
-  const grad = computeSobelGradient(labBuf, width, height);
-  const seeds = clusterBorderSeeds(labBuf, width, height, 6);
-
-  // Preserve pre-existing transparent pixels if user uploaded a PNG cutout
-  const isBg = new Uint8Array(count);
-  const queue = new Int32Array(count);
-  let head = 0;
-  let tail = 0;
-
-  const minDistToSeeds = (idx: number): number => {
-    let best = Infinity;
-    for (let s = 0; s < seeds.length; s++) {
-      const d = labDistAt(labBuf, idx, seeds[s]);
-      if (d < best) best = d;
-    }
-    return best;
-  };
-
-  const trySeed = (x: number, y: number) => {
-    const idx = y * width + x;
-    if (isBg[idx]) return;
-    if (rgba[idx * 4 + 3] < 24 || minDistToSeeds(idx) <= tolerance * 1.15) {
-      isBg[idx] = 1;
-      queue[tail++] = idx;
-    }
-  };
-
-  for (let x = 0; x < width; x++) {
-    trySeed(x, 0);
-    trySeed(x, height - 1);
-  }
-  for (let y = 1; y < height - 1; y++) {
-    trySeed(0, y);
-    trySeed(width - 1, y);
-  }
-
-  const dx = [1, -1, 0, 0];
-  const dy = [0, 0, 1, -1];
-
-  while (head < tail) {
-    const curr = queue[head++];
-    const cx = curr % width;
-    const cy = (curr - cx) / width;
-
-    for (let d = 0; d < 4; d++) {
-      const nx = cx + dx[d];
-      const ny = cy + dy[d];
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-      const nIdx = ny * width + nx;
-      if (isBg[nIdx]) continue;
-
-      if (rgba[nIdx * 4 + 3] < 24) {
-        isBg[nIdx] = 1;
-        queue[tail++] = nIdx;
-        continue;
-      }
-
-      const seedDist = minDistToSeeds(nIdx);
-      const stepDist = labStepDist(labBuf, curr, nIdx);
-      const blockedByEdge = grad[nIdx] > edgeSensitivity && seedDist > tolerance * 0.48;
-
-      if (!blockedByEdge && (seedDist <= tolerance || (stepDist <= tolerance * 0.34 && seedDist <= tolerance * 1.25))) {
-        isBg[nIdx] = 1;
-        queue[tail++] = nIdx;
-      }
-    }
-  }
-
-  // Raw foreground mask (255 = fg, 0 = bg)
-  const raw = new Uint8Array(count);
-  for (let i = 0; i < count; i++) {
-    raw[i] = isBg[i] || rgba[i * 4 + 3] < 24 ? 0 : 255;
-  }
-
-  // 3x3 morphological cleanup to remove isolated specks
-  const cleaned = new Uint8Array(raw);
+function applyEdgeFeather(mask: Uint8Array, width: number, height: number): Uint8Array {
+  const feathered = new Uint8Array(mask);
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const idx = y * width + x;
-      let fgNeighbors = 0;
-      for (let ky = -1; ky <= 1; ky++) {
-        for (let kx = -1; kx <= 1; kx++) {
-          if (kx === 0 && ky === 0) continue;
-          if (raw[(y + ky) * width + (x + kx)] > 0) fgNeighbors++;
-        }
-      }
-      if (raw[idx] === 255 && fgNeighbors <= 2) cleaned[idx] = 0;
-      else if (raw[idx] === 0 && fgNeighbors >= 6) cleaned[idx] = 255;
-    }
-  }
-
-  if (!feather) return cleaned;
-
-  // 1px anti-aliased edge feathering
-  const feathered = new Uint8Array(cleaned);
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const idx = y * width + x;
-      if (cleaned[idx] === 0) continue;
+      if (mask[idx] === 0) continue;
       let bgAdj = 0;
       for (let ky = -1; ky <= 1; ky++) {
         for (let kx = -1; kx <= 1; kx++) {
           if (kx === 0 && ky === 0) continue;
-          if (cleaned[(y + ky) * width + (x + kx)] === 0) bgAdj++;
+          if (mask[(y + ky) * width + (x + kx)] === 0) bgAdj++;
         }
       }
       if (bgAdj >= 3) feathered[idx] = 175;
@@ -421,6 +331,443 @@ export function removeBackgroundSmart(
     }
   }
   return feathered;
+}
+
+/**
+ * Tinh lọc mặt nạ chủ thể Áo / Quần:
+ *  - Step A: Loại bỏ các mảnh vụn nhỏ ngoài rìa (< minComponentRatio so với mảnh lớn nhất)
+ *  - Step B: Lấp kín lỗ hổng bên trong áo/quần (logo, mạc cổ, thẻ tag...) <= fillMaxHoleRatio
+ *  - Step C: Làm mượt biên 1px khử răng cưa
+ */
+export function refineGarmentSubjectMask(
+  rawMask: Uint8Array,
+  width: number,
+  height: number,
+  options?: RefineSubjectMaskOptions
+): Uint8Array {
+  const count = width * height;
+  const minComponentRatio = clamp(options?.minComponentRatio ?? 0.12, 0.01, 0.9);
+  const fillMaxHoleRatio = clamp(options?.fillMaxHoleRatio ?? 0.08, 0, 0.5);
+  const feather = options?.feather !== false;
+
+  const bin = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    bin[i] = rawMask[i] >= 128 ? 1 : 0;
+  }
+
+  // Step A: 4-connected component labeling on foreground
+  const labels = new Int32Array(count);
+  const compSizes: number[] = [0];
+  const queue = new Int32Array(count);
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+  let nextLabel = 1;
+  let maxSize = 0;
+
+  for (let i = 0; i < count; i++) {
+    if (bin[i] === 0 || labels[i] !== 0) continue;
+    const lbl = nextLabel++;
+    let head = 0;
+    let tail = 0;
+    labels[i] = lbl;
+    queue[tail++] = i;
+    while (head < tail) {
+      const curr = queue[head++];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx[d];
+        const ny = cy + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (bin[nIdx] === 1 && labels[nIdx] === 0) {
+          labels[nIdx] = lbl;
+          queue[tail++] = nIdx;
+        }
+      }
+    }
+    compSizes.push(tail);
+    if (tail > maxSize) maxSize = tail;
+  }
+
+  const kept = new Uint8Array(count);
+  let keptTotal = 0;
+  const keepThreshold = Math.max(1, maxSize * minComponentRatio);
+  for (let i = 0; i < count; i++) {
+    const lbl = labels[i];
+    if (lbl > 0 && compSizes[lbl] >= keepThreshold) {
+      kept[i] = 255;
+      keptTotal++;
+    }
+  }
+
+  if (keptTotal === 0) return kept;
+
+  // Step B: Fill enclosed interior holes (logos, collar tags, hangtags)
+  if (fillMaxHoleRatio > 0) {
+    const bgVisited = new Uint8Array(count);
+    let head = 0;
+    let tail = 0;
+    const pushBorder = (x: number, y: number) => {
+      const idx = y * width + x;
+      if (kept[idx] === 0 && bgVisited[idx] === 0) {
+        bgVisited[idx] = 1;
+        queue[tail++] = idx;
+      }
+    };
+    for (let x = 0; x < width; x++) {
+      pushBorder(x, 0);
+      pushBorder(x, height - 1);
+    }
+    for (let y = 1; y < height - 1; y++) {
+      pushBorder(0, y);
+      pushBorder(width - 1, y);
+    }
+    while (head < tail) {
+      const curr = queue[head++];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx[d];
+        const ny = cy + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (kept[nIdx] === 0 && bgVisited[nIdx] === 0) {
+          bgVisited[nIdx] = 1;
+          queue[tail++] = nIdx;
+        }
+      }
+    }
+
+    const maxHoleArea = keptTotal * fillMaxHoleRatio;
+    const holeLabels = new Int32Array(count);
+    const holePixels: number[][] = [];
+    for (let i = 0; i < count; i++) {
+      if (kept[i] !== 0 || bgVisited[i] !== 0 || holeLabels[i] !== 0) continue;
+      const hLbl = holePixels.length + 1;
+      const list: number[] = [];
+      let hHead = 0;
+      let hTail = 0;
+      holeLabels[i] = hLbl;
+      queue[hTail++] = i;
+      while (hHead < hTail) {
+        const curr = queue[hHead++];
+        list.push(curr);
+        const cx = curr % width;
+        const cy = (curr - cx) / width;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + dx[d];
+          const ny = cy + dy[d];
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const nIdx = ny * width + nx;
+          if (kept[nIdx] === 0 && bgVisited[nIdx] === 0 && holeLabels[nIdx] === 0) {
+            holeLabels[nIdx] = hLbl;
+            queue[hTail++] = nIdx;
+          }
+        }
+      }
+      holePixels.push(list);
+    }
+
+    for (const list of holePixels) {
+      if (list.length <= maxHoleArea) {
+        for (let k = 0; k < list.length; k++) {
+          kept[list[k]] = 255;
+        }
+      }
+    }
+  }
+
+  return feather ? applyEdgeFeather(kept, width, height) : kept;
+}
+
+function sampleCenterLab(
+  labBuf: Float32Array,
+  width: number,
+  height: number
+): [number, number, number] {
+  const x0 = Math.floor(width * 0.32);
+  const x1 = Math.max(x0 + 1, Math.floor(width * 0.68));
+  const y0 = Math.floor(height * 0.28);
+  const y1 = Math.max(y0 + 1, Math.floor(height * 0.68));
+  const stepX = Math.max(1, Math.floor((x1 - x0) / 14));
+  const stepY = Math.max(1, Math.floor((y1 - y0) / 14));
+
+  const Ls: number[] = [];
+  const As: number[] = [];
+  const Bs: number[] = [];
+  for (let y = y0; y < y1; y += stepY) {
+    for (let x = x0; x < x1; x += stepX) {
+      const o = (y * width + x) * 3;
+      Ls.push(labBuf[o]);
+      As.push(labBuf[o + 1]);
+      Bs.push(labBuf[o + 2]);
+    }
+  }
+  if (Ls.length === 0) return [90, 0, 0];
+  Ls.sort((a, b) => a - b);
+  As.sort((a, b) => a - b);
+  Bs.sort((a, b) => a - b);
+  const mid = Math.floor(Ls.length / 2);
+  return [Ls[mid], As[mid], Bs[mid]];
+}
+
+function filterCentralDominantComponents(
+  cleaned: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const count = width * height;
+  const labels = new Int32Array(count);
+  const queue = new Int32Array(count);
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+
+  const cx0 = Math.floor(width * 0.14);
+  const cx1 = Math.ceil(width * 0.86);
+  const cy0 = Math.floor(height * 0.1);
+  const cy1 = Math.ceil(height * 0.9);
+
+  interface CompInfo {
+    lbl: number;
+    size: number;
+    centerCount: number;
+    touchesCorner: boolean;
+    score: number;
+  }
+  const comps: CompInfo[] = [];
+  let nextLbl = 1;
+
+  for (let i = 0; i < count; i++) {
+    if (cleaned[i] === 0 || labels[i] !== 0) continue;
+    const lbl = nextLbl++;
+    let head = 0;
+    let tail = 0;
+    let centerCount = 0;
+    let touchesCorner = false;
+    labels[i] = lbl;
+    queue[tail++] = i;
+
+    while (head < tail) {
+      const curr = queue[head++];
+      const x = curr % width;
+      const y = (curr - x) / width;
+      if (x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1) centerCount++;
+      if ((x < 3 || x >= width - 3) && (y < 3 || y >= height - 3)) touchesCorner = true;
+
+      for (let d = 0; d < 4; d++) {
+        const nx = x + dx[d];
+        const ny = y + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (cleaned[nIdx] > 0 && labels[nIdx] === 0) {
+          labels[nIdx] = lbl;
+          queue[tail++] = nIdx;
+        }
+      }
+    }
+
+    const centerRatio = centerCount / Math.max(1, tail);
+    // Heavily penalize corner props (amps, laptops, edge plants) that sit outside the central garment frame
+    let score = centerCount;
+    if (touchesCorner) score *= 0.2;
+    if (centerRatio < 0.35) score *= 0.25;
+    comps.push({ lbl, size: tail, centerCount, touchesCorner, score });
+  }
+
+  if (comps.length === 0) return new Uint8Array(count);
+
+  comps.sort((a, b) => b.score - a.score);
+  const dominant = comps[0];
+  const keepLbls = new Set<number>([dominant.lbl]);
+
+  // Also keep a second large central garment piece (e.g. separate pants in a 2-piece set)
+  for (let k = 1; k < comps.length; k++) {
+    const c = comps[k];
+    const centerRatio = c.centerCount / Math.max(1, c.size);
+    if (!c.touchesCorner && centerRatio >= 0.5 && c.size >= dominant.size * 0.2) {
+      keepLbls.add(c.lbl);
+    }
+  }
+
+  const out = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    if (keepLbls.has(labels[i])) out[i] = 255;
+  }
+  return out;
+}
+
+function buildCentralEllipseFallback(width: number, height: number): Uint8Array {
+  const out = new Uint8Array(width * height);
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const rx = Math.max(1, width * 0.34);
+  const ry = Math.max(1, height * 0.4);
+  for (let y = 0; y < height; y++) {
+    const dy = (y - cy) / ry;
+    for (let x = 0; x < width; x++) {
+      const dx = (x - cx) / rx;
+      if (dx * dx + dy * dy <= 1) {
+        out[y * width + x] = 255;
+      }
+    }
+  }
+  return out;
+}
+
+export function removeBackgroundSmart(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options?: RemoveBackgroundOptions
+): Uint8Array {
+  const count = width * height;
+  const baseTolerance = clamp(options?.tolerance ?? 22, 4, 70);
+  const baseEdgeSens = clamp(options?.edgeSensitivity ?? 16, 4, 60);
+  const feather = options?.feather !== false;
+
+  const labBuf = buildLabBuffer(rgba, count);
+  const grad = computeSobelGradient(labBuf, width, height);
+  const seeds = clusterBorderSeeds(labBuf, width, height, 6);
+  const centerLab = sampleCenterLab(labBuf, width, height);
+
+  const runBorderBgFlood = (tol: number, edgeSens: number): Uint8Array => {
+    const isBg = new Uint8Array(count);
+    const queue = new Int32Array(count);
+    let head = 0;
+    let tail = 0;
+
+    // Detect when border background is similar to central shirt (e.g. white shirt on light-gray sofa)
+    const minDistToSeeds = (idx: number): { dist: number; nearCenter: boolean } => {
+      let best = Infinity;
+      let bestSeed = seeds[0];
+      for (let s = 0; s < seeds.length; s++) {
+        const d = labDistAt(labBuf, idx, seeds[s]);
+        if (d < best) {
+          best = d;
+          bestSeed = seeds[s];
+        }
+      }
+      return {
+        dist: best,
+        nearCenter: deltaE76(bestSeed, centerLab) < 22,
+      };
+    };
+
+    const trySeed = (x: number, y: number) => {
+      const idx = y * width + x;
+      if (isBg[idx]) return;
+      const info = minDistToSeeds(idx);
+      const seedTol = info.nearCenter ? tol * 0.8 : tol * 1.15;
+      if (rgba[idx * 4 + 3] < 24 || info.dist <= seedTol) {
+        isBg[idx] = 1;
+        queue[tail++] = idx;
+      }
+    };
+
+    for (let x = 0; x < width; x++) {
+      trySeed(x, 0);
+      trySeed(x, height - 1);
+    }
+    for (let y = 1; y < height - 1; y++) {
+      trySeed(0, y);
+      trySeed(width - 1, y);
+    }
+
+    const dx = [1, -1, 0, 0];
+    const dy = [0, 0, 1, -1];
+
+    while (head < tail) {
+      const curr = queue[head++];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx[d];
+        const ny = cy + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (isBg[nIdx]) continue;
+
+        if (rgba[nIdx * 4 + 3] < 24) {
+          isBg[nIdx] = 1;
+          queue[tail++] = nIdx;
+          continue;
+        }
+
+        const { dist: seedDist, nearCenter } = minDistToSeeds(nIdx);
+        const stepDist = labStepDist(labBuf, curr, nIdx);
+        const effectiveEdge = nearCenter ? edgeSens * 0.55 : edgeSens;
+        const effectiveTol = nearCenter ? tol * 0.72 : tol;
+        const blockedByEdge =
+          grad[nIdx] > effectiveEdge && seedDist > effectiveTol * 0.35;
+
+        const inCenterBox =
+          nx > width * 0.25 &&
+          nx < width * 0.75 &&
+          ny > height * 0.2 &&
+          ny < height * 0.8;
+        const centerGuard =
+          nearCenter && inCenterBox && seedDist > effectiveTol * 0.55;
+
+        if (
+          !blockedByEdge &&
+          !centerGuard &&
+          (seedDist <= effectiveTol ||
+            (!nearCenter && stepDist <= tol * 0.34 && seedDist <= tol * 1.25))
+        ) {
+          isBg[nIdx] = 1;
+          queue[tail++] = nIdx;
+        }
+      }
+    }
+
+    const raw = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      raw[i] = isBg[i] || rgba[i * 4 + 3] < 24 ? 0 : 255;
+    }
+
+    // 3x3 morphological cleanup
+    const cleaned = new Uint8Array(raw);
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const idx = y * width + x;
+        let fgNeighbors = 0;
+        for (let ky = -1; ky <= 1; ky++) {
+          for (let kx = -1; kx <= 1; kx++) {
+            if (kx === 0 && ky === 0) continue;
+            if (raw[(y + ky) * width + (x + kx)] > 0) fgNeighbors++;
+          }
+        }
+        if (raw[idx] === 255 && fgNeighbors <= 2) cleaned[idx] = 0;
+        else if (raw[idx] === 0 && fgNeighbors >= 6) cleaned[idx] = 255;
+      }
+    }
+
+    return filterCentralDominantComponents(cleaned, width, height);
+  };
+
+  const countFg = (m: Uint8Array): number => {
+    let n = 0;
+    for (let i = 0; i < m.length; i++) if (m[i] >= 128) n++;
+    return n;
+  };
+
+  let kept = runBorderBgFlood(baseTolerance, baseEdgeSens);
+
+  // Coverage sanity guard: never wipe out a light garment completely
+  if (countFg(kept) < count * 0.06) {
+    kept = runBorderBgFlood(Math.max(4, baseTolerance * 0.5), Math.max(4, baseEdgeSens * 0.65));
+  }
+  if (countFg(kept) < count * 0.06) {
+    kept = buildCentralEllipseFallback(width, height);
+  }
+
+  return refineGarmentSubjectMask(kept, width, height, {
+    minComponentRatio: 0.12,
+    fillMaxHoleRatio: 0.08,
+    feather,
+  });
 }
 
 export function refineBackgroundFlood(
@@ -633,9 +980,16 @@ function classifyLayerMeta(
   fgTotal: number,
   bbox: { minX: number; maxX: number; minY: number; maxY: number },
   isLargest: boolean,
-  accentCounter: number
+  accentCounter: number,
+  subjectMode: GarmentSubjectMode = "upper"
 ): { name: string; role: GarmentLayerRole; locked: boolean } {
   if (isLargest) {
+    if (subjectMode === "lower") {
+      return { name: "Quần (Vải chính)", role: "body", locked: false };
+    }
+    if (subjectMode === "both") {
+      return { name: "Thân & Tay Áo (Vải chính)", role: "body", locked: false };
+    }
     return { name: "Thân & Tay (Vải chính)", role: "body", locked: false };
   }
 
@@ -647,13 +1001,13 @@ function classifyLayerMeta(
   const relW = (stats.maxX - stats.minX) / bw;
   const relH = (stats.maxY - stats.minY) / bh;
 
-  if (cyNorm < 0.24 && cxNorm > 0.3 && cxNorm < 0.7 && relW < 0.48 && areaRatio < 0.16) {
+  if (subjectMode !== "lower" && cyNorm < 0.24 && cxNorm > 0.3 && cxNorm < 0.7 && relW < 0.48 && areaRatio < 0.16) {
     return { name: "Bo cổ", role: "collar", locked: false };
   }
   if (areaRatio < 0.035 && cyNorm > 0.16 && cyNorm < 0.55 && relW < 0.28 && relH < 0.28) {
     return { name: "Logo / Chi tiết", role: "logo", locked: true };
   }
-  if (cyNorm < 0.46 && (cxNorm <= 0.36 || cxNorm >= 0.64 || relW > 0.58) && areaRatio < 0.22) {
+  if (subjectMode !== "lower" && cyNorm < 0.46 && (cxNorm <= 0.36 || cxNorm >= 0.64 || relW > 0.58) && areaRatio < 0.22) {
     return { name: "Sọc vai / Tay", role: "stripe", locked: false };
   }
   return { name: `Phối màu #${accentCounter}`, role: "trim", locked: false };
@@ -668,6 +1022,68 @@ export function autoDetectGarmentLayers(
 ): { layers: GarmentLayer[]; layerMap: Int16Array } {
   const count = width * height;
   const maxClusters = clamp(options?.maxClusters ?? 5, 2, 6);
+  const subjectMode: GarmentSubjectMode = options?.subjectMode ?? "upper";
+  const upperZone = options?.subjectZones?.upperMask ?? null;
+  const lowerZone = options?.subjectZones?.lowerMask ?? null;
+
+  // When focusing on a 2-piece set (Áo + Quần) with separate AI zone masks,
+  // cluster the shirt normally and keep pants as its own dedicated fabric layer.
+  if (subjectMode === "both" && upperZone && lowerZone) {
+    let fgTotal = 0;
+    let upperCount = 0;
+    let lowerOnlyCount = 0;
+    for (let i = 0; i < count; i++) {
+      if (fgMask[i] < 40) continue;
+      fgTotal++;
+      if (upperZone[i] >= 128) upperCount++;
+      else if (lowerZone[i] >= 128) lowerOnlyCount++;
+    }
+    if (fgTotal > 0 && upperCount >= fgTotal * 0.04 && lowerOnlyCount >= fgTotal * 0.04) {
+      const upperFg = new Uint8Array(count);
+      for (let i = 0; i < count; i++) {
+        if (fgMask[i] >= 40 && upperZone[i] >= 128) upperFg[i] = fgMask[i];
+      }
+      const shirtResult = autoDetectGarmentLayers(rgba, upperFg, width, height, {
+        maxClusters: Math.max(2, maxClusters - 1),
+        subjectMode: "both",
+      });
+      const pantsLayerIdx = shirtResult.layers.length;
+      const combinedMap = new Int16Array(shirtResult.layerMap);
+      let sL = 0;
+      let sA = 0;
+      let sB = 0;
+      let pCount = 0;
+      for (let i = 0; i < count; i++) {
+        if (fgMask[i] >= 40 && lowerZone[i] >= 128 && upperZone[i] < 128) {
+          combinedMap[i] = pantsLayerIdx;
+          const o = i * 4;
+          const [L, a, b] = rgbToLab(rgba[o], rgba[o + 1], rgba[o + 2]);
+          sL += L;
+          sA += a;
+          sB += b;
+          pCount++;
+        }
+      }
+      const avgLab: [number, number, number] =
+        pCount > 0 ? [sL / pCount, sA / pCount, sB / pCount] : [50, 0, 0];
+      const [pr, pg, pb] = labToRgb(avgLab[0], avgLab[1], avgLab[2]);
+      const pantsLayer: GarmentLayer = {
+        id: "layer-pants",
+        name: "Quần (Vải quần)",
+        role: "trim",
+        locked: false,
+        visible: true,
+        previewColor: rgbToHex(pr, pg, pb),
+        originalLab: avgLab,
+        pixelCount: pCount,
+      };
+      return {
+        layers: [...shirtResult.layers, pantsLayer],
+        layerMap: combinedMap,
+      };
+    }
+  }
+
   const labBuf = buildLabBuffer(rgba, count);
 
   const fgIndices: number[] = [];
@@ -909,7 +1325,7 @@ export function autoDetectGarmentLayers(
       st.sumB / Math.max(1, st.count),
     ];
     const [pr, pg, pb] = labToRgb(avgLab[0], avgLab[1], avgLab[2]);
-    const meta = classifyLayerMeta(st, totalFg, bbox, newIdx === 0, accentCounter);
+    const meta = classifyLayerMeta(st, totalFg, bbox, newIdx === 0, accentCounter, subjectMode);
     if (meta.role === "trim") accentCounter++;
     let displayName = meta.name;
     if (usedNames.has(displayName)) {

@@ -57,11 +57,18 @@ import {
   recolorGarment25D,
   recountLayerPixels,
   refineBackgroundFlood,
+  refineGarmentSubjectMask,
   removeBackgroundSmart,
   type ColorwaySlot,
   type FabricWeaveType,
   type GarmentLayer,
 } from "@/lib/studio-phoi-mau-engine";
+import {
+  composeSubjectMaskFromAI,
+  segmentGarmentWithAI,
+  type GarmentAiParseResult,
+  type GarmentSubjectMode,
+} from "@/lib/garment-ai-segmenter";
 import {
   StudioCanvasEditor,
   type StudioToolMode,
@@ -243,10 +250,18 @@ export default function StudioPhoiMauPage() {
   const [processing, setProcessing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Segmentation tuning
+  // Segmentation tuning & AI garment subject parser
   const [removeBgEnabled, setRemoveBgEnabled] = useState(true);
+  const [useAiSubject, setUseAiSubject] = useState(true);
+  const [subjectMode, setSubjectMode] = useState<GarmentSubjectMode>("upper");
   const [bgTolerance, setBgTolerance] = useState(22);
   const [maxClusters, setMaxClusters] = useState(4);
+  const [aiParseResult, setAiParseResult] = useState<GarmentAiParseResult | null>(null);
+  const [aiStatus, setAiStatus] = useState<{
+    state: "idle" | "loading" | "ready" | "fallback";
+    progress: number;
+    message: string;
+  }>({ state: "idle", progress: 0, message: "" });
 
   // Editor tool state
   const [activeTool, setActiveTool] = useState<StudioToolMode>("wand");
@@ -382,24 +397,30 @@ export default function StudioPhoiMauPage() {
     setLayers(next.layers);
   };
 
-  const runSegmentationPipeline = useCallback(
+  const applySubjectMaskAndLayers = useCallback(
     (
       rgba: Uint8ClampedArray,
       width: number,
       height: number,
-      doRemoveBg: boolean,
-      tol: number,
-      clusters: number
+      rawMask: Uint8Array,
+      mode: GarmentSubjectMode,
+      clusters: number,
+      zones?: { upperMask?: Uint8Array | null; lowerMask?: Uint8Array | null },
+      doRefine = true
     ) => {
-      const nextFg = doRemoveBg
-        ? removeBackgroundSmart(rgba, width, height, { tolerance: tol, feather: true })
-        : new Uint8Array(width * height).fill(255);
+      const nextFg = doRefine
+        ? refineGarmentSubjectMask(rawMask, width, height, {
+            minComponentRatio: mode === "both" ? 0.14 : 0.18,
+            fillMaxHoleRatio: 0.08,
+            feather: true,
+          })
+        : rawMask;
       const { layers: detected, layerMap: nextMap } = autoDetectGarmentLayers(
         rgba,
         nextFg,
         width,
         height,
-        { maxClusters: clusters }
+        { maxClusters: clusters, subjectMode: mode, subjectZones: zones }
       );
       setFgMask(nextFg);
       setLayerMap(nextMap);
@@ -411,6 +432,98 @@ export default function StudioPhoiMauPage() {
     []
   );
 
+  const runSegmentationPipeline = useCallback(
+    async (
+      rgba: Uint8ClampedArray,
+      dataUrl: string,
+      width: number,
+      height: number,
+      opts: {
+        doRemoveBg: boolean;
+        useAi: boolean;
+        mode: GarmentSubjectMode;
+        tol: number;
+        clusters: number;
+        reuseAi?: GarmentAiParseResult | null;
+      }
+    ) => {
+      if (!opts.doRemoveBg) {
+        const full = new Uint8Array(width * height).fill(255);
+        applySubjectMaskAndLayers(rgba, width, height, full, opts.mode, opts.clusters, undefined, false);
+        setAiStatus({ state: "idle", progress: 0, message: "" });
+        return;
+      }
+
+      if (opts.useAi) {
+        try {
+          let parsed = opts.reuseAi ?? null;
+          if (!parsed || parsed.width !== width || parsed.height !== height) {
+            setAiStatus({
+              state: "loading",
+              progress: 10,
+              message: "Đang khởi tạo AI nhận diện đúng Áo / Quần...",
+            });
+            parsed = await segmentGarmentWithAI(dataUrl, width, height, (pct, statusText) => {
+              setAiStatus({ state: "loading", progress: pct, message: statusText });
+            });
+            setAiParseResult(parsed);
+          }
+
+          const composed = composeSubjectMaskFromAI(parsed, opts.mode);
+          if (composed.coveragePct >= 2) {
+            applySubjectMaskAndLayers(
+              rgba,
+              width,
+              height,
+              composed.mask,
+              opts.mode,
+              opts.clusters,
+              { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
+              true
+            );
+            const labelText =
+              opts.mode === "both"
+                ? "Cả bộ Áo + Quần"
+                : opts.mode === "lower"
+                  ? composed.usedFallbackLabel
+                    ? "Áo (không thấy quần)"
+                    : "Chỉ Quần"
+                  : composed.usedFallbackLabel
+                    ? "Quần (không thấy áo)"
+                    : "Chỉ Áo";
+            setAiStatus({
+              state: "ready",
+              progress: 100,
+              message: `AI SegFormer · Đã tách đúng chủ thể: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
+            });
+            return;
+          }
+          setAiStatus({
+            state: "fallback",
+            progress: 100,
+            message: "AI không thấy rõ quần/áo — chuyển sang bộ lọc tách nền trung tâm.",
+          });
+        } catch (err: unknown) {
+          console.warn("[StudioPhoiMau] AI segmenter unavailable, falling back:", err);
+          setAiStatus({
+            state: "fallback",
+            progress: 100,
+            message: "Không tải được AI (offline/mạng chặn) — đang dùng bộ lọc tách nền trung tâm.",
+          });
+        }
+      } else {
+        setAiStatus({ state: "idle", progress: 0, message: "" });
+      }
+
+      const fallbackFg = removeBackgroundSmart(rgba, width, height, {
+        tolerance: opts.tol,
+        feather: true,
+      });
+      applySubjectMaskAndLayers(rgba, width, height, fallbackFg, opts.mode, opts.clusters, undefined, false);
+    },
+    [applySubjectMaskAndLayers]
+  );
+
   const handleLoadFile = useCallback(
     async (file: File) => {
       if (!file.type.startsWith("image/")) {
@@ -418,30 +531,31 @@ export default function StudioPhoiMauPage() {
         return;
       }
       setProcessing(true);
+      setAiParseResult(null);
       try {
         const loaded = await readImageToRgba(file);
         setSourceRgba(loaded.rgba);
         setSourceDataUrl(loaded.dataUrl);
         setImgSize({ width: loaded.width, height: loaded.height });
         setShowOriginal(false);
-        runSegmentationPipeline(
-          loaded.rgba,
-          loaded.width,
-          loaded.height,
-          removeBgEnabled,
-          bgTolerance,
-          maxClusters
-        );
+        await runSegmentationPipeline(loaded.rgba, loaded.dataUrl, loaded.width, loaded.height, {
+          doRemoveBg: removeBgEnabled,
+          useAi: useAiSubject,
+          mode: subjectMode,
+          tol: bgTolerance,
+          clusters: maxClusters,
+          reuseAi: null,
+        });
         const autoName = file.name.replace(/\.[^.]+$/, "");
         setTemplateName(autoName.slice(0, 32));
-        toast.success("Đã tách nền & phân lớp chi tiết tự động!");
+        toast.success("Đã tách đúng chủ thể & phân lớp chi tiết!");
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Không thể xử lý ảnh.");
       } finally {
         setProcessing(false);
       }
     },
-    [removeBgEnabled, bgTolerance, maxClusters, runSegmentationPipeline]
+    [removeBgEnabled, useAiSubject, subjectMode, bgTolerance, maxClusters, runSegmentationPipeline]
   );
 
   // Support Ctrl+V image paste directly on the page
@@ -470,21 +584,63 @@ export default function StudioPhoiMauPage() {
     if (f) void handleLoadFile(f);
   };
 
-  const handleRerunSegment = () => {
+  const handleRerunSegment = async () => {
     if (!sourceRgba || imgSize.width === 0) return;
     setProcessing(true);
-    setTimeout(() => {
-      runSegmentationPipeline(
-        sourceRgba,
-        imgSize.width,
-        imgSize.height,
-        removeBgEnabled,
-        bgTolerance,
-        maxClusters
-      );
+    try {
+      await runSegmentationPipeline(sourceRgba, sourceDataUrl, imgSize.width, imgSize.height, {
+        doRemoveBg: removeBgEnabled,
+        useAi: useAiSubject,
+        mode: subjectMode,
+        tol: bgTolerance,
+        clusters: maxClusters,
+        reuseAi: aiParseResult,
+      });
+      toast.success("Đã chạy lại tách đúng chủ thể & phân lớp!");
+    } finally {
       setProcessing(false);
-      toast.success("Đã chạy lại tách nền & phân lớp!");
-    }, 10);
+    }
+  };
+
+  const handleSubjectModeChange = async (nextMode: GarmentSubjectMode) => {
+    setSubjectMode(nextMode);
+    if (!sourceRgba || imgSize.width === 0 || !removeBgEnabled) return;
+    if (useAiSubject && aiParseResult && aiParseResult.width === imgSize.width && aiParseResult.height === imgSize.height) {
+      const composed = composeSubjectMaskFromAI(aiParseResult, nextMode);
+      if (composed.coveragePct >= 2) {
+        applySubjectMaskAndLayers(
+          sourceRgba,
+          imgSize.width,
+          imgSize.height,
+          composed.mask,
+          nextMode,
+          maxClusters,
+          { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
+          true
+        );
+        const labelText =
+          nextMode === "both" ? "Cả bộ Áo + Quần" : nextMode === "lower" ? "Chỉ Quần" : "Chỉ Áo";
+        setAiStatus({
+          state: "ready",
+          progress: 100,
+          message: `AI SegFormer · Đã chuyển nhanh sang: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
+        });
+        return;
+      }
+    }
+    setProcessing(true);
+    try {
+      await runSegmentationPipeline(sourceRgba, sourceDataUrl, imgSize.width, imgSize.height, {
+        doRemoveBg: removeBgEnabled,
+        useAi: useAiSubject,
+        mode: nextMode,
+        tol: bgTolerance,
+        clusters: maxClusters,
+        reuseAi: aiParseResult,
+      });
+    } finally {
+      setProcessing(false);
+    }
   };
 
   // Interactive canvas actions
@@ -710,7 +866,8 @@ export default function StudioPhoiMauPage() {
         shadingStrength,
         weave,
         weaveIntensity,
-        backgroundHex: exportBg === "white" ? "#FFFFFF" : null,
+        // Keep transparent on the interactive editor canvas so white shirts always stand out clearly
+        backgroundHex: null,
       }
     );
   }, [
@@ -724,7 +881,6 @@ export default function StudioPhoiMauPage() {
     shadingStrength,
     weave,
     weaveIntensity,
-    exportBg,
     resolveAssignmentHex,
   ]);
 
@@ -1026,9 +1182,60 @@ export default function StudioPhoiMauPage() {
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 sm:gap-4 items-start">
             {/* LEFT: Interactive Canvas Editor */}
             <div className="xl:col-span-7 space-y-3 min-w-0">
-              {/* Auto-Segmentation Bar */}
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2.5">
+              {/* Auto-Segmentation Bar + Garment Subject Focus Selector */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-black uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
+                      Chủ thể tập trung:
+                    </span>
+                    {([
+                      { key: "upper", label: "Chỉ Áo" },
+                      { key: "lower", label: "Chỉ Quần" },
+                      { key: "both", label: "Cả bộ (Áo + Quần)" },
+                    ] as { key: GarmentSubjectMode; label: string }[]).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        disabled={processing}
+                        onClick={() => void handleSubjectModeChange(opt.key)}
+                        className={`px-3 py-1.5 rounded-xl font-bold border transition cursor-pointer disabled:opacity-60 ${
+                          subjectMode === opt.key
+                            ? "bg-teal-700 text-white border-teal-700 shadow-xs"
+                            : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleRerunSegment()}
+                      disabled={processing}
+                      className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                    >
+                      {processing ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>Tách lại tự động</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Đổi ảnh</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1040,6 +1247,18 @@ export default function StudioPhoiMauPage() {
                   </label>
 
                   {removeBgEnabled && (
+                    <label className="inline-flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useAiSubject}
+                        onChange={(e) => setUseAiSubject(e.target.checked)}
+                        className="rounded accent-indigo-600"
+                      />
+                      <span>AI nhận diện Áo/Quần</span>
+                    </label>
+                  )}
+
+                  {removeBgEnabled && !useAiSubject && (
                     <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                       <span>Ngưỡng nền:</span>
                       <input
@@ -1054,7 +1273,7 @@ export default function StudioPhoiMauPage() {
                     </label>
                   )}
 
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 ml-auto">
                     <span>Số cụm:</span>
                     <select
                       value={maxClusters}
@@ -1070,25 +1289,32 @@ export default function StudioPhoiMauPage() {
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleRerunSegment}
-                    disabled={processing}
-                    className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                {aiStatus.state !== "idle" && (
+                  <div
+                    className={`rounded-xl px-2.5 py-1.5 text-[11px] font-semibold border ${
+                      aiStatus.state === "loading"
+                        ? "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-200 dark:border-indigo-800"
+                        : aiStatus.state === "ready"
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800"
+                          : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800"
+                    }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Tách lại tự động</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Đổi ảnh</span>
-                  </button>
-                </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{aiStatus.message}</span>
+                      {aiStatus.state === "loading" && (
+                        <span className="font-mono font-bold shrink-0">{aiStatus.progress}%</span>
+                      )}
+                    </div>
+                    {aiStatus.state === "loading" && (
+                      <div className="h-1.5 bg-indigo-200/70 rounded-full overflow-hidden mt-1">
+                        <div
+                          className="h-full bg-indigo-600 transition-all duration-300"
+                          style={{ width: `${Math.max(5, aiStatus.progress)}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <StudioCanvasEditor
@@ -1111,7 +1337,7 @@ export default function StudioPhoiMauPage() {
                 onShowOriginalChange={setShowOriginal}
                 showLayerOutline={showLayerOutline}
                 onShowLayerOutlineChange={setShowLayerOutline}
-                transparentPreview={exportBg === "transparent"}
+                transparentPreview={true}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}
                 onUndo={handleUndo}
