@@ -3652,6 +3652,17 @@ function LoVaiDoiNhapKhoTab({
   const findMatchingVai = (mauNhuom?: string | null) => {
     const clean = String(mauNhuom || "").trim().toLowerCase();
     if (!clean) return null;
+    const aliasSkuMap: Record<string, string> = {
+      "đò đô - bm45": "VAI-34",
+      "đỏ đô - bm45": "VAI-34",
+      "đen 01": "VAI-14",
+      "xanh đen 02": "VAI-15",
+    };
+    const aliasSku = aliasSkuMap[clean];
+    if (aliasSku) {
+      const hitAlias = inventory.find((v) => v.maVT === aliasSku);
+      if (hitAlias) return hitAlias;
+    }
     return inventory.find((v) => {
       const ms = String(v.mauSac || "").trim().toLowerCase();
       const tv = String(v.tenVT || "").trim().toLowerCase();
