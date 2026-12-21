@@ -1,7 +1,9 @@
 import * as XLSX from "xlsx";
 import { COMPANY_INFO } from "./company-info";
 import {
+  ADJUSTMENT_CATEGORY_LABELS,
   GIA_CONG_STAGE_LABELS,
+  type BrandScope,
   type GiaCongOrderLineItem,
   type MonthlyOutsourceReconciliationResult,
   type PayrollPeriodInfo,
@@ -100,9 +102,29 @@ export function numberToVietnameseWords(amount: number): string {
   return `${isNegative ? "Âm " : ""}${capitalized} đồng`;
 }
 
+function getBrandScopeShortLabel(brandScope?: BrandScope): string {
+  if (brandScope === "manpj") return "MAN PJ (TÁCH RIÊNG)";
+  if (brandScope === "all") return "TỔNG HỢP 2 HÃNG";
+  return "POLOMIMIN";
+}
+
+function getBrandScopeFileSlug(brandScope?: BrandScope): string {
+  if (brandScope === "manpj") return "manpj";
+  if (brandScope === "all") return "tat-ca";
+  return "polomimin";
+}
+
+function formatLineBrandTag(line: GiaCongOrderLineItem): string {
+  if (line.thuongHieuNormalized === "ManPJ") {
+    return line.coCheManPJ === "chi-ho-thu-lai" ? "Man PJ · Chi hộ" : "Man PJ · Tự chi";
+  }
+  return "Polomimin";
+}
+
 function lineToExcelRow(line: GiaCongOrderLineItem, statusLabel: string) {
   return {
     "Trạng thái": statusLabel,
+    "Thương hiệu": formatLineBrandTag(line),
     "Mã xưởng": line.maXuong,
     "Tên xưởng": line.tenXuong,
     "Mã lệnh cắt": line.lenhCatId,
@@ -112,24 +134,28 @@ function lineToExcelRow(line: GiaCongOrderLineItem, statusLabel: string) {
     "Chi tiết khâu": line.tenCongDoan,
     "Ngày tạo lệnh": formatDateVN(line.ngayTaoLenh),
     "Ngày về kho / Đóng gói": formatDateVN(line.ngayDongGoiNhapKho),
-    "Số lượng SP": line.soLuong,
+    "SL cắt thực tế": line.slCatThucTe,
+    "SL tính công": line.soLuong,
+    "SL đóng gói NK": line.slDongGoiNK,
+    "SL lỗi": line.slLoi,
     "Đơn giá (đ)": line.donGia,
     "Thành tiền (đ)": line.thanhTien,
-    "Cảnh báo": line.thieuDonGia ? "Thiếu đơn giá (= 0đ)" : "",
+    "Cảnh báo": line.auditNotes.join(" | "),
   };
 }
 
-/** Xuất Excel tổng hợp toàn bộ các xưởng gia công trong tháng (2 sheet). */
+/** Xuất Excel tổng hợp toàn bộ các xưởng gia công trong tháng (2-3 sheet). */
 export function exportMonthlyOutsourceExcel(
   result: MonthlyOutsourceReconciliationResult
 ): void {
-  const { period, workshops } = result;
+  const { period, workshops, brandScope } = result;
   const activeWorkshops = workshops.filter(
-    (w) => w.tongMaLenhTrongThang > 0 || w.daTamUngTrongKy > 0
+    (w) => w.tongMaLenhTrongThang > 0 || w.daTamUngTrongKy > 0 || w.dsDieuChinh.length > 0
   );
 
   const summaryRows = activeWorkshops.map((w, idx) => ({
     "STT": idx + 1,
+    "Phạm vi": getBrandScopeShortLabel(brandScope),
     "Mã xưởng": w.maXuong,
     "Tên xưởng gia công": w.tenXuong,
     "Chuyên môn": w.chuyenMon,
@@ -143,9 +169,13 @@ export function exportMonthlyOutsourceExcel(
     "SL In/Thêu (Chốt)": w.theoCongDoan.in_theu.tongSL,
     "Tiền In/Thêu (đ)": w.theoCongDoan.in_theu.tongTien,
     "Tổng công nợ chốt kỳ (đ)": w.tongTienChot,
+    "Cộng thêm (đ)": w.tongCongThem,
+    "Khấu trừ (đ)": w.tongKhauTru,
     "Đã tạm ứng trong kỳ (đ)": w.daTamUngTrongKy,
     [`Còn phát lương ${period.ngayPhatLuongLabel} (đ)`]: w.conPhaiTraNgay10,
+    "Số dư chuyển kỳ sau (đ)": w.soDuChuyenKySau,
     "Dự kiến đang làm (chưa chốt)": w.tongTienDuKienChuaChot,
+    "Số cảnh báo kiểm toán": w.auditIssueCount,
     "Số dòng thiếu đơn giá": w.soDongThieuDonGia,
     "STK": w.soTaiKhoan,
     "Ngân hàng": w.nganHang,
@@ -153,12 +183,25 @@ export function exportMonthlyOutsourceExcel(
   }));
 
   const detailRows: Record<string, string | number>[] = [];
+  const adjRows: Record<string, string | number>[] = [];
   for (const w of activeWorkshops) {
     for (const line of w.linesDaChot) {
       detailRows.push(lineToExcelRow(line, `Đã chốt (${period.labelThang})`));
     }
     for (const line of w.linesChuaChot) {
       detailRows.push(lineToExcelRow(line, "Đang làm (Chưa chốt)"));
+    }
+    for (const adj of w.dsDieuChinh) {
+      adjRows.push({
+        "Mã xưởng": w.maXuong,
+        "Tên xưởng": w.tenXuong,
+        "Ngày": formatDateVN(adj.ngay),
+        "Loại": adj.loai === "cong" ? "Cộng thêm (+)" : "Khấu trừ (-)",
+        "Nhóm": ADJUSTMENT_CATEGORY_LABELS[adj.nhom] || adj.nhom,
+        "Mã lệnh cắt": adj.maLenhCat || "",
+        "Lý do": adj.lyDo,
+        "Số tiền (đ)": adj.loai === "cong" ? adj.soTien : -adj.soTien,
+      });
     }
   }
 
@@ -167,13 +210,18 @@ export function exportMonthlyOutsourceExcel(
   const wsDetail = XLSX.utils.json_to_sheet(detailRows);
   XLSX.utils.book_append_sheet(wb, wsSummary, "Tong_Hop_Gia_Cong");
   XLSX.utils.book_append_sheet(wb, wsDetail, "Chi_Tiet_Lenh_Cat");
-  XLSX.writeFile(wb, `DoiSoatGiaCong_${period.ky}_PhatLuong_${period.ngayPhatLuong}.xlsx`);
+  if (adjRows.length > 0) {
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(adjRows), "Dieu_chinh_cong_no");
+  }
+  const slug = getBrandScopeFileSlug(brandScope);
+  XLSX.writeFile(wb, `DoiSoatGiaCong_${slug}_${period.ky}_PhatLuong_${period.ngayPhatLuong}.xlsx`);
 }
 
 /** Xuất Excel bảng kê đối soát công nợ riêng cho 1 xưởng gia công. */
 export function exportWorkshopPayrollExcel(
   workshop: WorkshopPayrollSummary,
-  period: PayrollPeriodInfo
+  period: PayrollPeriodInfo,
+  brandScope?: BrandScope
 ): void {
   const wb = XLSX.utils.book_new();
 
@@ -184,6 +232,7 @@ export function exportWorkshopPayrollExcel(
   settledRows.push({
     "STT": settledRows.length + 1,
     "Trạng thái": "TỔNG CỘNG CHỐT KỲ",
+    "Thương hiệu": getBrandScopeShortLabel(brandScope),
     "Mã xưởng": workshop.maXuong,
     "Tên xưởng": workshop.tenXuong,
     "Mã lệnh cắt": `${workshop.soMaLenhDaChot} mã lệnh`,
@@ -193,18 +242,28 @@ export function exportWorkshopPayrollExcel(
     "Chi tiết khâu": "",
     "Ngày tạo lệnh": "",
     "Ngày về kho / Đóng gói": "",
-    "Số lượng SP": workshop.tongSLDaChot,
+    "SL cắt thực tế": 0,
+    "SL tính công": workshop.tongSLDaChot,
+    "SL đóng gói NK": 0,
+    "SL lỗi": 0,
     "Đơn giá (đ)": 0,
     "Thành tiền (đ)": workshop.tongTienChot,
-    "Cảnh báo":
-      workshop.daTamUngTrongKy > 0
-        ? `Trừ tạm ứng: ${formatMoneyVN(workshop.daTamUngTrongKy)} | Còn trả: ${formatMoneyVN(workshop.conPhaiTraNgay10)}`
-        : "",
+    "Cảnh báo": `Điều chỉnh: ${workshop.tongDieuChinhNet >= 0 ? "+" : ""}${formatMoneyVN(workshop.tongDieuChinhNet)} | Trừ tạm ứng: ${formatMoneyVN(workshop.daTamUngTrongKy)} | Còn trả: ${formatMoneyVN(workshop.conPhaiTraNgay10)}`,
   });
 
   const pendingRows = workshop.linesChuaChot.map((line, i) => ({
     "STT": i + 1,
     ...lineToExcelRow(line, "Đang gia công (Chưa chốt)"),
+  }));
+
+  const adjRows = workshop.dsDieuChinh.map((adj, i) => ({
+    "STT": i + 1,
+    "Ngày": formatDateVN(adj.ngay),
+    "Loại": adj.loai === "cong" ? "Cộng thêm (+)" : "Khấu trừ (-)",
+    "Nhóm": ADJUSTMENT_CATEGORY_LABELS[adj.nhom] || adj.nhom,
+    "Mã lệnh cắt": adj.maLenhCat || "",
+    "Lý do": adj.lyDo,
+    "Số tiền (đ)": adj.loai === "cong" ? adj.soTien : -adj.soTien,
   }));
 
   const advanceRows = workshop.dsTamUng.map((tu, i) => ({
@@ -221,12 +280,16 @@ export function exportWorkshopPayrollExcel(
   if (pendingRows.length > 0) {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(pendingRows), "Dang_Lam_Chua_Chot");
   }
+  if (adjRows.length > 0) {
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(adjRows), "Dieu_chinh_cong_no");
+  }
   if (advanceRows.length > 0) {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(advanceRows), "Tam_Ung_Trong_Ky");
   }
 
   const safeCode = workshop.maXuong.replace(/[^A-Za-z0-9-_]/g, "_");
-  XLSX.writeFile(wb, `DoiSoat_${safeCode}_${period.ky}.xlsx`);
+  const slug = getBrandScopeFileSlug(brandScope);
+  XLSX.writeFile(wb, `DoiSoat_${safeCode}_${slug}_${period.ky}.xlsx`);
 }
 
 function getStageBadgeCss(cat: GiaCongOrderLineItem["stageCategory"]): string {
@@ -244,8 +307,9 @@ function getStageBadgeCss(cat: GiaCongOrderLineItem["stageCategory"]): string {
 export function buildWorkshopPayrollPrintHtml(
   workshop: WorkshopPayrollSummary,
   period: PayrollPeriodInfo,
-  options?: { origin?: string; printedAtLabel?: string }
+  options?: { origin?: string; printedAtLabel?: string; brandScope?: BrandScope }
 ): string {
+  const brandScopeLabel = getBrandScopeShortLabel(options?.brandScope ?? "polomimin");
   const rowCount = workshop.linesDaChot.length;
   const cellPad = rowCount <= 8 ? "6px 7px" : rowCount <= 16 ? "4.5px 6px" : "3.5px 5px";
   const fontSizeTable = rowCount <= 16 ? "10.5px" : "9.5px";
@@ -265,27 +329,75 @@ export function buildWorkshopPayrollPrintHtml(
     : "";
 
   const settledRowsHtml = workshop.linesDaChot
-    .map(
-      (line, idx) => `
+    .map((line, idx) => {
+      const brandTag = formatLineBrandTag(line);
+      const isManPj = line.thuongHieuNormalized === "ManPJ";
+      return `
       <tr class="${idx % 2 === 1 ? "row-alt" : ""}">
         <td class="c">${idx + 1}</td>
         <td class="mono b">${escapeHtml(line.lenhCatId)}<div class="sub">Tạo: ${escapeHtml(formatDateVN(line.ngayTaoLenh))}</div></td>
-        <td><span class="b">${escapeHtml(line.maSP)}</span><div class="sub">${escapeHtml(line.loaiSP || "—")}</div></td>
+        <td>
+          <span class="b">${escapeHtml(line.maSP)}</span>
+          <span style="display:inline-block;margin-left:4px;padding:1px 4px;border-radius:3px;font-size:8px;font-weight:700;${
+            isManPj
+              ? "background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;"
+              : "background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;"
+          }">${escapeHtml(brandTag)}</span>
+          <div class="sub">${escapeHtml(line.loaiSP || "—")}</div>
+        </td>
         <td class="c"><span class="stage-pill" style="${getStageBadgeCss(line.stageCategory)}">${escapeHtml(GIA_CONG_STAGE_LABELS[line.stageCategory])}</span></td>
         <td class="c mono">${escapeHtml(formatDateVN(line.ngayDongGoiNhapKho || line.ngayVeCongTy))}</td>
         <td class="r mono b">${line.soLuong.toLocaleString("vi-VN")}</td>
         <td class="r mono">${line.thieuDonGia ? `<span style="color:#b45309;font-weight:700">0 đ*</span>` : line.donGia.toLocaleString("vi-VN")}</td>
         <td class="r mono b" style="color:#065f46">${line.thanhTien.toLocaleString("vi-VN")}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join("");
+
+  const adjustmentsSectionHtml =
+    workshop.dsDieuChinh.length > 0
+      ? `
+      <div class="section">
+        <div class="sec-head">
+          <span>Điều chỉnh công nợ kỳ này (+ Cộng thêm / − Khấu trừ)</span>
+          <span class="mono" style="color:${workshop.tongDieuChinhNet >= 0 ? "#065f46" : "#b91c1c"}">${workshop.tongDieuChinhNet >= 0 ? "+" : ""}${formatMoneyVN(workshop.tongDieuChinhNet)}</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:32px">STT</th>
+              <th style="width:76px">Ngày</th>
+              <th style="width:86px">Loại</th>
+              <th style="width:120px">Nhóm</th>
+              <th>Lý do điều chỉnh</th>
+              <th style="width:105px" class="r">Số tiền (đ)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${workshop.dsDieuChinh
+              .map(
+                (adj, i) => `
+              <tr class="${i % 2 === 1 ? "row-alt" : ""}">
+                <td class="c">${i + 1}</td>
+                <td class="c mono">${escapeHtml(formatDateVN(adj.ngay))}</td>
+                <td class="c b" style="color:${adj.loai === "cong" ? "#065f46" : "#b91c1c"}">${adj.loai === "cong" ? "+ Cộng thêm" : "− Khấu trừ"}</td>
+                <td>${escapeHtml(ADJUSTMENT_CATEGORY_LABELS[adj.nhom] || adj.nhom)}</td>
+                <td>${escapeHtml(adj.lyDo)}${adj.maLenhCat ? ` <span class="mono">(${escapeHtml(adj.maLenhCat)})</span>` : ""}</td>
+                <td class="r mono b" style="color:${adj.loai === "cong" ? "#065f46" : "#b91c1c"}">${adj.loai === "cong" ? "+" : "−"} ${adj.soTien.toLocaleString("vi-VN")}</td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+      : "";
 
   const advanceSectionHtml =
     workshop.dsTamUng.length > 0
       ? `
       <div class="section">
         <div class="sec-head">
-          <span>II. Các khoản tạm ứng / chi trả trong ${escapeHtml(period.labelThang)}</span>
+          <span>${workshop.dsDieuChinh.length > 0 ? "III" : "II"}. Các khoản tạm ứng / chi trả trong ${escapeHtml(period.labelThang)}</span>
           <span class="mono" style="color:#0369a1">- ${formatMoneyVN(workshop.daTamUngTrongKy)}</span>
         </div>
         <table>
@@ -674,7 +786,7 @@ export function buildWorkshopPayrollPrintHtml(
           </div>
         </div>
         <div class="co-right">
-          <div class="doc-badge">Phiếu Đối Soát Công Nợ</div>
+          <div class="doc-badge">Phiếu Đối Soát · ${escapeHtml(brandScopeLabel)}</div>
           <div class="doc-code">${escapeHtml(docCode)}</div>
           <div class="doc-date">
             Kỳ chốt: <b>${escapeHtml(period.tuNgayLabel)} – ${escapeHtml(period.denNgayLabel)}</b><br />
@@ -686,7 +798,7 @@ export function buildWorkshopPayrollPrintHtml(
 
       <!-- TIÊU ĐỀ -->
       <div class="title-band">
-        <h1 class="title-main">Bảng Đối Soát Tiền Công Gia Công ${escapeHtml(period.labelThang)}</h1>
+        <h1 class="title-main">Bảng Đối Soát Tiền Công Gia Công ${escapeHtml(period.labelThang)} · ${escapeHtml(brandScopeLabel)}</h1>
         <div class="title-sub">
           Căn cứ các lệnh cắt đã giao hàng về công ty &amp; hoàn thành <b>Đóng gói / Nhập kho</b> từ ${escapeHtml(period.tuNgayLabel)} đến ${escapeHtml(period.denNgayLabel)}
         </div>
@@ -722,7 +834,7 @@ export function buildWorkshopPayrollPrintHtml(
         <div class="kpi-box highlight">
           <div class="kpi-l">Thực nhận ${escapeHtml(period.ngayPhatLuongLabel)}</div>
           <div class="kpi-v">${formatMoneyVN(workshop.conPhaiTraNgay10)}</div>
-          <div class="kpi-s">= Chốt kỳ − Tạm ứng</div>
+          <div class="kpi-s">= Chốt kỳ ${workshop.tongDieuChinhNet !== 0 ? (workshop.tongDieuChinhNet > 0 ? `+ ${formatMoneyVN(workshop.tongDieuChinhNet)} ` : `- ${formatMoneyVN(Math.abs(workshop.tongDieuChinhNet))} `) : ""}− Tạm ứng</div>
         </div>
       </div>
 
@@ -764,6 +876,7 @@ export function buildWorkshopPayrollPrintHtml(
         </table>
       </div>
 
+      ${adjustmentsSectionHtml}
       ${advanceSectionHtml}
       ${pendingNoteHtml}
     </div>
@@ -793,7 +906,10 @@ export function buildWorkshopPayrollPrintHtml(
             <div class="totals-row"><span>Tổng tiền công May quần</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.may_quan.tongTien)}</span></div>
             <div class="totals-row"><span>Tổng tiền công In / Thêu</span><span class="mono b">${formatMoneyVN(workshop.theoCongDoan.in_theu.tongTien)}</span></div>
             <div class="totals-row" style="background:#f8fafc"><span><b>Tổng công nợ chốt kỳ</b></span><span class="mono b">${formatMoneyVN(workshop.tongTienChot)}</span></div>
+            ${workshop.tongCongThem > 0 ? `<div class="totals-row"><span>Cộng thêm điều chỉnh</span><span class="mono b" style="color:#065f46">+ ${formatMoneyVN(workshop.tongCongThem)}</span></div>` : ""}
+            ${workshop.tongKhauTru > 0 ? `<div class="totals-row"><span>Khấu trừ điều chỉnh</span><span class="mono b" style="color:#b91c1c">- ${formatMoneyVN(workshop.tongKhauTru)}</span></div>` : ""}
             <div class="totals-row"><span>Trừ đã tạm ứng trong kỳ</span><span class="mono b" style="color:#0369a1">- ${formatMoneyVN(workshop.daTamUngTrongKy)}</span></div>
+            ${workshop.soDuChuyenKySau > 0 ? `<div class="totals-row" style="background:#fefce8"><span>Số dư dư ứng chuyển kỳ sau</span><span class="mono b" style="color:#92400e">${formatMoneyVN(workshop.soDuChuyenKySau)}</span></div>` : ""}
           </div>
           <div class="totals-row grand">
             <span>THỰC TRẢ ${escapeHtml(period.ngayPhatLuongLabel.slice(0, 5))}</span>
@@ -835,11 +951,13 @@ export function buildWorkshopPayrollPrintHtml(
 
 export function openWorkshopPayrollPrintWindow(
   workshop: WorkshopPayrollSummary,
-  period: PayrollPeriodInfo
+  period: PayrollPeriodInfo,
+  brandScope?: BrandScope
 ): boolean {
   if (typeof window === "undefined") return false;
   const html = buildWorkshopPayrollPrintHtml(workshop, period, {
     origin: window.location.origin,
+    brandScope,
   });
   const win = window.open("", "_blank", "width=980,height=840");
   if (!win) return false;

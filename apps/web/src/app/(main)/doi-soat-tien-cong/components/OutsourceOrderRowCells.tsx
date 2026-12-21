@@ -18,7 +18,107 @@ import {
   GIA_CONG_STAGE_LABELS,
   type GiaCongOrderLineItem,
   type GiaCongStageCategory,
+  type OutsourceAuditFlag,
 } from "@/lib/doi-soat-gia-cong";
+
+export function OrderAuditBadges({ line }: { line: GiaCongOrderLineItem }) {
+  if (line.auditFlags.length === 0) return null;
+  const tooltip = line.auditNotes.join(" · ");
+  const renderFlag = (flag: OutsourceAuditFlag) => {
+    switch (flag) {
+      case "qty_mismatch":
+        return (
+          <span
+            key={flag}
+            title={tooltip}
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800 whitespace-nowrap"
+          >
+            Lệch SL
+          </span>
+        );
+      case "no_kiem_dem":
+        return (
+          <span
+            key={flag}
+            title={tooltip}
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-orange-100 text-orange-800 border border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800 whitespace-nowrap"
+          >
+            Chưa KĐ
+          </span>
+        );
+      case "price_issue":
+        return (
+          <span
+            key={flag}
+            title={tooltip}
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 whitespace-nowrap"
+          >
+            {line.thieuDonGia ? "Thiếu giá" : "Giá lạ"}
+          </span>
+        );
+      case "fallback_date":
+        return (
+          <span
+            key={flag}
+            title={tooltip}
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800 whitespace-nowrap"
+          >
+            Thiếu ngày ĐG
+          </span>
+        );
+      case "duplicate_stage":
+        return (
+          <span
+            key={flag}
+            title={tooltip}
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-200 dark:bg-fuchsia-950/60 dark:text-fuchsia-300 dark:border-fuchsia-800 whitespace-nowrap"
+          >
+            Trùng CĐ
+          </span>
+        );
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1 mt-0.5">
+      {line.auditFlags.map((flag) => renderFlag(flag))}
+    </div>
+  );
+}
+
+export function OrderQtyMilestones({ line }: { line: GiaCongOrderLineItem }) {
+  const cutDiff = line.slCatThucTe > 0 && line.soLuong !== line.slCatThucTe;
+  const packDiff = line.duDieuKienChotTrongKy && line.slDongGoiNK > 0 && line.soLuong !== line.slDongGoiNK;
+  return (
+    <div className="font-mono text-right leading-tight">
+      <div className="font-bold text-slate-900 dark:text-white">
+        {line.soLuong.toLocaleString("vi-VN")}
+      </div>
+      <div className="text-[10px] font-sans text-slate-400">
+        {SOURCE_QTY_LABEL[line.nguonSL]}
+      </div>
+      {(line.slCatThucTe > 0 || (line.duDieuKienChotTrongKy && line.slDongGoiNK > 0)) && (
+        <div className="text-[9px] mt-0.5 space-x-1 whitespace-nowrap">
+          {line.slCatThucTe > 0 && (
+            <span className={cutDiff ? "text-amber-700 dark:text-amber-400 font-bold" : "text-slate-400"}>
+              Cắt:{line.slCatThucTe.toLocaleString("vi-VN")}
+            </span>
+          )}
+          {line.duDieuKienChotTrongKy && line.slDongGoiNK > 0 && (
+            <span className={packDiff ? "text-rose-700 dark:text-rose-400 font-bold" : "text-slate-400"}>
+              ĐG:{line.slDongGoiNK.toLocaleString("vi-VN")}
+            </span>
+          )}
+        </div>
+      )}
+      {(line.slLoi > 0 || line.slPhePham > 0) && (
+        <div className="text-[9px] font-bold text-rose-600 dark:text-rose-400 mt-0.5 whitespace-nowrap">
+          Lỗi: {line.slLoi}{line.slPhePham > 0 ? ` · PP:${line.slPhePham}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const KNOWN_LOAI_SP: Record<string, LoaiSP> = {
   AoTru: "AoTru",
@@ -87,6 +187,8 @@ function getSourceDateLabel(line: GiaCongOrderLineItem): string {
   if (line.nguonNgay === "kiem_dem") return "Phiếu giao về";
   if (line.nguonNgay === "dong_goi") return "Đóng gói HT";
   if (line.nguonNgay === "nhap_kho") return "Nhập kho HT";
+  if (line.nguonNgay === "ngay_cap_nhat") return "Ngày cập nhật";
+  if (line.nguonNgay === "ngay_tao") return "Ngày tạo lệnh";
   return "Cập nhật CĐ";
 }
 
@@ -280,6 +382,11 @@ export function WorkshopOrdersSubTable({
                         {line.thuongHieu && (
                           <BrandLogoBadge thuongHieu={line.thuongHieu} size="xs" />
                         )}
+                        {line.thuongHieuNormalized === "ManPJ" && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800 whitespace-nowrap">
+                            {line.coCheManPJ === "chi-ho-thu-lai" ? "Chi hộ" : "Man PJ tự chi"}
+                          </span>
+                        )}
                       </div>
                       {(line.tenSP || line.khachHang) && (
                         <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate max-w-[300px]">
@@ -311,6 +418,7 @@ export function WorkshopOrdersSubTable({
                           )}
                         </div>
                       )}
+                      <OrderAuditBadges line={line} />
                     </div>
                   </td>
                   {showWorkshopColumn && (
@@ -343,13 +451,8 @@ export function WorkshopOrdersSubTable({
                       {getSourceDateLabel(line)}
                     </div>
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono">
-                    <div className="font-bold text-slate-900 dark:text-white">
-                      {line.soLuong.toLocaleString("vi-VN")}
-                    </div>
-                    <div className="text-[10px] font-sans text-slate-400">
-                      {SOURCE_QTY_LABEL[line.nguonSL]}
-                    </div>
+                  <td className="py-2.5 px-3 text-right">
+                    <OrderQtyMilestones line={line} />
                   </td>
                   <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
                     {line.thieuDonGia ? (
