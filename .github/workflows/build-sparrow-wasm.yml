@@ -1,0 +1,72 @@
+name: Build Sparrow WASM
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - "feature/sparrow-wasm*"
+    paths:
+      - "tools/sparrow-wasm/**"
+      - ".github/workflows/build-sparrow-wasm.yml"
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and build target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/sparrow-wasm/target
+          key: ${{ runner.os }}-sparrow-wasm-${{ hashFiles('tools/sparrow-wasm/Cargo.toml', 'tools/sparrow-wasm/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-sparrow-wasm-
+
+      - name: Build sparrow-wasm release (.wasm)
+        working-directory: tools/sparrow-wasm
+        run: cargo build --target wasm32-unknown-unknown --release
+
+      - name: Install matching wasm-bindgen-cli
+        working-directory: tools/sparrow-wasm
+        run: |
+          WB_VER=$(awk '/^name = "wasm-bindgen"/{getline; if ($1 == "version") { gsub(/"/, "", $3); print $3; exit }}' Cargo.lock)
+          echo "Detected wasm-bindgen version: $WB_VER"
+          if [ -z "$WB_VER" ]; then
+            echo "Could not determine wasm-bindgen version from Cargo.lock"
+            exit 1
+          fi
+          curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/${WB_VER}/wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl.tar.gz" -o /tmp/wb.tar.gz
+          tar -xzf /tmp/wb.tar.gz -C /tmp
+          sudo cp "/tmp/wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl/wasm-bindgen" /usr/local/bin/wasm-bindgen
+          wasm-bindgen --version
+
+      - name: Generate web WASM bindings
+        working-directory: tools/sparrow-wasm
+        run: |
+          mkdir -p ../../apps/web/public/wasm/sparrow
+          wasm-bindgen --target web \
+            --out-dir ../../apps/web/public/wasm/sparrow \
+            --out-name sparrow_wasm \
+            target/wasm32-unknown-unknown/release/sparrow_wasm.wasm
+          ls -lh ../../apps/web/public/wasm/sparrow
+
+      - name: Upload sparrow-wasm-pkg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sparrow-wasm-pkg
+          path: |
+            apps/web/public/wasm/sparrow/sparrow_wasm.js
+            apps/web/public/wasm/sparrow/sparrow_wasm_bg.wasm
+            apps/web/public/wasm/sparrow/sparrow_wasm.d.ts
+          retention-days: 30

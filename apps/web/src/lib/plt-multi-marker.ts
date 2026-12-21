@@ -15,7 +15,11 @@ export type PltPieceConfigState = {
   multiplier: number;
 };
 
-export type TableMixRuleMode = "flexible-bucket" | "merge-by-sku";
+export type TableMixRuleMode =
+  | "flexible-bucket"
+  | "merge-by-sku"
+  | "merge-chinh-phoi"
+  | "single-all-models";
 
 export type BucketTargetKey =
   | "chinh"
@@ -248,7 +252,24 @@ export function buildFlexibleMarkerJobs(params: {
     let groupKey: FabricColorGroup = sourceGroup;
     let markerSuffix: string;
 
-    if (mixMode === "merge-by-sku" && rawSku) {
+    if (mixMode === "single-all-models") {
+      bucketKey = "ALL:SINGLE";
+      bucketLabel = "1 Bàn Chung Tất Cả Mẫu";
+      groupKey = "chinh";
+      markerSuffix = "ALL-MAU";
+    } else if (mixMode === "merge-chinh-phoi") {
+      if (sourceGroup === "chinh") {
+        bucketKey = "BUCKET:chinh";
+        bucketLabel = "Bàn Chính Chung Tất Cả Mẫu";
+        groupKey = "chinh";
+        markerSuffix = "CHINH-ALL";
+      } else {
+        bucketKey = "BUCKET:phoi1";
+        bucketLabel = "Bàn Phối Chung Tất Cả Mẫu";
+        groupKey = "phoi1";
+        markerSuffix = "PHOI-ALL";
+      }
+    } else if (mixMode === "merge-by-sku" && rawSku) {
       bucketKey = `SKU:${rawSku}`;
       const vaiObj = khoVai.find((v) => v.maVT === rawSku);
       const vaiColor = vaiObj ? vaiObj.mauSac || vaiObj.tenVT : "";
