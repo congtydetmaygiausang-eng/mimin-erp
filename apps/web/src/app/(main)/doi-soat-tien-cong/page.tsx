@@ -95,6 +95,50 @@ const LINE_AUDIT_FLAGS: ReadonlySet<string> = new Set([
   "duplicate_stage",
 ]);
 
+function formatWorkshopAuditLabel(
+  w: WorkshopPayrollSummary
+): { text: string; title: string } | null {
+  const allLines = [...w.linesDaChot, ...w.linesChuaChot];
+  const counts: Record<OutsourceAuditFlag, number> = {
+    qty_mismatch: 0,
+    no_kiem_dem: 0,
+    price_issue: 0,
+    fallback_date: 0,
+    duplicate_stage: 0,
+  };
+  let flaggedLineCount = 0;
+  for (const line of allLines) {
+    if (line.auditFlags.length === 0) continue;
+    flaggedLineCount += 1;
+    for (const f of line.auditFlags) {
+      counts[f] += 1;
+    }
+  }
+  if (flaggedLineCount === 0) return null;
+
+  const breakdown: string[] = [];
+  if (counts.qty_mismatch > 0) breakdown.push(`${counts.qty_mismatch} lệnh lệch SL / có lỗi`);
+  if (counts.no_kiem_dem > 0) breakdown.push(`${counts.no_kiem_dem} lệnh chưa kiểm đếm`);
+  if (counts.price_issue > 0) breakdown.push(`${counts.price_issue} dòng thiếu/lệch giá`);
+  if (counts.fallback_date > 0) breakdown.push(`${counts.fallback_date} lệnh thiếu ngày đóng gói`);
+  if (counts.duplicate_stage > 0) breakdown.push(`${counts.duplicate_stage} dòng trùng công đoạn`);
+
+  const activeKinds = (Object.keys(counts) as OutsourceAuditFlag[]).filter((k) => counts[k] > 0);
+  let text = `${flaggedLineCount} dòng cần kiểm tra`;
+  if (activeKinds.length === 1) {
+    const only = activeKinds[0];
+    if (only === "no_kiem_dem") text = `${counts.no_kiem_dem} chưa kiểm đếm`;
+    else if (only === "fallback_date") text = `${counts.fallback_date} thiếu ngày đóng gói`;
+    else if (only === "qty_mismatch") text = `${counts.qty_mismatch} lệch SL / lỗi`;
+    else if (only === "price_issue") text = `${counts.price_issue} thiếu/lệch giá`;
+    else if (only === "duplicate_stage") text = `${counts.duplicate_stage} trùng công đoạn`;
+  }
+  return {
+    text,
+    title: `Cần kiểm tra: ${breakdown.join(" · ")}`,
+  };
+}
+
 function getCurrentMonthKy(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -931,7 +975,7 @@ function DoiSoatTienCongContent() {
               valueClass="text-sky-600 dark:text-sky-400"
               sub={
                 totals.tongDieuChinhNet !== 0
-                  ? `ĐC: ${totals.tongDieuChinhNet > 0 ? "+" : ""}${formatVND(totals.tongDieuChinhNet)}`
+                  ? `Điều chỉnh: ${totals.tongDieuChinhNet > 0 ? "+" : ""}${formatVND(totals.tongDieuChinhNet)}`
                   : "Phiếu chi Thu Chi nội bộ"
               }
             />
@@ -1040,7 +1084,7 @@ function DoiSoatTienCongContent() {
                 },
                 {
                   key: "fallback_date" as AuditFilter,
-                  label: "Thiếu ngày ĐG",
+                  label: "Thiếu ngày đóng gói",
                   count: auditSummary.fallbackDateCount,
                   activeCls: "bg-sky-600 text-white border-sky-600",
                 },
@@ -1058,7 +1102,7 @@ function DoiSoatTienCongContent() {
                 },
                 {
                   key: "suspect_thu_chi" as AuditFilter,
-                  label: "Chi khác nghi TƯ",
+                  label: "Chi khác nghi tạm ứng",
                   count: auditSummary.suspectThuChiCount,
                   activeCls: "bg-indigo-600 text-white border-indigo-600",
                 },
@@ -1294,7 +1338,7 @@ function DoiSoatTienCongContent() {
                                           }`}
                                           title="Tổng điều chỉnh cộng/trừ công nợ kỳ này"
                                         >
-                                          ĐC: {w.tongDieuChinhNet > 0 ? "+" : ""}
+                                          Điều chỉnh: {w.tongDieuChinhNet > 0 ? "+" : ""}
                                           {formatVND(w.tongDieuChinhNet)}
                                         </span>
                                       )}
@@ -1303,17 +1347,21 @@ function DoiSoatTienCongContent() {
                                           className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold"
                                           title={`Có ${w.dsChiNghiTamUng.length} phiếu chi mục khác nghi là tạm ứng xưởng này`}
                                         >
-                                          Nghi TƯ: {w.dsChiNghiTamUng.length}
+                                          Nghi tạm ứng: {w.dsChiNghiTamUng.length} phiếu
                                         </span>
                                       )}
-                                      {w.auditIssueCount > 0 && (
-                                        <span
-                                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold"
-                                          title={`${w.auditIssueCount} dòng lệnh có cảnh báo kiểm toán`}
-                                        >
-                                          KT: {w.auditIssueCount}
-                                        </span>
-                                      )}
+                                      {(() => {
+                                        const auditBadge = formatWorkshopAuditLabel(w);
+                                        if (!auditBadge) return null;
+                                        return (
+                                          <span
+                                            className="inline-flex items-center px-2 py-0.5 rounded bg-orange-100 text-orange-800 border border-orange-200/80 text-[10px] font-bold"
+                                            title={auditBadge.title}
+                                          >
+                                            {auditBadge.text}
+                                          </span>
+                                        );
+                                      })()}
                                     </div>
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 mt-0.5">
                                       <span className="font-mono font-semibold text-slate-600 dark:text-slate-300">
@@ -1366,16 +1414,16 @@ function DoiSoatTienCongContent() {
                                 )}
                               </td>
                               <td className="py-3 px-3 text-center font-mono">
-                                <div className="inline-flex items-center gap-1.5 text-xs">
-                                  <span className="font-black text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                                <div className="inline-flex items-center gap-1.5 text-sm sm:text-base">
+                                  <span className="text-base font-black text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-lg border border-slate-300/80 dark:border-slate-700 min-w-[30px]">
                                     {w.tongMaLenhTrongThang}
                                   </span>
-                                  <span className="text-slate-300">/</span>
-                                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                  <span className="text-slate-300 font-bold">/</span>
+                                  <span className="text-sm sm:text-base font-extrabold text-emerald-700 dark:text-emerald-400">
                                     {w.soMaLenhDaChot}
                                   </span>
-                                  <span className="text-slate-300">/</span>
-                                  <span className="font-bold text-amber-600 dark:text-amber-400">
+                                  <span className="text-slate-300 font-bold">/</span>
+                                  <span className="text-sm sm:text-base font-extrabold text-amber-600 dark:text-amber-400">
                                     {w.soMaLenhChuaChot}
                                   </span>
                                 </div>
@@ -1493,14 +1541,14 @@ function DoiSoatTienCongContent() {
                         <td className="py-3.5 px-3" colSpan={3}>
                           Tổng cộng ({visibleWorkshops.length} xưởng đang hiển thị)
                         </td>
-                        <td className="py-3.5 px-3 text-center font-mono text-xs">
-                          <span>{visibleTotals.tongMaLenh}</span>
+                        <td className="py-3.5 px-3 text-center font-mono text-sm sm:text-base">
+                          <span className="font-black text-slate-900 dark:text-white">{visibleTotals.tongMaLenh}</span>
                           <span className="text-slate-400 mx-1">/</span>
-                          <span className="text-emerald-700 dark:text-emerald-400">
+                          <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
                             {visibleTotals.daChot}
                           </span>
                           <span className="text-slate-400 mx-1">/</span>
-                          <span className="text-amber-600 dark:text-amber-400">
+                          <span className="font-extrabold text-amber-600 dark:text-amber-400">
                             {visibleTotals.chuaChot}
                           </span>
                         </td>
@@ -1532,7 +1580,7 @@ function DoiSoatTienCongContent() {
                                   : "text-rose-700 dark:text-rose-400"
                               }`}
                             >
-                              ĐC: {visibleTotals.dieuChinhNet > 0 ? "+" : ""}
+                              Điều chỉnh: {visibleTotals.dieuChinhNet > 0 ? "+" : ""}
                               {formatVND(visibleTotals.dieuChinhNet)}
                             </div>
                           )}

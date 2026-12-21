@@ -41,9 +41,9 @@ export function OrderAuditBadges({ line }: { line: GiaCongOrderLineItem }) {
           <span
             key={flag}
             title={tooltip}
-            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-orange-100 text-orange-800 border border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800 whitespace-nowrap"
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] font-bold bg-orange-100 text-orange-800 border border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800 whitespace-nowrap"
           >
-            Chưa KĐ
+            Chưa kiểm đếm
           </span>
         );
       case "price_issue":
@@ -51,9 +51,9 @@ export function OrderAuditBadges({ line }: { line: GiaCongOrderLineItem }) {
           <span
             key={flag}
             title={tooltip}
-            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 whitespace-nowrap"
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 whitespace-nowrap"
           >
-            {line.thieuDonGia ? "Thiếu giá" : "Giá lạ"}
+            {line.thieuDonGia ? "Thiếu đơn giá" : "Giá bất thường"}
           </span>
         );
       case "fallback_date":
@@ -61,9 +61,9 @@ export function OrderAuditBadges({ line }: { line: GiaCongOrderLineItem }) {
           <span
             key={flag}
             title={tooltip}
-            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800 whitespace-nowrap"
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800 whitespace-nowrap"
           >
-            Thiếu ngày ĐG
+            Thiếu ngày đóng gói
           </span>
         );
       case "duplicate_stage":
@@ -71,9 +71,9 @@ export function OrderAuditBadges({ line }: { line: GiaCongOrderLineItem }) {
           <span
             key={flag}
             title={tooltip}
-            className="inline-flex items-center px-1.5 py-[1px] rounded text-[9px] font-bold bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-200 dark:bg-fuchsia-950/60 dark:text-fuchsia-300 dark:border-fuchsia-800 whitespace-nowrap"
+            className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] font-bold bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-200 dark:bg-fuchsia-950/60 dark:text-fuchsia-300 dark:border-fuchsia-800 whitespace-nowrap"
           >
-            Trùng CĐ
+            Trùng công đoạn
           </span>
         );
     }
@@ -364,14 +364,15 @@ export function WorkshopOrdersSubTable({
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Link
-                          href={`/lenh-cat?search=${encodeURIComponent(line.lenhCatId)}`}
+                          href={`/lenh-cat?id=${encodeURIComponent(line.lenhCatId)}`}
                           onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 font-mono font-black text-teal-700 dark:text-teal-400 hover:underline"
+                          title={`Bấm để mở lệnh cắt ${line.lenhCatId}`}
+                          className="inline-flex items-center gap-1 text-sm sm:text-[15px] font-mono font-black tracking-tight text-teal-700 dark:text-teal-400 hover:underline"
                         >
                           <span>{line.lenhCatId}</span>
-                          <ExternalLink className="w-3 h-3 opacity-70" />
+                          <ExternalLink className="w-3.5 h-3.5 opacity-75" />
                         </Link>
-                        <span className="font-mono font-bold text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
+                        <span className="font-mono font-extrabold text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700">
                           {line.maSP}
                         </span>
                         <span
