@@ -8,14 +8,17 @@ import {
   autoDetectGarmentLayers,
   computeGarmentCropBox,
   cropAndResampleMask,
+  decontaminateGarmentEdges,
   deltaE76,
   exportLayersToCorelSvg,
+  guidedFilterAlpha,
   hexToRgb,
   labToRgb,
   magicSelectRegion,
   recolorGarment25D,
   refineGarmentSubjectMask,
   removeBackgroundSmart,
+  removeTrappedCollarBgPockets,
   rgbToLab,
   shouldBlockAccidentalBodyOverwrite,
   snapMaskToImageEdges,
@@ -959,4 +962,129 @@ test("fuseSemanticAndMatteMask rejects broken RMBG matte that mistakes white shi
   const fused = fuseSemanticAndMatteMask(semantic, brokenRmbg, null, width, height);
   assert.equal(fused[40 * width + 40], 255, "White shirt body must remain 255 when RMBG matte is unreliable");
   assert.equal(fused[55 * width + 25], 255, "Entire semantic shirt mask must be preserved as fallback");
+});
+
+test("color-aware refineGarmentSubjectMask leaves dark polo white collar pocket open and fills chest logo", () => {
+  const width = 60;
+  const height = 60;
+  const rgba = makeSolidBuffer(width, height, [250, 250, 250]);
+  const raw = new Uint8Array(width * height);
+
+  // Dark green polo (x: 10..50, y: 10..50)
+  paintRect(rgba, width, 10, 10, 50, 50, [20, 44, 28]);
+  for (let y = 10; y < 50; y++) {
+    for (let x = 10; x < 50; x++) {
+      raw[y * width + x] = 255;
+    }
+  }
+
+  // Enclosed white background triangle/pocket inside collar (x: 26..32, y: 14..20)
+  paintRect(rgba, width, 26, 14, 32, 20, [250, 250, 250]);
+  for (let y = 14; y < 20; y++) {
+    for (let x = 26; x < 32; x++) {
+      raw[y * width + x] = 0;
+    }
+  }
+
+  // Enclosed red chest logo (x: 36..40, y: 26..30) — MUST be filled to 255
+  paintRect(rgba, width, 36, 26, 40, 30, [170, 25, 30]);
+  for (let y = 26; y < 30; y++) {
+    for (let x = 36; x < 40; x++) {
+      raw[y * width + x] = 0;
+    }
+  }
+
+  const refined = refineGarmentSubjectMask(raw, width, height, {
+    minComponentRatio: 0.12,
+    fillMaxHoleRatio: 0.08,
+    feather: false,
+    preserveSoftAlpha: true,
+    sourceRgba: rgba,
+  });
+
+  assert.equal(refined[17 * width + 29], 0, "Trapped white background pocket inside dark polo collar must stay transparent");
+  assert.equal(refined[28 * width + 38], 255, "Interior red chest logo hole must be filled to 255");
+});
+
+test("removeTrappedCollarBgPockets removes white pocket inside dark polo collar and preserves white shirt", () => {
+  const width = 60;
+  const height = 60;
+
+  // Case 1: Dark green polo with trapped white pocket near top neck opening
+  const darkRgba = makeSolidBuffer(width, height, [252, 252, 252]);
+  const darkFg = new Uint8Array(width * height);
+  paintRect(darkRgba, width, 10, 10, 50, 52, [20, 44, 28]);
+  for (let y = 10; y < 52; y++) {
+    for (let x = 10; x < 50; x++) {
+      darkFg[y * width + x] = 255;
+    }
+  }
+  // White background pocket inside top collar (x: 26..34, y: 12..18)
+  paintRect(darkRgba, width, 26, 12, 34, 18, [252, 252, 252]);
+
+  const cleanedDark = removeTrappedCollarBgPockets(darkRgba, darkFg, width, height);
+  assert.equal(cleanedDark[15 * width + 30], 0, "White pocket inside dark polo collar must be removed");
+  assert.equal(cleanedDark[35 * width + 30], 255, "Dark polo torso must remain untouched");
+
+  // Case 2: White shirt on white background must stay 100% intact
+  const whiteRgba = makeSolidBuffer(width, height, [252, 252, 252]);
+  paintRect(whiteRgba, width, 10, 10, 50, 52, [246, 247, 249]);
+  const cleanedWhite = removeTrappedCollarBgPockets(whiteRgba, darkFg, width, height);
+  assert.equal(cleanedWhite[15 * width + 30], 255, "White shirt neck region must NEVER be erased");
+});
+
+test("guidedFilterAlpha aligns blurry transition cleanly to sharp RGB edge while keeping interior opaque", () => {
+  const width = 40;
+  const height = 20;
+  const rgba = makeSolidBuffer(width, height, [250, 250, 250]);
+  // Dark shirt on left (x: 0..20), crisp white background on right (x: 20..40)
+  paintRect(rgba, width, 0, 0, 20, height, [20, 40, 28]);
+
+  const alpha = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x <= 16) alpha[y * width + x] = 255;
+      else if (x >= 24) alpha[y * width + x] = 0;
+      else alpha[y * width + x] = Math.round(((24 - x) / 8) * 255);
+    }
+  }
+
+  const out = guidedFilterAlpha(rgba, alpha, width, height, { radius: 3, eps: 0.002 });
+  assert.equal(out[10 * width + 8], 255, "Solid interior must stay 255");
+  assert.equal(out[10 * width + 32], 0, "Clean exterior must stay 0");
+  assert.ok(out[10 * width + 19] > out[10 * width + 20], "Guided filter must align drop strictly across RGB step at x=20");
+  assert.ok(out[10 * width + 19] >= 190, `Expected inside edge pixel >=190, got ${out[10 * width + 19]}`);
+  assert.ok(out[10 * width + 20] <= 90, `Expected outside edge pixel <=90, got ${out[10 * width + 20]}`);
+  assert.ok(
+    out[10 * width + 19] - out[10 * width + 20] >= 100,
+    `Expected sharp edge drop >=100 across x=20, got ${out[10 * width + 19]} -> ${out[10 * width + 20]}`
+  );
+});
+
+test("decontaminateGarmentEdges removes white fringe color spill around dark green polo", () => {
+  const width = 24;
+  const height = 24;
+  const rgba = makeSolidBuffer(width, height, [255, 255, 255]);
+  const fg = new Uint8Array(width * height);
+
+  // Pure dark green polo interior (x: 6..18, y: 6..18)
+  paintRect(rgba, width, 6, 6, 18, 18, [22, 46, 30]);
+  for (let y = 6; y < 18; y++) {
+    for (let x = 6; x < 18; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+  // Contaminated white halo fringe pixel at (x=18, y=12), alpha=180
+  const fringeIdx = 12 * width + 18;
+  fg[fringeIdx] = 180;
+  rgba[fringeIdx * 4] = 195;
+  rgba[fringeIdx * 4 + 1] = 205;
+  rgba[fringeIdx * 4 + 2] = 198;
+
+  const res = decontaminateGarmentEdges(rgba, fg, width, height);
+  assert.ok(res.rgba[fringeIdx * 4] < 60, `Expected decontaminated R < 60, got ${res.rgba[fringeIdx * 4]}`);
+  assert.ok(res.rgba[fringeIdx * 4 + 1] < 80, `Expected decontaminated G < 80, got ${res.rgba[fringeIdx * 4 + 1]}`);
+  assert.ok(res.rgba[fringeIdx * 4 + 2] < 65, `Expected decontaminated B < 65, got ${res.rgba[fringeIdx * 4 + 2]}`);
+  // Original input must stay unmutated
+  assert.equal(rgba[fringeIdx * 4], 195);
 });

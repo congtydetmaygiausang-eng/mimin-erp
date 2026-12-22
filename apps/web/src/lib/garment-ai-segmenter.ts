@@ -1,18 +1,20 @@
 // ============================================================
-// DUAL-AI GARMENT PARSER — CHẠY 100% TRỰC TIẾP TRÊN TRÌNH DUYỆT (ONNX)
-// Kết hợp 3 mô hình chuyên biệt qua @huggingface/transformers ESM CDN:
-//   1. Xenova/segformer_b2_clothes (~29MB q8): hiểu chính xác vùng nào là
+// SOTA MULTI-TIER GARMENT MATTING — 100% TRỰC TIẾP TRÊN TRÌNH DUYỆT (ONNX)
+// Kết hợp các mô hình thế hệ mới qua @huggingface/transformers ESM CDN:
+//   1. Xenova/segformer_b2_clothes (~29MB q8): nhận diện đúng vùng ngữ nghĩa
 //      ÁO (Upper-clothes) / QUẦN (Pants) vs da người / tóc / phụ kiện.
-//   2. briaai/RMBG-1.4 (~44MB q8): tách viền 1024px sắc nét tuyệt đối cho
-//      thân áo, bo cổ tối, bo tay và mác treo (cổng biên chặt 2px để không
-//      dính gối/sofa/tai nghe/vali xung quanh).
+//   2. onnx-community/ormbg-ONNX (~42MB q8, Chuẩn Studio mặc định) hoặc
+//      onnx-community/BEN2-ONNX (~209MB fp16, Siêu nét Pro với WebGPU):
+//      xuất alpha mượt 1024px (tự động fallback briaai/RMBG-1.4 nếu cần).
 //   3. Xenova/slimsam-77-uniform (~13.7MB q8, tải lười khi bấm): chỉ chạy
 //      cho thao tác cục bộ "SAM Cắt thừa (-)", "SAM Giữ thêm (+)" và
-//      "Chọn 1 chạm (SAM AI)" — KHÔNG bao giờ làm mờ hay mất bo cổ/bo tay.
+//      "Chọn 1 chạm (SAM AI)".
 // Cache 1 lần vào Browser Cache Storage — không gửi ảnh lên server ngoài.
 // ============================================================
 
 export type GarmentSubjectMode = "upper" | "lower" | "both";
+export type MattingQualityMode = "studio" | "pro";
+export type MatteModelId = "ben2" | "ormbg" | "rmbg14";
 
 export interface SamPromptPoint {
   x: number;
@@ -40,6 +42,7 @@ export interface GarmentAiParseResult {
   lowerMask: Uint8Array | null;
   excludeHumanMask: Uint8Array | null;
   rmbgAlphaMask: Uint8Array | null;
+  matteModelUsed?: MatteModelId | null;
   samSession: SamEncodedSession | null;
   detectedLabels: string[];
 }
@@ -133,6 +136,7 @@ interface TransformersModule {
     model: string,
     options?: {
       dtype?: string;
+      device?: string;
       progress_callback?: (event: TransformersProgressEvent) => void;
     }
   ) => Promise<SegmenterFn>;
@@ -162,15 +166,35 @@ interface SamBundle {
 const TRANSFORMERS_CDN_URL =
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js";
 const CLOTHES_MODEL_ID = "Xenova/segformer_b2_clothes";
+const ORMBG_MODEL_ID = "onnx-community/ormbg-ONNX";
+const BEN2_MODEL_ID = "onnx-community/BEN2-ONNX";
 const RMBG_MODEL_ID = "briaai/RMBG-1.4";
 const SLIMSAM_MODEL_ID = "Xenova/slimsam-77-uniform";
 
 let cachedClothesPromise: Promise<SegmenterFn> | null = null;
-let cachedRmbgPromise: Promise<SegmenterFn> | null = null;
+const cachedMattePromises = new Map<MatteModelId, Promise<SegmenterFn>>();
 let cachedSamPromise: Promise<SamBundle> | null = null;
+let cachedDevicePromise: Promise<"webgpu" | "wasm"> | null = null;
 let lastClothesPct = 0;
-let lastRmbgPct = 0;
+let lastMattePct = 0;
 let lastSamPct = 0;
+
+async function detectPreferredDevice(): Promise<"webgpu" | "wasm"> {
+  if (cachedDevicePromise) return cachedDevicePromise;
+  cachedDevicePromise = (async () => {
+    try {
+      const nav = typeof navigator !== "undefined" ? (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }) : null;
+      if (nav?.gpu?.requestAdapter) {
+        const adapter = await nav.gpu.requestAdapter();
+        if (adapter) return "webgpu";
+      }
+    } catch {
+      // ignore probe failures
+    }
+    return "wasm";
+  })();
+  return cachedDevicePromise;
+}
 
 function loadRemoteModule(url: string): Promise<TransformersModule> {
   // Opaque dynamic import prevents Next.js Webpack from trying to bundle onnxruntime-node / sharp
@@ -1072,6 +1096,55 @@ export function isRmbgMatteReliable(
   return semCount > 0 && solidOverlap / semCount >= minSolidOverlap;
 }
 
+function erodeBinarySeparableLocal(
+  binary: Uint8Array,
+  width: number,
+  height: number,
+  radius: number
+): Uint8Array {
+  const r = Math.max(0, Math.round(radius));
+  if (r === 0) return new Uint8Array(binary);
+
+  const horiz = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    let zeroCount = 0;
+    for (let x = -r; x <= r; x++) {
+      if (x < 0 || x >= width || binary[rowOff + x] < 128) zeroCount++;
+    }
+    for (let x = 0; x < width; x++) {
+      horiz[rowOff + x] = zeroCount === 0 ? 1 : 0;
+      const rem = x - r;
+      const add = x + r + 1;
+      if (rem < 0 || rem >= width || binary[rowOff + rem] < 128) zeroCount--;
+      if (add < width && binary[rowOff + add] < 128) zeroCount++;
+    }
+  }
+
+  const out = new Uint8Array(width * height);
+  for (let x = 0; x < width; x++) {
+    let zeroCount = 0;
+    for (let y = -r; y <= r; y++) {
+      if (y < 0 || y >= height || horiz[y * width + x] === 0) zeroCount++;
+    }
+    for (let y = 0; y < height; y++) {
+      out[y * width + x] = zeroCount === 0 ? 255 : 0;
+      const rem = y - r;
+      const add = y + r + 1;
+      if (rem < 0 || rem >= height || horiz[rem * width + x] === 0) zeroCount--;
+      if (add < height && horiz[add * width + x] === 0) zeroCount++;
+    }
+  }
+  return out;
+}
+
+/**
+ * Semantic-Seeded Smooth Matte Fusion:
+ *  - Giữ độ tin cậy alpha rắn >= 78% (không bao giờ xóa nhầm áo trắng).
+ *  - Thay vì cắt bậc thang bằng dilate(SegFormer, 2px), dùng lõi SegFormer (erode 2px)
+ *    làm hạt giống BFS liên thông trên alpha mượt 1024px (ORMBG / BEN2 / RMBG 1.4),
+ *    loại bỏ hoàn toàn đồ vật rời bên ngoài (gối, tai nghe, vali) mà vẫn giữ trọn mép mượt.
+ */
 export function fuseSemanticAndMatteMask(
   semanticMask: Uint8Array,
   rmbgAlphaMask: Uint8Array | null,
@@ -1085,27 +1158,76 @@ export function fuseSemanticAndMatteMask(
     return new Uint8Array(semanticMask);
   }
 
-  // Strict solid-alpha safety guard: reject broken RMBG mattes that erase white shirts
+  // Strict solid-alpha safety guard: reject broken mattes that erase white shirts
   if (!isRmbgMatteReliable(semanticMask, rmbgAlphaMask, 0.78)) {
     return new Uint8Array(semanticMask);
   }
 
-  const dilateRadius =
-    options?.dilateRadius ?? Math.max(2, Math.min(3, Math.round(Math.max(width, height) * 0.003)));
-  const dilated = dilateBinarySeparable(semanticMask, width, height, dilateRadius);
+  const leashRadius =
+    options?.dilateRadius ?? Math.max(4, Math.min(7, Math.round(Math.max(width, height) * 0.007)));
+  const leash = dilateBinarySeparable(semanticMask, width, height, leashRadius);
+  const coreRaw = erodeBinarySeparableLocal(semanticMask, width, height, 2);
+
+  // Build 4-connected BFS starting strictly from confirmed interior garment core
+  const visited = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  let head = 0;
+  let tail = 0;
+
+  for (let i = 0; i < count; i++) {
+    if (excludeMask && excludeMask[i] >= 128) continue;
+    if (coreRaw[i] >= 128 && rmbgAlphaMask[i] >= 90) {
+      visited[i] = 1;
+      queue[tail++] = i;
+    }
+  }
+
+  // Fallback if semantic mask was very thin (e.g. narrow strap)
+  if (tail === 0) {
+    for (let i = 0; i < count; i++) {
+      if (excludeMask && excludeMask[i] >= 128) continue;
+      if (semanticMask[i] >= 128 && rmbgAlphaMask[i] >= 90) {
+        visited[i] = 1;
+        queue[tail++] = i;
+      }
+    }
+  }
+
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+  while (head < tail) {
+    const curr = queue[head++];
+    const cx = curr % width;
+    const cy = (curr - cx) / width;
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + dx[d];
+      const ny = cy + dy[d];
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const nIdx = ny * width + nx;
+      if (visited[nIdx] !== 0) continue;
+      if (excludeMask && excludeMask[nIdx] >= 128) continue;
+      if (leash[nIdx] > 0 && rmbgAlphaMask[nIdx] >= 90) {
+        visited[nIdx] = 1;
+        queue[tail++] = nIdx;
+      }
+    }
+  }
+
+  // Expand kept component by 1px to capture crisp 1px anti-aliased transition rim
+  const expanded = dilateBinarySeparable(visited, width, height, 1);
 
   const out = new Uint8Array(count);
   for (let i = 0; i < count; i++) {
     if (excludeMask && excludeMask[i] >= 128) {
       out[i] = 0;
-    } else if (dilated[i] > 0) {
+    } else if (visited[i] > 0 || expanded[i] > 0) {
       const a = rmbgAlphaMask[i];
-      if (a <= 68) {
+      if (a <= 38) {
         out[i] = 0;
-      } else if (a >= 188) {
+      } else if (a >= 218) {
         out[i] = 255;
       } else {
-        out[i] = Math.round(((a - 68) / 120) * 255);
+        out[i] = Math.round(((a - 38) / 180) * 255);
       }
     } else {
       out[i] = 0;
@@ -1114,46 +1236,120 @@ export function fuseSemanticAndMatteMask(
   return out;
 }
 
-async function getOrInitRmbgSegmenter(
+const MATTE_META: Record<
+  MatteModelId,
+  { repo: string; task: string; dtype: string; label: string; tryWebGpu: boolean }
+> = {
+  ben2: {
+    repo: BEN2_MODEL_ID,
+    task: "image-segmentation",
+    dtype: "fp16",
+    label: "BEN2 Pro (2025)",
+    tryWebGpu: true,
+  },
+  ormbg: {
+    repo: ORMBG_MODEL_ID,
+    task: "image-segmentation",
+    dtype: "q8",
+    label: "ORMBG Studio",
+    tryWebGpu: true,
+  },
+  rmbg14: {
+    repo: RMBG_MODEL_ID,
+    task: "image-segmentation",
+    dtype: "q8",
+    label: "RMBG 1.4",
+    tryWebGpu: false,
+  },
+};
+
+async function initSingleMatteModel(
+  modelId: MatteModelId,
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<SegmenterFn> {
-  if (cachedRmbgPromise) {
-    onProgress?.(88, "Đang làm sắc nét viền áo 1024px (RMBG 1.4)...");
-    return cachedRmbgPromise;
+  const existing = cachedMattePromises.get(modelId);
+  if (existing) {
+    onProgress?.(88, `Đang tách nền mượt 1024px (${MATTE_META[modelId].label})...`);
+    return existing;
   }
 
-  onProgress?.(52, "Đang khởi tạo AI tách viền 1024px RMBG 1.4...");
-  cachedRmbgPromise = (async () => {
+  const meta = MATTE_META[modelId];
+  onProgress?.(52, `Đang khởi tạo AI ${meta.label}...`);
+  lastMattePct = 0;
+
+  const p = (async () => {
     const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
     mod.env.allowLocalModels = false;
     mod.env.useBrowserCache = true;
 
     const progressMap = new Map<string, number>();
-    return mod.pipeline("image-segmentation", RMBG_MODEL_ID, {
-      dtype: "q8",
-      progress_callback: (ev: TransformersProgressEvent) => {
-        if (ev.status === "progress" && ev.file && typeof ev.progress === "number") {
-          progressMap.set(ev.file, Math.max(0, Math.min(100, ev.progress)));
-          let sum = 0;
-          progressMap.forEach((v) => {
-            sum += v;
+    const cb = (ev: TransformersProgressEvent) => {
+      if (ev.status === "progress" && ev.file && typeof ev.progress === "number") {
+        progressMap.set(ev.file, Math.max(0, Math.min(100, ev.progress)));
+        let sum = 0;
+        progressMap.forEach((v) => {
+          sum += v;
+        });
+        const avg = Math.round(sum / Math.max(1, progressMap.size));
+        if (avg >= lastMattePct || avg === 100) lastMattePct = avg;
+        const pct = 52 + Math.round(lastMattePct * 0.42);
+        onProgress?.(pct, `Đang tải ${meta.label} (lần đầu): ${lastMattePct}%`);
+      } else if (ev.status === "ready") {
+        onProgress?.(94, `${meta.label} sẵn sàng — đang tách nền & khử viền...`);
+      }
+    };
+
+    if (meta.tryWebGpu) {
+      const preferred = await detectPreferredDevice();
+      if (preferred === "webgpu") {
+        try {
+          return await mod.pipeline(meta.task, meta.repo, {
+            dtype: meta.dtype,
+            device: "webgpu",
+            progress_callback: cb,
           });
-          const avg = Math.round(sum / Math.max(1, progressMap.size));
-          if (avg >= lastRmbgPct || avg === 100) lastRmbgPct = avg;
-          const pct = 52 + Math.round(lastRmbgPct * 0.42);
-          onProgress?.(pct, `Đang tải AI tách viền nét cao RMBG 1.4 (lần đầu): ${lastRmbgPct}%`);
-        } else if (ev.status === "ready") {
-          onProgress?.(94, "RMBG 1.4 sẵn sàng — đang cắt sạch nền & giữ bo cổ/bo tay...");
+        } catch (gpuErr: unknown) {
+          console.warn(`[StudioPhoiMau] ${meta.label} WebGPU failed, retrying WASM:`, gpuErr);
         }
-      },
+      }
+    }
+
+    return mod.pipeline(meta.task, meta.repo, {
+      dtype: meta.dtype,
+      progress_callback: cb,
     });
   })().catch((err) => {
-    cachedRmbgPromise = null;
-    lastRmbgPct = 0;
+    cachedMattePromises.delete(modelId);
+    lastMattePct = 0;
     throw err;
   });
 
-  return cachedRmbgPromise;
+  cachedMattePromises.set(modelId, p);
+  return p;
+}
+
+async function runBestMatteModel(
+  imageDataUrl: string,
+  targetWidth: number,
+  targetHeight: number,
+  quality: MattingQualityMode,
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<{ mask: Uint8Array | null; modelUsed: MatteModelId | null }> {
+  const order: MatteModelId[] =
+    quality === "pro" ? ["ben2", "ormbg", "rmbg14"] : ["ormbg", "rmbg14"];
+
+  for (const id of order) {
+    try {
+      const seg = await initSingleMatteModel(id, onProgress);
+      onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label})...`);
+      const out = await seg(imageDataUrl);
+      const mask = extractRmbgAlpha(out, targetWidth, targetHeight);
+      if (mask) return { mask, modelUsed: id };
+    } catch (err: unknown) {
+      console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} unavailable, trying next tier:`, err);
+    }
+  }
+  return { mask: null, modelUsed: null };
 }
 
 function extractRmbgAlpha(
@@ -1182,18 +1378,12 @@ export async function runRmbgMatteOnImage(
   imageDataUrl: string,
   targetWidth: number,
   targetHeight: number,
-  onProgress?: (pct: number, statusText: string) => void
+  onProgress?: (pct: number, statusText: string) => void,
+  quality: MattingQualityMode = "studio"
 ): Promise<Uint8Array | null> {
   if (typeof window === "undefined") return null;
-  try {
-    const rmbgSeg = await getOrInitRmbgSegmenter(onProgress);
-    onProgress?.(96, "Đang tách viền HD 1024px trên khung áo...");
-    const rmbgOut = await rmbgSeg(imageDataUrl);
-    return extractRmbgAlpha(rmbgOut, targetWidth, targetHeight);
-  } catch (err: unknown) {
-    console.warn("[StudioPhoiMau] RMBG-1.4 unavailable, using SegFormer + edge snap:", err);
-    return null;
-  }
+  const { mask } = await runBestMatteModel(imageDataUrl, targetWidth, targetHeight, quality, onProgress);
+  return mask;
 }
 
 export async function segmentGarmentWithAI(
@@ -1201,7 +1391,12 @@ export async function segmentGarmentWithAI(
   targetWidth: number,
   targetHeight: number,
   onProgress?: (pct: number, statusText: string) => void,
-  options?: { useHighResMatte?: boolean; eagerSam?: boolean; skipRmbg?: boolean }
+  options?: {
+    useHighResMatte?: boolean;
+    eagerSam?: boolean;
+    skipRmbg?: boolean;
+    mattingQuality?: MattingQualityMode;
+  }
 ): Promise<GarmentAiParseResult> {
   if (typeof window === "undefined") {
     throw new Error("AI segmenter chỉ chạy trên trình duyệt.");
@@ -1249,13 +1444,17 @@ export async function segmentGarmentWithAI(
   }
 
   let rmbgAlphaMask: Uint8Array | null = null;
+  let matteModelUsed: MatteModelId | null = null;
   if (options?.useHighResMatte !== false && !options?.skipRmbg) {
-    rmbgAlphaMask = await runRmbgMatteOnImage(
+    const matte = await runBestMatteModel(
       imageDataUrl,
       targetWidth,
       targetHeight,
+      options?.mattingQuality ?? "studio",
       onProgress
     );
+    rmbgAlphaMask = matte.mask;
+    matteModelUsed = matte.modelUsed;
   }
 
   let samSession: SamEncodedSession | null = null;
@@ -1274,6 +1473,7 @@ export async function segmentGarmentWithAI(
     lowerMask: pantsMask,
     excludeHumanMask,
     rmbgAlphaMask,
+    matteModelUsed,
     samSession,
     detectedLabels,
   };

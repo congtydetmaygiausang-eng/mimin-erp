@@ -38,7 +38,7 @@ const FRAGMENT_SHADER_SRC = `
 
   void main() {
     vec4 tex = texture2D(uTexture, vTexCoord);
-    if (tex.a < 0.06) discard;
+    if (tex.a < 0.14) discard;
 
     vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
     float diff = max(dot(n, normalize(uLightDir)), 0.0);
