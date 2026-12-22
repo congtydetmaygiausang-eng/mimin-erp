@@ -30,6 +30,31 @@ import {
   KE_HOACH_30_NGAY_CHANGED_EVENT,
   type GomTheoMau,
 } from "@/lib/data/ke-hoach-30-ngay-store";
+import {
+  CO_FORM_OPTIONS,
+  IMPORT_COUNTRIES,
+  VN_YARN_FACTORIES,
+  YARN_GRADES,
+  YARN_LUSTERS,
+  YARN_TWISTS,
+  YARN_TYPES,
+  buildYarnLotNoteWithMeta,
+  createDefaultYarnLotMetadata,
+  findVnFactoryPreset,
+  formatYarnColorLabel,
+  formatYarnOriginLabel,
+  formatYarnOriginShortBadge,
+  formatYarnSpecsChips,
+  parseYarnLotMeta,
+  stripYarnMetaTag,
+  type YarnLotMetadata,
+  type YarnOriginInfo,
+  type YarnOriginType,
+} from "@/lib/yarn-lot-metadata";
+import {
+  recognizeYarnLabelInBrowser,
+  type ParsedYarnLabelItem,
+} from "@/lib/yarn-label-ocr";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type MainStep = "soi" | "detmoc" | "nhuom" | "khotp";
@@ -283,11 +308,30 @@ interface KeHoachSoi {
   ngay_du_kien: string; ghi_chu: string; trang_thai: string; nguoi_tao: string;
 }
 interface SoiRow {
-  id: string; loaiSoi: string; maLoSoi: string;
-  soThung: number; kgMoiThung: number; soKg: number; donGia: number; vat: number;
+  id: string;
+  loaiSoi: string;
+  maLoSoi: string;
+  soThung: number;
+  kgMoiThung: number;
+  soKg: number;
+  donGia: number;
+  vat: number;
+  meta: YarnLotMetadata;
+  showSpecs?: boolean;
 }
 function newSoiRow(): SoiRow {
-  return { id: safeRandomUUID(), loaiSoi: "", maLoSoi: "", soThung: 0, kgMoiThung: 0, soKg: 0, donGia: 0, vat: 8 };
+  return {
+    id: safeRandomUUID(),
+    loaiSoi: "",
+    maLoSoi: "",
+    soThung: 0,
+    kgMoiThung: 0,
+    soKg: 0,
+    donGia: 0,
+    vat: 8,
+    meta: createDefaultYarnLotMetadata(),
+    showSpecs: true,
+  };
 }
 function uid() { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`; }
 
@@ -2677,12 +2721,30 @@ function SoiHoanThanhTab() {
                       <div className="font-bold text-teal-700">{tx.thanh_tien ? `${Math.round(Number(tx.thanh_tien)).toLocaleString("vi-VN")}đ` : "—"}</div>
                     </div>
                   </div>
-                  {(tx.nguoi_thuc_hien || tx.ghi_chu) && (
-                    <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-1.5 space-y-0.5">
-                      {tx.nguoi_thuc_hien && <div>Người thực hiện: <b>{tx.nguoi_thuc_hien}</b></div>}
-                      {tx.ghi_chu && <div className="truncate" title={tx.ghi_chu}>{tx.ghi_chu}</div>}
-                    </div>
-                  )}
+                  {(tx.nguoi_thuc_hien || tx.ghi_chu) && (() => {
+                    const meta = parseYarnLotMeta(tx.ghi_chu);
+                    const badge = meta ? formatYarnOriginShortBadge(meta.origin) : "";
+                    const chips = meta ? formatYarnSpecsChips(meta.specs) : [];
+                    const cleanNote = stripYarnMetaTag(tx.ghi_chu);
+                    return (
+                      <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-1.5 space-y-1">
+                        {tx.nguoi_thuc_hien && <div>Người thực hiện: <b>{tx.nguoi_thuc_hien}</b></div>}
+                        {badge && (
+                          <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold border ${meta?.origin.xuatXu === "nhap_khau" ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+                            {meta?.origin.xuatXu === "nhap_khau" ? "🌍 " : "🇻🇳 "}{badge}
+                          </span>
+                        )}
+                        {chips.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {chips.slice(0, 6).map((c) => (
+                              <span key={c} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-700">{c}</span>
+                            ))}
+                          </div>
+                        )}
+                        {cleanNote && <div className="truncate" title={cleanNote}>{cleanNote}</div>}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -2722,7 +2784,23 @@ function SoiHoanThanhTab() {
                       <td className="px-3 py-2 text-right tabular-nums text-slate-600">{tx.don_gia ? `${Math.round(Number(tx.don_gia)).toLocaleString("vi-VN")}đ` : "—"}</td>
                       <td className="px-3 py-2 text-right font-bold tabular-nums text-teal-800">{tx.thanh_tien ? `${Math.round(Number(tx.thanh_tien)).toLocaleString("vi-VN")}đ` : "—"}</td>
                       <td className="px-3 py-2 text-xs text-slate-500">{tx.nguoi_thuc_hien || "—"}</td>
-                      <td className="px-3 py-2 text-xs text-slate-600 max-w-xs truncate">{tx.ghi_chu || "—"}</td>
+                      <td className="px-3 py-2 text-xs text-slate-600 max-w-sm">
+                        {(() => {
+                          const meta = parseYarnLotMeta(tx.ghi_chu);
+                          const badge = meta ? formatYarnOriginShortBadge(meta.origin) : "";
+                          const cleanNote = stripYarnMetaTag(tx.ghi_chu);
+                          return (
+                            <div className="space-y-0.5">
+                              {badge && (
+                                <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold border ${meta?.origin.xuatXu === "nhap_khau" ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+                                  {meta?.origin.xuatXu === "nhap_khau" ? "🌍 " : "🇻🇳 "}{badge}
+                                </span>
+                              )}
+                              <div className="truncate max-w-sm" title={cleanNote}>{cleanNote || "—"}</div>
+                            </div>
+                          );
+                        })()}
+                      </td>
                     </tr>
                   );
                 })}
@@ -2733,6 +2811,306 @@ function SoiHoanThanhTab() {
       </div>
     </div>
   );
+}
+
+function YarnOriginEditor({
+  origin,
+  onChange,
+  compact = false,
+}: {
+  origin: YarnOriginInfo;
+  onChange: (patch: Partial<YarnOriginInfo>) => void;
+  compact?: boolean;
+}) {
+  const matchedPreset = findVnFactoryPreset(origin.nhaMayVN);
+  const selectValue = matchedPreset ? matchedPreset.id : origin.nhaMayVN ? "__custom__" : "";
+  const inputCls = compact
+    ? "w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+    : "w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20";
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white/90 p-3 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-black uppercase tracking-wide text-slate-600">
+          Xuất xứ lô sợi
+        </span>
+        <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px]">
+          {(
+            [
+              { key: "viet_nam", label: "🇻🇳 Sản xuất tại Việt Nam" },
+              { key: "nhap_khau", label: "🌍 Nhập khẩu" },
+            ] as { key: YarnOriginType; label: string }[]
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => onChange({ xuatXu: opt.key })}
+              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                origin.xuatXu === opt.key
+                  ? opt.key === "nhap_khau"
+                    ? "bg-indigo-600 text-white shadow-2xs"
+                    : "bg-emerald-600 text-white shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {origin.xuatXu === "viet_nam" ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Nhà máy sản xuất tại VN</span>
+            <select
+              value={selectValue}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (!v) {
+                  onChange({ nhaMayVN: "", diaChiNhaMayVN: "" });
+                } else if (v === "__custom__") {
+                  onChange({ nhaMayVN: origin.nhaMayVN || "Nhà máy khác" });
+                } else {
+                  const found = VN_YARN_FACTORIES.find((f) => f.id === v);
+                  if (found) {
+                    onChange({ nhaMayVN: found.name, diaChiNhaMayVN: found.address });
+                  }
+                }
+              }}
+              className={inputCls}
+            >
+              <option value="">— Chọn nhà máy VN —</option>
+              {VN_YARN_FACTORIES.map((f) => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+              <option value="__custom__">Khác (tự nhập tên nhà máy)</option>
+            </select>
+          </label>
+          {selectValue === "__custom__" && (
+            <label className="block">
+              <span className="block text-[11px] font-bold text-slate-700 mb-1">Tên nhà máy (tự nhập)</span>
+              <input
+                value={origin.nhaMayVN}
+                onChange={(e) => onChange({ nhaMayVN: e.target.value })}
+                placeholder="VD: Công ty TNHH Sợi ..."
+                className={inputCls}
+              />
+            </label>
+          )}
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Địa chỉ / Khu công nghiệp (KCN)</span>
+            <input
+              value={origin.diaChiNhaMayVN}
+              onChange={(e) => onChange({ diaChiNhaMayVN: e.target.value })}
+              placeholder="VD: Đường N14, KCN Phước Đông, Tây Ninh"
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Số COA / Chứng nhận xuất xưởng</span>
+            <input
+              value={origin.soCoa}
+              onChange={(e) => onChange({ soCoa: e.target.value })}
+              placeholder="VD: COA-BL-2026-001"
+              className={inputCls}
+            />
+          </label>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Quốc gia xuất xứ *</span>
+            <select
+              value={origin.quocGiaNhapKhau}
+              onChange={(e) => onChange({ quocGiaNhapKhau: e.target.value })}
+              className={inputCls}
+            >
+              <option value="">— Chọn quốc gia —</option>
+              {IMPORT_COUNTRIES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Nhà máy / Hãng SX nước ngoài *</span>
+            <input
+              value={origin.nhaMayNuocNgoai}
+              onChange={(e) => onChange({ nhaMayNuocNgoai: e.target.value })}
+              placeholder="VD: Hengli Chemical Fiber / Rongsheng"
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Form C/O (Chứng nhận xuất xứ)</span>
+            <select
+              value={origin.formCO}
+              onChange={(e) => onChange({ formCO: e.target.value })}
+              className={inputCls}
+            >
+              <option value="">— Chọn Form C/O —</option>
+              {CO_FORM_OPTIONS.map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Số C/O</span>
+            <input
+              value={origin.soCO}
+              onChange={(e) => onChange({ soCO: e.target.value })}
+              placeholder="VD: E261234567890"
+              className={`${inputCls} font-mono`}
+            />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Số tờ khai hải quan (TKHQ)</span>
+            <input
+              value={origin.soToKhaiHQ}
+              onChange={(e) => onChange({ soToKhaiHQ: e.target.value })}
+              placeholder="VD: 106543219870"
+              className={`${inputCls} font-mono`}
+            />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Ngày thông quan</span>
+            <input
+              type="date"
+              value={origin.ngayThongQuan}
+              onChange={(e) => onChange({ ngayThongQuan: e.target.value })}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Số vận đơn (B/L)</span>
+            <input
+              value={origin.soVanDon}
+              onChange={(e) => onChange({ soVanDon: e.target.value })}
+              placeholder="VD: COSU6391827364"
+              className={`${inputCls} font-mono`}
+            />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Số Container</span>
+            <input
+              value={origin.soContainer}
+              onChange={(e) => onChange({ soContainer: e.target.value })}
+              placeholder="VD: MSCU4829104"
+              className={`${inputCls} font-mono`}
+            />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] font-bold text-slate-700 mb-1">Đơn vị nhập khẩu / Ủy thác</span>
+            <input
+              value={origin.donViNhapKhau}
+              onChange={(e) => onChange({ donViNhapKhau: e.target.value })}
+              placeholder="VD: Công ty TNHH TM Quốc tế Sammoon"
+              className={inputCls}
+            />
+          </label>
+        </div>
+      )}
+
+      {formatYarnOriginLabel(origin) && (
+        <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 text-[11px] text-slate-700">
+          <span className="font-bold text-slate-500 mr-1">Hiển thị:</span>
+          <b>{formatYarnOriginLabel(origin)}</b>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function mergeParsedItemIntoSoiRow(
+  baseRow: SoiRow | null,
+  it: ParsedYarnLabelItem
+): SoiRow {
+  const fresh = baseRow ? { ...baseRow } : newSoiRow();
+  const prevMeta = baseRow?.meta ?? createDefaultYarnLotMetadata();
+  const incomingKgPerCarton = Number(it.kgMoiThung) || 0;
+  const incomingSoThung = Number(it.soThung) || 0;
+  const soThung =
+    baseRow && baseRow.soThung > 0 ? baseRow.soThung : incomingSoThung;
+  const kgMoiThung =
+    incomingKgPerCarton > 0 ? incomingKgPerCarton : baseRow?.kgMoiThung || 0;
+  const soKg =
+    baseRow && baseRow.soThung > 0 && kgMoiThung > 0
+      ? Math.round(baseRow.soThung * kgMoiThung * 1000) / 1000
+      : Number(it.soKg) ||
+        (soThung > 0 && kgMoiThung > 0
+          ? Math.round(soThung * kgMoiThung * 1000) / 1000
+          : baseRow?.soKg || 0);
+
+  const preset = findVnFactoryPreset(it.nhaMay || "");
+  const inferredOrigin: YarnOriginType =
+    it.xuatXu === "nhap_khau"
+      ? "nhap_khau"
+      : it.xuatXu === "viet_nam" || Boolean(preset)
+        ? "viet_nam"
+        : prevMeta.origin.xuatXu;
+
+  const meta: YarnLotMetadata = {
+    specs: {
+      spec: String(it.spec || "").trim() || prevMeta.specs.spec,
+      machineNo:
+        String(it.machineNo || "").trim().toUpperCase() || prevMeta.specs.machineNo,
+      grade: String(it.grade || "").trim().toUpperCase() || prevMeta.specs.grade,
+      qtyPerCarton:
+        Math.max(0, Math.round(Number(it.qtyPerCarton) || 0)) ||
+        prevMeta.specs.qtyPerCarton,
+      grossWeight:
+        Math.max(0, Number(it.grossWeight) || 0) || prevMeta.specs.grossWeight,
+      colorCode:
+        String(it.colorCode || "").trim().toUpperCase() || prevMeta.specs.colorCode,
+      colorName:
+        String(it.colorName || "").trim().toUpperCase() || prevMeta.specs.colorName,
+      luster: String(it.luster || "").trim().toUpperCase() || prevMeta.specs.luster,
+      yarnType:
+        String(it.yarnType || "").trim().toUpperCase() || prevMeta.specs.yarnType,
+      twist: String(it.twist || "").trim().toUpperCase() || prevMeta.specs.twist,
+      barcode: String(it.barcode || "").trim() || prevMeta.specs.barcode,
+    },
+    origin: {
+      ...prevMeta.origin,
+      xuatXu: inferredOrigin,
+      nhaMayVN:
+        inferredOrigin === "viet_nam"
+          ? preset?.name || String(it.nhaMay || "").trim() || prevMeta.origin.nhaMayVN
+          : "",
+      diaChiNhaMayVN:
+        inferredOrigin === "viet_nam"
+          ? preset?.address ||
+            String(it.diaChiNhaMay || "").trim() ||
+            prevMeta.origin.diaChiNhaMayVN
+          : "",
+      quocGiaNhapKhau:
+        inferredOrigin === "nhap_khau"
+          ? String(it.quocGiaNhapKhau || "").trim() || prevMeta.origin.quocGiaNhapKhau
+          : "",
+      nhaMayNuocNgoai:
+        inferredOrigin === "nhap_khau"
+          ? String(it.nhaMay || "").trim() || prevMeta.origin.nhaMayNuocNgoai
+          : "",
+      formCO: String(it.formCO || "").trim() || prevMeta.origin.formCO,
+      soCO: String(it.soCO || "").trim() || prevMeta.origin.soCO,
+      soToKhaiHQ: String(it.soToKhaiHQ || "").trim() || prevMeta.origin.soToKhaiHQ,
+      soVanDon: String(it.soVanDon || "").trim() || prevMeta.origin.soVanDon,
+      soContainer: String(it.soContainer || "").trim() || prevMeta.origin.soContainer,
+    },
+  };
+
+  return {
+    ...fresh,
+    loaiSoi: String(it.loaiSoi || "").trim() || fresh.loaiSoi,
+    maLoSoi: String(it.maLoSoi || "").trim().toUpperCase() || fresh.maLoSoi,
+    soThung,
+    kgMoiThung,
+    soKg,
+    donGia: Number(it.donGia) > 0 ? Number(it.donGia) : fresh.donGia,
+    vat: Number.isFinite(Number(it.vat)) && Number(it.vat) > 0 ? Number(it.vat) : fresh.vat,
+    meta,
+    showSpecs: true,
+  };
 }
 
 function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => void }) {
@@ -2762,7 +3140,13 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
   const [khoModal, setKhoModal] = useState<{
     open: boolean;
     mode: "add" | "edit";
-    item: Partial<KhoItem> & { ton_toi_thieu?: number; mau_sac?: string; ghi_chu?: string; ncc_goi_y?: string };
+    item: Partial<KhoItem> & {
+      ton_toi_thieu?: number;
+      mau_sac?: string;
+      ghi_chu?: string;
+      ncc_goi_y?: string;
+      meta?: YarnLotMetadata;
+    };
   }>({ open: false, mode: "add", item: {} });
 
   const load = useCallback(async () => {
@@ -2783,17 +3167,19 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
     if (!item.sku?.trim() || !item.ten_vt?.trim()) { toast.error("Nhập SKU và tên sợi"); return; }
     const nccPart = item.ncc_goi_y?.trim() ? `NCC: ${item.ncc_goi_y.trim()}` : "";
     const minPart = Number(item.ton_toi_thieu) > 0 ? `Tồn tối thiểu: ${Number(item.ton_toi_thieu)} ${item.dvt || "kg"}` : "";
-    const rawNote = String(item.ghi_chu || "").trim();
+    const rawNote = stripYarnMetaTag(String(item.ghi_chu || "").trim());
     const parts = [rawNote];
     if (nccPart && !rawNote.includes(nccPart)) parts.unshift(nccPart);
     if (minPart && !rawNote.includes("Tồn tối thiểu:")) parts.push(minPart);
-    const mergedNote = parts.filter(Boolean).join(" | ");
+    const meta = item.meta ?? createDefaultYarnLotMetadata();
+    const mergedNote = buildYarnLotNoteWithMeta(parts.filter(Boolean), meta);
+    const colorFromMeta = formatYarnColorLabel(meta.specs);
     const payload = {
       ten_vt: item.ten_vt.trim().replace(/^Sợi\s+Sợi\s+/i, "Sợi "),
       dvt: item.dvt || "kg",
       ton_kho: Number(item.ton_kho) || 0,
       don_gia: Number(item.don_gia) || 0,
-      mau_sac: item.mau_sac?.trim() || null,
+      mau_sac: item.mau_sac?.trim() || colorFromMeta || null,
       ghi_chu: mergedNote || null,
       loai: "Soi",
     };
@@ -2815,75 +3201,136 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
   };
   useEffect(() => { if (!nccId && nccs[0]) setNccId(nccs[0].id); }, [nccId, nccs]);
 
-  const docPhieuBangAI = async (file?: UploadedFile) => {
+  const docPhieuBangAI = async (file?: UploadedFile, targetRowId?: string) => {
     const target = file || anhChungTu[anhChungTu.length - 1];
     if (!target?.dataUrl || !target.type.startsWith("image/")) {
-      toast.error("Vui lòng úp ảnh phiếu giao sợi (JPG/PNG/WebP) trước khi chạy AI đọc phiếu");
+      toast.error("Vui lòng úp ảnh phiếu giao sợi hoặc tem thùng (JPG/PNG/WebP) trước khi quét AI");
       return;
     }
     setAiParsing(true);
-    const toastId = toast.loading("✨ AI đang đọc số lượng sợi từ phiếu...");
+    const toastId = toast.loading("✨ AI đang đọc phiếu giao sợi / tem thùng...");
     try {
-      const res = await fetch("/api/v1/ai/parse-yarn-receipt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64: target.dataUrl, mimeType: target.type }),
-      });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        nccName?: string;
-        items?: Array<{
-          loaiSoi: string;
-          maLoSoi: string;
-          soThung: number;
-          kgMoiThung: number;
-          soKg: number;
-          donGia: number;
-          vat: number;
-        }>;
-      };
-      if (!res.ok || !json.ok || !json.items?.length) {
-        toast.error(json.error || "AI chưa đọc được số liệu từ phiếu", { id: toastId });
+      let parsedItems: ParsedYarnLabelItem[] = [];
+      let matchedNccName = "";
+      let usedBrowserOcr = false;
+
+      try {
+        const res = await fetch("/api/v1/ai/parse-yarn-receipt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ imageBase64: target.dataUrl, mimeType: target.type }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          missingApiKey?: boolean;
+          error?: string;
+          nccName?: string;
+          items?: ParsedYarnLabelItem[];
+        };
+        if (res.ok && json.ok && json.items?.length) {
+          parsedItems = json.items;
+          matchedNccName = json.nccName || "";
+        }
+      } catch {
+        // Fallback smoothly to free client-side OCR below
+      }
+
+      if (parsedItems.length === 0) {
+        toast.loading("🔍 Đang đọc tem thùng sợi trên trình duyệt (OCR miễn phí)...", {
+          id: toastId,
+        });
+        const ocrItem = await recognizeYarnLabelInBrowser(target.dataUrl, (pct) => {
+          toast.loading(`🔍 Đang đọc tem thùng sợi trên trình duyệt: ${pct}%`, {
+            id: toastId,
+          });
+        });
+        if (ocrItem) {
+          parsedItems = [ocrItem];
+          usedBrowserOcr = true;
+        }
+      }
+
+      if (parsedItems.length === 0) {
+        toast.error(
+          "Chưa đọc được chữ trên ảnh này — anh thử chụp rõ/gần hơn vào tem thùng hoặc nhập tay nhé!",
+          { id: toastId, duration: 6000 }
+        );
         return;
       }
 
-      if (json.nccName && nccs.length > 0) {
+      if (matchedNccName && nccs.length > 0) {
         const norm = (s: string) =>
           s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().trim();
-        const targetNcc = norm(json.nccName);
+        const targetNcc = norm(matchedNccName);
         const matchedNcc = nccs.find(
           (n) => norm(n.ten_ncc).includes(targetNcc) || targetNcc.includes(norm(n.ten_ncc))
         );
         if (matchedNcc) setNccId(matchedNcc.id);
       }
 
-      const nextRows: SoiRow[] = json.items.map((it) => {
-        const soThung = Number(it.soThung) || 0;
-        const kgMoiThung = Number(it.kgMoiThung) || 0;
-        const soKg = Number(it.soKg) || (soThung > 0 && kgMoiThung > 0 ? soThung * kgMoiThung : 0);
-        return {
-          ...newSoiRow(),
-          loaiSoi: String(it.loaiSoi || "").trim(),
-          maLoSoi: String(it.maLoSoi || "").trim().toUpperCase(),
-          soThung,
-          kgMoiThung,
-          soKg,
-          donGia: Number(it.donGia) || 0,
-          vat: Number.isFinite(Number(it.vat)) ? Number(it.vat) : 8,
-        };
-      });
+      if (targetRowId) {
+        const first = parsedItems[0];
+        setDanhSachSoi((prev) =>
+          prev.map((row) =>
+            row.id === targetRowId ? mergeParsedItemIntoSoiRow(row, first) : row
+          )
+        );
+        const summary = [
+          first.maLoSoi ? `LOT ${first.maLoSoi}` : "",
+          first.spec ? `${first.spec}` : "",
+          first.kgMoiThung > 0 ? `${first.kgMoiThung}kg/thùng` : "",
+          first.nhaMay ? `${first.nhaMay}` : first.quocGiaNhapKhau || "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        toast.success(
+          `${usedBrowserOcr ? "🔍 OCR trình duyệt" : "✨ AI"} đã tự điền tem thùng: ${summary || "đã cập nhật"}. Anh kiểm tra lại trước khi lưu!`,
+          { id: toastId, duration: 7000 }
+        );
+        return;
+      }
+
+      const nextRows: SoiRow[] = parsedItems.map((it) =>
+        mergeParsedItemIntoSoiRow(null, it)
+      );
       setDanhSachSoi(nextRows);
+      const first = nextRows[0];
       const totalKg = nextRows.reduce((s, r) => s + r.soKg, 0);
+      const originInfo = first?.meta.origin.nhaMayVN || first?.meta.origin.quocGiaNhapKhau || "";
       toast.success(
-        `✨ AI đã tự điền ${nextRows.length} dòng sợi (${totalKg.toLocaleString("vi-VN")} kg). Anh kiểm tra lại trước khi bấm Xác nhận!`,
+        `${usedBrowserOcr ? "🔍 OCR trình duyệt" : "✨ AI"} đã tự điền ${nextRows.length} dòng sợi (${totalKg.toLocaleString("vi-VN")} kg)${first?.maLoSoi ? ` · LOT ${first.maLoSoi}` : ""}${originInfo ? ` · ${originInfo}` : ""}. Anh kiểm tra lại trước khi bấm Xác nhận!`,
         { id: toastId, duration: 7000 }
       );
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Lỗi kết nối AI đọc phiếu", { id: toastId });
+      toast.error(err instanceof Error ? err.message : "Lỗi đọc ảnh phiếu/tem sợi", {
+        id: toastId,
+      });
     } finally {
       setAiParsing(false);
     }
+  };
+
+  const handleScanRowLabelFile = (rowId: string, file?: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Vui lòng chọn file ảnh tem thùng (JPG, PNG, WebP).");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => toast.error("Không đọc được file ảnh.");
+    reader.onload = () => {
+      const uploaded: UploadedFile = {
+        id: `lbl-${Date.now()}`,
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        dataUrl: String(reader.result),
+        category: "Tem thùng sợi",
+        uploadedAt: new Date().toISOString(),
+      };
+      void docPhieuBangAI(uploaded, rowId);
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleAnhChungTuChange = (nextFiles: UploadedFile[]) => {
@@ -2897,6 +3344,20 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
 
   const capNhatSoi = (id: string, patch: Partial<SoiRow>) =>
     setDanhSachSoi((prev) => prev.map((s) => s.id === id ? { ...s, ...patch } : s));
+
+  const capNhatSoiSpecs = (id: string, patch: Partial<YarnLotMetadata["specs"]>) =>
+    setDanhSachSoi((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, meta: { ...s.meta, specs: { ...s.meta.specs, ...patch } } } : s
+      )
+    );
+
+  const capNhatSoiOrigin = (id: string, patch: Partial<YarnOriginInfo>) =>
+    setDanhSachSoi((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, meta: { ...s.meta, origin: { ...s.meta.origin, ...patch } } } : s
+      )
+    );
 
   const tongKgSoi = danhSachSoi.reduce((sum, s) => sum + s.soKg, 0);
   const chiSoi = danhSachSoi.reduce((sum, s) => sum + s.soKg * s.donGia, 0);
@@ -2915,12 +3376,14 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
       rowIdx += 1;
       const gdId = danhSachSoi.length === 1 ? lsxvCode : `${lsxvCode}-${rowIdx}`;
       const donGiaCoVat = soi.donGia * (1 + soi.vat / 100);
-      const noteParts = [
+      const baseNoteParts = [
         `LSXV: ${lsxvCode}`,
         ncc ? `NCC: ${ncc.ten_ncc}` : "",
         soi.soThung > 0 && soi.kgMoiThung > 0 ? `${soi.soThung} thùng × ${soi.kgMoiThung}kg` : "",
         soi.vat > 0 ? `VAT ${soi.vat}%` : "",
       ].filter(Boolean);
+      const fullGhiChu = buildYarnLotNoteWithMeta(baseNoteParts, soi.meta);
+      const mauSacLabel = formatYarnColorLabel(soi.meta.specs);
       const tenSoiChuan = `Sợi ${soi.loaiSoi.trim().replace(/^sợi\s+/i, "")}`;
       const { error } = await sb.from("giao_dich_kho").insert({
         id: gdId, ngay: new Date().toISOString(), loai: "NHAP", loai_kho: "Soi",
@@ -2928,19 +3391,35 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
         so_luong: soi.soKg, don_vi: "kg",
         don_gia: donGiaCoVat, thanh_tien: donGiaCoVat * soi.soKg,
         nguoi_thuc_hien: user?.email || "system",
-        ghi_chu: noteParts.join(" | "),
+        ghi_chu: fullGhiChu,
       });
       if (error) { toast.error(error.message); setLoading(false); return; }
-      const { data: existing, error: selErr } = await sb.from("kho").select("ton_kho,don_gia").eq("sku", soi.maLoSoi).maybeSingle();
+      const { data: existing, error: selErr } = await sb.from("kho").select("ton_kho,don_gia,mau_sac,ghi_chu").eq("sku", soi.maLoSoi).maybeSingle();
       if (selErr) { toast.error(`Lỗi đọc kho: ${selErr.message}`); setLoading(false); return; }
       // Giá bình quân gia quyền theo kg (dùng để tính giá vốn vải khi hoàn thành)
       const tonCu = existing?.ton_kho || 0;
       const giaCu = existing?.don_gia || 0;
       const tonMoi = tonCu + soi.soKg;
       const giaBinhQuan = tonMoi > 0 ? (tonCu * giaCu + soi.soKg * donGiaCoVat) / tonMoi : donGiaCoVat;
+      const hasNewMeta = Boolean(parseYarnLotMeta(fullGhiChu));
+      const nextGhiChu = hasNewMeta ? fullGhiChu : existing?.ghi_chu || fullGhiChu;
       const khoOp = existing
-        ? await sb.from("kho").update({ ton_kho: tonMoi, don_gia: giaBinhQuan }).eq("sku", soi.maLoSoi)
-        : await sb.from("kho").insert({ sku: soi.maLoSoi, ten_vt: tenSoiChuan, dvt: "kg", ton_kho: soi.soKg, loai: "Soi", don_gia: donGiaCoVat });
+        ? await sb.from("kho").update({
+            ton_kho: tonMoi,
+            don_gia: giaBinhQuan,
+            mau_sac: mauSacLabel || existing.mau_sac || null,
+            ghi_chu: nextGhiChu,
+          }).eq("sku", soi.maLoSoi)
+        : await sb.from("kho").insert({
+            sku: soi.maLoSoi,
+            ten_vt: tenSoiChuan,
+            dvt: "kg",
+            ton_kho: soi.soKg,
+            loai: "Soi",
+            don_gia: donGiaCoVat,
+            mau_sac: mauSacLabel || null,
+            ghi_chu: fullGhiChu,
+          });
       if (khoOp.error) { toast.error(`Lỗi cập nhật kho: ${khoOp.error.message}`); setLoading(false); return; }
     }
     toast.success(`Đã nhập ${tongKgSoi.toLocaleString("vi-VN")}kg sợi · Mã lệnh ${lsxvCode}`);
@@ -2986,16 +3465,33 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
               const vatTien = thanhTien * soi.vat / 100;
               return (
                 <div key={soi.id} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-3.5 shadow-2xs space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-200/70 pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2">
                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-xs font-bold text-teal-800">
                       🧵 Loại sợi {idx + 1}
                     </span>
-                    <button type="button" onClick={() => setDanhSachSoi((p) => p.filter((s) => s.id !== soi.id))}
-                      disabled={danhSachSoi.length === 1}
-                      className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-30 transition cursor-pointer"
-                      title="Xóa dòng sợi">
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-violet-600 to-teal-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:opacity-95 transition cursor-pointer">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>{aiParsing ? "Đang đọc..." : "📷 Quét tem thùng"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={aiParsing}
+                          onChange={(e) => {
+                            const picked = e.target.files?.[0];
+                            handleScanRowLabelFile(soi.id, picked);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      <button type="button" onClick={() => setDanhSachSoi((p) => p.filter((s) => s.id !== soi.id))}
+                        disabled={danhSachSoi.length === 1}
+                        className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-30 transition cursor-pointer"
+                        title="Xóa dòng sợi">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -3050,6 +3546,151 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
                       {soi.vat > 0 && <span>Tổng: <b className="font-mono text-teal-800">{Math.round(thanhTien + vatTien).toLocaleString("vi-VN")}đ</b></span>}
                     </div>
                   </div>
+
+                  {/* Khối Xuất xứ lô sợi (Sản xuất tại Việt Nam / Nhập khẩu) */}
+                  <YarnOriginEditor
+                    origin={soi.meta.origin}
+                    onChange={(patch) => capNhatSoiOrigin(soi.id, patch)}
+                  />
+
+                  {/* Khối Thông số kỹ thuật tem lô sợi (khớp tem thùng DTY/FDY/BILLION) */}
+                  <div className="rounded-xl border border-slate-200 bg-white/90 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => capNhatSoi(soi.id, { showSpecs: !soi.showSpecs })}
+                      className="w-full px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/90 hover:bg-slate-100/80 transition cursor-pointer text-left"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-black uppercase tracking-wide text-slate-600">
+                          Thông số tem lô sợi (tùy chọn)
+                        </span>
+                        {!soi.showSpecs && formatYarnSpecsChips(soi.meta.specs).slice(0, 4).map((ch) => (
+                          <span key={ch} className="rounded bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] font-mono font-bold text-teal-800">
+                            {ch}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="text-[11px] font-bold text-teal-700">
+                        {soi.showSpecs ? "Thu gọn ▲" : "Mở rộng ▼"}
+                      </span>
+                    </button>
+                    {soi.showSpecs && (
+                      <div className="p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                        <label className="block col-span-2 sm:col-span-1 lg:col-span-2">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Quy cách (SPEC.)</span>
+                          <input
+                            value={soi.meta.specs.spec}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { spec: e.target.value })}
+                            placeholder="VD: 167dtex/144f"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Số máy (Machine)</span>
+                          <input
+                            value={soi.meta.specs.machineNo}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { machineNo: e.target.value.toUpperCase() })}
+                            placeholder="VD: B813"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Hạng (GRADE)</span>
+                          <select
+                            value={soi.meta.specs.grade}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { grade: e.target.value })}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          >
+                            <option value="">—</option>
+                            {YARN_GRADES.map((g) => <option key={g} value={g}>{g}</option>)}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Số ống/thùng (Q&apos;TY)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={soi.meta.specs.qtyPerCarton || ""}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { qtyPerCarton: Number(e.target.value) || 0 })}
+                            placeholder="VD: 6"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Cả bì (G.WT kg)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={soi.meta.specs.grossWeight || ""}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { grossWeight: Number(e.target.value) || 0 })}
+                            placeholder="VD: 38.44"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Mã màu (COLOR#)</span>
+                          <input
+                            value={soi.meta.specs.colorCode}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { colorCode: e.target.value.toUpperCase() })}
+                            placeholder="VD: 11-1001TCX"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Tên màu (COLOR)</span>
+                          <input
+                            value={soi.meta.specs.colorName}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { colorName: e.target.value.toUpperCase() })}
+                            placeholder="VD: RAW WHITE"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Độ bóng (LUSTER)</span>
+                          <select
+                            value={soi.meta.specs.luster}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { luster: e.target.value })}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          >
+                            <option value="">—</option>
+                            {YARN_LUSTERS.map((l) => <option key={l} value={l}>{l}</option>)}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Độ đan (TYPE)</span>
+                          <select
+                            value={soi.meta.specs.yarnType}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { yarnType: e.target.value })}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          >
+                            <option value="">—</option>
+                            {YARN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Chiều xoắn (TWIS)</span>
+                          <select
+                            value={soi.meta.specs.twist}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { twist: e.target.value })}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          >
+                            <option value="">—</option>
+                            {YARN_TWISTS.map((tw) => <option key={tw} value={tw}>{tw}</option>)}
+                          </select>
+                        </label>
+                        <label className="block col-span-2 sm:col-span-3 lg:col-span-1">
+                          <span className="block text-[11px] font-bold text-slate-700 mb-1">Mã vạch / Barcode</span>
+                          <input
+                            value={soi.meta.specs.barcode}
+                            onChange={(e) => capNhatSoiSpecs(soi.id, { barcode: e.target.value })}
+                            placeholder="VD: 240607518723981"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -3100,7 +3741,7 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
             )}
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={() => setKhoModal({ open: true, mode: "add", item: { dvt: "kg" } })}
+            <button onClick={() => setKhoModal({ open: true, mode: "add", item: { dvt: "kg", meta: createDefaultYarnLotMetadata() } })}
               className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800">
               <Plus className="h-3.5 w-3.5" /> Thêm
             </button>
@@ -3168,6 +3809,10 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
               <EntityCardGrid cols={4}>
                 {khoConTon.map((item) => {
                   const st = statsBySku.get(String(item.sku || "").trim().toUpperCase());
+                  const rawMetaNote = item.ghi_chu || st?.ghiChuGanNhat || "";
+                  const lotMeta = parseYarnLotMeta(rawMetaNote);
+                  const originBadge = lotMeta ? formatYarnOriginShortBadge(lotMeta.origin) : "";
+                  const specChips = lotMeta ? formatYarnSpecsChips(lotMeta.specs) : [];
                   return (
                     <div key={item.sku} className="rounded-2xl border border-teal-700/70 bg-gradient-to-br from-teal-900 via-teal-800 to-cyan-900 p-4 text-white shadow-md hover:shadow-xl hover:border-cyan-400 transition-all">
                       <div className="flex items-start justify-between gap-1">
@@ -3181,7 +3826,15 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
                         </div>
                         <div className="flex shrink-0 gap-1.5">
                           <button
-                            onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
+                            onClick={() => setKhoModal({
+                              open: true,
+                              mode: "edit",
+                              item: {
+                                ...item,
+                                ghi_chu: stripYarnMetaTag(rawMetaNote),
+                                meta: lotMeta || createDefaultYarnLotMetadata(),
+                              },
+                            })}
                             className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-white/20 transition"
                           >
                             <span>✏️</span>
@@ -3197,6 +3850,24 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
                         </div>
                       </div>
                       <div className="mt-2 text-sm font-bold text-white">{String(item.ten_vt || "").replace(/^Sợi\s+Sợi\s+/i, "Sợi ")}</div>
+                      {(originBadge || specChips.length > 0) && (
+                        <div className="mt-2 space-y-1.5">
+                          {originBadge && (
+                            <div className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold border ${lotMeta?.origin.xuatXu === "nhap_khau" ? "bg-indigo-400/25 text-indigo-100 border-indigo-300/40" : "bg-emerald-400/25 text-emerald-100 border-emerald-300/40"}`}>
+                              {lotMeta?.origin.xuatXu === "nhap_khau" ? "🌍 " : "🇻🇳 "}{originBadge}
+                            </div>
+                          )}
+                          {specChips.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {specChips.slice(0, 6).map((ch) => (
+                                <span key={ch} className="rounded bg-white/10 border border-white/15 px-1.5 py-0.5 text-[10px] font-mono text-cyan-100">
+                                  {ch}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div className="mt-2 space-y-1 text-xs text-teal-100 border-t border-white/15 pt-2">
                         <div className="flex justify-between gap-2">
                           <span className="text-teal-200/80">NCC gần nhất</span>
@@ -3266,6 +3937,7 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
                     <th className="px-3 py-2.5">ID Lệnh</th>
                     <th className="px-3 py-2.5">Mã lot sợi</th>
                     <th className="px-3 py-2.5">Tên sợi</th>
+                    <th className="px-3 py-2.5">Xuất xứ / Tem</th>
                     <th className="px-3 py-2.5">NCC gần nhất</th>
                     <th className="px-3 py-2.5 text-center">Số phiếu</th>
                     <th className="px-3 py-2.5 text-right">Đã nhập</th>
@@ -3281,11 +3953,33 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
                 <tbody>
                   {khoConTon.map((item) => {
                     const st = statsBySku.get(String(item.sku || "").trim().toUpperCase());
+                    const rawMetaNote = item.ghi_chu || st?.ghiChuGanNhat || "";
+                    const lotMeta = parseYarnLotMeta(rawMetaNote);
+                    const originBadge = lotMeta ? formatYarnOriginShortBadge(lotMeta.origin) : "";
+                    const specChips = lotMeta ? formatYarnSpecsChips(lotMeta.specs) : [];
                     return (
                       <tr key={item.sku} className="border-b border-slate-50 last:border-0 hover:bg-blue-50/40 whitespace-nowrap">
                         <td className="px-3 py-2.5 font-mono text-xs font-bold text-teal-700">{st?.lsxvGanNhat || "—"}</td>
                         <td className="px-3 py-2.5 font-mono font-bold text-blue-700">{item.sku}</td>
                         <td className="px-3 py-2.5 font-semibold text-slate-700">{item.ten_vt}</td>
+                        <td className="px-3 py-2.5 text-xs">
+                          {originBadge || specChips.length > 0 ? (
+                            <div className="space-y-0.5 max-w-[240px] whitespace-normal">
+                              {originBadge && (
+                                <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold border ${lotMeta?.origin.xuatXu === "nhap_khau" ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+                                  {lotMeta?.origin.xuatXu === "nhap_khau" ? "🌍 " : "🇻🇳 "}{originBadge}
+                                </span>
+                              )}
+                              {specChips.length > 0 && (
+                                <div className="text-[10px] font-mono text-slate-500 truncate" title={specChips.join(" · ")}>
+                                  {specChips.slice(0, 3).join(" · ")}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 text-xs text-slate-600">{st?.ncc || "—"}</td>
                         <td className="px-3 py-2.5 text-center font-bold text-teal-700">{st?.soDon || 0}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700 font-semibold">{(st?.tongNhapKg || 0).toLocaleString("vi-VN")} kg</td>
@@ -3301,7 +3995,15 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex justify-end gap-1">
-                            <button onClick={() => setKhoModal({ open: true, mode: "edit", item: { ...item } })}
+                            <button onClick={() => setKhoModal({
+                              open: true,
+                              mode: "edit",
+                              item: {
+                                ...item,
+                                ghi_chu: stripYarnMetaTag(rawMetaNote),
+                                meta: lotMeta || createDefaultYarnLotMetadata(),
+                              },
+                            })}
                               className="rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100">✏️</button>
                             <button onClick={() => deleteKho(item.sku)}
                               className="rounded px-1.5 py-0.5 text-xs text-rose-500 hover:bg-rose-50">🗑️</button>
@@ -3320,7 +4022,7 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
       {/* Modal thêm/sửa sợi kho (đầy đủ thông tin) */}
       {khoModal.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-extrabold text-teal-800">
                 {khoModal.mode === "add" ? "➕ Thêm sợi vào kho" : `✏️ Sửa thông tin sợi · ${khoModal.item.sku || ""}`}
@@ -3421,6 +4123,23 @@ function SoiNhapKho({ user, onGoToDetMoc }: { user: any; onGoToDetMoc?: () => vo
                   ))}
                 </select>
               </label>
+
+              <YarnOriginEditor
+                compact
+                origin={(khoModal.item.meta ?? createDefaultYarnLotMetadata()).origin}
+                onChange={(patch) =>
+                  setKhoModal((m) => {
+                    const prevMeta = m.item.meta ?? createDefaultYarnLotMetadata();
+                    return {
+                      ...m,
+                      item: {
+                        ...m.item,
+                        meta: { ...prevMeta, origin: { ...prevMeta.origin, ...patch } },
+                      },
+                    };
+                  })
+                }
+              />
 
               <label className="block">
                 <span className="text-xs font-bold text-slate-700">Ghi chú kỹ thuật / Quy cách đóng thùng</span>
