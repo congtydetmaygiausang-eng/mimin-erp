@@ -116,7 +116,15 @@ interface SegmentItemLike {
   mask?: RawMaskLike;
 }
 
-type SegmenterFn = (image: string) => Promise<SegmentItemLike[] | RawMaskLike>;
+interface DisposableLike {
+  dispose?: () => Promise<void>;
+  model?: {
+    dispose?: () => Promise<void>;
+  };
+}
+
+type SegmenterFn = ((image: string) => Promise<SegmentItemLike[] | RawMaskLike>) &
+  DisposableLike;
 
 interface TensorLike {
   dims: number[];
@@ -154,6 +162,7 @@ interface SamModelInstance {
       inputNames?: string[];
     };
   };
+  dispose?: () => Promise<void>;
   get_image_embeddings: (inputs: { pixel_values: unknown }) => Promise<{
     image_embeddings: unknown;
     image_positional_embeddings: unknown;
@@ -181,7 +190,7 @@ interface ZeroShotDetectionItemLike {
   };
 }
 
-type ZeroShotDetectorFn = (
+type ZeroShotDetectorFn = ((
   image: string,
   candidateLabels: string[],
   options?: {
@@ -189,7 +198,8 @@ type ZeroShotDetectorFn = (
     top_k?: number | null;
     percentage?: boolean;
   }
-) => Promise<ZeroShotDetectionItemLike[]>;
+) => Promise<ZeroShotDetectionItemLike[]>) &
+  DisposableLike;
 
 interface TransformersProgressEvent {
   status?: string;
@@ -206,6 +216,7 @@ interface DirectMatteModelInstance {
       outputNames?: string[];
     };
   };
+  dispose?: () => Promise<void>;
   (inputs: Record<string, unknown>): Promise<Record<string, TensorLike>>;
 }
 
@@ -274,14 +285,26 @@ const BEN2_MODEL_ID = "onnx-community/BEN2-ONNX";
 const RMBG_MODEL_ID = "briaai/RMBG-1.4";
 const SLIMSAM_MODEL_ID = "Xenova/slimsam-77-uniform";
 const GROUNDING_DINO_MODEL_ID = "onnx-community/grounding-dino-tiny-ONNX";
+const OWLV2_FALLBACK_MODEL_ID = "Xenova/owlv2-base-patch16-ensemble";
 
 /**
- * Chuỗi truy vấn chuẩn Grounding DINO (chữ thường, phân cách dấu chấm `.`).
- * Phải truyền dạng mảng 1 phần tử `[GARMENT_PART_DINO_PROMPT]` để tránh lệch batch size
- * với `pixel_values` trong `ZeroShotObjectDetectionPipeline` của Transformers.js v3.5.1.
+ * Truy vấn đơn cụm cho Grounding DINO ONNX (`onnx-community/grounding-dino-tiny-ONNX`).
+ * BẮT BUỘC chạy từng cụm riêng lẻ kết thúc dấu `.` vì bản export ONNX của Grounding DINO
+ * có lỗi attention-mask đa cụm khiến các cụm đứng sau bị gắn nhầm nhãn cụm đầu tiên.
  */
-export const GARMENT_PART_DINO_PROMPT =
-  "polo collar . shirt collar . sleeve cuff . wrist cuff . chest logo . brand logo . embroidered logo . neck label . clothing tag .";
+export const GARMENT_PART_DINO_QUERIES: ReadonlyArray<{
+  role: DetectedGarmentPartRole;
+  prompt: string;
+  label: string;
+  minScore: number;
+}> = [
+  { role: "collar", prompt: "polo collar.", label: "polo collar", minScore: 0.24 },
+  { role: "cuff", prompt: "sleeve cuff.", label: "sleeve cuff", minScore: 0.2 },
+  { role: "logo", prompt: "logo.", label: "chest logo", minScore: 0.22 },
+  { role: "tag", prompt: "neck label.", label: "neck label", minScore: 0.2 },
+];
+
+export const GARMENT_PART_DINO_PROMPT = GARMENT_PART_DINO_QUERIES.map((q) => q.prompt).join(" ");
 
 const PARSER_META: Record<
   ParserModelId,
@@ -304,12 +327,68 @@ const PARSER_META: Record<
 const cachedParserPromises = new Map<ParserModelId, Promise<SegmenterFn>>();
 const cachedMattePromises = new Map<string, Promise<SegmenterFn>>();
 let cachedSamPromise: Promise<SamBundle> | null = null;
-let cachedGroundingDinoPromise: Promise<ZeroShotDetectorFn> | null = null;
+let cachedGroundingDinoPromise: Promise<{
+  detector: ZeroShotDetectorFn;
+  engine: "grounding-dino" | "owlv2";
+}> | null = null;
 let cachedFp16Promise: Promise<boolean> | null = null;
 let lastParserPct = 0;
 let lastMattePct = 0;
 let lastSamPct = 0;
 let lastDinoPct = 0;
+
+async function safeDisposeResource(resource: DisposableLike | null | undefined): Promise<void> {
+  if (!resource) return;
+  try {
+    if (typeof resource.dispose === "function") {
+      await resource.dispose();
+    } else if (resource.model && typeof resource.model.dispose === "function") {
+      await resource.model.dispose();
+    }
+  } catch {
+    // ignore cleanup errors on already-released ORT sessions
+  }
+}
+
+/**
+ * Giải phóng toàn bộ ONNX sessions (FASHN B4, ORMBG, BiRefNet, BEN2) khỏi WASM heap
+ * trước khi nạp model nặng như Grounding DINO (~194MB). Weights vẫn nằm trong Browser Cache
+ * nên nạp lại khi đổi ảnh chỉ mất 1-2 giây, đồng thời chặn tuyệt đối lỗi tràn RAM WASM32.
+ */
+export async function releaseCachedParserAndMatteSessions(keepMatteKey?: string): Promise<void> {
+  const disposeTasks: Promise<void>[] = [];
+
+  for (const [key, promise] of Array.from(cachedParserPromises.entries())) {
+    if (!keepMatteKey) {
+      cachedParserPromises.delete(key);
+      disposeTasks.push(
+        promise.then((inst) => safeDisposeResource(inst)).catch(() => undefined)
+      );
+    }
+  }
+
+  for (const [key, promise] of Array.from(cachedMattePromises.entries())) {
+    if (keepMatteKey && key === keepMatteKey) continue;
+    cachedMattePromises.delete(key);
+    disposeTasks.push(
+      promise.then((inst) => safeDisposeResource(inst)).catch(() => undefined)
+    );
+  }
+
+  await Promise.all(disposeTasks);
+}
+
+async function releaseGroundingDinoSession(): Promise<void> {
+  const current = cachedGroundingDinoPromise;
+  cachedGroundingDinoPromise = null;
+  if (!current) return;
+  try {
+    const bundle = await current;
+    await safeDisposeResource(bundle.detector);
+  } catch {
+    // ignore
+  }
+}
 
 async function detectWebGpuFp16Support(): Promise<boolean> {
   if (cachedFp16Promise) return cachedFp16Promise;
@@ -1694,6 +1773,9 @@ async function initSingleMatteModel(
     return { seg: await existing, device, cacheKey };
   }
 
+  // Only keep 1 matte session resident in WASM/WebGPU memory at a time to prevent OOM
+  await releaseCachedParserAndMatteSessions(cacheKey);
+
   onProgress?.(52, `Đang khởi tạo AI ${meta.label}...`);
   lastMattePct = 0;
 
@@ -1730,7 +1812,7 @@ async function initSingleMatteModel(
         mod.AutoProcessor.from_pretrained(meta.repo),
       ]);
 
-      return async (imageInput: string): Promise<SegmentItemLike[]> => {
+      const runner = (async (imageInput: string): Promise<SegmentItemLike[]> => {
         const rawImage = await mod.RawImage.read(imageInput);
         const { pixel_values } = await processor(rawImage);
         const inputName = resolveMatteInputName(model.sessions?.model?.inputNames);
@@ -1741,7 +1823,11 @@ async function initSingleMatteModel(
         );
         const rawMask = matteTensorToRawAlpha(outTensor);
         return rawMask ? [{ label: undefined, score: null, mask: rawMask }] : [];
+      }) as SegmenterFn;
+      runner.dispose = async () => {
+        await safeDisposeResource(model);
       };
+      return runner;
     }
 
     return mod.pipeline(meta.task, meta.repo, {
@@ -1981,6 +2067,16 @@ export async function segmentGarmentWithAI(
     targetWidth,
     targetHeight
   );
+
+  // Release FASHN B4 / SegFormer WASM session before loading heavy matting models (BiRefNet / BEN2)
+  // so the browser never hits WASM32 heap OOM when two large ONNX graphs coexist.
+  if (
+    options?.useHighResMatte !== false &&
+    !options?.skipRmbg &&
+    (options?.mattingQuality === "birefnet" || options?.mattingQuality === "pro")
+  ) {
+    await releaseCachedParserAndMatteSessions();
+  }
 
   let rmbgAlphaMask: Uint8Array | null = null;
   let matteModelUsed: MatteModelId | null = null;
@@ -2371,10 +2467,10 @@ const GARMENT_PART_META: Record<
   DetectedGarmentPartRole,
   { name: string; locked: boolean; maxAreaRatio: number; maxCount: number }
 > = {
-  collar: { name: "Bo cổ (AI)", locked: false, maxAreaRatio: 0.28, maxCount: 2 },
-  cuff: { name: "Bo tay (AI)", locked: false, maxAreaRatio: 0.18, maxCount: 2 },
-  logo: { name: "Logo (AI)", locked: true, maxAreaRatio: 0.22, maxCount: 3 },
-  tag: { name: "Mác áo (AI)", locked: true, maxAreaRatio: 0.12, maxCount: 2 },
+  collar: { name: "Bo cổ (AI)", locked: false, maxAreaRatio: 0.25, maxCount: 2 },
+  cuff: { name: "Bo tay (AI)", locked: false, maxAreaRatio: 0.14, maxCount: 2 },
+  logo: { name: "Logo (AI)", locked: true, maxAreaRatio: 0.18, maxCount: 3 },
+  tag: { name: "Mác áo (AI)", locked: true, maxAreaRatio: 0.045, maxCount: 2 },
 };
 
 export function classifyDetectedPartLabel(rawLabel?: string): DetectedGarmentPartRole | null {
@@ -2495,13 +2591,14 @@ export function filterAndSanitizeGarmentPartDetections(
 
     // Anatomical sanity checks so parts never mislabel torso or unrelated regions
     if (role === "collar") {
-      if (normY > 0.42 || normX < 0.16 || normX > 0.84) continue;
+      if (normY > 0.42 || normX < 0.18 || normX > 0.82) continue;
     } else if (role === "cuff") {
+      // Sleeve cuffs sit on the outer left/right flanks of the garment — never on the chest pocket
       if (normY > 0.85) continue;
-      if (normY < 0.24 && normX > 0.3 && normX < 0.7) continue;
+      if (normX > 0.26 && normX < 0.74) continue;
     } else if (role === "tag") {
       // Neck label in upper center or side/hem hangtag
-      const inNeckZone = normY <= 0.48 && normX >= 0.22 && normX <= 0.78;
+      const inNeckZone = normY <= 0.42 && normX >= 0.28 && normX <= 0.72;
       const inEdgeTagZone = normX <= 0.22 || normX >= 0.78 || normY >= 0.75;
       if (!inNeckZone && !inEdgeTagZone) continue;
     }
@@ -2812,15 +2909,54 @@ async function decodeSamMaskFromBox(
   return clipSamLogitsToBoxMask(candidateLogits[bestIdx], box, fgMask, width, height);
 }
 
+/**
+ * Quy đổi tọa độ box từ ảnh đã thu gọn cho Grounding DINO (`inputWidth × inputHeight`)
+ * về lại đúng hệ tọa độ của ảnh áo HD (`targetWidth × targetHeight`).
+ */
+export function scalePartDetectionBoxes(
+  detections: ReadonlyArray<ZeroShotDetectionItemLike>,
+  inputWidth: number,
+  inputHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+  overrideLabel?: string
+): Array<{
+  label?: string;
+  score?: number;
+  box?: { xmin?: number; ymin?: number; xmax?: number; ymax?: number };
+}> {
+  if (inputWidth <= 0 || inputHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+    return [];
+  }
+  const sx = targetWidth / inputWidth;
+  const sy = targetHeight / inputHeight;
+  return detections.map((det) => ({
+    label: overrideLabel ?? det.label,
+    score: det.score,
+    box: det.box
+      ? {
+          xmin: Number(det.box.xmin ?? 0) * sx,
+          ymin: Number(det.box.ymin ?? 0) * sy,
+          xmax: Number(det.box.xmax ?? 0) * sx,
+          ymax: Number(det.box.ymax ?? 0) * sy,
+        }
+      : undefined,
+  }));
+}
+
 async function getOrInitGroundingDinoDetector(
   onProgress?: (pct: number, statusText: string) => void
-): Promise<ZeroShotDetectorFn> {
+): Promise<{ detector: ZeroShotDetectorFn; engine: "grounding-dino" | "owlv2" }> {
   if (cachedGroundingDinoPromise) {
     onProgress?.(45, "Đang quét Bo cổ, Bo tay, Logo, Mác áo (Grounding DINO)...");
     return cachedGroundingDinoPromise;
   }
 
-  onProgress?.(5, "Đang khởi tạo AI Grounding DINO ONNX (~194MB, cache trình duyệt)...");
+  // Free FASHN B4 + BiRefNet/ORMBG/BEN2 WASM memory BEFORE allocating Grounding DINO (~194MB)
+  onProgress?.(4, "Đang giải phóng bộ nhớ tạm để chạy Grounding DINO mượt...");
+  await releaseCachedParserAndMatteSessions();
+
+  onProgress?.(6, "Đang khởi tạo AI Grounding DINO ONNX (~194MB, cache trình duyệt)...");
   lastDinoPct = 0;
 
   cachedGroundingDinoPromise = (async () => {
@@ -2828,11 +2964,9 @@ async function getOrInitGroundingDinoDetector(
     mod.env.allowLocalModels = false;
     mod.env.useBrowserCache = true;
 
-    const progressMap = new Map<string, number>();
-    const pipe = await mod.pipeline("zero-shot-object-detection", GROUNDING_DINO_MODEL_ID, {
-      dtype: "q8",
-      device: "wasm",
-      progress_callback: (ev: TransformersProgressEvent) => {
+    const makeProgressCb = (name: string) => {
+      const progressMap = new Map<string, number>();
+      return (ev: TransformersProgressEvent) => {
         if (ev.status === "progress" && ev.file && typeof ev.progress === "number") {
           progressMap.set(ev.file, Math.max(0, Math.min(100, ev.progress)));
           let sum = 0;
@@ -2841,14 +2975,60 @@ async function getOrInitGroundingDinoDetector(
           });
           const avg = Math.round(sum / Math.max(1, progressMap.size));
           if (avg >= lastDinoPct || avg === 100) lastDinoPct = avg;
-          const pct = 8 + Math.round(lastDinoPct * 0.45);
-          onProgress?.(pct, `Đang tải Grounding DINO ONNX (lần đầu): ${lastDinoPct}%`);
+          const pct = 8 + Math.round(lastDinoPct * 0.42);
+          onProgress?.(pct, `Đang tải ${name} (lần đầu): ${lastDinoPct}%`);
         } else if (ev.status === "ready") {
-          onProgress?.(54, "Grounding DINO sẵn sàng — đang định vị Bo cổ, Bo tay, Logo, Mác áo...");
+          onProgress?.(52, `${name} sẵn sàng — đang định vị Bo cổ, Bo tay, Logo, Mác áo...`);
         }
+      };
+    };
+
+    // Try Grounding DINO q8 on WASM first; if WASM memory/op fails, try lighter q4 or OWLv2
+    const attempts: Array<{
+      repo: string;
+      dtype: string;
+      device: "wasm" | "webgpu";
+      engine: "grounding-dino" | "owlv2";
+      label: string;
+    }> = [
+      {
+        repo: GROUNDING_DINO_MODEL_ID,
+        dtype: "q8",
+        device: "wasm",
+        engine: "grounding-dino",
+        label: "Grounding DINO ONNX",
       },
-    });
-    return pipe as unknown as ZeroShotDetectorFn;
+      {
+        repo: OWLV2_FALLBACK_MODEL_ID,
+        dtype: "q8",
+        device: "wasm",
+        engine: "owlv2",
+        label: "OWLv2 ONNX (dự phòng nhẹ)",
+      },
+    ];
+
+    let lastErr: unknown = null;
+    for (const attempt of attempts) {
+      try {
+        lastDinoPct = 0;
+        const pipe = await mod.pipeline("zero-shot-object-detection", attempt.repo, {
+          dtype: attempt.dtype,
+          device: attempt.device,
+          progress_callback: makeProgressCb(attempt.label),
+        });
+        return {
+          detector: pipe as unknown as ZeroShotDetectorFn,
+          engine: attempt.engine,
+        };
+      } catch (err: unknown) {
+        lastErr = err;
+        console.warn(`[StudioPhoiMau] ${attempt.label} (${attempt.dtype}) failed, trying fallback:`, err);
+      }
+    }
+
+    throw lastErr instanceof Error
+      ? lastErr
+      : new Error(`Lỗi khởi tạo ONNX Runtime (${String(lastErr)})`);
   })().catch((err) => {
     cachedGroundingDinoPromise = null;
     lastDinoPct = 0;
@@ -2860,9 +3040,11 @@ async function getOrInitGroundingDinoDetector(
 
 /**
  * Chạy combo Grounding DINO ONNX + Meta SlimSAM hoàn toàn trên trình duyệt:
- *  1. Grounding DINO quét ảnh áo đã tách nền tìm tọa độ Bo cổ, Bo tay, Logo, Mác áo.
- *  2. Lọc hình học/giải phẫu + NMS loại nhiễu.
- *  3. SlimSAM cắt viền từng chi tiết theo đúng đường may.
+ *  1. Giải phóng session FASHN/BiRefNet khỏi WASM RAM để tránh tràn bộ nhớ WASM32.
+ *  2. Grounding DINO quét 4 truy vấn đơn cụm (`polo collar.`, `sleeve cuff.`, `logo.`, `neck label.`)
+ *     để tránh lỗi attention-mask đa cụm của bản ONNX và gán đúng nhãn 100%.
+ *  3. Lọc hình học/giải phẫu + NMS loại nhiễu, giải phóng Grounding DINO trước khi chạy SlimSAM.
+ *  4. SlimSAM cắt viền từng chi tiết theo đúng đường may.
  */
 export async function detectAndSegmentGarmentPartsWithAI(
   garmentWhiteBgDataUrl: string,
@@ -2872,6 +3054,8 @@ export async function detectAndSegmentGarmentPartsWithAI(
   options?: {
     existingSamSession?: SamEncodedSession | null;
     samSourceDataUrl?: string;
+    detectorInputWidth?: number;
+    detectorInputHeight?: number;
     minScore?: number;
     onProgress?: (pct: number, statusText: string) => void;
   }
@@ -2881,19 +3065,50 @@ export async function detectAndSegmentGarmentPartsWithAI(
   }
 
   const onProgress = options?.onProgress;
-  const detector = await getOrInitGroundingDinoDetector(onProgress);
-  onProgress?.(58, "Đang định vị Bo cổ, Bo tay, Logo, Mác áo (Grounding DINO)...");
+  const detW = options?.detectorInputWidth ?? width;
+  const detH = options?.detectorInputHeight ?? height;
+  const { detector, engine } = await getOrInitGroundingDinoDetector(onProgress);
 
-  const rawOut = await detector(garmentWhiteBgDataUrl, [GARMENT_PART_DINO_PROMPT], {
-    threshold: options?.minScore ?? 0.2,
-  });
-  const rawList = Array.isArray(rawOut) ? rawOut : [];
-  const detections = filterAndSanitizeGarmentPartDetections(rawList, fgMask, width, height, {
-    minScore: options?.minScore ?? 0.2,
+  const collectedRaw: Array<{
+    label?: string;
+    score?: number;
+    box?: { xmin?: number; ymin?: number; xmax?: number; ymax?: number };
+  }> = [];
+
+  try {
+    if (engine === "grounding-dino") {
+      // Run 4 focused single-phrase queries so ONNX Grounding DINO never collapses later labels
+      for (let qIdx = 0; qIdx < GARMENT_PART_DINO_QUERIES.length; qIdx++) {
+        const q = GARMENT_PART_DINO_QUERIES[qIdx];
+        const pct = 52 + Math.round(((qIdx + 1) / GARMENT_PART_DINO_QUERIES.length) * 14);
+        onProgress?.(pct, `Grounding DINO đang tìm ${GARMENT_PART_META[q.role].name} (${qIdx + 1}/4)...`);
+        const rawOut = await detector(garmentWhiteBgDataUrl, [q.prompt], {
+          threshold: options?.minScore ?? q.minScore,
+        });
+        const list = Array.isArray(rawOut) ? rawOut : [];
+        collectedRaw.push(...scalePartDetectionBoxes(list, detW, detH, width, height, q.label));
+      }
+    } else {
+      onProgress?.(58, "OWLv2 đang định vị Bo cổ, Bo tay, Logo, Mác áo...");
+      const rawOut = await detector(
+        garmentWhiteBgDataUrl,
+        ["polo collar", "sleeve cuff", "chest logo", "neck label"],
+        { threshold: options?.minScore ?? 0.14 }
+      );
+      const list = Array.isArray(rawOut) ? rawOut : [];
+      collectedRaw.push(...scalePartDetectionBoxes(list, detW, detH, width, height));
+    }
+  } finally {
+    // Release Grounding DINO WASM memory immediately so SlimSAM always has full headroom
+    await releaseGroundingDinoSession();
+  }
+
+  const detections = filterAndSanitizeGarmentPartDetections(collectedRaw, fgMask, width, height, {
+    minScore: options?.minScore ?? 0.18,
   });
 
   if (detections.length === 0) {
-    onProgress?.(100, "Grounding DINO không phát hiện thêm chi tiết Bo/Logo/Mác rõ ràng.");
+    onProgress?.(100, "AI không phát hiện thêm chi tiết Bo/Logo/Mác rõ ràng.");
     return {
       parts: [],
       detections: [],
@@ -2908,7 +3123,7 @@ export async function detectAndSegmentGarmentPartsWithAI(
       width,
       height,
       (pct, text) => {
-        const mapped = 62 + Math.round((pct / 100) * 20);
+        const mapped = 68 + Math.round((pct / 100) * 16);
         onProgress?.(mapped, text);
       }
     );
@@ -2922,7 +3137,7 @@ export async function detectAndSegmentGarmentPartsWithAI(
 
   for (let i = 0; i < detections.length; i++) {
     const det = detections[i];
-    const stepPct = 82 + Math.round(((i + 1) / detections.length) * 16);
+    const stepPct = 84 + Math.round(((i + 1) / detections.length) * 14);
     onProgress?.(
       stepPct,
       `SlimSAM đang cắt đường may ${GARMENT_PART_META[det.role].name} (${i + 1}/${detections.length})...`

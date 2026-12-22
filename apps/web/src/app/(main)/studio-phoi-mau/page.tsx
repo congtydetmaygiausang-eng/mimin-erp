@@ -105,14 +105,15 @@ function renderGarmentOnWhiteDataUrl(
   rgba: Uint8ClampedArray,
   fgMask: Uint8Array,
   width: number,
-  height: number
-): string {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return "";
-  const imgData = ctx.createImageData(width, height);
+  height: number,
+  maxDim = 640
+): { dataUrl: string; width: number; height: number } {
+  const fullCanvas = document.createElement("canvas");
+  fullCanvas.width = width;
+  fullCanvas.height = height;
+  const fullCtx = fullCanvas.getContext("2d");
+  if (!fullCtx) return { dataUrl: "", width, height };
+  const imgData = fullCtx.createImageData(width, height);
   const out = imgData.data;
   const count = width * height;
   for (let i = 0; i < count; i++) {
@@ -123,8 +124,41 @@ function renderGarmentOnWhiteDataUrl(
     out[o + 2] = Math.round(rgba[o + 2] * a + 255 * (1 - a));
     out[o + 3] = 255;
   }
-  ctx.putImageData(imgData, 0, 0);
-  return canvas.toDataURL("image/png");
+  fullCtx.putImageData(imgData, 0, 0);
+
+  const longest = Math.max(width, height);
+  if (longest <= maxDim) {
+    return { dataUrl: fullCanvas.toDataURL("image/png"), width, height };
+  }
+  const scale = maxDim / longest;
+  const targetW = Math.max(1, Math.round(width * scale));
+  const targetH = Math.max(1, Math.round(height * scale));
+  const smallCanvas = document.createElement("canvas");
+  smallCanvas.width = targetW;
+  smallCanvas.height = targetH;
+  const smallCtx = smallCanvas.getContext("2d");
+  if (!smallCtx) {
+    return { dataUrl: fullCanvas.toDataURL("image/png"), width, height };
+  }
+  smallCtx.imageSmoothingEnabled = true;
+  smallCtx.imageSmoothingQuality = "high";
+  smallCtx.drawImage(fullCanvas, 0, 0, targetW, targetH);
+  return { dataUrl: smallCanvas.toDataURL("image/png"), width: targetW, height: targetH };
+}
+
+function formatAiRuntimeError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "string" && err.trim()) return err.trim();
+  if (typeof err === "number") {
+    return `Lỗi bộ nhớ/WASM ONNX (mã ${err}) — hãy thử tải lại trang để làm sạch RAM trình duyệt`;
+  }
+  try {
+    const serialized = JSON.stringify(err);
+    if (serialized && serialized !== "{}") return serialized;
+  } catch {
+    // ignore
+  }
+  return "Lỗi không xác định khi chạy ONNX trên trình duyệt";
 }
 const MAX_WORKING_SIZE = 960;
 const MAX_HD_GARMENT_SIZE = 960;
@@ -1337,20 +1371,23 @@ export default function StudioPhoiMauPage() {
       message: "Đang khởi tạo Grounding DINO ONNX + SlimSAM nhận diện Bo cổ, Bo tay, Logo, Mác áo...",
     });
     try {
-      const whiteBgUrl = renderGarmentOnWhiteDataUrl(
+      const whiteBg = renderGarmentOnWhiteDataUrl(
         activeRgba,
         fgMask,
         imgSize.width,
-        imgSize.height
+        imgSize.height,
+        640
       );
       const res = await detectAndSegmentGarmentPartsWithAI(
-        whiteBgUrl || sourceDataUrl,
+        whiteBg.dataUrl || sourceDataUrl,
         fgMask,
         imgSize.width,
         imgSize.height,
         {
           existingSamSession: aiParseResult?.samSession ?? null,
           samSourceDataUrl: sourceDataUrl,
+          detectorInputWidth: whiteBg.dataUrl ? whiteBg.width : imgSize.width,
+          detectorInputHeight: whiteBg.dataUrl ? whiteBg.height : imgSize.height,
           onProgress: (pct, statusText) => {
             setAiStatus({ state: "loading", progress: pct, message: statusText });
           },
@@ -1410,17 +1447,14 @@ export default function StudioPhoiMauPage() {
       });
       toast.success(`AI đã tự nhận diện & tách: ${foundLabels}!`);
     } catch (err: unknown) {
+      const detail = formatAiRuntimeError(err);
       console.warn("[StudioPhoiMau] Grounded-SAM part detection failed:", err);
       setAiStatus({
         state: "fallback",
         progress: 100,
-        message: "Không tải được Grounding DINO ONNX (mạng chặn/hết RAM) — đang giữ nguyên layer hiện tại.",
+        message: `Không chạy được Grounding DINO + SlimSAM (${detail}) — đang giữ nguyên layer hiện tại.`,
       });
-      toast.error(
-        err instanceof Error
-          ? `Không chạy được AI nhận chi tiết: ${err.message}`
-          : "Không chạy được Grounding DINO + SlimSAM."
-      );
+      toast.error(`Không chạy được Grounding DINO + SlimSAM: ${detail}`);
     } finally {
       setProcessing(false);
     }
