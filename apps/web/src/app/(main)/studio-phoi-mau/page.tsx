@@ -345,7 +345,7 @@ export default function StudioPhoiMauPage() {
   const [mattingQuality, setMattingQuality] = useState<MattingQualityMode>("studio");
   const [subjectMode, setSubjectMode] = useState<GarmentSubjectMode>("upper");
   const [bgTolerance, setBgTolerance] = useState(22);
-  const [maxClusters, setMaxClusters] = useState(4);
+  const [maxClusters, setMaxClusters] = useState(5);
   const [aiParseResult, setAiParseResult] = useState<GarmentAiParseResult | null>(null);
   const [aiStatus, setAiStatus] = useState<{
     state: "idle" | "loading" | "ready" | "fallback";
