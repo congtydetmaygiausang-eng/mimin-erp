@@ -1,11 +1,14 @@
 // ============================================================
 // DUAL-AI GARMENT PARSER — CHẠY 100% TRỰC TIẾP TRÊN TRÌNH DUYỆT (ONNX)
-// Kết hợp 2 mô hình chuyên biệt qua @huggingface/transformers ESM CDN:
+// Kết hợp 3 mô hình chuyên biệt qua @huggingface/transformers ESM CDN:
 //   1. Xenova/segformer_b2_clothes (~29MB q8): hiểu chính xác vùng nào là
 //      ÁO (Upper-clothes) / QUẦN (Pants) vs da người / tóc / phụ kiện.
-//   2. Xenova/slimsam-77-uniform (~13.7MB q8): Meta SlimSAM cắt theo đúng
-//      ranh giới thực thể vật thể bằng điểm (+) / (-), loại bỏ sạch gối,
-//      sofa, tai nghe, vali xung quanh & hỗ trợ SAM 1 chạm tách chi tiết.
+//   2. briaai/RMBG-1.4 (~44MB q8): tách viền 1024px sắc nét tuyệt đối cho
+//      thân áo, bo cổ tối, bo tay và mác treo (cổng biên chặt 2px để không
+//      dính gối/sofa/tai nghe/vali xung quanh).
+//   3. Xenova/slimsam-77-uniform (~13.7MB q8, tải lười khi bấm): chỉ chạy
+//      cho thao tác cục bộ "SAM Cắt thừa (-)", "SAM Giữ thêm (+)" và
+//      "Chọn 1 chạm (SAM AI)" — KHÔNG bao giờ làm mờ hay mất bo cổ/bo tay.
 // Cache 1 lần vào Browser Cache Storage — không gửi ảnh lên server ngoài.
 // ============================================================
 
@@ -36,6 +39,7 @@ export interface GarmentAiParseResult {
   upperMask: Uint8Array | null;
   lowerMask: Uint8Array | null;
   excludeHumanMask: Uint8Array | null;
+  rmbgAlphaMask: Uint8Array | null;
   samSession: SamEncodedSession | null;
   detectedLabels: string[];
 }
@@ -46,6 +50,7 @@ export interface ComposedAiSubjectMask {
   activeUpper: Uint8Array | null;
   activeLower: Uint8Array | null;
   usedFallbackLabel: boolean;
+  usedHighResMatte: boolean;
   usedSam: boolean;
   autoPoints: SamPromptPoint[];
 }
@@ -157,11 +162,14 @@ interface SamBundle {
 const TRANSFORMERS_CDN_URL =
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js";
 const CLOTHES_MODEL_ID = "Xenova/segformer_b2_clothes";
+const RMBG_MODEL_ID = "briaai/RMBG-1.4";
 const SLIMSAM_MODEL_ID = "Xenova/slimsam-77-uniform";
 
 let cachedClothesPromise: Promise<SegmenterFn> | null = null;
+let cachedRmbgPromise: Promise<SegmenterFn> | null = null;
 let cachedSamPromise: Promise<SamBundle> | null = null;
 let lastClothesPct = 0;
+let lastRmbgPct = 0;
 let lastSamPct = 0;
 
 function loadRemoteModule(url: string): Promise<TransformersModule> {
@@ -1035,12 +1043,131 @@ export async function decodeSamMaskFromPoints(
   return { candidateLogits, iouScores };
 }
 
+/**
+ * Hợp nhất chặt chẽ vùng ngữ nghĩa Áo/Quần (SegFormer) với alpha 1024px (RMBG-1.4):
+ *  - Chỉ nới biên siêu chặt (mặc định 2px) để giữ bo cổ/bo tay/sọc vai nhưng chặn sạch
+ *    gối, tai nghe, vali, bóng ghế xung quanh.
+ *  - Áp đường cong alpha sắc nét ([68..188] -> [0..255]) để xóa sương mờ bán trong suốt
+ *    và giữ 100% độ đục (255) trên thân áo, bo cổ, bo tay, mác treo.
+ */
+export function fuseSemanticAndMatteMask(
+  semanticMask: Uint8Array,
+  rmbgAlphaMask: Uint8Array | null,
+  excludeMask: Uint8Array | null,
+  width: number,
+  height: number,
+  options?: { dilateRadius?: number }
+): Uint8Array {
+  const count = width * height;
+  if (!rmbgAlphaMask || rmbgAlphaMask.length !== count) {
+    return new Uint8Array(semanticMask);
+  }
+
+  let semCount = 0;
+  let overlap = 0;
+  for (let i = 0; i < count; i++) {
+    if (semanticMask[i] >= 128) {
+      semCount++;
+      if (rmbgAlphaMask[i] >= 64) overlap++;
+    }
+  }
+
+  // Safety guard: if RMBG-1.4 missed the garment, keep SegFormer semantic mask
+  if (semCount === 0 || overlap / semCount < 0.55) {
+    return new Uint8Array(semanticMask);
+  }
+
+  const dilateRadius =
+    options?.dilateRadius ?? Math.max(2, Math.min(3, Math.round(Math.max(width, height) * 0.003)));
+  const dilated = dilateBinarySeparable(semanticMask, width, height, dilateRadius);
+
+  const out = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    if (excludeMask && excludeMask[i] >= 128) {
+      out[i] = 0;
+    } else if (dilated[i] > 0) {
+      const a = rmbgAlphaMask[i];
+      if (a <= 68) {
+        out[i] = 0;
+      } else if (a >= 188) {
+        out[i] = 255;
+      } else {
+        out[i] = Math.round(((a - 68) / 120) * 255);
+      }
+    } else {
+      out[i] = 0;
+    }
+  }
+  return out;
+}
+
+async function getOrInitRmbgSegmenter(
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<SegmenterFn> {
+  if (cachedRmbgPromise) {
+    onProgress?.(88, "Đang làm sắc nét viền áo 1024px (RMBG 1.4)...");
+    return cachedRmbgPromise;
+  }
+
+  onProgress?.(52, "Đang khởi tạo AI tách viền 1024px RMBG 1.4...");
+  cachedRmbgPromise = (async () => {
+    const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
+    mod.env.allowLocalModels = false;
+    mod.env.useBrowserCache = true;
+
+    const progressMap = new Map<string, number>();
+    return mod.pipeline("image-segmentation", RMBG_MODEL_ID, {
+      dtype: "q8",
+      progress_callback: (ev: TransformersProgressEvent) => {
+        if (ev.status === "progress" && ev.file && typeof ev.progress === "number") {
+          progressMap.set(ev.file, Math.max(0, Math.min(100, ev.progress)));
+          let sum = 0;
+          progressMap.forEach((v) => {
+            sum += v;
+          });
+          const avg = Math.round(sum / Math.max(1, progressMap.size));
+          if (avg >= lastRmbgPct || avg === 100) lastRmbgPct = avg;
+          const pct = 52 + Math.round(lastRmbgPct * 0.42);
+          onProgress?.(pct, `Đang tải AI tách viền nét cao RMBG 1.4 (lần đầu): ${lastRmbgPct}%`);
+        } else if (ev.status === "ready") {
+          onProgress?.(94, "RMBG 1.4 sẵn sàng — đang cắt sạch nền & giữ bo cổ/bo tay...");
+        }
+      },
+    });
+  })().catch((err) => {
+    cachedRmbgPromise = null;
+    lastRmbgPct = 0;
+    throw err;
+  });
+
+  return cachedRmbgPromise;
+}
+
+function extractRmbgAlpha(
+  result: SegmentItemLike[] | RawMaskLike | null | undefined,
+  targetWidth: number,
+  targetHeight: number
+): Uint8Array | null {
+  if (!result) return null;
+  if (!Array.isArray(result)) {
+    if (result.data && result.width > 0 && result.height > 0) {
+      return resampleAlphaBilinear(result, targetWidth, targetHeight);
+    }
+    return null;
+  }
+  const first = result[0];
+  if (first?.mask && first.mask.data && first.mask.width > 0 && first.mask.height > 0) {
+    return resampleAlphaBilinear(first.mask, targetWidth, targetHeight);
+  }
+  return null;
+}
+
 export async function segmentGarmentWithAI(
   imageDataUrl: string,
   targetWidth: number,
   targetHeight: number,
   onProgress?: (pct: number, statusText: string) => void,
-  options?: { enableSam?: boolean }
+  options?: { useHighResMatte?: boolean; eagerSam?: boolean }
 ): Promise<GarmentAiParseResult> {
   if (typeof window === "undefined") {
     throw new Error("AI segmenter chỉ chạy trên trình duyệt.");
@@ -1087,13 +1214,24 @@ export async function segmentGarmentWithAI(
     pantsMask = skirtMask;
   }
 
+  let rmbgAlphaMask: Uint8Array | null = null;
+  if (options?.useHighResMatte !== false) {
+    try {
+      const rmbgSeg = await getOrInitRmbgSegmenter(onProgress);
+      onProgress?.(96, "Đang hợp nhất viền sắc nét RMBG 1.4 (cổng chặt 2px)...");
+      const rmbgOut = await rmbgSeg(imageDataUrl);
+      rmbgAlphaMask = extractRmbgAlpha(rmbgOut, targetWidth, targetHeight);
+    } catch (err: unknown) {
+      console.warn("[StudioPhoiMau] RMBG-1.4 unavailable, using SegFormer + edge snap:", err);
+    }
+  }
+
   let samSession: SamEncodedSession | null = null;
-  if (options?.enableSam !== false) {
+  if (options?.eagerSam) {
     try {
       samSession = await encodeImageForSam(imageDataUrl, targetWidth, targetHeight, onProgress);
-      onProgress?.(98, "Đang hoàn tất cắt vật thể sắc nét...");
     } catch (err: unknown) {
-      console.warn("[StudioPhoiMau] SlimSAM unavailable, using SegFormer + edge snap:", err);
+      console.warn("[StudioPhoiMau] SlimSAM eager init skipped:", err);
     }
   }
 
@@ -1103,8 +1241,99 @@ export async function segmentGarmentWithAI(
     upperMask,
     lowerMask: pantsMask,
     excludeHumanMask,
+    rmbgAlphaMask,
     samSession,
     detectedLabels,
+  };
+}
+
+export function composeSubjectMaskFromAI(
+  parsed: GarmentAiParseResult,
+  mode: GarmentSubjectMode
+): ComposedAiSubjectMask {
+  const len = parsed.width * parsed.height;
+  const upperPct = computeMaskCoveragePct(parsed.upperMask);
+  const lowerPct = computeMaskCoveragePct(parsed.lowerMask);
+
+  const validUpper = upperPct >= 0.8 ? parsed.upperMask : null;
+  const validLower = lowerPct >= 0.8 ? parsed.lowerMask : null;
+
+  let semanticMask: Uint8Array | null = null;
+  let activeUpper: Uint8Array | null = null;
+  let activeLower: Uint8Array | null = null;
+  let usedFallbackLabel = false;
+  let activeExclude: Uint8Array | null = parsed.excludeHumanMask;
+
+  if (mode === "upper") {
+    if (validUpper) {
+      semanticMask = validUpper;
+      activeUpper = validUpper;
+      if (validLower) activeExclude = unionMasks(activeExclude, validLower);
+    } else if (validLower) {
+      semanticMask = validLower;
+      activeLower = validLower;
+      usedFallbackLabel = true;
+    }
+  } else if (mode === "lower") {
+    if (validLower) {
+      semanticMask = validLower;
+      activeLower = validLower;
+      if (validUpper) activeExclude = unionMasks(activeExclude, validUpper);
+    } else if (validUpper) {
+      semanticMask = validUpper;
+      activeUpper = validUpper;
+      usedFallbackLabel = true;
+    }
+  } else {
+    const combined = new Uint8Array(len);
+    let hasAny = false;
+    for (let i = 0; i < len; i++) {
+      const u = validUpper ? validUpper[i] : 0;
+      const l = validLower ? validLower[i] : 0;
+      const v = u > l ? u : l;
+      combined[i] = v;
+      if (v >= 128) hasAny = true;
+    }
+    if (hasAny) {
+      semanticMask = combined;
+      activeUpper = validUpper;
+      activeLower = validLower;
+    }
+  }
+
+  if (!semanticMask) {
+    return {
+      mask: new Uint8Array(len),
+      coveragePct: 0,
+      activeUpper: null,
+      activeLower: null,
+      usedFallbackLabel: false,
+      usedHighResMatte: false,
+      usedSam: false,
+      autoPoints: [],
+    };
+  }
+
+  const fused = fuseSemanticAndMatteMask(
+    semanticMask,
+    parsed.rmbgAlphaMask,
+    activeExclude,
+    parsed.width,
+    parsed.height
+  );
+  const usedHighResMatte = Boolean(
+    parsed.rmbgAlphaMask && parsed.rmbgAlphaMask.length === len
+  );
+
+  return {
+    mask: fused,
+    coveragePct: computeMaskCoveragePct(fused),
+    activeUpper,
+    activeLower,
+    usedFallbackLabel,
+    usedHighResMatte,
+    usedSam: false,
+    autoPoints: [],
   };
 }
 
@@ -1224,6 +1453,7 @@ export async function composeSubjectMaskWithSam(
       activeUpper: null,
       activeLower: null,
       usedFallbackLabel: false,
+      usedHighResMatte: false,
       usedSam: false,
       autoPoints: [],
     };
@@ -1236,6 +1466,7 @@ export async function composeSubjectMaskWithSam(
       activeUpper,
       activeLower,
       usedFallbackLabel,
+      usedHighResMatte: false,
       usedSam: false,
       autoPoints: extractSamPromptsFromSemanticMask(semanticMask, activeExclude, width, height),
     };
@@ -1262,6 +1493,7 @@ export async function composeSubjectMaskWithSam(
         activeUpper: upperRes.ok ? upperRes.mask : validUpper,
         activeLower: lowerRes.ok ? lowerRes.mask : validLower,
         usedFallbackLabel,
+        usedHighResMatte: false,
         usedSam: upperRes.ok || lowerRes.ok,
         autoPoints: [...upperRes.autoPoints, ...lowerRes.autoPoints],
       };
@@ -1281,6 +1513,7 @@ export async function composeSubjectMaskWithSam(
       activeUpper,
       activeLower,
       usedFallbackLabel,
+      usedHighResMatte: false,
       usedSam: res.ok,
       autoPoints: res.autoPoints,
     };
@@ -1292,9 +1525,53 @@ export async function composeSubjectMaskWithSam(
       activeUpper,
       activeLower,
       usedFallbackLabel,
+      usedHighResMatte: false,
       usedSam: false,
       autoPoints: extractSamPromptsFromSemanticMask(semanticMask, activeExclude, width, height),
     };
+  }
+}
+
+/**
+ * SAM 1 chạm tách đúng 1 vật thể/chi tiết tại điểm bấm (x, y).
+ * Truyền fgMask = null khi dùng cho "SAM Giữ thêm (+)" để khôi phục vùng nằm ngoài mask hiện tại.
+ */
+export async function segmentObjectAtPointWithSam(
+  session: SamEncodedSession,
+  fgMask: Uint8Array | null,
+  x: number,
+  y: number,
+  options?: { maxPartRatio?: number }
+): Promise<Uint8Array | null> {
+  const { width, height } = session;
+  const count = width * height;
+  if (fgMask && fgMask.length !== count) return null;
+
+  try {
+    const { candidateLogits, iouScores } = await decodeSamMaskFromPoints(session, [
+      { x, y, label: 1, source: "user" },
+    ]);
+    if (candidateLogits.length === 0) return null;
+
+    const bestIdx = selectBestSamCandidateMask(candidateLogits, iouScores, width, height, {
+      mode: "part",
+      fgMask: fgMask ?? undefined,
+      maxPartRatio: options?.maxPartRatio ?? 0.35,
+    });
+
+    const chosen = candidateLogits[bestIdx];
+    const out = new Uint8Array(count);
+    let kept = 0;
+    for (let i = 0; i < count; i++) {
+      if (chosen[i] > 0 && (!fgMask || fgMask[i] >= 40)) {
+        out[i] = 255;
+        kept++;
+      }
+    }
+    return kept > 0 ? out : null;
+  } catch (err: unknown) {
+    console.warn("[StudioPhoiMau] SAM object/part select failed:", err);
+    return null;
   }
 }
 
@@ -1308,34 +1585,5 @@ export async function segmentPartWithSam(
   y: number,
   options?: { maxPartRatio?: number }
 ): Promise<Uint8Array | null> {
-  const { width, height } = session;
-  const count = width * height;
-  if (fgMask.length !== count) return null;
-
-  try {
-    const { candidateLogits, iouScores } = await decodeSamMaskFromPoints(session, [
-      { x, y, label: 1, source: "user" },
-    ]);
-    if (candidateLogits.length === 0) return null;
-
-    const bestIdx = selectBestSamCandidateMask(candidateLogits, iouScores, width, height, {
-      mode: "part",
-      fgMask,
-      maxPartRatio: options?.maxPartRatio ?? 0.45,
-    });
-
-    const chosen = candidateLogits[bestIdx];
-    const out = new Uint8Array(count);
-    let kept = 0;
-    for (let i = 0; i < count; i++) {
-      if (chosen[i] > 0 && fgMask[i] >= 40) {
-        out[i] = 255;
-        kept++;
-      }
-    }
-    return kept > 0 ? out : null;
-  } catch (err: unknown) {
-    console.warn("[StudioPhoiMau] SAM part select failed:", err);
-    return null;
-  }
+  return segmentObjectAtPointWithSam(session, fgMask, x, y, options);
 }

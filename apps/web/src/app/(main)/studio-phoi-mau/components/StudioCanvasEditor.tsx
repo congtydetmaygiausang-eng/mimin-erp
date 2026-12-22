@@ -605,7 +605,7 @@ export function StudioCanvasEditor({
         {samBusy && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-bold shadow-md backdrop-blur-xs">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-300" />
-            <span>Meta SlimSAM đang cắt vùng...</span>
+            <span>Meta SlimSAM đang xử lý vùng chọn...</span>
           </div>
         )}
 

@@ -71,6 +71,8 @@ export interface RefineSubjectMaskOptions {
 export interface SnapMaskEdgesOptions {
   bandRadius?: number;
   preserveSoftAlpha?: boolean;
+  maxBgDist?: number;
+  minBgContrast?: number;
 }
 
 export interface RecolorOptions {
@@ -668,6 +670,8 @@ export function snapMaskToImageEdges(
   const bgSeeds = clusterLabSamples(bgSamples, 5);
   const fgSeeds = clusterLabSamples(fgSamples, 4);
 
+  const maxBgDist = options?.maxBgDist ?? 24;
+  const minBgContrast = options?.minBgContrast ?? 1.12;
   const out = new Uint8Array(coarseMask);
   for (let i = 0; i < count; i++) {
     if (bin[i] === 0 || sureFg[i] > 0) continue;
@@ -683,9 +687,13 @@ export function snapMaskToImageEdges(
       if (d < distFg) distFg = d;
     }
 
-    if (distBg * 1.12 < distFg && distBg < 24) {
+    if (distBg * minBgContrast < distFg && distBg < maxBgDist) {
       out[i] = 0;
     }
+  }
+
+  if (options?.preserveSoftAlpha) {
+    return out;
   }
 
   // Soft 3x3 boundary alpha smoothing
@@ -1251,6 +1259,41 @@ export function applyBackgroundBrush(
     }
   }
   return { fgMask: nextFg, layerMap: nextMap };
+}
+
+/**
+ * Cắt trừ hoặc cộng thêm đúng 1 mảnh cục bộ (từ SlimSAM) vào mặt nạ sắc nét hiện tại
+ * mà không làm mờ hay mất bo cổ/bo tay của mặt nạ 1024px.
+ */
+export function applyPartCutToFgMask(
+  fgMask: Uint8Array,
+  layerMap: Int16Array,
+  partMask: Uint8Array,
+  mode: "subtract" | "add"
+): { fgMask: Uint8Array; layerMap: Int16Array; changedPixels: number } {
+  const nextFg = new Uint8Array(fgMask);
+  const nextMap = new Int16Array(layerMap);
+  const len = Math.min(nextFg.length, nextMap.length, partMask.length);
+  let changedPixels = 0;
+
+  for (let i = 0; i < len; i++) {
+    if (partMask[i] === 0) continue;
+    if (mode === "subtract") {
+      if (nextFg[i] > 0 || nextMap[i] !== -1) {
+        nextFg[i] = 0;
+        nextMap[i] = -1;
+        changedPixels++;
+      }
+    } else {
+      if (nextFg[i] < 255 || nextMap[i] < 0) {
+        nextFg[i] = 255;
+        if (nextMap[i] < 0) nextMap[i] = 0;
+        changedPixels++;
+      }
+    }
+  }
+
+  return { fgMask: nextFg, layerMap: nextMap, changedPixels };
 }
 
 // ---------- 4. AUTO LAYER DETECTION (K-MEANS++ CIELAB) ----------
@@ -1827,6 +1870,14 @@ export function autoDetectGarmentLayers(
       relW < 0.32 &&
       areaRatio < 0.14;
 
+    const isSmallWovenBadge =
+      areaRatio < 0.025 &&
+      outerRatio < 0.04 &&
+      cxNorm > 0.12 &&
+      cxNorm < 0.88 &&
+      cyNorm > 0.08 &&
+      cyNorm < 0.95;
+
     const isInteriorLogoOrTag =
       (cxNorm > 0.18 &&
         cxNorm < 0.82 &&
@@ -1834,7 +1885,8 @@ export function autoDetectGarmentLayers(
         cyNorm < 0.82 &&
         outerRatio < 0.07 &&
         areaRatio < 0.14) ||
-      isCenteredHangtag;
+      isCenteredHangtag ||
+      isSmallWovenBadge;
 
     if (isMergedCollarAndHangtag) {
       c.bucket = "collar";
