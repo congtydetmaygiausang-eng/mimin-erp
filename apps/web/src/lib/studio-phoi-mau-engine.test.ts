@@ -17,6 +17,7 @@ import {
   labToRgb,
   magicSelectRegion,
   mapFullFramePointToGarment,
+  mergeDetectedPartsIntoLayers,
   recolorGarment25D,
   refineGarmentSubjectMask,
   removeBackgroundSmart,
@@ -28,11 +29,15 @@ import {
 } from "./studio-phoi-mau-engine";
 import {
   aggregateParsedGarmentMasks,
+  buildSamPointsForPartBox,
+  classifyDetectedPartLabel,
   classifyGarmentSegmentLabel,
   composeSubjectMaskFromAI,
   extractOutputTensorFromMatteOutputs,
   extractSamPromptsFromSemanticMask,
+  filterAndSanitizeGarmentPartDetections,
   fuseSemanticAndMatteMask,
+  GARMENT_PART_DINO_PROMPT,
   isHumanExcludeLabel,
   isRmbgMatteReliable,
   logitsToSoftAlphaMask,
@@ -40,6 +45,7 @@ import {
   resolveMatteFallbackOrder,
   resolveMatteInputName,
   selectBestSamCandidateMask,
+  selectBestSamCandidateMaskForBox,
 } from "./garment-ai-segmenter";
 import { resolveKhoVaiColorHex } from "./fabric-color-palette";
 
@@ -1694,4 +1700,182 @@ test("matteTensorToAlphaMask applies stable sigmoid to raw BiRefNet logits and s
   const fused = fuseSemanticAndMatteMask(semantic, resampled, null, 32, 32);
   assert.equal(fused[16 * 32 + 16], 255, "Garment center must be 255 opaque");
   assert.equal(fused[0], 0, "Background corner must be 0 transparent");
+});
+
+test("Grounding DINO part label classifier & prompt format handle collar, cuff, logo, tag and reject noise", () => {
+  assert.ok(GARMENT_PART_DINO_PROMPT.endsWith("."), "Grounding DINO prompt must end with a dot");
+  assert.equal(GARMENT_PART_DINO_PROMPT, GARMENT_PART_DINO_PROMPT.toLowerCase());
+
+  assert.equal(classifyDetectedPartLabel("polo collar"), "collar");
+  assert.equal(classifyDetectedPartLabel("shirt collar"), "collar");
+  assert.equal(classifyDetectedPartLabel("sleeve cuff"), "cuff");
+  assert.equal(classifyDetectedPartLabel("wrist cuff"), "cuff");
+  assert.equal(classifyDetectedPartLabel("chest logo"), "logo");
+  assert.equal(classifyDetectedPartLabel("embroidered logo"), "logo");
+  assert.equal(classifyDetectedPartLabel("neck label"), "tag");
+  assert.equal(classifyDetectedPartLabel("clothing tag"), "tag");
+  assert.equal(classifyDetectedPartLabel("t-shirt"), null);
+  assert.equal(classifyDetectedPartLabel("person"), null);
+  assert.equal(classifyDetectedPartLabel(""), null);
+});
+
+test("filterAndSanitizeGarmentPartDetections keeps valid collar/cuff/logo/tag, blocks torso blowups, background boxes, and deduplicates NMS", () => {
+  const width = 100;
+  const height = 120;
+  const fg = new Uint8Array(width * height);
+  // Shirt silhouette x: 15..85, y: 10..110 (70x100 = 7000 px)
+  for (let y = 10; y < 110; y++) {
+    for (let x = 15; x < 85; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+
+  const detections = filterAndSanitizeGarmentPartDetections(
+    [
+      // Valid collar (top-center)
+      { label: "polo collar", score: 0.72, box: { xmin: 34, ymin: 10, xmax: 66, ymax: 26 } },
+      // Duplicate lower-score collar (should be suppressed by NMS)
+      { label: "shirt collar", score: 0.51, box: { xmin: 35, ymin: 11, xmax: 65, ymax: 25 } },
+      // Giant false collar covering whole torso (must be rejected by maxAreaRatio)
+      { label: "shirt collar", score: 0.9, box: { xmin: 15, ymin: 10, xmax: 85, ymax: 100 } },
+      // Valid left & right sleeve cuffs
+      { label: "sleeve cuff", score: 0.61, box: { xmin: 15, ymin: 42, xmax: 26, ymax: 56 } },
+      { label: "sleeve cuff", score: 0.58, box: { xmin: 74, ymin: 42, xmax: 85, ymax: 56 } },
+      // Valid chest logo
+      { label: "chest logo", score: 0.65, box: { xmin: 56, ymin: 36, xmax: 68, ymax: 48 } },
+      // Valid neck label inside collar
+      { label: "neck label", score: 0.55, box: { xmin: 44, ymin: 14, xmax: 56, ymax: 22 } },
+      // Background noise box outside fgMask (must be rejected)
+      { label: "brand logo", score: 0.88, box: { xmin: 0, ymin: 0, xmax: 12, ymax: 12 } },
+      // Collar falsely placed at bottom hem (must be rejected anatomically)
+      { label: "polo collar", score: 0.82, box: { xmin: 35, ymin: 95, xmax: 65, ymax: 108 } },
+    ],
+    fg,
+    width,
+    height
+  );
+
+  const collars = detections.filter((d) => d.role === "collar");
+  const cuffs = detections.filter((d) => d.role === "cuff");
+  const logos = detections.filter((d) => d.role === "logo");
+  const tags = detections.filter((d) => d.role === "tag");
+
+  assert.equal(collars.length, 1, "NMS + anatomical guard must keep exactly 1 valid collar");
+  assert.equal(collars[0].score, 0.72);
+  assert.equal(cuffs.length, 2, "Must keep both left & right sleeve cuffs");
+  assert.equal(logos.length, 1, "Must keep chest logo and drop background logo");
+  assert.equal(tags.length, 1, "Must keep neck label");
+});
+
+test("buildSamPointsForPartBox and selectBestSamCandidateMaskForBox pick tight part over bloated torso", () => {
+  const width = 64;
+  const height = 64;
+  const fg = new Uint8Array(width * height);
+  for (let y = 8; y < 56; y++) {
+    for (let x = 8; x < 56; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+  const logoBox = { xmin: 36, ymin: 22, xmax: 48, ymax: 34 };
+  const pts = buildSamPointsForPartBox(logoBox, fg, width, height);
+  assert.ok(pts.some((p) => p.label === 1 && p.x >= 36 && p.x <= 48 && p.y >= 22 && p.y <= 34));
+  assert.ok(pts.filter((p) => p.label === 0).length >= 4, "Must place negative anchors outside box edges");
+
+  // Candidate 0: bloated whole torso with slightly higher SAM IoU
+  const bloated = new Float32Array(width * height).fill(-4);
+  for (let y = 8; y < 56; y++) {
+    for (let x = 8; x < 56; x++) {
+      bloated[y * width + x] = 3;
+    }
+  }
+  // Candidate 1: tight logo inside logoBox
+  const tight = new Float32Array(width * height).fill(-4);
+  for (let y = 23; y < 33; y++) {
+    for (let x = 37; x < 47; x++) {
+      tight[y * width + x] = 3;
+    }
+  }
+
+  const bestIdx = selectBestSamCandidateMaskForBox([bloated, tight], [0.95, 0.88], logoBox, fg, width, height);
+  assert.equal(bestIdx, 1, "Must prefer tight box-matching logo mask over bloated whole-torso mask");
+});
+
+test("mergeDetectedPartsIntoLayers splits same-color monochrome shirt into collar, cuff, locked logo & locked tag with tag above collar", () => {
+  const width = 60;
+  const height = 60;
+  // Monochrome white polo shirt where K-Means could only see 1 solid body layer
+  const rgba = makeSolidBuffer(width, height, [245, 246, 248]);
+  // Dark woven neck label & red chest logo pixels
+  paintRect(rgba, width, 26, 12, 34, 17, [20, 22, 26]);
+  paintRect(rgba, width, 36, 26, 44, 34, [180, 28, 36]);
+
+  const fg = new Uint8Array(width * height);
+  const initialMap = new Int16Array(width * height).fill(-1);
+  for (let y = 8; y < 52; y++) {
+    for (let x = 10; x < 50; x++) {
+      const idx = y * width + x;
+      fg[idx] = 255;
+      initialMap[idx] = 0;
+    }
+  }
+
+  const initialLayers: GarmentLayer[] = [
+    {
+      id: "layer-body",
+      name: "Thân áo (Vải chính)",
+      role: "body",
+      locked: false,
+      visible: true,
+      previewColor: "#F5F6F8",
+      originalLab: rgbToLab(245, 246, 248),
+      pixelCount: 40 * 44,
+    },
+  ];
+
+  const makeMaskRect = (x0: number, y0: number, x1: number, y1: number) => {
+    const m = new Uint8Array(width * height);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        m[y * width + x] = 255;
+      }
+    }
+    return m;
+  };
+
+  const mapSnapshotBefore = new Int16Array(initialMap);
+  const merged = mergeDetectedPartsIntoLayers(rgba, fg, initialLayers, initialMap, [
+    { role: "collar", name: "Bo cổ (AI)", locked: false, mask: makeMaskRect(20, 8, 40, 20) },
+    { role: "cuff", name: "Bo tay (AI)", locked: false, mask: makeMaskRect(10, 24, 16, 36) },
+    { role: "logo", name: "Logo (AI)", locked: true, mask: makeMaskRect(36, 26, 44, 34) },
+    { role: "tag", name: "Mác áo (AI)", locked: true, mask: makeMaskRect(26, 12, 34, 17) },
+  ]);
+
+  // Immutability check
+  assert.deepEqual(initialMap, mapSnapshotBefore);
+  assert.equal(initialLayers.length, 1);
+
+  assert.deepEqual(merged.appliedRoles, ["collar", "cuff", "logo", "tag"]);
+  assert.equal(merged.layers.length, 5);
+
+  const collarIdx = merged.layers.findIndex((l) => l.role === "collar");
+  const cuffIdx = merged.layers.findIndex((l) => l.role === "cuff");
+  const logoIdx = merged.layers.findIndex((l) => l.role === "logo");
+  const tagIdx = merged.layers.findIndex((l) => l.role === "tag");
+
+  assert.equal(merged.layers[collarIdx].locked, false, "Bo cổ must stay unlocked for fabric recoloring");
+  assert.equal(merged.layers[cuffIdx].locked, false, "Bo tay must stay unlocked for fabric recoloring");
+  assert.equal(merged.layers[logoIdx].locked, true, "Logo must be auto-locked");
+  assert.equal(merged.layers[tagIdx].locked, true, "Mác áo must be auto-locked");
+
+  // Priority check: Neck tag overlapping inside collar MUST win over collar so it stays protected
+  assert.equal(merged.layerMap[14 * width + 30], tagIdx, "Neck label inside collar must belong to locked Mác áo layer");
+  assert.equal(merged.layerMap[14 * width + 22], collarIdx, "Collar wing outside neck label must belong to Bo cổ");
+  assert.equal(merged.layerMap[30 * width + 12], cuffIdx, "Sleeve cuff pixel must belong to Bo tay");
+  assert.equal(merged.layerMap[30 * width + 40], logoIdx, "Chest logo pixel must belong to locked Logo");
+
+  // Running merge again must reuse existing role layers without duplicating them
+  const mergedAgain = mergeDetectedPartsIntoLayers(rgba, fg, merged.layers, merged.layerMap, [
+    { role: "collar", name: "Bo cổ (AI)", locked: false, mask: makeMaskRect(20, 8, 40, 20) },
+  ]);
+  assert.equal(mergedAgain.layers.length, 5, "Re-running AI part detection must NOT duplicate existing role layers");
 });

@@ -20,6 +20,37 @@ export type GarmentSubjectMode = "upper" | "lower" | "both";
 export type MattingQualityMode = "studio" | "birefnet" | "pro";
 export type MatteModelId = "birefnet" | "ben2" | "ormbg" | "rmbg14";
 export type ParserModelId = "fashn-b4" | "segformer-b2";
+export type DetectedGarmentPartRole = "collar" | "cuff" | "logo" | "tag";
+
+export interface GarmentPartBox {
+  xmin: number;
+  ymin: number;
+  xmax: number;
+  ymax: number;
+}
+
+export interface DetectedGarmentPartDetection {
+  role: DetectedGarmentPartRole;
+  rawLabel: string;
+  score: number;
+  box: GarmentPartBox;
+}
+
+export interface SegmentedGarmentPartResult {
+  role: DetectedGarmentPartRole;
+  name: string;
+  locked: boolean;
+  mask: Uint8Array;
+  boxes: GarmentPartBox[];
+  maxScore: number;
+  pixelCount: number;
+}
+
+export interface GroundedSamPartsOutput {
+  parts: SegmentedGarmentPartResult[];
+  detections: DetectedGarmentPartDetection[];
+  samSession: SamEncodedSession | null;
+}
 export type GarmentSemanticRole =
   | "upper"
   | "dress"
@@ -94,9 +125,10 @@ interface TensorLike {
 
 interface SamImageProcessorLike {
   reshape_input_points: (
-    points: number[][][][],
+    points: number[][][][] | number[][][],
     originalSizes: [number, number][],
-    reshapedInputSizes: [number, number][]
+    reshapedInputSizes: [number, number][],
+    isBoxes?: boolean
   ) => unknown;
   add_input_labels: (labels: number[][][], inputPoints: unknown) => unknown;
 }
@@ -117,6 +149,11 @@ interface SamProcessorInstance {
 }
 
 interface SamModelInstance {
+  sessions?: {
+    prompt_encoder_mask_decoder?: {
+      inputNames?: string[];
+    };
+  };
   get_image_embeddings: (inputs: { pixel_values: unknown }) => Promise<{
     image_embeddings: unknown;
     image_positional_embeddings: unknown;
@@ -124,13 +161,35 @@ interface SamModelInstance {
   (inputs: {
     image_embeddings: unknown;
     image_positional_embeddings: unknown;
-    input_points: unknown;
-    input_labels: unknown;
+    input_points?: unknown;
+    input_labels?: unknown;
+    input_boxes?: unknown;
   }): Promise<{
     pred_masks: unknown;
     iou_scores: TensorLike;
   }>;
 }
+
+interface ZeroShotDetectionItemLike {
+  score?: number;
+  label?: string;
+  box?: {
+    xmin?: number;
+    ymin?: number;
+    xmax?: number;
+    ymax?: number;
+  };
+}
+
+type ZeroShotDetectorFn = (
+  image: string,
+  candidateLabels: string[],
+  options?: {
+    threshold?: number;
+    top_k?: number | null;
+    percentage?: boolean;
+  }
+) => Promise<ZeroShotDetectionItemLike[]>;
 
 interface TransformersProgressEvent {
   status?: string;
@@ -214,6 +273,15 @@ const ORMBG_MODEL_ID = "onnx-community/ormbg-ONNX";
 const BEN2_MODEL_ID = "onnx-community/BEN2-ONNX";
 const RMBG_MODEL_ID = "briaai/RMBG-1.4";
 const SLIMSAM_MODEL_ID = "Xenova/slimsam-77-uniform";
+const GROUNDING_DINO_MODEL_ID = "onnx-community/grounding-dino-tiny-ONNX";
+
+/**
+ * Chuỗi truy vấn chuẩn Grounding DINO (chữ thường, phân cách dấu chấm `.`).
+ * Phải truyền dạng mảng 1 phần tử `[GARMENT_PART_DINO_PROMPT]` để tránh lệch batch size
+ * với `pixel_values` trong `ZeroShotObjectDetectionPipeline` của Transformers.js v3.5.1.
+ */
+export const GARMENT_PART_DINO_PROMPT =
+  "polo collar . shirt collar . sleeve cuff . wrist cuff . chest logo . brand logo . embroidered logo . neck label . clothing tag .";
 
 const PARSER_META: Record<
   ParserModelId,
@@ -236,10 +304,12 @@ const PARSER_META: Record<
 const cachedParserPromises = new Map<ParserModelId, Promise<SegmenterFn>>();
 const cachedMattePromises = new Map<string, Promise<SegmenterFn>>();
 let cachedSamPromise: Promise<SamBundle> | null = null;
+let cachedGroundingDinoPromise: Promise<ZeroShotDetectorFn> | null = null;
 let cachedFp16Promise: Promise<boolean> | null = null;
 let lastParserPct = 0;
 let lastMattePct = 0;
 let lastSamPct = 0;
+let lastDinoPct = 0;
 
 async function detectWebGpuFp16Support(): Promise<boolean> {
   if (cachedFp16Promise) return cachedFp16Promise;
@@ -2290,4 +2360,613 @@ export async function segmentPartWithSam(
   options?: { maxPartRatio?: number }
 ): Promise<Uint8Array | null> {
   return segmentObjectAtPointWithSam(session, fgMask, x, y, options);
+}
+
+// ============================================================
+// GROUNDED-SAM GARMENT PART DETECTOR (Grounding DINO ONNX + SlimSAM)
+// Tự động định vị & cắt đường may cho: Bo cổ, Bo tay, Logo, Mác áo
+// ============================================================
+
+const GARMENT_PART_META: Record<
+  DetectedGarmentPartRole,
+  { name: string; locked: boolean; maxAreaRatio: number; maxCount: number }
+> = {
+  collar: { name: "Bo cổ (AI)", locked: false, maxAreaRatio: 0.28, maxCount: 2 },
+  cuff: { name: "Bo tay (AI)", locked: false, maxAreaRatio: 0.18, maxCount: 2 },
+  logo: { name: "Logo (AI)", locked: true, maxAreaRatio: 0.22, maxCount: 3 },
+  tag: { name: "Mác áo (AI)", locked: true, maxAreaRatio: 0.12, maxCount: 2 },
+};
+
+export function classifyDetectedPartLabel(rawLabel?: string): DetectedGarmentPartRole | null {
+  const clean = (rawLabel || "").trim().toLowerCase().replace(/[^a-z0-9\s-]/g, " ");
+  if (!clean) return null;
+  if (/\b(label|tag|neck\s*tag|woven\s*label|care\s*label)\b/.test(clean)) {
+    return "tag";
+  }
+  if (/\b(logo|emblem|badge|patch|embroider\w*|crest|insignia|monogram)\b/.test(clean)) {
+    return "logo";
+  }
+  if (/\b(cuff|wrist|sleeve\s*hem|sleeve\s*band)\b/.test(clean)) {
+    return "cuff";
+  }
+  if (/\b(collar|neckline|lapel)\b/.test(clean)) {
+    return "collar";
+  }
+  return null;
+}
+
+function computeBoxIoU(a: GarmentPartBox, b: GarmentPartBox): number {
+  const ix0 = Math.max(a.xmin, b.xmin);
+  const iy0 = Math.max(a.ymin, b.ymin);
+  const ix1 = Math.min(a.xmax, b.xmax);
+  const iy1 = Math.min(a.ymax, b.ymax);
+  const iw = Math.max(0, ix1 - ix0);
+  const ih = Math.max(0, iy1 - iy0);
+  const inter = iw * ih;
+  if (inter <= 0) return 0;
+  const areaA = Math.max(1, (a.xmax - a.xmin) * (a.ymax - a.ymin));
+  const areaB = Math.max(1, (b.xmax - b.xmin) * (b.ymax - b.ymin));
+  return inter / (areaA + areaB - inter);
+}
+
+/**
+ * Lọc hình học, giải phẫu & NMS các box trả về từ Grounding DINO:
+ *  - Chặn box nằm ngoài vùng áo (`fgMask`) hoặc box khổng lồ nuốt cả thân áo.
+ *  - Chặn nhầm vị trí giải phẫu (bo cổ ở phía trên giữa, bo tay không ở đúng tâm cổ).
+ *  - NMS theo từng role (`IoU >= 0.45`) giữ box tự tin cao nhất.
+ */
+export function filterAndSanitizeGarmentPartDetections(
+  rawDetections: ReadonlyArray<{
+    label?: string;
+    score?: number;
+    box?: { xmin?: number; ymin?: number; xmax?: number; ymax?: number };
+  }>,
+  fgMask: Uint8Array,
+  width: number,
+  height: number,
+  options?: { minScore?: number }
+): DetectedGarmentPartDetection[] {
+  const count = width * height;
+  if (width <= 0 || height <= 0 || fgMask.length !== count) return [];
+
+  let fgMinX = width;
+  let fgMaxX = -1;
+  let fgMinY = height;
+  let fgMaxY = -1;
+  let fgArea = 0;
+
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      if (fgMask[rowOff + x] >= 40) {
+        fgArea++;
+        if (x < fgMinX) fgMinX = x;
+        if (x > fgMaxX) fgMaxX = x;
+        if (y < fgMinY) fgMinY = y;
+        if (y > fgMaxY) fgMaxY = y;
+      }
+    }
+  }
+
+  if (fgArea < 64 || fgMaxX <= fgMinX || fgMaxY <= fgMinY) return [];
+
+  const fgW = fgMaxX - fgMinX + 1;
+  const fgH = fgMaxY - fgMinY + 1;
+  const minScore = options?.minScore ?? 0.2;
+
+  const candidates: DetectedGarmentPartDetection[] = [];
+
+  for (const det of rawDetections) {
+    const score = Number(det.score ?? 0);
+    if (!Number.isFinite(score) || score < minScore) continue;
+
+    const role = classifyDetectedPartLabel(det.label);
+    if (!role) continue;
+
+    const b = det.box;
+    if (!b) continue;
+    const xmin = clamp(Math.floor(Number(b.xmin ?? 0)), 0, width - 1);
+    const ymin = clamp(Math.floor(Number(b.ymin ?? 0)), 0, height - 1);
+    const xmax = clamp(Math.ceil(Number(b.xmax ?? 0)), xmin, width);
+    const ymax = clamp(Math.ceil(Number(b.ymax ?? 0)), ymin, height);
+
+    const bw = xmax - xmin;
+    const bh = ymax - ymin;
+    if (bw < 4 || bh < 4) continue;
+
+    const boxArea = bw * bh;
+    const meta = GARMENT_PART_META[role];
+    if (boxArea > fgArea * meta.maxAreaRatio) continue;
+
+    let fgInside = 0;
+    for (let y = ymin; y < ymax; y++) {
+      const rowOff = y * width;
+      for (let x = xmin; x < xmax; x++) {
+        if (fgMask[rowOff + x] >= 40) fgInside++;
+      }
+    }
+    const insideRatio = fgInside / Math.max(1, boxArea);
+    if (insideRatio < 0.25 || fgInside < 12) continue;
+
+    const cx = (xmin + xmax) * 0.5;
+    const cy = (ymin + ymax) * 0.5;
+    const normX = (cx - fgMinX) / fgW;
+    const normY = (cy - fgMinY) / fgH;
+
+    // Anatomical sanity checks so parts never mislabel torso or unrelated regions
+    if (role === "collar") {
+      if (normY > 0.42 || normX < 0.16 || normX > 0.84) continue;
+    } else if (role === "cuff") {
+      if (normY > 0.85) continue;
+      if (normY < 0.24 && normX > 0.3 && normX < 0.7) continue;
+    } else if (role === "tag") {
+      // Neck label in upper center or side/hem hangtag
+      const inNeckZone = normY <= 0.48 && normX >= 0.22 && normX <= 0.78;
+      const inEdgeTagZone = normX <= 0.22 || normX >= 0.78 || normY >= 0.75;
+      if (!inNeckZone && !inEdgeTagZone) continue;
+    }
+
+    candidates.push({
+      role,
+      rawLabel: (det.label || role).trim(),
+      score,
+      box: { xmin, ymin, xmax, ymax },
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  const keptByRole: Record<DetectedGarmentPartRole, DetectedGarmentPartDetection[]> = {
+    collar: [],
+    cuff: [],
+    logo: [],
+    tag: [],
+  };
+
+  for (const cand of candidates) {
+    const bucket = keptByRole[cand.role];
+    if (bucket.length >= GARMENT_PART_META[cand.role].maxCount) continue;
+    const overlaps = bucket.some((prev) => computeBoxIoU(prev.box, cand.box) >= 0.45);
+    if (!overlaps) {
+      bucket.push(cand);
+    }
+  }
+
+  return [
+    ...keptByRole.collar,
+    ...keptByRole.cuff,
+    ...keptByRole.logo,
+    ...keptByRole.tag,
+  ];
+}
+
+/**
+ * Sinh hệ điểm hướng dẫn (+ bên trong box trên áo, - ngay ngoài 4 cạnh box)
+ * để SlimSAM cắt đúng đường may chi tiết mà không phình sang thân áo.
+ */
+export function buildSamPointsForPartBox(
+  box: GarmentPartBox,
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): SamPromptPoint[] {
+  const bw = Math.max(1, box.xmax - box.xmin);
+  const bh = Math.max(1, box.ymax - box.ymin);
+  const cx = clamp(Math.round((box.xmin + box.xmax) * 0.5), 0, width - 1);
+  const cy = clamp(Math.round((box.ymin + box.ymax) * 0.5), 0, height - 1);
+
+  const points: SamPromptPoint[] = [];
+
+  // Prefer interior foreground centroid as primary positive anchor
+  let sumX = 0;
+  let sumY = 0;
+  let fgCount = 0;
+  for (let y = Math.max(0, box.ymin); y < Math.min(height, box.ymax); y++) {
+    const rowOff = y * width;
+    for (let x = Math.max(0, box.xmin); x < Math.min(width, box.xmax); x++) {
+      if (fgMask[rowOff + x] >= 40) {
+        sumX += x;
+        sumY += y;
+        fgCount++;
+      }
+    }
+  }
+
+  const primaryX = fgCount > 0 ? clamp(Math.round(sumX / fgCount), 0, width - 1) : cx;
+  const primaryY = fgCount > 0 ? clamp(Math.round(sumY / fgCount), 0, height - 1) : cy;
+  points.push({ x: primaryX, y: primaryY, label: 1, source: "auto" });
+
+  // Add inner quadrant positive anchors for wider boxes (e.g. wide polo collar / horizontal stripe)
+  if (bw >= 24 && bh >= 16) {
+    const quadCoords: [number, number][] = [
+      [Math.round(box.xmin + bw * 0.25), Math.round(box.ymin + bh * 0.5)],
+      [Math.round(box.xmin + bw * 0.75), Math.round(box.ymin + bh * 0.5)],
+    ];
+    for (const [qx, qy] of quadCoords) {
+      const px = clamp(qx, 0, width - 1);
+      const py = clamp(qy, 0, height - 1);
+      if (
+        fgMask[py * width + px] >= 40 &&
+        Math.hypot(px - primaryX, py - primaryY) >= Math.max(5, bw * 0.18)
+      ) {
+        points.push({ x: px, y: py, label: 1, source: "auto" });
+      }
+    }
+  }
+
+  // Negative anchors just outside the 4 box sides prevent SAM from bleeding into torso
+  const margin = Math.max(4, Math.min(18, Math.round(Math.min(bw, bh) * 0.22)));
+  const negCoords: [number, number][] = [
+    [cx, box.ymin - margin],
+    [cx, box.ymax + margin],
+    [box.xmin - margin, cy],
+    [box.xmax + margin, cy],
+  ];
+  for (const [nx, ny] of negCoords) {
+    if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+      points.push({ x: nx, y: ny, label: 0, source: "auto" });
+    }
+  }
+
+  return points;
+}
+
+/**
+ * Chọn candidate SAM tốt nhất khớp chặt với hộp `box` giao `fgMask`,
+ * phạt mạnh các candidate phình ra ngoài hộp (tránh biến bo cổ/logo thành cả thân áo).
+ */
+export function selectBestSamCandidateMaskForBox(
+  candidateLogits: Float32Array[],
+  iouScores: ArrayLike<number>,
+  box: GarmentPartBox,
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): number {
+  const n = candidateLogits.length;
+  if (n <= 1) return 0;
+
+  const bw = Math.max(1, box.xmax - box.xmin);
+  const bh = Math.max(1, box.ymax - box.ymin);
+  const padX = Math.max(3, Math.round(bw * 0.12));
+  const padY = Math.max(3, Math.round(bh * 0.12));
+  const ex0 = Math.max(0, box.xmin - padX);
+  const ey0 = Math.max(0, box.ymin - padY);
+  const ex1 = Math.min(width, box.xmax + padX);
+  const ey1 = Math.min(height, box.ymax + padY);
+
+  let boxFgArea = 0;
+  for (let y = Math.max(0, box.ymin); y < Math.min(height, box.ymax); y++) {
+    const rowOff = y * width;
+    for (let x = Math.max(0, box.xmin); x < Math.min(width, box.xmax); x++) {
+      if (fgMask[rowOff + x] >= 40) boxFgArea++;
+    }
+  }
+  boxFgArea = Math.max(1, boxFgArea);
+
+  let bestIdx = 0;
+  let bestScore = -Infinity;
+
+  for (let k = 0; k < n; k++) {
+    const logits = candidateLogits[k];
+    let insideBoxFg = 0;
+    let totalFg = 0;
+    let leakedOutsideExpanded = 0;
+
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      const inBoxY = y >= box.ymin && y < box.ymax;
+      const inExpY = y >= ey0 && y < ey1;
+      for (let x = 0; x < width; x++) {
+        const idx = rowOff + x;
+        if (logits[idx] <= 0 || fgMask[idx] < 40) continue;
+        totalFg++;
+        if (inBoxY && x >= box.xmin && x < box.xmax) {
+          insideBoxFg++;
+        } else if (!(inExpY && x >= ex0 && x < ex1)) {
+          leakedOutsideExpanded++;
+        }
+      }
+    }
+
+    if (totalFg === 0) continue;
+    const dice = (2 * insideBoxFg) / (totalFg + boxFgArea);
+    const leakRatio = leakedOutsideExpanded / totalFg;
+    const samIou = clamp(Number(iouScores[k] ?? 0), 0, 1);
+    const score = dice * 0.65 + samIou * 0.25 - leakRatio * 0.85;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = k;
+    }
+  }
+
+  return bestIdx;
+}
+
+function clipSamLogitsToBoxMask(
+  logits: Float32Array,
+  box: GarmentPartBox,
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const count = width * height;
+  const out = new Uint8Array(count);
+  const bw = Math.max(1, box.xmax - box.xmin);
+  const bh = Math.max(1, box.ymax - box.ymin);
+  const padX = Math.max(4, Math.round(bw * 0.1));
+  const padY = Math.max(4, Math.round(bh * 0.1));
+  const x0 = Math.max(0, box.xmin - padX);
+  const y0 = Math.max(0, box.ymin - padY);
+  const x1 = Math.min(width, box.xmax + padX);
+  const y1 = Math.min(height, box.ymax + padY);
+
+  let kept = 0;
+  for (let y = y0; y < y1; y++) {
+    const rowOff = y * width;
+    for (let x = x0; x < x1; x++) {
+      const idx = rowOff + x;
+      if (logits[idx] > 0 && fgMask[idx] >= 40) {
+        out[idx] = 255;
+        kept++;
+      }
+    }
+  }
+
+  // Fallback to crisp box-intersected foreground if SAM returned empty mask for tiny logo/tag
+  if (kept < 12) {
+    for (let y = Math.max(0, box.ymin); y < Math.min(height, box.ymax); y++) {
+      const rowOff = y * width;
+      for (let x = Math.max(0, box.xmin); x < Math.min(width, box.xmax); x++) {
+        const idx = rowOff + x;
+        if (fgMask[idx] >= 40) out[idx] = 255;
+      }
+    }
+  }
+
+  return out;
+}
+
+async function decodeSamMaskFromBox(
+  session: SamEncodedSession,
+  box: GarmentPartBox,
+  fgMask: Uint8Array
+): Promise<Uint8Array> {
+  const { width, height } = session;
+  const { model, processor } = await getOrInitSamBundle();
+  const points = buildSamPointsForPartBox(box, fgMask, width, height);
+
+  let candidateLogits: Float32Array[] = [];
+  let iouScores: number[] = [];
+
+  const decoderInputs = model.sessions?.prompt_encoder_mask_decoder?.inputNames ?? [];
+  const supportsNativeBoxes = decoderInputs.includes("input_boxes");
+
+  if (supportsNativeBoxes) {
+    try {
+      const boxes3d: number[][][] = [[[box.xmin, box.ymin, box.xmax, box.ymax]]];
+      const input_boxes = processor.image_processor.reshape_input_points(
+        boxes3d,
+        session.originalSizes,
+        session.reshapedInputSizes,
+        true
+      );
+      const outputs = await model({
+        ...session.embeddings,
+        input_boxes,
+      });
+      const postMasks = await processor.post_process_masks(
+        outputs.pred_masks,
+        session.originalSizes,
+        session.reshapedInputSizes,
+        { binarize: false }
+      );
+      const maskTensor = postMasks[0];
+      if (maskTensor && maskTensor.data && maskTensor.dims && maskTensor.dims.length >= 2) {
+        const maskH = maskTensor.dims[maskTensor.dims.length - 2];
+        const maskW = maskTensor.dims[maskTensor.dims.length - 1];
+        const planeLen = maskH * maskW;
+        const rawLogits =
+          maskTensor.data instanceof Float32Array
+            ? maskTensor.data
+            : Float32Array.from(maskTensor.data);
+        const numMasks = Math.min(3, Math.floor(rawLogits.length / Math.max(1, planeLen)));
+        for (let k = 0; k < numMasks; k++) {
+          const slice = rawLogits.subarray(k * planeLen, (k + 1) * planeLen);
+          candidateLogits.push(
+            maskW === width && maskH === height
+              ? new Float32Array(slice)
+              : resampleFloatBilinear(slice, maskW, maskH, width, height)
+          );
+        }
+        const rawIou = outputs.iou_scores?.data ?? [];
+        for (let k = 0; k < numMasks; k++) {
+          iouScores.push(Number(rawIou[k] ?? 0));
+        }
+      }
+    } catch (err: unknown) {
+      console.warn("[StudioPhoiMau] SlimSAM native input_boxes fallback to box-guided points:", err);
+      candidateLogits = [];
+      iouScores = [];
+    }
+  }
+
+  if (candidateLogits.length === 0) {
+    const decoded = await decodeSamMaskFromPoints(session, points);
+    candidateLogits = decoded.candidateLogits;
+    iouScores = decoded.iouScores;
+  }
+
+  if (candidateLogits.length === 0) {
+    return clipSamLogitsToBoxMask(new Float32Array(width * height), box, fgMask, width, height);
+  }
+
+  const bestIdx = selectBestSamCandidateMaskForBox(
+    candidateLogits,
+    iouScores,
+    box,
+    fgMask,
+    width,
+    height
+  );
+  return clipSamLogitsToBoxMask(candidateLogits[bestIdx], box, fgMask, width, height);
+}
+
+async function getOrInitGroundingDinoDetector(
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<ZeroShotDetectorFn> {
+  if (cachedGroundingDinoPromise) {
+    onProgress?.(45, "Đang quét Bo cổ, Bo tay, Logo, Mác áo (Grounding DINO)...");
+    return cachedGroundingDinoPromise;
+  }
+
+  onProgress?.(5, "Đang khởi tạo AI Grounding DINO ONNX (~194MB, cache trình duyệt)...");
+  lastDinoPct = 0;
+
+  cachedGroundingDinoPromise = (async () => {
+    const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
+    mod.env.allowLocalModels = false;
+    mod.env.useBrowserCache = true;
+
+    const progressMap = new Map<string, number>();
+    const pipe = await mod.pipeline("zero-shot-object-detection", GROUNDING_DINO_MODEL_ID, {
+      dtype: "q8",
+      device: "wasm",
+      progress_callback: (ev: TransformersProgressEvent) => {
+        if (ev.status === "progress" && ev.file && typeof ev.progress === "number") {
+          progressMap.set(ev.file, Math.max(0, Math.min(100, ev.progress)));
+          let sum = 0;
+          progressMap.forEach((v) => {
+            sum += v;
+          });
+          const avg = Math.round(sum / Math.max(1, progressMap.size));
+          if (avg >= lastDinoPct || avg === 100) lastDinoPct = avg;
+          const pct = 8 + Math.round(lastDinoPct * 0.45);
+          onProgress?.(pct, `Đang tải Grounding DINO ONNX (lần đầu): ${lastDinoPct}%`);
+        } else if (ev.status === "ready") {
+          onProgress?.(54, "Grounding DINO sẵn sàng — đang định vị Bo cổ, Bo tay, Logo, Mác áo...");
+        }
+      },
+    });
+    return pipe as unknown as ZeroShotDetectorFn;
+  })().catch((err) => {
+    cachedGroundingDinoPromise = null;
+    lastDinoPct = 0;
+    throw err;
+  });
+
+  return cachedGroundingDinoPromise;
+}
+
+/**
+ * Chạy combo Grounding DINO ONNX + Meta SlimSAM hoàn toàn trên trình duyệt:
+ *  1. Grounding DINO quét ảnh áo đã tách nền tìm tọa độ Bo cổ, Bo tay, Logo, Mác áo.
+ *  2. Lọc hình học/giải phẫu + NMS loại nhiễu.
+ *  3. SlimSAM cắt viền từng chi tiết theo đúng đường may.
+ */
+export async function detectAndSegmentGarmentPartsWithAI(
+  garmentWhiteBgDataUrl: string,
+  fgMask: Uint8Array,
+  width: number,
+  height: number,
+  options?: {
+    existingSamSession?: SamEncodedSession | null;
+    samSourceDataUrl?: string;
+    minScore?: number;
+    onProgress?: (pct: number, statusText: string) => void;
+  }
+): Promise<GroundedSamPartsOutput> {
+  if (typeof window === "undefined") {
+    throw new Error("Grounded-SAM chỉ chạy trên trình duyệt.");
+  }
+
+  const onProgress = options?.onProgress;
+  const detector = await getOrInitGroundingDinoDetector(onProgress);
+  onProgress?.(58, "Đang định vị Bo cổ, Bo tay, Logo, Mác áo (Grounding DINO)...");
+
+  const rawOut = await detector(garmentWhiteBgDataUrl, [GARMENT_PART_DINO_PROMPT], {
+    threshold: options?.minScore ?? 0.2,
+  });
+  const rawList = Array.isArray(rawOut) ? rawOut : [];
+  const detections = filterAndSanitizeGarmentPartDetections(rawList, fgMask, width, height, {
+    minScore: options?.minScore ?? 0.2,
+  });
+
+  if (detections.length === 0) {
+    onProgress?.(100, "Grounding DINO không phát hiện thêm chi tiết Bo/Logo/Mác rõ ràng.");
+    return {
+      parts: [],
+      detections: [],
+      samSession: options?.existingSamSession ?? null,
+    };
+  }
+
+  let samSession = options?.existingSamSession ?? null;
+  if (!samSession || samSession.width !== width || samSession.height !== height) {
+    samSession = await encodeImageForSam(
+      options?.samSourceDataUrl ?? garmentWhiteBgDataUrl,
+      width,
+      height,
+      (pct, text) => {
+        const mapped = 62 + Math.round((pct / 100) * 20);
+        onProgress?.(mapped, text);
+      }
+    );
+  }
+
+  const count = width * height;
+  const grouped = new Map<
+    DetectedGarmentPartRole,
+    { mask: Uint8Array; boxes: GarmentPartBox[]; maxScore: number }
+  >();
+
+  for (let i = 0; i < detections.length; i++) {
+    const det = detections[i];
+    const stepPct = 82 + Math.round(((i + 1) / detections.length) * 16);
+    onProgress?.(
+      stepPct,
+      `SlimSAM đang cắt đường may ${GARMENT_PART_META[det.role].name} (${i + 1}/${detections.length})...`
+    );
+
+    const partMask = await decodeSamMaskFromBox(samSession, det.box, fgMask);
+    const existing = grouped.get(det.role);
+    if (!existing) {
+      grouped.set(det.role, {
+        mask: partMask,
+        boxes: [det.box],
+        maxScore: det.score,
+      });
+    } else {
+      for (let p = 0; p < count; p++) {
+        if (partMask[p] > existing.mask[p]) existing.mask[p] = partMask[p];
+      }
+      existing.boxes.push(det.box);
+      if (det.score > existing.maxScore) existing.maxScore = det.score;
+    }
+  }
+
+  const orderedRoles: DetectedGarmentPartRole[] = ["collar", "cuff", "logo", "tag"];
+  const parts: SegmentedGarmentPartResult[] = [];
+  for (const role of orderedRoles) {
+    const entry = grouped.get(role);
+    if (!entry) continue;
+    let pixelCount = 0;
+    for (let p = 0; p < count; p++) {
+      if (entry.mask[p] >= 128) pixelCount++;
+    }
+    if (pixelCount < 12) continue;
+    const meta = GARMENT_PART_META[role];
+    parts.push({
+      role,
+      name: meta.name,
+      locked: meta.locked,
+      mask: entry.mask,
+      boxes: entry.boxes,
+      maxScore: entry.maxScore,
+      pixelCount,
+    });
+  }
+
+  onProgress?.(100, `Đã cắt sắc nét ${parts.length} nhóm chi tiết bằng Grounding DINO + SlimSAM.`);
+  return { parts, detections, samSession };
 }
