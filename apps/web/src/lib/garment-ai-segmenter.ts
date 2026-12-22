@@ -1050,6 +1050,28 @@ export async function decodeSamMaskFromPoints(
  *  - Áp đường cong alpha sắc nét ([68..188] -> [0..255]) để xóa sương mờ bán trong suốt
  *    và giữ 100% độ đục (255) trên thân áo, bo cổ, bo tay, mác treo.
  */
+/**
+ * Kiểm tra độ tin cậy của mặt nạ RMBG-1.4 so với vùng ngữ nghĩa SegFormer.
+ * Chặn trường hợp RMBG-1.4 nhầm áo trắng là nền trắng (chỉ giữ logo/bóng mờ)
+ * bằng cách yêu cầu ít nhất 78% vùng áo có alpha rắn (>= 128).
+ */
+export function isRmbgMatteReliable(
+  semanticMask: Uint8Array,
+  rmbgAlphaMask: Uint8Array | null,
+  minSolidOverlap = 0.78
+): boolean {
+  if (!rmbgAlphaMask || rmbgAlphaMask.length !== semanticMask.length) return false;
+  let semCount = 0;
+  let solidOverlap = 0;
+  for (let i = 0; i < semanticMask.length; i++) {
+    if (semanticMask[i] >= 128) {
+      semCount++;
+      if (rmbgAlphaMask[i] >= 128) solidOverlap++;
+    }
+  }
+  return semCount > 0 && solidOverlap / semCount >= minSolidOverlap;
+}
+
 export function fuseSemanticAndMatteMask(
   semanticMask: Uint8Array,
   rmbgAlphaMask: Uint8Array | null,
@@ -1063,17 +1085,8 @@ export function fuseSemanticAndMatteMask(
     return new Uint8Array(semanticMask);
   }
 
-  let semCount = 0;
-  let overlap = 0;
-  for (let i = 0; i < count; i++) {
-    if (semanticMask[i] >= 128) {
-      semCount++;
-      if (rmbgAlphaMask[i] >= 64) overlap++;
-    }
-  }
-
-  // Safety guard: if RMBG-1.4 missed the garment, keep SegFormer semantic mask
-  if (semCount === 0 || overlap / semCount < 0.55) {
+  // Strict solid-alpha safety guard: reject broken RMBG mattes that erase white shirts
+  if (!isRmbgMatteReliable(semanticMask, rmbgAlphaMask, 0.78)) {
     return new Uint8Array(semanticMask);
   }
 
@@ -1340,8 +1353,10 @@ export function composeSubjectMaskFromAI(
     parsed.width,
     parsed.height
   );
-  const usedHighResMatte = Boolean(
-    parsed.rmbgAlphaMask && parsed.rmbgAlphaMask.length === len
+  const usedHighResMatte = isRmbgMatteReliable(
+    semanticMask,
+    parsed.rmbgAlphaMask,
+    0.78
   );
 
   return {
