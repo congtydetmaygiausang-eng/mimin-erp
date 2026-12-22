@@ -55,12 +55,17 @@ import {
   applyMaskToLayerMap,
   applyPartCutToFgMask,
   autoDetectGarmentLayers,
+  computeGarmentCropBox,
+  cropAndResampleMask,
+  labToRgb,
   magicSelectRegion,
   recolorGarment25D,
   recountLayerPixels,
   refineBackgroundFlood,
   refineGarmentSubjectMask,
   removeBackgroundSmart,
+  rgbToHex,
+  rgbToLab,
   shouldBlockAccidentalBodyOverwrite,
   snapMaskToImageEdges,
   type ColorwaySlot,
@@ -70,6 +75,7 @@ import {
 import {
   composeSubjectMaskFromAI,
   encodeImageForSam,
+  runRmbgMatteOnImage,
   segmentGarmentWithAI,
   segmentObjectAtPointWithSam,
   segmentPartWithSam,
@@ -84,7 +90,9 @@ import {
 } from "./components/StudioCanvasEditor";
 import { FourColorwayStudioPanel } from "./components/FourColorwayStudioPanel";
 
+const MAX_SOURCE_SIZE = 2048;
 const MAX_WORKING_SIZE = 720;
+const MAX_HD_GARMENT_SIZE = 960;
 const MASTER_TEMPLATE_STORAGE_KEY = "mimin_studio_master_templates_v1";
 
 interface SnapshotState {
@@ -160,12 +168,17 @@ function createInitialColorways(): ColorwaySlot[] {
   ];
 }
 
-function readImageToRgba(file: File): Promise<{
+interface LoadedSourceImage {
   rgba: Uint8ClampedArray;
   width: number;
   height: number;
   dataUrl: string;
-}> {
+  originalCanvas: HTMLCanvasElement;
+  originalWidth: number;
+  originalHeight: number;
+}
+
+function readImageToRgba(file: File): Promise<LoadedSourceImage> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Không đọc được file ảnh."));
@@ -173,9 +186,23 @@ function readImageToRgba(file: File): Promise<{
       const img = new Image();
       img.onerror = () => reject(new Error("Định dạng ảnh không hợp lệ."));
       img.onload = () => {
-        const scale = Math.min(1, MAX_WORKING_SIZE / Math.max(img.width, img.height));
-        const width = Math.max(32, Math.round(img.width * scale));
-        const height = Math.max(32, Math.round(img.height * scale));
+        // Keep a high-resolution master canvas (up to 2048px) so HD auto-crop preserves full detail
+        const origScale = Math.min(1, MAX_SOURCE_SIZE / Math.max(img.width, img.height));
+        const originalWidth = Math.max(32, Math.round(img.width * origScale));
+        const originalHeight = Math.max(32, Math.round(img.height * origScale));
+        const originalCanvas = document.createElement("canvas");
+        originalCanvas.width = originalWidth;
+        originalCanvas.height = originalHeight;
+        const origCtx = originalCanvas.getContext("2d");
+        if (!origCtx) {
+          reject(new Error("Trình duyệt không hỗ trợ Canvas 2D."));
+          return;
+        }
+        origCtx.drawImage(img, 0, 0, originalWidth, originalHeight);
+
+        const scale = Math.min(1, MAX_WORKING_SIZE / Math.max(originalWidth, originalHeight));
+        const width = Math.max(32, Math.round(originalWidth * scale));
+        const height = Math.max(32, Math.round(originalHeight * scale));
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
@@ -184,19 +211,56 @@ function readImageToRgba(file: File): Promise<{
           reject(new Error("Trình duyệt không hỗ trợ Canvas 2D."));
           return;
         }
-        ctx.drawImage(img, 0, 0, width, height);
+        ctx.drawImage(originalCanvas, 0, 0, width, height);
         const imgData = ctx.getImageData(0, 0, width, height);
         resolve({
           rgba: new Uint8ClampedArray(imgData.data),
           width,
           height,
           dataUrl: canvas.toDataURL("image/png"),
+          originalCanvas,
+          originalWidth,
+          originalHeight,
         });
       };
       img.src = String(reader.result);
     };
     reader.readAsDataURL(file);
   });
+}
+
+function cropOriginalCanvasToHd(
+  origCanvas: HTMLCanvasElement,
+  origWidth: number,
+  origHeight: number,
+  crop: { x0: number; y0: number; x1: number; y1: number }
+): { rgba: Uint8ClampedArray; width: number; height: number; dataUrl: string } {
+  const sx = Math.max(0, Math.floor(crop.x0 * origWidth));
+  const sy = Math.max(0, Math.floor(crop.y0 * origHeight));
+  const sw = Math.max(32, Math.min(origWidth - sx, Math.ceil((crop.x1 - crop.x0) * origWidth)));
+  const sh = Math.max(32, Math.min(origHeight - sy, Math.ceil((crop.y1 - crop.y0) * origHeight)));
+
+  const scale = Math.min(1, MAX_HD_GARMENT_SIZE / Math.max(sw, sh));
+  const width = Math.max(32, Math.round(sw * scale));
+  const height = Math.max(32, Math.round(sh * scale));
+
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = width;
+  outCanvas.height = height;
+  const ctx = outCanvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Không tạo được canvas HD.");
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(origCanvas, sx, sy, sw, sh, 0, 0, width, height);
+  const imgData = ctx.getImageData(0, 0, width, height);
+  return {
+    rgba: new Uint8ClampedArray(imgData.data),
+    width,
+    height,
+    dataUrl: outCanvas.toDataURL("image/png"),
+  };
 }
 
 function readDataUrlToRgba(dataUrl: string): Promise<{
@@ -235,6 +299,17 @@ const WEAVE_OPTIONS: { key: FabricWeaveType; label: string }[] = [
 export default function StudioPhoiMauPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const originalImageRef = useRef<{
+    canvas: HTMLCanvasElement;
+    width: number;
+    height: number;
+  } | null>(null);
+  const fullFrameSegRef = useRef<{
+    width: number;
+    height: number;
+    dataUrl: string;
+    parsed: GarmentAiParseResult;
+  } | null>(null);
 
   // Live Kho Vải inventory
   const [inventory, setInventory] = useState<KhoVai[]>(() =>
@@ -273,8 +348,10 @@ export default function StudioPhoiMauPage() {
     message: string;
   }>({ state: "idle", progress: 0, message: "" });
 
-  // Editor tool state
-  const [activeTool, setActiveTool] = useState<StudioToolMode>("wand");
+  // Editor tool state — start in safe "pick" mode so clicking details never corrupts layers
+  const [activeTool, setActiveTool] = useState<StudioToolMode>("pick");
+  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
+  const [hoveredSidebarLayerIndex, setHoveredSidebarLayerIndex] = useState<number | null>(null);
   const [wandTolerance, setWandTolerance] = useState(18);
   const [wandContiguous, setWandContiguous] = useState(true);
   const [useSamWand, setUseSamWand] = useState(true);
@@ -556,25 +633,98 @@ export default function StudioPhoiMauPage() {
 
       if (opts.useAi) {
         try {
-          let parsed = opts.reuseAi ?? null;
-          if (!parsed || parsed.width !== width || parsed.height !== height) {
+          let fullFrame = fullFrameSegRef.current;
+          const fullW = fullFrame?.width ?? width;
+          const fullH = fullFrame?.height ?? height;
+          const fullDataUrl = fullFrame?.dataUrl ?? dataUrl;
+
+          if (!fullFrame && opts.reuseAi) {
+            fullFrame = {
+              width,
+              height,
+              dataUrl,
+              parsed: opts.reuseAi,
+            };
+          }
+
+          if (!fullFrame) {
             setAiStatus({
               state: "loading",
               progress: 10,
               message: "Đang khởi tạo AI nhận diện đúng Áo / Quần...",
             });
-            parsed = await segmentGarmentWithAI(dataUrl, width, height, (pct, statusText) => {
-              setAiStatus({ state: "loading", progress: pct, message: statusText });
-            });
-            setAiParseResult(parsed);
+            const parsedFull = await segmentGarmentWithAI(
+              fullDataUrl,
+              fullW,
+              fullH,
+              (pct, statusText) => {
+                setAiStatus({ state: "loading", progress: pct, message: statusText });
+              },
+              { skipRmbg: true }
+            );
+            fullFrame = { width: fullW, height: fullH, dataUrl: fullDataUrl, parsed: parsedFull };
+            fullFrameSegRef.current = fullFrame;
           }
 
-          const composed = composeSubjectMaskFromAI(parsed, opts.mode);
-          if (composed.coveragePct >= 2) {
+          const fullComposed = composeSubjectMaskFromAI(fullFrame.parsed, opts.mode);
+          if (fullComposed.coveragePct >= 2) {
+            const orig = originalImageRef.current;
+            const crop = computeGarmentCropBox(
+              fullComposed.mask,
+              fullFrame.width,
+              fullFrame.height,
+              0.06
+            );
+
+            let workRgba = rgba;
+            let workUrl = dataUrl;
+            let workW = width;
+            let workH = height;
+            let activeParsed: GarmentAiParseResult = fullFrame.parsed;
+            let usedHdCrop = false;
+
+            if (orig && crop.shouldCrop) {
+              const hd = cropOriginalCanvasToHd(orig.canvas, orig.width, orig.height, crop);
+              workRgba = hd.rgba;
+              workUrl = hd.dataUrl;
+              workW = hd.width;
+              workH = hd.height;
+              const fp = fullFrame.parsed;
+              activeParsed = {
+                width: workW,
+                height: workH,
+                upperMask: fp.upperMask
+                  ? cropAndResampleMask(fp.upperMask, fp.width, fp.height, crop, workW, workH)
+                  : null,
+                lowerMask: fp.lowerMask
+                  ? cropAndResampleMask(fp.lowerMask, fp.width, fp.height, crop, workW, workH)
+                  : null,
+                excludeHumanMask: fp.excludeHumanMask
+                  ? cropAndResampleMask(fp.excludeHumanMask, fp.width, fp.height, crop, workW, workH)
+                  : null,
+                rmbgAlphaMask: null,
+                samSession: null,
+                detectedLabels: fp.detectedLabels,
+              };
+              usedHdCrop = true;
+            }
+
+            // Run high-res RMBG-1.4 (1024px) DIRECTLY on the tightly cropped HD garment
+            const rmbgMask = await runRmbgMatteOnImage(workUrl, workW, workH, (pct, statusText) => {
+              setAiStatus({ state: "loading", progress: pct, message: statusText });
+            });
+            activeParsed = { ...activeParsed, rmbgAlphaMask: rmbgMask, samSession: null };
+            setAiParseResult(activeParsed);
+
+            setSourceRgba(workRgba);
+            setSourceDataUrl(workUrl);
+            setImgSize({ width: workW, height: workH });
+
+            const composed = composeSubjectMaskFromAI(activeParsed, opts.mode);
             applySubjectMaskAndLayers(
-              rgba,
-              width,
-              height,
+              workRgba,
+              workW,
+              workH,
               composed.mask,
               opts.mode,
               opts.clusters,
@@ -596,8 +746,8 @@ export default function StudioPhoiMauPage() {
               state: "ready",
               progress: 100,
               message: composed.usedHighResMatte
-                ? `AI SegFormer + RMBG 1.4 (1024px Sắc nét · Chống lem cảnh): ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
-                : `AI SegFormer + Cắt bóng biên: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
+                ? `AI SegFormer + RMBG 1.4${usedHdCrop ? ` · HD Crop ${workW}×${workH}px sắc nét` : " (1024px Sắc nét)"}: ${labelText}`
+                : `AI SegFormer + Cắt bóng biên: ${labelText} (${workW}×${workH}px)`,
             });
             return;
           }
@@ -635,12 +785,20 @@ export default function StudioPhoiMauPage() {
       }
       setProcessing(true);
       setAiParseResult(null);
+      fullFrameSegRef.current = null;
       try {
         const loaded = await readImageToRgba(file);
+        originalImageRef.current = {
+          canvas: loaded.originalCanvas,
+          width: loaded.originalWidth,
+          height: loaded.originalHeight,
+        };
         setSourceRgba(loaded.rgba);
         setSourceDataUrl(loaded.dataUrl);
         setImgSize({ width: loaded.width, height: loaded.height });
         setShowOriginal(false);
+        setViewMode("2d");
+        setActiveTool("pick");
         await runSegmentationPipeline(loaded.rgba, loaded.dataUrl, loaded.width, loaded.height, {
           doRemoveBg: removeBgEnabled,
           useAi: useAiSubject,
@@ -708,32 +866,6 @@ export default function StudioPhoiMauPage() {
   const handleSubjectModeChange = async (nextMode: GarmentSubjectMode) => {
     setSubjectMode(nextMode);
     if (!sourceRgba || imgSize.width === 0 || !removeBgEnabled) return;
-    if (useAiSubject && aiParseResult && aiParseResult.width === imgSize.width && aiParseResult.height === imgSize.height) {
-      const composed = composeSubjectMaskFromAI(aiParseResult, nextMode);
-      if (composed.coveragePct >= 2) {
-        applySubjectMaskAndLayers(
-          sourceRgba,
-          imgSize.width,
-          imgSize.height,
-          composed.mask,
-          nextMode,
-          maxClusters,
-          { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
-          true,
-          composed.usedHighResMatte
-        );
-        const labelText =
-          nextMode === "both" ? "Cả bộ Áo + Quần" : nextMode === "lower" ? "Chỉ Quần" : "Chỉ Áo";
-        setAiStatus({
-          state: "ready",
-          progress: 100,
-          message: composed.usedHighResMatte
-            ? `AI SegFormer + RMBG 1.4 (1024px Sắc nét · Chống lem cảnh): ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
-            : `AI SegFormer · Đã chuyển nhanh: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
-        });
-        return;
-      }
-    }
     setProcessing(true);
     try {
       await runSegmentationPipeline(sourceRgba, sourceDataUrl, imgSize.width, imgSize.height, {
@@ -742,7 +874,7 @@ export default function StudioPhoiMauPage() {
         mode: nextMode,
         tol: bgTolerance,
         clusters: maxClusters,
-        reuseAi: aiParseResult,
+        reuseAi: fullFrameSegRef.current?.parsed ?? aiParseResult,
       });
     } finally {
       setProcessing(false);
@@ -795,6 +927,23 @@ export default function StudioPhoiMauPage() {
     async (x: number, y: number) => {
       if (!sourceRgba || !fgMask || !layerMap || imgSize.width === 0 || samBusy) return;
       const { width, height } = imgSize;
+
+      // Safe default: clicking a garment part selects its layer for Kho Vải recoloring
+      if (activeTool === "pick") {
+        const lid = layerMap[y * width + x];
+        if (lid >= 0 && lid < layers.length) {
+          setActiveLayerIndex(lid);
+          const picked = layers[lid];
+          if (picked.locked) {
+            toast.info(`Đã chọn "${picked.name}" (đang khóa giữ gốc) — bấm biểu tượng ổ khóa nếu muốn đổi màu.`);
+          } else {
+            toast.success(`Đã chọn "${picked.name}" — chọn màu Kho Vải bên phải để phối!`);
+          }
+        } else {
+          toast.info("Điểm bấm nằm ngoài vùng áo.");
+        }
+        return;
+      }
 
       if (activeTool === "sam_exclude" || activeTool === "sam_include") {
         const isInclude = activeTool === "sam_include";
@@ -886,9 +1035,10 @@ export default function StudioPhoiMauPage() {
         return;
       }
 
-      if (activeTool === "wand") {
-        if (activeLayerIndex < 0 || activeLayerIndex >= layers.length) return;
-        const targetLayer = layers[activeLayerIndex];
+      if (activeTool === "wand" || activeTool === "split_new") {
+        const isSplitNew = activeTool === "split_new";
+        if (!isSplitNew && (activeLayerIndex < 0 || activeLayerIndex >= layers.length)) return;
+        const targetLayer = isSplitNew ? undefined : layers[activeLayerIndex];
         let totalFgPixels = 0;
         for (let i = 0; i < fgMask.length; i++) {
           if (fgMask[i] >= 40) totalFgPixels++;
@@ -912,14 +1062,13 @@ export default function StudioPhoiMauPage() {
             const session = await ensureSamSession();
             if (session) {
               const samSel = await segmentPartWithSam(session, fgMask, x, y, {
-                maxPartRatio: targetLayer.role === "body" ? 0.98 : 0.48,
+                maxPartRatio: !isSplitNew && targetLayer?.role === "body" ? 0.98 : 0.48,
               });
               const samCount = countMaskPixels(samSel);
-              if (
-                samSel &&
-                samCount > 0 &&
-                !shouldBlockAccidentalBodyOverwrite(targetLayer, samCount, totalFgPixels)
-              ) {
+              const blocksBody = isSplitNew
+                ? samCount / Math.max(1, totalFgPixels) > 0.55
+                : shouldBlockAccidentalBodyOverwrite(targetLayer, samCount, totalFgPixels);
+              if (samSel && samCount > 0 && !blocksBody) {
                 sel = samSel;
                 usedSamPart = true;
               }
@@ -942,10 +1091,59 @@ export default function StudioPhoiMauPage() {
           return;
         }
 
+        if (isSplitNew) {
+          if (selectedCount / Math.max(1, totalFgPixels) > 0.55) {
+            const pct = Math.round((selectedCount / Math.max(1, totalFgPixels)) * 100);
+            toast.warning(
+              `Vùng chọn chiếm ${pct}% cả thân áo — hãy bấm sát vào bo tay, sọc vai hoặc giảm Độ nhạy.`
+            );
+            return;
+          }
+          let sL = 0;
+          let sA = 0;
+          let sB = 0;
+          for (let i = 0; i < sel.length; i++) {
+            if (sel[i] > 0 && fgMask[i] >= 40) {
+              const o = i * 4;
+              const [L, a, b] = rgbToLab(sourceRgba[o], sourceRgba[o + 1], sourceRgba[o + 2]);
+              sL += L;
+              sA += a;
+              sB += b;
+            }
+          }
+          const avgLab: [number, number, number] = [
+            sL / selectedCount,
+            sA / selectedCount,
+            sB / selectedCount,
+          ];
+          const [pr, pg, pb] = labToRgb(avgLab[0], avgLab[1], avgLab[2]);
+          const newIdx = layers.length;
+          const newLayer: GarmentLayer = {
+            id: `layer-detail-${Date.now()}`,
+            name: `Chi tiết #${layers.length}`,
+            role: "custom",
+            locked: false,
+            visible: true,
+            previewColor: rgbToHex(pr, pg, pb),
+            originalLab: avgLab,
+            pixelCount: selectedCount,
+          };
+          pushSnapshot();
+          const nextMap: Int16Array = applyMaskToLayerMap(layerMap, fgMask, sel, newIdx);
+          const nextLayers = recountLayerPixels(nextMap, [...layers, newLayer]);
+          setLayerMap(nextMap);
+          setLayers(nextLayers);
+          setActiveLayerIndex(newIdx);
+          toast.success(
+            `${usedSamPart ? "SAM đã tách" : "Đã tách"} "${newLayer.name}" (${selectedCount.toLocaleString("vi-VN")} px) — chọn màu Kho Vải bên phải!`
+          );
+          return;
+        }
+
         if (shouldBlockAccidentalBodyOverwrite(targetLayer, selectedCount, totalFgPixels)) {
           const pct = Math.round((selectedCount / Math.max(1, totalFgPixels)) * 100);
           toast.warning(
-            `Đã chặn gán nhầm ${pct}% thân áo vào "${targetLayer.name}". Hãy chạm chính xác vào chi tiết hoặc chuyển sang "Thân & Tay (Vải chính)".`
+            `Đã chặn gán nhầm ${pct}% thân áo vào "${targetLayer!.name}". Hãy chạm chính xác vào chi tiết hoặc chuyển sang "Thân & Tay (Vải chính)".`
           );
           return;
         }
@@ -955,7 +1153,7 @@ export default function StudioPhoiMauPage() {
         setLayerMap(nextMap);
         setLayers((prev) => recountLayerPixels(nextMap, prev));
         toast.success(
-          `${usedSamPart ? "SAM đã chọn" : "Đã gán"} ${selectedCount.toLocaleString("vi-VN")} px vào "${targetLayer.name}"`
+          `${usedSamPart ? "SAM đã chọn" : "Đã gán"} ${selectedCount.toLocaleString("vi-VN")} px vào "${targetLayer!.name}"`
         );
       }
     },
@@ -1619,6 +1817,7 @@ export default function StudioPhoiMauPage() {
                 layerMap={layerMap}
                 layers={layers}
                 activeLayerIndex={activeLayerIndex}
+                highlightedLayerIndex={hoveredSidebarLayerIndex}
                 activeTool={activeTool}
                 onToolChange={setActiveTool}
                 wandTolerance={wandTolerance}
@@ -1646,6 +1845,8 @@ export default function StudioPhoiMauPage() {
                 onUseSamWandChange={setUseSamWand}
                 samUserPoints={userSamPoints}
                 onClearSamUserPoints={handleClearSamUserPoints}
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
               />
 
               {/* Save Master Template Strip */}
@@ -1696,6 +1897,12 @@ export default function StudioPhoiMauPage() {
                   </button>
                 </div>
 
+                {activeTool === "pick" && (
+                  <div className="rounded-xl bg-cyan-50 dark:bg-cyan-950/35 border border-cyan-200 dark:border-cyan-800 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-900 dark:text-cyan-200">
+                    Rê chuột lên tên layer để sáng vùng tương ứng · Hoặc bấm trực tiếp trên áo để chọn &amp; đổ màu Kho Vải.
+                  </div>
+                )}
+
                 <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5">
                   {layers.map((layer, idx) => {
                     const isSelected = idx === activeLayerIndex;
@@ -1707,10 +1914,12 @@ export default function StudioPhoiMauPage() {
                       <div
                         key={layer.id}
                         onClick={() => setActiveLayerIndex(idx)}
+                        onMouseEnter={() => setHoveredSidebarLayerIndex(idx)}
+                        onMouseLeave={() => setHoveredSidebarLayerIndex(null)}
                         className={`rounded-xl border p-2 flex items-center gap-2 transition cursor-pointer ${
                           isSelected
                             ? "border-teal-600 bg-teal-50/70 dark:bg-teal-950/30"
-                            : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-teal-300"
+                            : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-cyan-400"
                         }`}
                       >
                         <span

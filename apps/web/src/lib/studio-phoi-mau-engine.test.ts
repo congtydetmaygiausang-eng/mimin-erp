@@ -6,6 +6,8 @@ import {
   applyMaskToLayerMap,
   applyPartCutToFgMask,
   autoDetectGarmentLayers,
+  computeGarmentCropBox,
+  cropAndResampleMask,
   deltaE76,
   exportLayersToCorelSvg,
   hexToRgb,
@@ -860,4 +862,71 @@ test("applyPartCutToFgMask subtracts/adds clicked part immutably without alterin
   assert.equal(added.fgMask[3 * width + 3], 255);
   assert.equal(added.layerMap[3 * width + 3], 0);
   assert.equal(sub.fgMask[3 * width + 3], 0, "Subtracted fgMask must remain unmutated");
+});
+
+test("computeGarmentCropBox & cropAndResampleMask zoom full-body photo tightly onto garment HD frame", () => {
+  const srcW = 200;
+  const srcH = 300;
+  const mask = new Uint8Array(srcW * srcH);
+  // Shirt occupies only 80x100 (~13.3%) of full-body photo
+  for (let y = 80; y < 180; y++) {
+    for (let x = 60; x < 140; x++) {
+      mask[y * srcW + x] = 255;
+    }
+  }
+
+  const crop = computeGarmentCropBox(mask, srcW, srcH, 0.06);
+  assert.equal(crop.shouldCrop, true);
+  assert.ok(crop.x0 > 0.2 && crop.x0 < 0.3, `Expected tight x0 ~0.26, got ${crop.x0}`);
+  assert.ok(crop.x1 > 0.7 && crop.x1 < 0.8, `Expected tight x1 ~0.74, got ${crop.x1}`);
+
+  const hdW = 400;
+  const hdH = 500;
+  const croppedMask = cropAndResampleMask(mask, srcW, srcH, crop, hdW, hdH, true);
+  let kept = 0;
+  for (let i = 0; i < croppedMask.length; i++) {
+    if (croppedMask[i] >= 128) kept++;
+  }
+  const coverage = kept / croppedMask.length;
+  assert.ok(
+    coverage >= 0.6,
+    `Expected cropped HD mask coverage >=60%, got ${(coverage * 100).toFixed(1)}%`
+  );
+});
+
+test("autoDetectGarmentLayers separates cool light-grey raglan shoulder panels on white shirt", () => {
+  const width = 120;
+  const height = 120;
+  const rgba = makeSolidBuffer(width, height, [215, 218, 222]);
+  const fg = new Uint8Array(width * height);
+
+  // White shirt body (x: 15..105, y: 12..108)
+  paintRect(rgba, width, 15, 12, 105, 108, [245, 246, 248]);
+  for (let y = 12; y < 108; y++) {
+    for (let x = 15; x < 105; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+
+  // Subtle pale shadow fold ([224, 226, 230]) — must absorb into body (layer 0)
+  paintRect(rgba, width, 40, 72, 80, 90, [224, 226, 230]);
+  // Dark navy collar ([20, 32, 60])
+  paintRect(rgba, width, 40, 12, 80, 20, [20, 32, 60]);
+  // Cool medium-grey raglan shoulder panels ([162, 166, 174], L ~ 68) — MUST separate as Sọc vai / Tay
+  paintRect(rgba, width, 15, 16, 32, 48, [162, 166, 174]);
+  paintRect(rgba, width, 88, 16, 105, 48, [162, 166, 174]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 4,
+    subjectMode: "upper",
+  });
+
+  const collarLayer = layers.find((l) => l.role === "collar");
+  const stripeLayer = layers.find((l) => l.role === "stripe");
+
+  assert.ok(collarLayer, `Expected Bo cổ layer, got: ${layers.map((l) => l.name).join(", ")}`);
+  assert.ok(stripeLayer, `Expected Sọc vai / Tay for cool grey raglan panels, got: ${layers.map((l) => l.name).join(", ")}`);
+  assert.equal(layerMap[30 * width + 22], layers.indexOf(stripeLayer));
+  assert.equal(layerMap[30 * width + 96], layers.indexOf(stripeLayer));
+  assert.equal(layerMap[80 * width + 60], 0, "Pale white-shirt shadow fold must stay in body");
 });
