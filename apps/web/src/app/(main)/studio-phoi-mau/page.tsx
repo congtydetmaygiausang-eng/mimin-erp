@@ -85,6 +85,7 @@ import {
   segmentPartWithSam,
   type GarmentAiParseResult,
   type GarmentSubjectMode,
+  type MatteModelId,
   type MattingQualityMode,
   type SamEncodedSession,
   type SamPromptPoint,
@@ -654,12 +655,12 @@ export default function StudioPhoiMauPage() {
         quality?: MattingQualityMode;
         reuseAi?: GarmentAiParseResult | null;
       }
-    ) => {
+    ): Promise<MatteModelId | null> => {
       if (!opts.doRemoveBg) {
         const full = new Uint8Array(width * height).fill(255);
         applySubjectMaskAndLayers(rgba, width, height, full, opts.mode, opts.clusters, undefined, false);
         setAiStatus({ state: "idle", progress: 0, message: "" });
-        return;
+        return null;
       }
 
       if (opts.useAi) {
@@ -780,11 +781,13 @@ export default function StudioPhoiMauPage() {
                 ? "FASHN B4"
                 : "SegFormer B2";
             const modelBadge =
-              activeParsed.matteModelUsed === "ben2"
-                ? "BEN2 Pro"
-                : activeParsed.matteModelUsed === "ormbg"
-                  ? "ORMBG Studio"
-                  : "RMBG 1.4";
+              activeParsed.matteModelUsed === "birefnet"
+                ? "BiRefNet (MIT)"
+                : activeParsed.matteModelUsed === "ben2"
+                  ? "BEN2 Pro"
+                  : activeParsed.matteModelUsed === "ormbg"
+                    ? "ORMBG Studio"
+                    : "RMBG 1.4";
             setAiStatus({
               state: "ready",
               progress: 100,
@@ -792,7 +795,7 @@ export default function StudioPhoiMauPage() {
                 ? `AI ${parserBadge} + ${modelBadge} · Khử viền & lọc Guided${usedHdCrop ? ` · HD ${workW}×${workH}px` : ""}: ${labelText}`
                 : `AI ${parserBadge} (dự phòng): ${labelText} (${workW}×${workH}px)`,
             });
-            return;
+            return activeParsed.matteModelUsed ?? null;
           }
           setAiStatus({
             state: "fallback",
@@ -816,6 +819,7 @@ export default function StudioPhoiMauPage() {
         feather: true,
       });
       applySubjectMaskAndLayers(rgba, width, height, fallbackFg, opts.mode, opts.clusters, undefined, false);
+      return null;
     },
     [applySubjectMaskAndLayers, mattingQuality]
   );
@@ -1385,14 +1389,17 @@ export default function StudioPhoiMauPage() {
     if (!sourceRgba || imgSize.width === 0 || !removeBgEnabled || !useAiSubject) return;
     // Clear cached full-frame matte so the selected model re-runs on the full-context image
     const prevFull = fullFrameSegRef.current;
+    const baseRgba = fullOriginalFrame?.rgba ?? sourceRgba;
+    const baseWidth = fullOriginalFrame?.width ?? prevFull?.width ?? imgSize.width;
+    const baseHeight = fullOriginalFrame?.height ?? prevFull?.height ?? imgSize.height;
     fullFrameSegRef.current = null;
     setProcessing(true);
     try {
-      await runSegmentationPipeline(
-        sourceRgba,
+      const actualModel = await runSegmentationPipeline(
+        baseRgba,
         prevFull?.dataUrl ?? sourceDataUrl,
-        prevFull?.width ?? imgSize.width,
-        prevFull?.height ?? imgSize.height,
+        baseWidth,
+        baseHeight,
         {
           doRemoveBg: removeBgEnabled,
           useAi: useAiSubject,
@@ -1403,11 +1410,21 @@ export default function StudioPhoiMauPage() {
           reuseAi: null,
         }
       );
-      toast.success(
-        nextQuality === "pro"
-          ? "Đã tách lại bằng AI BEN2 Pro (2025)!"
-          : "Đã tách lại bằng AI ORMBG Studio!"
-      );
+      const modelLabel =
+        actualModel === "birefnet"
+          ? "AI BiRefNet Lite (MIT)"
+          : actualModel === "ben2"
+            ? "AI BEN2 Pro (2025)"
+            : actualModel === "ormbg"
+              ? "AI ORMBG Studio"
+              : actualModel === "rmbg14"
+                ? "AI RMBG 1.4"
+                : nextQuality === "birefnet"
+                  ? "AI BiRefNet Lite (MIT)"
+                  : nextQuality === "pro"
+                    ? "AI BEN2 Pro (2025)"
+                    : "AI ORMBG Studio";
+      toast.success(`Đã tách lại bằng ${modelLabel}!`);
     } finally {
       setProcessing(false);
     }
@@ -1893,7 +1910,7 @@ export default function StudioPhoiMauPage() {
                         type="button"
                         disabled={processing}
                         onClick={() => void handleMattingQualityChange("studio")}
-                        title="Nhẹ ~42MB, nhanh, sắc nét chuẩn thương mại (tự fallback RMBG 1.4 nếu cần)"
+                        title="Nhẹ ~42MB, nhanh, sắc nét chuẩn thương mại (tự fallback BiRefNet / RMBG 1.4 nếu cần)"
                         className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer disabled:opacity-60 ${
                           mattingQuality === "studio"
                             ? "bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-2xs"
@@ -1901,6 +1918,19 @@ export default function StudioPhoiMauPage() {
                         }`}
                       >
                         Chuẩn Studio (ORMBG)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() => void handleMattingQualityChange("birefnet")}
+                        title="ZhengPeng7/BiRefNet Lite (MIT · ~109MB fp16 WebGPU / ~214MB WASM) — cực nét bo cổ, bo tay & áo trắng trùng nền"
+                        className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer disabled:opacity-60 ${
+                          mattingQuality === "birefnet"
+                            ? "bg-emerald-600 text-white shadow-2xs"
+                            : "text-slate-500 hover:text-emerald-700"
+                        }`}
+                      >
+                        Sắc nét (BiRefNet)
                       </button>
                       <button
                         type="button"

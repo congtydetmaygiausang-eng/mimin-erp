@@ -30,11 +30,15 @@ import {
   aggregateParsedGarmentMasks,
   classifyGarmentSegmentLabel,
   composeSubjectMaskFromAI,
+  extractOutputTensorFromMatteOutputs,
   extractSamPromptsFromSemanticMask,
   fuseSemanticAndMatteMask,
   isHumanExcludeLabel,
   isRmbgMatteReliable,
   logitsToSoftAlphaMask,
+  matteTensorToAlphaMask,
+  resolveMatteFallbackOrder,
+  resolveMatteInputName,
   selectBestSamCandidateMask,
 } from "./garment-ai-segmenter";
 import { resolveKhoVaiColorHex } from "./fabric-color-palette";
@@ -1625,4 +1629,69 @@ test("compositeRecoloredGarmentOnOriginal and mapFullFramePointToGarment keep mo
   assert.equal(mapFullFramePointToGarment(60, 20, fullW, fullH, garW, garH, cropBox), null);
   assert.equal(mapFullFramePointToGarment(60, 120, fullW, fullH, garW, garH, cropBox), null);
   assert.equal(mapFullFramePointToGarment(10, 10, fullW, fullH, garW, garH, cropBox), null);
+});
+
+test("BiRefNet fallback ordering and ONNX tensor I/O resolvers are deterministic", () => {
+  assert.deepEqual(resolveMatteFallbackOrder("birefnet"), ["birefnet", "ormbg", "rmbg14"]);
+  assert.deepEqual(resolveMatteFallbackOrder("studio"), ["ormbg", "birefnet", "rmbg14"]);
+  assert.deepEqual(resolveMatteFallbackOrder("pro"), ["ben2", "birefnet", "ormbg", "rmbg14"]);
+
+  assert.equal(resolveMatteInputName(["input_image"]), "input_image");
+  assert.equal(resolveMatteInputName(["pixel_values"]), "pixel_values");
+  assert.equal(resolveMatteInputName([]), "input_image");
+  assert.equal(resolveMatteInputName(undefined), "input_image");
+
+  const t1 = { dims: [1, 1, 2, 2], data: new Float32Array([0, 1, 1, 0]) };
+  const t2 = { dims: [1, 1, 2, 2], data: new Float32Array([1, 1, 1, 1]) };
+  assert.equal(extractOutputTensorFromMatteOutputs({ output_image: t1, other: t2 }), t1);
+  assert.equal(extractOutputTensorFromMatteOutputs({ custom_mask: t2 }, ["custom_mask"]), t2);
+  assert.equal(extractOutputTensorFromMatteOutputs({ logits: t1 }), t1);
+  assert.equal(extractOutputTensorFromMatteOutputs({}), null);
+  assert.equal(extractOutputTensorFromMatteOutputs(null), null);
+});
+
+test("matteTensorToAlphaMask applies stable sigmoid to raw BiRefNet logits and skips double-sigmoid on [0..1] probs", () => {
+  // Case 1: Raw BiRefNet logits in [1, 1, 2, 3] including extreme & non-finite values
+  const logitsTensor = {
+    dims: [1, 1, 2, 3],
+    data: new Float32Array([-12, 0, 12, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN]),
+  };
+  const alphaFromLogits = matteTensorToAlphaMask(logitsTensor, 3, 2);
+  assert.ok(alphaFromLogits);
+  assert.equal(alphaFromLogits[0], 0, "Negative logit -12 must map to 0");
+  assert.equal(alphaFromLogits[1], 128, "Zero logit must map to ~128");
+  assert.equal(alphaFromLogits[2], 255, "Positive logit +12 must map to 255");
+  assert.equal(alphaFromLogits[3], 255, "+Infinity must safely saturate to 255");
+  assert.equal(alphaFromLogits[4], 0, "-Infinity must safely saturate to 0");
+  assert.equal(alphaFromLogits[5], 0, "NaN must safely map to 0");
+
+  // Case 2: Already normalized probabilities [0..1] must NOT be double-sigmoided
+  const probTensor = {
+    dims: [2, 2],
+    data: new Float32Array([0, 0.5, 1, 0.25]),
+  };
+  const alphaFromProb = matteTensorToAlphaMask(probTensor, 2, 2);
+  assert.ok(alphaFromProb);
+  assert.deepEqual(Array.from(alphaFromProb), [0, 128, 255, 64]);
+
+  // Case 3: Bilinear resample + fuseSemanticAndMatteMask end-to-end with BiRefNet logits
+  const srcW = 16;
+  const srcH = 16;
+  const logitsGrid = new Float32Array(srcW * srcH).fill(-8);
+  for (let y = 3; y < 13; y++) {
+    for (let x = 3; x < 13; x++) {
+      logitsGrid[y * srcW + x] = 8;
+    }
+  }
+  const resampled = matteTensorToAlphaMask({ dims: [1, 1, srcH, srcW], data: logitsGrid }, 32, 32);
+  assert.ok(resampled);
+  const semantic = new Uint8Array(32 * 32);
+  for (let y = 6; y < 26; y++) {
+    for (let x = 6; x < 26; x++) {
+      semantic[y * 32 + x] = 255;
+    }
+  }
+  const fused = fuseSemanticAndMatteMask(semantic, resampled, null, 32, 32);
+  assert.equal(fused[16 * 32 + 16], 255, "Garment center must be 255 opaque");
+  assert.equal(fused[0], 0, "Background corner must be 0 transparent");
 });

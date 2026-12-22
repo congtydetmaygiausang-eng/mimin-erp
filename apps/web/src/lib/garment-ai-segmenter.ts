@@ -5,7 +5,9 @@
 //      thời trang): nhận diện sắc nét vùng ÁO (top) / QUẦN (pants) / VÁY (skirt,
 //      dress) vs da người / tóc / tay / chân / ngực trần. Tự động dự phòng về
 //      Xenova/segformer_b2_clothes (~28MB q8) nếu không tải được.
-//   2. onnx-community/ormbg-ONNX (~42MB q8, Chuẩn Studio mặc định) hoặc
+//   2. onnx-community/ormbg-ONNX (~42MB q8, Chuẩn Studio mặc định),
+//      onnx-community/BiRefNet_lite-ONNX (MIT, ~109MB fp16 WebGPU / ~214MB fp32 WASM,
+//      tách viền siêu sắc nét bo cổ/bo tay/áo trắng trùng nền) hoặc
 //      onnx-community/BEN2-ONNX (~209MB fp16, Siêu nét Pro với WebGPU):
 //      xuất alpha mượt 1024px (tự động fallback briaai/RMBG-1.4 nếu cần).
 //   3. Xenova/slimsam-77-uniform (~13.7MB q8, tải lười khi bấm): chỉ chạy
@@ -15,8 +17,8 @@
 // ============================================================
 
 export type GarmentSubjectMode = "upper" | "lower" | "both";
-export type MattingQualityMode = "studio" | "pro";
-export type MatteModelId = "ben2" | "ormbg" | "rmbg14";
+export type MattingQualityMode = "studio" | "birefnet" | "pro";
+export type MatteModelId = "birefnet" | "ben2" | "ormbg" | "rmbg14";
 export type ParserModelId = "fashn-b4" | "segformer-b2";
 export type GarmentSemanticRole =
   | "upper"
@@ -138,6 +140,22 @@ interface TransformersProgressEvent {
   total?: number;
 }
 
+interface DirectMatteModelInstance {
+  sessions?: {
+    model?: {
+      inputNames?: string[];
+      outputNames?: string[];
+    };
+  };
+  (inputs: Record<string, unknown>): Promise<Record<string, TensorLike>>;
+}
+
+interface DirectMatteProcessorInstance {
+  (image: unknown): Promise<{
+    pixel_values: unknown;
+  }>;
+}
+
 interface TransformersModule {
   env: {
     allowLocalModels: boolean;
@@ -152,6 +170,16 @@ interface TransformersModule {
       progress_callback?: (event: TransformersProgressEvent) => void;
     }
   ) => Promise<SegmenterFn>;
+  AutoModel: {
+    from_pretrained: (
+      model: string,
+      options?: {
+        dtype?: string;
+        device?: string;
+        progress_callback?: (event: TransformersProgressEvent) => void;
+      }
+    ) => Promise<DirectMatteModelInstance>;
+  };
   SamModel: {
     from_pretrained: (
       model: string,
@@ -162,7 +190,9 @@ interface TransformersModule {
     ) => Promise<SamModelInstance>;
   };
   AutoProcessor: {
-    from_pretrained: (model: string) => Promise<SamProcessorInstance>;
+    from_pretrained: (
+      model: string
+    ) => Promise<SamProcessorInstance & DirectMatteProcessorInstance>;
   };
   RawImage: {
     read: (input: string) => Promise<unknown>;
@@ -179,6 +209,7 @@ const TRANSFORMERS_CDN_URL =
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js";
 const FASHN_PARSER_MODEL_ID = "faisal-shohag/fashn-human-parser-onnx";
 const LEGACY_CLOTHES_MODEL_ID = "Xenova/segformer_b2_clothes";
+const BIREFNET_LITE_MODEL_ID = "onnx-community/BiRefNet_lite-ONNX";
 const ORMBG_MODEL_ID = "onnx-community/ormbg-ONNX";
 const BEN2_MODEL_ID = "onnx-community/BEN2-ONNX";
 const RMBG_MODEL_ID = "briaai/RMBG-1.4";
@@ -1422,12 +1453,29 @@ export function fuseSemanticAndMatteMask(
   return out;
 }
 
-const MATTE_META: Record<
-  MatteModelId,
-  { repo: string; task: string; dtype: string; label: string; tryWebGpu: boolean }
-> = {
+interface MatteModelMeta {
+  repo: string;
+  mode: "pipeline" | "automodel";
+  task: string;
+  dtype: string;
+  wasmDtype?: string;
+  label: string;
+  tryWebGpu: boolean;
+}
+
+const MATTE_META: Record<MatteModelId, MatteModelMeta> = {
+  birefnet: {
+    repo: BIREFNET_LITE_MODEL_ID,
+    mode: "automodel",
+    task: "image-segmentation",
+    dtype: "fp16",
+    wasmDtype: "fp32",
+    label: "BiRefNet Lite (MIT)",
+    tryWebGpu: true,
+  },
   ben2: {
     repo: BEN2_MODEL_ID,
+    mode: "pipeline",
     task: "image-segmentation",
     dtype: "fp16",
     label: "BEN2 Pro (2025)",
@@ -1435,6 +1483,7 @@ const MATTE_META: Record<
   },
   ormbg: {
     repo: ORMBG_MODEL_ID,
+    mode: "pipeline",
     task: "image-segmentation",
     dtype: "q8",
     label: "ORMBG Studio",
@@ -1442,12 +1491,121 @@ const MATTE_META: Record<
   },
   rmbg14: {
     repo: RMBG_MODEL_ID,
+    mode: "pipeline",
     task: "image-segmentation",
     dtype: "q8",
     label: "RMBG 1.4",
     tryWebGpu: false,
   },
 };
+
+export function resolveMatteFallbackOrder(quality: MattingQualityMode): MatteModelId[] {
+  if (quality === "birefnet") return ["birefnet", "ormbg", "rmbg14"];
+  if (quality === "pro") return ["ben2", "birefnet", "ormbg", "rmbg14"];
+  return ["ormbg", "birefnet", "rmbg14"];
+}
+
+export function resolveMatteInputName(inputNames?: readonly string[]): string {
+  if (inputNames && inputNames.length > 0 && inputNames[0]?.trim()) {
+    return inputNames[0].trim();
+  }
+  return "input_image";
+}
+
+export function extractOutputTensorFromMatteOutputs(
+  outputs: Record<string, TensorLike> | null | undefined,
+  outputNames?: readonly string[]
+): TensorLike | null {
+  if (!outputs || typeof outputs !== "object") return null;
+  const preferredKeys: string[] = ["output_image"];
+  if (outputNames && outputNames.length > 0 && outputNames[0]) {
+    preferredKeys.push(outputNames[0]);
+  }
+  preferredKeys.push("logits", "output", "pred_masks");
+
+  for (const key of preferredKeys) {
+    const candidate = outputs[key];
+    if (candidate && candidate.data && Array.isArray(candidate.dims) && candidate.dims.length >= 2) {
+      return candidate;
+    }
+  }
+  for (const candidate of Object.values(outputs)) {
+    if (candidate && candidate.data && Array.isArray(candidate.dims) && candidate.dims.length >= 2) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function stableSigmoid(value: number): number {
+  if (!Number.isFinite(value)) {
+    return value > 0 ? 1 : 0;
+  }
+  if (value >= 0) {
+    return 1 / (1 + Math.exp(-value));
+  }
+  const expVal = Math.exp(value);
+  return expVal / (1 + expVal);
+}
+
+function matteTensorToRawAlpha(tensor: TensorLike | null | undefined): RawMaskLike | null {
+  if (!tensor || !tensor.data || !Array.isArray(tensor.dims) || tensor.dims.length < 2) {
+    return null;
+  }
+  const maskH = Math.floor(tensor.dims[tensor.dims.length - 2]);
+  const maskW = Math.floor(tensor.dims[tensor.dims.length - 1]);
+  if (maskW <= 0 || maskH <= 0) return null;
+
+  const planeLen = maskW * maskH;
+  if (tensor.data.length < planeLen) return null;
+
+  // Detect raw logits vs pre-normalized [0..1] probabilities (avoid double-sigmoid washout)
+  const eps = 1e-5;
+  let needsSigmoid = false;
+  for (let i = 0; i < planeLen; i++) {
+    const v = Number(tensor.data[i]);
+    if (Number.isFinite(v) && (v < -eps || v > 1 + eps)) {
+      needsSigmoid = true;
+      break;
+    }
+  }
+
+  const alpha = new Uint8ClampedArray(planeLen);
+  for (let i = 0; i < planeLen; i++) {
+    const raw = Number(tensor.data[i]);
+    const prob = needsSigmoid
+      ? stableSigmoid(raw)
+      : Number.isFinite(raw)
+        ? clamp(raw, 0, 1)
+        : raw > 0
+          ? 1
+          : 0;
+    alpha[i] = Math.round(prob * 255);
+  }
+
+  return {
+    data: alpha,
+    width: maskW,
+    height: maskH,
+    channels: 1,
+  };
+}
+
+/**
+ * Chuyển tensor đầu ra của BiRefNet ONNX (`[1, 1, H, W]` hoặc `[H, W]`) thành alpha mask [0..255]
+ * đã nội suy song tuyến đúng kích thước đích. Tự động phát hiện logits (áp sigmoid ổn định)
+ * vs xác suất [0..1] để không bao giờ bị double-sigmoid làm mờ áo.
+ */
+export function matteTensorToAlphaMask(
+  tensor: TensorLike | null | undefined,
+  targetWidth: number,
+  targetHeight: number
+): Uint8Array | null {
+  if (targetWidth <= 0 || targetHeight <= 0) return null;
+  const raw = matteTensorToRawAlpha(tensor);
+  if (!raw) return null;
+  return resampleAlphaBilinear(raw, targetWidth, targetHeight);
+}
 
 async function initSingleMatteModel(
   modelId: MatteModelId,
@@ -1457,7 +1615,8 @@ async function initSingleMatteModel(
   const meta = MATTE_META[modelId];
   const useWebGpu = !forceWasm && meta.tryWebGpu && (await detectWebGpuFp16Support());
   const device: "webgpu" | "wasm" = useWebGpu ? "webgpu" : "wasm";
-  const cacheKey = `${modelId}:${device}`;
+  const dtype = device === "wasm" && meta.wasmDtype ? meta.wasmDtype : meta.dtype;
+  const cacheKey = `${modelId}:${device}:${dtype}`;
 
   const existing = cachedMattePromises.get(cacheKey);
   if (existing) {
@@ -1468,7 +1627,7 @@ async function initSingleMatteModel(
   onProgress?.(52, `Đang khởi tạo AI ${meta.label}...`);
   lastMattePct = 0;
 
-  const p = (async () => {
+  const p = (async (): Promise<SegmenterFn> => {
     const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
     mod.env.allowLocalModels = false;
     mod.env.useBrowserCache = true;
@@ -1490,8 +1649,33 @@ async function initSingleMatteModel(
       }
     };
 
+    if (meta.mode === "automodel") {
+      // BiRefNet_lite-ONNX uses model_type "swin", which loads via AutoModel + AutoProcessor
+      const [model, processor] = await Promise.all([
+        mod.AutoModel.from_pretrained(meta.repo, {
+          dtype,
+          device,
+          progress_callback: cb,
+        }),
+        mod.AutoProcessor.from_pretrained(meta.repo),
+      ]);
+
+      return async (imageInput: string): Promise<SegmentItemLike[]> => {
+        const rawImage = await mod.RawImage.read(imageInput);
+        const { pixel_values } = await processor(rawImage);
+        const inputName = resolveMatteInputName(model.sessions?.model?.inputNames);
+        const outputs = await model({ [inputName]: pixel_values });
+        const outTensor = extractOutputTensorFromMatteOutputs(
+          outputs,
+          model.sessions?.model?.outputNames
+        );
+        const rawMask = matteTensorToRawAlpha(outTensor);
+        return rawMask ? [{ label: undefined, score: null, mask: rawMask }] : [];
+      };
+    }
+
     return mod.pipeline(meta.task, meta.repo, {
-      dtype: meta.dtype,
+      dtype,
       device,
       progress_callback: cb,
     });
@@ -1512,8 +1696,7 @@ async function runBestMatteModel(
   quality: MattingQualityMode,
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<{ mask: Uint8Array | null; modelUsed: MatteModelId | null }> {
-  const order: MatteModelId[] =
-    quality === "pro" ? ["ben2", "ormbg", "rmbg14"] : ["ormbg", "rmbg14"];
+  const order = resolveMatteFallbackOrder(quality);
 
   for (const id of order) {
     let loaded: { seg: SegmenterFn; device: "webgpu" | "wasm"; cacheKey: string } | null = null;
