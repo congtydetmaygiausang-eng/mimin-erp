@@ -13,6 +13,7 @@
 export type GarmentLayerRole =
   | "body"
   | "collar"
+  | "cuff"
   | "stripe"
   | "trim"
   | "logo"
@@ -905,8 +906,63 @@ export function removeTrappedCollarBgPockets(
       }
 
       if (hasLeftWall && hasRightWall && hasBottomWall) {
+        // Require strong color contrast on BOTH left and right collar walls so a white
+        // inner back-collar behind a black neck label between WHITE collar wings stays intact.
+        let pL = 0, pA = 0, pB = 0;
         for (let k = 0; k < members.length; k++) {
-          out[members[k]] = 0;
+          const o = members[k] * 4;
+          const lab = rgbToLab(rgba[o], rgba[o + 1], rgba[o + 2]);
+          pL += lab[0];
+          pA += lab[1];
+          pB += lab[2];
+        }
+        const pocketLab: [number, number, number] = [
+          pL / members.length,
+          pA / members.length,
+          pB / members.length,
+        ];
+
+        let lwL = 0, lwA = 0, lwB = 0, lwN = 0;
+        let rwL = 0, rwA = 0, rwB = 0, rwN = 0;
+        for (let y = cMinY; y <= cMaxY; y++) {
+          for (let d = 1; d <= 3; d++) {
+            const lx = cMinX - d;
+            if (lx >= 0) {
+              const idx = y * width + lx;
+              if (fgMask[idx] >= 128 && candidate[idx] === 0) {
+                const o = idx * 4;
+                const lab = rgbToLab(rgba[o], rgba[o + 1], rgba[o + 2]);
+                lwL += lab[0];
+                lwA += lab[1];
+                lwB += lab[2];
+                lwN++;
+              }
+            }
+            const rx = cMaxX + d;
+            if (rx < width) {
+              const idx = y * width + rx;
+              if (fgMask[idx] >= 128 && candidate[idx] === 0) {
+                const o = idx * 4;
+                const lab = rgbToLab(rgba[o], rgba[o + 1], rgba[o + 2]);
+                rwL += lab[0];
+                rwA += lab[1];
+                rwB += lab[2];
+                rwN++;
+              }
+            }
+          }
+        }
+
+        const hasContrastingWalls =
+          lwN > 0 &&
+          rwN > 0 &&
+          deltaE76([lwL / lwN, lwA / lwN, lwB / lwN], pocketLab) > 26 &&
+          deltaE76([rwL / rwN, rwA / rwN, rwB / rwN], pocketLab) > 26;
+
+        if (hasContrastingWalls) {
+          for (let k = 0; k < members.length; k++) {
+            out[members[k]] = 0;
+          }
         }
       }
     }
@@ -2390,9 +2446,28 @@ export function autoDetectGarmentLayers(
     }
   }
 
-  // Group accent pixels into spatially connected components (bridged slightly to join letters/stripes)
-  const bridged = dilateBinaryLocal(accentRaw, width, height, 1);
+  // Per-column silhouette bounds for accurate collar / shoulder-tape / sleeve-cuff anatomy
+  const colTopY = new Int32Array(width).fill(height);
+  const sleeveBotY = new Int32Array(width).fill(-1);
+  const sleeveMaxY = Math.floor(minY + bh * 0.65);
+  const leftSleeveEdgeX = minX + bw * 0.3;
+  const rightSleeveEdgeX = minX + bw * 0.7;
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (fgMask[y * width + x] < 128) continue;
+      if (y < colTopY[x]) colTopY[x] = y;
+      if (y <= sleeveMaxY && (x < leftSleeveEdgeX || x > rightSleeveEdgeX)) {
+        if (y > sleeveBotY[x]) sleeveBotY[x] = y;
+      }
+    }
+  }
+
+  const slopeBand = Math.max(8, bh * 0.055);
+  const cuffBand = Math.max(12, bh * 0.1);
+
+  // Per-cluster connected components (NO cross-color welding between e.g. orange stripe and white collar/cuffs)
   const compLabels = new Int32Array(count);
+  const compClusterIds: number[] = [0];
   const queue = new Int32Array(count);
   const dx4 = [1, -1, 0, 0];
   const dy4 = [0, 0, 1, -1];
@@ -2400,9 +2475,12 @@ export function autoDetectGarmentLayers(
 
   interface AccentComp {
     lbl: number;
+    cid: number;
     rawCount: number;
     outerEdgeCount: number;
     topEdgeCount: number;
+    topSlopeCount: number;
+    botCuffCount: number;
     sumX: number;
     sumY: number;
     minX: number;
@@ -2412,74 +2490,105 @@ export function autoDetectGarmentLayers(
     sumL: number;
     sumA: number;
     sumB: number;
-    bucket: "collar" | "stripe" | "logo" | "trim";
+    bucket: "collar" | "cuff" | "stripe" | "logo" | "trim";
+    isSpanningCollarSleeve: boolean;
   }
   const compList: AccentComp[] = [];
+  const clusterMask = new Uint8Array(count);
+  const localVisited = new Uint8Array(count);
 
-  for (let i = 0; i < count; i++) {
-    if (bridged[i] === 0 || compLabels[i] !== 0) continue;
-    const lbl = nextComp++;
-    let head = 0;
-    let tail = 0;
-    compLabels[i] = lbl;
-    queue[tail++] = i;
-
-    const info: AccentComp = {
-      lbl,
-      rawCount: 0,
-      outerEdgeCount: 0,
-      topEdgeCount: 0,
-      sumX: 0,
-      sumY: 0,
-      minX: width,
-      maxX: 0,
-      minY: height,
-      maxY: 0,
-      sumL: 0,
-      sumA: 0,
-      sumB: 0,
-      bucket: "trim",
-    };
-
-    while (head < tail) {
-      const curr = queue[head++];
-      const x = curr % width;
-      const y = (curr - x) / width;
-      if (accentRaw[curr] > 0) {
-        info.rawCount++;
-        if (nearOuterEdge[curr] > 0) {
-          info.outerEdgeCount++;
-          if ((y - minY) / bh < 0.24) info.topEdgeCount++;
-        }
-        info.sumX += x;
-        info.sumY += y;
-        if (x < info.minX) info.minX = x;
-        if (x > info.maxX) info.maxX = x;
-        if (y < info.minY) info.minY = y;
-        if (y > info.maxY) info.maxY = y;
-        const o = curr * 3;
-        info.sumL += labBuf[o];
-        info.sumA += labBuf[o + 1];
-        info.sumB += labBuf[o + 2];
-      }
-      for (let d = 0; d < 4; d++) {
-        const nx = x + dx4[d];
-        const ny = y + dy4[d];
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        const nIdx = ny * width + nx;
-        if (bridged[nIdx] > 0 && compLabels[nIdx] === 0) {
-          compLabels[nIdx] = lbl;
-          queue[tail++] = nIdx;
-        }
+  for (let cid = 0; cid < activeCentroids.length; cid++) {
+    if (cid === bodyCluster) continue;
+    let hasClusterPx = false;
+    clusterMask.fill(0);
+    for (let i = 0; i < count; i++) {
+      if (smoothed[i] === cid) {
+        clusterMask[i] = 1;
+        hasClusterPx = true;
       }
     }
+    if (!hasClusterPx) continue;
 
-    if (info.rawCount > 0) compList.push(info);
+    // Bridge 1px within THIS color cluster only so same-color double stripes/letters stay grouped
+    // without ever welding or overwriting pixels belonging to other color clusters.
+    const bridged = dilateBinaryLocal(clusterMask, width, height, 1);
+    localVisited.fill(0);
+    for (let i = 0; i < count; i++) {
+      if (clusterMask[i] === 0 || localVisited[i] !== 0) continue;
+      const lbl = nextComp++;
+      compClusterIds.push(cid);
+      let head = 0;
+      let tail = 0;
+      localVisited[i] = 1;
+      queue[tail++] = i;
+
+      const info: AccentComp = {
+        lbl,
+        cid,
+        rawCount: 0,
+        outerEdgeCount: 0,
+        topEdgeCount: 0,
+        topSlopeCount: 0,
+        botCuffCount: 0,
+        sumX: 0,
+        sumY: 0,
+        minX: width,
+        maxX: 0,
+        minY: height,
+        maxY: 0,
+        sumL: 0,
+        sumA: 0,
+        sumB: 0,
+        bucket: "trim",
+        isSpanningCollarSleeve: false,
+      };
+
+      while (head < tail) {
+        const curr = queue[head++];
+        const x = curr % width;
+        const y = (curr - x) / width;
+        if (clusterMask[curr] > 0) {
+          compLabels[curr] = lbl;
+          info.rawCount++;
+          if (nearOuterEdge[curr] > 0) {
+            info.outerEdgeCount++;
+            if ((y - minY) / bh < 0.24) info.topEdgeCount++;
+          }
+          if (colTopY[x] < height && y - colTopY[x] <= slopeBand) {
+            info.topSlopeCount++;
+          } else if (sleeveBotY[x] >= 0 && sleeveBotY[x] - y <= cuffBand) {
+            info.botCuffCount++;
+          }
+          info.sumX += x;
+          info.sumY += y;
+          if (x < info.minX) info.minX = x;
+          if (x > info.maxX) info.maxX = x;
+          if (y < info.minY) info.minY = y;
+          if (y > info.maxY) info.maxY = y;
+          const o = curr * 3;
+          info.sumL += labBuf[o];
+          info.sumA += labBuf[o + 1];
+          info.sumB += labBuf[o + 2];
+        }
+        for (let d = 0; d < 4; d++) {
+          const nx = x + dx4[d];
+          const ny = y + dy4[d];
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const nIdx = ny * width + nx;
+          if (bridged[nIdx] > 0 && localVisited[nIdx] === 0) {
+            localVisited[nIdx] = 1;
+            queue[tail++] = nIdx;
+          }
+        }
+      }
+
+      if (info.rawCount > 0) compList.push(info);
+    }
   }
 
   // Classify each connected component into semantic factory garment buckets
-  // Track merged neck+hangtag components so we split the collar edge from the dangling interior tag
   const splitNeckHangtagLbls = new Set<number>();
+  const spanningCompLbls = new Set<number>();
   for (const c of compList) {
     const cxNorm = (c.sumX / c.rawCount - minX) / bw;
     const cyNorm = (c.sumY / c.rawCount - minY) / bh;
@@ -2488,6 +2597,26 @@ export function autoDetectGarmentLayers(
     const relH = (c.maxY - c.minY) / bh;
     const areaRatio = c.rawCount / Math.max(1, totalFg);
     const outerRatio = c.outerEdgeCount / c.rawCount;
+    const topSlopeFrac = c.topSlopeCount / c.rawCount;
+    const botCuffFrac = c.botCuffCount / c.rawCount;
+
+    const isSpanningCollarSleeve =
+      subjectMode !== "lower" &&
+      (c.topEdgeCount > 0 || topNorm < 0.12) &&
+      relW > 0.56 &&
+      areaRatio < 0.35;
+
+    const isPlacketButton =
+      subjectMode !== "lower" &&
+      cxNorm >= 0.45 &&
+      cxNorm <= 0.55 &&
+      cyNorm >= 0.16 &&
+      cyNorm <= 0.38 &&
+      areaRatio < 0.004 &&
+      relW < 0.06 &&
+      relH < 0.06 &&
+      outerRatio < 0.04;
+
     const touchesNeckOpening =
       subjectMode !== "lower" &&
       cyNorm < 0.22 &&
@@ -2509,12 +2638,20 @@ export function autoDetectGarmentLayers(
       relW < 0.58 &&
       areaRatio < 0.22;
 
-    const isStripe =
+    const isSleeveOrShoulder =
       subjectMode !== "lower" &&
-      cyNorm < 0.58 &&
+      cyNorm < 0.62 &&
       (cxNorm < 0.34 || cxNorm > 0.66) &&
       outerRatio >= 0.08 &&
       areaRatio < 0.22;
+
+    const isCuff =
+      isSleeveOrShoulder &&
+      botCuffFrac >= 0.45 &&
+      topSlopeFrac < 0.45 &&
+      cyNorm >= 0.24;
+
+    const isStripe = isSleeveOrShoulder && !isCuff;
 
     const isCenteredHangtag =
       subjectMode !== "lower" &&
@@ -2541,49 +2678,43 @@ export function autoDetectGarmentLayers(
         outerRatio < 0.07 &&
         areaRatio < 0.14) ||
       isCenteredHangtag ||
-      isSmallWovenBadge;
+      isSmallWovenBadge ||
+      isPlacketButton;
 
-    if (isMergedCollarAndHangtag) {
+    if (isSpanningCollarSleeve) {
+      c.isSpanningCollarSleeve = true;
+      c.bucket = "collar";
+      spanningCompLbls.add(c.lbl);
+    } else if (isPlacketButton) {
+      c.bucket = "logo";
+    } else if (isMergedCollarAndHangtag) {
       c.bucket = "collar";
       splitNeckHangtagLbls.add(c.lbl);
     } else if (touchesNeckOpening) c.bucket = "collar";
+    else if (isCuff) c.bucket = "cuff";
     else if (isStripe) c.bucket = "stripe";
     else if (isInteriorLogoOrTag) c.bucket = "logo";
     else c.bucket = "trim";
   }
 
-  // Assign each pixel to a final layer index
-  const bucketByCompLbl = new Map<number, "collar" | "stripe" | "logo" | "trim">();
+  // Assign each pixel of a spanning same-color collar+shoulder+cuff component by exact silhouette anatomy
+  const classifySpanningPixel = (x: number, y: number): "collar" | "cuff" | "stripe" | "trim" => {
+    const xNorm = (x - minX) / bw;
+    const yNorm = (y - minY) / bh;
+    if (xNorm >= 0.28 && xNorm <= 0.72 && yNorm < 0.25) return "collar";
+    if ((xNorm < 0.28 || xNorm > 0.72) && yNorm < 0.62) {
+      if (colTopY[x] < height && y - colTopY[x] <= slopeBand) return "stripe";
+      if (sleeveBotY[x] >= 0 && sleeveBotY[x] - y <= cuffBand) return "cuff";
+      return "stripe";
+    }
+    return "trim";
+  };
+
+  // Assign each pixel to a final bucket map
+  const bucketByCompLbl = new Map<number, "collar" | "cuff" | "stripe" | "logo" | "trim">();
   for (const c of compList) bucketByCompLbl.set(c.lbl, c.bucket);
 
-  // Split trim pixels by distinct dominant color only when Delta-E >= 26
-  const trimSamples: AccentComp[] = compList.filter((c) => c.bucket === "trim");
-  const trimGroupCenters: [number, number, number][] = [];
-  const trimGroupByComp = new Map<number, number>();
-  for (const tc of trimSamples) {
-    const lab: [number, number, number] = [
-      tc.sumL / tc.rawCount,
-      tc.sumA / tc.rawCount,
-      tc.sumB / tc.rawCount,
-    ];
-    let found = -1;
-    for (let g = 0; g < trimGroupCenters.length; g++) {
-      if (deltaE76(lab, trimGroupCenters[g]) < 26) {
-        found = g;
-        break;
-      }
-    }
-    if (found < 0 && trimGroupCenters.length < 3) {
-      found = trimGroupCenters.length;
-      trimGroupCenters.push(lab);
-    } else if (found < 0) {
-      found = 0;
-    }
-    trimGroupByComp.set(tc.lbl, found);
-  }
-
   // Precompute per-row horizontal spans for merged collar+hangtag components
-  // so wide curved collars stay in "Bo cổ" (unlocked) while narrow cords & hangtags lock into "Logo / Tag".
   interface NeckSplitStats {
     rowMinX: Int32Array;
     rowMaxX: Int32Array;
@@ -2638,21 +2769,82 @@ export function autoDetectGarmentLayers(
     return false;
   };
 
+  // Resolve pixel bucket + color group for stripe (up to 2 colors) & trim (up to 3 colors)
+  const stripeGroupCenters: [number, number, number][] = [];
+  const stripeGroupByComp = new Map<number, number>();
+  const trimGroupCenters: [number, number, number][] = [];
+  const trimGroupByComp = new Map<number, number>();
+
+  for (const sc of compList) {
+    const isStripeCandidate = sc.bucket === "stripe" || spanningCompLbls.has(sc.lbl);
+    if (isStripeCandidate) {
+      const cid = sc.cid;
+      const lab = activeCentroids[cid];
+      let found = -1;
+      for (let g = 0; g < stripeGroupCenters.length; g++) {
+        if (deltaE76(lab, stripeGroupCenters[g]) < 26) {
+          found = g;
+          break;
+        }
+      }
+      if (found < 0 && stripeGroupCenters.length < 2) {
+        found = stripeGroupCenters.length;
+        stripeGroupCenters.push(lab);
+      } else if (found < 0) {
+        found = 0;
+      }
+      stripeGroupByComp.set(sc.lbl, found);
+    }
+    if (sc.bucket === "trim" || spanningCompLbls.has(sc.lbl)) {
+      const lab: [number, number, number] = [
+        sc.sumL / sc.rawCount,
+        sc.sumA / sc.rawCount,
+        sc.sumB / sc.rawCount,
+      ];
+      let found = -1;
+      for (let g = 0; g < trimGroupCenters.length; g++) {
+        if (deltaE76(lab, trimGroupCenters[g]) < 26) {
+          found = g;
+          break;
+        }
+      }
+      if (found < 0 && trimGroupCenters.length < 3) {
+        found = trimGroupCenters.length;
+        trimGroupCenters.push(lab);
+      } else if (found < 0) {
+        found = 0;
+      }
+      trimGroupByComp.set(sc.lbl, found);
+    }
+  }
+
+  const getPixelBucket = (i: number): "collar" | "cuff" | "stripe" | "logo" | "trim" => {
+    const cLbl = compLabels[i];
+    if (isPixelSplitHangtag(i, cLbl)) return "logo";
+    if (spanningCompLbls.has(cLbl)) {
+      const x = i % width;
+      const y = (i - x) / width;
+      return classifySpanningPixel(x, y);
+    }
+    return bucketByCompLbl.get(cLbl) ?? "trim";
+  };
+
   const minLayerPixels = Math.max(2, Math.floor(totalFg * 0.001));
-  const hasBucket = { collar: 0, stripe: 0, logo: 0 };
+  const hasBucket = { collar: 0, cuff: 0, logo: 0 };
+  const stripeCounts = new Array(stripeGroupCenters.length).fill(0);
   const trimCounts = new Array(trimGroupCenters.length).fill(0);
+
   for (let i = 0; i < count; i++) {
     if (accentRaw[i] === 0) continue;
     const cLbl = compLabels[i];
-    if (isPixelSplitHangtag(i, cLbl)) {
-      hasBucket.logo++;
-      continue;
-    }
-    const b = bucketByCompLbl.get(cLbl);
+    const b = getPixelBucket(i);
     if (b === "collar") hasBucket.collar++;
-    else if (b === "stripe") hasBucket.stripe++;
+    else if (b === "cuff") hasBucket.cuff++;
     else if (b === "logo") hasBucket.logo++;
-    else {
+    else if (b === "stripe") {
+      const g = stripeGroupByComp.get(cLbl) ?? 0;
+      if (g < stripeCounts.length) stripeCounts[g]++;
+    } else {
       const g = trimGroupByComp.get(cLbl) ?? 0;
       if (g < trimCounts.length) trimCounts[g]++;
     }
@@ -2677,10 +2869,25 @@ export function autoDetectGarmentLayers(
     collarIdx = layerDefs.length;
     layerDefs.push({ id: "layer-collar", name: "Bo cổ", role: "collar", locked: false });
   }
-  let stripeIdx = -1;
-  if (hasBucket.stripe >= minLayerPixels) {
-    stripeIdx = layerDefs.length;
-    layerDefs.push({ id: "layer-stripe", name: "Sọc vai / Tay", role: "stripe", locked: false });
+  let cuffIdx = -1;
+  if (hasBucket.cuff >= minLayerPixels) {
+    cuffIdx = layerDefs.length;
+    layerDefs.push({ id: "layer-cuff", name: "Bo tay", role: "cuff", locked: false });
+  }
+  const activeStripeGroups = stripeCounts.filter((cnt) => cnt >= minLayerPixels).length;
+  const stripeLayerIdxByGroup = new Map<number, number>();
+  let stripeNum = 1;
+  for (let g = 0; g < stripeGroupCenters.length; g++) {
+    if (stripeCounts[g] >= minLayerPixels) {
+      stripeLayerIdxByGroup.set(g, layerDefs.length);
+      layerDefs.push({
+        id: activeStripeGroups === 1 ? "layer-stripe" : `layer-stripe-${stripeNum}`,
+        name: activeStripeGroups === 1 ? "Dây vai / Sọc vai" : `Dây vai / Sọc vai ${stripeNum}`,
+        role: "stripe",
+        locked: false,
+      });
+      stripeNum++;
+    }
   }
   const trimLayerIdxByGroup = new Map<number, number>();
   let trimNum = 1;
@@ -2701,15 +2908,13 @@ export function autoDetectGarmentLayers(
     logoIdx = layerDefs.length;
     layerDefs.push({
       id: "layer-logo",
-      name: "Logo / Chữ in / Tag",
+      name: "Logo / Mạc cổ / Tag",
       role: "logo",
       locked: true,
     });
   }
 
   const finalMap = new Int16Array(count);
-  const accStats = layerDefs.map(() => ({ sL: 0, sA: 0, sB: 0, cnt: 0 }));
-
   for (let i = 0; i < count; i++) {
     if (smoothed[i] < 0) {
       finalMap[i] = -1;
@@ -2718,28 +2923,125 @@ export function autoDetectGarmentLayers(
     let target = 0;
     if (smoothed[i] !== bodyCluster) {
       const cLbl = compLabels[i];
-      if (isPixelSplitHangtag(i, cLbl) && logoIdx >= 0) {
-        target = logoIdx;
+      const b = getPixelBucket(i);
+      if (b === "collar" && collarIdx >= 0) target = collarIdx;
+      else if (b === "cuff" && cuffIdx >= 0) target = cuffIdx;
+      else if (b === "stripe") {
+        const g = stripeGroupByComp.get(cLbl) ?? 0;
+        const mapped = stripeLayerIdxByGroup.get(g);
+        target = mapped !== undefined ? mapped : 0;
+      } else if (b === "logo" && logoIdx >= 0) target = logoIdx;
+      else if (b === "trim") {
+        const g = trimGroupByComp.get(cLbl) ?? 0;
+        const mapped = trimLayerIdxByGroup.get(g);
+        target = mapped !== undefined ? mapped : 0;
       } else {
-        const b = bucketByCompLbl.get(cLbl);
-        if (b === "collar" && collarIdx >= 0) target = collarIdx;
-        else if (b === "stripe" && stripeIdx >= 0) target = stripeIdx;
-        else if (b === "logo" && logoIdx >= 0) target = logoIdx;
-        else if (b === "trim") {
-          const g = trimGroupByComp.get(cLbl) ?? 0;
-          const mapped = trimLayerIdxByGroup.get(g);
-          target = mapped !== undefined ? mapped : 0;
-        } else {
-          target = 0;
-        }
+        target = 0;
       }
     }
     finalMap[i] = target;
+  }
+
+  // Automatic Neck Label (Mạc cổ) extraction when a dark label matches the dark body color:
+  // Any body pixel island inside the collar box unreachable from the main torso without crossing
+  // collar pixels is isolated inside the collar (e.g. woven POLOMIMIN label) -> route to locked Logo.
+  if (subjectMode !== "lower" && collarIdx >= 0) {
+    const torsoReachable = new Uint8Array(count);
+    let rHead = 0;
+    let rTail = 0;
+    const tY0 = Math.floor(minY + bh * 0.35);
+    const tX0 = Math.floor(minX + bw * 0.25);
+    const tX1 = Math.ceil(minX + bw * 0.75);
+    for (let y = tY0; y <= maxY; y++) {
+      for (let x = tX0; x <= tX1; x++) {
+        const idx = y * width + x;
+        if (finalMap[idx] === 0 && torsoReachable[idx] === 0) {
+          torsoReachable[idx] = 1;
+          queue[rTail++] = idx;
+        }
+      }
+    }
+    while (rHead < rTail) {
+      const curr = queue[rHead++];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx4[d];
+        const ny = cy + dy4[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (finalMap[nIdx] === 0 && torsoReachable[nIdx] === 0) {
+          torsoReachable[nIdx] = 1;
+          queue[rTail++] = nIdx;
+        }
+      }
+    }
+
+    const nlX0 = Math.max(0, Math.floor(minX + bw * 0.37));
+    const nlX1 = Math.min(width - 1, Math.ceil(minX + bw * 0.63));
+    const nlY0 = Math.max(0, Math.floor(minY + bh * 0.04));
+    const nlY1 = Math.min(height - 1, Math.ceil(minY + bh * 0.24));
+    const nlMinArea = Math.max(12, Math.floor(totalFg * 0.0004));
+    const nlMaxArea = totalFg * 0.025;
+    const nlVisited = new Uint8Array(count);
+    const neckLabelPixels: number[] = [];
+
+    for (let y = nlY0; y <= nlY1; y++) {
+      for (let x = nlX0; x <= nlX1; x++) {
+        const start = y * width + x;
+        if (finalMap[start] !== 0 || torsoReachable[start] !== 0 || nlVisited[start] !== 0) continue;
+        const island: number[] = [];
+        let iHead = 0;
+        let iTail = 0;
+        nlVisited[start] = 1;
+        queue[iTail++] = start;
+        while (iHead < iTail) {
+          const curr = queue[iHead++];
+          island.push(curr);
+          const cx = curr % width;
+          const cy = (curr - cx) / width;
+          for (let d = 0; d < 4; d++) {
+            const nx = cx + dx4[d];
+            const ny = cy + dy4[d];
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            const nIdx = ny * width + nx;
+            if (finalMap[nIdx] === 0 && torsoReachable[nIdx] === 0 && nlVisited[nIdx] === 0) {
+              nlVisited[nIdx] = 1;
+              queue[iTail++] = nIdx;
+            }
+          }
+        }
+        if (island.length >= nlMinArea && island.length <= nlMaxArea) {
+          for (let k = 0; k < island.length; k++) neckLabelPixels.push(island[k]);
+        }
+      }
+    }
+
+    if (neckLabelPixels.length > 0) {
+      if (logoIdx < 0) {
+        logoIdx = layerDefs.length;
+        layerDefs.push({
+          id: "layer-logo",
+          name: "Logo / Mạc cổ / Tag",
+          role: "logo",
+          locked: true,
+        });
+      }
+      for (let k = 0; k < neckLabelPixels.length; k++) {
+        finalMap[neckLabelPixels[k]] = logoIdx;
+      }
+    }
+  }
+
+  const accStats = layerDefs.map(() => ({ sL: 0, sA: 0, sB: 0, cnt: 0 }));
+  for (let i = 0; i < count; i++) {
+    const t = finalMap[i];
+    if (t < 0 || t >= accStats.length) continue;
     const o = i * 3;
-    accStats[target].sL += labBuf[o];
-    accStats[target].sA += labBuf[o + 1];
-    accStats[target].sB += labBuf[o + 2];
-    accStats[target].cnt++;
+    accStats[t].sL += labBuf[o];
+    accStats[t].sA += labBuf[o + 1];
+    accStats[t].sB += labBuf[o + 2];
+    accStats[t].cnt++;
   }
 
   const layers: GarmentLayer[] = layerDefs.map((def, idx) => {

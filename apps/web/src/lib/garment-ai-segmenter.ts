@@ -1405,6 +1405,26 @@ export async function runRmbgMatteOnImage(
   return mask;
 }
 
+const HUMAN_EXCLUDE_LABELS = new Set([
+  "face",
+  "hair",
+  "left-arm",
+  "right-arm",
+  "left-leg",
+  "right-leg",
+  "left-shoe",
+  "right-shoe",
+  "bag",
+]);
+
+/**
+ * Chỉ loại trừ các vùng cơ thể người / túi xách rời — KHÔNG loại trừ scarf/sunglasses/hat/belt
+ * vì SegFormer trên ảnh flatlay thường nhận nhầm mạc cổ đen, cổ áo polo hoặc cúc áo thành các nhãn đó.
+ */
+export function isHumanExcludeLabel(normalizedLabel: string): boolean {
+  return HUMAN_EXCLUDE_LABELS.has(normalizeLabel(normalizedLabel));
+}
+
 export async function segmentGarmentWithAI(
   imageDataUrl: string,
   targetWidth: number,
@@ -1446,8 +1466,7 @@ export async function segmentGarmentWithAI(
       pantsMask = unionMasks(pantsMask, resampleMaskBilinear(seg.mask, targetWidth, targetHeight));
     } else if (label === "skirt") {
       skirtMask = unionMasks(skirtMask, resampleMaskBilinear(seg.mask, targetWidth, targetHeight));
-    } else if (label !== "background") {
-      // Face, hair, hat, sunglasses, belt, left/right-arm, left/right-leg, left/right-shoe, bag, scarf
+    } else if (isHumanExcludeLabel(label)) {
       excludeHumanMask = unionMasks(
         excludeHumanMask,
         resampleMaskBilinear(seg.mask, targetWidth, targetHeight)

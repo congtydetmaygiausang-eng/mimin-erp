@@ -27,6 +27,7 @@ import {
 import {
   extractSamPromptsFromSemanticMask,
   fuseSemanticAndMatteMask,
+  isHumanExcludeLabel,
   isRmbgMatteReliable,
   logitsToSoftAlphaMask,
   selectBestSamCandidateMask,
@@ -1169,4 +1170,147 @@ test("fuseSemanticAndMatteMask recovers 12px white sleeve cuff beyond blocky Seg
   const fused = fuseSemanticAndMatteMask(semantic, matte, null, width, height);
   assert.equal(fused[35 * width + 58], 255, "12px white sleeve cuff connected to garment must be recovered");
   assert.equal(fused[27 * width + 72], 0, "Disconnected prop outside garment must remain excluded");
+});
+
+test("isHumanExcludeLabel excludes human body parts and preserves collar/neck-label-confusable labels", () => {
+  for (const lbl of ["face", "hair", "left-arm", "right-arm", "left-leg", "right-leg", "left-shoe", "right-shoe", "bag"]) {
+    assert.equal(isHumanExcludeLabel(lbl), true, `Expected '${lbl}' to be excluded`);
+  }
+  for (const lbl of ["scarf", "sunglasses", "hat", "belt", "upper-clothes", "background"]) {
+    assert.equal(isHumanExcludeLabel(lbl), false, `Expected '${lbl}' to NOT be excluded`);
+  }
+});
+
+test("removeTrappedCollarBgPockets preserves white inner back-collar between white collar wings above dark neck label", () => {
+  const width = 60;
+  const height = 60;
+  const rgba = makeSolidBuffer(width, height, [252, 252, 252]);
+  const fg = new Uint8Array(width * height);
+
+  // Dark green polo body (x: 10..50, y: 10..52)
+  paintRect(rgba, width, 10, 10, 50, 52, [20, 44, 28]);
+  for (let y = 10; y < 52; y++) {
+    for (let x = 10; x < 50; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+  // White collar wings on left & right (x: 16..26, x: 34..44, y: 10..20)
+  paintRect(rgba, width, 16, 10, 26, 20, [246, 247, 249]);
+  paintRect(rgba, width, 34, 10, 44, 20, [246, 247, 249]);
+  // White inner back-collar in center above dark neck label (x: 26..34, y: 11..16)
+  paintRect(rgba, width, 26, 11, 34, 16, [250, 250, 252]);
+  // Dark neck label below it (x: 27..33, y: 16..20)
+  paintRect(rgba, width, 27, 16, 33, 20, [18, 20, 22]);
+
+  const cleaned = removeTrappedCollarBgPockets(rgba, fg, width, height);
+  assert.equal(cleaned[13 * width + 30], 255, "White inner back-collar between white collar wings must stay opaque");
+  assert.equal(cleaned[18 * width + 30], 255, "Dark neck label must stay opaque");
+});
+
+test("autoDetectGarmentLayers separates Bo co, Bo tay, 2-tone Day vai (orange + white), and locked Mac co on dark green polo", () => {
+  const width = 120;
+  const height = 120;
+  const rgba = makeSolidBuffer(width, height, [252, 252, 252]);
+  const fg = new Uint8Array(width * height);
+
+  const setFgRect = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+    paintRect(rgba, width, x0, y0, x1, y1, rgb);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        fg[y * width + x] = 255;
+      }
+    }
+  };
+
+  // Dark green polo torso (x: 28..92, y: 18..108) & sleeves (x: 8..28, x: 92..112, y: 20..56)
+  const darkGreen: [number, number, number] = [22, 46, 30];
+  setFgRect(28, 18, 92, 108, darkGreen);
+  setFgRect(8, 20, 28, 56, darkGreen);
+  setFgRect(92, 20, 112, 56, darkGreen);
+
+  // White polo collar (x: 42..78, y: 10..26)
+  setFgRect(42, 10, 78, 26, [246, 247, 249]);
+
+  // Black woven POLOMIMIN neck label inside white collar (close to dark green body!)
+  setFgRect(55, 15, 65, 22, [18, 18, 18]);
+
+  // Orange shoulder stripes on left & right top sleeve edges
+  setFgRect(8, 20, 42, 24, [230, 126, 34]);
+  setFgRect(78, 20, 112, 24, [230, 126, 34]);
+
+  // White shoulder stripes below orange stripes (touching collar & sleeves)
+  setFgRect(8, 24, 42, 27, [246, 247, 249]);
+  setFgRect(78, 24, 112, 27, [246, 247, 249]);
+
+  // White sleeve cuffs along bottom edges of left & right sleeves
+  setFgRect(8, 50, 28, 56, [246, 247, 249]);
+  setFgRect(92, 50, 112, 56, [246, 247, 249]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 5,
+    subjectMode: "upper",
+  });
+
+  const collarLayer = layers.find((l) => l.role === "collar");
+  const cuffLayer = layers.find((l) => l.role === "cuff");
+  const stripeLayers = layers.filter((l) => l.role === "stripe");
+  const logoLayer = layers.find((l) => l.role === "logo");
+
+  assert.ok(collarLayer && !collarLayer.locked, `Expected unlocked Bo cổ layer, got: ${layers.map((l) => `${l.name}(${l.role})`).join(", ")}`);
+  assert.equal(layerMap[18 * width + 48], layers.indexOf(collarLayer), "Collar pixel must belong to Bo cổ");
+
+  assert.ok(cuffLayer && !cuffLayer.locked, `Expected unlocked Bo tay layer, got: ${layers.map((l) => `${l.name}(${l.role})`).join(", ")}`);
+  assert.equal(layerMap[53 * width + 16], layers.indexOf(cuffLayer), "Left white cuff must belong to Bo tay");
+  assert.equal(layerMap[53 * width + 104], layers.indexOf(cuffLayer), "Right white cuff must belong to Bo tay");
+
+  assert.equal(stripeLayers.length, 2, `Expected 2 distinct stripe layers (orange + white), got ${stripeLayers.length}`);
+  assert.ok(stripeLayers.every((s) => !s.locked), "Stripe layers must be unlocked");
+  const orangeStripeIdx = layerMap[22 * width + 18];
+  const whiteStripeIdx = layerMap[25 * width + 18];
+  assert.notEqual(orangeStripeIdx, whiteStripeIdx, "Orange and white shoulder stripes must be separate layers");
+  assert.equal(layers[orangeStripeIdx]?.role, "stripe");
+  assert.equal(layers[whiteStripeIdx]?.role, "stripe");
+
+  assert.ok(logoLayer && logoLayer.locked, `Expected locked Logo / Mạc cổ layer, got: ${layers.map((l) => `${l.name}(${l.role})`).join(", ")}`);
+  assert.equal(layerMap[18 * width + 60], layers.indexOf(logoLayer), "Black neck label inside collar must be locked in Logo / Mạc cổ / Tag");
+});
+
+test("autoDetectGarmentLayers separates standalone navy sleeve cuffs into Bo tay distinct from collar", () => {
+  const width = 120;
+  const height = 120;
+  const rgba = makeSolidBuffer(width, height, [230, 232, 235]);
+  const fg = new Uint8Array(width * height);
+
+  const setFgRect = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+    paintRect(rgba, width, x0, y0, x1, y1, rgb);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        fg[y * width + x] = 255;
+      }
+    }
+  };
+
+  setFgRect(28, 18, 92, 108, [246, 247, 249]);
+  setFgRect(8, 20, 28, 56, [246, 247, 249]);
+  setFgRect(92, 20, 112, 56, [246, 247, 249]);
+
+  // Navy collar
+  setFgRect(42, 12, 78, 22, [24, 38, 68]);
+  // Standalone navy cuffs
+  setFgRect(8, 50, 28, 56, [24, 38, 68]);
+  setFgRect(92, 50, 112, 56, [24, 38, 68]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 4,
+    subjectMode: "upper",
+  });
+
+  const collarLayer = layers.find((l) => l.role === "collar");
+  const cuffLayer = layers.find((l) => l.role === "cuff");
+  assert.ok(collarLayer, `Expected Bo cổ layer, got: ${layers.map((l) => `${l.name}(${l.role})`).join(", ")}`);
+  assert.ok(cuffLayer, `Expected Bo tay layer, got: ${layers.map((l) => `${l.name}(${l.role})`).join(", ")}`);
+  assert.notEqual(layers.indexOf(collarLayer), layers.indexOf(cuffLayer), "Collar and sleeve cuffs must be separate layers");
+  assert.equal(layerMap[17 * width + 60], layers.indexOf(collarLayer));
+  assert.equal(layerMap[53 * width + 18], layers.indexOf(cuffLayer));
+  assert.equal(layerMap[53 * width + 102], layers.indexOf(cuffLayer));
 });
