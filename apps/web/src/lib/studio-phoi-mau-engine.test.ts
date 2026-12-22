@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyBackgroundBrush,
   applyBrushToLayerMap,
   applyMaskToLayerMap,
   autoDetectGarmentLayers,
@@ -13,6 +14,7 @@ import {
   refineGarmentSubjectMask,
   removeBackgroundSmart,
   rgbToLab,
+  snapMaskToImageEdges,
   type GarmentLayer,
 } from "./studio-phoi-mau-engine";
 import { resolveKhoVaiColorHex } from "./fabric-color-palette";
@@ -384,4 +386,103 @@ test("autoDetectGarmentLayers supports subjectMode lower and both with separate 
     subjectMode: "lower",
   });
   assert.equal(lowerRes.layers[0].name, "Quần (Vải chính)");
+});
+
+test("snapMaskToImageEdges trims gray sofa halo bleeding outside white shirt boundary", () => {
+  const width = 80;
+  const height = 80;
+  // Exterior gray sofa (#C4C8CE)
+  const rgba = makeSolidBuffer(width, height, [196, 200, 206]);
+  // Crisp white shirt (#F8F9FB) in center (22..58, 16..66)
+  paintRect(rgba, width, 22, 16, 58, 66, [248, 249, 251]);
+
+  // Coarse mask that mistakenly bleeds 5px into the gray sofa all around
+  const coarse = new Uint8Array(width * height);
+  for (let y = 11; y < 71; y++) {
+    for (let x = 17; x < 63; x++) {
+      coarse[y * width + x] = 255;
+    }
+  }
+
+  const snapped = snapMaskToImageEdges(rgba, coarse, width, height, { bandRadius: 8 });
+  // Halo pixel on gray sofa (x=18, y=40) must be trimmed to 0
+  assert.equal(snapped[40 * width + 18], 0);
+  // True shirt interior pixel (x=40, y=40) must remain 255
+  assert.equal(snapped[40 * width + 40], 255);
+});
+
+test("autoDetectGarmentLayers merges left+right shoulder stripes and auto-locks interior chest print/tag", () => {
+  const width = 100;
+  const height = 100;
+  const rgba = makeSolidBuffer(width, height, [200, 200, 200]);
+  const fg = new Uint8Array(width * height);
+
+  // White shirt body silhouette (x: 15..85, y: 12..88)
+  paintRect(rgba, width, 15, 12, 85, 88, [246, 247, 249]);
+  for (let y = 12; y < 88; y++) {
+    for (let x = 15; x < 85; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+
+  // Left shoulder dark stripe touching left outer edge (x: 15..24, y: 18..42)
+  paintRect(rgba, width, 15, 18, 24, 42, [20, 30, 50]);
+  // Right shoulder dark stripe touching right outer edge (x: 76..85, y: 18..42)
+  paintRect(rgba, width, 76, 18, 85, 42, [20, 30, 50]);
+  // Interior chest logo / hangtag (x: 42..58, y: 38..54) — completely inside body, NOT touching outer edge
+  paintRect(rgba, width, 42, 38, 58, 54, [20, 30, 50]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 4,
+    subjectMode: "upper",
+  });
+
+  const stripeLayers = layers.filter((l) => l.role === "stripe");
+  const logoLayer = layers.find((l) => l.role === "logo");
+
+  assert.equal(stripeLayers.length, 1, "Expected left & right stripes merged into ONE layer");
+  assert.equal(stripeLayers[0].locked, false);
+  assert.ok(logoLayer, "Expected interior chest print/tag separated into logo layer");
+  assert.equal(logoLayer.locked, true, "Expected logo/tag layer to be auto-LOCKED");
+
+  // Both stripes share the same stripe layer index
+  const stripeIdx = layers.indexOf(stripeLayers[0]);
+  assert.equal(layerMap[30 * width + 19], stripeIdx);
+  assert.equal(layerMap[30 * width + 80], stripeIdx);
+
+  // Recoloring stripe to KEM 029 (#E9E3CE) must NOT affect locked interior logo pixels
+  const recolored = recolorGarment25D(
+    rgba,
+    fg,
+    layerMap,
+    layers,
+    { [stripeLayers[0].id]: "#E9E3CE", [logoLayer.id]: "#E9E3CE" },
+    width,
+    height
+  );
+  const logoPixel = (46 * width + 50) * 4;
+  assert.deepEqual(
+    [recolored[logoPixel], recolored[logoPixel + 1], recolored[logoPixel + 2]],
+    [20, 30, 50]
+  );
+  const stripePixel = (30 * width + 19) * 4;
+  assert.ok(recolored[stripePixel] > 180, "Expected shoulder stripe to be recolored light Kem");
+});
+
+test("applyBackgroundBrush erases and restores fgMask and layerMap immutably", () => {
+  const width = 30;
+  const height = 30;
+  const fg = new Uint8Array(width * height).fill(255);
+  const map = new Int16Array(width * height).fill(1);
+
+  const erased = applyBackgroundBrush(fg, map, width, height, 15, 15, 4, "erase");
+  assert.equal(erased.fgMask[15 * width + 15], 0);
+  assert.equal(erased.layerMap[15 * width + 15], -1);
+  // Original arrays must stay unmutated
+  assert.equal(fg[15 * width + 15], 255);
+  assert.equal(map[15 * width + 15], 1);
+
+  const restored = applyBackgroundBrush(erased.fgMask, erased.layerMap, width, height, 15, 15, 4, "restore");
+  assert.equal(restored.fgMask[15 * width + 15], 255);
+  assert.equal(restored.layerMap[15 * width + 15], 0);
 });
