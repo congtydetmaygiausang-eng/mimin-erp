@@ -1396,12 +1396,77 @@ function erodeBinarySeparableLocal(
   return out;
 }
 
+function rgbToLabFast(r: number, g: number, b: number): [number, number, number] {
+  const toLin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const lr = toLin(r);
+  const lg = toLin(g);
+  const lb = toLin(b);
+  const f = (t: number) => (t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116);
+  const fx = f((0.4124564 * lr + 0.3575761 * lg + 0.1804375 * lb) / 0.95047);
+  const fy = f(0.2126729 * lr + 0.7151522 * lg + 0.072175 * lb);
+  const fz = f((0.0193339 * lr + 0.119192 * lg + 0.9503041 * lb) / 1.08883);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+function deltaE76Fast(
+  l1: number,
+  a1: number,
+  b1: number,
+  l2: number,
+  a2: number,
+  b2: number
+): number {
+  const dl = l1 - l2;
+  const da = a1 - a2;
+  const db = b1 - b2;
+  return Math.sqrt(dl * dl + da * da + db * db);
+}
+
+/**
+ * Đo tỷ lệ alpha rắn (`>= 128`) của mô hình tách nền (ORMBG / BiRefNet / BEN2)
+ * bị tràn ra vành ngoài (`8..22px`) quanh vùng ngữ nghĩa áo/quần (`FASHN B4`).
+ * Tỷ lệ >= 0.22 chứng tỏ nền có gối/sofa/đạo cụ/người mẫu bị dính vào matte.
+ */
+export function computeExteriorMatteSpillRatio(
+  semanticMask: Uint8Array,
+  rmbgAlphaMask: Uint8Array | null,
+  excludeMask: Uint8Array | null,
+  width: number,
+  height: number
+): number {
+  const count = width * height;
+  if (
+    count === 0 ||
+    !rmbgAlphaMask ||
+    semanticMask.length !== count ||
+    rmbgAlphaMask.length !== count
+  ) {
+    return 0;
+  }
+
+  const innerBuf = dilateBinarySeparable(semanticMask, width, height, 8);
+  const outerRing = dilateBinarySeparable(semanticMask, width, height, 22);
+
+  let ringCount = 0;
+  let spilledCount = 0;
+  for (let i = 0; i < count; i++) {
+    if (outerRing[i] < 128 || innerBuf[i] >= 128) continue;
+    if (excludeMask && excludeMask.length === count && excludeMask[i] >= 128) continue;
+    ringCount++;
+    if (rmbgAlphaMask[i] >= 128) spilledCount++;
+  }
+  return ringCount > 0 ? spilledCount / ringCount : 0;
+}
+
 /**
  * Semantic-Seeded Smooth Matte Fusion:
  *  - Giữ độ tin cậy alpha rắn >= 78% (không bao giờ xóa nhầm áo trắng).
- *  - Thay vì cắt bậc thang bằng dilate(SegFormer, 2px), dùng lõi SegFormer (erode 2px)
- *    làm hạt giống BFS liên thông trên alpha mượt 1024px (ORMBG / BEN2 / RMBG 1.4),
- *    loại bỏ hoàn toàn đồ vật rời bên ngoài (gối, tai nghe, vali) mà vẫn giữ trọn mép mượt.
+ *  - Tự phát hiện khi ORMBG/BiRefNet bị tràn sang gối/sofa/đạo cụ (`spillRatio >= 0.22`):
+ *    siết `leash` về 2–4px và bật hàng rào màu CIELAB để chặn lem sang nền xám/vật đen.
+ *  - Trên nền studio sạch (`spillRatio < 0.22`), vẫn nới `leash` 10–20px để giữ trọn bo tay trắng.
  */
 export function fuseSemanticAndMatteMask(
   semanticMask: Uint8Array,
@@ -1409,7 +1474,7 @@ export function fuseSemanticAndMatteMask(
   excludeMask: Uint8Array | null,
   width: number,
   height: number,
-  options?: { dilateRadius?: number }
+  options?: { dilateRadius?: number; sourceRgba?: Uint8ClampedArray | null }
 ): Uint8Array {
   const count = width * height;
   const fallbackWithoutMatte = (): Uint8Array => {
@@ -1431,10 +1496,42 @@ export function fuseSemanticAndMatteMask(
     return fallbackWithoutMatte();
   }
 
+  const spillRatio = computeExteriorMatteSpillRatio(
+    semanticMask,
+    rmbgAlphaMask,
+    excludeMask,
+    width,
+    height
+  );
+  const hasSceneSpill = spillRatio >= 0.22;
+
   const leashRadius =
-    options?.dilateRadius ?? Math.max(10, Math.min(20, Math.round(Math.max(width, height) * 0.018)));
+    options?.dilateRadius !== undefined
+      ? options.dilateRadius
+      : hasSceneSpill
+        ? Math.min(4, Math.max(2, Math.round(Math.max(width, height) * 0.0035)))
+        : Math.max(10, Math.min(20, Math.round(Math.max(width, height) * 0.018)));
   const leash = dilateBinarySeparable(semanticMask, width, height, leashRadius);
   const coreRaw = erodeBinarySeparableLocal(semanticMask, width, height, 2);
+
+  const srcRgba =
+    options?.sourceRgba && options.sourceRgba.length === count * 4
+      ? options.sourceRgba
+      : null;
+  let labBuf: Float32Array | null = null;
+  if (srcRgba) {
+    labBuf = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const o = i * 4;
+      const [L, a, b] = rgbToLabFast(srcRgba[o], srcRgba[o + 1], srcRgba[o + 2]);
+      const lo = i * 3;
+      labBuf[lo] = L;
+      labBuf[lo + 1] = a;
+      labBuf[lo + 2] = b;
+    }
+  }
+  const maxStepDeltaE = hasSceneSpill ? 18 : 26;
+  const maxOriginDeltaE = hasSceneSpill ? 22 : 34;
 
   // Seam guard around excluded skin/body/other-garment regions so matte BFS never leaks
   // across an unlabeled 1–3px boundary gap where ORMBG alpha stays 255 on both sides.
@@ -1453,6 +1550,7 @@ export function fuseSemanticAndMatteMask(
 
   // Build 4-connected BFS starting strictly from confirmed interior garment core
   const visited = new Uint8Array(count);
+  const seedOriginIdx = new Int32Array(count).fill(-1);
   const queue = new Int32Array(count);
   let head = 0;
   let tail = 0;
@@ -1461,6 +1559,7 @@ export function fuseSemanticAndMatteMask(
     if (excludeMask && excludeMask[i] >= 128) continue;
     if (coreRaw[i] >= 128 && rmbgAlphaMask[i] >= 100) {
       visited[i] = 1;
+      seedOriginIdx[i] = i;
       queue[tail++] = i;
     }
   }
@@ -1471,6 +1570,7 @@ export function fuseSemanticAndMatteMask(
       if (excludeMask && excludeMask[i] >= 128) continue;
       if (semanticMask[i] >= 128 && rmbgAlphaMask[i] >= 100) {
         visited[i] = 1;
+        seedOriginIdx[i] = i;
         queue[tail++] = i;
       }
     }
@@ -1482,6 +1582,7 @@ export function fuseSemanticAndMatteMask(
     const curr = queue[head++];
     const cx = curr % width;
     const cy = (curr - cx) / width;
+    const currOrigin = seedOriginIdx[curr] >= 0 ? seedOriginIdx[curr] : curr;
     for (let d = 0; d < 4; d++) {
       const nx = cx + dx[d];
       const ny = cy + dy[d];
@@ -1492,10 +1593,36 @@ export function fuseSemanticAndMatteMask(
       if (nearExclude && nearExclude[nIdx] >= 128) {
         if (semanticMask[nIdx] >= 128) {
           visited[nIdx] = 1;
+          seedOriginIdx[nIdx] = nIdx;
           queue[tail++] = nIdx;
         }
       } else if (leash[nIdx] > 0 && rmbgAlphaMask[nIdx] >= 100) {
+        const insideSemantic = semanticMask[nIdx] >= 128;
+        if (!insideSemantic && labBuf) {
+          const co = curr * 3;
+          const no = nIdx * 3;
+          const oo = currOrigin * 3;
+          const stepDE = deltaE76Fast(
+            labBuf[co],
+            labBuf[co + 1],
+            labBuf[co + 2],
+            labBuf[no],
+            labBuf[no + 1],
+            labBuf[no + 2]
+          );
+          if (stepDE > maxStepDeltaE) continue;
+          const originDE = deltaE76Fast(
+            labBuf[oo],
+            labBuf[oo + 1],
+            labBuf[oo + 2],
+            labBuf[no],
+            labBuf[no + 1],
+            labBuf[no + 2]
+          );
+          if (originDE > maxOriginDeltaE) continue;
+        }
         visited[nIdx] = 1;
+        seedOriginIdx[nIdx] = insideSemantic ? nIdx : currOrigin;
         queue[tail++] = nIdx;
       }
     }
@@ -1585,7 +1712,9 @@ export function fuseSemanticAndMatteMask(
       out[i] = 255;
     } else if (
       visited[i] > 0 ||
-      (expanded[i] > 0 && !(nearExclude && nearExclude[i] >= 128))
+      (expanded[i] > 0 &&
+        !(nearExclude && nearExclude[i] >= 128) &&
+        (!hasSceneSpill || semanticMask[i] >= 128))
     ) {
       const a = rmbgAlphaMask[i];
       if (a <= 48) {
@@ -2117,7 +2246,8 @@ export async function segmentGarmentWithAI(
 
 export function composeSubjectMaskFromAI(
   parsed: GarmentAiParseResult,
-  mode: GarmentSubjectMode
+  mode: GarmentSubjectMode,
+  sourceRgba?: Uint8ClampedArray | null
 ): ComposedAiSubjectMask {
   const len = parsed.width * parsed.height;
   const upperPct = computeMaskCoveragePct(parsed.upperMask);
@@ -2187,7 +2317,8 @@ export function composeSubjectMaskFromAI(
     parsed.rmbgAlphaMask,
     activeExclude,
     parsed.width,
-    parsed.height
+    parsed.height,
+    { sourceRgba }
   );
   const usedHighResMatte = isRmbgMatteReliable(
     semanticMask,

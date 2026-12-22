@@ -377,6 +377,7 @@ export default function StudioPhoiMauPage() {
     width: number;
     height: number;
     dataUrl: string;
+    rgba: Uint8ClampedArray;
     parsed: GarmentAiParseResult;
   } | null>(null);
 
@@ -408,7 +409,7 @@ export default function StudioPhoiMauPage() {
   // Segmentation tuning & AI garment subject parser
   const [removeBgEnabled, setRemoveBgEnabled] = useState(true);
   const [useAiSubject, setUseAiSubject] = useState(true);
-  const [mattingQuality, setMattingQuality] = useState<MattingQualityMode>("studio");
+  const [mattingQuality, setMattingQuality] = useState<MattingQualityMode>("birefnet");
   const [subjectMode, setSubjectMode] = useState<GarmentSubjectMode>("upper");
   const [bgTolerance, setBgTolerance] = useState(22);
   const [maxClusters, setMaxClusters] = useState(5);
@@ -738,6 +739,7 @@ export default function StudioPhoiMauPage() {
               width,
               height,
               dataUrl,
+              rgba,
               parsed: opts.reuseAi,
             };
           }
@@ -759,11 +761,21 @@ export default function StudioPhoiMauPage() {
               },
               { skipRmbg: false, mattingQuality: opts.quality ?? mattingQuality }
             );
-            fullFrame = { width: fullW, height: fullH, dataUrl: fullDataUrl, parsed: parsedFull };
+            fullFrame = {
+              width: fullW,
+              height: fullH,
+              dataUrl: fullDataUrl,
+              rgba,
+              parsed: parsedFull,
+            };
             fullFrameSegRef.current = fullFrame;
           }
 
-          const fullComposed = composeSubjectMaskFromAI(fullFrame.parsed, opts.mode);
+          const fullComposed = composeSubjectMaskFromAI(
+            fullFrame.parsed,
+            opts.mode,
+            fullFrame.rgba
+          );
           if (fullComposed.coveragePct >= 2) {
             const orig = originalImageRef.current;
             const crop = computeGarmentCropBox(
@@ -817,7 +829,7 @@ export default function StudioPhoiMauPage() {
             setSourceDataUrl(workUrl);
             setImgSize({ width: workW, height: workH });
 
-            const composed = composeSubjectMaskFromAI(activeParsed, opts.mode);
+            const composed = composeSubjectMaskFromAI(activeParsed, opts.mode, workRgba);
             applySubjectMaskAndLayers(
               workRgba,
               workW,
@@ -1000,7 +1012,7 @@ export default function StudioPhoiMauPage() {
       return;
     }
     pushSnapshot();
-    const composed = composeSubjectMaskFromAI(aiParseResult, subjectMode);
+    const composed = composeSubjectMaskFromAI(aiParseResult, subjectMode, sourceRgba);
     let nextFg: Uint8Array = composed.mask;
     if (composed.usedHighResMatte) {
       const refined = refineGarmentSubjectMask(composed.mask, imgSize.width, imgSize.height, {

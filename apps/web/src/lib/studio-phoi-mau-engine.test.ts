@@ -33,6 +33,7 @@ import {
   classifyDetectedPartLabel,
   classifyGarmentSegmentLabel,
   composeSubjectMaskFromAI,
+  computeExteriorMatteSpillRatio,
   extractOutputTensorFromMatteOutputs,
   extractSamPromptsFromSemanticMask,
   filterAndSanitizeGarmentPartDetections,
@@ -1905,4 +1906,105 @@ test("mergeDetectedPartsIntoLayers splits same-color monochrome shirt into colla
     { role: "collar", name: "Bo cổ (AI)", locked: false, mask: makeMaskRect(20, 8, 40, 20) },
   ]);
   assert.equal(mergedAgain.layers.length, 5, "Re-running AI part detection must NOT duplicate existing role layers");
+});
+
+test("fuseSemanticAndMatteMask blocks grey pillow halo and black hem prop when ORMBG spills across flatlay scene", () => {
+  const width = 120;
+  const height = 120;
+  const rgba = makeSolidBuffer(width, height, [182, 185, 190]); // Grey studio pillow/sofa background
+  const semantic = new Uint8Array(width * height);
+  const spilledMatte = new Uint8Array(width * height);
+
+  // White LIONPRO shirt body (x: 30..90, y: 20..92) + dark charcoal cuffs (x: 24..30 & 90..96, y: 30..50)
+  paintRect(rgba, width, 30, 20, 90, 92, [246, 247, 249]);
+  paintRect(rgba, width, 24, 30, 30, 50, [55, 58, 62]);
+  paintRect(rgba, width, 90, 30, 96, 50, [55, 58, 62]);
+  for (let y = 20; y < 92; y++) {
+    for (let x = 30; x < 90; x++) semantic[y * width + x] = 255;
+  }
+  for (let y = 30; y < 50; y++) {
+    for (let x = 24; x < 30; x++) semantic[y * width + x] = 255;
+    for (let x = 90; x < 96; x++) semantic[y * width + x] = 255;
+  }
+
+  // Black prop/headphone shadow touching bottom hem (x: 56..68, y: 92..101)
+  paintRect(rgba, width, 56, 92, 68, 101, [20, 22, 24]);
+
+  // Spilled ORMBG matte captures shirt + 22px grey pillow halo + black hem prop
+  for (let y = 6; y < 112; y++) {
+    for (let x = 6; x < 114; x++) spilledMatte[y * width + x] = 255;
+  }
+
+  const spillRatio = computeExteriorMatteSpillRatio(semantic, spilledMatte, null, width, height);
+  assert.ok(spillRatio >= 0.22, `Expected scene spill ratio >=0.22, got ${spillRatio.toFixed(3)}`);
+
+  const fused = fuseSemanticAndMatteMask(semantic, spilledMatte, null, width, height, {
+    sourceRgba: rgba,
+  });
+
+  // Shirt interior & dark cuffs MUST stay 255
+  assert.equal(fused[55 * width + 60], 255, "White shirt torso must remain opaque");
+  assert.equal(fused[40 * width + 27], 255, "Left dark cuff must remain opaque");
+  assert.equal(fused[40 * width + 93], 255, "Right dark cuff must remain opaque");
+
+  // Grey pillow halo at 2px, 6px, and 15px outside cuffs MUST be 0
+  assert.equal(fused[40 * width + 22], 0, "Grey pillow 2px outside left cuff must be removed");
+  assert.equal(fused[40 * width + 18], 0, "Grey pillow 6px outside left cuff must be removed");
+  assert.equal(fused[40 * width + 9], 0, "Grey pillow 15px outside left cuff must be removed");
+  assert.equal(fused[40 * width + 98], 0, "Grey pillow 2px outside right cuff must be removed");
+  assert.equal(fused[40 * width + 109], 0, "Grey pillow 13px outside right cuff must be removed");
+
+  // Black prop touching bottom hem MUST be 0
+  assert.equal(fused[94 * width + 62], 0, "Black prop 2px below hem must be removed");
+  assert.equal(fused[97 * width + 62], 0, "Black prop 5px below hem must be removed");
+});
+
+test("fuseSemanticAndMatteMask still recovers 12px white cuff on clean studio white background with sourceRgba enabled", () => {
+  const width = 80;
+  const height = 80;
+  const rgba = makeSolidBuffer(width, height, [250, 250, 250]);
+  const semantic = new Uint8Array(width * height);
+  const matte = new Uint8Array(width * height);
+
+  // Dark green shirt core (x: 20..50, y: 15..65)
+  paintRect(rgba, width, 20, 15, 50, 65, [22, 46, 30]);
+  // Matching white sleeve cuff extending 12px right beyond semantic (x: 49..62)
+  paintRect(rgba, width, 48, 15, 62, 65, [242, 244, 246]);
+
+  for (let y = 15; y < 65; y++) {
+    for (let x = 20; x < 50; x++) semantic[y * width + x] = 255;
+    for (let x = 20; x < 62; x++) matte[y * width + x] = 255;
+  }
+
+  const spillRatio = computeExteriorMatteSpillRatio(semantic, matte, null, width, height);
+  assert.ok(spillRatio < 0.22, `Expected clean studio spill ratio <0.22, got ${spillRatio.toFixed(3)}`);
+
+  const fused = fuseSemanticAndMatteMask(semantic, matte, null, width, height, {
+    sourceRgba: rgba,
+  });
+  assert.equal(fused[35 * width + 58], 255, "12px white cuff on clean background must still be recovered");
+});
+
+test("fuseSemanticAndMatteMask color-boundary guard blocks 2px jump from dark cuff to light grey pillow", () => {
+  const width = 100;
+  const height = 100;
+  const rgba = makeSolidBuffer(width, height, [185, 188, 192]); // Light grey pillow
+  const semantic = new Uint8Array(width * height);
+  const spilledMatte = new Uint8Array(width * height);
+
+  // Shirt with dark charcoal cuff ending sharply at x = 70
+  paintRect(rgba, width, 30, 20, 70, 80, [55, 58, 62]);
+  for (let y = 20; y < 80; y++) {
+    for (let x = 30; x < 70; x++) semantic[y * width + x] = 255;
+  }
+  for (let y = 5; y < 95; y++) {
+    for (let x = 10; x < 92; x++) spilledMatte[y * width + x] = 255;
+  }
+
+  const fused = fuseSemanticAndMatteMask(semantic, spilledMatte, null, width, height, {
+    sourceRgba: rgba,
+  });
+  assert.equal(fused[50 * width + 68], 255, "Dark cuff interior must remain 255");
+  assert.equal(fused[50 * width + 71], 0, "Grey pillow 1px outside dark cuff must be blocked by CIELAB guard");
+  assert.equal(fused[50 * width + 72], 0, "Grey pillow 2px outside dark cuff must be blocked by CIELAB guard");
 });
