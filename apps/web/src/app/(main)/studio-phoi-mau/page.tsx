@@ -75,7 +75,6 @@ import {
 import {
   composeSubjectMaskFromAI,
   encodeImageForSam,
-  runRmbgMatteOnImage,
   segmentGarmentWithAI,
   segmentObjectAtPointWithSam,
   segmentPartWithSam,
@@ -91,7 +90,7 @@ import {
 import { FourColorwayStudioPanel } from "./components/FourColorwayStudioPanel";
 
 const MAX_SOURCE_SIZE = 2048;
-const MAX_WORKING_SIZE = 720;
+const MAX_WORKING_SIZE = 960;
 const MAX_HD_GARMENT_SIZE = 960;
 const MASTER_TEMPLATE_STORAGE_KEY = "mimin_studio_master_templates_v1";
 
@@ -651,8 +650,10 @@ export default function StudioPhoiMauPage() {
             setAiStatus({
               state: "loading",
               progress: 10,
-              message: "Đang khởi tạo AI nhận diện đúng Áo / Quần...",
+              message: "Đang khởi tạo AI nhận diện Áo/Quần & tách nền toàn cảnh...",
             });
+            // Run BOTH SegFormer AND RMBG-1.4 on the FULL-CONTEXT image so RMBG sees
+            // the entire scene (sofa/props/model) and NEVER mistakes a white shirt for background.
             const parsedFull = await segmentGarmentWithAI(
               fullDataUrl,
               fullW,
@@ -660,7 +661,7 @@ export default function StudioPhoiMauPage() {
               (pct, statusText) => {
                 setAiStatus({ state: "loading", progress: pct, message: statusText });
               },
-              { skipRmbg: true }
+              { skipRmbg: false }
             );
             fullFrame = { width: fullW, height: fullH, dataUrl: fullDataUrl, parsed: parsedFull };
             fullFrameSegRef.current = fullFrame;
@@ -673,7 +674,7 @@ export default function StudioPhoiMauPage() {
               fullComposed.mask,
               fullFrame.width,
               fullFrame.height,
-              0.06
+              0.08
             );
 
             let workRgba = rgba;
@@ -694,26 +695,23 @@ export default function StudioPhoiMauPage() {
                 width: workW,
                 height: workH,
                 upperMask: fp.upperMask
-                  ? cropAndResampleMask(fp.upperMask, fp.width, fp.height, crop, workW, workH)
+                  ? cropAndResampleMask(fp.upperMask, fp.width, fp.height, crop, workW, workH, true)
                   : null,
                 lowerMask: fp.lowerMask
-                  ? cropAndResampleMask(fp.lowerMask, fp.width, fp.height, crop, workW, workH)
+                  ? cropAndResampleMask(fp.lowerMask, fp.width, fp.height, crop, workW, workH, true)
                   : null,
                 excludeHumanMask: fp.excludeHumanMask
-                  ? cropAndResampleMask(fp.excludeHumanMask, fp.width, fp.height, crop, workW, workH)
+                  ? cropAndResampleMask(fp.excludeHumanMask, fp.width, fp.height, crop, workW, workH, true)
                   : null,
-                rmbgAlphaMask: null,
+                rmbgAlphaMask: fp.rmbgAlphaMask
+                  ? cropAndResampleMask(fp.rmbgAlphaMask, fp.width, fp.height, crop, workW, workH, false)
+                  : null,
                 samSession: null,
                 detectedLabels: fp.detectedLabels,
               };
               usedHdCrop = true;
             }
 
-            // Run high-res RMBG-1.4 (1024px) DIRECTLY on the tightly cropped HD garment
-            const rmbgMask = await runRmbgMatteOnImage(workUrl, workW, workH, (pct, statusText) => {
-              setAiStatus({ state: "loading", progress: pct, message: statusText });
-            });
-            activeParsed = { ...activeParsed, rmbgAlphaMask: rmbgMask, samSession: null };
             setAiParseResult(activeParsed);
 
             setSourceRgba(workRgba);

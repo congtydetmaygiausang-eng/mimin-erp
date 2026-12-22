@@ -24,6 +24,7 @@ import {
 import {
   extractSamPromptsFromSemanticMask,
   fuseSemanticAndMatteMask,
+  isRmbgMatteReliable,
   logitsToSoftAlphaMask,
   selectBestSamCandidateMask,
 } from "./garment-ai-segmenter";
@@ -929,4 +930,33 @@ test("autoDetectGarmentLayers separates cool light-grey raglan shoulder panels o
   assert.equal(layerMap[30 * width + 22], layers.indexOf(stripeLayer));
   assert.equal(layerMap[30 * width + 96], layers.indexOf(stripeLayer));
   assert.equal(layerMap[80 * width + 60], 0, "Pale white-shirt shadow fold must stay in body");
+});
+
+test("fuseSemanticAndMatteMask rejects broken RMBG matte that mistakes white shirt body for background", () => {
+  const width = 80;
+  const height = 80;
+  const count = width * height;
+  const semantic = new Uint8Array(count);
+  const brokenRmbg = new Uint8Array(count);
+
+  // Full white shirt semantic mask (50x60 = 3000 px)
+  for (let y = 10; y < 70; y++) {
+    for (let x = 15; x < 65; x++) {
+      semantic[y * width + x] = 255;
+      // Simulated broken RMBG: faint uncertain alpha 75 across white shirt body
+      brokenRmbg[y * width + x] = 75;
+    }
+  }
+  // Solid alpha 255 only on small dark chest logo (15x20 = 300 px = 10% of shirt)
+  for (let y = 20; y < 40; y++) {
+    for (let x = 35; x < 50; x++) {
+      brokenRmbg[y * width + x] = 255;
+    }
+  }
+
+  assert.equal(isRmbgMatteReliable(semantic, brokenRmbg), false);
+
+  const fused = fuseSemanticAndMatteMask(semantic, brokenRmbg, null, width, height);
+  assert.equal(fused[40 * width + 40], 255, "White shirt body must remain 255 when RMBG matte is unreliable");
+  assert.equal(fused[55 * width + 25], 255, "Entire semantic shirt mask must be preserved as fallback");
 });
