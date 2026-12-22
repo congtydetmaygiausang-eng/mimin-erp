@@ -4,6 +4,7 @@ import {
   applyBackgroundBrush,
   applyBrushToLayerMap,
   applyMaskToLayerMap,
+  applyPartCutToFgMask,
   autoDetectGarmentLayers,
   deltaE76,
   exportLayersToCorelSvg,
@@ -20,6 +21,7 @@ import {
 } from "./studio-phoi-mau-engine";
 import {
   extractSamPromptsFromSemanticMask,
+  fuseSemanticAndMatteMask,
   logitsToSoftAlphaMask,
   selectBestSamCandidateMask,
 } from "./garment-ai-segmenter";
@@ -803,4 +805,59 @@ test("selectBestSamCandidateMask obeys userNegativePoints over old guideMask", (
     userNegativePoints: [{ x: 15, y: 20, label: 0, source: "user" }],
   });
   assert.equal(chosen, 0, "Expected candidate 0 (obeying user negative point) to beat old guideMask candidate 1");
+});
+
+test("fuseSemanticAndMatteMask tight 2px gating rejects exterior props, keeps dark cuff, and crispens soft haze", () => {
+  const width = 80;
+  const height = 80;
+  const count = width * height;
+  const semantic = new Uint8Array(count);
+  const rmbg = new Uint8Array(count);
+
+  for (let y = 15; y < 65; y++) {
+    for (let x = 20; x < 60; x++) {
+      semantic[y * width + x] = 255;
+      rmbg[y * width + x] = 220;
+    }
+  }
+  // Dark cuff 1px outside semanticMask edge (x=19, y=35) — kept by tight 2px margin
+  rmbg[35 * width + 19] = 240;
+  // Faint gray sofa haze inside semanticMask (x=20, y=15) — cleaned to 0
+  rmbg[15 * width + 20] = 45;
+  // Exterior pillow prop 6px above collar (x=40, y=9) — rejected completely
+  rmbg[9 * width + 40] = 255;
+
+  const fused = fuseSemanticAndMatteMask(semantic, rmbg, null, width, height);
+  assert.equal(fused[40 * width + 40], 255, "Shirt interior must be crisp opaque 255");
+  assert.equal(fused[35 * width + 19], 255, "Dark cuff 1px outside semantic edge must be preserved");
+  assert.equal(fused[15 * width + 20], 0, "Faint gray sofa haze must be zeroed");
+  assert.equal(fused[9 * width + 40], 0, "Exterior pillow prop 6px above collar must be rejected");
+});
+
+test("applyPartCutToFgMask subtracts/adds clicked part immutably without altering crisp shirt interior", () => {
+  const width = 20;
+  const height = 20;
+  const fg = new Uint8Array(width * height).fill(255);
+  const map = new Int16Array(width * height).fill(1);
+  const part = new Uint8Array(width * height);
+
+  // 4x4 scrap at top-left (2..6, 2..6)
+  for (let y = 2; y < 6; y++) {
+    for (let x = 2; x < 6; x++) {
+      part[y * width + x] = 255;
+    }
+  }
+
+  const sub = applyPartCutToFgMask(fg, map, part, "subtract");
+  assert.equal(sub.changedPixels, 16);
+  assert.equal(sub.fgMask[3 * width + 3], 0);
+  assert.equal(sub.layerMap[3 * width + 3], -1);
+  assert.equal(sub.fgMask[15 * width + 15], 255, "Crisp shirt interior must stay untouched");
+  assert.equal(fg[3 * width + 3], 255, "Original fgMask must remain unmutated");
+
+  const added = applyPartCutToFgMask(sub.fgMask, sub.layerMap, part, "add");
+  assert.equal(added.changedPixels, 16);
+  assert.equal(added.fgMask[3 * width + 3], 255);
+  assert.equal(added.layerMap[3 * width + 3], 0);
+  assert.equal(sub.fgMask[3 * width + 3], 0, "Subtracted fgMask must remain unmutated");
 });
