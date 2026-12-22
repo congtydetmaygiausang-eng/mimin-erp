@@ -57,6 +57,8 @@ import {
   autoDetectGarmentLayers,
   computeGarmentCropBox,
   cropAndResampleMask,
+  decontaminateGarmentEdges,
+  guidedFilterAlpha,
   labToRgb,
   magicSelectRegion,
   recolorGarment25D,
@@ -64,6 +66,7 @@ import {
   refineBackgroundFlood,
   refineGarmentSubjectMask,
   removeBackgroundSmart,
+  removeTrappedCollarBgPockets,
   rgbToHex,
   rgbToLab,
   shouldBlockAccidentalBodyOverwrite,
@@ -80,6 +83,7 @@ import {
   segmentPartWithSam,
   type GarmentAiParseResult,
   type GarmentSubjectMode,
+  type MattingQualityMode,
   type SamEncodedSession,
   type SamPromptPoint,
 } from "@/lib/garment-ai-segmenter";
@@ -322,6 +326,7 @@ export default function StudioPhoiMauPage() {
 
   // Image & segmentation state
   const [sourceRgba, setSourceRgba] = useState<Uint8ClampedArray | null>(null);
+  const [cleanSourceRgba, setCleanSourceRgba] = useState<Uint8ClampedArray | null>(null);
   const [sourceDataUrl, setSourceDataUrl] = useState<string>("");
   const [imgSize, setImgSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -337,6 +342,7 @@ export default function StudioPhoiMauPage() {
   // Segmentation tuning & AI garment subject parser
   const [removeBgEnabled, setRemoveBgEnabled] = useState(true);
   const [useAiSubject, setUseAiSubject] = useState(true);
+  const [mattingQuality, setMattingQuality] = useState<MattingQualityMode>("studio");
   const [subjectMode, setSubjectMode] = useState<GarmentSubjectMode>("upper");
   const [bgTolerance, setBgTolerance] = useState(22);
   const [maxClusters, setMaxClusters] = useState(4);
@@ -512,37 +518,52 @@ export default function StudioPhoiMauPage() {
       usedHighResMatte = false
     ) => {
       let nextFg: Uint8Array = rawMask;
+      let cleanRgba: Uint8ClampedArray = rgba;
       if (doRefine) {
         if (usedHighResMatte) {
+          // 4-stage Studio Matting Pipeline:
+          // 1. Color-aware hole refinement (keeps white collar pockets open, fills logos)
           const refined = refineGarmentSubjectMask(rawMask, width, height, {
             minComponentRatio: mode === "both" ? 0.14 : 0.18,
             fillMaxHoleRatio: 0.08,
             feather: false,
             preserveSoftAlpha: true,
+            sourceRgba: rgba,
           });
-          nextFg = snapMaskToImageEdges(rgba, refined, width, height, {
-            bandRadius: 4,
-            maxBgDist: 16,
-            minBgContrast: 1.25,
-            preserveSoftAlpha: true,
+          // 2. Remove trapped background pockets inside dark polo/shirt collars
+          const pocketClean = removeTrappedCollarBgPockets(rgba, refined, width, height);
+          // 3. Fast O(N) Edge-Aware Guided Filter (snaps edge cleanly to high-res RGB)
+          const guided = guidedFilterAlpha(rgba, pocketClean, width, height, {
+            radius: 3,
+            eps: 0.004,
           });
+          // 4. Photoshop-grade Foreground Color Decontamination (eliminates white halo fringe)
+          const decon = decontaminateGarmentEdges(rgba, guided, width, height);
+          nextFg = decon.fgMask;
+          cleanRgba = decon.rgba;
         } else {
           const snapped = snapMaskToImageEdges(rgba, rawMask, width, height);
-          nextFg = refineGarmentSubjectMask(snapped, width, height, {
+          const refined = refineGarmentSubjectMask(snapped, width, height, {
             minComponentRatio: mode === "both" ? 0.14 : 0.18,
             fillMaxHoleRatio: 0.08,
             feather: true,
             preserveSoftAlpha: false,
+            sourceRgba: rgba,
           });
+          const pocketClean = removeTrappedCollarBgPockets(rgba, refined, width, height);
+          const decon = decontaminateGarmentEdges(rgba, pocketClean, width, height);
+          nextFg = decon.fgMask;
+          cleanRgba = decon.rgba;
         }
       }
       const { layers: detected, layerMap: nextMap } = autoDetectGarmentLayers(
-        rgba,
+        cleanRgba,
         nextFg,
         width,
         height,
         { maxClusters: clusters, subjectMode: mode, subjectZones: zones }
       );
+      setCleanSourceRgba(cleanRgba);
       setFgMask(nextFg);
       setLayerMap(nextMap);
       setLayers(detected);
@@ -620,6 +641,7 @@ export default function StudioPhoiMauPage() {
         mode: GarmentSubjectMode;
         tol: number;
         clusters: number;
+        quality?: MattingQualityMode;
         reuseAi?: GarmentAiParseResult | null;
       }
     ) => {
@@ -661,7 +683,7 @@ export default function StudioPhoiMauPage() {
               (pct, statusText) => {
                 setAiStatus({ state: "loading", progress: pct, message: statusText });
               },
-              { skipRmbg: false }
+              { skipRmbg: false, mattingQuality: opts.quality ?? mattingQuality }
             );
             fullFrame = { width: fullW, height: fullH, dataUrl: fullDataUrl, parsed: parsedFull };
             fullFrameSegRef.current = fullFrame;
@@ -706,6 +728,7 @@ export default function StudioPhoiMauPage() {
                 rmbgAlphaMask: fp.rmbgAlphaMask
                   ? cropAndResampleMask(fp.rmbgAlphaMask, fp.width, fp.height, crop, workW, workH, false)
                   : null,
+                matteModelUsed: fp.matteModelUsed ?? null,
                 samSession: null,
                 detectedLabels: fp.detectedLabels,
               };
@@ -740,12 +763,18 @@ export default function StudioPhoiMauPage() {
                   : composed.usedFallbackLabel
                     ? "Quần (không thấy áo)"
                     : "Chỉ Áo";
+            const modelBadge =
+              activeParsed.matteModelUsed === "ben2"
+                ? "BEN2 Pro"
+                : activeParsed.matteModelUsed === "ormbg"
+                  ? "ORMBG Studio"
+                  : "RMBG 1.4";
             setAiStatus({
               state: "ready",
               progress: 100,
               message: composed.usedHighResMatte
-                ? `AI SegFormer + RMBG 1.4${usedHdCrop ? ` · HD Crop ${workW}×${workH}px sắc nét` : " (1024px Sắc nét)"}: ${labelText}`
-                : `AI SegFormer + Cắt bóng biên: ${labelText} (${workW}×${workH}px)`,
+                ? `AI SegFormer + ${modelBadge} · Khử viền & lọc Guided${usedHdCrop ? ` · HD ${workW}×${workH}px` : ""}: ${labelText}`
+                : `AI SegFormer + Khử viền & lọc Guided: ${labelText} (${workW}×${workH}px)`,
             });
             return;
           }
@@ -772,7 +801,7 @@ export default function StudioPhoiMauPage() {
       });
       applySubjectMaskAndLayers(rgba, width, height, fallbackFg, opts.mode, opts.clusters, undefined, false);
     },
-    [applySubjectMaskAndLayers]
+    [applySubjectMaskAndLayers, mattingQuality]
   );
 
   const handleLoadFile = useCallback(
@@ -1332,9 +1361,43 @@ export default function StudioPhoiMauPage() {
     toast.success("Đã tự gợi ý phối tương phản Bo/Sọc từ Kho Vải cho 4 áo!");
   };
 
-  // Active canvas rendered pixels
+  const handleMattingQualityChange = async (nextQuality: MattingQualityMode) => {
+    setMattingQuality(nextQuality);
+    if (!sourceRgba || imgSize.width === 0 || !removeBgEnabled || !useAiSubject) return;
+    // Clear cached full-frame matte so the selected model re-runs on the full-context image
+    const prevFull = fullFrameSegRef.current;
+    fullFrameSegRef.current = null;
+    setProcessing(true);
+    try {
+      await runSegmentationPipeline(
+        sourceRgba,
+        prevFull?.dataUrl ?? sourceDataUrl,
+        prevFull?.width ?? imgSize.width,
+        prevFull?.height ?? imgSize.height,
+        {
+          doRemoveBg: removeBgEnabled,
+          useAi: useAiSubject,
+          mode: subjectMode,
+          tol: bgTolerance,
+          clusters: maxClusters,
+          quality: nextQuality,
+          reuseAi: null,
+        }
+      );
+      toast.success(
+        nextQuality === "pro"
+          ? "Đã tách lại bằng AI BEN2 Pro (2025)!"
+          : "Đã tách lại bằng AI ORMBG Studio!"
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  // Active canvas rendered pixels — uses decontaminated zero-halo RGB
+  const activeColorSourceRgba = cleanSourceRgba ?? sourceRgba;
   const renderedRgba = useMemo(() => {
-    if (!sourceRgba || !fgMask || !layerMap || imgSize.width === 0) {
+    if (!activeColorSourceRgba || !fgMask || !layerMap || imgSize.width === 0) {
       return new Uint8ClampedArray(0);
     }
     const cw = colorways[activeColorwayIndex];
@@ -1345,7 +1408,7 @@ export default function StudioPhoiMauPage() {
       }
     }
     return recolorGarment25D(
-      sourceRgba,
+      activeColorSourceRgba,
       fgMask,
       layerMap,
       layers,
@@ -1361,7 +1424,7 @@ export default function StudioPhoiMauPage() {
       }
     );
   }, [
-    sourceRgba,
+    activeColorSourceRgba,
     fgMask,
     layerMap,
     layers,
@@ -1746,6 +1809,37 @@ export default function StudioPhoiMauPage() {
                       />
                       <span>AI nhận diện Áo/Quần</span>
                     </label>
+                  )}
+
+                  {removeBgEnabled && useAiSubject && (
+                    <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10.5px]">
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() => void handleMattingQualityChange("studio")}
+                        title="Nhẹ ~42MB, nhanh, sắc nét chuẩn thương mại (tự fallback RMBG 1.4 nếu cần)"
+                        className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer disabled:opacity-60 ${
+                          mattingQuality === "studio"
+                            ? "bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-2xs"
+                            : "text-slate-500 hover:text-slate-700"
+                        }`}
+                      >
+                        Chuẩn Studio (ORMBG)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() => void handleMattingQualityChange("pro")}
+                        title="BEN2 Pro 2025 (~209MB fp16, tăng tốc WebGPU) — siêu nét cho viền khó & cổ polo tối"
+                        className={`px-2 py-1 rounded-lg font-bold transition cursor-pointer disabled:opacity-60 ${
+                          mattingQuality === "pro"
+                            ? "bg-indigo-600 text-white shadow-2xs"
+                            : "text-slate-500 hover:text-indigo-700"
+                        }`}
+                      >
+                        Siêu nét Pro (BEN2)
+                      </button>
+                    </div>
                   )}
 
                   {removeBgEnabled && !useAiSubject && (
@@ -2247,7 +2341,7 @@ export default function StudioPhoiMauPage() {
           <FourColorwayStudioPanel
             width={imgSize.width}
             height={imgSize.height}
-            sourceRgba={sourceRgba}
+            sourceRgba={activeColorSourceRgba ?? sourceRgba}
             fgMask={fgMask}
             layerMap={layerMap}
             layers={layers}

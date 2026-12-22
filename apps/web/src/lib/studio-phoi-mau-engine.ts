@@ -66,6 +66,7 @@ export interface RefineSubjectMaskOptions {
   fillMaxHoleRatio?: number;
   feather?: boolean;
   preserveSoftAlpha?: boolean;
+  sourceRgba?: Uint8ClampedArray;
 }
 
 export interface SnapMaskEdgesOptions {
@@ -589,17 +590,486 @@ export function refineGarmentSubjectMask(
       holePixels.push(list);
     }
 
-    for (const list of holePixels) {
-      if (list.length <= maxHoleArea) {
-        for (let k = 0; k < list.length; k++) {
-          kept[list[k]] = 255;
+    // Color-aware guard: never fill trapped background pockets (e.g. white triangle inside dark polo collar)
+    let holeBgSeeds: [number, number, number][] = [];
+    let holeFgLab: [number, number, number] | null = null;
+    const srcRgba = options?.sourceRgba;
+    if (srcRgba && srcRgba.length === count * 4) {
+      const bgSamples: [number, number, number][] = [];
+      let fL = 0;
+      let fA = 0;
+      let fB = 0;
+      let fN = 0;
+      const sampleStride = Math.max(1, Math.floor((width + height) / 160));
+      for (let y = 0; y < height; y += sampleStride) {
+        for (let x = 0; x < width; x += sampleStride) {
+          const idx = y * width + x;
+          const o = idx * 4;
+          const lab = rgbToLab(srcRgba[o], srcRgba[o + 1], srcRgba[o + 2]);
+          if (bgVisited[idx] > 0) {
+            bgSamples.push(lab);
+          } else if (kept[idx] >= 240) {
+            fL += lab[0];
+            fA += lab[1];
+            fB += lab[2];
+            fN++;
+          }
         }
+      }
+      if (bgSamples.length > 0 && fN > 0) {
+        holeBgSeeds = clusterLabSamples(bgSamples, 4);
+        holeFgLab = [fL / fN, fA / fN, fB / fN];
+      }
+    }
+
+    for (const list of holePixels) {
+      if (list.length > maxHoleArea) continue;
+      if (srcRgba && holeBgSeeds.length > 0 && holeFgLab) {
+        let sL = 0;
+        let sA = 0;
+        let sB = 0;
+        for (let k = 0; k < list.length; k++) {
+          const o = list[k] * 4;
+          const lab = rgbToLab(srcRgba[o], srcRgba[o + 1], srcRgba[o + 2]);
+          sL += lab[0];
+          sA += lab[1];
+          sB += lab[2];
+        }
+        const holeLab: [number, number, number] = [
+          sL / list.length,
+          sA / list.length,
+          sB / list.length,
+        ];
+        let distBg = Infinity;
+        for (const seed of holeBgSeeds) {
+          const d = deltaE76(holeLab, seed);
+          if (d < distBg) distBg = d;
+        }
+        const distFg = deltaE76(holeLab, holeFgLab);
+        if (distBg < 18 && distBg * 1.15 < distFg) {
+          // Leave trapped background pocket transparent
+          continue;
+        }
+      }
+      for (let k = 0; k < list.length; k++) {
+        kept[list[k]] = 255;
       }
     }
   }
 
   if (preserveSoftAlpha) return kept;
   return feather ? applyEdgeFeather(kept, width, height) : kept;
+}
+
+function boxMeanFloat(
+  src: Float32Array,
+  width: number,
+  height: number,
+  radius: number
+): Float32Array {
+  const r = Math.max(1, Math.round(radius));
+  const horiz = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    let sum = 0;
+    let cnt = 0;
+    const initEnd = Math.min(width - 1, r);
+    for (let x = 0; x <= initEnd; x++) {
+      sum += src[rowOff + x];
+      cnt++;
+    }
+    for (let x = 0; x < width; x++) {
+      horiz[rowOff + x] = sum / Math.max(1, cnt);
+      const rem = x - r;
+      const add = x + r + 1;
+      if (rem >= 0) {
+        sum -= src[rowOff + rem];
+        cnt--;
+      }
+      if (add < width) {
+        sum += src[rowOff + add];
+        cnt++;
+      }
+    }
+  }
+
+  const out = new Float32Array(width * height);
+  for (let x = 0; x < width; x++) {
+    let sum = 0;
+    let cnt = 0;
+    const initEnd = Math.min(height - 1, r);
+    for (let y = 0; y <= initEnd; y++) {
+      sum += horiz[y * width + x];
+      cnt++;
+    }
+    for (let y = 0; y < height; y++) {
+      out[y * width + x] = sum / Math.max(1, cnt);
+      const rem = y - r;
+      const add = y + r + 1;
+      if (rem >= 0) {
+        sum -= horiz[rem * width + x];
+        cnt--;
+      }
+      if (add < height) {
+        sum += horiz[add * width + x];
+        cnt++;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Xóa các hốc nền trắng/xám kẹt bên trong cổ áo polo/sơ mi tối màu.
+ * Hoàn toàn an toàn trên áo trắng vì điều kiện `distBg * 2.1 < distFg` luôn sai khi áo cùng màu nền.
+ */
+export function removeTrappedCollarBgPockets(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const count = width * height;
+  if (rgba.length !== count * 4 || fgMask.length !== count) {
+    return new Uint8Array(fgMask);
+  }
+
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+  let fgTotal = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (fgMask[y * width + x] >= 40) {
+        fgTotal++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (fgTotal === 0 || maxX <= minX || maxY <= minY) {
+    return new Uint8Array(fgMask);
+  }
+
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+
+  // Sample outer transparent background seeds and interior garment center color
+  const bgSamples: [number, number, number][] = [];
+  const stride = Math.max(1, Math.floor((width + height) / 140));
+  for (let y = 0; y < height; y += stride) {
+    for (let x = 0; x < width; x += stride) {
+      const idx = y * width + x;
+      if (fgMask[idx] === 0) {
+        const o = idx * 4;
+        bgSamples.push(rgbToLab(rgba[o], rgba[o + 1], rgba[o + 2]));
+      }
+    }
+  }
+  if (bgSamples.length === 0) return new Uint8Array(fgMask);
+  const bgSeeds = clusterLabSamples(bgSamples, 4);
+
+  const cx0 = Math.floor(minX + bw * 0.3);
+  const cx1 = Math.ceil(minX + bw * 0.7);
+  const cy0 = Math.floor(minY + bh * 0.35);
+  const cy1 = Math.ceil(minY + bh * 0.65);
+  let fL = 0;
+  let fA = 0;
+  let fB = 0;
+  let fN = 0;
+  for (let y = cy0; y <= cy1; y++) {
+    for (let x = cx0; x <= cx1; x++) {
+      const idx = y * width + x;
+      if (fgMask[idx] >= 240) {
+        const o = idx * 4;
+        const lab = rgbToLab(rgba[o], rgba[o + 1], rgba[o + 2]);
+        fL += lab[0];
+        fA += lab[1];
+        fB += lab[2];
+        fN++;
+      }
+    }
+  }
+  if (fN === 0) return new Uint8Array(fgMask);
+  const fgLab: [number, number, number] = [fL / fN, fA / fN, fB / fN];
+
+  // Candidate background-colored pixels strictly inside the top collar/neck zone
+  const topY0 = Math.max(0, minY);
+  const topY1 = Math.min(height - 1, Math.floor(minY + bh * 0.28));
+  const neckX0 = Math.max(0, Math.floor(minX + bw * 0.18));
+  const neckX1 = Math.min(width - 1, Math.ceil(minX + bw * 0.82));
+
+  const candidate = new Uint8Array(count);
+  for (let y = topY0; y <= topY1; y++) {
+    for (let x = neckX0; x <= neckX1; x++) {
+      const idx = y * width + x;
+      if (fgMask[idx] === 0) continue;
+      const o = idx * 4;
+      const lab = rgbToLab(rgba[o], rgba[o + 1], rgba[o + 2]);
+      let distBg = Infinity;
+      for (const seed of bgSeeds) {
+        const d = deltaE76(lab, seed);
+        if (d < distBg) distBg = d;
+      }
+      const distFg = deltaE76(lab, fgLab);
+      if (distBg < 13 && distBg * 2.1 < distFg) {
+        candidate[idx] = 1;
+      }
+    }
+  }
+
+  // Only erase connected candidate clusters touching/near existing background (<= 3px) and < 6% garment
+  const out = new Uint8Array(fgMask);
+  const visited = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+  const maxPocketArea = fgTotal * 0.06;
+
+  for (let y = topY0; y <= topY1; y++) {
+    for (let x = neckX0; x <= neckX1; x++) {
+      const start = y * width + x;
+      if (candidate[start] === 0 || visited[start] !== 0) continue;
+
+      const members: number[] = [];
+      let nearOuterBg = false;
+      let head = 0;
+      let tail = 0;
+      visited[start] = 1;
+      queue[tail++] = start;
+
+      while (head < tail) {
+        const curr = queue[head++];
+        members.push(curr);
+        const cx = curr % width;
+        const cy = (curr - cx) / width;
+
+        if (!nearOuterBg) {
+          for (let ky = -3; ky <= 3 && !nearOuterBg; ky++) {
+            for (let kx = -3; kx <= 3; kx++) {
+              const nx = cx + kx;
+              const ny = cy + ky;
+              if (nx < 0 || ny < 0 || nx >= width || ny >= height || fgMask[ny * width + nx] === 0) {
+                nearOuterBg = true;
+                break;
+              }
+            }
+          }
+        }
+
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + dx[d];
+          const ny = cy + dy[d];
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const nIdx = ny * width + nx;
+          if (candidate[nIdx] === 1 && visited[nIdx] === 0) {
+            visited[nIdx] = 1;
+            queue[tail++] = nIdx;
+          }
+        }
+      }
+
+      if (nearOuterBg && members.length <= maxPocketArea) {
+        for (let k = 0; k < members.length; k++) {
+          out[members[k]] = 0;
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Edge-Aware Guided Filter (Kaiming He, O(N) box filter):
+ * Bám sắc lẹm theo cạnh RGB thật trong vùng biên chuyển tiếp, không chạm vùng thân đục (255) hay nền (0).
+ */
+export function guidedFilterAlpha(
+  rgba: Uint8ClampedArray,
+  alphaMask: Uint8Array,
+  width: number,
+  height: number,
+  options?: { radius?: number; eps?: number }
+): Uint8Array {
+  const count = width * height;
+  if (rgba.length !== count * 4 || alphaMask.length !== count) {
+    return new Uint8Array(alphaMask);
+  }
+  const radius = clamp(Math.round(options?.radius ?? 3), 1, 10);
+  const eps = Math.max(0.0001, options?.eps ?? 0.004);
+
+  const I = new Float32Array(count);
+  const p = new Float32Array(count);
+  const II = new Float32Array(count);
+  const Ip = new Float32Array(count);
+  const fgBin = new Uint8Array(count);
+  const bgBin = new Uint8Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const o = i * 4;
+    const lum = (0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2]) / 255;
+    const pv = alphaMask[i] / 255;
+    I[i] = lum;
+    p[i] = pv;
+    II[i] = lum * lum;
+    Ip[i] = lum * pv;
+    fgBin[i] = alphaMask[i] >= 240 ? 1 : 0;
+    bgBin[i] = alphaMask[i] <= 10 ? 1 : 0;
+  }
+
+  const meanI = boxMeanFloat(I, width, height, radius);
+  const meanP = boxMeanFloat(p, width, height, radius);
+  const corrI = boxMeanFloat(II, width, height, radius);
+  const corrIP = boxMeanFloat(Ip, width, height, radius);
+
+  const a = new Float32Array(count);
+  const b = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const varI = Math.max(0, corrI[i] - meanI[i] * meanI[i]);
+    const covIP = corrIP[i] - meanI[i] * meanP[i];
+    const ai = covIP / (varI + eps);
+    a[i] = ai;
+    b[i] = meanP[i] - ai * meanI[i];
+  }
+
+  const meanA = boxMeanFloat(a, width, height, radius);
+  const meanB = boxMeanFloat(b, width, height, radius);
+
+  const sureFg = erodeBinarySeparable(fgBin, width, height, radius + 1);
+  const sureBg = erodeBinarySeparable(bgBin, width, height, radius + 1);
+
+  const out = new Uint8Array(alphaMask);
+  for (let i = 0; i < count; i++) {
+    if (sureFg[i] > 0) {
+      out[i] = 255;
+    } else if (sureBg[i] > 0) {
+      out[i] = 0;
+    } else {
+      const q = clamp(meanA[i] * I[i] + meanB[i], 0, 1);
+      out[i] = Math.round(q * 255);
+    }
+  }
+  return out;
+}
+
+/**
+ * Khử viền màu nền trắng/xám (Foreground Color Decontamination chuẩn Photoshop):
+ * Kéo màu vải thật từ lõi áo ra viền bán trong suốt, xóa sạch viền trắng răng cưa quanh áo tối.
+ */
+export function decontaminateGarmentEdges(
+  sourceRgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): { rgba: Uint8ClampedArray; fgMask: Uint8Array } {
+  const count = width * height;
+  if (sourceRgba.length !== count * 4 || fgMask.length !== count) {
+    return { rgba: new Uint8ClampedArray(sourceRgba), fgMask: new Uint8Array(fgMask) };
+  }
+
+  const outRgba = new Uint8ClampedArray(sourceRgba);
+  const outFg = new Uint8Array(fgMask);
+
+  const bgSamples: [number, number, number][] = [];
+  const stride = Math.max(1, Math.floor((width + height) / 140));
+  for (let y = 0; y < height; y += stride) {
+    for (let x = 0; x < width; x += stride) {
+      const idx = y * width + x;
+      if (fgMask[idx] === 0) {
+        const o = idx * 4;
+        bgSamples.push(rgbToLab(sourceRgba[o], sourceRgba[o + 1], sourceRgba[o + 2]));
+      }
+    }
+  }
+  if (bgSamples.length === 0) {
+    return { rgba: outRgba, fgMask: outFg };
+  }
+  const bgSeeds = clusterLabSamples(bgSamples, 4);
+
+  const solidBin = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    solidBin[i] = fgMask[i] >= 240 ? 1 : 0;
+  }
+  const sureFg = erodeBinarySeparable(solidBin, width, height, 2);
+
+  // Multi-source 4-connected BFS outward (up to 5px) from pure interior pixels
+  const nearestFgIdx = new Int32Array(count).fill(-1);
+  const distSteps = new Int16Array(count).fill(-1);
+  const queue = new Int32Array(count);
+  let head = 0;
+  let tail = 0;
+
+  for (let i = 0; i < count; i++) {
+    if (sureFg[i] > 0) {
+      nearestFgIdx[i] = i;
+      distSteps[i] = 0;
+      queue[tail++] = i;
+    }
+  }
+  if (tail === 0) return { rgba: outRgba, fgMask: outFg };
+
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+  const maxSteps = 5;
+
+  while (head < tail) {
+    const curr = queue[head++];
+    const d = distSteps[curr];
+    if (d >= maxSteps) continue;
+    const srcIdx = nearestFgIdx[curr];
+    const cx = curr % width;
+    const cy = (curr - cx) / width;
+
+    for (let k = 0; k < 4; k++) {
+      const nx = cx + dx[k];
+      const ny = cy + dy[k];
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const nIdx = ny * width + nx;
+      if (fgMask[nIdx] === 0 || distSteps[nIdx] >= 0) continue;
+      nearestFgIdx[nIdx] = srcIdx;
+      distSteps[nIdx] = d + 1;
+      queue[tail++] = nIdx;
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const a = fgMask[i];
+    if (a === 0 || sureFg[i] > 0) continue;
+    const nearIdx = nearestFgIdx[i];
+    if (nearIdx < 0) continue;
+
+    const o = i * 4;
+    const no = nearIdx * 4;
+    const pxLab = rgbToLab(sourceRgba[o], sourceRgba[o + 1], sourceRgba[o + 2]);
+    const nearLab = rgbToLab(sourceRgba[no], sourceRgba[no + 1], sourceRgba[no + 2]);
+
+    let distBg = Infinity;
+    for (const seed of bgSeeds) {
+      const d = deltaE76(pxLab, seed);
+      if (d < distBg) distBg = d;
+    }
+    const distNear = deltaE76(pxLab, nearLab);
+
+    // Trim faint stray halo fringe strictly matching outer background
+    if (a < 165 && distBg < 15 && distBg * 1.45 < distNear) {
+      outFg[i] = 0;
+      continue;
+    }
+
+    // Decontaminate background color spill with pure interior fabric color
+    const hasSpill = distBg < 20 && distNear > 18 && distBg * 1.2 < distNear;
+    if (a < 245 || hasSpill) {
+      const w = a < 200 ? 1.0 : hasSpill ? 0.85 : clamp((248 - a) / 48, 0.55, 1.0);
+      outRgba[o] = clampByte(sourceRgba[o] * (1 - w) + sourceRgba[no] * w);
+      outRgba[o + 1] = clampByte(sourceRgba[o + 1] * (1 - w) + sourceRgba[no + 1] * w);
+      outRgba[o + 2] = clampByte(sourceRgba[o + 2] * (1 - w) + sourceRgba[no + 2] * w);
+    }
+  }
+
+  return { rgba: outRgba, fgMask: outFg };
 }
 
 function erodeBinarySeparable(
