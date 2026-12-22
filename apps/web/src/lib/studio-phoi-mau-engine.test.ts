@@ -38,12 +38,14 @@ import {
   filterAndSanitizeGarmentPartDetections,
   fuseSemanticAndMatteMask,
   GARMENT_PART_DINO_PROMPT,
+  GARMENT_PART_DINO_QUERIES,
   isHumanExcludeLabel,
   isRmbgMatteReliable,
   logitsToSoftAlphaMask,
   matteTensorToAlphaMask,
   resolveMatteFallbackOrder,
   resolveMatteInputName,
+  scalePartDetectionBoxes,
   selectBestSamCandidateMask,
   selectBestSamCandidateMaskForBox,
 } from "./garment-ai-segmenter";
@@ -1702,9 +1704,30 @@ test("matteTensorToAlphaMask applies stable sigmoid to raw BiRefNet logits and s
   assert.equal(fused[0], 0, "Background corner must be 0 transparent");
 });
 
-test("Grounding DINO part label classifier & prompt format handle collar, cuff, logo, tag and reject noise", () => {
+test("Grounding DINO part label classifier & single-phrase queries prevent ONNX multi-phrase label collapse", () => {
   assert.ok(GARMENT_PART_DINO_PROMPT.endsWith("."), "Grounding DINO prompt must end with a dot");
   assert.equal(GARMENT_PART_DINO_PROMPT, GARMENT_PART_DINO_PROMPT.toLowerCase());
+  assert.deepEqual(
+    GARMENT_PART_DINO_QUERIES.map((q) => q.role),
+    ["collar", "cuff", "logo", "tag"]
+  );
+  for (const q of GARMENT_PART_DINO_QUERIES) {
+    assert.ok(q.prompt.endsWith("."), `Single query "${q.prompt}" must end with a dot`);
+    assert.equal(q.prompt.split(".").length, 2, `Single query "${q.prompt}" must contain exactly 1 phrase`);
+    assert.equal(classifyDetectedPartLabel(q.label), q.role);
+  }
+
+  const scaled = scalePartDetectionBoxes(
+    [{ score: 0.68, label: "ignored", box: { xmin: 100, ymin: 50, xmax: 200, ymax: 150 } }],
+    400,
+    500,
+    800,
+    1000,
+    "chest logo"
+  );
+  assert.equal(scaled.length, 1);
+  assert.equal(scaled[0].label, "chest logo");
+  assert.deepEqual(scaled[0].box, { xmin: 200, ymin: 100, xmax: 400, ymax: 300 });
 
   assert.equal(classifyDetectedPartLabel("polo collar"), "collar");
   assert.equal(classifyDetectedPartLabel("shirt collar"), "collar");
@@ -1741,10 +1764,14 @@ test("filterAndSanitizeGarmentPartDetections keeps valid collar/cuff/logo/tag, b
       // Valid left & right sleeve cuffs
       { label: "sleeve cuff", score: 0.61, box: { xmin: 15, ymin: 42, xmax: 26, ymax: 56 } },
       { label: "sleeve cuff", score: 0.58, box: { xmin: 74, ymin: 42, xmax: 85, ymax: 56 } },
+      // False sleeve cuff on chest pocket in the interior torso (must be rejected)
+      { label: "sleeve cuff", score: 0.69, box: { xmin: 52, ymin: 34, xmax: 64, ymax: 48 } },
       // Valid chest logo
       { label: "chest logo", score: 0.65, box: { xmin: 56, ymin: 36, xmax: 68, ymax: 48 } },
-      // Valid neck label inside collar
+      // Valid compact neck label inside collar
       { label: "neck label", score: 0.55, box: { xmin: 44, ymin: 14, xmax: 56, ymax: 22 } },
+      // False giant neck label covering the whole collar (must be rejected by compact tag maxAreaRatio)
+      { label: "neck label", score: 0.78, box: { xmin: 34, ymin: 10, xmax: 66, ymax: 32 } },
       // Background noise box outside fgMask (must be rejected)
       { label: "brand logo", score: 0.88, box: { xmin: 0, ymin: 0, xmax: 12, ymax: 12 } },
       // Collar falsely placed at bottom hem (must be rejected anatomically)
