@@ -545,12 +545,15 @@ export function extractSamPromptsFromSemanticMask(
 
   const targetRadius = (innerR + outerR) * 0.5;
   const stride = maxDim > 220 ? 2 : 1;
+  const neckSafeY = minY - Math.max(6, Math.round(bh * 0.04));
 
   for (let y = 0; y < height; y += stride) {
     for (let x = 0; x < width; x += stride) {
       const idx = y * width + x;
       if (outerDilated[idx] < 128 || innerDilated[idx] >= 128) continue;
       if (dominant[idx] >= 128 || semanticMask[idx] >= 128) continue;
+      // Never place an auto negative point inside the concave U-neck pocket below shoulder tops
+      if (y < cy && Math.abs(x - cx) < bw * 0.3 && y > neckSafeY) continue;
 
       const angle = Math.atan2(y - cy, x - cx); // -PI .. PI
       const normAngle = angle + Math.PI; // 0 .. 2PI
@@ -578,7 +581,14 @@ export function extractSamPromptsFromSemanticMask(
     nx = clamp(nx, 0, width - 1);
     ny = clamp(ny, 0, height - 1);
     const nIdx = ny * width + nx;
-    if (outerDilated[nIdx] < 128 || innerDilated[nIdx] >= 128 || dominant[nIdx] >= 128 || semanticMask[nIdx] >= 128) {
+    const inConcaveNeck = ny < cy && Math.abs(nx - cx) < bw * 0.3 && ny > neckSafeY;
+    if (
+      inConcaveNeck ||
+      outerDilated[nIdx] < 128 ||
+      innerDilated[nIdx] >= 128 ||
+      dominant[nIdx] >= 128 ||
+      semanticMask[nIdx] >= 128
+    ) {
       nx = sc.bestX;
       ny = sc.bestY;
     }
@@ -651,6 +661,8 @@ export function selectBestSamCandidateMask(
     excludeMask?: Uint8Array | null;
     fgMask?: Uint8Array | null;
     maxPartRatio?: number;
+    userNegativePoints?: SamPromptPoint[];
+    hasUserPoints?: boolean;
   }
 ): number {
   const n = candidateLogits.length;
@@ -660,6 +672,8 @@ export function selectBestSamCandidateMask(
   if (options.mode === "object") {
     const guide = options.guideMask;
     const exclude = options.excludeMask;
+    const userNeg = options.userNegativePoints ?? [];
+    const hasUserPoints = Boolean(options.hasUserPoints) || userNeg.length > 0;
     if (guide && guide.length === count) {
       let guideArea = 0;
       for (let i = 0; i < count; i++) {
@@ -684,9 +698,19 @@ export function selectBestSamCandidateMask(
           const excludeLeak = interExclude / Math.max(1, candArea);
           const samIou = clamp(Number(iouScores[k] ?? 0), 0, 1);
 
-          let score = dice * 0.65 + samIou * 0.25 - excludeLeak * 0.55;
+          let violatedNeg = 0;
+          for (const pt of userNeg) {
+            if (pt.label !== 0) continue;
+            const px = clamp(Math.round(pt.x), 0, width - 1);
+            const py = clamp(Math.round(pt.y), 0, height - 1);
+            if (logits[py * width + px] > 0) violatedNeg++;
+          }
+
+          let score = hasUserPoints
+            ? dice * 0.35 + samIou * 0.45 - excludeLeak * 0.45 - violatedNeg * 0.55
+            : dice * 0.65 + samIou * 0.25 - excludeLeak * 0.55;
           if (candArea > guideArea * 1.45) score -= 0.45;
-          if (candArea < guideArea * 0.35) score -= 0.45;
+          if (!hasUserPoints && candArea < guideArea * 0.35) score -= 0.45;
 
           if (score > bestScore) {
             bestScore = score;
@@ -1103,20 +1127,22 @@ async function runSingleObjectSamRefine(
     return { mask: new Uint8Array(semanticMask), autoPoints, ok: false };
   }
 
+  const userNeg = userPoints.filter((p) => p.label === 0);
+  const hasUserPos = userPoints.some((p) => p.label === 1);
   const bestIdx = selectBestSamCandidateMask(candidateLogits, iouScores, width, height, {
     mode: "object",
     guideMask: semanticMask,
     excludeMask,
+    userNegativePoints: userNeg,
+    hasUserPoints: userPoints.length > 0,
   });
 
-  const userNeg = userPoints.filter((p) => p.label === 0);
-  const hasUserPos = userPoints.some((p) => p.label === 1);
   const alphaMask = logitsToSoftAlphaMask(candidateLogits[bestIdx], width, height, {
     excludeMask,
     userNegativePoints: userNeg,
   });
 
-  // Sanity guard: fall back if SAM collapsed (<2%) or drifted (<40% overlap) without user (+)
+  // Sanity guard: fall back if SAM collapsed (<2%) or drifted (<40% overlap) without user overrides
   const covPct = computeMaskCoveragePct(alphaMask);
   let semCount = 0;
   let interCount = 0;
@@ -1127,7 +1153,7 @@ async function runSingleObjectSamRefine(
     }
   }
   const overlapRatio = semCount > 0 ? interCount / semCount : 0;
-  if (covPct < 2 || (!hasUserPos && overlapRatio < 0.4)) {
+  if (covPct < 2 || (!hasUserPos && userNeg.length === 0 && overlapRatio < 0.4)) {
     return { mask: new Uint8Array(semanticMask), autoPoints, ok: false };
   }
 

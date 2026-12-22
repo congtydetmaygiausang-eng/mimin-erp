@@ -666,3 +666,141 @@ test("autoDetectGarmentLayers classifies centered hangtag dangling from collar a
   const logoIdx = layers.indexOf(logoLayer);
   assert.equal(layerMap[32 * width + 50], logoIdx, "Expected center hangtag pixel to belong to locked logo layer");
 });
+
+test("autoDetectGarmentLayers preserves 2px double stripes, unlocked front collar, locked hangtag, and absorbs pale shadows", () => {
+  const width = 120;
+  const height = 120;
+  const rgba = makeSolidBuffer(width, height, [210, 212, 216]);
+  const fg = new Uint8Array(width * height);
+
+  // White shirt silhouette (x: 15..105, y: 12..108)
+  paintRect(rgba, width, 15, 12, 105, 108, [245, 246, 248]);
+  for (let y = 12; y < 108; y++) {
+    for (let x = 15; x < 105; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+
+  // Pale gray shadow fold on lower torso — should absorb into body (layer 0)
+  paintRect(rgba, width, 35, 72, 85, 92, [218, 220, 224]);
+
+  // White inner back-neck strip above front collar (y: 12..17, x: 42..78) already white
+  // Curved dark charcoal front collar (y: 17..23, x: 38..82)
+  paintRect(rgba, width, 38, 17, 82, 23, [48, 52, 58]);
+
+  // Two 2px-wide charcoal double stripes on left and right shoulders
+  const stripeRects: [number, number, number, number][] = [
+    [16, 18, 18, 50],
+    [20, 18, 22, 50],
+    [98, 18, 100, 50],
+    [102, 18, 104, 50],
+  ];
+  for (const [x0, y0, x1, y1] of stripeRects) {
+    paintRect(rgba, width, x0, y0, x1, y1, [52, 56, 62]);
+  }
+
+  // Narrow dark hangtag dangling below collar (x: 54..66, y: 25..52)
+  paintRect(rgba, width, 54, 25, 66, 52, [45, 50, 55]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 4,
+    subjectMode: "upper",
+  });
+
+  const collarLayer = layers.find((l) => l.role === "collar");
+  const stripeLayer = layers.find((l) => l.role === "stripe");
+  const logoLayer = layers.find((l) => l.role === "logo");
+
+  assert.ok(collarLayer, `Expected unlocked Bo cổ layer, got layers: ${layers.map((l) => l.name).join(", ")}`);
+  assert.equal(collarLayer.locked, false, "Collar layer must be unlocked for recoloring");
+  assert.equal(layerMap[20 * width + 60], layers.indexOf(collarLayer), "Front collar center must belong to Bo cổ");
+
+  assert.ok(stripeLayer, `Expected Sọc vai / Tay layer, got layers: ${layers.map((l) => l.name).join(", ")}`);
+  assert.equal(stripeLayer.locked, false);
+  const stripeIdx = layers.indexOf(stripeLayer);
+  let stripeTotal = 0;
+  let stripeKept = 0;
+  for (const [x0, y0, x1, y1] of stripeRects) {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        stripeTotal++;
+        if (layerMap[y * width + x] === stripeIdx) stripeKept++;
+      }
+    }
+  }
+  assert.ok(
+    stripeKept / stripeTotal >= 0.8,
+    `Expected >=80% of 2px shoulder stripes kept, got ${((stripeKept / stripeTotal) * 100).toFixed(1)}%`
+  );
+
+  assert.ok(logoLayer, "Expected dangling hangtag separated into logo layer");
+  assert.equal(logoLayer.locked, true, "Hangtag layer must be auto-LOCKED");
+  assert.equal(layerMap[40 * width + 60], layers.indexOf(logoLayer), "Hangtag pixel must belong to locked logo layer");
+
+  // Pale shadow fold pixel must remain inside Body (layer 0)
+  assert.equal(layerMap[82 * width + 60], 0, "Pale white-shirt shadow fold must stay in body layer");
+});
+
+test("extractSamPromptsFromSemanticMask keeps North auto negative points outside concave U-neck dip", () => {
+  const width = 100;
+  const height = 100;
+  const semantic = new Uint8Array(width * height);
+
+  // Shirt block (15..85, 15..85) with U-shaped concave neck dip carved out (x: 38..62, y: 15..26)
+  for (let y = 15; y <= 85; y++) {
+    for (let x = 15; x <= 85; x++) {
+      if (y <= 26 && x >= 38 && x <= 62) continue;
+      semantic[y * width + x] = 255;
+    }
+  }
+
+  const pts = extractSamPromptsFromSemanticMask(semantic, null, width, height);
+  const neg = pts.filter((p) => p.label === 0);
+  assert.ok(neg.length >= 4, `Expected >=4 negative points, got ${neg.length}`);
+
+  for (const p of neg) {
+    const insideNeckPocket = p.x >= 35 && p.x <= 65 && p.y >= 12 && p.y <= 30;
+    assert.equal(
+      insideNeckPocket,
+      false,
+      `Negative point (${p.x}, ${p.y}) must NOT land inside concave U-neck dip`
+    );
+  }
+});
+
+test("selectBestSamCandidateMask obeys userNegativePoints over old guideMask", () => {
+  const width = 50;
+  const height = 50;
+  const count = width * height;
+  const guide = new Uint8Array(count);
+  for (let y = 8; y < 42; y++) {
+    for (let x = 8; x < 42; x++) {
+      guide[y * width + x] = 255;
+    }
+  }
+
+  // Candidate 0 excludes clicked region around (15, 20) with slightly lower raw IoU (0.86)
+  const c0 = new Float32Array(count).fill(-3);
+  for (let y = 8; y < 42; y++) {
+    for (let x = 8; x < 42; x++) {
+      if (x >= 10 && x <= 20 && y >= 15 && y <= 25) continue;
+      c0[y * width + x] = 3;
+    }
+  }
+
+  // Candidate 1 matches old guideMask identically (includes (15, 20)) with higher raw IoU (0.92)
+  const c1 = new Float32Array(count).fill(-3);
+  for (let y = 8; y < 42; y++) {
+    for (let x = 8; x < 42; x++) {
+      c1[y * width + x] = 3;
+    }
+  }
+
+  const chosen = selectBestSamCandidateMask([c0, c1], [0.86, 0.92], width, height, {
+    mode: "object",
+    guideMask: guide,
+    hasUserPoints: true,
+    userNegativePoints: [{ x: 15, y: 20, label: 0, source: "user" }],
+  });
+  assert.equal(chosen, 0, "Expected candidate 0 (obeying user negative point) to beat old guideMask candidate 1");
+});
