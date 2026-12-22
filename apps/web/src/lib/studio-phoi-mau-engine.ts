@@ -75,6 +75,117 @@ export interface SnapMaskEdgesOptions {
   minBgContrast?: number;
 }
 
+export interface NormalizedCropRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  shouldCrop: boolean;
+}
+
+/**
+ * Tính khung cắt HD sát quanh chủ thể áo/quần (+ padRatio viền an toàn)
+ * để khi crop từ ảnh gốc 2048px -> 960px, chiếc áo có độ phân giải nét gấp 6–12x.
+ */
+export function computeGarmentCropBox(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  padRatio = 0.06
+): NormalizedCropRect {
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      if (mask[rowOff + x] >= 128) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY || width <= 0 || height <= 0) {
+    return { x0: 0, y0: 0, x1: 1, y1: 1, shouldCrop: false };
+  }
+
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  const shouldCrop = bw / width < 0.78 || bh / height < 0.78;
+  const padX = Math.max(8, Math.round(bw * padRatio));
+  const padY = Math.max(8, Math.round(bh * padRatio));
+
+  const cx0 = clamp(minX - padX, 0, width);
+  const cy0 = clamp(minY - padY, 0, height);
+  const cx1 = clamp(maxX + 1 + padX, cx0 + 1, width);
+  const cy1 = clamp(maxY + 1 + padY, cy0 + 1, height);
+
+  return {
+    x0: cx0 / width,
+    y0: cy0 / height,
+    x1: cx1 / width,
+    y1: cy1 / height,
+    shouldCrop,
+  };
+}
+
+/**
+ * Cắt & phóng nội suy song tuyến mặt nạ từ khung toàn cảnh về đúng khung HD áo/quần.
+ */
+export function cropAndResampleMask(
+  srcMask: Uint8Array,
+  srcWidth: number,
+  srcHeight: number,
+  crop: NormalizedCropRect,
+  targetWidth: number,
+  targetHeight: number,
+  binarize = true
+): Uint8Array {
+  const out = new Uint8Array(targetWidth * targetHeight);
+  if (srcWidth <= 0 || srcHeight <= 0 || srcMask.length !== srcWidth * srcHeight) {
+    return out;
+  }
+
+  const cx0 = crop.x0 * srcWidth;
+  const cy0 = crop.y0 * srcHeight;
+  const cw = Math.max(1, (crop.x1 - crop.x0) * srcWidth);
+  const ch = Math.max(1, (crop.y1 - crop.y0) * srcHeight);
+
+  for (let y = 0; y < targetHeight; y++) {
+    const sy = cy0 + ((y + 0.5) * ch) / targetHeight - 0.5;
+    const y0 = Math.max(0, Math.min(srcHeight - 1, Math.floor(sy)));
+    const y1 = Math.max(0, Math.min(srcHeight - 1, y0 + 1));
+    const fy = Math.max(0, sy - y0);
+
+    for (let x = 0; x < targetWidth; x++) {
+      const sx = cx0 + ((x + 0.5) * cw) / targetWidth - 0.5;
+      const x0 = Math.max(0, Math.min(srcWidth - 1, Math.floor(sx)));
+      const x1 = Math.max(0, Math.min(srcWidth - 1, x0 + 1));
+      const fx = Math.max(0, sx - x0);
+
+      const v00 = srcMask[y0 * srcWidth + x0];
+      const v10 = srcMask[y0 * srcWidth + x1];
+      const v01 = srcMask[y1 * srcWidth + x0];
+      const v11 = srcMask[y1 * srcWidth + x1];
+
+      const top = v00 * (1 - fx) + v10 * fx;
+      const bot = v01 * (1 - fx) + v11 * fx;
+      const val = top * (1 - fy) + bot * fy;
+      out[y * targetWidth + x] = binarize
+        ? val >= 128
+          ? 255
+          : 0
+        : clampByte(val);
+    }
+  }
+  return out;
+}
+
 export interface RecolorOptions {
   shadingStrength?: number;
   weave?: FabricWeaveType;
@@ -1561,9 +1672,9 @@ export function autoDetectGarmentLayers(
     if (
       activeCentroids.length > 0 &&
       isLightNeutralBody &&
-      item.c[0] >= bodyL - 22 &&
-      Math.hypot(item.c[1], item.c[2]) < 10 &&
-      deltaE76(item.c, mainBodyCenter) < 24
+      item.c[0] >= bodyL - 14 &&
+      Math.hypot(item.c[1], item.c[2]) < 8 &&
+      deltaE76(item.c, mainBodyCenter) < 16
     ) {
       continue;
     }

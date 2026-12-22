@@ -1162,12 +1162,33 @@ function extractRmbgAlpha(
   return null;
 }
 
+/**
+ * Chạy trực tiếp RMBG-1.4 (1024px) trên ảnh áo đã crop HD để đạt viền sắc nét tối đa.
+ */
+export async function runRmbgMatteOnImage(
+  imageDataUrl: string,
+  targetWidth: number,
+  targetHeight: number,
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<Uint8Array | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const rmbgSeg = await getOrInitRmbgSegmenter(onProgress);
+    onProgress?.(96, "Đang tách viền HD 1024px trên khung áo...");
+    const rmbgOut = await rmbgSeg(imageDataUrl);
+    return extractRmbgAlpha(rmbgOut, targetWidth, targetHeight);
+  } catch (err: unknown) {
+    console.warn("[StudioPhoiMau] RMBG-1.4 unavailable, using SegFormer + edge snap:", err);
+    return null;
+  }
+}
+
 export async function segmentGarmentWithAI(
   imageDataUrl: string,
   targetWidth: number,
   targetHeight: number,
   onProgress?: (pct: number, statusText: string) => void,
-  options?: { useHighResMatte?: boolean; eagerSam?: boolean }
+  options?: { useHighResMatte?: boolean; eagerSam?: boolean; skipRmbg?: boolean }
 ): Promise<GarmentAiParseResult> {
   if (typeof window === "undefined") {
     throw new Error("AI segmenter chỉ chạy trên trình duyệt.");
@@ -1215,15 +1236,13 @@ export async function segmentGarmentWithAI(
   }
 
   let rmbgAlphaMask: Uint8Array | null = null;
-  if (options?.useHighResMatte !== false) {
-    try {
-      const rmbgSeg = await getOrInitRmbgSegmenter(onProgress);
-      onProgress?.(96, "Đang hợp nhất viền sắc nét RMBG 1.4 (cổng chặt 2px)...");
-      const rmbgOut = await rmbgSeg(imageDataUrl);
-      rmbgAlphaMask = extractRmbgAlpha(rmbgOut, targetWidth, targetHeight);
-    } catch (err: unknown) {
-      console.warn("[StudioPhoiMau] RMBG-1.4 unavailable, using SegFormer + edge snap:", err);
-    }
+  if (options?.useHighResMatte !== false && !options?.skipRmbg) {
+    rmbgAlphaMask = await runRmbgMatteOnImage(
+      imageDataUrl,
+      targetWidth,
+      targetHeight,
+      onProgress
+    );
   }
 
   let samSession: SamEncodedSession | null = null;
