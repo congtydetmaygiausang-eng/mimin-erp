@@ -60,16 +60,19 @@ import {
   refineBackgroundFlood,
   refineGarmentSubjectMask,
   removeBackgroundSmart,
+  shouldBlockAccidentalBodyOverwrite,
   snapMaskToImageEdges,
   type ColorwaySlot,
   type FabricWeaveType,
   type GarmentLayer,
 } from "@/lib/studio-phoi-mau-engine";
 import {
-  composeSubjectMaskFromAI,
+  composeSubjectMaskWithSam,
   segmentGarmentWithAI,
+  segmentPartWithSam,
   type GarmentAiParseResult,
   type GarmentSubjectMode,
+  type SamPromptPoint,
 } from "@/lib/garment-ai-segmenter";
 import {
   StudioCanvasEditor,
@@ -84,6 +87,7 @@ interface SnapshotState {
   fgMask: Uint8Array;
   layerMap: Int16Array;
   layers: GarmentLayer[];
+  userSamPoints: SamPromptPoint[];
 }
 
 interface SavedTemplateMeta {
@@ -269,6 +273,9 @@ export default function StudioPhoiMauPage() {
   const [activeTool, setActiveTool] = useState<StudioToolMode>("wand");
   const [wandTolerance, setWandTolerance] = useState(18);
   const [wandContiguous, setWandContiguous] = useState(true);
+  const [useSamWand, setUseSamWand] = useState(true);
+  const [samBusy, setSamBusy] = useState(false);
+  const [userSamPoints, setUserSamPoints] = useState<SamPromptPoint[]>([]);
   const [brushRadius, setBrushRadius] = useState(14);
   const [showOriginal, setShowOriginal] = useState(false);
   const [showLayerOutline, setShowLayerOutline] = useState(false);
@@ -368,22 +375,29 @@ export default function StudioPhoiMauPage() {
         fgMask: new Uint8Array(fgMask),
         layerMap: new Int16Array(layerMap),
         layers: layers.map((l) => ({ ...l })),
+        userSamPoints: userSamPoints.map((p) => ({ ...p })),
       },
     ]);
     setRedoStack([]);
-  }, [fgMask, layerMap, layers]);
+  }, [fgMask, layerMap, layers, userSamPoints]);
 
   const handleUndo = () => {
     if (undoStack.length === 0 || !fgMask || !layerMap) return;
     const prev = undoStack[undoStack.length - 1];
     setRedoStack((r) => [
       ...r,
-      { fgMask: new Uint8Array(fgMask), layerMap: new Int16Array(layerMap), layers: layers.map((l) => ({ ...l })) },
+      {
+        fgMask: new Uint8Array(fgMask),
+        layerMap: new Int16Array(layerMap),
+        layers: layers.map((l) => ({ ...l })),
+        userSamPoints: userSamPoints.map((p) => ({ ...p })),
+      },
     ]);
     setUndoStack((u) => u.slice(0, -1));
     setFgMask(prev.fgMask);
     setLayerMap(prev.layerMap);
     setLayers(prev.layers);
+    setUserSamPoints(prev.userSamPoints ?? []);
   };
 
   const handleRedo = () => {
@@ -391,12 +405,18 @@ export default function StudioPhoiMauPage() {
     const next = redoStack[redoStack.length - 1];
     setUndoStack((u) => [
       ...u,
-      { fgMask: new Uint8Array(fgMask), layerMap: new Int16Array(layerMap), layers: layers.map((l) => ({ ...l })) },
+      {
+        fgMask: new Uint8Array(fgMask),
+        layerMap: new Int16Array(layerMap),
+        layers: layers.map((l) => ({ ...l })),
+        userSamPoints: userSamPoints.map((p) => ({ ...p })),
+      },
     ]);
     setRedoStack((r) => r.slice(0, -1));
     setFgMask(next.fgMask);
     setLayerMap(next.layerMap);
     setLayers(next.layers);
+    setUserSamPoints(next.userSamPoints ?? []);
   };
 
   const applySubjectMaskAndLayers = useCallback(
@@ -434,6 +454,7 @@ export default function StudioPhoiMauPage() {
       setLayerMap(nextMap);
       setLayers(detected);
       setActiveLayerIndex(0);
+      setUserSamPoints([]);
       setUndoStack([]);
       setRedoStack([]);
     },
@@ -477,7 +498,7 @@ export default function StudioPhoiMauPage() {
             setAiParseResult(parsed);
           }
 
-          const composed = composeSubjectMaskFromAI(parsed, opts.mode);
+          const composed = await composeSubjectMaskWithSam(parsed, opts.mode, []);
           if (composed.coveragePct >= 2) {
             applySubjectMaskAndLayers(
               rgba,
@@ -488,7 +509,7 @@ export default function StudioPhoiMauPage() {
               opts.clusters,
               { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
               true,
-              composed.usedHighResMatte
+              composed.usedSam
             );
             const labelText =
               opts.mode === "both"
@@ -503,8 +524,8 @@ export default function StudioPhoiMauPage() {
             setAiStatus({
               state: "ready",
               progress: 100,
-              message: composed.usedHighResMatte
-                ? `AI SegFormer + RMBG 1.4 · Viền sắc nét: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
+              message: composed.usedSam
+                ? `AI SegFormer + SlimSAM (Meta SAM) · Cắt đúng vật thể: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
                 : `AI SegFormer + Cắt bóng biên: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
             });
             return;
@@ -617,29 +638,34 @@ export default function StudioPhoiMauPage() {
     setSubjectMode(nextMode);
     if (!sourceRgba || imgSize.width === 0 || !removeBgEnabled) return;
     if (useAiSubject && aiParseResult && aiParseResult.width === imgSize.width && aiParseResult.height === imgSize.height) {
-      const composed = composeSubjectMaskFromAI(aiParseResult, nextMode);
-      if (composed.coveragePct >= 2) {
-        applySubjectMaskAndLayers(
-          sourceRgba,
-          imgSize.width,
-          imgSize.height,
-          composed.mask,
-          nextMode,
-          maxClusters,
-          { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
-          true,
-          composed.usedHighResMatte
-        );
-        const labelText =
-          nextMode === "both" ? "Cả bộ Áo + Quần" : nextMode === "lower" ? "Chỉ Quần" : "Chỉ Áo";
-        setAiStatus({
-          state: "ready",
-          progress: 100,
-          message: composed.usedHighResMatte
-            ? `AI SegFormer + RMBG 1.4 · Đã chuyển nhanh: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
-            : `AI SegFormer · Đã chuyển nhanh: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
-        });
-        return;
+      setSamBusy(true);
+      try {
+        const composed = await composeSubjectMaskWithSam(aiParseResult, nextMode, []);
+        if (composed.coveragePct >= 2) {
+          applySubjectMaskAndLayers(
+            sourceRgba,
+            imgSize.width,
+            imgSize.height,
+            composed.mask,
+            nextMode,
+            maxClusters,
+            { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
+            true,
+            composed.usedSam
+          );
+          const labelText =
+            nextMode === "both" ? "Cả bộ Áo + Quần" : nextMode === "lower" ? "Chỉ Quần" : "Chỉ Áo";
+          setAiStatus({
+            state: "ready",
+            progress: 100,
+            message: composed.usedSam
+              ? `AI SegFormer + SlimSAM (Meta SAM) · Đã chuyển nhanh: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
+              : `AI SegFormer · Đã chuyển nhanh: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
+          });
+          return;
+        }
+      } finally {
+        setSamBusy(false);
       }
     }
     setProcessing(true);
@@ -657,15 +683,108 @@ export default function StudioPhoiMauPage() {
     }
   };
 
+  const handleClearSamUserPoints = useCallback(async () => {
+    if (!aiParseResult || !fgMask || !layerMap || imgSize.width === 0) {
+      setUserSamPoints([]);
+      return;
+    }
+    setSamBusy(true);
+    try {
+      pushSnapshot();
+      const composed = await composeSubjectMaskWithSam(aiParseResult, subjectMode, []);
+      const nextFg: Uint8Array = refineGarmentSubjectMask(
+        composed.mask,
+        imgSize.width,
+        imgSize.height,
+        {
+          minComponentRatio: subjectMode === "both" ? 0.14 : 0.18,
+          fillMaxHoleRatio: 0.08,
+          feather: !composed.usedSam,
+          preserveSoftAlpha: composed.usedSam,
+        }
+      );
+      const nextMap: Int16Array = new Int16Array(layerMap);
+      for (let i = 0; i < nextFg.length; i++) {
+        if (nextFg[i] < 40) nextMap[i] = -1;
+        else if (nextMap[i] === -1) nextMap[i] = 0;
+      }
+      setFgMask(nextFg);
+      setLayerMap(nextMap);
+      setLayers((prev) => recountLayerPixels(nextMap, prev));
+      setUserSamPoints([]);
+      toast.success("Đã xóa điểm SAM thủ công & quay lại mặt nạ tự động.");
+    } finally {
+      setSamBusy(false);
+    }
+  }, [aiParseResult, fgMask, layerMap, imgSize.width, imgSize.height, subjectMode, pushSnapshot]);
+
   // Interactive canvas actions
   const handleCanvasClick = useCallback(
-    (x: number, y: number) => {
-      if (!sourceRgba || !fgMask || !layerMap || imgSize.width === 0) return;
+    async (x: number, y: number) => {
+      if (!sourceRgba || !fgMask || !layerMap || imgSize.width === 0 || samBusy) return;
       const { width, height } = imgSize;
+
+      if (activeTool === "sam_exclude" || activeTool === "sam_include") {
+        const isInclude = activeTool === "sam_include";
+        if (aiParseResult?.samSession) {
+          setSamBusy(true);
+          try {
+            pushSnapshot();
+            const nextPts: SamPromptPoint[] = [
+              ...userSamPoints,
+              { x, y, label: isInclude ? 1 : 0, source: "user" },
+            ];
+            const composed = await composeSubjectMaskWithSam(aiParseResult, subjectMode, nextPts);
+            const nextFg: Uint8Array = refineGarmentSubjectMask(composed.mask, width, height, {
+              minComponentRatio: 0.14,
+              fillMaxHoleRatio: 0.08,
+              feather: false,
+              preserveSoftAlpha: true,
+            });
+            const nextMap: Int16Array = new Int16Array(layerMap);
+            for (let i = 0; i < nextFg.length; i++) {
+              if (nextFg[i] < 40) nextMap[i] = -1;
+              else if (nextMap[i] === -1) nextMap[i] = 0;
+            }
+            setFgMask(nextFg);
+            setLayerMap(nextMap);
+            setLayers((prev) => recountLayerPixels(nextMap, prev));
+            setUserSamPoints(nextPts);
+            toast.success(
+              isInclude ? "SAM đã khôi phục vùng áo!" : "SAM đã cắt bỏ vùng thừa!"
+            );
+            return;
+          } finally {
+            setSamBusy(false);
+          }
+        }
+
+        // Graceful fallback when SlimSAM isn't loaded
+        pushSnapshot();
+        const nextFg: Uint8Array = refineBackgroundFlood(
+          sourceRgba,
+          fgMask,
+          width,
+          height,
+          x,
+          y,
+          isInclude ? "restore" : "erase",
+          wandTolerance
+        );
+        const nextMap: Int16Array = new Int16Array(layerMap);
+        for (let i = 0; i < nextFg.length; i++) {
+          if (nextFg[i] < 40) nextMap[i] = -1;
+          else if (nextMap[i] === -1) nextMap[i] = 0;
+        }
+        setFgMask(nextFg);
+        setLayerMap(nextMap);
+        setLayers((prev) => recountLayerPixels(nextMap, prev));
+        return;
+      }
 
       if (activeTool === "bg_erase" || activeTool === "bg_restore") {
         pushSnapshot();
-        const nextFg = refineBackgroundFlood(
+        const nextFg: Uint8Array = refineBackgroundFlood(
           sourceRgba,
           fgMask,
           width,
@@ -675,7 +794,7 @@ export default function StudioPhoiMauPage() {
           activeTool === "bg_erase" ? "erase" : "restore",
           wandTolerance
         );
-        const nextMap = new Int16Array(layerMap);
+        const nextMap: Int16Array = new Int16Array(layerMap);
         for (let i = 0; i < nextFg.length; i++) {
           if (nextFg[i] < 40) nextMap[i] = -1;
           else if (nextMap[i] === -1) nextMap[i] = 0;
@@ -688,24 +807,71 @@ export default function StudioPhoiMauPage() {
 
       if (activeTool === "wand") {
         if (activeLayerIndex < 0 || activeLayerIndex >= layers.length) return;
-        const sel = magicSelectRegion(sourceRgba, fgMask, width, height, x, y, {
-          tolerance: wandTolerance,
-          contiguous: wandContiguous,
-        });
-        let selectedCount = 0;
-        for (let i = 0; i < sel.length; i++) {
-          if (sel[i] > 0) selectedCount++;
+        const targetLayer = layers[activeLayerIndex];
+        let totalFgPixels = 0;
+        for (let i = 0; i < fgMask.length; i++) {
+          if (fgMask[i] >= 40) totalFgPixels++;
         }
+
+        const countMaskPixels = (m: Uint8Array | null): number => {
+          if (!m) return 0;
+          let cnt = 0;
+          for (let i = 0; i < m.length; i++) {
+            if (m[i] > 0) cnt++;
+          }
+          return cnt;
+        };
+
+        let sel: Uint8Array | null = null;
+        let usedSamPart = false;
+
+        if (useSamWand && wandContiguous && aiParseResult?.samSession) {
+          setSamBusy(true);
+          try {
+            const samSel = await segmentPartWithSam(aiParseResult.samSession, fgMask, x, y, {
+              maxPartRatio: targetLayer.role === "body" ? 0.98 : 0.48,
+            });
+            const samCount = countMaskPixels(samSel);
+            if (
+              samSel &&
+              samCount > 0 &&
+              !shouldBlockAccidentalBodyOverwrite(targetLayer, samCount, totalFgPixels)
+            ) {
+              sel = samSel;
+              usedSamPart = true;
+            }
+          } finally {
+            setSamBusy(false);
+          }
+        }
+
+        if (!sel) {
+          sel = magicSelectRegion(sourceRgba, fgMask, width, height, x, y, {
+            tolerance: wandTolerance,
+            contiguous: wandContiguous,
+          });
+        }
+
+        const selectedCount = countMaskPixels(sel);
         if (selectedCount === 0) {
-          toast.info("Điểm chạm nằm ngoài vùng áo — hãy chọn lại hoặc dùng công cụ Khôi phục áo.");
+          toast.info("Điểm chạm nằm ngoài vùng áo — hãy chọn lại hoặc dùng SAM Giữ thêm (+).");
           return;
         }
+
+        if (shouldBlockAccidentalBodyOverwrite(targetLayer, selectedCount, totalFgPixels)) {
+          const pct = Math.round((selectedCount / Math.max(1, totalFgPixels)) * 100);
+          toast.warning(
+            `Đã chặn gán nhầm ${pct}% thân áo vào "${targetLayer.name}". Hãy chạm chính xác vào chi tiết hoặc chuyển sang "Thân & Tay (Vải chính)".`
+          );
+          return;
+        }
+
         pushSnapshot();
-        const nextMap = applyMaskToLayerMap(layerMap, fgMask, sel, activeLayerIndex);
+        const nextMap: Int16Array = applyMaskToLayerMap(layerMap, fgMask, sel, activeLayerIndex);
         setLayerMap(nextMap);
         setLayers((prev) => recountLayerPixels(nextMap, prev));
         toast.success(
-          `Đã gán ${selectedCount.toLocaleString("vi-VN")} px vào "${layers[activeLayerIndex].name}"`
+          `${usedSamPart ? "SAM đã chọn" : "Đã gán"} ${selectedCount.toLocaleString("vi-VN")} px vào "${targetLayer.name}"`
         );
       }
     },
@@ -714,9 +880,14 @@ export default function StudioPhoiMauPage() {
       fgMask,
       layerMap,
       imgSize,
+      samBusy,
       activeTool,
+      aiParseResult,
+      userSamPoints,
+      subjectMode,
       wandTolerance,
       wandContiguous,
+      useSamWand,
       activeLayerIndex,
       layers,
       pushSnapshot,
@@ -1382,8 +1553,18 @@ export default function StudioPhoiMauPage() {
                 canRedo={redoStack.length > 0}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
-                onCanvasClick={handleCanvasClick}
+                onCanvasClick={(x, y) => {
+                  void handleCanvasClick(x, y);
+                }}
                 onBrushStroke={handleBrushStroke}
+                samAvailable={Boolean(aiParseResult?.samSession)}
+                samBusy={samBusy}
+                useSamWand={useSamWand}
+                onUseSamWandChange={setUseSamWand}
+                samUserPoints={userSamPoints}
+                onClearSamUserPoints={() => {
+                  void handleClearSamUserPoints();
+                }}
               />
 
               {/* Save Master Template Strip */}

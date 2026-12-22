@@ -1138,6 +1138,20 @@ export function magicSelectRegion(
   return out;
 }
 
+/**
+ * Ngăn công cụ "Chọn 1 chạm" vô tình đổ ngược cả thân áo vào layer chi tiết (Sọc vai, Bo cổ, Viền...).
+ */
+export function shouldBlockAccidentalBodyOverwrite(
+  targetLayer: GarmentLayer | undefined,
+  selectedPixels: number,
+  totalFgPixels: number,
+  maxNonBodyRatio = 0.55
+): boolean {
+  if (!targetLayer || targetLayer.role === "body") return false;
+  if (totalFgPixels <= 0) return false;
+  return selectedPixels / totalFgPixels > maxNonBodyRatio;
+}
+
 export function applyMaskToLayerMap(
   layerMap: Int16Array,
   fgMask: Uint8Array,
@@ -1743,20 +1757,33 @@ export function autoDetectGarmentLayers(
   }
 
   // Classify each connected component into semantic factory garment buckets
+  // Track merged neck+hangtag components so we split the collar edge from the dangling interior tag
+  const splitNeckHangtagLbls = new Set<number>();
   for (const c of compList) {
     const cxNorm = (c.sumX / c.rawCount - minX) / bw;
     const cyNorm = (c.sumY / c.rawCount - minY) / bh;
     const relW = (c.maxX - c.minX) / bw;
+    const relH = (c.maxY - c.minY) / bh;
     const areaRatio = c.rawCount / Math.max(1, totalFg);
     const outerRatio = c.outerEdgeCount / c.rawCount;
     const touchesNeckOpening =
       subjectMode !== "lower" &&
-      cyNorm < 0.24 &&
+      cyNorm < 0.2 &&
+      relH < 0.22 &&
       cxNorm > 0.28 &&
       cxNorm < 0.72 &&
       c.topEdgeCount > 0 &&
       relW < 0.52 &&
       areaRatio < 0.16;
+
+    const isMergedCollarAndHangtag =
+      subjectMode !== "lower" &&
+      c.topEdgeCount > 0 &&
+      cxNorm > 0.28 &&
+      cxNorm < 0.72 &&
+      relH >= 0.22 &&
+      relW < 0.58 &&
+      areaRatio < 0.22;
 
     const isStripe =
       subjectMode !== "lower" &&
@@ -1765,15 +1792,28 @@ export function autoDetectGarmentLayers(
       outerRatio >= 0.08 &&
       areaRatio < 0.22;
 
-    const isInteriorLogoOrTag =
-      cxNorm > 0.18 &&
-      cxNorm < 0.82 &&
-      cyNorm > 0.08 &&
-      cyNorm < 0.82 &&
-      outerRatio < 0.05 &&
+    const isCenteredHangtag =
+      subjectMode !== "lower" &&
+      cxNorm > 0.3 &&
+      cxNorm < 0.7 &&
+      cyNorm > 0.12 &&
+      cyNorm < 0.6 &&
+      relW < 0.32 &&
       areaRatio < 0.14;
 
-    if (touchesNeckOpening) c.bucket = "collar";
+    const isInteriorLogoOrTag =
+      (cxNorm > 0.18 &&
+        cxNorm < 0.82 &&
+        cyNorm > 0.08 &&
+        cyNorm < 0.82 &&
+        outerRatio < 0.07 &&
+        areaRatio < 0.14) ||
+      isCenteredHangtag;
+
+    if (isMergedCollarAndHangtag) {
+      c.bucket = "collar";
+      splitNeckHangtagLbls.add(c.lbl);
+    } else if (touchesNeckOpening) c.bucket = "collar";
     else if (isStripe) c.bucket = "stripe";
     else if (isInteriorLogoOrTag) c.bucket = "logo";
     else c.bucket = "trim";
@@ -1809,16 +1849,32 @@ export function autoDetectGarmentLayers(
     trimGroupByComp.set(tc.lbl, found);
   }
 
+  const isPixelSplitHangtag = (i: number, cLbl: number): boolean => {
+    if (!splitNeckHangtagLbls.has(cLbl) || nearOuterEdge[i] > 0) return false;
+    const x = i % width;
+    const y = (i - x) / width;
+    const xNorm = (x - minX) / bw;
+    const yNorm = (y - minY) / bh;
+    return yNorm >= 0.08 && yNorm <= 0.72 && Math.abs(xNorm - 0.5) <= 0.24;
+  };
+
   const minLayerPixels = Math.max(2, Math.floor(totalFg * 0.001));
   const hasBucket = { collar: 0, stripe: 0, logo: 0 };
   const trimCounts = new Array(trimGroupCenters.length).fill(0);
-  for (const c of compList) {
-    if (c.bucket === "collar") hasBucket.collar += c.rawCount;
-    else if (c.bucket === "stripe") hasBucket.stripe += c.rawCount;
-    else if (c.bucket === "logo") hasBucket.logo += c.rawCount;
+  for (let i = 0; i < count; i++) {
+    if (accentRaw[i] === 0) continue;
+    const cLbl = compLabels[i];
+    if (isPixelSplitHangtag(i, cLbl)) {
+      hasBucket.logo++;
+      continue;
+    }
+    const b = bucketByCompLbl.get(cLbl);
+    if (b === "collar") hasBucket.collar++;
+    else if (b === "stripe") hasBucket.stripe++;
+    else if (b === "logo") hasBucket.logo++;
     else {
-      const g = trimGroupByComp.get(c.lbl) ?? 0;
-      if (g < trimCounts.length) trimCounts[g] += c.rawCount;
+      const g = trimGroupByComp.get(cLbl) ?? 0;
+      if (g < trimCounts.length) trimCounts[g]++;
     }
   }
 
@@ -1882,16 +1938,20 @@ export function autoDetectGarmentLayers(
     let target = 0;
     if (smoothed[i] !== bodyCluster) {
       const cLbl = compLabels[i];
-      const b = bucketByCompLbl.get(cLbl);
-      if (b === "collar" && collarIdx >= 0) target = collarIdx;
-      else if (b === "stripe" && stripeIdx >= 0) target = stripeIdx;
-      else if (b === "logo" && logoIdx >= 0) target = logoIdx;
-      else if (b === "trim") {
-        const g = trimGroupByComp.get(cLbl) ?? 0;
-        const mapped = trimLayerIdxByGroup.get(g);
-        target = mapped !== undefined ? mapped : 0;
+      if (isPixelSplitHangtag(i, cLbl) && logoIdx >= 0) {
+        target = logoIdx;
       } else {
-        target = 0;
+        const b = bucketByCompLbl.get(cLbl);
+        if (b === "collar" && collarIdx >= 0) target = collarIdx;
+        else if (b === "stripe" && stripeIdx >= 0) target = stripeIdx;
+        else if (b === "logo" && logoIdx >= 0) target = logoIdx;
+        else if (b === "trim") {
+          const g = trimGroupByComp.get(cLbl) ?? 0;
+          const mapped = trimLayerIdxByGroup.get(g);
+          target = mapped !== undefined ? mapped : 0;
+        } else {
+          target = 0;
+        }
       }
     }
     finalMap[i] = target;
