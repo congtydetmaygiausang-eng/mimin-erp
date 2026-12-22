@@ -14,9 +14,15 @@ import {
   refineGarmentSubjectMask,
   removeBackgroundSmart,
   rgbToLab,
+  shouldBlockAccidentalBodyOverwrite,
   snapMaskToImageEdges,
   type GarmentLayer,
 } from "./studio-phoi-mau-engine";
+import {
+  extractSamPromptsFromSemanticMask,
+  logitsToSoftAlphaMask,
+  selectBestSamCandidateMask,
+} from "./garment-ai-segmenter";
 import { resolveKhoVaiColorHex } from "./fabric-color-palette";
 
 function makeSolidBuffer(width: number, height: number, rgb: [number, number, number]): Uint8ClampedArray {
@@ -485,4 +491,178 @@ test("applyBackgroundBrush erases and restores fgMask and layerMap immutably", (
   const restored = applyBackgroundBrush(erased.fgMask, erased.layerMap, width, height, 15, 15, 4, "restore");
   assert.equal(restored.fgMask[15 * width + 15], 255);
   assert.equal(restored.layerMap[15 * width + 15], 0);
+});
+
+test("extractSamPromptsFromSemanticMask places positive prompts inside shirt and negative prompts outside + face", () => {
+  const width = 100;
+  const height = 100;
+  const semantic = new Uint8Array(width * height);
+  const exclude = new Uint8Array(width * height);
+
+  // Shirt block (20..80, 15..85)
+  for (let y = 15; y <= 85; y++) {
+    for (let x = 20; x <= 80; x++) {
+      semantic[y * width + x] = 255;
+    }
+  }
+  // Tiny disconnected corner speck (< 8%) should be ignored
+  for (let y = 2; y <= 5; y++) {
+    for (let x = 2; x <= 5; x++) {
+      semantic[y * width + x] = 255;
+    }
+  }
+  // Human face exclude block (38..62, 0..14)
+  for (let y = 0; y <= 14; y++) {
+    for (let x = 38; x <= 62; x++) {
+      exclude[y * width + x] = 255;
+    }
+  }
+
+  const pts = extractSamPromptsFromSemanticMask(semantic, exclude, width, height);
+  const pos = pts.filter((p) => p.label === 1);
+  const neg = pts.filter((p) => p.label === 0);
+
+  assert.ok(pos.length >= 3, `Expected >=3 positive points, got ${pos.length}`);
+  assert.ok(neg.length >= 4, `Expected >=4 negative points, got ${neg.length}`);
+
+  for (const p of pos) {
+    assert.ok(
+      p.x >= 20 && p.x <= 80 && p.y >= 15 && p.y <= 85,
+      `Positive point (${p.x}, ${p.y}) must stay inside shirt`
+    );
+  }
+  for (const p of neg) {
+    const insideShirt = p.x >= 20 && p.x <= 80 && p.y >= 15 && p.y <= 85;
+    assert.equal(insideShirt, false, `Negative point (${p.x}, ${p.y}) must stay outside shirt`);
+  }
+  const hasFaceNeg = neg.some((p) => p.x >= 38 && p.x <= 62 && p.y >= 0 && p.y <= 14);
+  assert.equal(hasFaceNeg, true, "Expected at least one negative prompt placed on excluded face");
+});
+
+test("selectBestSamCandidateMask resists bloated background mask in object mode and picks fine part in part mode", () => {
+  const width = 100;
+  const height = 100;
+  const count = width * height;
+  const guide = new Uint8Array(count);
+  for (let y = 15; y < 85; y++) {
+    for (let x = 20; x < 80; x++) {
+      guide[y * width + x] = 255;
+    }
+  }
+
+  // Candidate 0: tiny 10x10 patch
+  const c0 = new Float32Array(count).fill(-3);
+  for (let y = 20; y < 30; y++) {
+    for (let x = 25; x < 35; x++) {
+      c0[y * width + x] = 3;
+    }
+  }
+  // Candidate 1: exact shirt (20..80, 15..85)
+  const c1 = new Float32Array(count).fill(-3);
+  for (let y = 15; y < 85; y++) {
+    for (let x = 20; x < 80; x++) {
+      c1[y * width + x] = 3;
+    }
+  }
+  // Candidate 2: bloated full image (0..100, 0..100) with HIGHER raw IoU score
+  const c2 = new Float32Array(count).fill(3);
+
+  const objectIdx = selectBestSamCandidateMask([c0, c1, c2], [0.8, 0.91, 0.95], width, height, {
+    mode: "object",
+    guideMask: guide,
+  });
+  assert.equal(objectIdx, 1, "Object mode must pick exact shirt candidate 1, not bloated candidate 2");
+
+  const partIdx = selectBestSamCandidateMask([c0, c1, c2], [0.8, 0.91, 0.95], width, height, {
+    mode: "part",
+    fgMask: guide,
+    maxPartRatio: 0.45,
+  });
+  assert.equal(partIdx, 0, "Part mode must pick fine detail candidate 0, not full shirt");
+});
+
+test("logitsToSoftAlphaMask maps logits smoothly and respects excludeMask & user negative points", () => {
+  const width = 20;
+  const height = 20;
+  const count = width * height;
+  const logits = new Float32Array(count);
+  const exclude = new Uint8Array(count);
+
+  logits[0] = 2.5; // strong fg
+  logits[1] = -2.5; // strong bg
+  logits[2] = 0.0; // boundary
+  logits[5 * width + 5] = 3.0; // excluded pixel
+  exclude[5 * width + 5] = 255;
+  logits[10 * width + 10] = 3.0; // user negative point
+
+  const alpha = logitsToSoftAlphaMask(logits, width, height, {
+    excludeMask: exclude,
+    userNegativePoints: [{ x: 10, y: 10, label: 0, source: "user" }],
+  });
+
+  assert.equal(alpha[0], 255);
+  assert.equal(alpha[1], 0);
+  assert.ok(alpha[2] >= 115 && alpha[2] <= 140, `Expected soft boundary alpha ~128, got ${alpha[2]}`);
+  assert.equal(alpha[5 * width + 5], 0);
+  assert.equal(alpha[10 * width + 10], 0);
+});
+
+test("shouldBlockAccidentalBodyOverwrite blocks dumping torso into detail layers only", () => {
+  const bodyLayer: GarmentLayer = {
+    id: "layer-body",
+    name: "Thân & Tay (Vải chính)",
+    role: "body",
+    locked: false,
+    visible: true,
+    previewColor: "#FFFFFF",
+    originalLab: [96, 0, 0],
+    pixelCount: 208500,
+  };
+  const stripeLayer: GarmentLayer = {
+    id: "layer-stripe",
+    name: "Sọc vai / Tay",
+    role: "stripe",
+    locked: false,
+    visible: true,
+    previewColor: "#0F1B35",
+    originalLab: [20, 0, -10],
+    pixelCount: 15000,
+  };
+
+  assert.equal(shouldBlockAccidentalBodyOverwrite(stripeLayer, 208500, 224000), true);
+  assert.equal(shouldBlockAccidentalBodyOverwrite(stripeLayer, 15000, 224000), false);
+  assert.equal(shouldBlockAccidentalBodyOverwrite(bodyLayer, 208500, 224000), false);
+});
+
+test("autoDetectGarmentLayers classifies centered hangtag dangling from collar as locked logo", () => {
+  const width = 100;
+  const height = 100;
+  const rgba = makeSolidBuffer(width, height, [200, 200, 200]);
+  const fg = new Uint8Array(width * height);
+
+  // White shirt silhouette (x: 15..85, y: 12..88)
+  paintRect(rgba, width, 15, 12, 85, 88, [246, 247, 249]);
+  for (let y = 12; y < 88; y++) {
+    for (let x = 15; x < 85; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+
+  // Shallow dark collar band right at top neck edge (x: 34..66, y: 12..18)
+  paintRect(rgba, width, 34, 12, 66, 18, [20, 30, 50]);
+  // Tall centered hangtag dangling down from collar into chest (x: 44..56, y: 19..46)
+  paintRect(rgba, width, 44, 19, 56, 46, [20, 30, 50]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 4,
+    subjectMode: "upper",
+  });
+
+  // Note: because collar & hangtag are separated by 1px body row (y=18 is white vs y=19 dark) -> distinct comps
+  const logoLayer = layers.find((l) => l.role === "logo");
+  assert.ok(logoLayer, "Expected hangtag classified as logo/tag layer");
+  assert.equal(logoLayer.locked, true, "Expected hangtag layer to be auto-LOCKED");
+
+  const logoIdx = layers.indexOf(logoLayer);
+  assert.equal(layerMap[32 * width + 50], logoIdx, "Expected center hangtag pixel to belong to locked logo layer");
 });
