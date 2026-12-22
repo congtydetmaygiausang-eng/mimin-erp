@@ -1887,6 +1887,137 @@ export function applyMaskToLayerMap(
   return next;
 }
 
+export interface DetectedPartLayerInput {
+  role: "collar" | "cuff" | "logo" | "tag";
+  name: string;
+  locked: boolean;
+  mask: Uint8Array;
+}
+
+function computeAveragePreviewFromMask(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  mask: Uint8Array
+): { hex: string; lab: [number, number, number] } {
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let count = 0;
+  const len = Math.min(fgMask.length, mask.length);
+  for (let i = 0; i < len; i++) {
+    if (mask[i] >= 128 && fgMask[i] >= 40) {
+      const o = i * 4;
+      sumR += rgba[o];
+      sumG += rgba[o + 1];
+      sumB += rgba[o + 2];
+      count++;
+    }
+  }
+  if (count === 0) {
+    return { hex: "#94A3B8", lab: rgbToLab(148, 163, 184) };
+  }
+  const r = clamp(Math.round(sumR / count), 0, 255);
+  const g = clamp(Math.round(sumG / count), 0, 255);
+  const b = clamp(Math.round(sumB / count), 0, 255);
+  const toHex = (n: number) => n.toString(16).padStart(2, "0").toUpperCase();
+  return {
+    hex: `#${toHex(r)}${toHex(g)}${toHex(b)}`,
+    lab: rgbToLab(r, g, b),
+  };
+}
+
+/**
+ * Hợp nhất kết quả nhận diện chi tiết từ Grounding DINO + SlimSAM (Bo cổ, Bo tay, Logo, Mác áo)
+ * vào danh sách layer & `layerMap` hiện tại (hoàn toàn bất biến):
+ *  - Áp dụng theo thứ tự ưu tiên: `collar` -> `cuff` -> `logo` -> `tag`
+ *    để Mác cổ luôn nằm trên Bo cổ và Logo luôn nằm trên Thân/Tay áo (và được khóa giữ gốc).
+ *  - Nếu đã có layer cùng `role`, cập nhật vào đúng layer đó thay vì tạo trùng.
+ *  - Nếu chưa có (vd áo 1 màu đồng nhất có bo cùng màu thân), tự sinh layer mới.
+ */
+export function mergeDetectedPartsIntoLayers(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  currentLayers: GarmentLayer[],
+  currentLayerMap: Int16Array,
+  parts: readonly DetectedPartLayerInput[]
+): {
+  layers: GarmentLayer[];
+  layerMap: Int16Array;
+  appliedRoles: Array<"collar" | "cuff" | "logo" | "tag">;
+} {
+  const nextLayers = currentLayers.map((l) => ({ ...l }));
+  const nextMap = new Int16Array(currentLayerMap);
+  const len = Math.min(nextMap.length, fgMask.length);
+  const priorityOrder: Array<"collar" | "cuff" | "logo" | "tag"> = [
+    "collar",
+    "cuff",
+    "logo",
+    "tag",
+  ];
+  const appliedRoles: Array<"collar" | "cuff" | "logo" | "tag"> = [];
+
+  for (const role of priorityOrder) {
+    const part = parts.find((p) => p.role === role);
+    if (!part || part.mask.length < len) continue;
+
+    let maskCount = 0;
+    for (let i = 0; i < len; i++) {
+      if (part.mask[i] >= 128 && fgMask[i] >= 40) maskCount++;
+    }
+    if (maskCount < 12) continue;
+
+    let targetIndex = nextLayers.findIndex((l) => l.role === role);
+    const { hex, lab } = computeAveragePreviewFromMask(rgba, fgMask, part.mask);
+
+    if (targetIndex < 0) {
+      targetIndex = nextLayers.length;
+      nextLayers.push({
+        id: `layer-ai-${role}`,
+        name: part.name,
+        role,
+        locked: part.locked,
+        visible: true,
+        previewColor: hex,
+        originalLab: lab,
+        pixelCount: 0,
+      });
+    } else {
+      nextLayers[targetIndex] = {
+        ...nextLayers[targetIndex],
+        locked: part.locked ? true : nextLayers[targetIndex].locked,
+        previewColor: hex,
+        originalLab: lab,
+      };
+    }
+
+    for (let i = 0; i < len; i++) {
+      if (part.mask[i] >= 128 && fgMask[i] >= 40) {
+        nextMap[i] = targetIndex;
+      }
+    }
+    appliedRoles.push(role);
+  }
+
+  // Recompute exact pixel counts for all layers
+  const counts = new Int32Array(nextLayers.length);
+  for (let i = 0; i < len; i++) {
+    const lid = nextMap[i];
+    if (fgMask[i] >= 40 && lid >= 0 && lid < counts.length) {
+      counts[lid]++;
+    }
+  }
+  const finalizedLayers = nextLayers.map((l, idx) => ({
+    ...l,
+    pixelCount: counts[idx] ?? 0,
+  }));
+
+  return {
+    layers: finalizedLayers,
+    layerMap: nextMap,
+    appliedRoles,
+  };
+}
+
 export function applyBrushToLayerMap(
   layerMap: Int16Array,
   fgMask: Uint8Array,

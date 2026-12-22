@@ -33,6 +33,7 @@ import {
   Download,
   SlidersHorizontal,
   Sparkles,
+  ScanSearch,
   Check,
   RotateCcw,
 } from "lucide-react";
@@ -62,6 +63,7 @@ import {
   guidedFilterAlpha,
   labToRgb,
   magicSelectRegion,
+  mergeDetectedPartsIntoLayers,
   recolorGarment25D,
   recountLayerPixels,
   refineBackgroundFlood,
@@ -79,6 +81,7 @@ import {
 } from "@/lib/studio-phoi-mau-engine";
 import {
   composeSubjectMaskFromAI,
+  detectAndSegmentGarmentPartsWithAI,
   encodeImageForSam,
   segmentGarmentWithAI,
   segmentObjectAtPointWithSam,
@@ -97,6 +100,32 @@ import {
 import { FourColorwayStudioPanel } from "./components/FourColorwayStudioPanel";
 
 const MAX_SOURCE_SIZE = 2048;
+
+function renderGarmentOnWhiteDataUrl(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  const imgData = ctx.createImageData(width, height);
+  const out = imgData.data;
+  const count = width * height;
+  for (let i = 0; i < count; i++) {
+    const o = i * 4;
+    const a = fgMask[i] / 255;
+    out[o] = Math.round(rgba[o] * a + 255 * (1 - a));
+    out[o + 1] = Math.round(rgba[o + 1] * a + 255 * (1 - a));
+    out[o + 2] = Math.round(rgba[o + 2] * a + 255 * (1 - a));
+    out[o + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return canvas.toDataURL("image/png");
+}
 const MAX_WORKING_SIZE = 960;
 const MAX_HD_GARMENT_SIZE = 960;
 const MASTER_TEMPLATE_STORAGE_KEY = "mimin_studio_master_templates_v1";
@@ -1294,6 +1323,109 @@ export default function StudioPhoiMauPage() {
     toast.info(`Đã thêm "${newLayer.name}" — dùng Chọn 1 chạm hoặc Cọ để gán vùng.`);
   };
 
+  const handleDetectPartsWithGroundedSam = async () => {
+    const activeRgba = cleanSourceRgba ?? sourceRgba;
+    if (!activeRgba || !fgMask || !layerMap || imgSize.width === 0 || imgSize.height === 0) {
+      toast.warning("Vui lòng tải ảnh sản phẩm đã tách nền trước.");
+      return;
+    }
+
+    setProcessing(true);
+    setAiStatus({
+      state: "loading",
+      progress: 8,
+      message: "Đang khởi tạo Grounding DINO ONNX + SlimSAM nhận diện Bo cổ, Bo tay, Logo, Mác áo...",
+    });
+    try {
+      const whiteBgUrl = renderGarmentOnWhiteDataUrl(
+        activeRgba,
+        fgMask,
+        imgSize.width,
+        imgSize.height
+      );
+      const res = await detectAndSegmentGarmentPartsWithAI(
+        whiteBgUrl || sourceDataUrl,
+        fgMask,
+        imgSize.width,
+        imgSize.height,
+        {
+          existingSamSession: aiParseResult?.samSession ?? null,
+          samSourceDataUrl: sourceDataUrl,
+          onProgress: (pct, statusText) => {
+            setAiStatus({ state: "loading", progress: pct, message: statusText });
+          },
+        }
+      );
+
+      if (res.samSession) {
+        setAiParseResult((prev) =>
+          prev
+            ? { ...prev, samSession: res.samSession }
+            : {
+                width: imgSize.width,
+                height: imgSize.height,
+                upperMask: null,
+                lowerMask: null,
+                excludeHumanMask: null,
+                rmbgAlphaMask: null,
+                parserModelUsed: null,
+                samSession: res.samSession,
+                detectedLabels: [],
+              }
+        );
+      }
+
+      if (res.parts.length === 0) {
+        setAiStatus({
+          state: "ready",
+          progress: 100,
+          message: "Grounding DINO không thấy thêm Bo cổ / Bo tay / Logo / Mác áo rõ ràng — giữ nguyên layer hiện tại.",
+        });
+        toast.info("Không phát hiện thêm chi tiết Bo/Logo/Mác mới — anh có thể dùng SAM 1 chạm để chọn tay.");
+        return;
+      }
+
+      pushSnapshot();
+      const merged = mergeDetectedPartsIntoLayers(
+        activeRgba,
+        fgMask,
+        layers,
+        layerMap,
+        res.parts
+      );
+      setLayers(merged.layers);
+      setLayerMap(merged.layerMap);
+
+      const roleNameMap: Record<"collar" | "cuff" | "logo" | "tag", string> = {
+        collar: "Bo cổ",
+        cuff: "Bo tay",
+        logo: "Logo (đã khóa)",
+        tag: "Mác áo (đã khóa)",
+      };
+      const foundLabels = merged.appliedRoles.map((r) => roleNameMap[r]).join(", ");
+      setAiStatus({
+        state: "ready",
+        progress: 100,
+        message: `AI Grounding DINO + SlimSAM đã tách: ${foundLabels}`,
+      });
+      toast.success(`AI đã tự nhận diện & tách: ${foundLabels}!`);
+    } catch (err: unknown) {
+      console.warn("[StudioPhoiMau] Grounded-SAM part detection failed:", err);
+      setAiStatus({
+        state: "fallback",
+        progress: 100,
+        message: "Không tải được Grounding DINO ONNX (mạng chặn/hết RAM) — đang giữ nguyên layer hiện tại.",
+      });
+      toast.error(
+        err instanceof Error
+          ? `Không chạy được AI nhận chi tiết: ${err.message}`
+          : "Không chạy được Grounding DINO + SlimSAM."
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   const handleDeleteLayer = (idx: number) => {
     if (idx === 0 || !layerMap) {
       toast.warning("Không thể xóa Layer Thân & Tay (Vải chính).");
@@ -2084,18 +2216,29 @@ export default function StudioPhoiMauPage() {
             <div className="xl:col-span-5 space-y-3 min-w-0">
               {/* 1. Layer Manager */}
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 space-y-2.5 shadow-xs">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-1.5">
                     <Layers className="w-4 h-4 text-teal-600" />
                     <span>Chi tiết Layer ({layers.length})</span>
                   </h2>
-                  <button
-                    type="button"
-                    onClick={handleAddLayer}
-                    className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Thêm layer
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={processing || !fgMask}
+                      onClick={() => void handleDetectPartsWithGroundedSam()}
+                      title="Grounding DINO ONNX (~194MB) + SlimSAM: tự nhận biết & cắt sắc nét Bo cổ, Bo tay, Logo, Mác áo (kể cả khi bo cùng màu thân áo)"
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <ScanSearch className="w-3.5 h-3.5" /> AI Nhận Bo/Logo/Mác
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddLayer}
+                      className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Thêm layer
+                    </button>
+                  </div>
                 </div>
 
                 {activeTool === "pick" && (
