@@ -50,6 +50,7 @@ import {
   type StudioFabricSwatch,
 } from "@/lib/fabric-color-palette";
 import {
+  applyBackgroundBrush,
   applyBrushToLayerMap,
   applyMaskToLayerMap,
   autoDetectGarmentLayers,
@@ -59,6 +60,7 @@ import {
   refineBackgroundFlood,
   refineGarmentSubjectMask,
   removeBackgroundSmart,
+  snapMaskToImageEdges,
   type ColorwaySlot,
   type FabricWeaveType,
   type GarmentLayer,
@@ -269,7 +271,7 @@ export default function StudioPhoiMauPage() {
   const [wandContiguous, setWandContiguous] = useState(true);
   const [brushRadius, setBrushRadius] = useState(14);
   const [showOriginal, setShowOriginal] = useState(false);
-  const [showLayerOutline, setShowLayerOutline] = useState(true);
+  const [showLayerOutline, setShowLayerOutline] = useState(false);
 
   // History
   const [undoStack, setUndoStack] = useState<SnapshotState[]>([]);
@@ -406,15 +408,21 @@ export default function StudioPhoiMauPage() {
       mode: GarmentSubjectMode,
       clusters: number,
       zones?: { upperMask?: Uint8Array | null; lowerMask?: Uint8Array | null },
-      doRefine = true
+      doRefine = true,
+      usedHighResMatte = false
     ) => {
+      let preparedMask = rawMask;
+      if (doRefine && !usedHighResMatte) {
+        preparedMask = snapMaskToImageEdges(rgba, rawMask, width, height);
+      }
       const nextFg = doRefine
-        ? refineGarmentSubjectMask(rawMask, width, height, {
+        ? refineGarmentSubjectMask(preparedMask, width, height, {
             minComponentRatio: mode === "both" ? 0.14 : 0.18,
             fillMaxHoleRatio: 0.08,
-            feather: true,
+            feather: !usedHighResMatte,
+            preserveSoftAlpha: usedHighResMatte,
           })
-        : rawMask;
+        : preparedMask;
       const { layers: detected, layerMap: nextMap } = autoDetectGarmentLayers(
         rgba,
         nextFg,
@@ -479,7 +487,8 @@ export default function StudioPhoiMauPage() {
               opts.mode,
               opts.clusters,
               { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
-              true
+              true,
+              composed.usedHighResMatte
             );
             const labelText =
               opts.mode === "both"
@@ -494,7 +503,9 @@ export default function StudioPhoiMauPage() {
             setAiStatus({
               state: "ready",
               progress: 100,
-              message: `AI SegFormer · Đã tách đúng chủ thể: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
+              message: composed.usedHighResMatte
+                ? `AI SegFormer + RMBG 1.4 · Viền sắc nét: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
+                : `AI SegFormer + Cắt bóng biên: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
             });
             return;
           }
@@ -616,14 +627,17 @@ export default function StudioPhoiMauPage() {
           nextMode,
           maxClusters,
           { upperMask: composed.activeUpper, lowerMask: composed.activeLower },
-          true
+          true,
+          composed.usedHighResMatte
         );
         const labelText =
           nextMode === "both" ? "Cả bộ Áo + Quần" : nextMode === "lower" ? "Chỉ Quần" : "Chỉ Áo";
         setAiStatus({
           state: "ready",
           progress: 100,
-          message: `AI SegFormer · Đã chuyển nhanh sang: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
+          message: composed.usedHighResMatte
+            ? `AI SegFormer + RMBG 1.4 · Đã chuyển nhanh: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`
+            : `AI SegFormer · Đã chuyển nhanh: ${labelText} (${composed.coveragePct.toFixed(0)}% khung)`,
         });
         return;
       }
@@ -712,6 +726,32 @@ export default function StudioPhoiMauPage() {
   const handleBrushStroke = useCallback(
     (points: { x: number; y: number }[]) => {
       if (!fgMask || !layerMap || imgSize.width === 0 || points.length === 0) return;
+
+      if (activeTool === "bg_erase" || activeTool === "bg_restore") {
+        pushSnapshot();
+        let curFg: Uint8Array = new Uint8Array(fgMask);
+        let curMap: Int16Array = new Int16Array(layerMap);
+        const mode = activeTool === "bg_erase" ? "erase" : "restore";
+        for (const pt of points) {
+          const res = applyBackgroundBrush(
+            curFg,
+            curMap,
+            imgSize.width,
+            imgSize.height,
+            pt.x,
+            pt.y,
+            brushRadius,
+            mode
+          );
+          curFg = res.fgMask;
+          curMap = res.layerMap;
+        }
+        setFgMask(curFg);
+        setLayerMap(curMap);
+        setLayers((prev) => recountLayerPixels(curMap, prev));
+        return;
+      }
+
       const targetIdx = activeTool === "erase_to_body" ? 0 : activeLayerIndex;
       if (targetIdx < 0 || targetIdx >= layers.length) return;
       pushSnapshot();

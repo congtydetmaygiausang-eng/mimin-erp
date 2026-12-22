@@ -78,14 +78,14 @@ const TOOL_ITEMS: {
   },
   {
     key: "bg_erase",
-    label: "Xóa nền sót",
-    title: "Bấm 1 chạm vào vùng nền thừa (VD khe tay, sofa) để xóa nền",
+    label: "Cọ xóa nền",
+    title: "Kéo hoặc chạm vào vùng bóng xám / nền thừa để xóa sạch",
     icon: Scissors,
   },
   {
     key: "bg_restore",
-    label: "Khôi phục áo",
-    title: "Bấm vào phần áo bị lẹm nền để lấy lại",
+    label: "Cọ khôi phục",
+    title: "Kéo hoặc chạm vào phần áo bị lẹm mất để khôi phục lại",
     icon: Sparkles,
   },
 ];
@@ -141,7 +141,7 @@ export function StudioCanvasEditor({
     ctx.putImageData(imgData, 0, 0);
   }, [width, height, sourceRgba, renderedRgba, showOriginal]);
 
-  // Paint dashed/tinted outline for active layer
+  // Paint clean soft highlight tint + crisp outline for active layer
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay || width <= 0 || height <= 0) return;
@@ -166,13 +166,17 @@ export function StudioCanvasEditor({
           layerMap[idx + 1] !== activeLayerIndex ||
           layerMap[idx - width] !== activeLayerIndex ||
           layerMap[idx + width] !== activeLayerIndex;
+        const o = idx * 4;
         if (isEdge) {
-          const o = idx * 4;
-          const dash = ((x + y) >> 2) % 2 === 0;
-          data[o] = dash ? 20 : 255;
-          data[o + 1] = dash ? 184 : 255;
-          data[o + 2] = dash ? 166 : 255;
-          data[o + 3] = 240;
+          data[o] = 15;
+          data[o + 1] = 118;
+          data[o + 2] = 110;
+          data[o + 3] = 235;
+        } else {
+          data[o] = 20;
+          data[o + 1] = 184;
+          data[o + 2] = 166;
+          data[o + 3] = 56;
         }
       }
     }
@@ -191,7 +195,21 @@ export function StudioCanvasEditor({
     };
   };
 
-  const isBrushTool = activeTool === "brush" || activeTool === "erase_to_body";
+  const isBrushTool =
+    activeTool === "brush" ||
+    activeTool === "erase_to_body" ||
+    activeTool === "bg_erase" ||
+    activeTool === "bg_restore";
+
+  const getBrushPreviewColor = () => {
+    if (activeTool === "bg_erase" || activeTool === "erase_to_body") {
+      return "rgba(244,63,94,0.42)";
+    }
+    if (activeTool === "bg_restore") {
+      return "rgba(16,185,129,0.42)";
+    }
+    return "rgba(20,184,166,0.45)";
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
@@ -202,7 +220,7 @@ export function StudioCanvasEditor({
       drawingPointsRef.current = [pt];
       const ov = overlayRef.current?.getContext("2d");
       if (ov) {
-        ov.fillStyle = activeTool === "brush" ? "rgba(20,184,166,0.45)" : "rgba(244,63,94,0.4)";
+        ov.fillStyle = getBrushPreviewColor();
         ov.beginPath();
         ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
         ov.fill();
@@ -221,7 +239,7 @@ export function StudioCanvasEditor({
     pts.push(pt);
     const ov = overlayRef.current?.getContext("2d");
     if (ov) {
-      ov.fillStyle = activeTool === "brush" ? "rgba(20,184,166,0.45)" : "rgba(244,63,94,0.4)";
+      ov.fillStyle = getBrushPreviewColor();
       ov.beginPath();
       ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
       ov.fill();
@@ -268,7 +286,7 @@ export function StudioCanvasEditor({
         {/* Contextual Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-2.5">
-            {(activeTool === "wand" || activeTool === "bg_erase" || activeTool === "bg_restore") && (
+            {activeTool === "wand" && (
               <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 dark:text-slate-300">
                 <span>Độ nhạy:</span>
                 <input
@@ -464,8 +482,8 @@ export function StudioCanvasEditor({
               : activeTool === "erase_to_body"
                 ? "Kéo giữ để trả vùng nhầm về Thân & Tay"
                 : activeTool === "bg_erase"
-                  ? "Bấm vào vùng nền thừa (khe tay, góc ảnh) để xóa"
-                  : "Bấm vào phần áo bị lẹm mất để khôi phục lại"}
+                  ? "Kéo giữ hoặc bấm vào bóng xám / nền thừa để xóa sạch"
+                  : "Kéo giữ hoặc bấm vào phần áo bị lẹm mất để khôi phục lại"}
         </div>
       </div>
     </div>
