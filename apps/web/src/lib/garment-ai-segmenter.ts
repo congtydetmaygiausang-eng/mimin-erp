@@ -1,8 +1,10 @@
 // ============================================================
 // SOTA MULTI-TIER GARMENT MATTING — 100% TRỰC TIẾP TRÊN TRÌNH DUYỆT (ONNX)
 // Kết hợp các mô hình thế hệ mới qua @huggingface/transformers ESM CDN:
-//   1. Xenova/segformer_b2_clothes (~29MB q8): nhận diện đúng vùng ngữ nghĩa
-//      ÁO (Upper-clothes) / QUẦN (Pants) vs da người / tóc / phụ kiện.
+//   1. faisal-shohag/fashn-human-parser-onnx (~64MB q8, SegFormer-B4 18 lớp
+//      thời trang): nhận diện sắc nét vùng ÁO (top) / QUẦN (pants) / VÁY (skirt,
+//      dress) vs da người / tóc / tay / chân / ngực trần. Tự động dự phòng về
+//      Xenova/segformer_b2_clothes (~28MB q8) nếu không tải được.
 //   2. onnx-community/ormbg-ONNX (~42MB q8, Chuẩn Studio mặc định) hoặc
 //      onnx-community/BEN2-ONNX (~209MB fp16, Siêu nét Pro với WebGPU):
 //      xuất alpha mượt 1024px (tự động fallback briaai/RMBG-1.4 nếu cần).
@@ -15,6 +17,15 @@
 export type GarmentSubjectMode = "upper" | "lower" | "both";
 export type MattingQualityMode = "studio" | "pro";
 export type MatteModelId = "ben2" | "ormbg" | "rmbg14";
+export type ParserModelId = "fashn-b4" | "segformer-b2";
+export type GarmentSemanticRole =
+  | "upper"
+  | "dress"
+  | "lower"
+  | "skirt"
+  | "exclude"
+  | "conditional-exclude"
+  | "ignore";
 
 export interface SamPromptPoint {
   x: number;
@@ -43,6 +54,7 @@ export interface GarmentAiParseResult {
   excludeHumanMask: Uint8Array | null;
   rmbgAlphaMask: Uint8Array | null;
   matteModelUsed?: MatteModelId | null;
+  parserModelUsed?: ParserModelId | null;
   samSession: SamEncodedSession | null;
   detectedLabels: string[];
 }
@@ -165,17 +177,36 @@ interface SamBundle {
 
 const TRANSFORMERS_CDN_URL =
   "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js";
-const CLOTHES_MODEL_ID = "Xenova/segformer_b2_clothes";
+const FASHN_PARSER_MODEL_ID = "faisal-shohag/fashn-human-parser-onnx";
+const LEGACY_CLOTHES_MODEL_ID = "Xenova/segformer_b2_clothes";
 const ORMBG_MODEL_ID = "onnx-community/ormbg-ONNX";
 const BEN2_MODEL_ID = "onnx-community/BEN2-ONNX";
 const RMBG_MODEL_ID = "briaai/RMBG-1.4";
 const SLIMSAM_MODEL_ID = "Xenova/slimsam-77-uniform";
 
-let cachedClothesPromise: Promise<SegmenterFn> | null = null;
+const PARSER_META: Record<
+  ParserModelId,
+  { repo: string; dtype: string; label: string; sizeHint: string }
+> = {
+  "fashn-b4": {
+    repo: FASHN_PARSER_MODEL_ID,
+    dtype: "q8",
+    label: "FASHN Human Parser B4",
+    sizeHint: "~64MB",
+  },
+  "segformer-b2": {
+    repo: LEGACY_CLOTHES_MODEL_ID,
+    dtype: "q8",
+    label: "SegFormer B2",
+    sizeHint: "~28MB",
+  },
+};
+
+const cachedParserPromises = new Map<ParserModelId, Promise<SegmenterFn>>();
 const cachedMattePromises = new Map<string, Promise<SegmenterFn>>();
 let cachedSamPromise: Promise<SamBundle> | null = null;
 let cachedFp16Promise: Promise<boolean> | null = null;
-let lastClothesPct = 0;
+let lastParserPct = 0;
 let lastMattePct = 0;
 let lastSamPct = 0;
 
@@ -899,22 +930,28 @@ export function logitsToSoftAlphaMask(
   return out;
 }
 
-async function getOrInitClothesSegmenter(
+async function initSingleGarmentParser(
+  modelId: ParserModelId,
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<SegmenterFn> {
-  if (cachedClothesPromise) {
-    onProgress?.(45, "Đang quét vùng Áo / Quần (SegFormer)...");
-    return cachedClothesPromise;
+  const meta = PARSER_META[modelId];
+  const existing = cachedParserPromises.get(modelId);
+  if (existing) {
+    onProgress?.(45, `Đang quét vùng Áo / Quần (${meta.label})...`);
+    return existing;
   }
 
-  onProgress?.(5, "Đang khởi tạo AI nhận diện Áo/Quần...");
-  cachedClothesPromise = (async () => {
+  onProgress?.(5, `Đang khởi tạo ${meta.label} (${meta.sizeHint})...`);
+  lastParserPct = 0;
+
+  const p = (async () => {
     const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
     mod.env.allowLocalModels = false;
     mod.env.useBrowserCache = true;
 
     const progressMap = new Map<string, number>();
-    return mod.pipeline("image-segmentation", CLOTHES_MODEL_ID, {
+    return mod.pipeline("image-segmentation", meta.repo, {
+      dtype: meta.dtype,
       device: "wasm",
       progress_callback: (ev: TransformersProgressEvent) => {
         if (ev.status === "progress" && ev.file && typeof ev.progress === "number") {
@@ -924,21 +961,49 @@ async function getOrInitClothesSegmenter(
             sum += v;
           });
           const avg = Math.round(sum / Math.max(1, progressMap.size));
-          if (avg >= lastClothesPct || avg === 100) lastClothesPct = avg;
-          const pct = Math.max(8, Math.min(48, Math.round(lastClothesPct * 0.48)));
-          onProgress?.(pct, `Đang tải AI tách Áo/Quần (lần đầu): ${lastClothesPct}%`);
+          if (avg >= lastParserPct || avg === 100) lastParserPct = avg;
+          const pct = Math.max(8, Math.min(48, Math.round(lastParserPct * 0.48)));
+          onProgress?.(pct, `Đang tải ${meta.label} (lần đầu, ${meta.sizeHint}): ${lastParserPct}%`);
         } else if (ev.status === "ready") {
-          onProgress?.(48, "SegFormer sẵn sàng — đang nhận diện Áo/Quần...");
+          onProgress?.(48, `${meta.label} sẵn sàng — đang nhận diện Áo/Quần...`);
         }
       },
     });
   })().catch((err) => {
-    cachedClothesPromise = null;
-    lastClothesPct = 0;
+    cachedParserPromises.delete(modelId);
+    lastParserPct = 0;
     throw err;
   });
 
-  return cachedClothesPromise;
+  cachedParserPromises.set(modelId, p);
+  return p;
+}
+
+async function runBestGarmentParser(
+  imageDataUrl: string,
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<{ segments: SegmentItemLike[]; parserModelUsed: ParserModelId }> {
+  const order: ParserModelId[] = ["fashn-b4", "segformer-b2"];
+  let lastError: unknown = null;
+
+  for (const modelId of order) {
+    const meta = PARSER_META[modelId];
+    try {
+      const seg = await initSingleGarmentParser(modelId, onProgress);
+      onProgress?.(50, `Đang quét vùng ngữ nghĩa Áo / Quần (${meta.label})...`);
+      const rawSegments = await seg(imageDataUrl);
+      const segments = Array.isArray(rawSegments) ? rawSegments : [];
+      return { segments, parserModelUsed: modelId };
+    } catch (err: unknown) {
+      lastError = err;
+      cachedParserPromises.delete(modelId);
+      console.warn(`[StudioPhoiMau] ${meta.label} unavailable, trying fallback:`, err);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Không khởi tạo được mô hình nhận diện Áo/Quần.");
 }
 
 async function getOrInitSamBundle(
@@ -1167,19 +1232,44 @@ export function fuseSemanticAndMatteMask(
   options?: { dilateRadius?: number }
 ): Uint8Array {
   const count = width * height;
+  const fallbackWithoutMatte = (): Uint8Array => {
+    const out = new Uint8Array(semanticMask);
+    if (excludeMask && excludeMask.length === count) {
+      for (let i = 0; i < count; i++) {
+        if (excludeMask[i] >= 128) out[i] = 0;
+      }
+    }
+    return out;
+  };
+
   if (!rmbgAlphaMask || rmbgAlphaMask.length !== count) {
-    return new Uint8Array(semanticMask);
+    return fallbackWithoutMatte();
   }
 
   // Strict solid-alpha safety guard: reject broken mattes that erase white shirts
   if (!isRmbgMatteReliable(semanticMask, rmbgAlphaMask, 0.78)) {
-    return new Uint8Array(semanticMask);
+    return fallbackWithoutMatte();
   }
 
   const leashRadius =
     options?.dilateRadius ?? Math.max(10, Math.min(20, Math.round(Math.max(width, height) * 0.018)));
   const leash = dilateBinarySeparable(semanticMask, width, height, leashRadius);
   const coreRaw = erodeBinarySeparableLocal(semanticMask, width, height, 2);
+
+  // Seam guard around excluded skin/body/other-garment regions so matte BFS never leaks
+  // across an unlabeled 1–3px boundary gap where ORMBG alpha stays 255 on both sides.
+  let hasExclude = false;
+  if (excludeMask && excludeMask.length === count) {
+    for (let i = 0; i < count; i++) {
+      if (excludeMask[i] >= 128) {
+        hasExclude = true;
+        break;
+      }
+    }
+  }
+  const nearExclude = hasExclude && excludeMask
+    ? dilateBinarySeparable(excludeMask, width, height, 3)
+    : null;
 
   // Build 4-connected BFS starting strictly from confirmed interior garment core
   const visited = new Uint8Array(count);
@@ -1219,21 +1309,29 @@ export function fuseSemanticAndMatteMask(
       const nIdx = ny * width + nx;
       if (visited[nIdx] !== 0) continue;
       if (excludeMask && excludeMask[nIdx] >= 128) continue;
-      if (leash[nIdx] > 0 && rmbgAlphaMask[nIdx] >= 100) {
+      if (nearExclude && nearExclude[nIdx] >= 128) {
+        if (semanticMask[nIdx] >= 128) {
+          visited[nIdx] = 1;
+          queue[tail++] = nIdx;
+        }
+      } else if (leash[nIdx] > 0 && rmbgAlphaMask[nIdx] >= 100) {
         visited[nIdx] = 1;
         queue[tail++] = nIdx;
       }
     }
   }
 
-  // Expand kept component by 1px to capture crisp 1px anti-aliased transition rim
+  // Expand kept component by 1px to capture crisp 1px anti-aliased transition rim on outer background edges
   const expanded = dilateBinarySeparable(visited, width, height, 1);
 
   const out = new Uint8Array(count);
   for (let i = 0; i < count; i++) {
     if (excludeMask && excludeMask[i] >= 128) {
       out[i] = 0;
-    } else if (visited[i] > 0 || expanded[i] > 0) {
+    } else if (
+      visited[i] > 0 ||
+      (expanded[i] > 0 && !(nearExclude && nearExclude[i] >= 128))
+    ) {
       const a = rmbgAlphaMask[i];
       if (a <= 48) {
         out[i] = 0;
@@ -1405,24 +1503,132 @@ export async function runRmbgMatteOnImage(
   return mask;
 }
 
-const HUMAN_EXCLUDE_LABELS = new Set([
+const HUMAN_PRESENCE_LABELS = new Set([
   "face",
   "hair",
+  "arms",
+  "hands",
+  "legs",
+  "feet",
   "left-arm",
   "right-arm",
   "left-leg",
   "right-leg",
   "left-shoe",
   "right-shoe",
+]);
+
+const CONDITIONAL_HUMAN_EXCLUDE_LABELS = new Set(["torso", "jewelry"]);
+
+const HUMAN_EXCLUDE_LABELS = new Set([
+  ...HUMAN_PRESENCE_LABELS,
+  ...CONDITIONAL_HUMAN_EXCLUDE_LABELS,
   "bag",
 ]);
 
+const UPPER_GARMENT_LABELS = new Set([
+  "top",
+  "upper-clothes",
+  "upper-cloth",
+  "outerwear",
+  "coat",
+  "shirt",
+]);
+
+const LOWER_GARMENT_LABELS = new Set(["pants", "trousers", "shorts"]);
+
 /**
- * Chỉ loại trừ các vùng cơ thể người / túi xách rời — KHÔNG loại trừ scarf/sunglasses/hat/belt
- * vì SegFormer trên ảnh flatlay thường nhận nhầm mạc cổ đen, cổ áo polo hoặc cúc áo thành các nhãn đó.
+ * Chỉ loại trừ các vùng cơ thể người / túi xách rời — KHÔNG loại trừ scarf/sunglasses/glasses/hat/belt
+ * vì mô hình phân tích người trên ảnh flatlay có thể nhận nhầm mạc cổ đen, cổ áo polo hoặc cúc áo thành các nhãn đó.
  */
 export function isHumanExcludeLabel(normalizedLabel: string): boolean {
   return HUMAN_EXCLUDE_LABELS.has(normalizeLabel(normalizedLabel));
+}
+
+export function classifyGarmentSegmentLabel(rawLabel?: string): GarmentSemanticRole {
+  const label = normalizeLabel(rawLabel);
+  if (!label) return "ignore";
+  if (UPPER_GARMENT_LABELS.has(label)) return "upper";
+  if (label === "dress") return "dress";
+  if (LOWER_GARMENT_LABELS.has(label)) return "lower";
+  if (label === "skirt") return "skirt";
+  if (CONDITIONAL_HUMAN_EXCLUDE_LABELS.has(label)) return "conditional-exclude";
+  if (HUMAN_PRESENCE_LABELS.has(label) || label === "bag") return "exclude";
+  return "ignore";
+}
+
+/**
+ * Gộp mask ngữ nghĩa từ 18 lớp FASHN Human Parser (B4) hoặc SegFormer-B2 (cũ).
+ * Chỉ trừ các nhãn dễ nhầm trên flatlay (`torso`, `jewelry`) khi ảnh thực sự có cơ thể người
+ * (`face`/`hair`/`arms`/`hands`/`legs`/`feet` >= 0.5%) để không bao giờ khoét lỗ trên áo treo móc/flatlay.
+ */
+export function aggregateParsedGarmentMasks(
+  segments: SegmentItemLike[],
+  targetWidth: number,
+  targetHeight: number
+): {
+  upperMask: Uint8Array | null;
+  lowerMask: Uint8Array | null;
+  excludeHumanMask: Uint8Array | null;
+  detectedLabels: string[];
+  hasHumanBody: boolean;
+} {
+  let upperMask: Uint8Array | null = null;
+  let dressMask: Uint8Array | null = null;
+  let pantsMask: Uint8Array | null = null;
+  let skirtMask: Uint8Array | null = null;
+  let excludeHumanMask: Uint8Array | null = null;
+  let conditionalExcludeMask: Uint8Array | null = null;
+  let humanPresenceMask: Uint8Array | null = null;
+  const detectedLabels: string[] = [];
+
+  for (const seg of segments) {
+    const label = normalizeLabel(seg.label);
+    if (!seg.mask || !label) continue;
+    detectedLabels.push(seg.label || label);
+
+    const role = classifyGarmentSegmentLabel(label);
+    if (role === "ignore") continue;
+
+    const resampled = resampleMaskBilinear(seg.mask, targetWidth, targetHeight);
+    if (HUMAN_PRESENCE_LABELS.has(label)) {
+      humanPresenceMask = unionMasks(humanPresenceMask, resampled);
+    }
+
+    if (role === "upper") {
+      upperMask = unionMasks(upperMask, resampled);
+    } else if (role === "dress") {
+      dressMask = unionMasks(dressMask, resampled);
+    } else if (role === "lower") {
+      pantsMask = unionMasks(pantsMask, resampled);
+    } else if (role === "skirt") {
+      skirtMask = unionMasks(skirtMask, resampled);
+    } else if (role === "conditional-exclude") {
+      conditionalExcludeMask = unionMasks(conditionalExcludeMask, resampled);
+    } else if (role === "exclude") {
+      excludeHumanMask = unionMasks(excludeHumanMask, resampled);
+    }
+  }
+
+  const hasHumanBody = computeMaskCoveragePct(humanPresenceMask) >= 0.5;
+  if (hasHumanBody && conditionalExcludeMask) {
+    excludeHumanMask = unionMasks(excludeHumanMask, conditionalExcludeMask);
+  }
+
+  if (computeMaskCoveragePct(upperMask) < 1 && dressMask && computeMaskCoveragePct(dressMask) >= 1) {
+    upperMask = dressMask;
+  }
+  if (computeMaskCoveragePct(pantsMask) < 1 && skirtMask && computeMaskCoveragePct(skirtMask) >= 1) {
+    pantsMask = skirtMask;
+  }
+
+  return {
+    upperMask,
+    lowerMask: pantsMask,
+    excludeHumanMask,
+    detectedLabels,
+    hasHumanBody,
+  };
 }
 
 export async function segmentGarmentWithAI(
@@ -1441,45 +1647,12 @@ export async function segmentGarmentWithAI(
     throw new Error("AI segmenter chỉ chạy trên trình duyệt.");
   }
 
-  const clothesSeg = await getOrInitClothesSegmenter(onProgress);
-  onProgress?.(50, "Đang quét vùng ngữ nghĩa Áo / Quần...");
-  const rawSegments = await clothesSeg(imageDataUrl);
-  const segments = Array.isArray(rawSegments) ? rawSegments : [];
-
-  let upperMask: Uint8Array | null = null;
-  let dressMask: Uint8Array | null = null;
-  let pantsMask: Uint8Array | null = null;
-  let skirtMask: Uint8Array | null = null;
-  let excludeHumanMask: Uint8Array | null = null;
-  const detectedLabels: string[] = [];
-
-  for (const seg of segments) {
-    const label = normalizeLabel(seg.label);
-    if (!seg.mask || !label) continue;
-    detectedLabels.push(seg.label || label);
-
-    if (label === "upper-clothes" || label === "upper-cloth") {
-      upperMask = unionMasks(upperMask, resampleMaskBilinear(seg.mask, targetWidth, targetHeight));
-    } else if (label === "dress") {
-      dressMask = unionMasks(dressMask, resampleMaskBilinear(seg.mask, targetWidth, targetHeight));
-    } else if (label === "pants" || label === "trousers") {
-      pantsMask = unionMasks(pantsMask, resampleMaskBilinear(seg.mask, targetWidth, targetHeight));
-    } else if (label === "skirt") {
-      skirtMask = unionMasks(skirtMask, resampleMaskBilinear(seg.mask, targetWidth, targetHeight));
-    } else if (isHumanExcludeLabel(label)) {
-      excludeHumanMask = unionMasks(
-        excludeHumanMask,
-        resampleMaskBilinear(seg.mask, targetWidth, targetHeight)
-      );
-    }
-  }
-
-  if (computeMaskCoveragePct(upperMask) < 1 && dressMask && computeMaskCoveragePct(dressMask) >= 1) {
-    upperMask = dressMask;
-  }
-  if (computeMaskCoveragePct(pantsMask) < 1 && skirtMask && computeMaskCoveragePct(skirtMask) >= 1) {
-    pantsMask = skirtMask;
-  }
+  const { segments, parserModelUsed } = await runBestGarmentParser(imageDataUrl, onProgress);
+  const { upperMask, lowerMask, excludeHumanMask, detectedLabels } = aggregateParsedGarmentMasks(
+    segments,
+    targetWidth,
+    targetHeight
+  );
 
   let rmbgAlphaMask: Uint8Array | null = null;
   let matteModelUsed: MatteModelId | null = null;
@@ -1508,10 +1681,11 @@ export async function segmentGarmentWithAI(
     width: targetWidth,
     height: targetHeight,
     upperMask,
-    lowerMask: pantsMask,
+    lowerMask,
     excludeHumanMask,
     rmbgAlphaMask,
     matteModelUsed,
+    parserModelUsed,
     samSession,
     detectedLabels,
   };
