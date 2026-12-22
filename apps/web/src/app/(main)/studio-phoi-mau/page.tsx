@@ -608,6 +608,7 @@ export default function StudioPhoiMauPage() {
               lowerMask: null,
               excludeHumanMask: null,
               rmbgAlphaMask: null,
+              parserModelUsed: null,
               samSession: session,
               detectedLabels: [],
             }
@@ -729,6 +730,7 @@ export default function StudioPhoiMauPage() {
                   ? cropAndResampleMask(fp.rmbgAlphaMask, fp.width, fp.height, crop, workW, workH, false)
                   : null,
                 matteModelUsed: fp.matteModelUsed ?? null,
+                parserModelUsed: fp.parserModelUsed ?? null,
                 samSession: null,
                 detectedLabels: fp.detectedLabels,
               };
@@ -763,6 +765,10 @@ export default function StudioPhoiMauPage() {
                   : composed.usedFallbackLabel
                     ? "Quần (không thấy áo)"
                     : "Chỉ Áo";
+            const parserBadge =
+              activeParsed.parserModelUsed === "fashn-b4"
+                ? "FASHN B4"
+                : "SegFormer B2";
             const modelBadge =
               activeParsed.matteModelUsed === "ben2"
                 ? "BEN2 Pro"
@@ -773,8 +779,8 @@ export default function StudioPhoiMauPage() {
               state: "ready",
               progress: 100,
               message: composed.usedHighResMatte
-                ? `AI SegFormer + ${modelBadge} · Khử viền & lọc Guided${usedHdCrop ? ` · HD ${workW}×${workH}px` : ""}: ${labelText}`
-                : `AI SegFormer (dự phòng): ${labelText} (${workW}×${workH}px)`,
+                ? `AI ${parserBadge} + ${modelBadge} · Khử viền & lọc Guided${usedHdCrop ? ` · HD ${workW}×${workH}px` : ""}: ${labelText}`
+                : `AI ${parserBadge} (dự phòng): ${labelText} (${workW}×${workH}px)`,
             });
             return;
           }
@@ -1800,7 +1806,10 @@ export default function StudioPhoiMauPage() {
                   </label>
 
                   {removeBgEnabled && (
-                    <label className="inline-flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300 cursor-pointer">
+                    <label
+                      title="FASHN Human Parser B4 (18 lớp thời trang, 100% miễn phí trên trình duyệt — tự dự phòng SegFormer B2)"
+                      className="inline-flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                    >
                       <input
                         type="checkbox"
                         checked={useAiSubject}

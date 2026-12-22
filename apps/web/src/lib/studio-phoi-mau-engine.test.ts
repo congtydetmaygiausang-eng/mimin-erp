@@ -25,6 +25,9 @@ import {
   type GarmentLayer,
 } from "./studio-phoi-mau-engine";
 import {
+  aggregateParsedGarmentMasks,
+  classifyGarmentSegmentLabel,
+  composeSubjectMaskFromAI,
   extractSamPromptsFromSemanticMask,
   fuseSemanticAndMatteMask,
   isHumanExcludeLabel,
@@ -1313,4 +1316,163 @@ test("autoDetectGarmentLayers separates standalone navy sleeve cuffs into Bo tay
   assert.equal(layerMap[17 * width + 60], layers.indexOf(collarLayer));
   assert.equal(layerMap[53 * width + 18], layers.indexOf(cuffLayer));
   assert.equal(layerMap[53 * width + 102], layers.indexOf(cuffLayer));
+});
+
+function makeRectMask(
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): { data: Uint8Array; width: number; height: number; channels: number } {
+  const data = new Uint8Array(width * height);
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      data[y * width + x] = 255;
+    }
+  }
+  return { data, width, height, channels: 1 };
+}
+
+test("classifyGarmentSegmentLabel and isHumanExcludeLabel map all 18 FASHN B4 and legacy SegFormer-B2 classes", () => {
+  // Upper
+  for (const lbl of ["top", "Upper-clothes", "upper_cloth", "outerwear", "coat", "shirt"]) {
+    assert.equal(classifyGarmentSegmentLabel(lbl), "upper", `Expected '${lbl}' -> upper`);
+  }
+  assert.equal(classifyGarmentSegmentLabel("dress"), "dress");
+
+  // Lower
+  for (const lbl of ["pants", "trousers", "shorts"]) {
+    assert.equal(classifyGarmentSegmentLabel(lbl), "lower", `Expected '${lbl}' -> lower`);
+  }
+  assert.equal(classifyGarmentSegmentLabel("skirt"), "skirt");
+
+  // Conditional human exclude (excluded only on human/model photos)
+  for (const lbl of ["torso", "jewelry"]) {
+    assert.equal(classifyGarmentSegmentLabel(lbl), "conditional-exclude", `Expected '${lbl}' -> conditional-exclude`);
+    assert.equal(isHumanExcludeLabel(lbl), true, `Expected '${lbl}' in isHumanExcludeLabel`);
+  }
+
+  // Always excluded body / bag labels
+  for (const lbl of [
+    "face",
+    "hair",
+    "arms",
+    "hands",
+    "legs",
+    "feet",
+    "Left-arm",
+    "right-arm",
+    "left-leg",
+    "right-leg",
+    "left-shoe",
+    "right-shoe",
+    "bag",
+  ]) {
+    assert.equal(classifyGarmentSegmentLabel(lbl), "exclude", `Expected '${lbl}' -> exclude`);
+    assert.equal(isHumanExcludeLabel(lbl), true, `Expected '${lbl}' in isHumanExcludeLabel`);
+  }
+
+  // Ignored (never punched out on flatlay collars / labels / waistbands)
+  for (const lbl of ["background", "scarf", "glasses", "Sunglasses", "hat", "belt"]) {
+    assert.equal(classifyGarmentSegmentLabel(lbl), "ignore", `Expected '${lbl}' -> ignore`);
+    assert.equal(isHumanExcludeLabel(lbl), false, `Expected '${lbl}' NOT excluded`);
+  }
+});
+
+test("aggregateParsedGarmentMasks separates upper/lower/both on model photo and protects flatlay from false torso/jewelry holes", () => {
+  const width = 80;
+  const height = 80;
+
+  // Case 1: On-model photo with top + pants + arms + torso skin
+  const onModel = aggregateParsedGarmentMasks(
+    [
+      { label: "top", mask: makeRectMask(width, height, 20, 14, 56, 42) },
+      { label: "pants", mask: makeRectMask(width, height, 24, 42, 52, 74) },
+      { label: "arms", mask: makeRectMask(width, height, 56, 18, 66, 44) },
+      { label: "torso", mask: makeRectMask(width, height, 34, 14, 42, 22) },
+    ],
+    width,
+    height
+  );
+
+  assert.equal(onModel.hasHumanBody, true);
+  assert.ok(onModel.excludeHumanMask);
+  assert.equal(onModel.excludeHumanMask[18 * width + 38], 255, "Bare neck/torso skin must be excluded on model photos");
+  assert.equal(onModel.excludeHumanMask[28 * width + 60], 255, "Arms must be excluded on model photos");
+
+  const parsedModel = {
+    width,
+    height,
+    upperMask: onModel.upperMask,
+    lowerMask: onModel.lowerMask,
+    excludeHumanMask: onModel.excludeHumanMask,
+    rmbgAlphaMask: null,
+    parserModelUsed: "fashn-b4" as const,
+    samSession: null,
+    detectedLabels: onModel.detectedLabels,
+  };
+
+  const upperOnly = composeSubjectMaskFromAI(parsedModel, "upper");
+  assert.equal(upperOnly.mask[30 * width + 38], 255, "Shirt interior kept for upper");
+  assert.equal(upperOnly.mask[58 * width + 38], 0, "Pants excluded for upper");
+  assert.equal(upperOnly.mask[18 * width + 38], 0, "Bare neck torso excluded for upper");
+  assert.equal(upperOnly.mask[28 * width + 60], 0, "Arm skin excluded for upper");
+
+  const lowerOnly = composeSubjectMaskFromAI(parsedModel, "lower");
+  assert.equal(lowerOnly.mask[58 * width + 38], 255, "Pants interior kept for lower");
+  assert.equal(lowerOnly.mask[30 * width + 38], 0, "Shirt excluded for lower");
+
+  const bothRes = composeSubjectMaskFromAI(parsedModel, "both");
+  assert.equal(bothRes.mask[30 * width + 38], 255, "Shirt kept for both");
+  assert.equal(bothRes.mask[58 * width + 38], 255, "Pants kept for both");
+  assert.equal(bothRes.mask[18 * width + 38], 0, "Bare neck torso excluded for both");
+  assert.equal(bothRes.mask[28 * width + 60], 0, "Arm skin excluded for both");
+
+  // Case 2: Flatlay shirt with false torso/jewelry prediction (no face/hair/arms/hands/legs/feet)
+  const flatlay = aggregateParsedGarmentMasks(
+    [
+      { label: "top", mask: makeRectMask(width, height, 16, 12, 64, 68) },
+      { label: "torso", mask: makeRectMask(width, height, 34, 16, 44, 24) },
+      { label: "jewelry", mask: makeRectMask(width, height, 46, 26, 52, 32) },
+    ],
+    width,
+    height
+  );
+
+  assert.equal(flatlay.hasHumanBody, false);
+  assert.equal(flatlay.excludeHumanMask, null, "Flatlay must NOT exclude false torso/jewelry labels");
+});
+
+test("fuseSemanticAndMatteMask blocks 2px seam leak into excluded skin while recovering 10px outer white cuff", () => {
+  const width = 80;
+  const height = 80;
+  const semantic = new Uint8Array(width * height);
+  const exclude = new Uint8Array(width * height);
+  const matte = new Uint8Array(width * height);
+
+  // Semantic shirt: x: 20..48, y: 15..65
+  for (let y = 15; y < 65; y++) {
+    for (let x = 20; x < 48; x++) {
+      semantic[y * width + x] = 255;
+    }
+  }
+  // Excluded skin/pants across a 2px unlabeled seam gap (gap at x: 48..50): x: 50..65
+  for (let y = 15; y < 65; y++) {
+    for (let x = 50; x < 65; x++) {
+      exclude[y * width + x] = 255;
+    }
+  }
+  // ORMBG matte is 255 across the 10px outer left white cuff (x: 10..20), shirt (20..48), gap (48..50), and skin (50..65)
+  for (let y = 15; y < 65; y++) {
+    for (let x = 10; x < 65; x++) {
+      matte[y * width + x] = 255;
+    }
+  }
+
+  const fused = fuseSemanticAndMatteMask(semantic, matte, exclude, width, height);
+  assert.equal(fused[40 * width + 13], 255, "10px outer white sleeve cuff against background must be recovered");
+  assert.equal(fused[40 * width + 49], 0, "2px unlabeled seam gap next to excluded skin must stay 0");
+  assert.equal(fused[40 * width + 55], 0, "Excluded skin/pants must stay 0");
 });
