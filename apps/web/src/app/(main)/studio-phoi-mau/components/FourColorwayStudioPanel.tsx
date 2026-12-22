@@ -14,11 +14,13 @@ import {
 import { toast } from "sonner";
 import type { StudioFabricSwatch } from "@/lib/fabric-color-palette";
 import {
+  compositeRecoloredGarmentOnOriginal,
   exportLayersToCorelSvg,
   recolorGarment25D,
   type ColorwaySlot,
   type FabricWeaveType,
   type GarmentLayer,
+  type NormalizedCropRect,
 } from "@/lib/studio-phoi-mau-engine";
 
 interface FourColorwayStudioPanelProps {
@@ -41,8 +43,14 @@ interface FourColorwayStudioPanelProps {
   onProductCodeChange: (v: string) => void;
   brandName: string;
   onBrandNameChange: (v: string) => void;
-  exportBg: "white" | "transparent";
-  onExportBgChange: (v: "white" | "transparent") => void;
+  exportBg: "white" | "transparent" | "original";
+  onExportBgChange: (v: "white" | "transparent" | "original") => void;
+  originalBgFrame?: {
+    rgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+    cropBox: NormalizedCropRect | null;
+  } | null;
   resolveAssignmentHex: (codeOrHex: string | undefined) => string | undefined;
   resolveAssignmentSwatch: (codeOrHex: string | undefined) => StudioFabricSwatch | undefined;
 }
@@ -122,10 +130,15 @@ export function FourColorwayStudioPanel({
   onBrandNameChange,
   exportBg,
   onExportBgChange,
+  originalBgFrame,
   resolveAssignmentHex,
   resolveAssignmentSwatch,
 }: FourColorwayStudioPanelProps) {
   const [exporting, setExporting] = useState(false);
+
+  const useOriginalBgExport = exportBg === "original" && Boolean(originalBgFrame);
+  const renderW = useOriginalBgExport && originalBgFrame ? originalBgFrame.width : width;
+  const renderH = useOriginalBgExport && originalBgFrame ? originalBgFrame.height : height;
 
   const renderedColorways = useMemo(() => {
     const bgHex = exportBg === "white" ? "#FFFFFF" : null;
@@ -134,7 +147,7 @@ export function FourColorwayStudioPanel({
       for (const layer of layers) {
         hexMap[layer.id] = resolveAssignmentHex(cw.assignments[layer.id]) ?? null;
       }
-      const rgba = recolorGarment25D(
+      const garmentRgba = recolorGarment25D(
         sourceRgba,
         fgMask,
         layerMap,
@@ -146,9 +159,22 @@ export function FourColorwayStudioPanel({
           shadingStrength,
           weave,
           weaveIntensity,
-          backgroundHex: bgHex,
+          backgroundHex: useOriginalBgExport ? null : bgHex,
         }
       );
+      const rgba =
+        useOriginalBgExport && originalBgFrame
+          ? compositeRecoloredGarmentOnOriginal(
+              originalBgFrame.rgba,
+              originalBgFrame.width,
+              originalBgFrame.height,
+              garmentRgba,
+              fgMask,
+              width,
+              height,
+              originalBgFrame.cropBox
+            )
+          : garmentRgba;
       return { cw, hexMap, rgba };
     });
   }, [
@@ -163,6 +189,8 @@ export function FourColorwayStudioPanel({
     weave,
     weaveIntensity,
     exportBg,
+    useOriginalBgExport,
+    originalBgFrame,
     resolveAssignmentHex,
   ]);
 
@@ -170,13 +198,13 @@ export function FourColorwayStudioPanel({
     const active = renderedColorways[activeColorwayIndex];
     if (!active) return;
     const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = renderW;
+    canvas.height = renderH;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const copy = new Uint8ClampedArray(active.rgba.length);
     copy.set(active.rgba);
-    ctx.putImageData(new ImageData(copy, width, height), 0, 0);
+    ctx.putImageData(new ImageData(copy, renderW, renderH), 0, 0);
     const code = (productCode || "MAU").trim().replace(/\s+/g, "-");
     const cwSlug = active.cw.title.trim().replace(/\s+/g, "-").toLowerCase();
     triggerDownload(canvas.toDataURL("image/png"), `${code}-${cwSlug}.png`);
@@ -193,7 +221,7 @@ export function FourColorwayStudioPanel({
       const ctx = outCanvas.getContext("2d");
       if (!ctx) return;
 
-      if (exportBg === "white") {
+      if (exportBg !== "transparent") {
         ctx.fillStyle = "#F8FAFC";
         ctx.fillRect(0, 0, SIZE, SIZE);
       }
@@ -220,8 +248,8 @@ export function FourColorwayStudioPanel({
       const cellH = (SIZE - topY - 72 - gap) / 2;
 
       const tmp = document.createElement("canvas");
-      tmp.width = width;
-      tmp.height = height;
+      tmp.width = renderW;
+      tmp.height = renderH;
       const tCtx = tmp.getContext("2d");
       if (!tCtx) return;
 
@@ -232,24 +260,24 @@ export function FourColorwayStudioPanel({
         const y = topY + row * (cellH + gap);
 
         // Card container
-        ctx.fillStyle = exportBg === "white" ? "#FFFFFF" : "rgba(255,255,255,0.02)";
+        ctx.fillStyle = exportBg !== "transparent" ? "#FFFFFF" : "rgba(255,255,255,0.02)";
         ctx.strokeStyle = "#E2E8F0";
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.roundRect(x, y, cellW, cellH, 28);
         ctx.fill();
-        if (exportBg === "white") ctx.stroke();
+        if (exportBg !== "transparent") ctx.stroke();
 
         // Draw garment centered inside cell
         const copy = new Uint8ClampedArray(entry.rgba.length);
         copy.set(entry.rgba);
-        tCtx.putImageData(new ImageData(copy, width, height), 0, 0);
+        tCtx.putImageData(new ImageData(copy, renderW, renderH), 0, 0);
 
         const availW = cellW - 80;
         const availH = cellH - 130;
-        const scale = Math.min(availW / width, availH / height);
-        const dw = width * scale;
-        const dh = height * scale;
+        const scale = Math.min(availW / renderW, availH / renderH);
+        const dw = renderW * scale;
+        const dh = renderH * scale;
         const dx = x + (cellW - dw) / 2;
         const dy = y + 28 + (availH - dh) / 2;
         ctx.drawImage(tmp, dx, dy, dw, dh);
@@ -408,6 +436,19 @@ export function FourColorwayStudioPanel({
             >
               Trong suốt
             </button>
+            <button
+              type="button"
+              disabled={!originalBgFrame}
+              onClick={() => onExportBgChange("original")}
+              title="Giữ nguyên người mẫu & nền ảnh gốc, chỉ đổi màu chiếc áo"
+              className={`px-2.5 py-1.5 rounded-lg font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                exportBg === "original"
+                  ? "bg-emerald-600 text-white shadow-2xs"
+                  : "text-slate-500 hover:text-emerald-700"
+              }`}
+            >
+              Nền gốc
+            </button>
           </div>
         </div>
       </div>
@@ -488,8 +529,8 @@ export function FourColorwayStudioPanel({
               </div>
 
               <ColorwayPreviewCanvas
-                width={width}
-                height={height}
+                width={renderW}
+                height={renderH}
                 rgba={rgba}
                 transparentBg={exportBg === "transparent"}
               />

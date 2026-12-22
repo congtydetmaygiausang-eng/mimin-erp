@@ -24,7 +24,11 @@ import {
   Image as ImageIcon,
   Maximize2,
 } from "lucide-react";
-import type { GarmentLayer } from "@/lib/studio-phoi-mau-engine";
+import {
+  mapFullFramePointToGarment,
+  type GarmentLayer,
+  type NormalizedCropRect,
+} from "@/lib/studio-phoi-mau-engine";
 import type { SamPromptPoint } from "@/lib/garment-ai-segmenter";
 import { Studio3DCanvas } from "./Studio3DCanvas";
 
@@ -76,6 +80,15 @@ interface StudioCanvasEditorProps {
   onClearSamUserPoints: () => void;
   viewMode: "2d" | "3d";
   onViewModeChange: (mode: "2d" | "3d") => void;
+  showOriginalBg: boolean;
+  onShowOriginalBgChange: (v: boolean) => void;
+  originalBgComposite?: {
+    width: number;
+    height: number;
+    rgba: Uint8ClampedArray;
+    fullOrigRgba: Uint8ClampedArray;
+    cropBox: NormalizedCropRect | null;
+  } | null;
 }
 
 const PRIMARY_TOOLS: {
@@ -190,7 +203,16 @@ export function StudioCanvasEditor({
   onClearSamUserPoints,
   viewMode,
   onViewModeChange,
+  showOriginalBg,
+  onShowOriginalBgChange,
+  originalBgComposite,
 }: StudioCanvasEditorProps) {
+  const isBgCompositeActive =
+    showOriginalBg && Boolean(originalBgComposite) && viewMode === "2d";
+  const displayWidth =
+    isBgCompositeActive && originalBgComposite ? originalBgComposite.width : width;
+  const displayHeight =
+    isBgCompositeActive && originalBgComposite ? originalBgComposite.height : height;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
@@ -249,18 +271,34 @@ export function StudioCanvasEditor({
   useEffect(() => {
     if (viewMode !== "2d") return;
     const canvas = canvasRef.current;
-    if (!canvas || width <= 0 || height <= 0) return;
-    canvas.width = width;
-    canvas.height = height;
+    if (!canvas || displayWidth <= 0 || displayHeight <= 0) return;
+    canvas.width = displayWidth;
+    canvas.height = displayHeight;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const src = showOriginal ? sourceRgba : renderedRgba;
-    if (src.length !== width * height * 4) return;
+    const src =
+      isBgCompositeActive && originalBgComposite
+        ? showOriginal
+          ? originalBgComposite.fullOrigRgba
+          : originalBgComposite.rgba
+        : showOriginal
+          ? sourceRgba
+          : renderedRgba;
+    if (src.length !== displayWidth * displayHeight * 4) return;
     const copy = new Uint8ClampedArray(src.length);
     copy.set(src);
-    ctx.putImageData(new ImageData(copy, width, height), 0, 0);
-  }, [width, height, sourceRgba, renderedRgba, showOriginal, viewMode]);
+    ctx.putImageData(new ImageData(copy, displayWidth, displayHeight), 0, 0);
+  }, [
+    displayWidth,
+    displayHeight,
+    isBgCompositeActive,
+    originalBgComposite,
+    sourceRgba,
+    renderedRgba,
+    showOriginal,
+    viewMode,
+  ]);
 
   // Determine which layer to outline live on overlay
   const previewLayerIndex =
@@ -276,54 +314,116 @@ export function StudioCanvasEditor({
   useEffect(() => {
     if (viewMode !== "2d") return;
     const overlay = overlayRef.current;
-    if (!overlay || width <= 0 || height <= 0) return;
-    overlay.width = width;
-    overlay.height = height;
+    if (!overlay || displayWidth <= 0 || displayHeight <= 0) return;
+    overlay.width = displayWidth;
+    overlay.height = displayHeight;
     const ctx = overlay.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(0, 0, displayWidth, displayHeight);
 
-    if (previewLayerIndex !== null && !showOriginal) {
+    if (previewLayerIndex !== null && !showOriginal && width > 0 && height > 0) {
       const isHoverHighlight =
         highlightedLayerIndex === previewLayerIndex ||
         (activeTool === "pick" && hoveredLayerIndex === previewLayerIndex);
-      const img = ctx.createImageData(width, height);
+      const img = ctx.createImageData(displayWidth, displayHeight);
       const data = img.data;
-      for (let y = 1; y < height - 1; y++) {
-        for (let x = 1; x < width - 1; x++) {
-          const idx = y * width + x;
-          if (layerMap[idx] !== previewLayerIndex) continue;
-          const isEdge =
-            layerMap[idx - 1] !== previewLayerIndex ||
-            layerMap[idx + 1] !== previewLayerIndex ||
-            layerMap[idx - width] !== previewLayerIndex ||
-            layerMap[idx + width] !== previewLayerIndex;
-          const o = idx * 4;
-          if (isEdge) {
-            data[o] = isHoverHighlight ? 6 : 15;
-            data[o + 1] = isHoverHighlight ? 182 : 118;
-            data[o + 2] = isHoverHighlight ? 212 : 110;
-            data[o + 3] = 245;
-          } else {
-            data[o] = isHoverHighlight ? 34 : 20;
-            data[o + 1] = isHoverHighlight ? 211 : 184;
-            data[o + 2] = isHoverHighlight ? 238 : 166;
-            data[o + 3] = isHoverHighlight ? 68 : 44;
+
+      if (isBgCompositeActive && originalBgComposite) {
+        const crop = originalBgComposite.cropBox;
+        const sx = crop ? Math.max(0, Math.floor(crop.x0 * displayWidth)) : 0;
+        const sy = crop ? Math.max(0, Math.floor(crop.y0 * displayHeight)) : 0;
+        const sw = crop
+          ? Math.max(1, Math.min(displayWidth - sx, Math.ceil((crop.x1 - crop.x0) * displayWidth)))
+          : displayWidth;
+        const sh = crop
+          ? Math.max(1, Math.min(displayHeight - sy, Math.ceil((crop.y1 - crop.y0) * displayHeight)))
+          : displayHeight;
+
+        for (let fy = sy; fy < sy + sh; fy++) {
+          for (let fx = sx; fx < sx + sw; fx++) {
+            const mapped = mapFullFramePointToGarment(
+              fx,
+              fy,
+              displayWidth,
+              displayHeight,
+              width,
+              height,
+              crop
+            );
+            if (!mapped) continue;
+            if (mapped.x <= 0 || mapped.x >= width - 1 || mapped.y <= 0 || mapped.y >= height - 1) {
+              continue;
+            }
+            const gIdx = mapped.y * width + mapped.x;
+            if (layerMap[gIdx] !== previewLayerIndex) continue;
+            const isEdge =
+              layerMap[gIdx - 1] !== previewLayerIndex ||
+              layerMap[gIdx + 1] !== previewLayerIndex ||
+              layerMap[gIdx - width] !== previewLayerIndex ||
+              layerMap[gIdx + width] !== previewLayerIndex;
+            const o = (fy * displayWidth + fx) * 4;
+            if (isEdge) {
+              data[o] = isHoverHighlight ? 6 : 15;
+              data[o + 1] = isHoverHighlight ? 182 : 118;
+              data[o + 2] = isHoverHighlight ? 212 : 110;
+              data[o + 3] = 245;
+            } else {
+              data[o] = isHoverHighlight ? 34 : 20;
+              data[o + 1] = isHoverHighlight ? 211 : 184;
+              data[o + 2] = isHoverHighlight ? 238 : 166;
+              data[o + 3] = isHoverHighlight ? 68 : 44;
+            }
+          }
+        }
+      } else {
+        for (let y = 1; y < height - 1; y++) {
+          for (let x = 1; x < width - 1; x++) {
+            const idx = y * width + x;
+            if (layerMap[idx] !== previewLayerIndex) continue;
+            const isEdge =
+              layerMap[idx - 1] !== previewLayerIndex ||
+              layerMap[idx + 1] !== previewLayerIndex ||
+              layerMap[idx - width] !== previewLayerIndex ||
+              layerMap[idx + width] !== previewLayerIndex;
+            const o = idx * 4;
+            if (isEdge) {
+              data[o] = isHoverHighlight ? 6 : 15;
+              data[o + 1] = isHoverHighlight ? 182 : 118;
+              data[o + 2] = isHoverHighlight ? 212 : 110;
+              data[o + 3] = 245;
+            } else {
+              data[o] = isHoverHighlight ? 34 : 20;
+              data[o + 1] = isHoverHighlight ? 211 : 184;
+              data[o + 2] = isHoverHighlight ? 238 : 166;
+              data[o + 3] = isHoverHighlight ? 68 : 44;
+            }
           }
         }
       }
       ctx.putImageData(img, 0, 0);
     }
 
-    // Draw interactive SAM prompt marker pins
-    if (samUserPoints.length > 0) {
-      const pinRadius = Math.max(7, Math.round(Math.max(width, height) * 0.014));
+    // Draw interactive SAM prompt marker pins (mapped back to full-frame when Nền gốc is active)
+    if (samUserPoints.length > 0 && width > 0 && height > 0) {
+      const pinRadius = Math.max(7, Math.round(Math.max(displayWidth, displayHeight) * 0.014));
       const strokeW = Math.max(2, Math.round(pinRadius * 0.25));
+      const crop = isBgCompositeActive && originalBgComposite ? originalBgComposite.cropBox : null;
+      const sx = crop ? Math.max(0, Math.floor(crop.x0 * displayWidth)) : 0;
+      const sy = crop ? Math.max(0, Math.floor(crop.y0 * displayHeight)) : 0;
+      const sw = crop
+        ? Math.max(1, Math.min(displayWidth - sx, Math.ceil((crop.x1 - crop.x0) * displayWidth)))
+        : displayWidth;
+      const sh = crop
+        ? Math.max(1, Math.min(displayHeight - sy, Math.ceil((crop.y1 - crop.y0) * displayHeight)))
+        : displayHeight;
+
       for (const pt of samUserPoints) {
+        const px = isBgCompositeActive ? sx + ((pt.x + 0.5) / width) * sw : pt.x;
+        const py = isBgCompositeActive ? sy + ((pt.y + 0.5) / height) * sh : pt.y;
         const isPositive = pt.label === 1;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pinRadius, 0, Math.PI * 2);
+        ctx.arc(px, py, pinRadius, 0, Math.PI * 2);
         ctx.fillStyle = isPositive ? "#059669" : "#e11d48";
         ctx.fill();
         ctx.lineWidth = strokeW;
@@ -335,11 +435,11 @@ export function StudioCanvasEditor({
         ctx.lineWidth = strokeW;
         ctx.lineCap = "round";
         ctx.strokeStyle = "#ffffff";
-        ctx.moveTo(pt.x - half, pt.y);
-        ctx.lineTo(pt.x + half, pt.y);
+        ctx.moveTo(px - half, py);
+        ctx.lineTo(px + half, py);
         if (isPositive) {
-          ctx.moveTo(pt.x, pt.y - half);
-          ctx.lineTo(pt.x, pt.y + half);
+          ctx.moveTo(px, py - half);
+          ctx.lineTo(px, py + half);
         }
         ctx.stroke();
         ctx.restore();
@@ -348,6 +448,10 @@ export function StudioCanvasEditor({
   }, [
     width,
     height,
+    displayWidth,
+    displayHeight,
+    isBgCompositeActive,
+    originalBgComposite,
     layerMap,
     previewLayerIndex,
     highlightedLayerIndex,
@@ -360,13 +464,25 @@ export function StudioCanvasEditor({
 
   const toCanvasCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
+    if (!canvas) return { x: -1, y: -1 };
     const rect = canvas.getBoundingClientRect();
-    const x = Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * width);
-    const y = Math.round(((e.clientY - rect.top) / Math.max(1, rect.height)) * height);
+    const dx = Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * displayWidth);
+    const dy = Math.round(((e.clientY - rect.top) / Math.max(1, rect.height)) * displayHeight);
+    if (isBgCompositeActive && originalBgComposite) {
+      const mapped = mapFullFramePointToGarment(
+        dx,
+        dy,
+        displayWidth,
+        displayHeight,
+        width,
+        height,
+        originalBgComposite.cropBox
+      );
+      return mapped ?? { x: -1, y: -1 };
+    }
     return {
-      x: Math.max(0, Math.min(width - 1, x)),
-      y: Math.max(0, Math.min(height - 1, y)),
+      x: Math.max(0, Math.min(width - 1, dx)),
+      y: Math.max(0, Math.min(height - 1, dy)),
     };
   };
 
@@ -422,16 +538,19 @@ export function StudioCanvasEditor({
     if (isPanMode || e.button === 1 || samBusy) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const pt = toCanvasCoords(e);
+    if (pt.x < 0 || pt.y < 0) return;
     if (isBrushTool) {
       e.currentTarget.setPointerCapture(e.pointerId);
       isPointerDownRef.current = true;
       drawingPointsRef.current = [pt];
-      const ov = overlayRef.current?.getContext("2d");
-      if (ov) {
-        ov.fillStyle = getBrushPreviewColor();
-        ov.beginPath();
-        ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
-        ov.fill();
+      if (!isBgCompositeActive) {
+        const ov = overlayRef.current?.getContext("2d");
+        if (ov) {
+          ov.fillStyle = getBrushPreviewColor();
+          ov.beginPath();
+          ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
+          ov.fill();
+        }
       }
     } else {
       onCanvasClick(pt.x, pt.y);
@@ -441,17 +560,23 @@ export function StudioCanvasEditor({
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (isPanMode || panDragRef.current.active) return;
     const pt = toCanvasCoords(e);
+    if (pt.x < 0 || pt.y < 0) {
+      if (hoveredLayerIndex !== null) setHoveredLayerIndex(null);
+      return;
+    }
     if (isPointerDownRef.current && isBrushTool) {
       const pts = drawingPointsRef.current;
       const last = pts[pts.length - 1];
       if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 2) return;
       pts.push(pt);
-      const ov = overlayRef.current?.getContext("2d");
-      if (ov) {
-        ov.fillStyle = getBrushPreviewColor();
-        ov.beginPath();
-        ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
-        ov.fill();
+      if (!isBgCompositeActive) {
+        const ov = overlayRef.current?.getContext("2d");
+        if (ov) {
+          ov.fillStyle = getBrushPreviewColor();
+          ov.beginPath();
+          ov.arc(pt.x, pt.y, brushRadius, 0, Math.PI * 2);
+          ov.fill();
+        }
       }
       return;
     }
@@ -721,6 +846,19 @@ export function StudioCanvasEditor({
               </button>
               <button
                 type="button"
+                onClick={() => onShowOriginalBgChange(!showOriginalBg)}
+                title="Bật để hiển thị lại toàn bộ nền & người mẫu gốc kèm chiếc áo đã đổi màu Kho Vải"
+                className={`px-2 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                  showOriginalBg
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400"
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>{showOriginalBg ? "Hiện nền gốc" : "Nền gốc"}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => onShowOriginalChange(!showOriginal)}
                 title="So sánh với ảnh gốc chưa đổi màu"
                 className={`px-2 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition ${
@@ -823,7 +961,7 @@ export function StudioCanvasEditor({
             className="relative rounded-lg overflow-hidden select-none drop-shadow-[0_6px_18px_rgba(15,23,42,0.14)] shrink-0"
             style={{
               width: `${Math.round(zoom * 100)}%`,
-              maxWidth: `${Math.round(width * zoom)}px`,
+              maxWidth: `${Math.round(displayWidth * zoom)}px`,
             }}
           >
             <canvas
@@ -866,8 +1004,16 @@ export function StudioCanvasEditor({
           <b className="text-teal-700 dark:text-teal-300">{activeLayerName}</b>
           <span className="text-slate-400 mx-1.5">·</span>
           <span className="font-mono">
-            {width}×{height}px
+            {displayWidth}×{displayHeight}px
           </span>
+          {isBgCompositeActive && (
+            <>
+              <span className="text-slate-400 mx-1.5">·</span>
+              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                Đang ghép lên nền gốc ({displayWidth}×{displayHeight}px)
+              </span>
+            </>
+          )}
           {samAvailable && viewMode === "2d" && (
             <>
               <span className="text-slate-400 mx-1.5">·</span>
