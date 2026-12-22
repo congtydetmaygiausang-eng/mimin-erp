@@ -6,6 +6,7 @@ import {
   applyMaskToLayerMap,
   applyPartCutToFgMask,
   autoDetectGarmentLayers,
+  compositeRecoloredGarmentOnOriginal,
   computeGarmentCropBox,
   cropAndResampleMask,
   decontaminateGarmentEdges,
@@ -15,6 +16,7 @@ import {
   hexToRgb,
   labToRgb,
   magicSelectRegion,
+  mapFullFramePointToGarment,
   recolorGarment25D,
   refineGarmentSubjectMask,
   removeBackgroundSmart,
@@ -1475,4 +1477,152 @@ test("fuseSemanticAndMatteMask blocks 2px seam leak into excluded skin while rec
   assert.equal(fused[40 * width + 13], 255, "10px outer white sleeve cuff against background must be recovered");
   assert.equal(fused[40 * width + 49], 0, "2px unlabeled seam gap next to excluded skin must stay 0");
   assert.equal(fused[40 * width + 55], 0, "Excluded skin/pants must stay 0");
+});
+
+test("fuseSemanticAndMatteMask preserves inner back-collar cloth above neck label on flatlay while excluding bare neck skin on model", () => {
+  const width = 80;
+  const height = 80;
+  const semantic = new Uint8Array(width * height);
+  const matte = new Uint8Array(width * height);
+
+  // Full polo silhouette including collar & torso: x: 20..60, y: 10..68
+  for (let y = 10; y < 68; y++) {
+    for (let x = 20; x < 60; x++) {
+      semantic[y * width + x] = 255;
+      matte[y * width + x] = 255;
+    }
+  }
+  // Simulated ORMBG translucent hole inside inner back-collar above neck label (x: 34..46, y: 12..19)
+  for (let y = 12; y < 19; y++) {
+    for (let x = 34; x < 46; x++) {
+      matte[y * width + x] = 25;
+    }
+  }
+
+  // Case 1: Flatlay (exclude = null) — inner back-collar cloth MUST be restored to 255 opaque
+  const flatlayFused = fuseSemanticAndMatteMask(semantic, matte, null, width, height);
+  assert.equal(flatlayFused[15 * width + 40], 255, "Inner back-collar cloth above neck label must stay opaque 255 on flatlay");
+
+  // Case 2: Human model (bare neck skin in excludeMask) — bare neck skin MUST stay 0 transparent
+  const exclude = new Uint8Array(width * height);
+  for (let y = 12; y < 19; y++) {
+    for (let x = 34; x < 46; x++) {
+      exclude[y * width + x] = 255;
+    }
+  }
+  const modelFused = fuseSemanticAndMatteMask(semantic, matte, exclude, width, height);
+  assert.equal(modelFused[15 * width + 40], 0, "Bare neck skin in excludeMask must stay transparent 0 on model photos");
+});
+
+test("autoDetectGarmentLayers separates Bo tay from Day vai on thin sloped sleeves", () => {
+  const width = 120;
+  const height = 120;
+  const rgba = makeSolidBuffer(width, height, [252, 252, 252]);
+  const fg = new Uint8Array(width * height);
+
+  const setFgRect = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+    paintRect(rgba, width, x0, y0, x1, y1, rgb);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        fg[y * width + x] = 255;
+      }
+    }
+  };
+
+  // Dark green polo torso (x: 32..88, y: 18..108)
+  const darkGreen: [number, number, number] = [22, 46, 30];
+  setFgRect(32, 18, 88, 108, darkGreen);
+
+  // Narrow sloped outer sleeves (only 12px tall near the tip, shorter than slopeBand + cuffBand)
+  setFgRect(18, 22, 32, 42, darkGreen);
+  setFgRect(8, 28, 18, 40, darkGreen);
+  setFgRect(88, 22, 102, 42, darkGreen);
+  setFgRect(102, 28, 112, 40, darkGreen);
+
+  // White polo collar (x: 44..76, y: 10..24)
+  setFgRect(44, 10, 76, 24, [246, 247, 249]);
+
+  // Orange + white top shoulder stripes along top edge
+  setFgRect(8, 28, 44, 31, [230, 126, 34]);
+  setFgRect(76, 28, 112, 31, [230, 126, 34]);
+  setFgRect(8, 31, 44, 33, [246, 247, 249]);
+  setFgRect(76, 31, 112, 33, [246, 247, 249]);
+
+  // White sleeve cuffs along bottom edge of narrow sleeves
+  setFgRect(8, 36, 18, 40, [246, 247, 249]);
+  setFgRect(102, 36, 112, 40, [246, 247, 249]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fg, width, height, {
+    maxClusters: 5,
+    subjectMode: "upper",
+  });
+
+  const cuffLayer = layers.find((l) => l.role === "cuff");
+  const collarLayer = layers.find((l) => l.role === "collar");
+  assert.ok(collarLayer, `Expected Bo cổ layer, got: ${layers.map((l) => `${l.name}(${l.role})`).join(", ")}`);
+  assert.ok(cuffLayer, `Expected Bo tay layer on thin sleeves, got: ${layers.map((l) => `${l.name}(${l.role})`).join(", ")}`);
+  assert.equal(layerMap[38 * width + 12], layers.indexOf(cuffLayer), "Left thin-sleeve white cuff must belong to Bo tay");
+  assert.equal(layerMap[38 * width + 108], layers.indexOf(cuffLayer), "Right thin-sleeve white cuff must belong to Bo tay");
+  assert.notEqual(layers.indexOf(cuffLayer), layers.indexOf(collarLayer), "Bo tay must be distinct from Bo cổ");
+});
+
+test("compositeRecoloredGarmentOnOriginal and mapFullFramePointToGarment keep model face, jeans, and scene untouched", () => {
+  const fullW = 120;
+  const fullH = 160;
+  const bgRgb: [number, number, number] = [180, 210, 235];
+  const faceRgb: [number, number, number] = [230, 185, 160];
+  const jeansRgb: [number, number, number] = [35, 48, 72];
+  const emeraldRgb: [number, number, number] = [14, 107, 71];
+
+  const fullOrig = makeSolidBuffer(fullW, fullH, bgRgb);
+  // Model face (x: 48..72, y: 12..32)
+  paintRect(fullOrig, fullW, 48, 12, 72, 32, faceRgb);
+  // White shirt inside crop region (x: 34..86, y: 36..84)
+  paintRect(fullOrig, fullW, 34, 36, 86, 84, [246, 247, 249]);
+  // Dark jeans below shirt (x: 38..82, y: 86..148)
+  paintRect(fullOrig, fullW, 38, 86, 82, 148, jeansRgb);
+
+  const cropBox = { x0: 0.25, y0: 0.2, x1: 0.75, y1: 0.55, shouldCrop: true };
+  const garW = 60;
+  const garH = 56;
+  const garRecolored = makeSolidBuffer(garW, garH, emeraldRgb);
+  const garFg = new Uint8Array(garW * garH);
+  // Shirt mask covers inner region of crop box
+  for (let y = 4; y < 52; y++) {
+    for (let x = 4; x < 56; x++) {
+      garFg[y * garW + x] = 255;
+    }
+  }
+
+  const origCopyBefore = new Uint8ClampedArray(fullOrig);
+  const comp = compositeRecoloredGarmentOnOriginal(
+    fullOrig,
+    fullW,
+    fullH,
+    garRecolored,
+    garFg,
+    garW,
+    garH,
+    cropBox
+  );
+
+  // Immutability check
+  assert.deepEqual(fullOrig, origCopyBefore);
+
+  // Face, jeans, and outdoor background MUST remain 100% unchanged
+  const assertPx = (x: number, y: number, expected: [number, number, number], label: string) => {
+    const o = (y * fullW + x) * 4;
+    assert.deepEqual([comp[o], comp[o + 1], comp[o + 2]], expected, `${label} mismatch at (${x},${y})`);
+  };
+  assertPx(60, 20, faceRgb, "Model face");
+  assertPx(60, 120, jeansRgb, "Model jeans");
+  assertPx(10, 10, bgRgb, "Outdoor background");
+  assertPx(60, 60, emeraldRgb, "Recolored shirt center");
+
+  // Pointer mapping check
+  const centerMap = mapFullFramePointToGarment(60, 60, fullW, fullH, garW, garH, cropBox);
+  assert.ok(centerMap && centerMap.x >= 28 && centerMap.x <= 32 && centerMap.y >= 26 && centerMap.y <= 30);
+  assert.equal(mapFullFramePointToGarment(60, 20, fullW, fullH, garW, garH, cropBox), null);
+  assert.equal(mapFullFramePointToGarment(60, 120, fullW, fullH, garW, garH, cropBox), null);
+  assert.equal(mapFullFramePointToGarment(10, 10, fullW, fullH, garW, garH, cropBox), null);
 });

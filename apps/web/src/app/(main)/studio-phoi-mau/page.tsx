@@ -55,6 +55,7 @@ import {
   applyMaskToLayerMap,
   applyPartCutToFgMask,
   autoDetectGarmentLayers,
+  compositeRecoloredGarmentOnOriginal,
   computeGarmentCropBox,
   cropAndResampleMask,
   decontaminateGarmentEdges,
@@ -74,6 +75,7 @@ import {
   type ColorwaySlot,
   type FabricWeaveType,
   type GarmentLayer,
+  type NormalizedCropRect,
 } from "@/lib/studio-phoi-mau-engine";
 import {
   composeSubjectMaskFromAI,
@@ -378,7 +380,14 @@ export default function StudioPhoiMauPage() {
   const [activeColorwayIndex, setActiveColorwayIndex] = useState(0);
   const [productCode, setProductCode] = useState("07");
   const [brandName, setBrandName] = useState("POLOMIMIN");
-  const [exportBg, setExportBg] = useState<"white" | "transparent">("white");
+  const [exportBg, setExportBg] = useState<"white" | "transparent" | "original">("white");
+  const [fullOriginalFrame, setFullOriginalFrame] = useState<{
+    rgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [activeCropBox, setActiveCropBox] = useState<NormalizedCropRect | null>(null);
+  const [showOriginalBg, setShowOriginalBg] = useState(false);
 
   // Saved templates
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplateMeta[]>([]);
@@ -738,6 +747,7 @@ export default function StudioPhoiMauPage() {
             }
 
             setAiParseResult(activeParsed);
+            setActiveCropBox(usedHdCrop ? crop : null);
 
             setSourceRgba(workRgba);
             setSourceDataUrl(workUrl);
@@ -829,6 +839,9 @@ export default function StudioPhoiMauPage() {
         setSourceRgba(loaded.rgba);
         setSourceDataUrl(loaded.dataUrl);
         setImgSize({ width: loaded.width, height: loaded.height });
+        setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
+        setActiveCropBox(null);
+        setShowOriginalBg(false);
         setShowOriginal(false);
         setViewMode("2d");
         setActiveTool("pick");
@@ -1443,6 +1456,57 @@ export default function StudioPhoiMauPage() {
     resolveAssignmentHex,
   ]);
 
+  const originalBgComposite = useMemo(() => {
+    if (
+      !showOriginalBg ||
+      !fullOriginalFrame ||
+      renderedRgba.length === 0 ||
+      !fgMask ||
+      imgSize.width <= 0 ||
+      imgSize.height <= 0
+    ) {
+      return null;
+    }
+    const rgba = compositeRecoloredGarmentOnOriginal(
+      fullOriginalFrame.rgba,
+      fullOriginalFrame.width,
+      fullOriginalFrame.height,
+      renderedRgba,
+      fgMask,
+      imgSize.width,
+      imgSize.height,
+      activeCropBox
+    );
+    return {
+      width: fullOriginalFrame.width,
+      height: fullOriginalFrame.height,
+      rgba,
+      fullOrigRgba: fullOriginalFrame.rgba,
+      cropBox: activeCropBox,
+    };
+  }, [
+    showOriginalBg,
+    fullOriginalFrame,
+    renderedRgba,
+    fgMask,
+    imgSize.width,
+    imgSize.height,
+    activeCropBox,
+  ]);
+
+  const originalBgFrameProp = useMemo(
+    () =>
+      fullOriginalFrame
+        ? {
+            rgba: fullOriginalFrame.rgba,
+            width: fullOriginalFrame.width,
+            height: fullOriginalFrame.height,
+            cropBox: activeCropBox,
+          }
+        : null,
+    [fullOriginalFrame, activeCropBox]
+  );
+
   // Save / Load Master Template
   const handleSaveTemplateLocal = () => {
     if (!sourceDataUrl || !fgMask || !layerMap || imgSize.width === 0) {
@@ -1505,6 +1569,9 @@ export default function StudioPhoiMauPage() {
       setSourceRgba(loaded.rgba);
       setSourceDataUrl(tpl.sourceDataUrl);
       setImgSize({ width: loaded.width, height: loaded.height });
+      setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
+      setActiveCropBox(null);
+      setShowOriginalBg(false);
       setFgMask(decodeRleUint8(tpl.fgMaskRle, len));
       setLayerMap(decodeRleInt16(tpl.layerMapRle, len));
       setLayers(tpl.layers);
@@ -1948,6 +2015,9 @@ export default function StudioPhoiMauPage() {
                 onClearSamUserPoints={handleClearSamUserPoints}
                 viewMode={viewMode}
                 onViewModeChange={setViewMode}
+                showOriginalBg={showOriginalBg}
+                onShowOriginalBgChange={setShowOriginalBg}
+                originalBgComposite={originalBgComposite}
               />
 
               {/* Save Master Template Strip */}
@@ -2373,6 +2443,7 @@ export default function StudioPhoiMauPage() {
             onBrandNameChange={setBrandName}
             exportBg={exportBg}
             onExportBgChange={setExportBg}
+            originalBgFrame={originalBgFrameProp}
             resolveAssignmentHex={resolveAssignmentHex}
             resolveAssignmentSwatch={resolveAssignmentSwatch}
           />

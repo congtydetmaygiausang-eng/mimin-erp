@@ -2554,10 +2554,12 @@ export function autoDetectGarmentLayers(
             info.outerEdgeCount++;
             if ((y - minY) / bh < 0.24) info.topEdgeCount++;
           }
-          if (colTopY[x] < height && y - colTopY[x] <= slopeBand) {
-            info.topSlopeCount++;
-          } else if (sleeveBotY[x] >= 0 && sleeveBotY[x] - y <= cuffBand) {
+          const distTop = colTopY[x] < height ? y - colTopY[x] : Infinity;
+          const distBot = sleeveBotY[x] >= 0 ? sleeveBotY[x] - y : Infinity;
+          if (distBot <= cuffBand && distBot < distTop) {
             info.botCuffCount++;
+          } else if (distTop <= slopeBand && distTop <= distBot) {
+            info.topSlopeCount++;
           }
           info.sumX += x;
           info.sumY += y;
@@ -2701,11 +2703,13 @@ export function autoDetectGarmentLayers(
   const classifySpanningPixel = (x: number, y: number): "collar" | "cuff" | "stripe" | "trim" => {
     const xNorm = (x - minX) / bw;
     const yNorm = (y - minY) / bh;
-    if (xNorm >= 0.28 && xNorm <= 0.72 && yNorm < 0.25) return "collar";
-    if ((xNorm < 0.28 || xNorm > 0.72) && yNorm < 0.62) {
-      if (colTopY[x] < height && y - colTopY[x] <= slopeBand) return "stripe";
-      if (sleeveBotY[x] >= 0 && sleeveBotY[x] - y <= cuffBand) return "cuff";
-      return "stripe";
+    if (xNorm >= 0.3 && xNorm <= 0.7 && yNorm < 0.25) return "collar";
+    if ((xNorm < 0.3 || xNorm > 0.7) && yNorm < 0.65) {
+      const distTop = colTopY[x] < height ? y - colTopY[x] : Infinity;
+      const distBot = sleeveBotY[x] >= 0 ? sleeveBotY[x] - y : Infinity;
+      if (distBot <= cuffBand && distBot < distTop) return "cuff";
+      if (distTop <= slopeBand && distTop <= distBot) return "stripe";
+      return distBot < distTop ? "cuff" : "stripe";
     }
     return "trim";
   };
@@ -2982,7 +2986,7 @@ export function autoDetectGarmentLayers(
     const nlY0 = Math.max(0, Math.floor(minY + bh * 0.04));
     const nlY1 = Math.min(height - 1, Math.ceil(minY + bh * 0.24));
     const nlMinArea = Math.max(12, Math.floor(totalFg * 0.0004));
-    const nlMaxArea = totalFg * 0.025;
+    const nlMaxArea = totalFg * 0.015;
     const nlVisited = new Uint8Array(count);
     const neckLabelPixels: number[] = [];
 
@@ -3438,4 +3442,161 @@ export function exportLayersToCorelSvg(
     groups.join("\n") +
     `\n</svg>\n`
   );
+}
+
+// ---------- 7. FULL-FRAME ORIGINAL BACKGROUND COMPOSITOR ----------
+
+function computeCropPixelRect(
+  fullWidth: number,
+  fullHeight: number,
+  cropBox: NormalizedCropRect | null
+): { sx: number; sy: number; sw: number; sh: number } {
+  if (!cropBox) {
+    return { sx: 0, sy: 0, sw: fullWidth, sh: fullHeight };
+  }
+  const sx = Math.max(0, Math.floor(cropBox.x0 * fullWidth));
+  const sy = Math.max(0, Math.floor(cropBox.y0 * fullHeight));
+  const sw = Math.max(
+    1,
+    Math.min(fullWidth - sx, Math.ceil((cropBox.x1 - cropBox.x0) * fullWidth))
+  );
+  const sh = Math.max(
+    1,
+    Math.min(fullHeight - sy, Math.ceil((cropBox.y1 - cropBox.y0) * fullHeight))
+  );
+  return { sx, sy, sw, sh };
+}
+
+/**
+ * Ánh xạ tọa độ chuột trên khung nền gốc (toàn cảnh / người mẫu) về tọa độ pixel
+ * bên trong ảnh áo/quần đã crop HD. Trả `null` nếu nằm ngoài vùng crop.
+ */
+export function mapFullFramePointToGarment(
+  fx: number,
+  fy: number,
+  fullWidth: number,
+  fullHeight: number,
+  garmentWidth: number,
+  garmentHeight: number,
+  cropBox: NormalizedCropRect | null
+): { x: number; y: number } | null {
+  if (fullWidth <= 0 || fullHeight <= 0 || garmentWidth <= 0 || garmentHeight <= 0) {
+    return null;
+  }
+  if (!cropBox) {
+    if (fx < 0 || fy < 0 || fx >= fullWidth || fy >= fullHeight) return null;
+    return {
+      x: clamp(Math.floor((fx / fullWidth) * garmentWidth), 0, garmentWidth - 1),
+      y: clamp(Math.floor((fy / fullHeight) * garmentHeight), 0, garmentHeight - 1),
+    };
+  }
+  const { sx, sy, sw, sh } = computeCropPixelRect(fullWidth, fullHeight, cropBox);
+  if (fx < sx || fx >= sx + sw || fy < sy || fy >= sy + sh) return null;
+  return {
+    x: clamp(Math.floor(((fx - sx) / sw) * garmentWidth), 0, garmentWidth - 1),
+    y: clamp(Math.floor(((fy - sy) / sh) * garmentHeight), 0, garmentHeight - 1),
+  };
+}
+
+/**
+ * Ghép chiếc áo/quần đã đổi màu Kho Vải ngược trở lại đúng vị trí trên ảnh gốc toàn cảnh
+ * (bất biến — không làm thay đổi `fullOrigRgba`, giữ nguyên 100% mặt, tay, quần & nền gốc).
+ */
+export function compositeRecoloredGarmentOnOriginal(
+  fullOrigRgba: Uint8ClampedArray,
+  fullWidth: number,
+  fullHeight: number,
+  recoloredGarmentRgba: Uint8ClampedArray,
+  garmentFgMask: Uint8Array,
+  garmentWidth: number,
+  garmentHeight: number,
+  cropBox: NormalizedCropRect | null
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(fullOrigRgba);
+  if (
+    fullWidth <= 0 ||
+    fullHeight <= 0 ||
+    garmentWidth <= 0 ||
+    garmentHeight <= 0 ||
+    fullOrigRgba.length !== fullWidth * fullHeight * 4 ||
+    recoloredGarmentRgba.length !== garmentWidth * garmentHeight * 4 ||
+    garmentFgMask.length !== garmentWidth * garmentHeight
+  ) {
+    return out;
+  }
+
+  const { sx, sy, sw, sh } = computeCropPixelRect(fullWidth, fullHeight, cropBox);
+
+  for (let fy = sy; fy < sy + sh; fy++) {
+    const gy = ((fy - sy + 0.5) * garmentHeight) / sh - 0.5;
+    const y0 = clamp(Math.floor(gy), 0, garmentHeight - 1);
+    const y1 = clamp(y0 + 1, 0, garmentHeight - 1);
+    const wy = clamp(gy - y0, 0, 1);
+
+    for (let fx = sx; fx < sx + sw; fx++) {
+      const gx = ((fx - sx + 0.5) * garmentWidth) / sw - 0.5;
+      const x0 = clamp(Math.floor(gx), 0, garmentWidth - 1);
+      const x1 = clamp(x0 + 1, 0, garmentWidth - 1);
+      const wx = clamp(gx - x0, 0, 1);
+
+      const i00 = y0 * garmentWidth + x0;
+      const i10 = y0 * garmentWidth + x1;
+      const i01 = y1 * garmentWidth + x0;
+      const i11 = y1 * garmentWidth + x1;
+
+      const w00 = (1 - wx) * (1 - wy);
+      const w10 = wx * (1 - wy);
+      const w01 = (1 - wx) * wy;
+      const w11 = wx * wy;
+
+      const a00 = garmentFgMask[i00];
+      const a10 = garmentFgMask[i10];
+      const a01 = garmentFgMask[i01];
+      const a11 = garmentFgMask[i11];
+
+      const alphaRaw = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
+      if (alphaRaw <= 1) continue;
+
+      // Alpha-weighted RGB interpolation so transparent background never bleeds black into edges
+      const rw00 = a00 > 0 ? w00 * a00 : 0;
+      const rw10 = a10 > 0 ? w10 * a10 : 0;
+      const rw01 = a01 > 0 ? w01 * a01 : 0;
+      const rw11 = a11 > 0 ? w11 * a11 : 0;
+      const wSum = rw00 + rw10 + rw01 + rw11;
+      if (wSum <= 0) continue;
+
+      const o00 = i00 * 4;
+      const o10 = i10 * 4;
+      const o01 = i01 * 4;
+      const o11 = i11 * 4;
+
+      const r =
+        (recoloredGarmentRgba[o00] * rw00 +
+          recoloredGarmentRgba[o10] * rw10 +
+          recoloredGarmentRgba[o01] * rw01 +
+          recoloredGarmentRgba[o11] * rw11) /
+        wSum;
+      const g =
+        (recoloredGarmentRgba[o00 + 1] * rw00 +
+          recoloredGarmentRgba[o10 + 1] * rw10 +
+          recoloredGarmentRgba[o01 + 1] * rw01 +
+          recoloredGarmentRgba[o11 + 1] * rw11) /
+        wSum;
+      const b =
+        (recoloredGarmentRgba[o00 + 2] * rw00 +
+          recoloredGarmentRgba[o10 + 2] * rw10 +
+          recoloredGarmentRgba[o01 + 2] * rw01 +
+          recoloredGarmentRgba[o11 + 2] * rw11) /
+        wSum;
+
+      const a = clamp(alphaRaw / 255, 0, 1);
+      const fo = (fy * fullWidth + fx) * 4;
+      out[fo] = clampByte(r * a + out[fo] * (1 - a));
+      out[fo + 1] = clampByte(g * a + out[fo + 1] * (1 - a));
+      out[fo + 2] = clampByte(b * a + out[fo + 2] * (1 - a));
+      out[fo + 3] = 255;
+    }
+  }
+
+  return out;
 }

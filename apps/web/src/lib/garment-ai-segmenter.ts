@@ -1324,10 +1324,85 @@ export function fuseSemanticAndMatteMask(
   // Expand kept component by 1px to capture crisp 1px anti-aliased transition rim on outer background edges
   const expanded = dilateBinarySeparable(visited, width, height, 1);
 
+  // Inner-Neck Semantic Preservation:
+  // On flatlay/ghost-mannequin shirts, ORMBG often gives alpha 20..90 inside the shadowed
+  // back-collar cloth above the neck label, even though FASHN B4 labels it as `top` (`semanticMask >= 128`)
+  // and NOT skin (`excludeMask`). Protect pixels inside the upper-center neck window that are
+  // enclosed LEFT, RIGHT, and BELOW by confirmed `visited` garment pixels.
+  let sMinX = width;
+  let sMaxX = -1;
+  let sMinY = height;
+  let sMaxY = -1;
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      if (semanticMask[rowOff + x] >= 128) {
+        if (x < sMinX) sMinX = x;
+        if (x > sMaxX) sMaxX = x;
+        if (y < sMinY) sMinY = y;
+        if (y > sMaxY) sMaxY = y;
+      }
+    }
+  }
+
+  const neckProtected = new Uint8Array(count);
+  if (sMaxX > sMinX && sMaxY > sMinY) {
+    const sW = sMaxX - sMinX + 1;
+    const sH = sMaxY - sMinY + 1;
+    const nX0 = Math.max(0, Math.floor(sMinX + sW * 0.3));
+    const nX1 = Math.min(width - 1, Math.ceil(sMinX + sW * 0.7));
+    const nY0 = Math.max(0, Math.floor(sMinY + sH * 0.02));
+    const nY1 = Math.min(height - 1, Math.ceil(sMinY + sH * 0.25));
+    const maxCheckBelow = Math.min(height - 1, nY1 + 8);
+
+    // Precompute per-row leftmost and rightmost confirmed `visited` garment pixel
+    const rowMinV = new Int32Array(nY1 - nY0 + 1).fill(width);
+    const rowMaxV = new Int32Array(nY1 - nY0 + 1).fill(-1);
+    for (let y = nY0; y <= nY1; y++) {
+      const rowOff = y * width;
+      const ry = y - nY0;
+      for (let x = sMinX; x <= sMaxX; x++) {
+        if (visited[rowOff + x] > 0) {
+          if (x < rowMinV[ry]) rowMinV[ry] = x;
+          if (x > rowMaxV[ry]) rowMaxV[ry] = x;
+        }
+      }
+    }
+
+    // Precompute lowest confirmed `visited` pixel per column in [nX0..nX1] up to maxCheckBelow
+    const colMaxVBelow = new Int32Array(nX1 - nX0 + 1).fill(-1);
+    for (let x = nX0; x <= nX1; x++) {
+      for (let y = maxCheckBelow; y >= nY0; y--) {
+        if (visited[y * width + x] > 0) {
+          colMaxVBelow[x - nX0] = y;
+          break;
+        }
+      }
+    }
+
+    for (let y = nY0; y <= nY1; y++) {
+      const ry = y - nY0;
+      const lWall = rowMinV[ry];
+      const rWall = rowMaxV[ry];
+      if (lWall >= rWall) continue;
+      const rowOff = y * width;
+      for (let x = nX0; x <= nX1; x++) {
+        if (x <= lWall || x >= rWall) continue;
+        if (colMaxVBelow[x - nX0] <= y) continue;
+        const idx = rowOff + x;
+        if (semanticMask[idx] < 128) continue;
+        if (excludeMask && excludeMask[idx] >= 128) continue;
+        neckProtected[idx] = 1;
+      }
+    }
+  }
+
   const out = new Uint8Array(count);
   for (let i = 0; i < count; i++) {
     if (excludeMask && excludeMask[i] >= 128) {
       out[i] = 0;
+    } else if (neckProtected[i] > 0) {
+      out[i] = 255;
     } else if (
       visited[i] > 0 ||
       (expanded[i] > 0 && !(nearExclude && nearExclude[i] >= 128))
