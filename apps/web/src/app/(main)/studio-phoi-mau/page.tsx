@@ -735,9 +735,10 @@ export default function StudioPhoiMauPage() {
               { x, y, label: isInclude ? 1 : 0, source: "user" },
             ];
             const composed = await composeSubjectMaskWithSam(aiParseResult, subjectMode, nextPts);
+            const hasUserNeg = nextPts.some((p) => p.label === 0);
             const nextFg: Uint8Array = refineGarmentSubjectMask(composed.mask, width, height, {
               minComponentRatio: 0.14,
-              fillMaxHoleRatio: 0.08,
+              fillMaxHoleRatio: hasUserNeg ? 0 : 0.08,
               feather: false,
               preserveSoftAlpha: true,
             });

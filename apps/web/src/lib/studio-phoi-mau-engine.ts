@@ -1462,7 +1462,7 @@ export function autoDetectGarmentLayers(
         bestIdx = i;
       }
     }
-    if (bestIdx < 0 || bestDist < 22) break;
+    if (bestIdx < 0 || bestDist < 18) break;
     centroids.push([...samples[bestIdx]]);
   }
 
@@ -1497,7 +1497,8 @@ export function autoDetectGarmentLayers(
     }
   }
 
-  // Merge centroids that drifted within Delta-E < 16 or ended up tiny (< 0.4%)
+  // Merge centroids that drifted within Delta-E < 13 or ended up tiny (< 0.18%)
+  // Also absorb pale neutral shadow-fold clusters into light/white garment bodies.
   const counts = new Array(centroids.length).fill(0);
   for (let i = 0; i < samples.length; i++) counts[sampleAssign[i]]++;
 
@@ -1506,10 +1507,24 @@ export function autoDetectGarmentLayers(
     .map((c, i) => ({ c, count: counts[i] }))
     .sort((a, b) => b.count - a.count);
 
+  const mainBodyCenter = orderBySize[0]?.c ?? centroids[0];
+  const bodyL = mainBodyCenter[0];
+  const bodyChroma = Math.hypot(mainBodyCenter[1], mainBodyCenter[2]);
+  const isLightNeutralBody = bodyL >= 75 && bodyChroma < 12;
+
   for (const item of orderBySize) {
     if (item.count === 0) continue;
-    if (activeCentroids.length > 0 && item.count / samples.length < 0.004) continue;
-    const tooClose = activeCentroids.some((ac) => deltaE76(ac, item.c) < 16);
+    if (activeCentroids.length > 0 && item.count / samples.length < 0.0018) continue;
+    if (
+      activeCentroids.length > 0 &&
+      isLightNeutralBody &&
+      item.c[0] >= bodyL - 22 &&
+      Math.hypot(item.c[1], item.c[2]) < 10 &&
+      deltaE76(item.c, mainBodyCenter) < 24
+    ) {
+      continue;
+    }
+    const tooClose = activeCentroids.some((ac) => deltaE76(ac, item.c) < 13);
     if (!tooClose) activeCentroids.push(item.c);
   }
   if (activeCentroids.length === 0) activeCentroids.push(centroids[0]);
@@ -1529,29 +1544,37 @@ export function autoDetectGarmentLayers(
     layerMap[i] = bestC;
   }
 
-  // 1 pass 3x3 majority-filter smoothing to remove salt-and-pepper noise
+  // Isolated-speckle denoiser: only replace single/pair noise dots (sameNeighbors <= 1)
+  // so 2-3px wide shoulder stripes and fine piping stay 100% intact.
   const smoothed = new Int16Array(layerMap);
   const vote = new Int16Array(activeCentroids.length);
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const idx = y * width + x;
-      if (layerMap[idx] < 0) continue;
+      const selfCid = layerMap[idx];
+      if (selfCid < 0) continue;
+      let sameNeighbors = 0;
       vote.fill(0);
       for (let ky = -1; ky <= 1; ky++) {
         for (let kx = -1; kx <= 1; kx++) {
+          if (kx === 0 && ky === 0) continue;
           const v = layerMap[(y + ky) * width + (x + kx)];
-          if (v >= 0) vote[v]++;
+          if (v >= 0) {
+            vote[v]++;
+            if (v === selfCid) sameNeighbors++;
+          }
         }
       }
-      let win = layerMap[idx];
-      let winCnt = vote[win];
+      if (sameNeighbors >= 2) continue;
+      let win = selfCid;
+      let winCnt = 0;
       for (let c = 0; c < vote.length; c++) {
-        if (vote[c] > winCnt) {
+        if (c !== selfCid && vote[c] > winCnt) {
           winCnt = vote[c];
           win = c;
         }
       }
-      smoothed[idx] = win;
+      if (winCnt > 0) smoothed[idx] = win;
     }
   }
 
@@ -1762,26 +1785,29 @@ export function autoDetectGarmentLayers(
   for (const c of compList) {
     const cxNorm = (c.sumX / c.rawCount - minX) / bw;
     const cyNorm = (c.sumY / c.rawCount - minY) / bh;
+    const topNorm = (c.minY - minY) / bh;
     const relW = (c.maxX - c.minX) / bw;
     const relH = (c.maxY - c.minY) / bh;
     const areaRatio = c.rawCount / Math.max(1, totalFg);
     const outerRatio = c.outerEdgeCount / c.rawCount;
     const touchesNeckOpening =
       subjectMode !== "lower" &&
-      cyNorm < 0.2 &&
+      cyNorm < 0.22 &&
       relH < 0.22 &&
       cxNorm > 0.28 &&
       cxNorm < 0.72 &&
-      c.topEdgeCount > 0 &&
-      relW < 0.52 &&
-      areaRatio < 0.16;
+      relW >= 0.14 &&
+      relW < 0.54 &&
+      areaRatio < 0.16 &&
+      (c.topEdgeCount > 0 || topNorm < 0.1);
 
     const isMergedCollarAndHangtag =
       subjectMode !== "lower" &&
-      c.topEdgeCount > 0 &&
+      (c.topEdgeCount > 0 || topNorm < 0.1) &&
       cxNorm > 0.28 &&
       cxNorm < 0.72 &&
-      relH >= 0.22 &&
+      relH >= 0.2 &&
+      relW >= 0.14 &&
       relW < 0.58 &&
       areaRatio < 0.22;
 
@@ -1796,7 +1822,7 @@ export function autoDetectGarmentLayers(
       subjectMode !== "lower" &&
       cxNorm > 0.3 &&
       cxNorm < 0.7 &&
-      cyNorm > 0.12 &&
+      cyNorm > 0.18 &&
       cyNorm < 0.6 &&
       relW < 0.32 &&
       areaRatio < 0.14;
@@ -1849,13 +1875,60 @@ export function autoDetectGarmentLayers(
     trimGroupByComp.set(tc.lbl, found);
   }
 
+  // Precompute per-row horizontal spans for merged collar+hangtag components
+  // so wide curved collars stay in "Bo cổ" (unlocked) while narrow cords & hangtags lock into "Logo / Tag".
+  interface NeckSplitStats {
+    rowMinX: Int32Array;
+    rowMaxX: Int32Array;
+    collarMaxSpan: number;
+    rowOfMaxSpan: number;
+  }
+  const neckSplitStats = new Map<number, NeckSplitStats>();
+  if (splitNeckHangtagLbls.size > 0) {
+    for (const cLbl of splitNeckHangtagLbls) {
+      const rowMinX = new Int32Array(height).fill(width);
+      const rowMaxX = new Int32Array(height).fill(-1);
+      neckSplitStats.set(cLbl, {
+        rowMinX,
+        rowMaxX,
+        collarMaxSpan: 0,
+        rowOfMaxSpan: minY,
+      });
+    }
+    for (let i = 0; i < count; i++) {
+      if (accentRaw[i] === 0) continue;
+      const stats = neckSplitStats.get(compLabels[i]);
+      if (!stats) continue;
+      const x = i % width;
+      const y = (i - x) / width;
+      if (x < stats.rowMinX[y]) stats.rowMinX[y] = x;
+      if (x > stats.rowMaxX[y]) stats.rowMaxX[y] = x;
+    }
+    const maxCollarY = Math.min(height - 1, Math.floor(minY + bh * 0.15));
+    for (const stats of neckSplitStats.values()) {
+      for (let y = minY; y <= maxCollarY; y++) {
+        const span = stats.rowMaxX[y] - stats.rowMinX[y];
+        if (span > stats.collarMaxSpan) {
+          stats.collarMaxSpan = span;
+          stats.rowOfMaxSpan = y;
+        }
+      }
+    }
+  }
+
   const isPixelSplitHangtag = (i: number, cLbl: number): boolean => {
-    if (!splitNeckHangtagLbls.has(cLbl) || nearOuterEdge[i] > 0) return false;
-    const x = i % width;
-    const y = (i - x) / width;
-    const xNorm = (x - minX) / bw;
+    const info = neckSplitStats.get(cLbl);
+    if (!info) return false;
+    const y = Math.floor(i / width);
     const yNorm = (y - minY) / bh;
-    return yNorm >= 0.08 && yNorm <= 0.72 && Math.abs(xNorm - 0.5) <= 0.24;
+    if (yNorm >= 0.18) return true;
+    if (y > info.rowOfMaxSpan && info.collarMaxSpan > 0) {
+      const rowSpan = (info.rowMaxX[y] ?? -1) - (info.rowMinX[y] ?? 0);
+      if (rowSpan >= 0 && rowSpan <= info.collarMaxSpan * 0.58) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const minLayerPixels = Math.max(2, Math.floor(totalFg * 0.001));
