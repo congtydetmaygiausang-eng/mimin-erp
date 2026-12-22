@@ -774,7 +774,7 @@ export default function StudioPhoiMauPage() {
               progress: 100,
               message: composed.usedHighResMatte
                 ? `AI SegFormer + ${modelBadge} · Khử viền & lọc Guided${usedHdCrop ? ` · HD ${workW}×${workH}px` : ""}: ${labelText}`
-                : `AI SegFormer + Khử viền & lọc Guided: ${labelText} (${workW}×${workH}px)`,
+                : `AI SegFormer (dự phòng): ${labelText} (${workW}×${workH}px)`,
             });
             return;
           }
