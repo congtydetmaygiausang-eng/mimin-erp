@@ -796,11 +796,11 @@ export function removeTrappedCollarBgPockets(
   if (fN === 0) return new Uint8Array(fgMask);
   const fgLab: [number, number, number] = [fL / fN, fA / fN, fB / fN];
 
-  // Candidate background-colored pixels strictly inside the top collar/neck zone
+  // Candidate background-colored pixels strictly inside the inner neck cavity
   const topY0 = Math.max(0, minY);
-  const topY1 = Math.min(height - 1, Math.floor(minY + bh * 0.28));
-  const neckX0 = Math.max(0, Math.floor(minX + bw * 0.18));
-  const neckX1 = Math.min(width - 1, Math.ceil(minX + bw * 0.82));
+  const topY1 = Math.min(height - 1, Math.floor(minY + bh * 0.22));
+  const neckX0 = Math.max(0, Math.floor(minX + bw * 0.32));
+  const neckX1 = Math.min(width - 1, Math.ceil(minX + bw * 0.68));
 
   const candidate = new Uint8Array(count);
   for (let y = topY0; y <= topY1; y++) {
@@ -821,13 +821,13 @@ export function removeTrappedCollarBgPockets(
     }
   }
 
-  // Only erase connected candidate clusters touching/near existing background (<= 3px) and < 6% garment
+  // Only erase connected cavity pockets bounded on LEFT, RIGHT, and BELOW by non-candidate garment pixels
   const out = new Uint8Array(fgMask);
   const visited = new Uint8Array(count);
   const queue = new Int32Array(count);
   const dx = [1, -1, 0, 0];
   const dy = [0, 0, 1, -1];
-  const maxPocketArea = fgTotal * 0.06;
+  const maxPocketArea = fgTotal * 0.035;
 
   for (let y = topY0; y <= topY1; y++) {
     for (let x = neckX0; x <= neckX1; x++) {
@@ -836,6 +836,10 @@ export function removeTrappedCollarBgPockets(
 
       const members: number[] = [];
       let nearOuterBg = false;
+      let cMinX = width;
+      let cMaxX = -1;
+      let cMinY = height;
+      let cMaxY = -1;
       let head = 0;
       let tail = 0;
       visited[start] = 1;
@@ -846,6 +850,10 @@ export function removeTrappedCollarBgPockets(
         members.push(curr);
         const cx = curr % width;
         const cy = (curr - cx) / width;
+        if (cx < cMinX) cMinX = cx;
+        if (cx > cMaxX) cMaxX = cx;
+        if (cy < cMinY) cMinY = cy;
+        if (cy > cMaxY) cMaxY = cy;
 
         if (!nearOuterBg) {
           for (let ky = -3; ky <= 3 && !nearOuterBg; ky++) {
@@ -872,7 +880,31 @@ export function removeTrappedCollarBgPockets(
         }
       }
 
-      if (nearOuterBg && members.length <= maxPocketArea) {
+      if (!nearOuterBg || members.length > maxPocketArea) continue;
+
+      // Verify cavity enclosure: opaque non-candidate garment fabric within 1..3px LEFT, RIGHT, and BELOW
+      let hasLeftWall = false;
+      let hasRightWall = false;
+      let hasBottomWall = false;
+      const midY = Math.round((cMinY + cMaxY) * 0.5);
+      const midX = Math.round((cMinX + cMaxX) * 0.5);
+
+      for (let d = 1; d <= 3; d++) {
+        const lx = cMinX - d;
+        if (lx >= 0 && fgMask[midY * width + lx] >= 128 && candidate[midY * width + lx] === 0) {
+          hasLeftWall = true;
+        }
+        const rx = cMaxX + d;
+        if (rx < width && fgMask[midY * width + rx] >= 128 && candidate[midY * width + rx] === 0) {
+          hasRightWall = true;
+        }
+        const by = cMaxY + d;
+        if (by < height && fgMask[by * width + midX] >= 128 && candidate[by * width + midX] === 0) {
+          hasBottomWall = true;
+        }
+      }
+
+      if (hasLeftWall && hasRightWall && hasBottomWall) {
         for (let k = 0; k < members.length; k++) {
           out[members[k]] = 0;
         }
@@ -991,11 +1023,11 @@ export function decontaminateGarmentEdges(
 
   const solidBin = new Uint8Array(count);
   for (let i = 0; i < count; i++) {
-    solidBin[i] = fgMask[i] >= 240 ? 1 : 0;
+    solidBin[i] = fgMask[i] >= 245 ? 1 : 0;
   }
-  const sureFg = erodeBinarySeparable(solidBin, width, height, 2);
+  const sureFg = erodeBinarySeparable(solidBin, width, height, 1);
 
-  // Multi-source 4-connected BFS outward (up to 5px) from pure interior pixels
+  // Multi-source 4-connected BFS outward (up to 3px) from pure interior pixels
   const nearestFgIdx = new Int32Array(count).fill(-1);
   const distSteps = new Int16Array(count).fill(-1);
   const queue = new Int32Array(count);
@@ -1013,7 +1045,7 @@ export function decontaminateGarmentEdges(
 
   const dx = [1, -1, 0, 0];
   const dy = [0, 0, 1, -1];
-  const maxSteps = 5;
+  const maxSteps = 3;
 
   while (head < tail) {
     const curr = queue[head++];
@@ -1053,16 +1085,15 @@ export function decontaminateGarmentEdges(
     }
     const distNear = deltaE76(pxLab, nearLab);
 
-    // Trim faint stray halo fringe strictly matching outer background
-    if (a < 165 && distBg < 15 && distBg * 1.45 < distNear) {
+    // Trim faint stray halo fringe strictly matching outer background (never deletes white cuffs)
+    if (a < 110 && distBg < 10 && distBg * 1.8 < distNear) {
       outFg[i] = 0;
       continue;
     }
 
-    // Decontaminate background color spill with pure interior fabric color
-    const hasSpill = distBg < 20 && distNear > 18 && distBg * 1.2 < distNear;
-    if (a < 245 || hasSpill) {
-      const w = a < 200 ? 1.0 : hasSpill ? 0.85 : clamp((248 - a) / 48, 0.55, 1.0);
+    // Only decontaminate genuinely semi-transparent edge pixels — NEVER darken solid white cuffs/collars
+    if (a < 225) {
+      const w = a < 190 ? 1.0 : clamp((225 - a) / 35, 0.55, 1.0);
       outRgba[o] = clampByte(sourceRgba[o] * (1 - w) + sourceRgba[no] * w);
       outRgba[o + 1] = clampByte(sourceRgba[o + 1] * (1 - w) + sourceRgba[no + 1] * w);
       outRgba[o + 2] = clampByte(sourceRgba[o + 2] * (1 - w) + sourceRgba[no + 2] * w);
@@ -1213,9 +1244,9 @@ export function snapMaskToImageEdges(
 ): Uint8Array {
   const count = width * height;
   const bandRadius = clamp(
-    options?.bandRadius ?? Math.round(Math.max(width, height) * 0.015),
-    3,
-    16
+    options?.bandRadius ?? Math.round(Math.max(width, height) * 0.006),
+    2,
+    6
   );
 
   const bin = new Uint8Array(count);
@@ -1253,23 +1284,66 @@ export function snapMaskToImageEdges(
 
   const maxBgDist = options?.maxBgDist ?? 24;
   const minBgContrast = options?.minBgContrast ?? 1.12;
-  const out = new Uint8Array(coarseMask);
-  for (let i = 0; i < count; i++) {
-    if (bin[i] === 0 || sureFg[i] > 0) continue;
-
+  const isBgLike = (idx: number): boolean => {
     let distBg = Infinity;
     for (let s = 0; s < bgSeeds.length; s++) {
-      const d = labDistAt(labBuf, i, bgSeeds[s]);
+      const d = labDistAt(labBuf, idx, bgSeeds[s]);
       if (d < distBg) distBg = d;
     }
     let distFg = Infinity;
     for (let s = 0; s < fgSeeds.length; s++) {
-      const d = labDistAt(labBuf, i, fgSeeds[s]);
+      const d = labDistAt(labBuf, idx, fgSeeds[s]);
       if (d < distFg) distFg = d;
     }
+    return distBg * minBgContrast < distFg && distBg < maxBgDist;
+  };
 
-    if (distBg * minBgContrast < distFg && distBg < maxBgDist) {
-      out[i] = 0;
+  // BFS strictly from foreground border pixels touching outer background (bin === 0)
+  // so isolated white cuffs/collars inside the band are never erased unless bg-connected.
+  const out = new Uint8Array(coarseMask);
+  const visited = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+  let head = 0;
+  let tail = 0;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (bin[idx] === 0 || sureFg[idx] > 0) continue;
+      let touchesBg = false;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + dx[d];
+        const ny = y + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || bin[ny * width + nx] === 0) {
+          touchesBg = true;
+          break;
+        }
+      }
+      if (touchesBg && isBgLike(idx)) {
+        visited[idx] = 1;
+        out[idx] = 0;
+        queue[tail++] = idx;
+      }
+    }
+  }
+
+  while (head < tail) {
+    const curr = queue[head++];
+    const cx = curr % width;
+    const cy = (curr - cx) / width;
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + dx[d];
+      const ny = cy + dy[d];
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const nIdx = ny * width + nx;
+      if (visited[nIdx] !== 0 || bin[nIdx] === 0 || sureFg[nIdx] > 0) continue;
+      if (isBgLike(nIdx)) {
+        visited[nIdx] = 1;
+        out[nIdx] = 0;
+        queue[tail++] = nIdx;
+      }
     }
   }
 

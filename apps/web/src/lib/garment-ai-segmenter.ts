@@ -172,28 +172,40 @@ const RMBG_MODEL_ID = "briaai/RMBG-1.4";
 const SLIMSAM_MODEL_ID = "Xenova/slimsam-77-uniform";
 
 let cachedClothesPromise: Promise<SegmenterFn> | null = null;
-const cachedMattePromises = new Map<MatteModelId, Promise<SegmenterFn>>();
+const cachedMattePromises = new Map<string, Promise<SegmenterFn>>();
 let cachedSamPromise: Promise<SamBundle> | null = null;
-let cachedDevicePromise: Promise<"webgpu" | "wasm"> | null = null;
+let cachedFp16Promise: Promise<boolean> | null = null;
 let lastClothesPct = 0;
 let lastMattePct = 0;
 let lastSamPct = 0;
 
-async function detectPreferredDevice(): Promise<"webgpu" | "wasm"> {
-  if (cachedDevicePromise) return cachedDevicePromise;
-  cachedDevicePromise = (async () => {
+async function detectWebGpuFp16Support(): Promise<boolean> {
+  if (cachedFp16Promise) return cachedFp16Promise;
+  cachedFp16Promise = (async () => {
     try {
-      const nav = typeof navigator !== "undefined" ? (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }) : null;
+      const nav =
+        typeof navigator !== "undefined"
+          ? (navigator as unknown as {
+              gpu?: {
+                requestAdapter?: () => Promise<{ features?: { has?: (name: string) => boolean } } | null>;
+              };
+            })
+          : null;
       if (nav?.gpu?.requestAdapter) {
         const adapter = await nav.gpu.requestAdapter();
-        if (adapter) return "webgpu";
+        return Boolean(
+          adapter &&
+            adapter.features &&
+            typeof adapter.features.has === "function" &&
+            adapter.features.has("shader-f16")
+        );
       }
     } catch {
       // ignore probe failures
     }
-    return "wasm";
+    return false;
   })();
-  return cachedDevicePromise;
+  return cachedFp16Promise;
 }
 
 function loadRemoteModule(url: string): Promise<TransformersModule> {
@@ -903,6 +915,7 @@ async function getOrInitClothesSegmenter(
 
     const progressMap = new Map<string, number>();
     return mod.pipeline("image-segmentation", CLOTHES_MODEL_ID, {
+      device: "wasm",
       progress_callback: (ev: TransformersProgressEvent) => {
         if (ev.status === "progress" && ev.file && typeof ev.progress === "number") {
           progressMap.set(ev.file, Math.max(0, Math.min(100, ev.progress)));
@@ -1164,7 +1177,7 @@ export function fuseSemanticAndMatteMask(
   }
 
   const leashRadius =
-    options?.dilateRadius ?? Math.max(4, Math.min(7, Math.round(Math.max(width, height) * 0.007)));
+    options?.dilateRadius ?? Math.max(10, Math.min(20, Math.round(Math.max(width, height) * 0.018)));
   const leash = dilateBinarySeparable(semanticMask, width, height, leashRadius);
   const coreRaw = erodeBinarySeparableLocal(semanticMask, width, height, 2);
 
@@ -1176,7 +1189,7 @@ export function fuseSemanticAndMatteMask(
 
   for (let i = 0; i < count; i++) {
     if (excludeMask && excludeMask[i] >= 128) continue;
-    if (coreRaw[i] >= 128 && rmbgAlphaMask[i] >= 90) {
+    if (coreRaw[i] >= 128 && rmbgAlphaMask[i] >= 100) {
       visited[i] = 1;
       queue[tail++] = i;
     }
@@ -1186,7 +1199,7 @@ export function fuseSemanticAndMatteMask(
   if (tail === 0) {
     for (let i = 0; i < count; i++) {
       if (excludeMask && excludeMask[i] >= 128) continue;
-      if (semanticMask[i] >= 128 && rmbgAlphaMask[i] >= 90) {
+      if (semanticMask[i] >= 128 && rmbgAlphaMask[i] >= 100) {
         visited[i] = 1;
         queue[tail++] = i;
       }
@@ -1206,7 +1219,7 @@ export function fuseSemanticAndMatteMask(
       const nIdx = ny * width + nx;
       if (visited[nIdx] !== 0) continue;
       if (excludeMask && excludeMask[nIdx] >= 128) continue;
-      if (leash[nIdx] > 0 && rmbgAlphaMask[nIdx] >= 90) {
+      if (leash[nIdx] > 0 && rmbgAlphaMask[nIdx] >= 100) {
         visited[nIdx] = 1;
         queue[tail++] = nIdx;
       }
@@ -1222,12 +1235,12 @@ export function fuseSemanticAndMatteMask(
       out[i] = 0;
     } else if (visited[i] > 0 || expanded[i] > 0) {
       const a = rmbgAlphaMask[i];
-      if (a <= 38) {
+      if (a <= 48) {
         out[i] = 0;
-      } else if (a >= 218) {
+      } else if (a >= 215) {
         out[i] = 255;
       } else {
-        out[i] = Math.round(((a - 38) / 180) * 255);
+        out[i] = Math.round(((a - 48) / 167) * 255);
       }
     } else {
       out[i] = 0;
@@ -1252,7 +1265,7 @@ const MATTE_META: Record<
     task: "image-segmentation",
     dtype: "q8",
     label: "ORMBG Studio",
-    tryWebGpu: true,
+    tryWebGpu: false,
   },
   rmbg14: {
     repo: RMBG_MODEL_ID,
@@ -1265,15 +1278,20 @@ const MATTE_META: Record<
 
 async function initSingleMatteModel(
   modelId: MatteModelId,
-  onProgress?: (pct: number, statusText: string) => void
-): Promise<SegmenterFn> {
-  const existing = cachedMattePromises.get(modelId);
+  onProgress?: (pct: number, statusText: string) => void,
+  forceWasm = false
+): Promise<{ seg: SegmenterFn; device: "webgpu" | "wasm"; cacheKey: string }> {
+  const meta = MATTE_META[modelId];
+  const useWebGpu = !forceWasm && meta.tryWebGpu && (await detectWebGpuFp16Support());
+  const device: "webgpu" | "wasm" = useWebGpu ? "webgpu" : "wasm";
+  const cacheKey = `${modelId}:${device}`;
+
+  const existing = cachedMattePromises.get(cacheKey);
   if (existing) {
-    onProgress?.(88, `Đang tách nền mượt 1024px (${MATTE_META[modelId].label})...`);
-    return existing;
+    onProgress?.(88, `Đang tách nền mượt 1024px (${meta.label})...`);
+    return { seg: await existing, device, cacheKey };
   }
 
-  const meta = MATTE_META[modelId];
   onProgress?.(52, `Đang khởi tạo AI ${meta.label}...`);
   lastMattePct = 0;
 
@@ -1299,33 +1317,19 @@ async function initSingleMatteModel(
       }
     };
 
-    if (meta.tryWebGpu) {
-      const preferred = await detectPreferredDevice();
-      if (preferred === "webgpu") {
-        try {
-          return await mod.pipeline(meta.task, meta.repo, {
-            dtype: meta.dtype,
-            device: "webgpu",
-            progress_callback: cb,
-          });
-        } catch (gpuErr: unknown) {
-          console.warn(`[StudioPhoiMau] ${meta.label} WebGPU failed, retrying WASM:`, gpuErr);
-        }
-      }
-    }
-
     return mod.pipeline(meta.task, meta.repo, {
       dtype: meta.dtype,
+      device,
       progress_callback: cb,
     });
   })().catch((err) => {
-    cachedMattePromises.delete(modelId);
+    cachedMattePromises.delete(cacheKey);
     lastMattePct = 0;
     throw err;
   });
 
-  cachedMattePromises.set(modelId, p);
-  return p;
+  cachedMattePromises.set(cacheKey, p);
+  return { seg: await p, device, cacheKey };
 }
 
 async function runBestMatteModel(
@@ -1339,14 +1343,29 @@ async function runBestMatteModel(
     quality === "pro" ? ["ben2", "ormbg", "rmbg14"] : ["ormbg", "rmbg14"];
 
   for (const id of order) {
+    let loaded: { seg: SegmenterFn; device: "webgpu" | "wasm"; cacheKey: string } | null = null;
     try {
-      const seg = await initSingleMatteModel(id, onProgress);
+      loaded = await initSingleMatteModel(id, onProgress, false);
       onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label})...`);
-      const out = await seg(imageDataUrl);
+      const out = await loaded.seg(imageDataUrl);
       const mask = extractRmbgAlpha(out, targetWidth, targetHeight);
       if (mask) return { mask, modelUsed: id };
     } catch (err: unknown) {
-      console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} unavailable, trying next tier:`, err);
+      if (loaded && loaded.device === "webgpu") {
+        cachedMattePromises.delete(loaded.cacheKey);
+        console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} WebGPU inference failed, retrying WASM:`, err);
+        try {
+          const wasmLoaded = await initSingleMatteModel(id, onProgress, true);
+          onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label} · WASM)...`);
+          const out = await wasmLoaded.seg(imageDataUrl);
+          const mask = extractRmbgAlpha(out, targetWidth, targetHeight);
+          if (mask) return { mask, modelUsed: id };
+        } catch (wasmErr: unknown) {
+          console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} WASM retry failed:`, wasmErr);
+        }
+      } else {
+        console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} unavailable, trying next tier:`, err);
+      }
     }
   }
   return { mask: null, modelUsed: null };

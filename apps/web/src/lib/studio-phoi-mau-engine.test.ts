@@ -1088,3 +1088,85 @@ test("decontaminateGarmentEdges removes white fringe color spill around dark gre
   // Original input must stay unmutated
   assert.equal(rgba[fringeIdx * 4], 195);
 });
+
+test("removeTrappedCollarBgPockets preserves exposed white polo collar on dark green shirt", () => {
+  const width = 60;
+  const height = 60;
+  const rgba = makeSolidBuffer(width, height, [252, 252, 252]);
+  const fg = new Uint8Array(width * height);
+
+  // Dark green polo body (x: 10..50, y: 10..52)
+  paintRect(rgba, width, 10, 10, 50, 52, [20, 44, 28]);
+  for (let y = 10; y < 52; y++) {
+    for (let x = 10; x < 50; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+  // Exposed white polo collar spanning the top neck area (x: 18..42, y: 10..17)
+  paintRect(rgba, width, 18, 10, 42, 17, [250, 250, 250]);
+
+  const cleaned = removeTrappedCollarBgPockets(rgba, fg, width, height);
+  assert.equal(cleaned[13 * width + 30], 255, "Exposed white polo collar center must stay opaque");
+  assert.equal(cleaned[13 * width + 20], 255, "Exposed white polo collar left wing must stay opaque");
+  assert.equal(cleaned[13 * width + 40], 255, "Exposed white polo collar right wing must stay opaque");
+  assert.equal(cleaned[35 * width + 30], 255, "Dark green polo torso must stay opaque");
+});
+
+test("decontaminateGarmentEdges preserves solid white cuff next to dark green sleeve", () => {
+  const width = 24;
+  const height = 24;
+  const rgba = makeSolidBuffer(width, height, [255, 255, 255]);
+  const fg = new Uint8Array(width * height);
+
+  // Dark green sleeve interior (x: 6..15, y: 6..18)
+  paintRect(rgba, width, 6, 6, 15, 18, [22, 46, 30]);
+  for (let y = 6; y < 18; y++) {
+    for (let x = 6; x < 15; x++) {
+      fg[y * width + x] = 255;
+    }
+  }
+  // 3px solid white cuff (x: 15..18, y: 6..18, alpha = 245)
+  paintRect(rgba, width, 15, 6, 18, 18, [248, 248, 248]);
+  for (let y = 6; y < 18; y++) {
+    for (let x = 15; x < 18; x++) {
+      fg[y * width + x] = 245;
+    }
+  }
+
+  const res = decontaminateGarmentEdges(rgba, fg, width, height);
+  const cuffIdx = 12 * width + 16;
+  assert.ok(res.fgMask[cuffIdx] >= 240, `Expected white cuff alpha >=240, got ${res.fgMask[cuffIdx]}`);
+  assert.ok(res.rgba[cuffIdx * 4] > 220, `Expected white cuff R > 220, got ${res.rgba[cuffIdx * 4]}`);
+  assert.ok(res.rgba[cuffIdx * 4 + 1] > 220, `Expected white cuff G > 220, got ${res.rgba[cuffIdx * 4 + 1]}`);
+  assert.ok(res.rgba[cuffIdx * 4 + 2] > 220, `Expected white cuff B > 220, got ${res.rgba[cuffIdx * 4 + 2]}`);
+});
+
+test("fuseSemanticAndMatteMask recovers 12px white sleeve cuff beyond blocky SegFormer while blocking disconnected props", () => {
+  const width = 80;
+  const height = 80;
+  const semantic = new Uint8Array(width * height);
+  const matte = new Uint8Array(width * height);
+
+  // Coarse SegFormer torso: x: 20..50, y: 15..65
+  for (let y = 15; y < 65; y++) {
+    for (let x = 20; x < 50; x++) {
+      semantic[y * width + x] = 255;
+    }
+  }
+  // High-res matte extends 12px right for white sleeve cuff: x: 20..62, y: 15..65
+  for (let y = 15; y < 65; y++) {
+    for (let x = 20; x < 62; x++) {
+      matte[y * width + x] = 255;
+    }
+  }
+  // Disconnected prop outside shirt: x: 68..76, y: 20..35
+  for (let y = 20; y < 35; y++) {
+    for (let x = 68; x < 76; x++) {
+      matte[y * width + x] = 255;
+    }
+  }
+
+  const fused = fuseSemanticAndMatteMask(semantic, matte, null, width, height);
+  assert.equal(fused[35 * width + 58], 255, "12px white sleeve cuff connected to garment must be recovered");
+  assert.equal(fused[27 * width + 72], 0, "Disconnected prop outside garment must remain excluded");
+});
