@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
 import {
   buildGarmentStraightenPrompt,
+  buildVietnameseProviderHint,
+  classifyOpenAiErrorAction,
   collectGeminiApiKeys,
   extractGeminiImageFromResponse,
   isValidImageDataUrl,
   normalizeStraightenStyle,
   normalizeStraightenSubject,
+  parseProviderErrorMessage,
+  resolveGeminiImageModels,
+  resolveOpenAiImageModels,
   resolveProviderPlan,
   stripImageDataUrl,
   type GarmentStraightenProvider,
@@ -25,6 +30,7 @@ import {
 export const maxDuration = 60;
 
 const REQUEST_TIMEOUT_MS = 45_000;
+const TOTAL_RETRY_BUDGET_MS = 50_000;
 
 interface ProviderCallResult {
   imageDataUrl: string;
@@ -78,7 +84,10 @@ async function callTryoffWorker(
   });
 
   if (!res.ok) {
-    throw new Error(`Worker nội bộ lỗi HTTP ${res.status}`);
+    const errText = await res.text().catch(() => "");
+    const parsed = parseProviderErrorMessage(errText);
+    const detail = `Worker nội bộ lỗi HTTP ${res.status}${parsed.message ? `: ${parsed.message}` : ""}`;
+    throw new Error(detail);
   }
 
   const data = (await res.json()) as {
@@ -115,28 +124,24 @@ async function callTryoffWorker(
 async function callGeminiImage(
   base64: string,
   mimeType: string,
-  prompt: string
+  prompt: string,
+  startedAt: number
 ): Promise<ProviderCallResult> {
   const keys = collectGeminiApiKeys(process.env);
   if (keys.length === 0) {
     throw new Error("Thiếu GEMINI_API_KEY.");
   }
 
-  const models = Array.from(
-    new Set(
-      [
-        process.env.GEMINI_STRAIGHTEN_IMAGE_MODEL?.trim(),
-        "gemini-2.5-flash-image",
-        "gemini-2.5-flash-image-preview",
-        "gemini-2.0-flash-exp-image-generation",
-      ].filter((m): m is string => Boolean(m))
-    )
-  );
-
+  const models = resolveGeminiImageModels(process.env);
   let lastReason = "Gemini không trả về ảnh";
 
   for (const key of keys) {
     for (const model of models) {
+      if (Date.now() - startedAt >= TOTAL_RETRY_BUDGET_MS) {
+        throw new Error(`${lastReason} (hết thời gian chờ)`);
+      }
+
+      const remainingMs = Math.max(5_000, TOTAL_RETRY_BUDGET_MS - (Date.now() - startedAt));
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         model
       )}:generateContent?key=${encodeURIComponent(key)}`;
@@ -144,7 +149,7 @@ async function callGeminiImage(
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remainingMs)),
         body: JSON.stringify({
           contents: [
             {
@@ -163,7 +168,8 @@ async function callGeminiImage(
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
-        lastReason = `Gemini ${model} HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ""}`;
+        const parsed = parseProviderErrorMessage(errText);
+        lastReason = `Gemini ${model} HTTP ${res.status}${parsed.message ? `: ${parsed.message}` : ""}`;
         continue;
       }
 
@@ -180,7 +186,8 @@ async function callGeminiImage(
     }
   }
 
-  throw new Error(lastReason);
+  const hint = buildVietnameseProviderHint(lastReason);
+  throw new Error(hint ? `${lastReason} — ${hint}` : lastReason);
 }
 
 async function callFalKontext(
@@ -209,7 +216,11 @@ async function callFalKontext(
   });
 
   if (!res.ok) {
-    throw new Error(`fal.ai FLUX Kontext HTTP ${res.status}`);
+    const errText = await res.text().catch(() => "");
+    const parsed = parseProviderErrorMessage(errText);
+    const reason = `fal.ai FLUX Kontext HTTP ${res.status}${parsed.message ? `: ${parsed.message}` : ""}`;
+    const hint = buildVietnameseProviderHint(reason);
+    throw new Error(hint ? `${reason} — ${hint}` : reason);
   }
 
   const json = (await res.json()) as {
@@ -231,7 +242,8 @@ async function callFalKontext(
 async function callOpenAiImageEdit(
   base64: string,
   mimeType: string,
-  prompt: string
+  prompt: string,
+  startedAt: number
 ): Promise<ProviderCallResult> {
   const openAiKey = process.env.OPENAI_API_KEY?.trim();
   if (!openAiKey) {
@@ -244,48 +256,68 @@ async function callOpenAiImageEdit(
       ? "webp"
       : "jpg";
   const buffer = Buffer.from(base64, "base64");
-  const blob = new Blob([buffer], { type: mimeType });
+  const models = resolveOpenAiImageModels(process.env);
+  let lastReason = "OpenAI không trả về ảnh";
 
-  const form = new FormData();
-  form.append("model", "gpt-image-1");
-  form.append("prompt", prompt);
-  form.append("size", "1024x1536");
-  form.append("image", blob, `garment.${ext}`);
+  for (const model of models) {
+    if (Date.now() - startedAt >= TOTAL_RETRY_BUDGET_MS) {
+      lastReason = `${lastReason} (hết thời gian chờ)`;
+      break;
+    }
 
-  const res = await fetch("https://api.openai.com/v1/images/edits", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${openAiKey}`,
-    },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    body: form,
-  });
+    const remainingMs = Math.max(5_000, TOTAL_RETRY_BUDGET_MS - (Date.now() - startedAt));
+    const blob = new Blob([buffer], { type: mimeType });
+    const form = new FormData();
+    form.append("model", model);
+    form.append("prompt", prompt);
+    form.append("size", "1024x1536");
+    form.append("image", blob, `garment.${ext}`);
 
-  if (!res.ok) {
-    throw new Error(`OpenAI gpt-image-1 HTTP ${res.status}`);
-  }
+    const res = await fetch("https://api.openai.com/v1/images/edits", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${openAiKey}`,
+      },
+      signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remainingMs)),
+      body: form,
+    });
 
-  const json = (await res.json()) as {
-    data?: Array<{ b64_json?: string; url?: string }>;
-  };
-  const first = json.data?.[0];
-  if (first?.b64_json && first.b64_json.trim().length > 0) {
-    return {
-      imageDataUrl: `data:image/png;base64,${first.b64_json.replace(/\s+/g, "")}`,
-      provider: "openai",
-      model: "gpt-image-1",
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      const parsed = parseProviderErrorMessage(errText);
+      const codePart = parsed.code ? ` [${parsed.code}]` : "";
+      lastReason = `OpenAI ${model} HTTP ${res.status}${codePart}${parsed.message ? `: ${parsed.message}` : ""}`;
+      if (classifyOpenAiErrorAction(res.status, parsed.message, parsed.code) === "abort_provider") {
+        break;
+      }
+      continue;
+    }
+
+    const json = (await res.json()) as {
+      data?: Array<{ b64_json?: string; url?: string }>;
     };
-  }
-  if (first?.url && /^https?:\/\//i.test(first.url)) {
-    const imageDataUrl = await fetchRemoteImageAsDataUrl(first.url);
-    return {
-      imageDataUrl,
-      provider: "openai",
-      model: "gpt-image-1",
-    };
+    const first = json.data?.[0];
+    if (first?.b64_json && first.b64_json.trim().length > 0) {
+      return {
+        imageDataUrl: `data:image/png;base64,${first.b64_json.replace(/\s+/g, "")}`,
+        provider: "openai",
+        model,
+      };
+    }
+    if (first?.url && /^https?:\/\//i.test(first.url)) {
+      const imageDataUrl = await fetchRemoteImageAsDataUrl(first.url);
+      return {
+        imageDataUrl,
+        provider: "openai",
+        model,
+      };
+    }
+
+    lastReason = `OpenAI ${model} không trả về ảnh.`;
   }
 
-  throw new Error("OpenAI gpt-image-1 không trả về ảnh.");
+  const hint = buildVietnameseProviderHint(lastReason);
+  throw new Error(hint ? `${lastReason} — ${hint}` : lastReason);
 }
 
 export async function POST(req: Request) {
@@ -360,7 +392,8 @@ export async function POST(req: Request) {
         result = await callGeminiImage(
           parsedImage.base64,
           parsedImage.mimeType,
-          prompt
+          prompt,
+          startedAt
         );
       } else if (entry.provider === "fal_kontext") {
         result = await callFalKontext(
@@ -372,7 +405,8 @@ export async function POST(req: Request) {
         result = await callOpenAiImageEdit(
           parsedImage.base64,
           parsedImage.mimeType,
-          prompt
+          prompt,
+          startedAt
         );
       }
 
@@ -385,8 +419,8 @@ export async function POST(req: Request) {
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Lỗi không xác định";
-      errors.push(`${entry.label}: ${msg.slice(0, 140)}`);
-      console.warn(`[straighten-garment] Provider ${entry.provider} failed:`, msg.slice(0, 200));
+      errors.push(`${entry.label}: ${msg.slice(0, 260)}`);
+      console.warn(`[straighten-garment] Provider ${entry.provider} failed:`, msg.slice(0, 260));
     }
   }
 
