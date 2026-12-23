@@ -1564,6 +1564,9 @@ export function purifyGarmentSilhouette(
 
   const bgSeeds = clusterLabSamples(bgSamples, 5);
   const fgSeeds = clusterLabSamples(fgSamples, 4);
+  // Top 2 dominant fabric colors only (protects solid & 2-tone colorblock shirts while
+  // preventing tiny fold-shadow / logo clusters from shielding grey pillow overhangs).
+  const fgPrimarySeeds = fgSeeds.slice(0, 2);
 
   const minSeedDist = (idx: number, seeds: [number, number, number][]): number => {
     let best = Infinity;
@@ -1574,18 +1577,52 @@ export function purifyGarmentSilhouette(
     return best;
   };
 
-  // Stage A: Edge-stopped geodesic background peeler
-  // Only peel wispy translucent background fog (alpha < 185) so thick or thin solid opaque
-  // white sleeve cuffs/collars on dark polos over white studio backdrops are NEVER eaten.
+  let fgMaxL = 0;
+  for (let s = 0; s < fgPrimarySeeds.length; s++) {
+    if (fgPrimarySeeds[s][0] > fgMaxL) fgMaxL = fgPrimarySeeds[s][0];
+  }
+  let bgMaxL = 0;
+  for (let s = 0; s < bgSeeds.length; s++) {
+    if (bgSeeds[s][0] > bgMaxL) bgMaxL = bgSeeds[s][0];
+  }
+  const isWhiteStudioBgSeed = (seed: [number, number, number]): boolean =>
+    seed[0] >= 94 && Math.abs(seed[1]) < 3 && Math.abs(seed[2]) < 3;
+
+  // Stage A: Edge-stopped background-overhang peeler
+  // Peels wispy translucent background fog AND thin exterior grey pillow wedges / side strips,
+  // while strictly protecting real white sleeve cuffs/collars on dark polos over pure white studio backdrops.
   const out = new Uint8Array(fgMask);
   const binAfterPeel = new Uint8Array(bin);
   const maxPeelDepth =
-    options?.maxPeelDepth ?? clamp(Math.round(Math.max(width, height) * 0.045), 14, 42);
+    options?.maxPeelDepth ?? clamp(Math.round(Math.max(width, height) * 0.065), 14, 62);
+  const maxSolidPeel = clamp(Math.round(Math.max(width, height) * 0.06), 14, 58);
   const isPeelable = (idx: number): boolean => {
-    if (fgMask[idx] >= 185) return false;
-    const distBg = minSeedDist(idx, bgSeeds);
-    const distFg = minSeedDist(idx, fgSeeds);
-    return distBg < 16 && distBg * 1.15 < distFg;
+    let distBg = Infinity;
+    let bestBgSeed: [number, number, number] = bgSeeds[0];
+    for (let s = 0; s < bgSeeds.length; s++) {
+      const d = labDistAt(labBuf, idx, bgSeeds[s]);
+      if (d < distBg) {
+        distBg = d;
+        bestBgSeed = bgSeeds[s];
+      }
+    }
+    const distFg = minSeedDist(idx, fgPrimarySeeds);
+
+    if (fgMask[idx] < 185) {
+      return distBg < 16 && distBg * 1.15 < distFg;
+    }
+    if (distInside[idx] <= maxSolidPeel) {
+      // White-Cuff Protection Guard: never peel bright white cuffs/collars on dark polos over white studio backdrops
+      if (fgMaxL < 65 && isWhiteStudioBgSeed(bestBgSeed) && labBuf[idx * 3] >= 88) {
+        return false;
+      }
+      // Never peel dark cuffs/stripes on bright shirts over light grey/white studio backdrops
+      if (fgMaxL >= 80 && bgMaxL >= 70 && labBuf[idx * 3] < 55) {
+        return false;
+      }
+      return distBg < 11.5 && distBg * 1.45 < distFg;
+    }
+    return false;
   };
 
   const dx = [1, -1, 0, 0];
@@ -1629,7 +1666,7 @@ export function purifyGarmentSilhouette(
       const nIdx = ny * width + nx;
       if (visited[nIdx] !== 0 || bin[nIdx] === 0 || distInside[nIdx] > maxPeelDepth) continue;
       // Hard stop across garment/cuff/hem seam
-      if (labStepDist(labBuf, curr, nIdx) > 14) continue;
+      if (labStepDist(labBuf, curr, nIdx) > 12) continue;
       if (isPeelable(nIdx)) {
         visited[nIdx] = 1;
         out[nIdx] = 0;
@@ -1639,9 +1676,9 @@ export function purifyGarmentSilhouette(
     }
   }
 
-  // Stage B: Narrow exterior wing / ear pruner
+  // Stage B: Safe small-radius morphological spur pruner (NEVER slices pointed sleeve tips!)
   const openR =
-    options?.spurOpenRadius ?? clamp(Math.round(Math.max(width, height) * 0.04), 8, 22);
+    options?.spurOpenRadius ?? clamp(Math.round(Math.max(width, height) * 0.018), 8, 16);
   const eroded = erodeBinarySeparable(binAfterPeel, width, height, openR);
   const opened = dilateBinaryLocal(eroded, width, height, openR);
   const spur = new Uint8Array(count);
@@ -1690,7 +1727,7 @@ export function purifyGarmentSilhouette(
     }
 
     // Never prune large features (sleeves, collars)
-    if (members.length >= fgArea * 0.025) continue;
+    if (members.length >= fgArea * 0.045) continue;
 
     let sumAlpha = 0;
     let sL = 0;
@@ -1698,6 +1735,8 @@ export function purifyGarmentSilhouette(
     let sB = 0;
     let attachCount = 0;
     let highContrastAttachCount = 0;
+    let sumBodyL = 0;
+    let sumEdgeSeamDE = 0;
     let attMinX = width;
     let attMaxX = -1;
     let attMinY = height;
@@ -1716,6 +1755,7 @@ export function purifyGarmentSilhouette(
       const py = (p - px) / width;
       let touchesOpened = false;
       let maxSeamDE = 0;
+      let bodyLSample = -1;
       for (let d = 0; d < 4; d++) {
         const nx = px + dx[d];
         const ny = py + dy[d];
@@ -1724,11 +1764,16 @@ export function purifyGarmentSilhouette(
         if (opened[nb] === 1) {
           touchesOpened = true;
           const de = labStepDist(labBuf, p, nb);
-          if (de > maxSeamDE) maxSeamDE = de;
+          if (de > maxSeamDE) {
+            maxSeamDE = de;
+            bodyLSample = labBuf[nb * 3];
+          }
         }
       }
       if (touchesOpened) {
         attachCount++;
+        sumEdgeSeamDE += maxSeamDE;
+        if (bodyLSample >= 0) sumBodyL += bodyLSample;
         if (maxSeamDE >= 22) highContrastAttachCount++;
         if (px < attMinX) attMinX = px;
         if (px > attMaxX) attMaxX = px;
@@ -1806,14 +1851,34 @@ export function purifyGarmentSilhouette(
     const attachSpan =
       attachCount > 0 ? Math.hypot(attMaxX - attMinX, attMaxY - attMinY) + 1 : 0;
     const highContrastRatio = attachCount > 0 ? highContrastAttachCount / attachCount : 0;
+    const meanBodyL = attachCount > 0 ? sumBodyL / attachCount : meanLab[0];
+    const meanEdgeSeamDE = attachCount > 0 ? sumEdgeSeamDE / attachCount : 0;
     const spanToDepth = attachSpan / Math.max(1, maxDepth);
 
+    const isDarkGarmentTip = meanLab[0] < 55 && bgMaxL > 70;
     const isBgColoredOverhang = meanDistBg < 15 && meanDistBg * 1.12 < meanDistFg;
     const isWispyBgCorner = meanAlpha < 185 && Math.min(meanDistBg, localBgDist) < 20;
     const isSeamSeparatedNarrowWing =
-      highContrastRatio >= 0.5 && spanToDepth < 2.25 && localBgDist < 12.5;
+      !isDarkGarmentTip &&
+      highContrastRatio >= 0.5 &&
+      spanToDepth < 2.25 &&
+      meanDistBg < 12.5 &&
+      localBgDist < 12.5;
+    // Rule 4: catch darker grey pillow/backdrop wings sticking off bright white sleeves (even with no dark cuff stripe)
+    const isGreyWingOnWhiteSleeve =
+      !isDarkGarmentTip &&
+      fgMaxL >= 88 &&
+      meanBodyL - meanLab[0] >= 3.8 &&
+      meanEdgeSeamDE >= 6.5 &&
+      spanToDepth < 2.25 &&
+      localBgDist < 10.5;
 
-    if (isBgColoredOverhang || isWispyBgCorner || isSeamSeparatedNarrowWing) {
+    if (
+      isBgColoredOverhang ||
+      isWispyBgCorner ||
+      isSeamSeparatedNarrowWing ||
+      isGreyWingOnWhiteSleeve
+    ) {
       for (let k = 0; k < members.length; k++) {
         out[members[k]] = 0;
       }
