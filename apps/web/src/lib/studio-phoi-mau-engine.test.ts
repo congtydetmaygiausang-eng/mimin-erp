@@ -57,11 +57,16 @@ import {
 import { resolveKhoVaiColorHex } from "./fabric-color-palette";
 import {
   buildGarmentStraightenPrompt,
+  buildVietnameseProviderHint,
+  classifyOpenAiErrorAction,
   collectGeminiApiKeys,
   extractGeminiImageFromResponse,
   isValidImageDataUrl,
   normalizeStraightenStyle,
   normalizeStraightenSubject,
+  parseProviderErrorMessage,
+  resolveGeminiImageModels,
+  resolveOpenAiImageModels,
   resolveProviderPlan,
   sanitizeStraightenNote,
   stripImageDataUrl,
@@ -2566,7 +2571,12 @@ test("buildGarmentStraightenPrompt covers all 3 styles x 3 subjects with #E5E7EB
       if (style === "flatlay") assert.ok(prompt.includes("flat-lay"));
       if (subject === "upper") assert.ok(prompt.includes("ONLY the upper garment"));
       if (subject === "lower") assert.ok(prompt.includes("ONLY the lower garment"));
-      if (subject === "both") assert.ok(prompt.includes("FULL matching garment set"));
+      if (subject === "both") assert.ok(prompt.includes("ONLY the matching garment set"));
+      assert.doesNotMatch(
+        prompt,
+        /remove\s+(the\s+)?(human|skin|pants|shorts|body)/i,
+        `Prompt must avoid moderation-trigger undressing phrasing for ${style}/${subject}`
+      );
     }
   }
 });
@@ -2642,4 +2652,88 @@ test("extractGeminiImageFromResponse parses camelCase and snake_case inline imag
   assert.equal(isValidImageDataUrl("data:image/png;base64,YWJj"), true);
   assert.equal(isValidImageDataUrl("data:image/svg+xml;base64,YWJj"), false);
   assert.equal(isValidImageDataUrl("https://evil.test/a.png"), false);
+});
+
+test("resolveOpenAiImageModels and resolveGeminiImageModels order overrides first and deduplicate", () => {
+  assert.deepEqual(
+    resolveOpenAiImageModels({ OPENAI_STRAIGHTEN_IMAGE_MODEL: "gpt-image-2.6-flare" }),
+    [
+      "gpt-image-2.6-flare",
+      "gpt-image-2.6-sunburst",
+      "gpt-image-1.5",
+      "gpt-image-1",
+      "gpt-image-1-mini",
+    ]
+  );
+  assert.deepEqual(resolveOpenAiImageModels({}), [
+    "gpt-image-2.6-sunburst",
+    "gpt-image-2.6-flare",
+    "gpt-image-1.5",
+    "gpt-image-1",
+    "gpt-image-1-mini",
+  ]);
+  assert.deepEqual(
+    resolveGeminiImageModels({ GEMINI_STRAIGHTEN_IMAGE_MODEL: "gemini-3-pro-image-preview" }),
+    [
+      "gemini-3-pro-image-preview",
+      "gemini-2.5-flash-image",
+      "gemini-2.5-flash-image-preview",
+      "gemini-2.0-flash-exp-image-generation",
+    ]
+  );
+});
+
+test("parseProviderErrorMessage, classifyOpenAiErrorAction, and buildVietnameseProviderHint produce accurate diagnostics", () => {
+  const jsonErr = parseProviderErrorMessage(
+    JSON.stringify({
+      error: {
+        message: "Your request was rejected as a result of our safety system.",
+        code: "moderation_blocked",
+      },
+    })
+  );
+  assert.equal(jsonErr.code, "moderation_blocked");
+  assert.match(jsonErr.message, /safety system/i);
+
+  const plainErr = parseProviderErrorMessage("Gateway bad request   " + "x".repeat(300));
+  assert.ok(plainErr.message.startsWith("Gateway bad request "));
+  assert.ok(plainErr.message.length <= 220);
+
+  assert.equal(
+    classifyOpenAiErrorAction(401, "Incorrect API key provided", "invalid_api_key"),
+    "abort_provider"
+  );
+  assert.equal(
+    classifyOpenAiErrorAction(429, "You exceeded your quota", "insufficient_quota"),
+    "abort_provider"
+  );
+  assert.equal(
+    classifyOpenAiErrorAction(400, "Rejected by safety system", "moderation_blocked"),
+    "abort_provider"
+  );
+  assert.equal(
+    classifyOpenAiErrorAction(400, "The model gpt-image-1 does not exist", "model_not_found"),
+    "retry_next_model"
+  );
+  assert.equal(
+    classifyOpenAiErrorAction(403, "Your organization must be verified", "permission_denied"),
+    "retry_next_model"
+  );
+
+  assert.match(
+    buildVietnameseProviderHint("Your organization must be verified"),
+    /Verify Organization/i
+  );
+  assert.match(
+    buildVietnameseProviderHint("moderation_blocked"),
+    /Bộ lọc an toàn AI/i
+  );
+  assert.match(
+    buildVietnameseProviderHint("insufficient_quota"),
+    /hạn mức/i
+  );
+  assert.match(
+    buildVietnameseProviderHint("The model does not exist"),
+    /ngưng hỗ trợ/i
+  );
 });

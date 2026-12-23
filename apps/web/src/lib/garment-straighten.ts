@@ -132,10 +132,10 @@ export function buildGarmentStraightenPrompt(
 ): string {
   const subjectClause =
     subject === "lower"
-      ? "Extract ONLY the lower garment (pants/shorts/trousers). Completely remove the human model, skin, hands, legs, shoes, upper shirt/top, and all background objects."
+      ? "Create a standalone commercial e-commerce apparel catalog photograph displaying ONLY the lower garment (pants, shorts, or trousers) from the reference photo as an isolated garment-only studio packshot, with no person and no upper-body garments in the frame."
       : subject === "both"
-        ? "Extract the FULL matching garment set (both upper shirt/top and lower pants/shorts), neatly aligned vertically with clean separation. Completely remove the human model, face, skin, hands, arms, legs, shoes, and all background objects."
-        : "Extract ONLY the upper garment (shirt/polo/t-shirt/jersey). Completely remove the human model, head, hair, neck, skin, hands, arms, lower pants/shorts, accessories not attached to the shirt, and all background objects.";
+        ? "Create a standalone commercial e-commerce apparel catalog photograph displaying ONLY the matching garment set (upper garment neatly positioned above the lower garment) from the reference photo as an isolated garment-only studio packshot, with no person in the frame."
+        : "Create a standalone commercial e-commerce apparel catalog photograph displaying ONLY the upper garment (shirt, polo, or t-shirt) from the reference photo as an isolated garment-only studio packshot, with no person and no lower-body garments in the frame.";
 
   const styleClause =
     style === "hanger_studio"
@@ -183,6 +183,132 @@ export function collectGeminiApiKeys(
         .filter((k): k is string => Boolean(k))
     )
   );
+}
+
+export function resolveOpenAiImageModels(
+  env: Record<string, string | undefined>
+): string[] {
+  return Array.from(
+    new Set(
+      [
+        env.OPENAI_STRAIGHTEN_IMAGE_MODEL,
+        "gpt-image-2.6-sunburst",
+        "gpt-image-2.6-flare",
+        "gpt-image-1.5",
+        "gpt-image-1",
+        "gpt-image-1-mini",
+      ]
+        .map((m) => m?.trim())
+        .filter((m): m is string => Boolean(m))
+    )
+  );
+}
+
+export function resolveGeminiImageModels(
+  env: Record<string, string | undefined>
+): string[] {
+  return Array.from(
+    new Set(
+      [
+        env.GEMINI_STRAIGHTEN_IMAGE_MODEL,
+        "gemini-2.5-flash-image",
+        "gemini-3-pro-image-preview",
+        "gemini-2.5-flash-image-preview",
+        "gemini-2.0-flash-exp-image-generation",
+      ]
+        .map((m) => m?.trim())
+        .filter((m): m is string => Boolean(m))
+    )
+  );
+}
+
+export function parseProviderErrorMessage(rawText: string): {
+  message: string;
+  code?: string;
+} {
+  const cleanText = rawText.replace(/\s+/g, " ").trim();
+  if (!cleanText) return { message: "" };
+
+  try {
+    const parsed: unknown = JSON.parse(cleanText);
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as {
+        error?: { message?: unknown; code?: unknown; type?: unknown };
+        message?: unknown;
+        detail?: unknown;
+      };
+      const rawMsg =
+        typeof obj.error?.message === "string"
+          ? obj.error.message
+          : typeof obj.message === "string"
+            ? obj.message
+            : typeof obj.detail === "string"
+              ? obj.detail
+              : "";
+      const rawCode =
+        typeof obj.error?.code === "string"
+          ? obj.error.code
+          : typeof obj.error?.type === "string"
+            ? obj.error.type
+            : undefined;
+      if (rawMsg) {
+        return {
+          message: rawMsg.replace(/\s+/g, " ").trim().slice(0, 220),
+          code: rawCode?.trim() || undefined,
+        };
+      }
+    }
+  } catch {
+    // Plain-text error body; fall through
+  }
+
+  return { message: cleanText.slice(0, 220) };
+}
+
+const FATAL_OPENAI_CODES = new Set([
+  "invalid_api_key",
+  "insufficient_quota",
+  "billing_hard_limit_reached",
+  "moderation_blocked",
+  "content_policy_violation",
+]);
+
+export function classifyOpenAiErrorAction(
+  status: number,
+  message: string,
+  code?: string
+): "retry_next_model" | "abort_provider" {
+  const normalizedCode = (code || "").trim().toLowerCase();
+  const normalizedMsg = (message || "").toLowerCase();
+
+  if (status === 401 || FATAL_OPENAI_CODES.has(normalizedCode)) {
+    return "abort_provider";
+  }
+  if (
+    /safety system|moderation|content[_ ]policy|insufficient[_ ]quota|billing|incorrect api key/.test(
+      normalizedMsg
+    )
+  ) {
+    return "abort_provider";
+  }
+  return "retry_next_model";
+}
+
+export function buildVietnameseProviderHint(rawReason: string): string {
+  const text = (rawReason || "").toLowerCase();
+  if (/organization must be verified|verify organization/.test(text)) {
+    return "Tài khoản OpenAI cần xác minh tổ chức (Verify Organization) tại platform.openai.com/settings/organization/general, hoặc thêm GEMINI_API_KEY trên Vercel.";
+  }
+  if (/moderation|safety system|content[_ ]policy|safety/.test(text)) {
+    return "Bộ lọc an toàn AI từ chối ảnh — hãy thử cắt gọn bớt phần người mẫu hoặc thêm GEMINI_API_KEY trên Vercel.";
+  }
+  if (/insufficient[_ ]quota|billing|quota/.test(text)) {
+    return "Tài khoản AI hết hạn mức (credit/quota) — cần nạp thêm hoặc dùng GEMINI_API_KEY trên Vercel.";
+  }
+  if (/deprecated|does not exist|invalid.*model|model.*not found|not found/.test(text)) {
+    return "Model ảnh cũ đã ngưng hỗ trợ — hệ thống đã tự thử danh sách model mới nhất.";
+  }
+  return "";
 }
 
 export function resolveProviderPlan(
