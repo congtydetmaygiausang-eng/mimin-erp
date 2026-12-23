@@ -474,37 +474,19 @@ async function detectWebGpuCapabilities(): Promise<WebGpuCapabilities> {
 
 /**
  * Xác định thứ tự device/dtype cho từng model tách nền:
- *  - BiRefNet: ưu tiên WebGPU fp16 -> WebGPU fp32 -> WASM fp32 chạy trong Web Worker cô lập.
- *  - BEN2: ưu tiên WebGPU fp16 -> WASM fp16 chạy trong Web Worker cô lập.
- *  - ORMBG / RMBG-1.4: chạy trực tiếp q8 trên WASM (nhẹ ~42MB).
+ *  - BiRefNet & BEN2: chỉ chạy khi GPU hỗ trợ WebGPU + shader-f16 (tránh crash GPUBuffer fp32
+ *    và lỗi tràn WASM32 240595976 trên máy Windows không có fp16; bỏ qua ngay 0ms để dùng ORMBG 42MB q8).
+ *  - ORMBG / RMBG-1.4: chạy trực tiếp q8 trên WASM (nhẹ ~42MB, độ phủ 98.3% trên áo trắng).
  */
 export function resolveMatteDevicePlan(
   modelId: MatteModelId,
   caps: WebGpuCapabilities
 ): MatteDevicePlanStep[] {
-  if (modelId === "birefnet") {
+  if (modelId === "birefnet" || modelId === "ben2") {
     if (caps.hasWebGpu && caps.hasFp16) {
-      return [
-        { device: "webgpu", dtype: "fp16", useWorker: false },
-        { device: "wasm", dtype: "fp32", useWorker: true },
-      ];
+      return [{ device: "webgpu", dtype: "fp16", useWorker: false }];
     }
-    if (caps.hasWebGpu) {
-      return [
-        { device: "webgpu", dtype: "fp32", useWorker: false },
-        { device: "wasm", dtype: "fp32", useWorker: true },
-      ];
-    }
-    return [{ device: "wasm", dtype: "fp32", useWorker: true }];
-  }
-  if (modelId === "ben2") {
-    if (caps.hasWebGpu) {
-      return [
-        { device: "webgpu", dtype: "fp16", useWorker: false },
-        { device: "wasm", dtype: "fp16", useWorker: true },
-      ];
-    }
-    return [{ device: "wasm", dtype: "fp16", useWorker: true }];
+    return [];
   }
   return [{ device: "wasm", dtype: "q8", useWorker: false }];
 }
@@ -1692,21 +1674,24 @@ export function fuseSemanticAndMatteMask(
     width,
     height
   );
-  const hasSceneSpill = spillRatio >= 0.22;
-
-  const leashRadius =
-    options?.dilateRadius !== undefined
-      ? options.dilateRadius
-      : hasSceneSpill
-        ? Math.min(4, Math.max(2, Math.round(Math.max(width, height) * 0.0035)))
-        : Math.max(10, Math.min(14, Math.round(Math.max(width, height) * 0.014)));
-  const leash = dilateBinarySeparable(semanticMask, width, height, leashRadius);
-  const coreRaw = erodeBinarySeparableLocal(semanticMask, width, height, 2);
+  const hasSceneSpill = spillRatio >= 0.18;
 
   const srcRgba =
     options?.sourceRgba && options.sourceRgba.length === count * 4
       ? options.sourceRgba
       : null;
+
+  const leashRadius =
+    options?.dilateRadius !== undefined
+      ? options.dilateRadius
+      : hasSceneSpill
+        ? srcRgba
+          ? Math.min(14, Math.max(10, Math.round(Math.max(width, height) * 0.014)))
+          : Math.min(4, Math.max(2, Math.round(Math.max(width, height) * 0.0035)))
+        : Math.max(10, Math.min(14, Math.round(Math.max(width, height) * 0.014)));
+  const leash = dilateBinarySeparable(semanticMask, width, height, leashRadius);
+  const coreRaw = erodeBinarySeparableLocal(semanticMask, width, height, 2);
+
   let labBuf: Float32Array | null = null;
   const bgSeeds: [number, number, number][] = [];
   if (srcRgba) {
@@ -1720,7 +1705,11 @@ export function fuseSemanticAndMatteMask(
       labBuf[lo + 2] = b;
     }
 
-    // Collect up to 5 outer background Lab seeds where both semantic & matte agree it's background
+    // When matte spills across pillows/props, also sample exterior ring 12..32px outside semanticMask
+    const spillInner = hasSceneSpill ? dilateBinarySeparable(semanticMask, width, height, 12) : null;
+    const spillOuter = hasSceneSpill ? dilateBinarySeparable(semanticMask, width, height, 32) : null;
+
+    // Collect up to 5 outer background / spilled pillow Lab seeds
     const seedStride = Math.max(1, Math.floor((width + height) / 140));
     const seedClusters: {
       sumL: number;
@@ -1733,7 +1722,13 @@ export function fuseSemanticAndMatteMask(
       const rowOff = y * width;
       for (let x = 0; x < width; x += seedStride) {
         const idx = rowOff + x;
-        if (semanticMask[idx] >= 128 || rmbgAlphaMask[idx] >= 40) continue;
+        if (semanticMask[idx] >= 128) continue;
+        if (excludeMask && excludeMask.length === count && excludeMask[idx] >= 128) continue;
+        const inSpillRing =
+          Boolean(spillInner && spillOuter) &&
+          spillOuter![idx] >= 128 &&
+          spillInner![idx] < 128;
+        if (rmbgAlphaMask[idx] >= 40 && !inSpillRing) continue;
         const lo = idx * 3;
         const smp: [number, number, number] = [labBuf[lo], labBuf[lo + 1], labBuf[lo + 2]];
         let best = -1;
@@ -1775,8 +1770,8 @@ export function fuseSemanticAndMatteMask(
       bgSeeds.push(seedClusters[i].center);
     }
   }
-  const maxStepDeltaE = hasSceneSpill ? 16 : 20;
-  const maxOriginDeltaE = hasSceneSpill ? 20 : 26;
+  const maxStepDeltaE = hasSceneSpill ? 14 : 20;
+  const maxOriginDeltaE = hasSceneSpill ? 18 : 26;
 
   // Seam guard around excluded skin/body/other-garment regions so matte BFS never leaks
   // across an unlabeled 1–3px boundary gap where ORMBG alpha stays 255 on both sides.
@@ -1890,7 +1885,7 @@ export function fuseSemanticAndMatteMask(
               (hasSceneSpill || rmbgAlphaMask[nIdx] < 220) &&
               distBg < 11 &&
               originDE > distBg * 1.45 &&
-              originDE > 9
+              originDE > 8
             ) {
               continue;
             }
@@ -2465,27 +2460,31 @@ async function runBestMatteModel(
             onProgress
           );
         } catch (workerErr: unknown) {
+          // Do NOT fall back to main-thread WASM for heavy workers (prevents heap fragmentation poisoning ORMBG)
           console.warn(
-            `[StudioPhoiMau] ${MATTE_META[id].label} Worker (${step.device}/${step.dtype}) failed, trying main-thread:`,
+            `[StudioPhoiMau] ${MATTE_META[id].label} Worker (${step.device}/${step.dtype}) failed, skipping to next tier:`,
             workerErr
           );
-          try {
-            const loaded = await initSingleMatteModel(id, onProgress, step.device, step.dtype);
-            onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label})...`);
-            const out = await loaded.seg(imageDataUrl);
-            mask = extractRmbgAlpha(out, targetWidth, targetHeight);
-          } catch (mainErr: unknown) {
-            console.warn(
-              `[StudioPhoiMau] ${MATTE_META[id].label} (${step.device}/${step.dtype}) failed:`,
-              mainErr
-            );
-          }
         }
       } else {
         try {
           const loaded = await initSingleMatteModel(id, onProgress, step.device, step.dtype);
           onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label})...`);
-          const out = await loaded.seg(imageDataUrl);
+          let timeoutId: ReturnType<typeof setTimeout> | null = null;
+          const runPromise = loaded.seg(imageDataUrl);
+          const out =
+            step.device === "webgpu"
+              ? await Promise.race([
+                  runPromise,
+                  new Promise<never>((_, reject) => {
+                    timeoutId = setTimeout(
+                      () => reject(new Error(`${MATTE_META[id].label} WebGPU timeout (45s)`)),
+                      45000
+                    );
+                  }),
+                ])
+              : await runPromise;
+          if (timeoutId !== null) clearTimeout(timeoutId);
           mask = extractRmbgAlpha(out, targetWidth, targetHeight);
         } catch (err: unknown) {
           console.warn(
@@ -2713,13 +2712,9 @@ export async function segmentGarmentWithAI(
     targetHeight
   );
 
-  // Release FASHN B4 / SegFormer WASM session before loading heavy matting models (BiRefNet / BEN2)
-  // so the browser never hits WASM32 heap OOM when two large ONNX graphs coexist.
-  if (
-    options?.useHighResMatte !== false &&
-    !options?.skipRmbg &&
-    (options?.mattingQuality === "birefnet" || options?.mattingQuality === "pro")
-  ) {
+  // ALWAYS release FASHN B4 / SegFormer WASM session before loading any matting model
+  // so parser (64MB) and matte (42MB–214MB) never occupy main-thread WASM memory simultaneously.
+  if (options?.useHighResMatte !== false && !options?.skipRmbg) {
     await releaseCachedParserAndMatteSessions();
   }
 
@@ -4065,7 +4060,6 @@ export async function detectAndSegmentGarmentPartsWithAI(
   const onProgress = options?.onProgress;
   const detW = options?.detectorInputWidth ?? width;
   const detH = options?.detectorInputHeight ?? height;
-  const caps = await detectWebGpuCapabilities();
 
   // Release ALL resident WASM sessions (parser, matte, SAM) before running heavy detector in isolated worker
   onProgress?.(4, "Đang giải phóng RAM tạm để chạy AI Nhận Bo/Logo/Mác mượt...");
@@ -4084,39 +4078,22 @@ export async function detectAndSegmentGarmentPartsWithAI(
     device: "webgpu" | "wasm";
     dtype: string;
     label: string;
-  }> = caps.hasWebGpu
-    ? [
-        {
-          repo: GROUNDING_DINO_MODEL_ID,
-          engine: "grounding-dino",
-          device: "webgpu",
-          dtype: caps.hasFp16 ? "fp16" : "fp32",
-          label: "Grounding DINO ONNX (WebGPU)",
-        },
-        {
-          repo: GROUNDING_DINO_MODEL_ID,
-          engine: "grounding-dino",
-          device: "wasm",
-          dtype: "q8",
-          label: "Grounding DINO ONNX (WASM cô lập)",
-        },
-      ]
-    : [
-        {
-          repo: GROUNDING_DINO_MODEL_ID,
-          engine: "grounding-dino",
-          device: "wasm",
-          dtype: "q8",
-          label: "Grounding DINO ONNX (WASM cô lập)",
-        },
-        {
-          repo: OWLV2_FALLBACK_MODEL_ID,
-          engine: "owlv2",
-          device: "wasm",
-          dtype: "q8",
-          label: "OWLv2 ONNX (WASM cô lập)",
-        },
-      ];
+  }> = [
+    {
+      repo: GROUNDING_DINO_MODEL_ID,
+      engine: "grounding-dino",
+      device: "wasm",
+      dtype: "q8",
+      label: "Grounding DINO ONNX (WASM cô lập)",
+    },
+    {
+      repo: OWLV2_FALLBACK_MODEL_ID,
+      engine: "owlv2",
+      device: "wasm",
+      dtype: "q8",
+      label: "OWLv2 ONNX (WASM cô lập)",
+    },
+  ];
 
   let detectorSucceeded = false;
   for (const attempt of attempts) {

@@ -2220,22 +2220,23 @@ test("detectGarmentPartsDeterministic finds collar, cuffs, locked tag, and locke
   assert.ok(roles.has("logo"), `Expected logo detected, got ${Array.from(roles).join(",")}`);
 });
 
-test("resolveMatteDevicePlan & evaluateMatteCandidate prefer WebGPU fp16/fp32 -> isolated WASM worker and reject washed-out white-shirt mattes", () => {
+test("resolveMatteDevicePlan & evaluateMatteCandidate require WebGPU fp16 for BiRefNet (skipping crash-prone fp32/WASM) and reject washed-out white-shirt mattes", () => {
   const planFp16 = resolveMatteDevicePlan("birefnet", { hasWebGpu: true, hasFp16: true });
+  assert.equal(planFp16.length, 1);
   assert.equal(planFp16[0].device, "webgpu");
   assert.equal(planFp16[0].dtype, "fp16");
-  assert.equal(planFp16[1].device, "wasm");
-  assert.equal(planFp16[1].useWorker, true);
 
+  // Windows GPUs without shader-f16 crash GPUBuffer on fp32 & OOM WASM32 -> skip immediately to ORMBG q8
   const planFp32 = resolveMatteDevicePlan("birefnet", { hasWebGpu: true, hasFp16: false });
-  assert.equal(planFp32[0].device, "webgpu");
-  assert.equal(planFp32[0].dtype, "fp32");
-  assert.equal(planFp32[1].useWorker, true);
+  assert.equal(planFp32.length, 0);
 
   const planNoGpu = resolveMatteDevicePlan("birefnet", { hasWebGpu: false, hasFp16: false });
-  assert.equal(planNoGpu.length, 1);
-  assert.equal(planNoGpu[0].device, "wasm");
-  assert.equal(planNoGpu[0].useWorker, true);
+  assert.equal(planNoGpu.length, 0);
+
+  const planOrmbg = resolveMatteDevicePlan("ormbg", { hasWebGpu: true, hasFp16: false });
+  assert.equal(planOrmbg.length, 1);
+  assert.equal(planOrmbg[0].device, "wasm");
+  assert.equal(planOrmbg[0].dtype, "q8");
 
   const sem = new Uint8Array(100).fill(0);
   const washed = new Uint8Array(100).fill(0);
@@ -2252,4 +2253,143 @@ test("resolveMatteDevicePlan & evaluateMatteCandidate prefer WebGPU fp16/fp32 ->
   const solidEval = evaluateMatteCandidate(sem, solid, null, 10, 10, 0.78);
   assert.equal(solidEval.reliable, true);
   assert.equal(solidEval.overlapRatio, 1);
+});
+
+test("purifyGarmentSilhouette removes grey pillow wing attached directly to white sleeve with NO black cuff stripe (Screenshot 2 scenario)", () => {
+  const width = 220;
+  const height = 220;
+  const rgba = makeSolidBuffer(width, height, [218, 222, 228]); // Grey pillow/studio backdrop
+  const mask = new Uint8Array(width * height);
+
+  // White shirt + white sleeves (NO dark cuff stripe separating left wing!)
+  paintRect(rgba, width, 60, 30, 160, 190, [242, 241, 247]);
+  for (let y = 30; y < 190; y++) {
+    for (let x = 60; x < 160; x++) mask[y * width + x] = 255;
+  }
+
+  // Left grey pillow wing (RGB 216,220,228) attached directly beside white sleeve (x: 42..60, y: 88..112)
+  let wingTotal = 0;
+  const isWing = new Uint8Array(width * height);
+  for (let y = 88; y < 112; y++) {
+    for (let x = 42; x < 60; x++) {
+      const o = (y * width + x) * 4;
+      rgba[o] = 216;
+      rgba[o + 1] = 220;
+      rgba[o + 2] = 228;
+      mask[y * width + x] = 255;
+      isWing[y * width + x] = 1;
+      wingTotal++;
+    }
+  }
+
+  const purified = purifyGarmentSilhouette(rgba, mask, width, height, {
+    preserveSoftAlpha: true,
+  });
+
+  let wingRemoved = 0;
+  let sleeveTotal = 0;
+  let sleeveKept = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (isWing[idx]) {
+        if (purified[idx] === 0) wingRemoved++;
+      } else if (x >= 60 && x < 160 && y >= 30 && y < 190) {
+        sleeveTotal++;
+        if (purified[idx] >= 200) sleeveKept++;
+      }
+    }
+  }
+
+  const removalPct = (wingRemoved / wingTotal) * 100;
+  const preservePct = (sleeveKept / sleeveTotal) * 100;
+  assert.ok(removalPct >= 90, `Expected >=90% grey wing removal on white sleeve, got ${removalPct.toFixed(1)}%`);
+  assert.ok(preservePct >= 99, `Expected >=99% white sleeve preservation, got ${preservePct.toFixed(1)}%`);
+});
+
+test("fuseSemanticAndMatteMask recovers 10px dark sleeve cuff tip even when hasSceneSpill=true while blocking adjacent grey pillow", () => {
+  const width = 120;
+  const height = 120;
+  // Grey pillow scene surrounding the shirt
+  const rgba = makeSolidBuffer(width, height, [196, 198, 204]);
+  const semantic = new Uint8Array(width * height);
+  const spilledMatte = new Uint8Array(width * height);
+
+  // Shirt core (x: 20..70, y: 20..100) with dark charcoal cuff extending 10px right (x: 68..80, y: 42..72)
+  paintRect(rgba, width, 20, 20, 70, 100, [242, 242, 246]);
+  paintRect(rgba, width, 66, 42, 80, 72, [74, 75, 79]);
+  for (let y = 20; y < 100; y++) {
+    for (let x = 20; x < 70; x++) semantic[y * width + x] = 255;
+  }
+  // Matte includes BOTH the dark cuff tip AND a huge spilled grey pillow around the shirt
+  for (let y = 4; y < 116; y++) {
+    for (let x = 4; x < 116; x++) spilledMatte[y * width + x] = 255;
+  }
+
+  const spillRatio = computeExteriorMatteSpillRatio(semantic, spilledMatte, null, width, height);
+  assert.ok(spillRatio >= 0.18, `Expected spillRatio >= 0.18, got ${spillRatio.toFixed(3)}`);
+
+  const fused = fuseSemanticAndMatteMask(semantic, spilledMatte, null, width, height, {
+    sourceRgba: rgba,
+  });
+  assert.equal(fused[56 * width + 78], 255, "10px dark sleeve cuff tip must be recovered even under scene spill");
+  assert.equal(fused[56 * width + 81], 0, "Grey pillow 1px outside dark cuff tip must be blocked");
+  assert.equal(fused[30 * width + 73], 0, "Grey pillow beside white torso must be blocked");
+});
+
+test("purifyGarmentSilhouette peels 12px grey pillow wedge outside shoulder stripe on white shirt while preserving pointed sleeve tips and dark cuffs", () => {
+  const width = 240;
+  const height = 240;
+  const rgba = makeSolidBuffer(width, height, [202, 204, 209]);
+  const mask = new Uint8Array(width * height);
+
+  // White shirt body (x: 68..172, y: 36..204)
+  paintRect(rgba, width, 68, 36, 172, 204, [242, 242, 246]);
+  for (let y = 36; y < 204; y++) {
+    for (let x = 68; x < 172; x++) mask[y * width + x] = 255;
+  }
+  // Left shoulder dark stripe along x=68..74
+  paintRect(rgba, width, 68, 52, 74, 118, [72, 74, 78]);
+  // Right dark sleeve cuff extending outward (x: 172..188, y: 92..118)
+  paintRect(rgba, width, 172, 92, 188, 118, [72, 74, 78]);
+  for (let y = 92; y < 118; y++) {
+    for (let x = 172; x < 188; x++) mask[y * width + x] = 255;
+  }
+  // 12px grey pillow wedge clinging outside the left shoulder stripe (x: 56..68, y: 66..96)
+  let wedgeTotal = 0;
+  const isWedge = new Uint8Array(width * height);
+  for (let y = 66; y < 96; y++) {
+    for (let x = 56; x < 68; x++) {
+      const o = (y * width + x) * 4;
+      rgba[o] = 200;
+      rgba[o + 1] = 202;
+      rgba[o + 2] = 208;
+      mask[y * width + x] = 255;
+      isWedge[y * width + x] = 1;
+      wedgeTotal++;
+    }
+  }
+
+  const purified = purifyGarmentSilhouette(rgba, mask, width, height, {
+    preserveSoftAlpha: true,
+  });
+
+  let wedgeRemoved = 0;
+  let cuffTotal = 0;
+  let cuffKept = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (isWedge[idx] && purified[idx] === 0) wedgeRemoved++;
+      if (x >= 172 && x < 188 && y >= 92 && y < 118) {
+        cuffTotal++;
+        if (purified[idx] >= 240) cuffKept++;
+      }
+    }
+  }
+  assert.ok(
+    wedgeRemoved / wedgeTotal >= 0.9,
+    `Expected >=90% grey pillow wedge removed, got ${((wedgeRemoved / wedgeTotal) * 100).toFixed(1)}%`
+  );
+  assert.equal(cuffKept, cuffTotal, `Expected 100% dark sleeve cuff preserved (${cuffKept}/${cuffTotal})`);
 });

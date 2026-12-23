@@ -865,13 +865,16 @@ export default function StudioPhoiMauPage() {
               activeParsed.parserModelUsed === "fashn-b4"
                 ? "FASHN B4"
                 : "SegFormer B2";
+            const requestedQuality = opts.quality ?? mattingQuality;
             const modelBadge =
               activeParsed.matteModelUsed === "birefnet"
                 ? "BiRefNet (MIT)"
                 : activeParsed.matteModelUsed === "ben2"
                   ? "BEN2 Pro"
                   : activeParsed.matteModelUsed === "ormbg"
-                    ? "ORMBG Studio"
+                    ? requestedQuality === "birefnet" || requestedQuality === "pro"
+                      ? "ORMBG Studio (tối ưu cho GPU không hỗ trợ fp16)"
+                      : "ORMBG Studio"
                     : "RMBG 1.4";
             setAiStatus({
               state: "ready",
