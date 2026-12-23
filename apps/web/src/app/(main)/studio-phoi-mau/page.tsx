@@ -99,8 +99,84 @@ import {
   type StudioToolMode,
 } from "./components/StudioCanvasEditor";
 import { FourColorwayStudioPanel } from "./components/FourColorwayStudioPanel";
+import {
+  GarmentStraightenModal,
+  type GarmentStraightenApplyMeta,
+} from "./components/GarmentStraightenModal";
+import type { GarmentStraightenStyle } from "@/lib/garment-straighten";
 
 const MAX_SOURCE_SIZE = 2048;
+const MAX_STRAIGHTEN_UPLOAD_DIM = 1280;
+
+function canvasToCompactJpegDataUrl(
+  srcCanvas: HTMLCanvasElement,
+  maxDim = MAX_STRAIGHTEN_UPLOAD_DIM,
+  quality = 0.9
+): string {
+  const longest = Math.max(srcCanvas.width, srcCanvas.height);
+  if (longest <= maxDim) {
+    return srcCanvas.toDataURL("image/jpeg", quality);
+  }
+  const scale = maxDim / longest;
+  const targetW = Math.max(32, Math.round(srcCanvas.width * scale));
+  const targetH = Math.max(32, Math.round(srcCanvas.height * scale));
+  const small = document.createElement("canvas");
+  small.width = targetW;
+  small.height = targetH;
+  const ctx = small.getContext("2d");
+  if (!ctx) return srcCanvas.toDataURL("image/jpeg", quality);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(srcCanvas, 0, 0, targetW, targetH);
+  return small.toDataURL("image/jpeg", quality);
+}
+
+function readDataUrlToLoadedSource(dataUrl: string): Promise<LoadedSourceImage> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error("Định dạng ảnh trả về không hợp lệ."));
+    img.onload = () => {
+      const origScale = Math.min(1, MAX_SOURCE_SIZE / Math.max(img.width, img.height));
+      const originalWidth = Math.max(32, Math.round(img.width * origScale));
+      const originalHeight = Math.max(32, Math.round(img.height * origScale));
+      const originalCanvas = document.createElement("canvas");
+      originalCanvas.width = originalWidth;
+      originalCanvas.height = originalHeight;
+      const origCtx = originalCanvas.getContext("2d");
+      if (!origCtx) {
+        reject(new Error("Trình duyệt không hỗ trợ Canvas 2D."));
+        return;
+      }
+      origCtx.drawImage(img, 0, 0, originalWidth, originalHeight);
+
+      const scale = Math.min(1, MAX_WORKING_SIZE / Math.max(originalWidth, originalHeight));
+      const width = Math.max(32, Math.round(originalWidth * scale));
+      const height = Math.max(32, Math.round(originalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        reject(new Error("Trình duyệt không hỗ trợ Canvas 2D."));
+        return;
+      }
+      ctx.drawImage(originalCanvas, 0, 0, width, height);
+      const imgData = ctx.getImageData(0, 0, width, height);
+      resolve({
+        rgba: new Uint8ClampedArray(imgData.data),
+        width,
+        height,
+        dataUrl: canvas.toDataURL("image/png"),
+        originalCanvas,
+        originalWidth,
+        originalHeight,
+      });
+    };
+    img.src = dataUrl;
+  });
+}
 
 function renderGarmentOnWhiteDataUrl(
   rgba: Uint8ClampedArray,
@@ -396,6 +472,12 @@ export default function StudioPhoiMauPage() {
   const [sourceRgba, setSourceRgba] = useState<Uint8ClampedArray | null>(null);
   const [cleanSourceRgba, setCleanSourceRgba] = useState<Uint8ClampedArray | null>(null);
   const [sourceDataUrl, setSourceDataUrl] = useState<string>("");
+  const [rawUploadedDataUrl, setRawUploadedDataUrl] = useState<string>("");
+  const [autoOpenStraightenOnUpload, setAutoOpenStraightenOnUpload] = useState(false);
+  const [showStraightenModal, setShowStraightenModal] = useState(false);
+  const [straightenAutoStart, setStraightenAutoStart] = useState(false);
+  const [straightenStyle, setStraightenStyle] = useState<GarmentStraightenStyle>("ghost_mannequin");
+  const [isStraightenedSource, setIsStraightenedSource] = useState(false);
   const [imgSize, setImgSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -923,11 +1005,14 @@ export default function StudioPhoiMauPage() {
       fullFrameSegRef.current = null;
       try {
         const loaded = await readImageToRgba(file);
+        const compactRawUrl = canvasToCompactJpegDataUrl(loaded.originalCanvas);
         originalImageRef.current = {
           canvas: loaded.originalCanvas,
           width: loaded.originalWidth,
           height: loaded.originalHeight,
         };
+        setRawUploadedDataUrl(compactRawUrl);
+        setIsStraightenedSource(false);
         setSourceRgba(loaded.rgba);
         setSourceDataUrl(loaded.dataUrl);
         setImgSize({ width: loaded.width, height: loaded.height });
@@ -947,15 +1032,109 @@ export default function StudioPhoiMauPage() {
         });
         const autoName = file.name.replace(/\.[^.]+$/, "");
         setTemplateName(autoName.slice(0, 32));
-        toast.success("Đã tách đúng chủ thể & phân lớp chi tiết!");
+        if (autoOpenStraightenOnUpload) {
+          setStraightenAutoStart(false);
+          setShowStraightenModal(true);
+          toast.info("Đã tải ảnh gốc — chọn kiểu form Studio để làm thẳng trước khi phối màu!");
+        } else {
+          toast.success("Đã tách đúng chủ thể & phân lớp chi tiết!");
+        }
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Không thể xử lý ảnh.");
       } finally {
         setProcessing(false);
       }
     },
-    [removeBgEnabled, useAiSubject, subjectMode, bgTolerance, maxClusters, runSegmentationPipeline]
+    [
+      removeBgEnabled,
+      useAiSubject,
+      subjectMode,
+      bgTolerance,
+      maxClusters,
+      autoOpenStraightenOnUpload,
+      runSegmentationPipeline,
+    ]
   );
+
+  const handleApplyStraightenedImage = useCallback(
+    async (straightenedDataUrl: string, meta: GarmentStraightenApplyMeta) => {
+      setShowStraightenModal(false);
+      setStraightenStyle(meta.style);
+      setProcessing(true);
+      setAiParseResult(null);
+      fullFrameSegRef.current = null;
+      try {
+        const loaded = await readDataUrlToLoadedSource(straightenedDataUrl);
+        originalImageRef.current = {
+          canvas: loaded.originalCanvas,
+          width: loaded.originalWidth,
+          height: loaded.originalHeight,
+        };
+        setSourceRgba(loaded.rgba);
+        setSourceDataUrl(loaded.dataUrl);
+        setImgSize({ width: loaded.width, height: loaded.height });
+        setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
+        setActiveCropBox(null);
+        setShowOriginalBg(false);
+        setShowOriginal(false);
+        setViewMode("2d");
+        setActiveTool("pick");
+        setIsStraightenedSource(true);
+        await runSegmentationPipeline(loaded.rgba, loaded.dataUrl, loaded.width, loaded.height, {
+          doRemoveBg: true,
+          useAi: useAiSubject,
+          mode: subjectMode,
+          tol: bgTolerance,
+          clusters: maxClusters,
+          reuseAi: null,
+        });
+        toast.success("Đã áp dụng form áo thẳng chuẩn Studio & tách nền tự động!");
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Không thể áp dụng ảnh đã làm thẳng.");
+      } finally {
+        setProcessing(false);
+      }
+    },
+    [useAiSubject, subjectMode, bgTolerance, maxClusters, runSegmentationPipeline]
+  );
+
+  const handleRestoreOriginalUploaded = useCallback(async () => {
+    if (!rawUploadedDataUrl) return;
+    setProcessing(true);
+    setAiParseResult(null);
+    fullFrameSegRef.current = null;
+    try {
+      const loaded = await readDataUrlToLoadedSource(rawUploadedDataUrl);
+      originalImageRef.current = {
+        canvas: loaded.originalCanvas,
+        width: loaded.originalWidth,
+        height: loaded.originalHeight,
+      };
+      setSourceRgba(loaded.rgba);
+      setSourceDataUrl(loaded.dataUrl);
+      setImgSize({ width: loaded.width, height: loaded.height });
+      setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
+      setActiveCropBox(null);
+      setShowOriginalBg(false);
+      setShowOriginal(false);
+      setViewMode("2d");
+      setActiveTool("pick");
+      setIsStraightenedSource(false);
+      await runSegmentationPipeline(loaded.rgba, loaded.dataUrl, loaded.width, loaded.height, {
+        doRemoveBg: removeBgEnabled,
+        useAi: useAiSubject,
+        mode: subjectMode,
+        tol: bgTolerance,
+        clusters: maxClusters,
+        reuseAi: null,
+      });
+      toast.success("Đã quay lại ảnh gốc tải lên ban đầu!");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không thể khôi phục ảnh gốc.");
+    } finally {
+      setProcessing(false);
+    }
+  }, [rawUploadedDataUrl, removeBgEnabled, useAiSubject, subjectMode, bgTolerance, maxClusters, runSegmentationPipeline]);
 
   // Support Ctrl+V image paste directly on the page
   useEffect(() => {
@@ -2010,15 +2189,33 @@ export default function StudioPhoiMauPage() {
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2 pt-2 text-[11px] font-bold">
+            <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+              0. Làm thẳng form Studio (tùy chọn)
+            </span>
             <span className="px-3 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
               1. Tách nền 1 chạm
             </span>
-            <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+            <span className="px-3 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
               2. Tách Layer từng chi tiết
             </span>
             <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
               3. Đổ màu Kho Vải + Xuất 4 màu / SVG Corel
             </span>
+          </div>
+          <div className="pt-2 flex justify-center">
+            <label
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-800 dark:text-indigo-200 cursor-pointer hover:bg-indigo-100/80"
+            >
+              <input
+                type="checkbox"
+                checked={autoOpenStraightenOnUpload}
+                onChange={(e) => setAutoOpenStraightenOnUpload(e.target.checked)}
+                className="rounded accent-indigo-600"
+              />
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>Tự động mở bước Làm thẳng form chuẩn Studio sau khi tải ảnh</span>
+            </label>
           </div>
         </div>
       ) : (
@@ -2056,6 +2253,31 @@ export default function StudioPhoiMauPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={processing || (!rawUploadedDataUrl && !sourceDataUrl)}
+                      onClick={() => {
+                        setStraightenAutoStart(false);
+                        setShowStraightenModal(true);
+                      }}
+                      title="Bước 0 AI Virtual Try-Off: Dựng thẳng áo đối xứng (Ghost Mannequin / Treo móc / Flatlay) trên nền #E5E7EB trước khi tách nền"
+                      className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white border border-indigo-500/40 font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-60"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Làm thẳng form Studio</span>
+                    </button>
+                    {isStraightenedSource && rawUploadedDataUrl && (
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() => void handleRestoreOriginalUploaded()}
+                        title="Quay lại ảnh gốc tải lên ban đầu"
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Form chuẩn · Ảnh gốc</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleRerunSegment()}
@@ -2692,6 +2914,16 @@ export default function StudioPhoiMauPage() {
           />
         </>
       )}
+
+      <GarmentStraightenModal
+        open={showStraightenModal}
+        originalDataUrl={rawUploadedDataUrl || sourceDataUrl}
+        subjectMode={subjectMode}
+        initialStyle={straightenStyle}
+        autoStart={straightenAutoStart}
+        onClose={() => setShowStraightenModal(false)}
+        onApply={handleApplyStraightenedImage}
+      />
     </div>
   );
 }

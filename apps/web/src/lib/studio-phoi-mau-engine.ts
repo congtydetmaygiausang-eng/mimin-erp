@@ -2899,33 +2899,85 @@ export function autoDetectGarmentLayers(
 
   const mainBodyCenter = orderBySize[0]?.c ?? centroids[0];
   const bodyL = mainBodyCenter[0];
-  const bodyChroma = Math.hypot(mainBodyCenter[1], mainBodyCenter[2]);
+  const bodyA = mainBodyCenter[1];
+  const bodyB = mainBodyCenter[2];
+  const bodyChroma = Math.hypot(bodyA, bodyB);
+  const bodyHue = Math.atan2(bodyB, bodyA);
   const isLightNeutralBody = bodyL >= 75 && bodyChroma < 12;
+
+  const angularDiffDeg = (rad1: number, rad2: number): number => {
+    let diff = Math.abs(rad1 - rad2);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    return (diff * 180) / Math.PI;
+  };
 
   for (const item of orderBySize) {
     if (item.count === 0) continue;
     if (activeCentroids.length > 0 && item.count / samples.length < 0.0018) continue;
-    if (
-      activeCentroids.length > 0 &&
-      isLightNeutralBody &&
-      item.c[0] >= bodyL - 14 &&
-      Math.hypot(item.c[1], item.c[2]) < 8 &&
-      deltaE76(item.c, mainBodyCenter) < 16
-    ) {
-      continue;
+    if (activeCentroids.length > 0) {
+      const itemChroma = Math.hypot(item.c[1], item.c[2]);
+      const chromaDelta = Math.hypot(item.c[1] - bodyA, item.c[2] - bodyB);
+      // Light/white neutral body: absorb neutral shadow folds even when up to 28 L* darker
+      if (
+        isLightNeutralBody &&
+        item.c[0] >= bodyL - 28 &&
+        itemChroma < 10 &&
+        chromaDelta < 8
+      ) {
+        continue;
+      }
+      // Colored body: absorb same-dye deeper lighting creases (same hue, slightly lower L*)
+      if (
+        bodyChroma >= 12 &&
+        item.c[0] < bodyL &&
+        bodyL - item.c[0] <= 22 &&
+        itemChroma >= 6 &&
+        chromaDelta < 9 &&
+        angularDiffDeg(Math.atan2(item.c[2], item.c[1]), bodyHue) <= 16
+      ) {
+        continue;
+      }
     }
     const tooClose = activeCentroids.some((ac) => deltaE76(ac, item.c) < 13);
     if (!tooClose) activeCentroids.push(item.c);
   }
   if (activeCentroids.length === 0) activeCentroids.push(centroids[0]);
 
-  // Assign every foreground pixel (fgMask >= 40) to nearest active centroid
+  // Assign every foreground pixel (fgMask >= 40) to nearest active centroid.
+  // Use chromaticity-first distance for c === 0 on same-fabric lighting shadow pixels so
+  // medium-grey prints/hangtags cannot steal shadow folds from Thân & Tay (Vải chính).
   for (let i = 0; i < count; i++) {
     if (fgMask[i] < 40) continue;
+    const lo = i * 3;
+    const pL = labBuf[lo];
+    const pA = labBuf[lo + 1];
+    const pB = labBuf[lo + 2];
+    const pChroma = Math.hypot(pA, pB);
+    const pChromaDelta = Math.hypot(pA - bodyA, pB - bodyB);
+    const isLightShadow =
+      isLightNeutralBody && pL >= bodyL - 26 && pChroma < 8.5 && pChromaDelta < 7;
+    const isColoredShadow =
+      bodyChroma >= 12 &&
+      pL < bodyL &&
+      bodyL - pL <= 20 &&
+      pChroma >= 6 &&
+      pChromaDelta < 8 &&
+      angularDiffDeg(Math.atan2(pB, pA), bodyHue) <= 15;
+    const useChromaFirstBody = isLightShadow || isColoredShadow;
+
     let bestC = 0;
     let bestD = Infinity;
     for (let c = 0; c < activeCentroids.length; c++) {
-      const d = labDistAt(labBuf, i, activeCentroids[c]);
+      let d: number;
+      if (c === 0 && useChromaFirstBody) {
+        const ref = activeCentroids[0];
+        const dL = 0.48 * (pL - ref[0]);
+        const da = pA - ref[1];
+        const db = pB - ref[2];
+        d = Math.sqrt(dL * dL + da * da + db * db);
+      } else {
+        d = labDistAt(labBuf, i, activeCentroids[c]);
+      }
       if (d < bestD) {
         bestD = d;
         bestC = c;
@@ -3350,9 +3402,83 @@ export function autoDetectGarmentLayers(
     return "trim";
   };
 
+  // Layer 3: Soft-gradient shadow-fold reabsorption (strictly for "trim" components —
+  // never touches collar, cuff, stripe, or logo). Reabsorbs gradual lighting creases whose
+  // boundary against bodyCluster is soft (mean step Delta-E < 11).
+  const shadowTrimCandidates = new Set<number>();
+  for (const c of compList) {
+    if (c.bucket !== "trim") continue;
+    const meanL = c.sumL / c.rawCount;
+    const meanA = c.sumA / c.rawCount;
+    const meanB = c.sumB / c.rawCount;
+    const meanChroma = Math.hypot(meanA, meanB);
+    const chromaDelta = Math.hypot(meanA - bodyA, meanB - bodyB);
+    const isNeutralCrease =
+      isLightNeutralBody &&
+      meanL >= bodyL - 28 &&
+      meanChroma < 9.5 &&
+      chromaDelta < 7.5;
+    const isSameDyeCrease =
+      bodyChroma >= 12 &&
+      meanL < bodyL &&
+      bodyL - meanL <= 22 &&
+      meanChroma >= 6 &&
+      chromaDelta < 8.5 &&
+      angularDiffDeg(Math.atan2(meanB, meanA), bodyHue) <= 16;
+    if (isNeutralCrease || isSameDyeCrease) {
+      shadowTrimCandidates.add(c.lbl);
+    }
+  }
+
+  if (shadowTrimCandidates.size > 0) {
+    const bSum = new Map<number, number>();
+    const bCnt = new Map<number, number>();
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        const idx = rowOff + x;
+        const lbl = compLabels[idx];
+        if (lbl <= 0 || !shadowTrimCandidates.has(lbl)) continue;
+        for (let d = 0; d < 4; d++) {
+          const nx = x + dx4[d];
+          const ny = y + dy4[d];
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const nIdx = ny * width + nx;
+          if (smoothed[nIdx] === bodyCluster) {
+            const de = labStepDist(labBuf, idx, nIdx);
+            bSum.set(lbl, (bSum.get(lbl) ?? 0) + de);
+            bCnt.set(lbl, (bCnt.get(lbl) ?? 0) + 1);
+          }
+        }
+      }
+    }
+
+    const reabsorbLbls = new Set<number>();
+    for (const lbl of shadowTrimCandidates) {
+      const cnt = bCnt.get(lbl) ?? 0;
+      if (cnt > 0 && (bSum.get(lbl) ?? 0) / cnt < 11) {
+        reabsorbLbls.add(lbl);
+      }
+    }
+    if (reabsorbLbls.size > 0) {
+      for (let i = 0; i < count; i++) {
+        if (reabsorbLbls.has(compLabels[i])) {
+          smoothed[i] = bodyCluster;
+          accentRaw[i] = 0;
+          compLabels[i] = 0;
+        }
+      }
+      for (const c of compList) {
+        if (reabsorbLbls.has(c.lbl)) c.rawCount = 0;
+      }
+    }
+  }
+
   // Assign each pixel to a final bucket map
   const bucketByCompLbl = new Map<number, "collar" | "cuff" | "stripe" | "logo" | "trim">();
-  for (const c of compList) bucketByCompLbl.set(c.lbl, c.bucket);
+  for (const c of compList) {
+    if (c.rawCount > 0) bucketByCompLbl.set(c.lbl, c.bucket);
+  }
 
   // Precompute per-row horizontal spans for merged collar+hangtag components
   interface NeckSplitStats {
@@ -3416,6 +3542,7 @@ export function autoDetectGarmentLayers(
   const trimGroupByComp = new Map<number, number>();
 
   for (const sc of compList) {
+    if (sc.rawCount <= 0) continue;
     const isStripeCandidate = sc.bucket === "stripe" || spanningCompLbls.has(sc.lbl);
     if (isStripeCandidate) {
       const cid = sc.cid;
