@@ -64,6 +64,7 @@ import {
   labToRgb,
   magicSelectRegion,
   mergeDetectedPartsIntoLayers,
+  purifyGarmentSilhouette,
   recolorGarment25D,
   recountLayerPixels,
   refineBackgroundFlood,
@@ -606,8 +607,13 @@ export default function StudioPhoiMauPage() {
           });
           // 2. Remove trapped background pockets inside dark polo/shirt collars
           const pocketClean = removeTrappedCollarBgPockets(rgba, refined, width, height);
+          // 2b. Purify exterior wings / translucent corners (100% pure-product silhouette)
+          const purified = purifyGarmentSilhouette(rgba, pocketClean, width, height, {
+            minComponentRatio: mode === "both" ? 0.14 : 0.18,
+            preserveSoftAlpha: true,
+          });
           // 3. Fast O(N) Edge-Aware Guided Filter (snaps edge cleanly to high-res RGB)
-          const guided = guidedFilterAlpha(rgba, pocketClean, width, height, {
+          const guided = guidedFilterAlpha(rgba, purified, width, height, {
             radius: 3,
             eps: 0.004,
           });
@@ -625,7 +631,11 @@ export default function StudioPhoiMauPage() {
             sourceRgba: rgba,
           });
           const pocketClean = removeTrappedCollarBgPockets(rgba, refined, width, height);
-          const decon = decontaminateGarmentEdges(rgba, pocketClean, width, height);
+          const purified = purifyGarmentSilhouette(rgba, pocketClean, width, height, {
+            minComponentRatio: mode === "both" ? 0.14 : 0.18,
+            preserveSoftAlpha: false,
+          });
+          const decon = decontaminateGarmentEdges(rgba, purified, width, height);
           nextFg = decon.fgMask;
           cleanRgba = decon.rgba;
         }
@@ -1400,6 +1410,7 @@ export default function StudioPhoiMauPage() {
           samSourceDataUrl: sourceDataUrl,
           detectorInputWidth: whiteBg.dataUrl ? whiteBg.width : imgSize.width,
           detectorInputHeight: whiteBg.dataUrl ? whiteBg.height : imgSize.height,
+          rgba: activeRgba,
           onProgress: (pct, statusText) => {
             setAiStatus({ state: "loading", progress: pct, message: statusText });
           },
@@ -1452,12 +1463,22 @@ export default function StudioPhoiMauPage() {
         tag: "Mác áo (đã khóa)",
       };
       const foundLabels = merged.appliedRoles.map((r) => roleNameMap[r]).join(", ");
+      const enginePrefix =
+        res.engineUsed === "deterministic-fallback"
+          ? "AI chế độ tiết kiệm RAM đã tách"
+          : res.engineUsed === "owlv2"
+            ? "AI OWLv2 + SlimSAM đã tách"
+            : "AI Grounding DINO + SlimSAM đã tách";
       setAiStatus({
         state: "ready",
         progress: 100,
-        message: `AI Grounding DINO + SlimSAM đã tách: ${foundLabels}`,
+        message: `${enginePrefix}: ${foundLabels}`,
       });
-      toast.success(`AI đã tự nhận diện & tách: ${foundLabels}!`);
+      toast.success(
+        res.engineUsed === "deterministic-fallback"
+          ? `Đã tách (chế độ tiết kiệm RAM, không tràn WASM): ${foundLabels}!`
+          : `AI đã tự nhận diện & tách: ${foundLabels}!`
+      );
     } catch (err: unknown) {
       const detail = formatAiRuntimeError(err);
       console.warn("[StudioPhoiMau] Grounded-SAM part detection failed:", err);

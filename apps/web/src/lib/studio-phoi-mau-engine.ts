@@ -1426,6 +1426,446 @@ export function snapMaskToImageEdges(
   return smoothed;
 }
 
+export interface PurifyGarmentSilhouetteOptions {
+  minComponentRatio?: number;
+  preserveSoftAlpha?: boolean;
+  maxPeelDepth?: number;
+  spurOpenRadius?: number;
+}
+
+/**
+ * Pure-Product Silhouette Purifier (chạy sau BiRefNet / ORMBG / BEN2 / FASHN B4):
+ *  - Stage A: Bóc viền nền / góc mờ lan vào trong tối đa `maxPeelDepth` (dừng cứng tại đường may ΔE > 14).
+ *  - Stage B: Cắt bỏ tai/cánh nền hẹp nhô ra ngoài viền sọc bo tay/vai hoặc góc lai áo bán trong suốt,
+ *    trong khi vẫn giữ nguyên 100% bo tay trắng thật (spanToDepth lớn) & áo trắng trên nền trắng.
+ *  - Stage C: Loại bỏ mảnh rời nhỏ ngoài chủ thể chính.
+ */
+export function purifyGarmentSilhouette(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  width: number,
+  height: number,
+  options?: PurifyGarmentSilhouetteOptions
+): Uint8Array {
+  const count = width * height;
+  if (count === 0 || rgba.length !== count * 4 || fgMask.length !== count) {
+    return new Uint8Array(fgMask);
+  }
+
+  const bin = new Uint8Array(count);
+  let fgArea = 0;
+  for (let i = 0; i < count; i++) {
+    if (fgMask[i] >= 40) {
+      bin[i] = 1;
+      fgArea++;
+    }
+  }
+  if (fgArea < 64) {
+    return new Uint8Array(fgMask);
+  }
+
+  const labBuf = buildLabBuffer(rgba, count);
+
+  // 2-pass Chamfer inside distance transform of bin
+  const INF = width + height;
+  const distInside = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    distInside[i] = bin[i] === 1 ? INF : 0;
+  }
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = rowOff + x;
+      if (distInside[idx] === 0) continue;
+      let d = distInside[idx];
+      if (x === 0 || y === 0) {
+        d = Math.min(d, 1);
+      } else {
+        d = Math.min(d, distInside[idx - 1] + 1);
+        d = Math.min(d, distInside[idx - width] + 1);
+        d = Math.min(d, distInside[idx - width - 1] + 1.4);
+        if (x + 1 < width) d = Math.min(d, distInside[idx - width + 1] + 1.4);
+      }
+      distInside[idx] = d;
+    }
+  }
+  let maxInsideDist = 0;
+  for (let y = height - 1; y >= 0; y--) {
+    const rowOff = y * width;
+    for (let x = width - 1; x >= 0; x--) {
+      const idx = rowOff + x;
+      if (distInside[idx] === 0) continue;
+      let d = distInside[idx];
+      if (x === width - 1 || y === height - 1) {
+        d = Math.min(d, 1);
+      } else {
+        d = Math.min(d, distInside[idx + 1] + 1);
+        d = Math.min(d, distInside[idx + width] + 1);
+        d = Math.min(d, distInside[idx + width + 1] + 1.4);
+        if (x > 0) d = Math.min(d, distInside[idx + width - 1] + 1.4);
+      }
+      distInside[idx] = d;
+      if (d > maxInsideDist) maxInsideDist = d;
+    }
+  }
+
+  // Outer background seeds (3..36px outside silhouette)
+  const bgInner = dilateBinaryLocal(bin, width, height, 3);
+  const bgOuter = dilateBinaryLocal(bin, width, height, 36);
+  const stride = Math.max(1, Math.floor((width + height) / 180));
+  const bgSamples: [number, number, number][] = [];
+  const fgSamples: [number, number, number][] = [];
+  const minFgDepth = Math.max(6, maxInsideDist * 0.25);
+
+  for (let y = 0; y < height; y += stride) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x += stride) {
+      const idx = rowOff + x;
+      const o = idx * 3;
+      if (fgMask[idx] === 0 && bgOuter[idx] > 0 && bgInner[idx] === 0) {
+        bgSamples.push([labBuf[o], labBuf[o + 1], labBuf[o + 2]]);
+      } else if (distInside[idx] >= minFgDepth && fgMask[idx] >= 200) {
+        fgSamples.push([labBuf[o], labBuf[o + 1], labBuf[o + 2]]);
+      }
+    }
+  }
+
+  if (bgSamples.length === 0) {
+    for (let y = 0; y < height; y += stride) {
+      for (let x = 0; x < width; x += stride) {
+        if (x > 2 && x < width - 3 && y > 2 && y < height - 3) continue;
+        const idx = y * width + x;
+        if (fgMask[idx] === 0) {
+          const o = idx * 3;
+          bgSamples.push([labBuf[o], labBuf[o + 1], labBuf[o + 2]]);
+        }
+      }
+    }
+  }
+  if (bgSamples.length === 0) {
+    return new Uint8Array(fgMask);
+  }
+
+  if (fgSamples.length === 0) {
+    for (let y = 0; y < height; y += stride) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x += stride) {
+        const idx = rowOff + x;
+        if (bin[idx] === 1) {
+          const o = idx * 3;
+          fgSamples.push([labBuf[o], labBuf[o + 1], labBuf[o + 2]]);
+        }
+      }
+    }
+  }
+  if (fgSamples.length === 0) {
+    return new Uint8Array(fgMask);
+  }
+
+  const bgSeeds = clusterLabSamples(bgSamples, 5);
+  const fgSeeds = clusterLabSamples(fgSamples, 4);
+
+  const minSeedDist = (idx: number, seeds: [number, number, number][]): number => {
+    let best = Infinity;
+    for (let s = 0; s < seeds.length; s++) {
+      const d = labDistAt(labBuf, idx, seeds[s]);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  // Stage A: Edge-stopped geodesic background peeler
+  // Only peel wispy translucent background fog (alpha < 185) so thick or thin solid opaque
+  // white sleeve cuffs/collars on dark polos over white studio backdrops are NEVER eaten.
+  const out = new Uint8Array(fgMask);
+  const binAfterPeel = new Uint8Array(bin);
+  const maxPeelDepth =
+    options?.maxPeelDepth ?? clamp(Math.round(Math.max(width, height) * 0.045), 14, 42);
+  const isPeelable = (idx: number): boolean => {
+    if (fgMask[idx] >= 185) return false;
+    const distBg = minSeedDist(idx, bgSeeds);
+    const distFg = minSeedDist(idx, fgSeeds);
+    return distBg < 16 && distBg * 1.15 < distFg;
+  };
+
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+  const visited = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  let head = 0;
+  let tail = 0;
+
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = rowOff + x;
+      if (bin[idx] === 0 || distInside[idx] > maxPeelDepth) continue;
+      let touchesBg = false;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + dx[d];
+        const ny = y + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || bin[ny * width + nx] === 0) {
+          touchesBg = true;
+          break;
+        }
+      }
+      if (touchesBg && isPeelable(idx)) {
+        visited[idx] = 1;
+        out[idx] = 0;
+        binAfterPeel[idx] = 0;
+        queue[tail++] = idx;
+      }
+    }
+  }
+
+  while (head < tail) {
+    const curr = queue[head++];
+    const cx = curr % width;
+    const cy = (curr - cx) / width;
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + dx[d];
+      const ny = cy + dy[d];
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const nIdx = ny * width + nx;
+      if (visited[nIdx] !== 0 || bin[nIdx] === 0 || distInside[nIdx] > maxPeelDepth) continue;
+      // Hard stop across garment/cuff/hem seam
+      if (labStepDist(labBuf, curr, nIdx) > 14) continue;
+      if (isPeelable(nIdx)) {
+        visited[nIdx] = 1;
+        out[nIdx] = 0;
+        binAfterPeel[nIdx] = 0;
+        queue[tail++] = nIdx;
+      }
+    }
+  }
+
+  // Stage B: Narrow exterior wing / ear pruner
+  const openR =
+    options?.spurOpenRadius ?? clamp(Math.round(Math.max(width, height) * 0.04), 8, 22);
+  const eroded = erodeBinarySeparable(binAfterPeel, width, height, openR);
+  const opened = dilateBinaryLocal(eroded, width, height, openR);
+  const spur = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    if (binAfterPeel[i] === 1 && opened[i] === 0) {
+      spur[i] = 1;
+    }
+  }
+
+  const spurLabels = new Int32Array(count);
+  const spurDist = new Int32Array(count).fill(-1);
+  let nextSpurLbl = 1;
+
+  for (let i = 0; i < count; i++) {
+    if (spur[i] === 0 || spurLabels[i] !== 0) continue;
+    const lbl = nextSpurLbl++;
+    const members: number[] = [];
+    let cMinX = width;
+    let cMaxX = -1;
+    let cMinY = height;
+    let cMaxY = -1;
+    let qH = 0;
+    let qT = 0;
+    spurLabels[i] = lbl;
+    queue[qT++] = i;
+
+    while (qH < qT) {
+      const curr = queue[qH++];
+      members.push(curr);
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      if (cx < cMinX) cMinX = cx;
+      if (cx > cMaxX) cMaxX = cx;
+      if (cy < cMinY) cMinY = cy;
+      if (cy > cMaxY) cMaxY = cy;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx[d];
+        const ny = cy + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (spur[nIdx] === 1 && spurLabels[nIdx] === 0) {
+          spurLabels[nIdx] = lbl;
+          queue[qT++] = nIdx;
+        }
+      }
+    }
+
+    // Never prune large features (sleeves, collars)
+    if (members.length >= fgArea * 0.025) continue;
+
+    let sumAlpha = 0;
+    let sL = 0;
+    let sA = 0;
+    let sB = 0;
+    let attachCount = 0;
+    let highContrastAttachCount = 0;
+    let attMinX = width;
+    let attMaxX = -1;
+    let attMinY = height;
+    let attMaxY = -1;
+    const attachQueue: number[] = [];
+
+    for (let k = 0; k < members.length; k++) {
+      const p = members[k];
+      sumAlpha += out[p];
+      const lo = p * 3;
+      sL += labBuf[lo];
+      sA += labBuf[lo + 1];
+      sB += labBuf[lo + 2];
+
+      const px = p % width;
+      const py = (p - px) / width;
+      let touchesOpened = false;
+      let maxSeamDE = 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = px + dx[d];
+        const ny = py + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nb = ny * width + nx;
+        if (opened[nb] === 1) {
+          touchesOpened = true;
+          const de = labStepDist(labBuf, p, nb);
+          if (de > maxSeamDE) maxSeamDE = de;
+        }
+      }
+      if (touchesOpened) {
+        attachCount++;
+        if (maxSeamDE >= 22) highContrastAttachCount++;
+        if (px < attMinX) attMinX = px;
+        if (px > attMaxX) attMaxX = px;
+        if (py < attMinY) attMinY = py;
+        if (py > attMaxY) attMaxY = py;
+        spurDist[p] = 0;
+        attachQueue.push(p);
+      }
+    }
+
+    // BFS depth from attachment seam inside component C
+    let maxDepth = 1;
+    let aH = 0;
+    while (aH < attachQueue.length) {
+      const curr = attachQueue[aH++];
+      const cd = spurDist[curr];
+      if (cd > maxDepth) maxDepth = cd;
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx[d];
+        const ny = cy + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (spurLabels[nIdx] === lbl && spurDist[nIdx] === -1) {
+          spurDist[nIdx] = cd + 1;
+          if (cd + 1 > maxDepth) maxDepth = cd + 1;
+          attachQueue.push(nIdx);
+        }
+      }
+    }
+
+    const meanAlpha = sumAlpha / members.length;
+    const meanLab: [number, number, number] = [
+      sL / members.length,
+      sA / members.length,
+      sB / members.length,
+    ];
+    let meanDistBg = Infinity;
+    for (let s = 0; s < bgSeeds.length; s++) {
+      const d = deltaE76(meanLab, bgSeeds[s]);
+      if (d < meanDistBg) meanDistBg = d;
+    }
+    let meanDistFg = Infinity;
+    for (let s = 0; s < fgSeeds.length; s++) {
+      const d = deltaE76(meanLab, fgSeeds[s]);
+      if (d < meanDistFg) meanDistFg = d;
+    }
+
+    // Sample local outer background around this spur component
+    const lx0 = Math.max(0, cMinX - 18);
+    const lx1 = Math.min(width - 1, cMaxX + 18);
+    const ly0 = Math.max(0, cMinY - 18);
+    const ly1 = Math.min(height - 1, cMaxY + 18);
+    let lbL = 0;
+    let lbA = 0;
+    let lbB = 0;
+    let lbN = 0;
+    for (let y = ly0; y <= ly1; y += 2) {
+      const rowOff = y * width;
+      for (let x = lx0; x <= lx1; x += 2) {
+        const idx = rowOff + x;
+        if (out[idx] === 0) {
+          const lo = idx * 3;
+          lbL += labBuf[lo];
+          lbA += labBuf[lo + 1];
+          lbB += labBuf[lo + 2];
+          lbN++;
+        }
+      }
+    }
+    const localBgDist =
+      lbN > 0 ? deltaE76(meanLab, [lbL / lbN, lbA / lbN, lbB / lbN]) : meanDistBg;
+
+    const attachSpan =
+      attachCount > 0 ? Math.hypot(attMaxX - attMinX, attMaxY - attMinY) + 1 : 0;
+    const highContrastRatio = attachCount > 0 ? highContrastAttachCount / attachCount : 0;
+    const spanToDepth = attachSpan / Math.max(1, maxDepth);
+
+    const isBgColoredOverhang = meanDistBg < 15 && meanDistBg * 1.12 < meanDistFg;
+    const isWispyBgCorner = meanAlpha < 185 && Math.min(meanDistBg, localBgDist) < 20;
+    const isSeamSeparatedNarrowWing =
+      highContrastRatio >= 0.5 && spanToDepth < 2.25 && localBgDist < 12.5;
+
+    if (isBgColoredOverhang || isWispyBgCorner || isSeamSeparatedNarrowWing) {
+      for (let k = 0; k < members.length; k++) {
+        out[members[k]] = 0;
+      }
+    }
+  }
+
+  // Stage C: Dominant component cleanup (remove detached tiny background islands)
+  const minCompRatio = clamp(options?.minComponentRatio ?? 0.14, 0.01, 0.9);
+  const compLabels = new Int32Array(count);
+  const compSizes: number[] = [0];
+  let nextComp = 1;
+  let maxCompSize = 0;
+
+  for (let i = 0; i < count; i++) {
+    if (out[i] < 40 || compLabels[i] !== 0) continue;
+    const lbl = nextComp++;
+    let qH = 0;
+    let qT = 0;
+    compLabels[i] = lbl;
+    queue[qT++] = i;
+    while (qH < qT) {
+      const curr = queue[qH++];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx[d];
+        const ny = cy + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (out[nIdx] >= 40 && compLabels[nIdx] === 0) {
+          compLabels[nIdx] = lbl;
+          queue[qT++] = nIdx;
+        }
+      }
+    }
+    compSizes.push(qT);
+    if (qT > maxCompSize) maxCompSize = qT;
+  }
+
+  if (maxCompSize > 0) {
+    const minKeep = Math.max(1, maxCompSize * minCompRatio);
+    for (let i = 0; i < count; i++) {
+      const lbl = compLabels[i];
+      if (lbl > 0 && compSizes[lbl] < minKeep) {
+        out[i] = 0;
+      }
+    }
+  }
+
+  return out;
+}
+
 function sampleCenterLab(
   labBuf: Float32Array,
   width: number,

@@ -50,6 +50,24 @@ export interface GroundedSamPartsOutput {
   parts: SegmentedGarmentPartResult[];
   detections: DetectedGarmentPartDetection[];
   samSession: SamEncodedSession | null;
+  engineUsed?: "grounding-dino" | "owlv2" | "deterministic-fallback";
+}
+
+export interface WebGpuCapabilities {
+  hasWebGpu: boolean;
+  hasFp16: boolean;
+}
+
+export interface MatteDevicePlanStep {
+  device: "webgpu" | "wasm";
+  dtype: string;
+  useWorker: boolean;
+}
+
+export interface MatteCandidateEvaluation {
+  reliable: boolean;
+  overlapRatio: number;
+  spillRatio: number;
 }
 export type GarmentSemanticRole =
   | "upper"
@@ -230,6 +248,14 @@ interface TransformersModule {
   env: {
     allowLocalModels: boolean;
     useBrowserCache: boolean;
+    backends?: {
+      onnx?: {
+        wasm?: {
+          numThreads?: number;
+          proxy?: boolean;
+        };
+      };
+    };
   };
   pipeline: (
     task: string,
@@ -331,11 +357,36 @@ let cachedGroundingDinoPromise: Promise<{
   detector: ZeroShotDetectorFn;
   engine: "grounding-dino" | "owlv2";
 }> | null = null;
-let cachedFp16Promise: Promise<boolean> | null = null;
+let cachedWebGpuCapsPromise: Promise<WebGpuCapabilities> | null = null;
 let lastParserPct = 0;
 let lastMattePct = 0;
 let lastSamPct = 0;
 let lastDinoPct = 0;
+
+function configureTransformersEnv(mod: TransformersModule): void {
+  mod.env.allowLocalModels = false;
+  mod.env.useBrowserCache = true;
+  if (mod.env.backends?.onnx?.wasm) {
+    // Force single-threaded WASM to slash linear memory footprint & avoid pool deadlocks
+    mod.env.backends.onnx.wasm.numThreads = 1;
+    mod.env.backends.onnx.wasm.proxy = false;
+  }
+}
+
+async function releaseAllOnnxSessions(): Promise<void> {
+  await releaseCachedParserAndMatteSessions();
+  const samP = cachedSamPromise;
+  cachedSamPromise = null;
+  if (samP) {
+    try {
+      const samBundle = await samP;
+      await safeDisposeResource(samBundle.model);
+    } catch {
+      // ignore
+    }
+  }
+  await releaseGroundingDinoSession();
+}
 
 async function safeDisposeResource(resource: DisposableLike | null | undefined): Promise<void> {
   if (!resource) return;
@@ -390,9 +441,9 @@ async function releaseGroundingDinoSession(): Promise<void> {
   }
 }
 
-async function detectWebGpuFp16Support(): Promise<boolean> {
-  if (cachedFp16Promise) return cachedFp16Promise;
-  cachedFp16Promise = (async () => {
+async function detectWebGpuCapabilities(): Promise<WebGpuCapabilities> {
+  if (cachedWebGpuCapsPromise) return cachedWebGpuCapsPromise;
+  cachedWebGpuCapsPromise = (async () => {
     try {
       const nav =
         typeof navigator !== "undefined"
@@ -404,19 +455,159 @@ async function detectWebGpuFp16Support(): Promise<boolean> {
           : null;
       if (nav?.gpu?.requestAdapter) {
         const adapter = await nav.gpu.requestAdapter();
-        return Boolean(
-          adapter &&
+        if (adapter) {
+          const hasFp16 = Boolean(
             adapter.features &&
-            typeof adapter.features.has === "function" &&
-            adapter.features.has("shader-f16")
-        );
+              typeof adapter.features.has === "function" &&
+              adapter.features.has("shader-f16")
+          );
+          return { hasWebGpu: true, hasFp16 };
+        }
       }
     } catch {
       // ignore probe failures
     }
-    return false;
+    return { hasWebGpu: false, hasFp16: false };
   })();
-  return cachedFp16Promise;
+  return cachedWebGpuCapsPromise;
+}
+
+/**
+ * Xác định thứ tự device/dtype cho từng model tách nền:
+ *  - BiRefNet: ưu tiên WebGPU fp16 -> WebGPU fp32 -> WASM fp32 chạy trong Web Worker cô lập.
+ *  - BEN2: ưu tiên WebGPU fp16 -> WASM fp16 chạy trong Web Worker cô lập.
+ *  - ORMBG / RMBG-1.4: chạy trực tiếp q8 trên WASM (nhẹ ~42MB).
+ */
+export function resolveMatteDevicePlan(
+  modelId: MatteModelId,
+  caps: WebGpuCapabilities
+): MatteDevicePlanStep[] {
+  if (modelId === "birefnet") {
+    if (caps.hasWebGpu && caps.hasFp16) {
+      return [
+        { device: "webgpu", dtype: "fp16", useWorker: false },
+        { device: "wasm", dtype: "fp32", useWorker: true },
+      ];
+    }
+    if (caps.hasWebGpu) {
+      return [
+        { device: "webgpu", dtype: "fp32", useWorker: false },
+        { device: "wasm", dtype: "fp32", useWorker: true },
+      ];
+    }
+    return [{ device: "wasm", dtype: "fp32", useWorker: true }];
+  }
+  if (modelId === "ben2") {
+    if (caps.hasWebGpu) {
+      return [
+        { device: "webgpu", dtype: "fp16", useWorker: false },
+        { device: "wasm", dtype: "fp16", useWorker: true },
+      ];
+    }
+    return [{ device: "wasm", dtype: "fp16", useWorker: true }];
+  }
+  return [{ device: "wasm", dtype: "q8", useWorker: false }];
+}
+
+function runIsolatedOnnxWorker<TRes>(
+  workerBodyJs: string,
+  payload: Record<string, unknown>,
+  transferables: Transferable[] = [],
+  onProgress?: (pct: number, text: string) => void,
+  timeoutMs = 150000
+): Promise<TRes> {
+  if (
+    typeof Worker === "undefined" ||
+    typeof Blob === "undefined" ||
+    typeof URL === "undefined"
+  ) {
+    return Promise.reject(new Error("Trình duyệt không hỗ trợ Web Worker cô lập."));
+  }
+
+  const blob = new Blob([workerBodyJs], { type: "text/javascript" });
+  const blobUrl = URL.createObjectURL(blob);
+  let worker: Worker | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let settled = false;
+
+  const cleanup = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (worker) {
+      try {
+        worker.terminate();
+      } catch {
+        // ignore
+      }
+      worker = null;
+    }
+    try {
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      // ignore
+    }
+  };
+
+  return new Promise<TRes>((resolve, reject) => {
+    try {
+      worker = new Worker(blobUrl, { type: "module" });
+    } catch (err) {
+      cleanup();
+      reject(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Quá thời gian xử lý AI trong Web Worker."));
+    }, timeoutMs);
+
+    worker.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data as {
+        type?: string;
+        pct?: number;
+        text?: string;
+        data?: TRes;
+        message?: string;
+      };
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "progress") {
+        if (typeof msg.pct === "number" && typeof msg.text === "string") {
+          onProgress?.(msg.pct, msg.text);
+        }
+      } else if (msg.type === "result") {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(msg.data as TRes);
+      } else if (msg.type === "error") {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(msg.message || "Lỗi thực thi ONNX trong Web Worker."));
+      }
+    };
+
+    worker.onerror = (ev) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(ev?.message || "Web Worker gặp lỗi bộ nhớ/WASM."));
+    };
+
+    try {
+      worker.postMessage(payload, transferables);
+    } catch (err) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
 }
 
 function loadRemoteModule(url: string): Promise<TransformersModule> {
@@ -1126,8 +1317,7 @@ async function initSingleGarmentParser(
 
   const p = (async () => {
     const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
-    mod.env.allowLocalModels = false;
-    mod.env.useBrowserCache = true;
+    configureTransformersEnv(mod);
 
     const progressMap = new Map<string, number>();
     return mod.pipeline("image-segmentation", meta.repo, {
@@ -1197,8 +1387,7 @@ async function getOrInitSamBundle(
   onProgress?.(54, "Đang khởi tạo AI cắt vật thể Meta SlimSAM (~14MB)...");
   cachedSamPromise = (async () => {
     const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
-    mod.env.allowLocalModels = false;
-    mod.env.useBrowserCache = true;
+    configureTransformersEnv(mod);
 
     const progressMap = new Map<string, number>();
     const [model, processor] = await Promise.all([
@@ -1510,7 +1699,7 @@ export function fuseSemanticAndMatteMask(
       ? options.dilateRadius
       : hasSceneSpill
         ? Math.min(4, Math.max(2, Math.round(Math.max(width, height) * 0.0035)))
-        : Math.max(10, Math.min(20, Math.round(Math.max(width, height) * 0.018)));
+        : Math.max(10, Math.min(14, Math.round(Math.max(width, height) * 0.014)));
   const leash = dilateBinarySeparable(semanticMask, width, height, leashRadius);
   const coreRaw = erodeBinarySeparableLocal(semanticMask, width, height, 2);
 
@@ -1519,6 +1708,7 @@ export function fuseSemanticAndMatteMask(
       ? options.sourceRgba
       : null;
   let labBuf: Float32Array | null = null;
+  const bgSeeds: [number, number, number][] = [];
   if (srcRgba) {
     labBuf = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -1529,9 +1719,64 @@ export function fuseSemanticAndMatteMask(
       labBuf[lo + 1] = a;
       labBuf[lo + 2] = b;
     }
+
+    // Collect up to 5 outer background Lab seeds where both semantic & matte agree it's background
+    const seedStride = Math.max(1, Math.floor((width + height) / 140));
+    const seedClusters: {
+      sumL: number;
+      sumA: number;
+      sumB: number;
+      count: number;
+      center: [number, number, number];
+    }[] = [];
+    for (let y = 0; y < height; y += seedStride) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x += seedStride) {
+        const idx = rowOff + x;
+        if (semanticMask[idx] >= 128 || rmbgAlphaMask[idx] >= 40) continue;
+        const lo = idx * 3;
+        const smp: [number, number, number] = [labBuf[lo], labBuf[lo + 1], labBuf[lo + 2]];
+        let best = -1;
+        let bestD = Infinity;
+        for (let c = 0; c < seedClusters.length; c++) {
+          const d = deltaE76Fast(
+            smp[0],
+            smp[1],
+            smp[2],
+            seedClusters[c].center[0],
+            seedClusters[c].center[1],
+            seedClusters[c].center[2]
+          );
+          if (d < bestD) {
+            bestD = d;
+            best = c;
+          }
+        }
+        if (best >= 0 && bestD < 10) {
+          const cl = seedClusters[best];
+          cl.sumL += smp[0];
+          cl.sumA += smp[1];
+          cl.sumB += smp[2];
+          cl.count++;
+          cl.center = [cl.sumL / cl.count, cl.sumA / cl.count, cl.sumB / cl.count];
+        } else if (seedClusters.length < 12) {
+          seedClusters.push({
+            sumL: smp[0],
+            sumA: smp[1],
+            sumB: smp[2],
+            count: 1,
+            center: [smp[0], smp[1], smp[2]],
+          });
+        }
+      }
+    }
+    seedClusters.sort((a, b) => b.count - a.count);
+    for (let i = 0; i < Math.min(5, seedClusters.length); i++) {
+      bgSeeds.push(seedClusters[i].center);
+    }
   }
-  const maxStepDeltaE = hasSceneSpill ? 18 : 26;
-  const maxOriginDeltaE = hasSceneSpill ? 22 : 34;
+  const maxStepDeltaE = hasSceneSpill ? 16 : 20;
+  const maxOriginDeltaE = hasSceneSpill ? 20 : 26;
 
   // Seam guard around excluded skin/body/other-garment regions so matte BFS never leaks
   // across an unlabeled 1–3px boundary gap where ORMBG alpha stays 255 on both sides.
@@ -1602,15 +1847,6 @@ export function fuseSemanticAndMatteMask(
           const co = curr * 3;
           const no = nIdx * 3;
           const oo = currOrigin * 3;
-          const stepDE = deltaE76Fast(
-            labBuf[co],
-            labBuf[co + 1],
-            labBuf[co + 2],
-            labBuf[no],
-            labBuf[no + 1],
-            labBuf[no + 2]
-          );
-          if (stepDE > maxStepDeltaE) continue;
           const originDE = deltaE76Fast(
             labBuf[oo],
             labBuf[oo + 1],
@@ -1619,7 +1855,48 @@ export function fuseSemanticAndMatteMask(
             labBuf[no + 1],
             labBuf[no + 2]
           );
-          if (originDE > maxOriginDeltaE) continue;
+
+          // Enforce strict CIELAB step/origin barrier when scene matte spilled across pillows/props,
+          // so clean studio contrasting white cuffs on dark polos (solid alpha >= 220) are still recovered.
+          if (hasSceneSpill) {
+            const stepDE = deltaE76Fast(
+              labBuf[co],
+              labBuf[co + 1],
+              labBuf[co + 2],
+              labBuf[no],
+              labBuf[no + 1],
+              labBuf[no + 2]
+            );
+            if (stepDE > maxStepDeltaE) continue;
+            if (originDE > maxOriginDeltaE) continue;
+          }
+
+          if (bgSeeds.length > 0) {
+            let distBg = Infinity;
+            for (let s = 0; s < bgSeeds.length; s++) {
+              const d = deltaE76Fast(
+                labBuf[no],
+                labBuf[no + 1],
+                labBuf[no + 2],
+                bgSeeds[s][0],
+                bgSeeds[s][1],
+                bgSeeds[s][2]
+              );
+              if (d < distBg) distBg = d;
+            }
+            // Background-affinity gate: block pixels outside semantic mask that look more like outer bg than garment origin.
+            // Never erase solid opaque white sleeve cuffs (alpha >= 220) on clean studio backgrounds (hasSceneSpill === false).
+            if (
+              (hasSceneSpill || rmbgAlphaMask[nIdx] < 220) &&
+              distBg < 11 &&
+              originDE > distBg * 1.45 &&
+              originDE > 9
+            ) {
+              continue;
+            }
+            // Wispy-tail gate: block semi-transparent background fog wings near outer bg color
+            if (rmbgAlphaMask[nIdx] < 160 && distBg < 16) continue;
+          }
         }
         visited[nIdx] = 1;
         seedOriginIdx[nIdx] = insideSemantic ? nIdx : currOrigin;
@@ -1885,15 +2162,199 @@ export function matteTensorToAlphaMask(
   return resampleAlphaBilinear(raw, targetWidth, targetHeight);
 }
 
+export function evaluateMatteCandidate(
+  semanticMask: Uint8Array | null | undefined,
+  alphaMask: Uint8Array | null | undefined,
+  excludeMask: Uint8Array | null | undefined,
+  width: number,
+  height: number,
+  minSolidOverlap = 0.78
+): MatteCandidateEvaluation {
+  const count = width * height;
+  if (
+    count === 0 ||
+    !semanticMask ||
+    !alphaMask ||
+    semanticMask.length !== count ||
+    alphaMask.length !== count
+  ) {
+    return { reliable: Boolean(alphaMask), overlapRatio: 1, spillRatio: 0 };
+  }
+  let semCount = 0;
+  let solidOverlap = 0;
+  for (let i = 0; i < count; i++) {
+    if (semanticMask[i] >= 128) {
+      semCount++;
+      if (alphaMask[i] >= 128) solidOverlap++;
+    }
+  }
+  const overlapRatio = semCount > 0 ? solidOverlap / semCount : 0;
+  const spillRatio = computeExteriorMatteSpillRatio(
+    semanticMask,
+    alphaMask,
+    excludeMask ?? null,
+    width,
+    height
+  );
+  return {
+    reliable: semCount > 0 && overlapRatio >= minSolidOverlap,
+    overlapRatio,
+    spillRatio,
+  };
+}
+
+async function runMatteModelInWorker(
+  modelId: MatteModelId,
+  imageDataUrl: string,
+  targetWidth: number,
+  targetHeight: number,
+  device: "webgpu" | "wasm",
+  dtype: string,
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<Uint8Array | null> {
+  const meta = MATTE_META[modelId];
+  const workerSource = `
+    import * as TF from "${TRANSFORMERS_CDN_URL}";
+    TF.env.allowLocalModels = false;
+    TF.env.useBrowserCache = true;
+    if (TF.env.backends && TF.env.backends.onnx && TF.env.backends.onnx.wasm) {
+      TF.env.backends.onnx.wasm.numThreads = 1;
+      TF.env.backends.onnx.wasm.proxy = false;
+    }
+    const stableSigmoid = (v) => {
+      if (!Number.isFinite(v)) return v > 0 ? 1 : 0;
+      if (v >= 0) return 1 / (1 + Math.exp(-v));
+      const e = Math.exp(v);
+      return e / (1 + e);
+    };
+    self.onmessage = async (ev) => {
+      const { mode, task, repo, dtype, device, label, imageDataUrl } = ev.data;
+      let model = null;
+      let pipe = null;
+      try {
+        let lastPct = 0;
+        const progressMap = new Map();
+        const cb = (p) => {
+          if (p && p.status === "progress" && p.file && typeof p.progress === "number") {
+            progressMap.set(p.file, Math.max(0, Math.min(100, p.progress)));
+            let sum = 0;
+            progressMap.forEach((val) => { sum += val; });
+            const avg = Math.round(sum / Math.max(1, progressMap.size));
+            if (avg >= lastPct || avg === 100) lastPct = avg;
+            self.postMessage({
+              type: "progress",
+              pct: 52 + Math.round(lastPct * 0.42),
+              text: "Đang tải " + label + " (Worker cô lập): " + lastPct + "%",
+            });
+          } else if (p && p.status === "ready") {
+            self.postMessage({
+              type: "progress",
+              pct: 94,
+              text: label + " sẵn sàng — đang xuất alpha 1024px...",
+            });
+          }
+        };
+
+        self.postMessage({ type: "progress", pct: 52, text: "Đang khởi tạo " + label + " (Worker sạch RAM)..." });
+        if (mode === "automodel") {
+          const loaded = await Promise.all([
+            TF.AutoModel.from_pretrained(repo, { dtype, device, progress_callback: cb }),
+            TF.AutoProcessor.from_pretrained(repo),
+          ]);
+          model = loaded[0];
+          const processor = loaded[1];
+          const rawImage = await TF.RawImage.read(imageDataUrl);
+          const { pixel_values } = await processor(rawImage);
+          const inNames = model.sessions && model.sessions.model && model.sessions.model.inputNames;
+          const inName = inNames && inNames.length > 0 && inNames[0] ? inNames[0] : "input_image";
+          const outputs = await model({ [inName]: pixel_values });
+          const outNames = model.sessions && model.sessions.model && model.sessions.model.outputNames;
+          const outKey = (outputs.output_image ? "output_image" : (outNames && outNames[0]) || Object.keys(outputs)[0]);
+          const tensor = outputs[outKey];
+          if (!tensor || !tensor.data || !tensor.dims || tensor.dims.length < 2) {
+            throw new Error("BiRefNet không trả về tensor alpha hợp lệ.");
+          }
+          const h = Math.floor(tensor.dims[tensor.dims.length - 2]);
+          const w = Math.floor(tensor.dims[tensor.dims.length - 1]);
+          const len = w * h;
+          let needsSigmoid = false;
+          for (let i = 0; i < len; i++) {
+            const v = Number(tensor.data[i]);
+            if (Number.isFinite(v) && (v < -1e-5 || v > 1.00001)) { needsSigmoid = true; break; }
+          }
+          const alpha = new Uint8Array(len);
+          for (let i = 0; i < len; i++) {
+            const raw = Number(tensor.data[i]);
+            const prob = needsSigmoid ? stableSigmoid(raw) : (Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : (raw > 0 ? 1 : 0));
+            alpha[i] = Math.round(prob * 255);
+          }
+          self.postMessage({ type: "result", data: { alpha, width: w, height: h, channels: 1 } }, [alpha.buffer]);
+        } else {
+          pipe = await TF.pipeline(task, repo, { dtype, device, progress_callback: cb });
+          const out = await pipe(imageDataUrl);
+          const first = Array.isArray(out) ? out[0] : out;
+          const mask = first && first.mask ? first.mask : first;
+          if (!mask || !mask.data || !mask.width || !mask.height) {
+            throw new Error(label + " không trả về mask hợp lệ.");
+          }
+          const bytes = new Uint8Array(mask.data.buffer ? mask.data.buffer.slice(mask.data.byteOffset, mask.data.byteOffset + mask.data.byteLength) : mask.data);
+          self.postMessage({ type: "result", data: { alpha: bytes, width: mask.width, height: mask.height, channels: mask.channels || 1 } }, [bytes.buffer]);
+        }
+      } catch (err) {
+        self.postMessage({ type: "error", message: (err && err.message) ? err.message : String(err) });
+      } finally {
+        try { if (model && typeof model.dispose === "function") await model.dispose(); } catch {}
+        try { if (pipe && typeof pipe.dispose === "function") await pipe.dispose(); } catch {}
+      }
+    };
+  `;
+
+  const res = await runIsolatedOnnxWorker<{
+    alpha: Uint8Array;
+    width: number;
+    height: number;
+    channels?: number;
+  }>(
+    workerSource,
+    {
+      mode: meta.mode,
+      task: meta.task,
+      repo: meta.repo,
+      dtype,
+      device,
+      label: meta.label,
+      imageDataUrl,
+    },
+    [],
+    onProgress,
+    180000
+  );
+
+  if (!res?.alpha || res.width <= 0 || res.height <= 0) return null;
+  return resampleAlphaBilinear(
+    { data: res.alpha, width: res.width, height: res.height, channels: res.channels ?? 1 },
+    targetWidth,
+    targetHeight
+  );
+}
+
 async function initSingleMatteModel(
   modelId: MatteModelId,
   onProgress?: (pct: number, statusText: string) => void,
-  forceWasm = false
+  overrideDevice?: "webgpu" | "wasm",
+  overrideDtype?: string
 ): Promise<{ seg: SegmenterFn; device: "webgpu" | "wasm"; cacheKey: string }> {
   const meta = MATTE_META[modelId];
-  const useWebGpu = !forceWasm && meta.tryWebGpu && (await detectWebGpuFp16Support());
-  const device: "webgpu" | "wasm" = useWebGpu ? "webgpu" : "wasm";
-  const dtype = device === "wasm" && meta.wasmDtype ? meta.wasmDtype : meta.dtype;
+  const caps = await detectWebGpuCapabilities();
+  const device: "webgpu" | "wasm" =
+    overrideDevice ?? (meta.tryWebGpu && caps.hasWebGpu ? "webgpu" : "wasm");
+  const dtype =
+    overrideDtype ??
+    (device === "wasm" && meta.wasmDtype
+      ? meta.wasmDtype
+      : device === "webgpu" && !caps.hasFp16 && modelId === "birefnet"
+        ? "fp32"
+        : meta.dtype);
   const cacheKey = `${modelId}:${device}:${dtype}`;
 
   const existing = cachedMattePromises.get(cacheKey);
@@ -1910,8 +2371,7 @@ async function initSingleMatteModel(
 
   const p = (async (): Promise<SegmenterFn> => {
     const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
-    mod.env.allowLocalModels = false;
-    mod.env.useBrowserCache = true;
+    configureTransformersEnv(mod);
 
     const progressMap = new Map<string, number>();
     const cb = (ev: TransformersProgressEvent) => {
@@ -1979,37 +2439,93 @@ async function runBestMatteModel(
   targetWidth: number,
   targetHeight: number,
   quality: MattingQualityMode,
-  onProgress?: (pct: number, statusText: string) => void
+  onProgress?: (pct: number, statusText: string) => void,
+  guideSemanticMask?: Uint8Array | null,
+  guideExcludeMask?: Uint8Array | null
 ): Promise<{ mask: Uint8Array | null; modelUsed: MatteModelId | null }> {
   const order = resolveMatteFallbackOrder(quality);
+  const caps = await detectWebGpuCapabilities();
+  let bestFallback: { mask: Uint8Array; modelUsed: MatteModelId; overlapRatio: number } | null =
+    null;
 
   for (const id of order) {
-    let loaded: { seg: SegmenterFn; device: "webgpu" | "wasm"; cacheKey: string } | null = null;
-    try {
-      loaded = await initSingleMatteModel(id, onProgress, false);
-      onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label})...`);
-      const out = await loaded.seg(imageDataUrl);
-      const mask = extractRmbgAlpha(out, targetWidth, targetHeight);
-      if (mask) return { mask, modelUsed: id };
-    } catch (err: unknown) {
-      if (loaded && loaded.device === "webgpu") {
-        cachedMattePromises.delete(loaded.cacheKey);
-        console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} WebGPU inference failed, retrying WASM:`, err);
+    const plan = resolveMatteDevicePlan(id, caps);
+    for (const step of plan) {
+      let mask: Uint8Array | null = null;
+      if (step.useWorker) {
         try {
-          const wasmLoaded = await initSingleMatteModel(id, onProgress, true);
-          onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label} · WASM)...`);
-          const out = await wasmLoaded.seg(imageDataUrl);
-          const mask = extractRmbgAlpha(out, targetWidth, targetHeight);
-          if (mask) return { mask, modelUsed: id };
-        } catch (wasmErr: unknown) {
-          console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} WASM retry failed:`, wasmErr);
+          await releaseCachedParserAndMatteSessions();
+          mask = await runMatteModelInWorker(
+            id,
+            imageDataUrl,
+            targetWidth,
+            targetHeight,
+            step.device,
+            step.dtype,
+            onProgress
+          );
+        } catch (workerErr: unknown) {
+          console.warn(
+            `[StudioPhoiMau] ${MATTE_META[id].label} Worker (${step.device}/${step.dtype}) failed, trying main-thread:`,
+            workerErr
+          );
+          try {
+            const loaded = await initSingleMatteModel(id, onProgress, step.device, step.dtype);
+            onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label})...`);
+            const out = await loaded.seg(imageDataUrl);
+            mask = extractRmbgAlpha(out, targetWidth, targetHeight);
+          } catch (mainErr: unknown) {
+            console.warn(
+              `[StudioPhoiMau] ${MATTE_META[id].label} (${step.device}/${step.dtype}) failed:`,
+              mainErr
+            );
+          }
         }
       } else {
-        console.warn(`[StudioPhoiMau] ${MATTE_META[id].label} unavailable, trying next tier:`, err);
+        try {
+          const loaded = await initSingleMatteModel(id, onProgress, step.device, step.dtype);
+          onProgress?.(96, `Đang xuất alpha mượt 1024px (${MATTE_META[id].label})...`);
+          const out = await loaded.seg(imageDataUrl);
+          mask = extractRmbgAlpha(out, targetWidth, targetHeight);
+        } catch (err: unknown) {
+          console.warn(
+            `[StudioPhoiMau] ${MATTE_META[id].label} (${step.device}/${step.dtype}) failed:`,
+            err
+          );
+        }
       }
+
+      if (!mask) continue;
+
+      if (guideSemanticMask && guideSemanticMask.length === targetWidth * targetHeight) {
+        const evalRes = evaluateMatteCandidate(
+          guideSemanticMask,
+          mask,
+          guideExcludeMask ?? null,
+          targetWidth,
+          targetHeight,
+          0.78
+        );
+        if (evalRes.reliable) {
+          return { mask, modelUsed: id };
+        }
+        console.warn(
+          `[StudioPhoiMau] ${MATTE_META[id].label} low garment overlap (${(evalRes.overlapRatio * 100).toFixed(1)}%), trying next matte engine`
+        );
+        if (!bestFallback || evalRes.overlapRatio > bestFallback.overlapRatio) {
+          bestFallback = { mask, modelUsed: id, overlapRatio: evalRes.overlapRatio };
+        }
+        // Skip remaining device steps for the same model if weights produced low overlap
+        break;
+      }
+
+      return { mask, modelUsed: id };
     }
   }
-  return { mask: null, modelUsed: null };
+
+  return bestFallback
+    ? { mask: bestFallback.mask, modelUsed: bestFallback.modelUsed }
+    : { mask: null, modelUsed: null };
 }
 
 function extractRmbgAlpha(
@@ -2210,12 +2726,20 @@ export async function segmentGarmentWithAI(
   let rmbgAlphaMask: Uint8Array | null = null;
   let matteModelUsed: MatteModelId | null = null;
   if (options?.useHighResMatte !== false && !options?.skipRmbg) {
+    const guideSemantic =
+      computeMaskCoveragePct(upperMask) >= 0.8
+        ? upperMask
+        : computeMaskCoveragePct(lowerMask) >= 0.8
+          ? lowerMask
+          : null;
     const matte = await runBestMatteModel(
       imageDataUrl,
       targetWidth,
       targetHeight,
       options?.mattingQuality ?? "studio",
-      onProgress
+      onProgress,
+      guideSemantic,
+      excludeHumanMask
     );
     rmbgAlphaMask = matte.mask;
     matteModelUsed = matte.modelUsed;
@@ -3075,6 +3599,349 @@ export function scalePartDetectionBoxes(
   }));
 }
 
+async function runZeroShotDetectorInWorker(
+  repo: string,
+  engine: "grounding-dino" | "owlv2",
+  dtype: string,
+  device: "webgpu" | "wasm",
+  label: string,
+  imageDataUrl: string,
+  queries: ReadonlyArray<{ role: DetectedGarmentPartRole; prompt: string; label: string; minScore: number }>,
+  minScoreOverride?: number,
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<Array<{ label?: string; score?: number; box?: { xmin?: number; ymin?: number; xmax?: number; ymax?: number } }>> {
+  const workerSource = `
+    import * as TF from "${TRANSFORMERS_CDN_URL}";
+    TF.env.allowLocalModels = false;
+    TF.env.useBrowserCache = true;
+    if (TF.env.backends && TF.env.backends.onnx && TF.env.backends.onnx.wasm) {
+      TF.env.backends.onnx.wasm.numThreads = 1;
+      TF.env.backends.onnx.wasm.proxy = false;
+    }
+    self.onmessage = async (ev) => {
+      const { repo, engine, dtype, device, label, imageDataUrl, queries, minScoreOverride } = ev.data;
+      let detector = null;
+      try {
+        let lastPct = 0;
+        const progressMap = new Map();
+        const cb = (p) => {
+          if (p && p.status === "progress" && p.file && typeof p.progress === "number") {
+            progressMap.set(p.file, Math.max(0, Math.min(100, p.progress)));
+            let sum = 0;
+            progressMap.forEach((v) => { sum += v; });
+            const avg = Math.round(sum / Math.max(1, progressMap.size));
+            if (avg >= lastPct || avg === 100) lastPct = avg;
+            self.postMessage({
+              type: "progress",
+              pct: 8 + Math.round(lastPct * 0.42),
+              text: "Đang tải " + label + " (Worker sạch RAM): " + lastPct + "%",
+            });
+          } else if (p && p.status === "ready") {
+            self.postMessage({
+              type: "progress",
+              pct: 52,
+              text: label + " sẵn sàng — đang định vị Bo cổ, Bo tay, Logo, Mác áo...",
+            });
+          }
+        };
+
+        self.postMessage({ type: "progress", pct: 6, text: "Đang khởi tạo " + label + " trong Worker cô lập..." });
+        detector = await TF.pipeline("zero-shot-object-detection", repo, {
+          dtype,
+          device,
+          progress_callback: cb,
+        });
+
+        const results = [];
+        if (engine === "grounding-dino") {
+          for (let i = 0; i < queries.length; i++) {
+            const q = queries[i];
+            self.postMessage({
+              type: "progress",
+              pct: 52 + Math.round(((i + 1) / queries.length) * 14),
+              text: "Grounding DINO đang tìm " + q.label + " (" + (i + 1) + "/" + queries.length + ")...",
+            });
+            const rawOut = await detector(imageDataUrl, [q.prompt], {
+              threshold: typeof minScoreOverride === "number" ? minScoreOverride : q.minScore,
+            });
+            const list = Array.isArray(rawOut) ? rawOut : [];
+            for (const item of list) {
+              results.push({ label: q.label, score: item.score, box: item.box });
+            }
+          }
+        } else {
+          self.postMessage({ type: "progress", pct: 58, text: "OWLv2 đang định vị Bo cổ, Bo tay, Logo, Mác áo..." });
+          const rawOut = await detector(
+            imageDataUrl,
+            ["polo collar", "sleeve cuff", "chest logo", "neck label"],
+            { threshold: typeof minScoreOverride === "number" ? minScoreOverride : 0.14 }
+          );
+          const list = Array.isArray(rawOut) ? rawOut : [];
+          for (const item of list) {
+            results.push({ label: item.label, score: item.score, box: item.box });
+          }
+        }
+        self.postMessage({ type: "result", data: results });
+      } catch (err) {
+        self.postMessage({ type: "error", message: (err && err.message) ? err.message : String(err) });
+      } finally {
+        try { if (detector && typeof detector.dispose === "function") await detector.dispose(); } catch {}
+      }
+    };
+  `;
+
+  return runIsolatedOnnxWorker(
+    workerSource,
+    {
+      repo,
+      engine,
+      dtype,
+      device,
+      label,
+      imageDataUrl,
+      queries,
+      minScoreOverride,
+    },
+    [],
+    onProgress,
+    180000
+  );
+}
+
+/**
+ * Tier-3 Zero-OOM Deterministic Garment Part Detector (0MB WASM):
+ * Tự động phát hiện Bo cổ, Bo tay, Logo và Mác áo bằng giải phẫu + tương phản màu CIE L*a*b* + biên Sobel
+ * khi cả Grounding DINO lẫn OWLv2 đều không chạy được trên thiết bị ít RAM hoặc offline.
+ */
+export function detectGarmentPartsDeterministic(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): DetectedGarmentPartDetection[] {
+  const count = width * height;
+  if (width <= 0 || height <= 0 || rgba.length !== count * 4 || fgMask.length !== count) {
+    return [];
+  }
+
+  let fgMinX = width;
+  let fgMaxX = -1;
+  let fgMinY = height;
+  let fgMaxY = -1;
+  let fgArea = 0;
+
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      if (fgMask[rowOff + x] >= 40) {
+        fgArea++;
+        if (x < fgMinX) fgMinX = x;
+        if (x > fgMaxX) fgMaxX = x;
+        if (y < fgMinY) fgMinY = y;
+        if (y > fgMaxY) fgMaxY = y;
+      }
+    }
+  }
+  if (fgArea < 120 || fgMaxX <= fgMinX || fgMaxY <= fgMinY) return [];
+
+  const fgW = fgMaxX - fgMinX + 1;
+  const fgH = fgMaxY - fgMinY + 1;
+
+  // Build Lab buffer
+  const labBuf = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const o = i * 4;
+    const [L, a, b] = rgbToLabFast(rgba[o], rgba[o + 1], rgba[o + 2]);
+    const lo = i * 3;
+    labBuf[lo] = L;
+    labBuf[lo + 1] = a;
+    labBuf[lo + 2] = b;
+  }
+
+  // Median base fabric color from torso core
+  const Ls: number[] = [];
+  const As: number[] = [];
+  const Bs: number[] = [];
+  const tx0 = Math.floor(fgMinX + fgW * 0.3);
+  const tx1 = Math.ceil(fgMinX + fgW * 0.7);
+  const ty0 = Math.floor(fgMinY + fgH * 0.42);
+  const ty1 = Math.ceil(fgMinY + fgH * 0.72);
+  const step = Math.max(1, Math.floor((fgW + fgH) / 140));
+  for (let y = ty0; y <= ty1; y += step) {
+    const rowOff = y * width;
+    for (let x = tx0; x <= tx1; x += step) {
+      const idx = rowOff + x;
+      if (fgMask[idx] >= 128) {
+        const lo = idx * 3;
+        Ls.push(labBuf[lo]);
+        As.push(labBuf[lo + 1]);
+        Bs.push(labBuf[lo + 2]);
+      }
+    }
+  }
+  if (Ls.length === 0) return [];
+  Ls.sort((a, b) => a - b);
+  As.sort((a, b) => a - b);
+  Bs.sort((a, b) => a - b);
+  const mid = Math.floor(Ls.length / 2);
+  const baseL = Ls[mid];
+  const baseA = As[mid];
+  const baseB = Bs[mid];
+
+  // Binary high-contrast map strictly inside solid foreground (no Sobel bloat so neck tag stays separate from collar)
+  const contrast = new Uint8Array(count);
+  let contrastCount = 0;
+  for (let y = 1; y < height - 1; y++) {
+    const rowOff = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = rowOff + x;
+      if (fgMask[idx] < 128) continue;
+      const lo = idx * 3;
+      const distBase = deltaE76Fast(labBuf[lo], labBuf[lo + 1], labBuf[lo + 2], baseL, baseA, baseB);
+      if (distBase >= 20) {
+        contrast[idx] = 255;
+        contrastCount++;
+      }
+    }
+  }
+  // If garment is near-monochrome (few color-contrast pixels), fall back to Sobel edges for same-color prints/embroidery
+  if (contrastCount < fgArea * 0.004) {
+    for (let y = 1; y < height - 1; y++) {
+      const rowOff = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const idx = rowOff + x;
+        if (fgMask[idx] < 128 || contrast[idx] >= 128) continue;
+        const tl = labBuf[((y - 1) * width + (x - 1)) * 3];
+        const tc = labBuf[((y - 1) * width + x) * 3];
+        const tr = labBuf[((y - 1) * width + (x + 1)) * 3];
+        const ml = labBuf[(y * width + (x - 1)) * 3];
+        const mr = labBuf[(y * width + (x + 1)) * 3];
+        const bl = labBuf[((y + 1) * width + (x - 1)) * 3];
+        const bc = labBuf[((y + 1) * width + x) * 3];
+        const br = labBuf[((y + 1) * width + (x + 1)) * 3];
+        const gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
+        const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
+        if (Math.sqrt(gx * gx + gy * gy) * 0.25 >= 16) contrast[idx] = 255;
+      }
+    }
+  }
+
+  // Keep solid color-contrast regions undilated so collar & inner neck tag stay cleanly separated
+  const grouped = contrast;
+  const visited = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  const dx = [1, -1, 0, 0];
+  const dy = [0, 0, 1, -1];
+  const rawCands: Array<{
+    label: string;
+    score: number;
+    box: { xmin: number; ymin: number; xmax: number; ymax: number };
+  }> = [];
+
+  for (let i = 0; i < count; i++) {
+    if (grouped[i] < 128 || fgMask[i] < 128 || visited[i] !== 0) continue;
+    let qH = 0;
+    let qT = 0;
+    visited[i] = 1;
+    queue[qT++] = i;
+    let minX = width;
+    let maxX = -1;
+    let minY = height;
+    let maxY = -1;
+    let cArea = 0;
+    let sumDist = 0;
+
+    while (qH < qT) {
+      const curr = queue[qH++];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+      cArea++;
+      const lo = curr * 3;
+      sumDist += deltaE76Fast(labBuf[lo], labBuf[lo + 1], labBuf[lo + 2], baseL, baseA, baseB);
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx[d];
+        const ny = cy + dy[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (grouped[nIdx] >= 128 && fgMask[nIdx] >= 128 && visited[nIdx] === 0) {
+          visited[nIdx] = 1;
+          queue[qT++] = nIdx;
+        }
+      }
+    }
+
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const boxArea = bw * bh;
+    const ratio = cArea / fgArea;
+    const boxRatio = boxArea / fgArea;
+    if (bw < 5 || bh < 5 || ratio < 0.0012 || boxRatio > 0.24) continue;
+
+    const normX = ((minX + maxX) * 0.5 - fgMinX) / fgW;
+    const normY = ((minY + maxY) * 0.5 - fgMinY) / fgH;
+    const meanDist = sumDist / Math.max(1, cArea);
+    const conf = clamp(0.42 + meanDist / 120, 0.42, 0.88);
+    const box = { xmin: minX, ymin: minY, xmax: maxX + 1, ymax: maxY + 1 };
+
+    // Neck label / hanging tag (upper center compact dark/contrasting block)
+    if (
+      normY >= 0.02 &&
+      normY <= 0.36 &&
+      normX >= 0.38 &&
+      normX <= 0.62 &&
+      ratio >= 0.0015 &&
+      boxRatio <= 0.042
+    ) {
+      rawCands.push({ label: "neck label", score: conf + 0.06, box });
+      continue;
+    }
+
+    // Left / right sleeve cuffs on outer flanks
+    if (
+      (normX <= 0.26 || normX >= 0.74) &&
+      normY >= 0.16 &&
+      normY <= 0.78 &&
+      ratio >= 0.002 &&
+      boxRatio <= 0.13
+    ) {
+      rawCands.push({ label: "sleeve cuff", score: conf, box });
+      continue;
+    }
+
+    // Collar band at upper center
+    if (
+      normY <= 0.26 &&
+      normX >= 0.24 &&
+      normX <= 0.76 &&
+      bw >= fgW * 0.14 &&
+      boxRatio <= 0.22
+    ) {
+      rawCands.push({ label: "polo collar", score: conf + 0.03, box });
+      continue;
+    }
+
+    // Chest logo / emblem / print
+    if (
+      normY >= 0.18 &&
+      normY <= 0.68 &&
+      normX >= 0.22 &&
+      normX <= 0.78 &&
+      ratio >= 0.0015 &&
+      boxRatio <= 0.17
+    ) {
+      rawCands.push({ label: "chest logo", score: conf, box });
+    }
+  }
+
+  return filterAndSanitizeGarmentPartDetections(rawCands, fgMask, width, height, {
+    minScore: 0.35,
+  });
+}
+
 async function getOrInitGroundingDinoDetector(
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<{ detector: ZeroShotDetectorFn; engine: "grounding-dino" | "owlv2" }> {
@@ -3085,15 +3952,14 @@ async function getOrInitGroundingDinoDetector(
 
   // Free FASHN B4 + BiRefNet/ORMBG/BEN2 WASM memory BEFORE allocating Grounding DINO (~194MB)
   onProgress?.(4, "Đang giải phóng bộ nhớ tạm để chạy Grounding DINO mượt...");
-  await releaseCachedParserAndMatteSessions();
+  await releaseAllOnnxSessions();
 
   onProgress?.(6, "Đang khởi tạo AI Grounding DINO ONNX (~194MB, cache trình duyệt)...");
   lastDinoPct = 0;
 
   cachedGroundingDinoPromise = (async () => {
     const mod = await loadRemoteModule(TRANSFORMERS_CDN_URL);
-    mod.env.allowLocalModels = false;
-    mod.env.useBrowserCache = true;
+    configureTransformersEnv(mod);
 
     const makeProgressCb = (name: string) => {
       const progressMap = new Map<string, number>();
@@ -3188,6 +4054,7 @@ export async function detectAndSegmentGarmentPartsWithAI(
     detectorInputWidth?: number;
     detectorInputHeight?: number;
     minScore?: number;
+    rgba?: Uint8ClampedArray | null;
     onProgress?: (pct: number, statusText: string) => void;
   }
 ): Promise<GroundedSamPartsOutput> {
@@ -3198,45 +4065,130 @@ export async function detectAndSegmentGarmentPartsWithAI(
   const onProgress = options?.onProgress;
   const detW = options?.detectorInputWidth ?? width;
   const detH = options?.detectorInputHeight ?? height;
-  const { detector, engine } = await getOrInitGroundingDinoDetector(onProgress);
+  const caps = await detectWebGpuCapabilities();
+
+  // Release ALL resident WASM sessions (parser, matte, SAM) before running heavy detector in isolated worker
+  onProgress?.(4, "Đang giải phóng RAM tạm để chạy AI Nhận Bo/Logo/Mác mượt...");
+  await releaseAllOnnxSessions();
 
   const collectedRaw: Array<{
     label?: string;
     score?: number;
     box?: { xmin?: number; ymin?: number; xmax?: number; ymax?: number };
   }> = [];
+  let engineUsed: "grounding-dino" | "owlv2" | "deterministic-fallback" = "grounding-dino";
 
-  try {
-    if (engine === "grounding-dino") {
-      // Run 4 focused single-phrase queries so ONNX Grounding DINO never collapses later labels
-      for (let qIdx = 0; qIdx < GARMENT_PART_DINO_QUERIES.length; qIdx++) {
-        const q = GARMENT_PART_DINO_QUERIES[qIdx];
-        const pct = 52 + Math.round(((qIdx + 1) / GARMENT_PART_DINO_QUERIES.length) * 14);
-        onProgress?.(pct, `Grounding DINO đang tìm ${GARMENT_PART_META[q.role].name} (${qIdx + 1}/4)...`);
-        const rawOut = await detector(garmentWhiteBgDataUrl, [q.prompt], {
-          threshold: options?.minScore ?? q.minScore,
-        });
-        const list = Array.isArray(rawOut) ? rawOut : [];
-        collectedRaw.push(...scalePartDetectionBoxes(list, detW, detH, width, height, q.label));
-      }
-    } else {
-      onProgress?.(58, "OWLv2 đang định vị Bo cổ, Bo tay, Logo, Mác áo...");
-      const rawOut = await detector(
+  const attempts: Array<{
+    repo: string;
+    engine: "grounding-dino" | "owlv2";
+    device: "webgpu" | "wasm";
+    dtype: string;
+    label: string;
+  }> = caps.hasWebGpu
+    ? [
+        {
+          repo: GROUNDING_DINO_MODEL_ID,
+          engine: "grounding-dino",
+          device: "webgpu",
+          dtype: caps.hasFp16 ? "fp16" : "fp32",
+          label: "Grounding DINO ONNX (WebGPU)",
+        },
+        {
+          repo: GROUNDING_DINO_MODEL_ID,
+          engine: "grounding-dino",
+          device: "wasm",
+          dtype: "q8",
+          label: "Grounding DINO ONNX (WASM cô lập)",
+        },
+      ]
+    : [
+        {
+          repo: GROUNDING_DINO_MODEL_ID,
+          engine: "grounding-dino",
+          device: "wasm",
+          dtype: "q8",
+          label: "Grounding DINO ONNX (WASM cô lập)",
+        },
+        {
+          repo: OWLV2_FALLBACK_MODEL_ID,
+          engine: "owlv2",
+          device: "wasm",
+          dtype: "q8",
+          label: "OWLv2 ONNX (WASM cô lập)",
+        },
+      ];
+
+  let detectorSucceeded = false;
+  for (const attempt of attempts) {
+    try {
+      const list = await runZeroShotDetectorInWorker(
+        attempt.repo,
+        attempt.engine,
+        attempt.dtype,
+        attempt.device,
+        attempt.label,
         garmentWhiteBgDataUrl,
-        ["polo collar", "sleeve cuff", "chest logo", "neck label"],
-        { threshold: options?.minScore ?? 0.14 }
+        GARMENT_PART_DINO_QUERIES,
+        options?.minScore,
+        onProgress
       );
-      const list = Array.isArray(rawOut) ? rawOut : [];
       collectedRaw.push(...scalePartDetectionBoxes(list, detW, detH, width, height));
+      engineUsed = attempt.engine;
+      detectorSucceeded = true;
+      break;
+    } catch (workerErr: unknown) {
+      console.warn(
+        `[StudioPhoiMau] ${attempt.label} failed in isolated worker, trying next tier:`,
+        workerErr
+      );
     }
-  } finally {
-    // Release Grounding DINO WASM memory immediately so SlimSAM always has full headroom
-    await releaseGroundingDinoSession();
   }
 
-  const detections = filterAndSanitizeGarmentPartDetections(collectedRaw, fgMask, width, height, {
-    minScore: options?.minScore ?? 0.18,
-  });
+  // Fallback to legacy main-thread detector only if Workers are completely blocked (no-Worker env)
+  if (!detectorSucceeded && typeof Worker === "undefined") {
+    try {
+      const { detector, engine } = await getOrInitGroundingDinoDetector(onProgress);
+      try {
+        if (engine === "grounding-dino") {
+          for (let qIdx = 0; qIdx < GARMENT_PART_DINO_QUERIES.length; qIdx++) {
+            const q = GARMENT_PART_DINO_QUERIES[qIdx];
+            const rawOut = await detector(garmentWhiteBgDataUrl, [q.prompt], {
+              threshold: options?.minScore ?? q.minScore,
+            });
+            const list = Array.isArray(rawOut) ? rawOut : [];
+            collectedRaw.push(...scalePartDetectionBoxes(list, detW, detH, width, height, q.label));
+          }
+        } else {
+          const rawOut = await detector(
+            garmentWhiteBgDataUrl,
+            ["polo collar", "sleeve cuff", "chest logo", "neck label"],
+            { threshold: options?.minScore ?? 0.14 }
+          );
+          const list = Array.isArray(rawOut) ? rawOut : [];
+          collectedRaw.push(...scalePartDetectionBoxes(list, detW, detH, width, height));
+        }
+        engineUsed = engine;
+        detectorSucceeded = true;
+      } finally {
+        await releaseGroundingDinoSession();
+      }
+    } catch (legacyErr: unknown) {
+      console.warn("[StudioPhoiMau] Main-thread detector fallback failed:", legacyErr);
+    }
+  }
+
+  let detections = detectorSucceeded
+    ? filterAndSanitizeGarmentPartDetections(collectedRaw, fgMask, width, height, {
+        minScore: options?.minScore ?? 0.18,
+      })
+    : [];
+
+  // Tier-3 Zero-OOM Deterministic Fallback (0MB WASM) — never dead-end with code 148063144
+  if (!detectorSucceeded && options?.rgba && options.rgba.length === width * height * 4) {
+    onProgress?.(66, "Chuyển sang chế độ tiết kiệm RAM (0MB WASM) nhận diện Bo/Logo/Mác...");
+    detections = detectGarmentPartsDeterministic(options.rgba, fgMask, width, height);
+    engineUsed = "deterministic-fallback";
+  }
 
   if (detections.length === 0) {
     onProgress?.(100, "AI không phát hiện thêm chi tiết Bo/Logo/Mác rõ ràng.");
@@ -3244,20 +4196,30 @@ export async function detectAndSegmentGarmentPartsWithAI(
       parts: [],
       detections: [],
       samSession: options?.existingSamSession ?? null,
+      engineUsed,
     };
   }
 
-  let samSession = options?.existingSamSession ?? null;
-  if (!samSession || samSession.width !== width || samSession.height !== height) {
-    samSession = await encodeImageForSam(
-      options?.samSourceDataUrl ?? garmentWhiteBgDataUrl,
-      width,
-      height,
-      (pct, text) => {
-        const mapped = 68 + Math.round((pct / 100) * 16);
-        onProgress?.(mapped, text);
+  // Try SlimSAM refinement (~13.7MB); if RAM/WASM fails, fall back cleanly to clipped box masks
+  let samSession: SamEncodedSession | null = null;
+  if (engineUsed !== "deterministic-fallback") {
+    try {
+      samSession = options?.existingSamSession ?? null;
+      if (!samSession || samSession.width !== width || samSession.height !== height) {
+        samSession = await encodeImageForSam(
+          options?.samSourceDataUrl ?? garmentWhiteBgDataUrl,
+          width,
+          height,
+          (pct, text) => {
+            const mapped = 68 + Math.round((pct / 100) * 16);
+            onProgress?.(mapped, text);
+          }
+        );
       }
-    );
+    } catch (samErr: unknown) {
+      console.warn("[StudioPhoiMau] SlimSAM unavailable, using crisp box-guided masks:", samErr);
+      samSession = null;
+    }
   }
 
   const count = width * height;
@@ -3271,10 +4233,21 @@ export async function detectAndSegmentGarmentPartsWithAI(
     const stepPct = 84 + Math.round(((i + 1) / detections.length) * 14);
     onProgress?.(
       stepPct,
-      `SlimSAM đang cắt đường may ${GARMENT_PART_META[det.role].name} (${i + 1}/${detections.length})...`
+      `Đang cắt đường may ${GARMENT_PART_META[det.role].name} (${i + 1}/${detections.length})...`
     );
 
-    const partMask = await decodeSamMaskFromBox(samSession, det.box, fgMask);
+    let partMask: Uint8Array;
+    if (samSession) {
+      try {
+        partMask = await decodeSamMaskFromBox(samSession, det.box, fgMask);
+      } catch {
+        partMask = clipSamLogitsToBoxMask(new Float32Array(count).fill(1), det.box, fgMask, width, height);
+      }
+    } else {
+      // Zero-OOM crisp color/edge pixel mask strictly inside detected box intersected with fgMask
+      partMask = clipSamLogitsToBoxMask(new Float32Array(count).fill(1), det.box, fgMask, width, height);
+    }
+
     const existing = grouped.get(det.role);
     if (!existing) {
       grouped.set(det.role, {
@@ -3313,6 +4286,10 @@ export async function detectAndSegmentGarmentPartsWithAI(
     });
   }
 
-  onProgress?.(100, `Đã cắt sắc nét ${parts.length} nhóm chi tiết bằng Grounding DINO + SlimSAM.`);
-  return { parts, detections, samSession };
+  const doneMsg =
+    engineUsed === "deterministic-fallback"
+      ? `Đã tách ${parts.length} nhóm chi tiết bằng chế độ tiết kiệm RAM (0MB WASM).`
+      : `Đã cắt sắc nét ${parts.length} nhóm chi tiết bằng ${engineUsed === "owlv2" ? "OWLv2" : "Grounding DINO"}${samSession ? " + SlimSAM" : ""}.`;
+  onProgress?.(100, doneMsg);
+  return { parts, detections, samSession, engineUsed };
 }
