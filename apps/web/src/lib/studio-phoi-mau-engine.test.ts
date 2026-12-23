@@ -55,6 +55,17 @@ import {
   selectBestSamCandidateMaskForBox,
 } from "./garment-ai-segmenter";
 import { resolveKhoVaiColorHex } from "./fabric-color-palette";
+import {
+  buildGarmentStraightenPrompt,
+  collectGeminiApiKeys,
+  extractGeminiImageFromResponse,
+  isValidImageDataUrl,
+  normalizeStraightenStyle,
+  normalizeStraightenSubject,
+  resolveProviderPlan,
+  sanitizeStraightenNote,
+  stripImageDataUrl,
+} from "./garment-straighten";
 
 function makeSolidBuffer(width: number, height: number, rgb: [number, number, number]): Uint8ClampedArray {
   const buf = new Uint8ClampedArray(width * height * 4);
@@ -2392,4 +2403,243 @@ test("purifyGarmentSilhouette peels 12px grey pillow wedge outside shoulder stri
     `Expected >=90% grey pillow wedge removed, got ${((wedgeRemoved / wedgeTotal) * 100).toFixed(1)}%`
   );
   assert.equal(cuffKept, cuffTotal, `Expected 100% dark sleeve cuff preserved (${cuffKept}/${cuffTotal})`);
+});
+
+test("autoDetectGarmentLayers keeps deep grey shadow folds (L* 73..84) inside white Thân & Tay while still separating dark collar, cuffs, shoulder stripes, and locked chest logo", () => {
+  const width = 200;
+  const height = 220;
+  const rgba = makeSolidBuffer(width, height, [255, 255, 255]);
+  const fgMask = new Uint8Array(width * height);
+
+  // White shirt silhouette
+  paintRect(rgba, width, 24, 20, 176, 200, [242, 242, 246]);
+  for (let y = 20; y < 200; y++) {
+    for (let x = 24; x < 176; x++) fgMask[y * width + x] = 255;
+  }
+
+  // 3 deep neutral grey shadow folds (soft gradient: 212 -> 196 -> 186 -> 196 -> 212, L* ~75..84)
+  const isShadow = new Uint8Array(width * height);
+  let shadowTotal = 0;
+  const drawSoftFold = (x0: number, y0: number, x1: number, y1: number) => {
+    const midX = (x0 + x1) * 0.5;
+    const halfW = Math.max(1, (x1 - x0) * 0.5);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const t = Math.min(1, Math.abs(x - midX) / halfW);
+        const v = Math.round(186 + t * 28); // 186 center (L* ~75) -> 214 edge (L* ~85)
+        const o = (y * width + x) * 4;
+        rgba[o] = v;
+        rgba[o + 1] = v;
+        rgba[o + 2] = v + 4;
+        isShadow[y * width + x] = 1;
+        shadowTotal++;
+      }
+    }
+  };
+  drawSoftFold(46, 108, 66, 148);  // Under left armpit
+  drawSoftFold(48, 156, 86, 190);  // Lower-left hem crease
+  drawSoftFold(118, 62, 136, 108); // Right chest crease
+
+  // Sharp dark charcoal collar, sleeve cuff, shoulder stripes & medium blue-grey chest logo (placed beside crease)
+  paintRect(rgba, width, 68, 20, 132, 34, [55, 56, 60]);
+  paintRect(rgba, width, 162, 66, 176, 108, [55, 56, 60]);
+  paintRect(rgba, width, 24, 38, 36, 98, [60, 62, 66]);
+  paintRect(rgba, width, 138, 72, 156, 90, [108, 122, 132]); // blue-grey print (not neutral crease!)
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fgMask, width, height, {
+    maxClusters: 5,
+    subjectMode: "upper",
+  });
+
+  let shadowInBody = 0;
+  for (let i = 0; i < width * height; i++) {
+    if (isShadow[i] && layerMap[i] === 0) shadowInBody++;
+  }
+  const shadowBodyPct = (shadowInBody / shadowTotal) * 100;
+  assert.ok(
+    shadowBodyPct >= 98,
+    `Expected >=98% neutral shadow folds kept in Thân & Tay, got ${shadowBodyPct.toFixed(1)}%`
+  );
+  assert.ok(layerMap[26 * width + 100] > 0, "Dark collar must stay separated from Thân & Tay");
+  assert.ok(layerMap[82 * width + 168] > 0, "Dark sleeve cuff must stay separated from Thân & Tay");
+  assert.ok(layerMap[60 * width + 28] > 0, "Shoulder stripe must stay separated from Thân & Tay");
+  assert.ok(layers.some((l) => l.role === "collar"), "Expected Bo cổ layer");
+});
+
+test("autoDetectGarmentLayers absorbs same-hue dark lighting folds on colored shirt (Rêu olive green) into Thân & Tay while preserving white collar and orange stripe", () => {
+  const width = 200;
+  const height = 220;
+  const rgba = makeSolidBuffer(width, height, [255, 255, 255]);
+  const fgMask = new Uint8Array(width * height);
+
+  // Olive green (Rêu) shirt body
+  paintRect(rgba, width, 24, 20, 176, 200, [68, 86, 52]);
+  for (let y = 20; y < 200; y++) {
+    for (let x = 24; x < 176; x++) fgMask[y * width + x] = 255;
+  }
+
+  // Same-hue darker olive lighting crease inside torso
+  const isShadow = new Uint8Array(width * height);
+  let shadowTotal = 0;
+  for (let y = 90; y < 165; y++) {
+    for (let x = 70; x < 98; x++) {
+      const t = Math.abs(x - 84) / 14;
+      const o = (y * width + x) * 4;
+      rgba[o] = Math.round(44 + t * 18);
+      rgba[o + 1] = Math.round(58 + t * 22);
+      rgba[o + 2] = Math.round(34 + t * 14);
+      isShadow[y * width + x] = 1;
+      shadowTotal++;
+    }
+  }
+
+  // White collar + orange shoulder stripe
+  paintRect(rgba, width, 68, 20, 132, 36, [245, 245, 245]);
+  paintRect(rgba, width, 24, 42, 38, 102, [224, 132, 48]);
+
+  const { layerMap } = autoDetectGarmentLayers(rgba, fgMask, width, height, {
+    maxClusters: 5,
+    subjectMode: "upper",
+  });
+
+  let shadowInBody = 0;
+  for (let i = 0; i < width * height; i++) {
+    if (isShadow[i] && layerMap[i] === 0) shadowInBody++;
+  }
+  const shadowBodyPct = (shadowInBody / shadowTotal) * 100;
+  assert.ok(
+    shadowBodyPct >= 95,
+    `Expected >=95% same-hue olive shadow folds kept in Thân & Tay, got ${shadowBodyPct.toFixed(1)}%`
+  );
+  assert.ok(layerMap[28 * width + 100] > 0, "White collar must stay separated from olive body");
+  assert.ok(layerMap[70 * width + 30] > 0, "Orange stripe must stay separated from olive body");
+});
+
+test("garment-straighten normalizes styles, subjects, and notes safely", () => {
+  assert.equal(normalizeStraightenStyle("ghost_mannequin"), "ghost_mannequin");
+  assert.equal(normalizeStraightenStyle("hanger_studio"), "hanger_studio");
+  assert.equal(normalizeStraightenStyle("flatlay"), "flatlay");
+  assert.equal(normalizeStraightenStyle("unknown"), "ghost_mannequin");
+  assert.equal(normalizeStraightenStyle(null), "ghost_mannequin");
+
+  assert.equal(normalizeStraightenSubject("upper"), "upper");
+  assert.equal(normalizeStraightenSubject("lower"), "lower");
+  assert.equal(normalizeStraightenSubject("both"), "both");
+  assert.equal(normalizeStraightenSubject("invalid"), "upper");
+
+  const longNote = "  giu   nguyen  2 soc  " + "a".repeat(300);
+  const sanitized = sanitizeStraightenNote(longNote);
+  assert.ok(sanitized.startsWith("giu nguyen 2 soc "));
+  assert.ok(sanitized.length <= 240);
+  assert.equal(sanitizeStraightenNote(123), "");
+});
+
+test("stripImageDataUrl parses valid data URLs/raw base64 and rejects invalid MIME or empty input", () => {
+  const png = stripImageDataUrl("data:image/png;base64,iVBORw0KGgo=");
+  assert.equal(png.mimeType, "image/png");
+  assert.equal(png.base64, "iVBORw0KGgo=");
+
+  const jpg = stripImageDataUrl("data:image/jpeg;base64,/9j/ 4AAQ\nSkZJRg==");
+  assert.equal(jpg.mimeType, "image/jpeg");
+  assert.equal(jpg.base64, "/9j/4AAQSkZJRg==");
+
+  const raw = stripImageDataUrl("/9j/4AAQ", "image/webp");
+  assert.equal(raw.mimeType, "image/webp");
+  assert.equal(raw.base64, "/9j/4AAQ");
+
+  assert.throws(() => stripImageDataUrl("data:application/pdf;base64,JVBERi0="), /không hợp lệ/i);
+  assert.throws(() => stripImageDataUrl("   "), /Thiếu dữ liệu/i);
+});
+
+test("buildGarmentStraightenPrompt covers all 3 styles x 3 subjects with #E5E7EB studio lock and extra note", () => {
+  const styles = ["ghost_mannequin", "hanger_studio", "flatlay"] as const;
+  const subjects = ["upper", "lower", "both"] as const;
+
+  for (const style of styles) {
+    for (const subject of subjects) {
+      const prompt = buildGarmentStraightenPrompt(style, subject, "giữ 2 sọc xanh đen ở ngực");
+      assert.ok(prompt.includes("#E5E7EB"), `Missing studio grey #E5E7EB for ${style}/${subject}`);
+      assert.ok(prompt.includes("ZERO HALLUCINATION"), `Missing detail-lock clause for ${style}/${subject}`);
+      assert.ok(prompt.includes("giữ 2 sọc xanh đen ở ngực"), "Missing sanitized user note");
+      if (style === "ghost_mannequin") assert.ok(prompt.includes("NO hanger"));
+      if (style === "hanger_studio") assert.ok(prompt.includes("clothes hanger"));
+      if (style === "flatlay") assert.ok(prompt.includes("flat-lay"));
+      if (subject === "upper") assert.ok(prompt.includes("ONLY the upper garment"));
+      if (subject === "lower") assert.ok(prompt.includes("ONLY the lower garment"));
+      if (subject === "both") assert.ok(prompt.includes("FULL matching garment set"));
+    }
+  }
+});
+
+test("resolveProviderPlan orders hybrid providers strictly and rejects unsafe worker URLs", () => {
+  const fullPlan = resolveProviderPlan({
+    GARMENT_TRYOFF_WORKER_URL: "https://gpu.internal.example/tryoff",
+    GEMINI_API_KEY: "gem-1",
+    FAL_KEY: "fal-1",
+    OPENAI_API_KEY: "oa-1",
+  });
+  assert.deepEqual(
+    fullPlan.map((p) => p.provider),
+    ["worker", "gemini", "fal_kontext", "openai"]
+  );
+
+  const badWorker = resolveProviderPlan({
+    GARMENT_TRYOFF_WORKER_URL: "javascript:alert(1)",
+    GOOGLE_GENERATIVE_AI_API_KEY: "gem-2",
+  });
+  assert.deepEqual(
+    badWorker.map((p) => p.provider),
+    ["gemini"]
+  );
+
+  const ftpWorker = resolveProviderPlan({
+    GARMENT_TRYOFF_WORKER_URL: "ftp://example.com/worker",
+  });
+  assert.equal(ftpWorker.length, 0);
+
+  const keys = collectGeminiApiKeys({
+    GEMINI_API_KEY: "k1",
+    GOOGLE_GENERATIVE_AI_API_KEY: "k1",
+    GOOGLE_API_KEY: "k2",
+  });
+  assert.deepEqual(keys, ["k1", "k2"]);
+});
+
+test("extractGeminiImageFromResponse parses camelCase and snake_case inline images and ignores text-only", () => {
+  const camel = extractGeminiImageFromResponse({
+    candidates: [
+      {
+        content: {
+          parts: [
+            { text: "Done" },
+            { inlineData: { mimeType: "image/png", data: "YWJj" } },
+          ],
+        },
+      },
+    ],
+  });
+  assert.deepEqual(camel, { mimeType: "image/png", base64: "YWJj" });
+
+  const snake = extractGeminiImageFromResponse({
+    candidates: [
+      {
+        content: {
+          parts: [{ inline_data: { mime_type: "image/jpeg", data: "eHl6" } }],
+        },
+      },
+    ],
+  });
+  assert.deepEqual(snake, { mimeType: "image/jpeg", base64: "eHl6" });
+
+  assert.equal(
+    extractGeminiImageFromResponse({
+      candidates: [{ content: { parts: [{ text: "Only text" }] } }],
+    }),
+    null
+  );
+  assert.equal(extractGeminiImageFromResponse(null), null);
+
+  assert.equal(isValidImageDataUrl("data:image/png;base64,YWJj"), true);
+  assert.equal(isValidImageDataUrl("data:image/svg+xml;base64,YWJj"), false);
+  assert.equal(isValidImageDataUrl("https://evil.test/a.png"), false);
 });

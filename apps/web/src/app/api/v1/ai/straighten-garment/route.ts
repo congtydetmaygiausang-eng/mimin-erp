@@ -1,0 +1,401 @@
+import { NextResponse } from "next/server";
+import {
+  buildGarmentStraightenPrompt,
+  collectGeminiApiKeys,
+  extractGeminiImageFromResponse,
+  isValidImageDataUrl,
+  normalizeStraightenStyle,
+  normalizeStraightenSubject,
+  resolveProviderPlan,
+  stripImageDataUrl,
+  type GarmentStraightenProvider,
+  type GarmentStraightenResponse,
+  type GarmentStraightenStyle,
+  type GarmentStraightenSubject,
+} from "@/lib/garment-straighten";
+
+// ============================================
+// POST /api/v1/ai/straighten-garment
+// Stage 0 Virtual Try-Off: turns on-model or wrinkled garment photos into
+// symmetrical straight Studio shots (Ghost Mannequin / Hanger / Flatlay) on
+// neutral #E5E7EB studio background before background removal & layer splitting.
+// Hybrid priority: GARMENT_TRYOFF_WORKER_URL -> Gemini Image -> FLUX Kontext -> OpenAI
+// ============================================
+
+export const maxDuration = 60;
+
+const REQUEST_TIMEOUT_MS = 45_000;
+
+interface ProviderCallResult {
+  imageDataUrl: string;
+  provider: GarmentStraightenProvider;
+  model: string;
+}
+
+async function fetchRemoteImageAsDataUrl(url: string): Promise<string> {
+  const imgRes = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  if (!imgRes.ok) {
+    throw new Error(`Không tải được ảnh kết quả (${imgRes.status}).`);
+  }
+  const contentType = imgRes.headers.get("content-type") || "image/png";
+  const cleanMime = contentType.split(";")[0].trim().toLowerCase();
+  const safeMime = cleanMime.startsWith("image/") ? cleanMime : "image/png";
+  const arrayBuffer = await imgRes.arrayBuffer();
+  const base64 = Buffer.from(arrayBuffer).toString("base64");
+  return `data:${safeMime};base64,${base64}`;
+}
+
+async function callTryoffWorker(
+  base64: string,
+  mimeType: string,
+  style: GarmentStraightenStyle,
+  subject: GarmentStraightenSubject,
+  prompt: string
+): Promise<ProviderCallResult> {
+  // SSRF guard: worker URL is strictly server-configured via env var, never from request body.
+  const workerUrl = process.env.GARMENT_TRYOFF_WORKER_URL?.trim();
+  if (!workerUrl || !/^https?:\/\/[^\s/]+/i.test(workerUrl)) {
+    throw new Error("GARMENT_TRYOFF_WORKER_URL chưa hợp lệ.");
+  }
+
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = process.env.GARMENT_TRYOFF_WORKER_TOKEN?.trim();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(workerUrl, {
+    method: "POST",
+    headers,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    body: JSON.stringify({
+      imageBase64: base64,
+      mimeType,
+      style,
+      subject,
+      prompt,
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Worker nội bộ lỗi HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as {
+    imageDataUrl?: unknown;
+    imageBase64?: unknown;
+    mimeType?: unknown;
+    model?: unknown;
+  };
+
+  if (isValidImageDataUrl(data.imageDataUrl)) {
+    return {
+      imageDataUrl: data.imageDataUrl,
+      provider: "worker",
+      model: typeof data.model === "string" && data.model ? data.model : "tryoff-worker",
+    };
+  }
+
+  if (typeof data.imageBase64 === "string" && data.imageBase64.trim().length > 0) {
+    const outMime =
+      typeof data.mimeType === "string" && data.mimeType.startsWith("image/")
+        ? data.mimeType.toLowerCase()
+        : "image/png";
+    const cleanB64 = data.imageBase64.replace(/\s+/g, "");
+    return {
+      imageDataUrl: `data:${outMime};base64,${cleanB64}`,
+      provider: "worker",
+      model: typeof data.model === "string" && data.model ? data.model : "tryoff-worker",
+    };
+  }
+
+  throw new Error("Worker nội bộ không trả về dữ liệu ảnh hợp lệ.");
+}
+
+async function callGeminiImage(
+  base64: string,
+  mimeType: string,
+  prompt: string
+): Promise<ProviderCallResult> {
+  const keys = collectGeminiApiKeys(process.env);
+  if (keys.length === 0) {
+    throw new Error("Thiếu GEMINI_API_KEY.");
+  }
+
+  const models = Array.from(
+    new Set(
+      [
+        process.env.GEMINI_STRAIGHTEN_IMAGE_MODEL?.trim(),
+        "gemini-2.5-flash-image",
+        "gemini-2.5-flash-image-preview",
+        "gemini-2.0-flash-exp-image-generation",
+      ].filter((m): m is string => Boolean(m))
+    )
+  );
+
+  let lastReason = "Gemini không trả về ảnh";
+
+  for (const key of keys) {
+    for (const model of models) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(key)}`;
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inlineData: { mimeType, data: base64 } },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ["IMAGE", "TEXT"],
+            temperature: 0.2,
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        lastReason = `Gemini ${model} HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ""}`;
+        continue;
+      }
+
+      const json: unknown = await res.json();
+      const extracted = extractGeminiImageFromResponse(json);
+      if (extracted) {
+        return {
+          imageDataUrl: `data:${extracted.mimeType};base64,${extracted.base64}`,
+          provider: "gemini",
+          model,
+        };
+      }
+      lastReason = `Gemini ${model} chỉ trả văn bản, chưa trả ảnh.`;
+    }
+  }
+
+  throw new Error(lastReason);
+}
+
+async function callFalKontext(
+  base64: string,
+  mimeType: string,
+  prompt: string
+): Promise<ProviderCallResult> {
+  const falKey = process.env.FAL_KEY?.trim();
+  if (!falKey) {
+    throw new Error("Thiếu FAL_KEY.");
+  }
+
+  const res = await fetch("https://fal.run/fal-ai/flux-pro/kontext", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Key ${falKey}`,
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    body: JSON.stringify({
+      prompt,
+      image_url: `data:${mimeType};base64,${base64}`,
+      output_format: "png",
+      aspect_ratio: "3:4",
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`fal.ai FLUX Kontext HTTP ${res.status}`);
+  }
+
+  const json = (await res.json()) as {
+    images?: Array<{ url?: string }>;
+  };
+  const imageUrl = json.images?.[0]?.url;
+  if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) {
+    throw new Error("fal.ai FLUX Kontext không trả URL ảnh hợp lệ.");
+  }
+
+  const imageDataUrl = await fetchRemoteImageAsDataUrl(imageUrl);
+  return {
+    imageDataUrl,
+    provider: "fal_kontext",
+    model: "fal-ai/flux-pro/kontext",
+  };
+}
+
+async function callOpenAiImageEdit(
+  base64: string,
+  mimeType: string,
+  prompt: string
+): Promise<ProviderCallResult> {
+  const openAiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!openAiKey) {
+    throw new Error("Thiếu OPENAI_API_KEY.");
+  }
+
+  const ext = mimeType.includes("png")
+    ? "png"
+    : mimeType.includes("webp")
+      ? "webp"
+      : "jpg";
+  const buffer = Buffer.from(base64, "base64");
+  const blob = new Blob([buffer], { type: mimeType });
+
+  const form = new FormData();
+  form.append("model", "gpt-image-1");
+  form.append("prompt", prompt);
+  form.append("size", "1024x1536");
+  form.append("image", blob, `garment.${ext}`);
+
+  const res = await fetch("https://api.openai.com/v1/images/edits", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${openAiKey}`,
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    body: form,
+  });
+
+  if (!res.ok) {
+    throw new Error(`OpenAI gpt-image-1 HTTP ${res.status}`);
+  }
+
+  const json = (await res.json()) as {
+    data?: Array<{ b64_json?: string; url?: string }>;
+  };
+  const first = json.data?.[0];
+  if (first?.b64_json && first.b64_json.trim().length > 0) {
+    return {
+      imageDataUrl: `data:image/png;base64,${first.b64_json.replace(/\s+/g, "")}`,
+      provider: "openai",
+      model: "gpt-image-1",
+    };
+  }
+  if (first?.url && /^https?:\/\//i.test(first.url)) {
+    const imageDataUrl = await fetchRemoteImageAsDataUrl(first.url);
+    return {
+      imageDataUrl,
+      provider: "openai",
+      model: "gpt-image-1",
+    };
+  }
+
+  throw new Error("OpenAI gpt-image-1 không trả về ảnh.");
+}
+
+export async function POST(req: Request) {
+  const startedAt = Date.now();
+
+  let body: {
+    imageBase64?: unknown;
+    mimeType?: unknown;
+    style?: unknown;
+    subject?: unknown;
+    extraNote?: unknown;
+  };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return NextResponse.json<GarmentStraightenResponse>(
+      { ok: false, error: "Payload JSON không hợp lệ." },
+      { status: 400 }
+    );
+  }
+
+  let parsedImage: { base64: string; mimeType: string };
+  try {
+    parsedImage = stripImageDataUrl(
+      typeof body.imageBase64 === "string" ? body.imageBase64 : "",
+      typeof body.mimeType === "string" ? body.mimeType : "image/jpeg"
+    );
+  } catch (err: unknown) {
+    return NextResponse.json<GarmentStraightenResponse>(
+      {
+        ok: false,
+        error: err instanceof Error ? err.message : "Ảnh đầu vào không hợp lệ.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const style = normalizeStraightenStyle(body.style);
+  const subject = normalizeStraightenSubject(body.subject);
+  const prompt = buildGarmentStraightenPrompt(
+    style,
+    subject,
+    typeof body.extraNote === "string" ? body.extraNote : undefined
+  );
+
+  const plan = resolveProviderPlan(process.env);
+  if (plan.length === 0) {
+    return NextResponse.json<GarmentStraightenResponse>(
+      {
+        ok: false,
+        error: "Chưa cấu hình API AI để làm thẳng form áo trên máy chủ.",
+        hint: "Thêm GEMINI_API_KEY (khuyên dùng — dùng chung key với OCR phiếu sợi trên Vercel), FAL_KEY (FLUX.1 Kontext), OPENAI_API_KEY (gpt-image-1), hoặc GARMENT_TRYOFF_WORKER_URL (server GPU nội bộ).",
+      },
+      { status: 500 }
+    );
+  }
+
+  const errors: string[] = [];
+
+  for (const entry of plan) {
+    try {
+      let result: ProviderCallResult;
+      if (entry.provider === "worker") {
+        result = await callTryoffWorker(
+          parsedImage.base64,
+          parsedImage.mimeType,
+          style,
+          subject,
+          prompt
+        );
+      } else if (entry.provider === "gemini") {
+        result = await callGeminiImage(
+          parsedImage.base64,
+          parsedImage.mimeType,
+          prompt
+        );
+      } else if (entry.provider === "fal_kontext") {
+        result = await callFalKontext(
+          parsedImage.base64,
+          parsedImage.mimeType,
+          prompt
+        );
+      } else {
+        result = await callOpenAiImageEdit(
+          parsedImage.base64,
+          parsedImage.mimeType,
+          prompt
+        );
+      }
+
+      return NextResponse.json<GarmentStraightenResponse>({
+        ok: true,
+        imageDataUrl: result.imageDataUrl,
+        provider: result.provider,
+        model: result.model,
+        durationMs: Date.now() - startedAt,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Lỗi không xác định";
+      errors.push(`${entry.label}: ${msg.slice(0, 140)}`);
+      console.warn(`[straighten-garment] Provider ${entry.provider} failed:`, msg.slice(0, 200));
+    }
+  }
+
+  return NextResponse.json<GarmentStraightenResponse>(
+    {
+      ok: false,
+      error: "Tất cả dịch vụ AI làm thẳng form đều chưa phản hồi được.",
+      hint: errors.join(" | "),
+    },
+    { status: 502 }
+  );
+}
