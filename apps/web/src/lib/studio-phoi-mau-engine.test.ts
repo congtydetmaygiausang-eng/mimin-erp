@@ -12,6 +12,7 @@ import {
   decontaminateGarmentEdges,
   deltaE76,
   exportLayersToCorelSvg,
+  extractStraightenedStudioMask,
   guidedFilterAlpha,
   hexToRgb,
   labToRgb,
@@ -69,6 +70,7 @@ import {
   resolveOpenAiImageModels,
   resolveProviderPlan,
   sanitizeStraightenNote,
+  shouldRequestTransparentBackground,
   stripImageDataUrl,
 } from "./garment-straighten";
 
@@ -2736,4 +2738,104 @@ test("parseProviderErrorMessage, classifyOpenAiErrorAction, and buildVietnameseP
     buildVietnameseProviderHint("The model does not exist"),
     /ngưng hỗ trợ/i
   );
+});
+
+test("shouldRequestTransparentBackground enables native alpha PNG for ghost_mannequin/flatlay and prompt switches cleanly", () => {
+  assert.equal(shouldRequestTransparentBackground("ghost_mannequin"), true);
+  assert.equal(shouldRequestTransparentBackground("flatlay"), true);
+  assert.equal(shouldRequestTransparentBackground("hanger_studio"), false);
+
+  const transparentPrompt = buildGarmentStraightenPrompt("ghost_mannequin", "upper", undefined, {
+    transparentBg: true,
+  });
+  assert.match(transparentPrompt, /pure transparent background/i);
+  assert.ok(!transparentPrompt.includes("#E5E7EB"));
+});
+
+test("extractStraightenedStudioMask preserves 100% native PNG alpha with dark chest stripes untouched and strips stray dust", () => {
+  const width = 120;
+  const height = 140;
+  const rgba = new Uint8ClampedArray(width * height * 4); // alpha = 0 transparent backdrop
+
+  // Opaque white shirt body (x: 24..96, y: 18..126)
+  paintRect(rgba, width, 24, 18, 96, 126, [246, 247, 249]);
+  // Dark navy double chest stripes inside white body
+  paintRect(rgba, width, 30, 44, 90, 56, [18, 32, 68]);
+  paintRect(rgba, width, 30, 60, 90, 66, [18, 32, 68]);
+  // Tiny stray 3x3 speck in top-left corner
+  paintRect(rgba, width, 4, 4, 7, 7, [200, 200, 200]);
+
+  const res = extractStraightenedStudioMask(rgba, width, height);
+  assert.equal(res.mode, "native-alpha");
+  assert.equal(res.fgMask[0], 0, "Transparent corner must remain 0");
+  assert.equal(res.fgMask[5 * width + 5], 0, "Tiny stray dust must be removed");
+  assert.equal(res.fgMask[50 * width + 60], 255, "Dark chest stripe interior must stay 100% solid 255");
+  assert.equal(res.fgMask[63 * width + 60], 255, "Lower chest stripe must stay 100% solid 255");
+  assert.equal(res.fgMask[95 * width + 60], 255, "White torso must stay 100% solid 255");
+});
+
+test("extractStraightenedStudioMask cleanly strips uniform #E5E7EB studio background without eroding dark chest stripes", () => {
+  const width = 120;
+  const height = 140;
+  const rgba = makeSolidBuffer(width, height, [229, 231, 235]); // #E5E7EB
+
+  // White shirt body + dark navy chest bars
+  paintRect(rgba, width, 24, 18, 96, 126, [248, 249, 250]);
+  paintRect(rgba, width, 30, 44, 90, 56, [18, 32, 68]);
+  paintRect(rgba, width, 30, 60, 90, 66, [18, 32, 68]);
+
+  const res = extractStraightenedStudioMask(rgba, width, height);
+  assert.equal(res.mode, "clean-studio-flood");
+  assert.equal(res.fgMask[4 * width + 4], 0, "Studio grey outer corner must be removed");
+  assert.equal(res.fgMask[50 * width + 60], 255, "Interior navy stripe must remain 100% solid");
+  assert.equal(res.fgMask[95 * width + 60], 255, "White torso interior must remain 100% solid");
+});
+
+test("autoDetectGarmentLayers unlocks TPJ-350 wide horizontal navy chest stripes while keeping small neck label locked", () => {
+  const width = 200;
+  const height = 220;
+  const rgba = makeSolidBuffer(width, height, [229, 231, 235]);
+  const fgMask = new Uint8Array(width * height);
+
+  // Ghost-mannequin T-shirt silhouette: torso (46..154, y 20..202) + left/right short sleeves (16..184, y 34..102)
+  paintRect(rgba, width, 46, 20, 154, 202, [247, 248, 250]);
+  paintRect(rgba, width, 16, 34, 46, 102, [247, 248, 250]);
+  paintRect(rgba, width, 154, 34, 184, 102, [247, 248, 250]);
+  for (let y = 20; y < 202; y++) {
+    for (let x = 46; x < 154; x++) fgMask[y * width + x] = 255;
+  }
+  for (let y = 34; y < 102; y++) {
+    for (let x = 16; x < 46; x++) fgMask[y * width + x] = 255;
+    for (let x = 154; x < 184; x++) fgMask[y * width + x] = 255;
+  }
+
+  // Small dark inner neck woven label (x: 92..108, y: 28..35)
+  paintRect(rgba, width, 92, 28, 108, 35, [22, 26, 36]);
+
+  // TPJ-350 double navy horizontal chest stripes across full torso width (x: 48..152)
+  paintRect(rgba, width, 48, 74, 152, 92, [18, 34, 72]);
+  paintRect(rgba, width, 48, 98, 152, 106, [18, 34, 72]);
+
+  const { layers, layerMap } = autoDetectGarmentLayers(rgba, fgMask, width, height, {
+    maxClusters: 5,
+    subjectMode: "upper",
+  });
+
+  const stripeLid = layerMap[82 * width + 100];
+  assert.ok(stripeLid > 0, "Chest stripe must be separated from white Thân & Tay");
+  assert.equal(
+    layers[stripeLid].locked,
+    false,
+    `TPJ-350 chest stripe must be UNLOCKED for Kho Vải recoloring, got role=${layers[stripeLid].role} locked=${layers[stripeLid].locked}`
+  );
+  assert.equal(
+    layerMap[102 * width + 100],
+    stripeLid,
+    "Lower parallel chest stripe should share the same unlocked color layer"
+  );
+
+  const neckTagLid = layerMap[31 * width + 100];
+  assert.ok(neckTagLid > 0, "Inner neck label must be separated");
+  assert.equal(layers[neckTagLid].role, "logo", "Small inner neck label must stay in Logo / Mạc cổ");
+  assert.equal(layers[neckTagLid].locked, true, "Small inner neck label must remain auto-locked");
 });

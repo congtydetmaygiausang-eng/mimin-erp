@@ -34,6 +34,7 @@ export interface GarmentStraightenRequest {
 export interface GarmentStraightenResponse {
   ok: boolean;
   imageDataUrl?: string;
+  transparentBg?: boolean;
   provider?: GarmentStraightenProvider;
   model?: string;
   durationMs?: number;
@@ -125,10 +126,17 @@ export function stripImageDataUrl(
   return { base64, mimeType };
 }
 
+export function shouldRequestTransparentBackground(
+  style: GarmentStraightenStyle
+): boolean {
+  return style === "ghost_mannequin" || style === "flatlay";
+}
+
 export function buildGarmentStraightenPrompt(
   style: GarmentStraightenStyle,
   subject: GarmentStraightenSubject,
-  extraNote?: string
+  extraNote?: string,
+  options?: { transparentBg?: boolean }
 ): string {
   const subjectClause =
     subject === "lower"
@@ -147,8 +155,9 @@ export function buildGarmentStraightenPrompt(
   const lockClause =
     "STRICT DETAIL-LOCK (ZERO HALLUCINATION): Preserve 100% of the exact original garment design without adding, removing, renaming, or distorting any detail. Keep the exact original base fabric color, exact number/thickness/spacing/angle/color of stripes or panels, exact collar rib shape and color, exact sleeve cuff shape and color, exact shoulder taping, exact placket and buttons, exact pockets, exact seams and stitching, and exact printed/embroidered logos, graphics, typography, and neck/chest labels.";
 
-  const studioClause =
-    "BACKGROUND & LIGHTING: Place the garment centered with ~12% clean margin on all four sides against a solid, uniform, flat light-neutral studio grey background (#E5E7EB). Use soft, even, shadowless commercial studio lighting with crisp sharp edges along the entire garment silhouette. No harsh cast shadows, no props, no text overlays, no watermarks, no borders.";
+  const studioClause = options?.transparentBg
+    ? "BACKGROUND & LIGHTING: Place the garment centered with ~12% clean margin on all four sides on a 100% pure transparent background (alpha = 0, no studio backdrop, no floor, no drop shadow). Use soft, even, shadowless commercial studio lighting with crisp sharp opaque edges along the entire garment silhouette. Keep all garment fabric, stripes, collar, and cuffs 100% solid opaque. No props, no text overlays, no watermarks, no borders."
+    : "BACKGROUND & LIGHTING: Place the garment centered with ~12% clean margin on all four sides against a solid, uniform, flat light-neutral studio grey background (#E5E7EB). Use soft, even, shadowless commercial studio lighting with crisp sharp edges along the entire garment silhouette. No harsh cast shadows, no props, no text overlays, no watermarks, no borders.";
 
   const cleanNote = sanitizeStraightenNote(extraNote);
   const noteClause = cleanNote

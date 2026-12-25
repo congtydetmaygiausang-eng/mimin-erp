@@ -19,6 +19,7 @@ import {
 
 export interface GarmentStraightenApplyMeta {
   style: GarmentStraightenStyle;
+  transparentBg?: boolean;
   provider?: string;
   model?: string;
 }
@@ -63,6 +64,7 @@ export function GarmentStraightenModal({
   const [applying, setApplying] = useState(false);
   const [resultUrl, setResultUrl] = useState<string>("");
   const [resultMeta, setResultMeta] = useState<{
+    transparentBg?: boolean;
     provider?: string;
     model?: string;
     durationMs?: number;
@@ -114,6 +116,7 @@ export function GarmentStraightenModal({
 
         setResultUrl(data.imageDataUrl);
         setResultMeta({
+          transparentBg: data.transparentBg,
           provider: data.provider,
           model: data.model,
           durationMs: data.durationMs,
@@ -169,6 +172,7 @@ export function GarmentStraightenModal({
     try {
       await onApply(resultUrl, {
         style,
+        transparentBg: resultMeta?.transparentBg,
         provider: resultMeta?.provider,
         model: resultMeta?.model,
       });
@@ -316,6 +320,7 @@ export function GarmentStraightenModal({
             {resultMeta && (
               <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold font-mono">
                 {resultMeta.provider || "ai"}
+                {resultMeta.transparentBg ? " · PNG trong suốt" : ""}
                 {resultMeta.durationMs
                   ? ` · ${(resultMeta.durationMs / 1000).toFixed(1)}s`
                   : ""}
@@ -487,7 +492,11 @@ export function GarmentStraightenModal({
               ) : (
                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />
               )}
-              <span>Dùng ảnh này &amp; Tách nền ngay</span>
+              <span>
+                {resultMeta?.transparentBg
+                  ? "Dùng ảnh này & Tách Layer ngay"
+                  : "Dùng ảnh này & Tách nền ngay"}
+              </span>
             </button>
           </div>
         </div>

@@ -12,6 +12,7 @@ import {
   resolveGeminiImageModels,
   resolveOpenAiImageModels,
   resolveProviderPlan,
+  shouldRequestTransparentBackground,
   stripImageDataUrl,
   type GarmentStraightenProvider,
   type GarmentStraightenResponse,
@@ -34,6 +35,7 @@ const TOTAL_RETRY_BUDGET_MS = 50_000;
 
 interface ProviderCallResult {
   imageDataUrl: string;
+  transparentBg?: boolean;
   provider: GarmentStraightenProvider;
   model: string;
 }
@@ -242,7 +244,9 @@ async function callFalKontext(
 async function callOpenAiImageEdit(
   base64: string,
   mimeType: string,
-  prompt: string,
+  opaquePrompt: string,
+  transparentPrompt: string,
+  wantTransparent: boolean,
   startedAt: number
 ): Promise<ProviderCallResult> {
   const openAiKey = process.env.OPENAI_API_KEY?.trim();
@@ -260,60 +264,84 @@ async function callOpenAiImageEdit(
   let lastReason = "OpenAI không trả về ảnh";
 
   for (const model of models) {
-    if (Date.now() - startedAt >= TOTAL_RETRY_BUDGET_MS) {
-      lastReason = `${lastReason} (hết thời gian chờ)`;
+    const bgModes: boolean[] = wantTransparent ? [true, false] : [false];
+    let abortAllModels = false;
+
+    for (const useTransparent of bgModes) {
+      if (Date.now() - startedAt >= TOTAL_RETRY_BUDGET_MS) {
+        lastReason = `${lastReason} (hết thời gian chờ)`;
+        abortAllModels = true;
+        break;
+      }
+
+      const remainingMs = Math.max(5_000, TOTAL_RETRY_BUDGET_MS - (Date.now() - startedAt));
+      const blob = new Blob([buffer], { type: mimeType });
+      const form = new FormData();
+      form.append("model", model);
+      form.append("prompt", useTransparent ? transparentPrompt : opaquePrompt);
+      form.append("size", "1024x1536");
+      if (useTransparent) {
+        form.append("background", "transparent");
+        form.append("output_format", "png");
+      }
+      form.append("image", blob, `garment.${ext}`);
+
+      const res = await fetch("https://api.openai.com/v1/images/edits", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${openAiKey}`,
+        },
+        signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remainingMs)),
+        body: form,
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        const parsed = parseProviderErrorMessage(errText);
+        const codePart = parsed.code ? ` [${parsed.code}]` : "";
+        lastReason = `OpenAI ${model} HTTP ${res.status}${codePart}${parsed.message ? `: ${parsed.message}` : ""}`;
+        if (classifyOpenAiErrorAction(res.status, parsed.message, parsed.code) === "abort_provider") {
+          abortAllModels = true;
+          break;
+        }
+        // Only retry the same model without transparent params if the error specifically mentions background/output_format
+        const paramRejected =
+          useTransparent &&
+          res.status === 400 &&
+          /background|output_format|transparent|unknown parameter/i.test(parsed.message);
+        if (paramRejected) {
+          continue;
+        }
+        break;
+      }
+
+      const json = (await res.json()) as {
+        data?: Array<{ b64_json?: string; url?: string }>;
+      };
+      const first = json.data?.[0];
+      if (first?.b64_json && first.b64_json.trim().length > 0) {
+        return {
+          imageDataUrl: `data:image/png;base64,${first.b64_json.replace(/\s+/g, "")}`,
+          transparentBg: useTransparent,
+          provider: "openai",
+          model,
+        };
+      }
+      if (first?.url && /^https?:\/\//i.test(first.url)) {
+        const imageDataUrl = await fetchRemoteImageAsDataUrl(first.url);
+        return {
+          imageDataUrl,
+          transparentBg: useTransparent,
+          provider: "openai",
+          model,
+        };
+      }
+
+      lastReason = `OpenAI ${model} không trả về ảnh.`;
       break;
     }
 
-    const remainingMs = Math.max(5_000, TOTAL_RETRY_BUDGET_MS - (Date.now() - startedAt));
-    const blob = new Blob([buffer], { type: mimeType });
-    const form = new FormData();
-    form.append("model", model);
-    form.append("prompt", prompt);
-    form.append("size", "1024x1536");
-    form.append("image", blob, `garment.${ext}`);
-
-    const res = await fetch("https://api.openai.com/v1/images/edits", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${openAiKey}`,
-      },
-      signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remainingMs)),
-      body: form,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      const parsed = parseProviderErrorMessage(errText);
-      const codePart = parsed.code ? ` [${parsed.code}]` : "";
-      lastReason = `OpenAI ${model} HTTP ${res.status}${codePart}${parsed.message ? `: ${parsed.message}` : ""}`;
-      if (classifyOpenAiErrorAction(res.status, parsed.message, parsed.code) === "abort_provider") {
-        break;
-      }
-      continue;
-    }
-
-    const json = (await res.json()) as {
-      data?: Array<{ b64_json?: string; url?: string }>;
-    };
-    const first = json.data?.[0];
-    if (first?.b64_json && first.b64_json.trim().length > 0) {
-      return {
-        imageDataUrl: `data:image/png;base64,${first.b64_json.replace(/\s+/g, "")}`,
-        provider: "openai",
-        model,
-      };
-    }
-    if (first?.url && /^https?:\/\//i.test(first.url)) {
-      const imageDataUrl = await fetchRemoteImageAsDataUrl(first.url);
-      return {
-        imageDataUrl,
-        provider: "openai",
-        model,
-      };
-    }
-
-    lastReason = `OpenAI ${model} không trả về ảnh.`;
+    if (abortAllModels) break;
   }
 
   const hint = buildVietnameseProviderHint(lastReason);
@@ -357,11 +385,12 @@ export async function POST(req: Request) {
 
   const style = normalizeStraightenStyle(body.style);
   const subject = normalizeStraightenSubject(body.subject);
-  const prompt = buildGarmentStraightenPrompt(
-    style,
-    subject,
-    typeof body.extraNote === "string" ? body.extraNote : undefined
-  );
+  const extraNote = typeof body.extraNote === "string" ? body.extraNote : undefined;
+  const prompt = buildGarmentStraightenPrompt(style, subject, extraNote);
+  const wantTransparent = shouldRequestTransparentBackground(style);
+  const transparentPrompt = wantTransparent
+    ? buildGarmentStraightenPrompt(style, subject, extraNote, { transparentBg: true })
+    : prompt;
 
   const plan = resolveProviderPlan(process.env);
   if (plan.length === 0) {
@@ -406,6 +435,8 @@ export async function POST(req: Request) {
           parsedImage.base64,
           parsedImage.mimeType,
           prompt,
+          transparentPrompt,
+          wantTransparent,
           startedAt
         );
       }
@@ -413,6 +444,7 @@ export async function POST(req: Request) {
       return NextResponse.json<GarmentStraightenResponse>({
         ok: true,
         imageDataUrl: result.imageDataUrl,
+        transparentBg: Boolean(result.transparentBg),
         provider: result.provider,
         model: result.model,
         durationMs: Date.now() - startedAt,

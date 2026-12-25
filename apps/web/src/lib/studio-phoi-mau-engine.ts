@@ -2295,6 +2295,150 @@ function averageLabPatch(
   return n > 0 ? [sL / n, sA / n, sB / n] : [50, 0, 0];
 }
 
+export interface StraightenedStudioMaskResult {
+  fgMask: Uint8Array;
+  mode: "native-alpha" | "clean-studio-flood";
+  coveragePct: number;
+}
+
+/**
+ * Instant, zero-blur foreground extraction for Stage 0 AI-straightened studio images.
+ * - If the image already carries a real transparent PNG alpha channel (e.g. OpenAI
+ *   `background: "transparent"`), uses the exact native alpha directly and strips only
+ *   tiny isolated stray specks (<1.5% of main component) — NEVER touching interior garment stripes/fabric.
+ * - Otherwise (e.g. Gemini / Worker / Hanger Studio on uniform #E5E7EB studio grey),
+ *   runs a conservative border-seeded studio flood that only removes the outer backdrop
+ *   and never eats into interior dark chest stripes.
+ */
+export function extractStraightenedStudioMask(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): StraightenedStudioMaskResult {
+  const count = width * height;
+  if (count === 0 || rgba.length !== count * 4) {
+    return { fgMask: new Uint8Array(count), mode: "clean-studio-flood", coveragePct: 0 };
+  }
+
+  // 1. Check whether the image already has a real transparent PNG background along the border
+  let borderTotal = 0;
+  let borderTransparent = 0;
+  for (let x = 0; x < width; x++) {
+    borderTotal += 2;
+    if (rgba[x * 4 + 3] <= 16) borderTransparent++;
+    if (rgba[((height - 1) * width + x) * 4 + 3] <= 16) borderTransparent++;
+  }
+  for (let y = 1; y < height - 1; y++) {
+    borderTotal += 2;
+    if (rgba[y * width * 4 + 3] <= 16) borderTransparent++;
+    if (rgba[(y * width + (width - 1)) * 4 + 3] <= 16) borderTransparent++;
+  }
+
+  let opaqueCount = 0;
+  let rawFgCount = 0;
+  for (let i = 0; i < count; i++) {
+    const a = rgba[i * 4 + 3];
+    if (a >= 24) rawFgCount++;
+    if (a >= 200) opaqueCount++;
+  }
+
+  const borderTransRatio = borderTotal > 0 ? borderTransparent / borderTotal : 0;
+  const rawCoverage = (rawFgCount / count) * 100;
+
+  if (borderTransRatio >= 0.45 && rawCoverage >= 4 && rawCoverage <= 94 && opaqueCount > 0) {
+    const fg = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const a = rgba[i * 4 + 3];
+      fg[i] = a < 10 ? 0 : a;
+    }
+
+    // Keep main garment component(s) >= 1.5% of the largest component so stray corner dust is dropped
+    // without ever modifying interior solid pixels or soft anti-aliased edges.
+    const visited = new Uint8Array(count);
+    const compIds = new Int32Array(count);
+    const compSizes: number[] = [0];
+    const queue = new Int32Array(count);
+    const dx4 = [1, -1, 0, 0];
+    const dy4 = [0, 0, 1, -1];
+    let nextId = 1;
+    let maxSize = 0;
+
+    for (let i = 0; i < count; i++) {
+      if (fg[i] < 24 || visited[i]) continue;
+      const cid = nextId++;
+      let head = 0;
+      let tail = 0;
+      visited[i] = 1;
+      compIds[i] = cid;
+      queue[tail++] = i;
+
+      while (head < tail) {
+        const curr = queue[head++];
+        const cx = curr % width;
+        const cy = (curr - cx) / width;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + dx4[d];
+          const ny = cy + dy4[d];
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const nIdx = ny * width + nx;
+          if (fg[nIdx] >= 24 && !visited[nIdx]) {
+            visited[nIdx] = 1;
+            compIds[nIdx] = cid;
+            queue[tail++] = nIdx;
+          }
+        }
+      }
+
+      compSizes.push(tail);
+      if (tail > maxSize) maxSize = tail;
+    }
+
+    const minKeepSize = Math.max(16, Math.round(maxSize * 0.015));
+    let keptPx = 0;
+    for (let i = 0; i < count; i++) {
+      const cid = compIds[i];
+      if (cid > 0 && compSizes[cid] < minKeepSize) {
+        fg[i] = 0;
+      } else if (fg[i] >= 24) {
+        keptPx++;
+      }
+    }
+
+    return {
+      fgMask: fg,
+      mode: "native-alpha",
+      coveragePct: (keptPx / count) * 100,
+    };
+  }
+
+  // 2. Uniform studio backdrop (#E5E7EB) — border-seeded flood only, zero interior erosion
+  const studioFg = removeBackgroundSmart(rgba, width, height, {
+    tolerance: 16,
+    edgeSensitivity: 14,
+    feather: true,
+  });
+
+  // Fill only tiny enclosed background pinholes inside the garment without touching outer silhouette
+  const cleaned = refineGarmentSubjectMask(studioFg, width, height, {
+    minComponentRatio: 0.08,
+    fillMaxHoleRatio: 0.04,
+    feather: false,
+    preserveSoftAlpha: true,
+    sourceRgba: rgba,
+  });
+
+  let keptPx = 0;
+  for (let i = 0; i < count; i++) {
+    if (cleaned[i] >= 24) keptPx++;
+  }
+
+  return {
+    fgMask: cleaned,
+    mode: "clean-studio-flood",
+    coveragePct: (keptPx / count) * 100,
+  };
+}
+
 // ---------- 3. MAGIC SELECT & LAYER EDITING ----------
 
 export function magicSelectRegion(
@@ -3343,8 +3487,24 @@ export function autoDetectGarmentLayers(
 
     const isStripe = isSleeveOrShoulder && !isCuff;
 
+    const compW = Math.max(1, c.maxX - c.minX + 1);
+    const compH = Math.max(1, c.maxY - c.minY + 1);
+    const compAspect = compW / compH;
+    const compFillRatio = c.rawCount / (compW * compH);
+
+    // Wide solid horizontal chest stripe / color-block panel (e.g. TPJ-350 double navy chest bars)
+    // spans across most of the torso width with dense solid fill — unlock as fabric trim, never lock as logo.
+    const isHorizontalChestBand =
+      subjectMode !== "lower" &&
+      relW >= 0.38 &&
+      compAspect >= 2.2 &&
+      compFillRatio >= 0.48 &&
+      cyNorm >= 0.16 &&
+      cyNorm <= 0.85;
+
     const isCenteredHangtag =
       subjectMode !== "lower" &&
+      !isHorizontalChestBand &&
       cxNorm > 0.3 &&
       cxNorm < 0.7 &&
       cyNorm > 0.18 &&
@@ -3353,6 +3513,7 @@ export function autoDetectGarmentLayers(
       areaRatio < 0.14;
 
     const isSmallWovenBadge =
+      !isHorizontalChestBand &&
       areaRatio < 0.025 &&
       outerRatio < 0.04 &&
       cxNorm > 0.12 &&
@@ -3360,22 +3521,35 @@ export function autoDetectGarmentLayers(
       cyNorm > 0.08 &&
       cyNorm < 0.95;
 
+    const isInnerNeckLabel =
+      subjectMode !== "lower" &&
+      !isHorizontalChestBand &&
+      cxNorm >= 0.36 &&
+      cxNorm <= 0.64 &&
+      cyNorm >= 0.02 &&
+      cyNorm <= 0.18 &&
+      relW < 0.14 &&
+      relH < 0.12 &&
+      areaRatio < 0.02;
+
     const isInteriorLogoOrTag =
-      (cxNorm > 0.18 &&
+      !isHorizontalChestBand &&
+      ((cxNorm > 0.18 &&
         cxNorm < 0.82 &&
         cyNorm > 0.08 &&
         cyNorm < 0.82 &&
         outerRatio < 0.07 &&
         areaRatio < 0.14) ||
-      isCenteredHangtag ||
-      isSmallWovenBadge ||
-      isPlacketButton;
+        isCenteredHangtag ||
+        isSmallWovenBadge ||
+        isInnerNeckLabel ||
+        isPlacketButton);
 
     if (isSpanningCollarSleeve) {
       c.isSpanningCollarSleeve = true;
       c.bucket = "collar";
       spanningCompLbls.add(c.lbl);
-    } else if (isPlacketButton) {
+    } else if (isPlacketButton || isInnerNeckLabel) {
       c.bucket = "logo";
     } else if (isMergedCollarAndHangtag) {
       c.bucket = "collar";
@@ -3383,6 +3557,7 @@ export function autoDetectGarmentLayers(
     } else if (touchesNeckOpening) c.bucket = "collar";
     else if (isCuff) c.bucket = "cuff";
     else if (isStripe) c.bucket = "stripe";
+    else if (isHorizontalChestBand) c.bucket = "trim";
     else if (isInteriorLogoOrTag) c.bucket = "logo";
     else c.bucket = "trim";
   }
