@@ -60,6 +60,7 @@ import {
   computeGarmentCropBox,
   cropAndResampleMask,
   decontaminateGarmentEdges,
+  extractStraightenedStudioMask,
   guidedFilterAlpha,
   labToRgb,
   magicSelectRegion,
@@ -988,6 +989,9 @@ export default function StudioPhoiMauPage() {
         tolerance: opts.tol,
         feather: true,
       });
+      setSourceRgba(rgba);
+      setSourceDataUrl(dataUrl);
+      setImgSize({ width, height });
       applySubjectMaskAndLayers(rgba, width, height, fallbackFg, opts.mode, opts.clusters, undefined, false);
       return null;
     },
@@ -1013,9 +1017,6 @@ export default function StudioPhoiMauPage() {
         };
         setRawUploadedDataUrl(compactRawUrl);
         setIsStraightenedSource(false);
-        setSourceRgba(loaded.rgba);
-        setSourceDataUrl(loaded.dataUrl);
-        setImgSize({ width: loaded.width, height: loaded.height });
         setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
         setActiveCropBox(null);
         setShowOriginalBg(false);
@@ -1070,32 +1071,95 @@ export default function StudioPhoiMauPage() {
           width: loaded.originalWidth,
           height: loaded.originalHeight,
         };
-        setSourceRgba(loaded.rgba);
-        setSourceDataUrl(loaded.dataUrl);
-        setImgSize({ width: loaded.width, height: loaded.height });
+
+        // Fast, zero-blur studio mask extraction:
+        // Uses OpenAI native transparent PNG alpha directly (or clean border-flood on #E5E7EB)
+        // and completely bypasses FASHN B4 / ORMBG / BiRefNet / decontaminateGarmentEdges
+        // so chest stripes and fabric stay 100% razor-sharp with zero washout.
+        const initialExtracted = extractStraightenedStudioMask(
+          loaded.rgba,
+          loaded.width,
+          loaded.height
+        );
+
+        let workRgba = loaded.rgba;
+        let workUrl = loaded.dataUrl;
+        let workW = loaded.width;
+        let workH = loaded.height;
+        let finalExtracted = initialExtracted;
+        let usedHdCrop = false;
+        let cropBox: NormalizedCropRect | null = null;
+
+        if (initialExtracted.coveragePct >= 2) {
+          const crop = computeGarmentCropBox(
+            initialExtracted.fgMask,
+            loaded.width,
+            loaded.height,
+            0.06
+          );
+          if (crop.shouldCrop) {
+            const hd = cropOriginalCanvasToHd(
+              loaded.originalCanvas,
+              loaded.originalWidth,
+              loaded.originalHeight,
+              crop
+            );
+            const hdExtracted = extractStraightenedStudioMask(hd.rgba, hd.width, hd.height);
+            if (hdExtracted.coveragePct >= 2) {
+              workRgba = hd.rgba;
+              workUrl = hd.dataUrl;
+              workW = hd.width;
+              workH = hd.height;
+              finalExtracted = hdExtracted;
+              usedHdCrop = true;
+              cropBox = crop;
+            }
+          }
+        }
+
+        // Commit source + mask + layers atomically in one React render so canvas stride never mismatches
+        setSourceRgba(workRgba);
+        setSourceDataUrl(workUrl);
+        setImgSize({ width: workW, height: workH });
         setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
-        setActiveCropBox(null);
+        setActiveCropBox(usedHdCrop ? cropBox : null);
         setShowOriginalBg(false);
         setShowOriginal(false);
         setViewMode("2d");
         setActiveTool("pick");
         setIsStraightenedSource(true);
-        await runSegmentationPipeline(loaded.rgba, loaded.dataUrl, loaded.width, loaded.height, {
-          doRemoveBg: true,
-          useAi: useAiSubject,
-          mode: subjectMode,
-          tol: bgTolerance,
-          clusters: maxClusters,
-          reuseAi: null,
+
+        applySubjectMaskAndLayers(
+          workRgba,
+          workW,
+          workH,
+          finalExtracted.fgMask,
+          subjectMode,
+          maxClusters,
+          undefined,
+          false
+        );
+
+        setAiStatus({
+          state: "ready",
+          progress: 100,
+          message:
+            finalExtracted.mode === "native-alpha"
+              ? `Form chuẩn Studio (PNG trong suốt gốc · giữ 100% nét vải, không qua BiRefNet/FASHN) · ${workW}×${workH}px — bấm "AI Nhận Bo/Logo/Mác" khi cần.`
+              : `Form chuẩn Studio (tách nền studio phẳng ngoài viền · giữ nguyên nét sọc) · ${workW}×${workH}px — bấm "AI Nhận Bo/Logo/Mác" khi cần.`,
         });
-        toast.success("Đã áp dụng form áo thẳng chuẩn Studio & tách nền tự động!");
+        toast.success(
+          finalExtracted.mode === "native-alpha"
+            ? "Đã nạp thẳng PNG trong suốt chuẩn Studio & tách Layer (không qua BiRefNet)!"
+            : "Đã áp dụng form chuẩn Studio & tách Layer tức thì!"
+        );
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Không thể áp dụng ảnh đã làm thẳng.");
       } finally {
         setProcessing(false);
       }
     },
-    [useAiSubject, subjectMode, bgTolerance, maxClusters, runSegmentationPipeline]
+    [applySubjectMaskAndLayers, subjectMode, maxClusters]
   );
 
   const handleRestoreOriginalUploaded = useCallback(async () => {
@@ -1110,9 +1174,6 @@ export default function StudioPhoiMauPage() {
         width: loaded.originalWidth,
         height: loaded.originalHeight,
       };
-      setSourceRgba(loaded.rgba);
-      setSourceDataUrl(loaded.dataUrl);
-      setImgSize({ width: loaded.width, height: loaded.height });
       setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
       setActiveCropBox(null);
       setShowOriginalBg(false);
@@ -1812,9 +1873,19 @@ export default function StudioPhoiMauPage() {
   };
 
   // Active canvas rendered pixels — uses decontaminated zero-halo RGB
+  // Always guard buffer lengths against imgSize so transitioning between images never causes row-stride glitches
   const activeColorSourceRgba = cleanSourceRgba ?? sourceRgba;
   const renderedRgba = useMemo(() => {
-    if (!activeColorSourceRgba || !fgMask || !layerMap || imgSize.width === 0) {
+    const expectedPixels = imgSize.width * imgSize.height;
+    if (
+      !activeColorSourceRgba ||
+      !fgMask ||
+      !layerMap ||
+      expectedPixels <= 0 ||
+      activeColorSourceRgba.length !== expectedPixels * 4 ||
+      fgMask.length !== expectedPixels ||
+      layerMap.length !== expectedPixels
+    ) {
       return new Uint8ClampedArray(0);
     }
     const cw = colorways[activeColorwayIndex];
@@ -1855,13 +1926,14 @@ export default function StudioPhoiMauPage() {
   ]);
 
   const originalBgComposite = useMemo(() => {
+    const expectedPixels = imgSize.width * imgSize.height;
     if (
       !showOriginalBg ||
       !fullOriginalFrame ||
-      renderedRgba.length === 0 ||
+      expectedPixels <= 0 ||
+      renderedRgba.length !== expectedPixels * 4 ||
       !fgMask ||
-      imgSize.width <= 0 ||
-      imgSize.height <= 0
+      fgMask.length !== expectedPixels
     ) {
       return null;
     }
