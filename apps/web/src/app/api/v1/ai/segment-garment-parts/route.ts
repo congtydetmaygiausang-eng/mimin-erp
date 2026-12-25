@@ -16,6 +16,7 @@ import {
 } from "@/lib/garment-straighten";
 import {
   buildSemanticPartsPrompt,
+  normalizePatternStyle,
   type SegmentGarmentPartsResponse,
 } from "@/lib/garment-semantic-parts";
 
@@ -204,10 +205,19 @@ async function callOpenAiPartsMask(
   let lastReason = "OpenAI không trả về ảnh phân vùng";
 
   for (const model of models) {
-    const bgModes: boolean[] = [true, false];
+    const paramProfiles: Array<{
+      useTransparent: boolean;
+      useHighQuality: boolean;
+      useHighFidelity: boolean;
+    }> = [
+      { useTransparent: true, useHighQuality: true, useHighFidelity: true },
+      { useTransparent: true, useHighQuality: true, useHighFidelity: false },
+      { useTransparent: true, useHighQuality: false, useHighFidelity: false },
+      { useTransparent: false, useHighQuality: false, useHighFidelity: false },
+    ];
     let abortAll = false;
 
-    for (const useTransparent of bgModes) {
+    for (const profile of paramProfiles) {
       if (Date.now() - startedAt >= TOTAL_RETRY_BUDGET_MS) {
         lastReason = `${lastReason} (hết thời gian chờ)`;
         abortAll = true;
@@ -220,7 +230,13 @@ async function callOpenAiPartsMask(
       form.append("model", model);
       form.append("prompt", prompt);
       form.append("size", imageSize);
-      if (useTransparent) {
+      if (profile.useHighQuality) {
+        form.append("quality", "high");
+      }
+      if (profile.useHighFidelity) {
+        form.append("input_fidelity", "high");
+      }
+      if (profile.useTransparent) {
         form.append("background", "transparent");
         form.append("output_format", "png");
       }
@@ -243,9 +259,10 @@ async function callOpenAiPartsMask(
           break;
         }
         const paramRejected =
-          useTransparent &&
           res.status === 400 &&
-          /background|output_format|transparent|unknown parameter/i.test(parsed.message);
+          /background|output_format|transparent|quality|input_fidelity|unknown parameter/i.test(
+            parsed.message
+          );
         if (paramRejected) continue;
         break;
       }
@@ -282,6 +299,7 @@ export async function POST(req: Request) {
     imageBase64?: unknown;
     mimeType?: unknown;
     subject?: unknown;
+    patternStyle?: unknown;
     width?: unknown;
     height?: unknown;
   };
@@ -308,7 +326,8 @@ export async function POST(req: Request) {
   }
 
   const subject = normalizeStraightenSubject(body.subject);
-  const prompt = buildSemanticPartsPrompt(subject);
+  const patternStyle = normalizePatternStyle(body.patternStyle, subject);
+  const prompt = buildSemanticPartsPrompt(subject, patternStyle);
   const openAiSize = resolveOpenAiEditSize(body.width, body.height);
 
   const plan = resolveProviderPlan({

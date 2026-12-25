@@ -71,7 +71,7 @@ const GARMENT_FRAGMENT_SHADER = `
     vec4 tex = vSide < 0.5
       ? texture2D(uFrontTex, frontUv)
       : texture2D(uBackTex, backUv);
-    if (tex.a < 0.14) discard;
+    if (tex.a < 0.05) discard;
 
     vec3 n = normalize(vNormal);
     float keyDiff = max(dot(n, normalize(uKeyLight)), 0.0);
@@ -80,7 +80,7 @@ const GARMENT_FRAGMENT_SHADER = `
 
     float shade = uAmbient + uDiffuseGain * (0.72 * keyDiff + 0.28 * fillDiff) + uRimGain * fresnel;
     vec3 lit = clamp(tex.rgb * shade, 0.0, 1.0);
-    gl_FragColor = vec4(lit, tex.a);
+    gl_FragColor = vec4(lit, 1.0);
   }
 `;
 
@@ -174,60 +174,223 @@ function linkProgram(
 }
 
 /**
- * Computes a smooth, watertight 3D volumetric depth field from the real garment silhouette alpha.
- * Depth = 0 right along the exact outer contour seam (so Front + Back shells meet cleanly at z = 0)
- * and swells smoothly like a rounded CLO 3D garment shell across torso and sleeves.
+ * Dilates garment foreground RGB & solid alpha 4px outward onto transparent border texels
+ * so bilinear WebGL texture sampling at perimeter z=0 seam vertices NEVER picks up dark/empty alpha.
  */
-function buildSilhouetteDepthField(
+function prepareSeamSafeTextureRgba(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number
+): Uint8Array {
+  const out = new Uint8Array(rgba.length);
+  out.set(rgba);
+  if (w <= 2 || h <= 2 || rgba.length !== w * h * 4) return out;
+
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [-1, 1],
+    [1, -1],
+    [-1, -1],
+  ];
+
+  let curAlpha = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    curAlpha[i] = out[i * 4 + 3];
+    if (curAlpha[i] >= 120) {
+      out[i * 4 + 3] = 255;
+    }
+  }
+
+  for (let pass = 0; pass < 4; pass++) {
+    const nextAlpha = new Uint8Array(curAlpha);
+    const snap = new Uint8Array(out);
+    for (let y = 1; y < h - 1; y++) {
+      const rowOff = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = rowOff + x;
+        if (curAlpha[idx] >= 120) continue;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let n = 0;
+        for (const [dx, dy] of dirs) {
+          const nIdx = (y + dy) * w + (x + dx);
+          if (curAlpha[nIdx] >= 120) {
+            const no = nIdx * 4;
+            sr += snap[no];
+            sg += snap[no + 1];
+            sb += snap[no + 2];
+            n++;
+          }
+        }
+        if (n > 0) {
+          const o = idx * 4;
+          out[o] = Math.round(sr / n);
+          out[o + 1] = Math.round(sg / n);
+          out[o + 2] = Math.round(sb / n);
+          out[o + 3] = 255;
+          nextAlpha[idx] = 255;
+        }
+      }
+    }
+    curAlpha = nextAlpha;
+  }
+
+  return out;
+}
+
+/**
+ * Builds a 100% watertight, contour-snapped 2-manifold volumetric CLO 3D mesh from the real silhouette:
+ * - No fragment-shader perimeter holes or side-seam sawtooth gaps at Y=90°
+ * - Every boundary vertex sits smoothly on the smoothed outer garment contour at z = 0 shared by Front & Back
+ * - Smooth C1 volume dome (no sharp cliff edge) + rounded perimeter edge normals
+ */
+function buildWatertightGarmentMesh(
   rgba: Uint8ClampedArray,
   srcW: number,
   srcH: number,
   cols: number,
-  rows: number
-): Float32Array {
+  rows: number,
+  aspect: number
+): {
+  positions: Float32Array;
+  normals: Float32Array;
+  texCoords: Float32Array;
+  sides: Float32Array;
+  indices: Uint16Array;
+} {
+  const halfH = aspect >= 1 ? 1 / aspect : 1;
+  const halfW = aspect >= 1 ? 1 : aspect;
   const gw = cols + 1;
   const gh = rows + 1;
-  const field = new Float32Array(gw * gh);
+  const shellVerts = gw * gh;
 
-  if (srcW <= 0 || srcH <= 0 || rgba.length !== srcW * srcH * 4) {
-    for (let r = 0; r <= rows; r++) {
-      const v = 1 - (r / rows) * 2;
-      for (let c = 0; c <= cols; c++) {
-        const u = (c / cols) * 2 - 1;
-        field[r * gw + c] = 0.2 * Math.max(0, Math.cos(u * Math.PI * 0.5)) * (0.7 + 0.3 * Math.cos(v * Math.PI * 0.45));
-      }
-    }
-    return field;
-  }
+  const inFg = new Uint8Array(shellVerts);
+  const alphaGrid = new Float32Array(shellVerts);
+  const hasRgba = srcW > 0 && srcH > 0 && rgba.length === srcW * srcH * 4;
 
-  // Sample alpha onto the mesh grid
-  const inside = new Uint8Array(gw * gh);
-  const dist = new Float32Array(gw * gh);
-  const INF = 1e6;
-
+  // 1. Sample 3x3 averaged alpha per vertex so diagonal edges never alias into single-pixel teeth
   for (let r = 0; r <= rows; r++) {
     const sy = Math.min(srcH - 1, Math.round((r / rows) * (srcH - 1)));
     for (let c = 0; c <= cols; c++) {
-      const sx = Math.min(srcW - 1, Math.round((c / cols) * (srcW - 1)));
-      const a = rgba[(sy * srcW + sx) * 4 + 3];
       const gi = r * gw + c;
-      if (a >= 36 && r > 0 && r < rows && c > 0 && c < cols) {
-        inside[gi] = 1;
-        dist[gi] = INF;
-      } else {
-        inside[gi] = 0;
-        dist[gi] = 0;
+      if (!hasRgba) {
+        inFg[gi] = r > 1 && r < rows - 1 && c > 1 && c < cols - 1 ? 1 : 0;
+        alphaGrid[gi] = inFg[gi] ? 1 : 0;
+        continue;
       }
+      if (r === 0 || r === rows || c === 0 || c === cols) {
+        inFg[gi] = 0;
+        alphaGrid[gi] = 0;
+        continue;
+      }
+      const sx = Math.min(srcW - 1, Math.round((c / cols) * (srcW - 1)));
+      let sumA = 0;
+      let cnt = 0;
+      for (let ky = -1; ky <= 1; ky++) {
+        const py = Math.max(0, Math.min(srcH - 1, sy + ky));
+        for (let kx = -1; kx <= 1; kx++) {
+          const px = Math.max(0, Math.min(srcW - 1, sx + kx));
+          sumA += rgba[(py * srcW + px) * 4 + 3];
+          cnt++;
+        }
+      }
+      const avgA = sumA / (cnt * 255);
+      alphaGrid[gi] = avgA;
+      inFg[gi] = avgA >= 0.34 ? 1 : 0;
     }
   }
 
-  // Fast 2-pass Chamfer 3-4-5 Euclidean distance approximation to silhouette contour
+  // Clean isolated single spikes / bridge diagonal crossings so triangles are 100% manifold
+  for (let r = 1; r < rows; r++) {
+    for (let c = 1; c < cols; c++) {
+      const gi = r * gw + c;
+      if (!inFg[gi]) continue;
+      const nCount =
+        inFg[gi - 1] + inFg[gi + 1] + inFg[gi - gw] + inFg[gi + gw];
+      if (nCount <= 1) inFg[gi] = 0;
+    }
+  }
+
+  // 2. Identify boundary chain vertices (inFg === 1 touching any non-fg 8-neighbor)
+  const isBoundary = new Uint8Array(shellVerts);
+  for (let r = 1; r < rows; r++) {
+    for (let c = 1; c < cols; c++) {
+      const gi = r * gw + c;
+      if (!inFg[gi]) continue;
+      let touchesOut = false;
+      for (let ky = -1; ky <= 1 && !touchesOut; ky++) {
+        for (let kx = -1; kx <= 1; kx++) {
+          if (kx === 0 && ky === 0) continue;
+          if (!inFg[(r + ky) * gw + (c + kx)]) {
+            touchesOut = true;
+            break;
+          }
+        }
+      }
+      if (touchesOut) isBoundary[gi] = 1;
+    }
+  }
+
+  // 3. Smooth boundary (x, y) positions tangentially twice to erase pixel-grid staircase along sleeve/side curves
+  const vx = new Float32Array(shellVerts);
+  const vy = new Float32Array(shellVerts);
+  for (let r = 0; r <= rows; r++) {
+    const v = 1 - (r / rows) * 2;
+    for (let c = 0; c <= cols; c++) {
+      const u = (c / cols) * 2 - 1;
+      const gi = r * gw + c;
+      vx[gi] = u * halfW;
+      vy[gi] = v * halfH;
+    }
+  }
+
+  for (let pass = 0; pass < 3; pass++) {
+    const nextX = new Float32Array(vx);
+    const nextY = new Float32Array(vy);
+    for (let r = 1; r < rows; r++) {
+      for (let c = 1; c < cols; c++) {
+        const gi = r * gw + c;
+        if (!isBoundary[gi]) continue;
+        let sx = vx[gi] * 2;
+        let sy = vy[gi] * 2;
+        let wSum = 2;
+        for (let ky = -1; ky <= 1; ky++) {
+          for (let kx = -1; kx <= 1; kx++) {
+            if (kx === 0 && ky === 0) continue;
+            const nIdx = (r + ky) * gw + (c + kx);
+            if (isBoundary[nIdx]) {
+              sx += vx[nIdx];
+              sy += vy[nIdx];
+              wSum += 1;
+            }
+          }
+        }
+        nextX[gi] = sx / wSum;
+        nextY[gi] = sy / wSum;
+      }
+    }
+    vx.set(nextX);
+    vy.set(nextY);
+  }
+
+  // 4. Compute smooth C1 volumetric depth field pinned to z = 0 on ALL boundary vertices
+  const dist = new Float32Array(shellVerts);
+  const INF = 1e6;
+  for (let i = 0; i < shellVerts; i++) {
+    dist[i] = inFg[i] && !isBoundary[i] ? INF : 0;
+  }
+
   const D1 = 1.0;
   const D2 = 1.414;
   for (let r = 1; r < rows; r++) {
     for (let c = 1; c < cols; c++) {
       const i = r * gw + c;
-      if (!inside[i]) continue;
+      if (!inFg[i] || isBoundary[i]) continue;
       let d = dist[i];
       d = Math.min(d, dist[i - 1] + D1);
       d = Math.min(d, dist[i - gw] + D1);
@@ -239,7 +402,7 @@ function buildSilhouetteDepthField(
   for (let r = rows - 1; r >= 1; r--) {
     for (let c = cols - 1; c >= 1; c--) {
       const i = r * gw + c;
-      if (!inside[i]) continue;
+      if (!inFg[i] || isBoundary[i]) continue;
       let d = dist[i];
       d = Math.min(d, dist[i + 1] + D1);
       d = Math.min(d, dist[i + gw] + D1);
@@ -250,71 +413,52 @@ function buildSilhouetteDepthField(
   }
 
   let maxD = 1;
-  for (let i = 0; i < dist.length; i++) {
+  for (let i = 0; i < shellVerts; i++) {
     if (dist[i] > maxD && dist[i] < INF) maxD = dist[i];
   }
 
+  let depthField = new Float32Array(shellVerts);
   for (let r = 0; r <= rows; r++) {
-    const vNorm = 1 - Math.abs((r / rows) * 2 - 1) * 0.28;
+    const vNorm = 1 - Math.abs((r / rows) * 2 - 1) * 0.24;
     for (let c = 0; c <= cols; c++) {
       const i = r * gw + c;
-      if (!inside[i]) {
-        field[i] = 0;
+      if (!inFg[i] || isBoundary[i]) {
+        depthField[i] = 0;
         continue;
       }
-      const norm = Math.min(1, dist[i] / Math.max(4, maxD * 0.85));
-      // Rounded capsule curve so edges meet smoothly at z=0 while chest/torso swells naturally
-      const pillow = Math.sqrt(Math.max(0, 1 - (1 - norm) * (1 - norm)));
-      field[i] = 0.23 * pillow * vNorm;
+      const norm = Math.min(1, dist[i] / Math.max(8, maxD * 0.92));
+      // Smooth Hermite/quadratic ease instead of vertical sqrt cliff so 90° side profile stays silky smooth
+      const dome = norm * (1.75 - 0.75 * norm);
+      depthField[i] = 0.165 * dome * vNorm;
     }
   }
 
-  // Smooth depth field twice for silk-smooth CLO 3D surface normals
-  let cur = field;
-  for (let pass = 0; pass < 3; pass++) {
-    const next = new Float32Array(cur);
+  for (let pass = 0; pass < 4; pass++) {
+    const next = new Float32Array(depthField);
     for (let r = 1; r < rows; r++) {
       for (let c = 1; c < cols; c++) {
         const i = r * gw + c;
-        if (!inside[i]) continue;
+        if (!inFg[i] || isBoundary[i]) {
+          next[i] = 0;
+          continue;
+        }
         next[i] =
-          (cur[i] * 4 +
-            cur[i - 1] * 2 +
-            cur[i + 1] * 2 +
-            cur[i - gw] * 2 +
-            cur[i + gw] * 2 +
-            cur[i - gw - 1] +
-            cur[i - gw + 1] +
-            cur[i + gw - 1] +
-            cur[i + gw + 1]) /
+          (depthField[i] * 4 +
+            depthField[i - 1] * 2 +
+            depthField[i + 1] * 2 +
+            depthField[i - gw] * 2 +
+            depthField[i + gw] * 2 +
+            depthField[i - gw - 1] +
+            depthField[i - gw + 1] +
+            depthField[i + gw - 1] +
+            depthField[i + gw + 1]) /
           16;
       }
     }
-    cur = next;
+    depthField = next;
   }
 
-  return cur;
-}
-
-function buildClo3DGarmentMesh(
-  cols: number,
-  rows: number,
-  aspect: number,
-  depthField: Float32Array
-): {
-  positions: Float32Array;
-  normals: Float32Array;
-  texCoords: Float32Array;
-  sides: Float32Array;
-  indices: Uint16Array;
-  halfH: number;
-} {
-  const halfH = aspect >= 1 ? 1 / aspect : 1;
-  const halfW = aspect >= 1 ? 1 : aspect;
-  const gw = cols + 1;
-  const gh = rows + 1;
-  const shellVerts = gw * gh;
-
+  // 5. Write watertight Front & Back shells (sharing exact contour positions & z = 0 perimeter seam)
   const positions = new Float32Array(shellVerts * 2 * 3);
   const normals = new Float32Array(shellVerts * 2 * 3);
   const texCoords = new Float32Array(shellVerts * 2 * 2);
@@ -322,24 +466,23 @@ function buildClo3DGarmentMesh(
 
   const cellW = (2 * halfW) / cols;
   const cellH = (2 * halfH) / rows;
+  const texelU = 1 / Math.max(2, cols);
+  const texelV = 1 / Math.max(2, rows);
 
   const writeShell = (isBack: boolean) => {
     const vertOffset = isBack ? shellVerts : 0;
     const zSign = isBack ? -1 : 1;
-    // Slight anatomical flattening on back lower hem & gentle chest curve on front
-    const shellScale = isBack ? 0.88 : 1.04;
+    const shellScale = isBack ? 0.94 : 1.02;
 
     for (let r = 0; r <= rows; r++) {
-      const t = r / rows;
-      const v = 1 - t * 2;
+      const tBase = r / rows;
       for (let c = 0; c <= cols; c++) {
-        const s = c / cols;
-        const u = s * 2 - 1;
+        const sBase = c / cols;
         const gi = r * gw + c;
         const vi = vertOffset + gi;
 
-        const x = u * halfW;
-        const y = v * halfH;
+        const x = vx[gi];
+        const y = vy[gi];
         const z = zSign * depthField[gi] * shellScale;
 
         const cL = Math.max(0, c - 1);
@@ -353,11 +496,29 @@ function buildClo3DGarmentMesh(
           ((depthField[rU * gw + c] - depthField[rD * gw + c]) * shellScale) /
           Math.max(1e-4, (rD - rU) * cellH);
 
-        const nx = -dzdx * zSign;
-        const ny = -dzdy * zSign;
-        const nz = zSign;
-        const len = Math.hypot(nx, ny, nz) || 1;
+        let nx = -dzdx * zSign;
+        let ny = -dzdy * zSign;
+        let nz = zSign;
 
+        // Pull boundary UVs gently inward 0.4 texel toward interior so perimeter seam always reads pure garment RGB
+        let s = (x / (2 * halfW)) + 0.5;
+        let t = 0.5 - (y / (2 * halfH));
+        if (isBoundary[gi]) {
+          let dirX = 0;
+          let dirY = 0;
+          if (c < cols && inFg[gi + 1] && !isBoundary[gi + 1]) dirX += 1;
+          if (c > 0 && inFg[gi - 1] && !isBoundary[gi - 1]) dirX -= 1;
+          if (r < rows && inFg[gi + gw] && !isBoundary[gi + gw]) dirY += 1;
+          if (r > 0 && inFg[gi - gw] && !isBoundary[gi - gw]) dirY -= 1;
+          s = Math.max(0, Math.min(1, sBase + dirX * texelU * 0.45));
+          t = Math.max(0, Math.min(1, tBase + dirY * texelV * 0.45));
+          // Soft rounded seam normal at contour edge
+          nx = (nx - dirX * 0.35);
+          ny = (ny + dirY * 0.35);
+          nz = zSign * 0.85;
+        }
+
+        const len = Math.hypot(nx, ny, nz) || 1;
         const pPtr = vi * 3;
         positions[pPtr] = x;
         positions[pPtr + 1] = y;
@@ -378,42 +539,56 @@ function buildClo3DGarmentMesh(
   writeShell(false);
   writeShell(true);
 
-  const indices = new Uint16Array(cols * rows * 12);
-  let iPtr = 0;
-
-  // Front shell triangles (CCW facing +Z)
+  // 6. Emit ONLY triangles whose all 3 vertices are inside inFg (handles 4-corner quads & 3-corner boundary triangles seamlessly!)
+  const idxList: number[] = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const a = r * gw + c;
       const b = a + 1;
       const d = (r + 1) * gw + c;
       const e = d + 1;
-      indices[iPtr++] = a;
-      indices[iPtr++] = d;
-      indices[iPtr++] = b;
-      indices[iPtr++] = b;
-      indices[iPtr++] = d;
-      indices[iPtr++] = e;
+      const fa = inFg[a];
+      const fb = inFg[b];
+      const fd = inFg[d];
+      const fe = inFg[e];
+      const sum = fa + fb + fd + fe;
+      if (sum < 3) continue;
+
+      if (sum === 4) {
+        // Front shell
+        idxList.push(a, d, b, b, d, e);
+        // Back shell (reversed winding)
+        const ba = shellVerts + a;
+        const bb = shellVerts + b;
+        const bd = shellVerts + d;
+        const be = shellVerts + e;
+        idxList.push(ba, bb, bd, bb, be, bd);
+      } else {
+        // Exactly 3 corners inside foreground -> 1 clean boundary triangle hugging the perimeter edge!
+        if (!fa) {
+          idxList.push(b, d, e);
+          idxList.push(shellVerts + b, shellVerts + e, shellVerts + d);
+        } else if (!fb) {
+          idxList.push(a, d, e);
+          idxList.push(shellVerts + a, shellVerts + e, shellVerts + d);
+        } else if (!fd) {
+          idxList.push(a, e, b);
+          idxList.push(shellVerts + a, shellVerts + b, shellVerts + e);
+        } else {
+          idxList.push(a, d, b);
+          idxList.push(shellVerts + a, shellVerts + b, shellVerts + d);
+        }
+      }
     }
   }
 
-  // Back shell triangles (CCW facing -Z)
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const a = shellVerts + r * gw + c;
-      const b = a + 1;
-      const d = a + gw;
-      const e = d + 1;
-      indices[iPtr++] = a;
-      indices[iPtr++] = b;
-      indices[iPtr++] = d;
-      indices[iPtr++] = b;
-      indices[iPtr++] = e;
-      indices[iPtr++] = d;
-    }
-  }
-
-  return { positions, normals, texCoords, sides, indices, halfH };
+  return {
+    positions,
+    normals,
+    texCoords,
+    sides,
+    indices: new Uint16Array(idxList),
+  };
 }
 
 function buildMvpAndNormalMatrix(
@@ -763,13 +938,24 @@ export function Studio3DCanvas({
       const state = glStateRef.current;
       const { gl, frontTex, backTex } = state;
 
-      // Rebuild closed 3D silhouette mesh when dimensions change
-      const sig = `${width}x${height}`;
+      // Rebuild closed watertight 3D silhouette mesh when dimensions or silhouette alpha change
+      let alphaHash = 2166136261;
+      const stride = Math.max(1, Math.floor((width * height) / 256));
+      for (let p = 0; p < width * height; p += stride) {
+        alphaHash = Math.imul(alphaHash ^ (renderedRgba[p * 4 + 3] > 64 ? 1 : 0), 16777619);
+      }
+      const sig = `${width}x${height}:${alphaHash >>> 0}`;
       if (meshSignatureRef.current !== sig) {
-        const cols = 64;
-        const rows = 84;
-        const depthField = buildSilhouetteDepthField(renderedRgba, width, height, cols, rows);
-        const mesh = buildClo3DGarmentMesh(cols, rows, width / Math.max(1, height), depthField);
+        const cols = 120;
+        const rows = 156;
+        const mesh = buildWatertightGarmentMesh(
+          renderedRgba,
+          width,
+          height,
+          cols,
+          rows,
+          width / Math.max(1, height)
+        );
 
         gl.bindBuffer(gl.ARRAY_BUFFER, state.posBuf);
         gl.bufferData(gl.ARRAY_BUFFER, mesh.positions, gl.STATIC_DRAW);
@@ -790,13 +976,11 @@ export function Studio3DCanvas({
         meshSignatureRef.current = sig;
       }
 
-      const fCopy = new Uint8Array(renderedRgba.length);
-      fCopy.set(renderedRgba);
+      const fCopy = prepareSeamSafeTextureRgba(renderedRgba, width, height);
       gl.bindTexture(gl.TEXTURE_2D, frontTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, fCopy);
 
-      const bCopy = new Uint8Array(effectiveBackRgba.length);
-      bCopy.set(effectiveBackRgba);
+      const bCopy = prepareSeamSafeTextureRgba(effectiveBackRgba, effectiveBackW, effectiveBackH);
       gl.bindTexture(gl.TEXTURE_2D, backTex);
       gl.texImage2D(
         gl.TEXTURE_2D,

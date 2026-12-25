@@ -32,7 +32,7 @@ import {
   type GarmentLayer,
   type GarmentSubjectMode,
 } from "./studio-phoi-mau-engine";
-import type { DecodedSemanticPartMeta } from "./garment-semantic-parts";
+import type { DecodedSemanticPartMeta, GarmentPatternStyle } from "./garment-semantic-parts";
 
 export const STUDIO_TO_PLT_HANDOFF_KEY = "mimin_studio_to_plt_handoff_v1";
 
@@ -81,6 +81,7 @@ export interface BuildStudioToPltHandoffInput {
   width: number;
   height: number;
   subjectMode: GarmentSubjectMode;
+  patternStyle?: GarmentPatternStyle;
   productCode: string;
   garmentImageDataUrl: string;
   assignments?: Record<string, string>;
@@ -195,6 +196,7 @@ export function buildStudioToPltHandoff(
     width,
     height,
     subjectMode,
+    patternStyle,
     productCode,
     garmentImageDataUrl,
     assignments = {},
@@ -261,8 +263,12 @@ export function buildStudioToPltHandoff(
 
   // Polo turn-down collars occupy significantly more vertical height/area than thin crewnecks
   const looksLikePoloCollar =
-    hasSemanticPlacket ||
-    (collarIdx >= 0 && (collarRelH >= 0.115 || collarAreaRatio >= 0.032));
+    patternStyle === "ao_co_tru" || patternStyle === "bo_co_tru"
+      ? true
+      : patternStyle === "ao_co_tron" || patternStyle === "bo_co_tron"
+        ? false
+        : hasSemanticPlacket ||
+          (collarIdx >= 0 && (collarRelH >= 0.115 || collarAreaRatio >= 0.032));
 
   const collarType = hasZipperHint
     ? "Cổ khóa kéo"
@@ -270,10 +276,15 @@ export function buildStudioToPltHandoff(
       ? "Cổ trụ (Polo)"
       : "Cổ tròn";
 
+  const isSetFromStyle = patternStyle === "bo_co_tru" || patternStyle === "bo_co_tron";
+  const isLowerFromStyle = patternStyle === "quan_le";
+
   const garmentType =
-    subjectMode === "both"
-      ? "Bộ (Áo + Quần)"
-      : subjectMode === "lower"
+    subjectMode === "both" || isSetFromStyle
+      ? collarType === "Cổ tròn"
+        ? "Bộ (Áo cổ tròn + Quần)"
+        : "Bộ (Áo cổ trụ + Quần)"
+      : subjectMode === "lower" || isLowerFromStyle
         ? "Quần"
         : collarType === "Cổ tròn"
           ? "Áo thun cổ tròn"

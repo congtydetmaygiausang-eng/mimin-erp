@@ -24,7 +24,54 @@ export type SemanticPartKey =
   | "shoulder_stripe"
   | "panel"
   | "chest_stripe"
-  | "logo_tag";
+  | "logo_tag"
+  | "pants_body"
+  | "pants_waist"
+  | "pants_stripe";
+
+export type GarmentPatternStyle =
+  | "ao_co_tru"
+  | "ao_co_tron"
+  | "bo_co_tru"
+  | "bo_co_tron"
+  | "quan_le";
+
+export const GARMENT_PATTERN_STYLE_OPTIONS: readonly {
+  key: GarmentPatternStyle;
+  label: string;
+  shortLabel: string;
+  subject: GarmentSubjectMode;
+  desc: string;
+}[] = [
+  {
+    key: "ao_co_tru",
+    label: "Áo Cổ Trụ (Polo)",
+    shortLabel: "Áo Cổ Trụ",
+    subject: "upper",
+    desc: "Tách rõ Bo cổ bẻ, Trụ nút, Bo tay, Dây vai, Mảng phối, Sọc ngực, Logo/Mác cổ",
+  },
+  {
+    key: "ao_co_tron",
+    label: "Áo Cổ Tròn (T-Shirt)",
+    shortLabel: "Áo Cổ Tròn",
+    subject: "upper",
+    desc: "Tách Bo cổ tròn khép kín (không bịa trụ), Bo tay, Dây vai/Raglan, Hình in/Tag khóa gốc",
+  },
+  {
+    key: "bo_co_tru",
+    label: "Bộ Cổ Trụ (Polo + Quần)",
+    shortLabel: "Bộ Cổ Trụ",
+    subject: "both",
+    desc: "Tách riêng hoàn toàn Áo Cổ Trụ và Quần (Thân quần, Lưng thun, Sọc hông quần)",
+  },
+  {
+    key: "bo_co_tron",
+    label: "Bộ Cổ Tròn (Áo tròn + Quần)",
+    shortLabel: "Bộ Cổ Tròn",
+    subject: "both",
+    desc: "Tách riêng hoàn toàn Áo Cổ Tròn và Quần (Thân quần, Lưng thun, Sọc hông quần)",
+  },
+];
 
 export interface SemanticPartSpec {
   key: SemanticPartKey;
@@ -41,7 +88,7 @@ export interface SemanticPartSpec {
 export const SEMANTIC_PART_PALETTE: readonly SemanticPartSpec[] = [
   {
     key: "body",
-    labelVi: "Thân chính (Vải chính)",
+    labelVi: "Thân áo chính (Vải chính)",
     role: "body",
     locked: false,
     rgb: [255, 0, 0],
@@ -55,7 +102,7 @@ export const SEMANTIC_PART_PALETTE: readonly SemanticPartSpec[] = [
     locked: false,
     rgb: [0, 255, 0],
     hex: "#00FF00",
-    minAreaRatio: 0.0025,
+    minAreaRatio: 0.0022,
   },
   {
     key: "cuff",
@@ -64,7 +111,7 @@ export const SEMANTIC_PART_PALETTE: readonly SemanticPartSpec[] = [
     locked: false,
     rgb: [0, 0, 255],
     hex: "#0000FF",
-    minAreaRatio: 0.0018,
+    minAreaRatio: 0.0016,
   },
   {
     key: "placket",
@@ -82,11 +129,11 @@ export const SEMANTIC_PART_PALETTE: readonly SemanticPartSpec[] = [
     locked: false,
     rgb: [255, 0, 255],
     hex: "#FF00FF",
-    minAreaRatio: 0.0018,
+    minAreaRatio: 0.0016,
   },
   {
     key: "panel",
-    labelVi: "Mảng phối vai / tay (AI)",
+    labelVi: "Mảng phối vai / tay / đô (AI)",
     role: "trim",
     locked: false,
     rgb: [0, 255, 255],
@@ -100,18 +147,94 @@ export const SEMANTIC_PART_PALETTE: readonly SemanticPartSpec[] = [
     locked: false,
     rgb: [255, 128, 0],
     hex: "#FF8000",
-    minAreaRatio: 0.002,
+    minAreaRatio: 0.0018,
   },
   {
     key: "logo_tag",
-    labelVi: "Logo / Mạc cổ / Nút (Khóa giữ gốc)",
+    labelVi: "Logo / Hình in / Mạc cổ / Nút (Khóa gốc)",
     role: "logo",
     locked: true,
     rgb: [128, 0, 255],
     hex: "#8000FF",
-    minAreaRatio: 0.0005,
+    minAreaRatio: 0.0004,
+  },
+  {
+    key: "pants_body",
+    labelVi: "Thân quần chính (Vải quần)",
+    role: "trim",
+    locked: false,
+    rgb: [0, 128, 255],
+    hex: "#0080FF",
+    minAreaRatio: 0.015,
+  },
+  {
+    key: "pants_waist",
+    labelVi: "Lưng thun / Dây rút quần (AI)",
+    role: "trim",
+    locked: false,
+    rgb: [128, 255, 0],
+    hex: "#80FF00",
+    minAreaRatio: 0.0022,
+  },
+  {
+    key: "pants_stripe",
+    labelVi: "Sọc hông / Viền lai quần (AI)",
+    role: "stripe",
+    locked: false,
+    rgb: [255, 0, 128],
+    hex: "#FF0080",
+    minAreaRatio: 0.0018,
   },
 ];
+
+export function normalizePatternStyle(
+  rawStyle: unknown,
+  subject: GarmentSubjectMode = "upper"
+): GarmentPatternStyle {
+  if (
+    rawStyle === "ao_co_tru" ||
+    rawStyle === "ao_co_tron" ||
+    rawStyle === "bo_co_tru" ||
+    rawStyle === "bo_co_tron" ||
+    rawStyle === "quan_le"
+  ) {
+    return rawStyle;
+  }
+  if (subject === "lower") return "quan_le";
+  if (subject === "both") return "bo_co_tron";
+  return "ao_co_tru";
+}
+
+function getAllowedPartIndicesForStyle(style: GarmentPatternStyle): Set<number> {
+  const keys = new Set<SemanticPartKey>();
+  if (style === "quan_le") {
+    keys.add("pants_body");
+    keys.add("pants_waist");
+    keys.add("pants_stripe");
+    keys.add("logo_tag");
+  } else {
+    keys.add("body");
+    keys.add("collar");
+    keys.add("cuff");
+    keys.add("shoulder_stripe");
+    keys.add("panel");
+    keys.add("chest_stripe");
+    keys.add("logo_tag");
+    if (style === "ao_co_tru" || style === "bo_co_tru") {
+      keys.add("placket");
+    }
+    if (style === "bo_co_tru" || style === "bo_co_tron") {
+      keys.add("pants_body");
+      keys.add("pants_waist");
+      keys.add("pants_stripe");
+    }
+  }
+  const set = new Set<number>();
+  SEMANTIC_PART_PALETTE.forEach((p, idx) => {
+    if (keys.has(p.key)) set.add(idx);
+  });
+  return set;
+}
 
 export interface SegmentGarmentPartsResponse {
   ok: boolean;
@@ -140,28 +263,69 @@ export interface DecodeSemanticPartsResult {
   alignmentOffsetPx: { dx: number; dy: number };
 }
 
-export function buildSemanticPartsPrompt(subject: GarmentSubjectMode): string {
-  const subjectText =
-    subject === "lower"
-      ? "pants/shorts"
-      : subject === "both"
-        ? "matching shirt and pants set"
-        : "shirt/polo/t-shirt";
+export function buildSemanticPartsPrompt(
+  subject: GarmentSubjectMode,
+  rawPatternStyle?: GarmentPatternStyle
+): string {
+  const patternStyle = normalizePatternStyle(rawPatternStyle, subject);
+  const isSet = patternStyle === "bo_co_tru" || patternStyle === "bo_co_tron";
+  const isPolo = patternStyle === "ao_co_tru" || patternStyle === "bo_co_tru";
+  const isLowerOnly = patternStyle === "quan_le";
+
+  const garmentTitle =
+    patternStyle === "ao_co_tru"
+      ? "POLO SHIRT WITH COLLAR & FRONT BUTTON PLACKET (Áo cổ trụ)"
+      : patternStyle === "ao_co_tron"
+        ? "CREWNECK T-SHIRT (Áo cổ tròn — NO polo collar, NO front placket)"
+        : patternStyle === "bo_co_tru"
+          ? "TWO-PIECE MATCHING SET: POLO SHIRT WITH COLLAR + SHORTS/PANTS (Bộ cổ trụ)"
+          : patternStyle === "bo_co_tron"
+            ? "TWO-PIECE MATCHING SET: CREWNECK T-SHIRT + SHORTS/PANTS (Bộ cổ tròn)"
+            : "SINGLE SHORTS/PANTS (Quần lẻ)";
+
+  const paletteLines: string[] = [];
+  if (!isLowerOnly) {
+    paletteLines.push(
+      "- #FF0000 (Pure Red): SHIRT main primary fabric body & sleeves (when same base color as torso). STOP strictly at shirt hem and neckline.",
+      isPolo
+        ? "- #00FF00 (Pure Green): POLO TURN-DOWN COLLAR LEAF & NECKBAND ONLY — follow exact stitched collar seam cleanly, NEVER bleed down into the placket or chest."
+        : "- #00FF00 (Pure Green): CREWNECK RIB COLLAR BAND ONLY — narrow circular rib ring hugging the neck opening, strictly separated from shoulder & torso, DO NOT paint chest or inner neck hole.",
+      isPolo
+        ? "- #FFFF00 (Pure Yellow): POLO FRONT BUTTON PLACKET STRIP ONLY — narrow vertical button strip descending straight from under the collar leaf; keep edges razor vertical with ZERO bleed onto the torso."
+        : "- STRICTLY NO #FFFF00 PLACKET: This is a crewneck shirt without a button placket.",
+      "- #0000FF (Pure Blue): SLEEVE CUFF RIB BANDS ONLY (narrow rib trim at the left & right sleeve openings; never spill into sleeve body).",
+      "- #FF00FF (Pure Magenta): SHOULDER TAPE / RAGLAN SHOULDER STRIPES running smoothly from the neckline down the top of shoulder/sleeve.",
+      "- #00FFFF (Pure Cyan): CONTRASTING UPPER YOKE / RAGLAN PANEL / CONTRAST SLEEVES only where fabric color/panel differs clearly from main torso.",
+      "- #FF8000 (Pure Orange): HORIZONTAL CHEST STRIPES / PIPING BANDS across the torso (exact sharp stripe edges, never flood background or chest folds).",
+      "- #8000FF (Pure Violet): ALL LOCKED PRINTS & HARDWARE — chest graphic prints, embossed/tonal chest typography, chest emblem/logo, woven inner neck size tag, hanging cardboard price tag + lanyard string, and placket buttons. Paint the FULL bounding shape of prints & hangtags cleanly in #8000FF so recoloring the shirt body never stains logos or hangtags."
+    );
+  } else {
+    paletteLines.push(
+      "- #0080FF (Azure Blue): PANTS/SHORTS main primary fabric body.",
+      "- #80FF00 (Lime Green): Elastic waistband & drawstring area at the top of pants.",
+      "- #FF0080 (Hot Rose): Side seam stripes / piping / bottom hem trim on the pants legs.",
+      "- #8000FF (Pure Violet): Printed/embroidered pants logos, woven tags, and hangtags."
+    );
+  }
+
+  if (isSet) {
+    paletteLines.push(
+      "PANTS SEPARATION (CRITICAL FOR TWO-PIECE SET — NEVER MERGE SHIRT AND PANTS):",
+      "- #0080FF (Azure Blue): PANTS/SHORTS main body ONLY (strictly below the shirt hem — NEVER paint shirt pixels in #0080FF).",
+      "- #80FF00 (Lime Green): PANTS elastic waistband / drawstring trim.",
+      "- #FF0080 (Hot Rose): PANTS side-seam stripes / side trim / leg cuffs."
+    );
+  }
 
   return [
-    `Convert this ${subjectText} photograph into a PIXEL-ALIGNED FLAT SEMANTIC SEGMENTATION MASK for apparel pattern-making.`,
-    "CRITICAL GEOMETRY LOCK: Keep the exact same image framing, garment silhouette, scale, and pixel coordinates as the input photo — zero rotation, zero shift, zero zoom, zero crop, zero added or missing parts.",
-    "RENDERING STYLE: Paint each garment part with ONE 100% FLAT SOLID UNSHADED COLOR from the exact hex palette below. Zero gradients, zero fabric texture, zero shadows, zero highlights, crisp razor-sharp boundaries between parts, and keep the outer background 100% transparent (alpha = 0) or pure black #000000.",
-    "EXACT COLOR PALETTE BY GARMENT PART:",
-    "- #FF0000 (Pure Red): Main primary garment body (and sleeves ONLY if they are the same fabric/color as the main body).",
-    "- #00FF00 (Pure Green): Collar rib / polo turn-down collar / crewneck rib band (separate cleanly from the placket below).",
-    "- #0000FF (Pure Blue): Sleeve cuffs / bottom sleeve rib bands (left and right cuffs only).",
-    "- #FFFF00 (Pure Yellow): Front polo button placket strip or front zipper strip running vertically down from the collar.",
-    "- #FF00FF (Pure Magenta): Shoulder tape / shoulder seam stripes running from neck along the top of the shoulder/sleeve.",
-    "- #00FFFF (Pure Cyan): Large contrasting color-block yoke, upper chest panel, or contrasting color-block sleeves (different fabric color from the main torso).",
-    "- #FF8000 (Pure Orange): Horizontal chest stripes, decorative chest bands, or piping lines across the torso.",
-    "- #8000FF (Pure Violet): Printed or embroidered logos, brand text, woven neck size label inside the collar, hangtags, and placket buttons.",
-    "Only paint parts that genuinely exist on the input garment. Do NOT draw boxes or rectangles — follow exact curved garment seams cleanly.",
+    `Convert this ${garmentTitle} photograph into a PIXEL-ALIGNED FLAT SEMANTIC SEGMENTATION MASK for factory apparel CAD patterns.`,
+    "CRITICAL GEOMETRY & ZERO-OVERFLOW LOCK:",
+    "1) Keep the exact same framing, aspect ratio, silhouette outline, and pixel coordinates — ZERO shift, ZERO rotation, ZERO crop, ZERO invented parts.",
+    "2) EVERY garment part MUST use ONE 100% FLAT UNSHADED SOLID COLOR from the exact hex list below with 1-pixel razor-sharp hard boundaries (NO anti-aliased blending between adjacent part colors, NO gradients, NO shadows, NO wrinkles).",
+    "3) NEVER cross seam lines or bleed into neighboring parts: collars stay strictly inside stitched collar rib, cuffs strictly inside sleeve rib, stripes strictly inside stripes, and shirt vs pants stay strictly separated.",
+    "4) Background outside the garment silhouette MUST stay 100% transparent (alpha = 0) or pure #000000.",
+    "EXACT COLOR PALETTE:",
+    ...paletteLines,
   ].join(" ");
 }
 
@@ -169,32 +333,41 @@ function classifyMaskPixelToPartIndex(
   r: number,
   g: number,
   b: number,
-  a: number
+  a: number,
+  allowedIndices?: Set<number>
 ): number {
-  if (a < 32) return -1;
-  // Pure black / very dark background outside garment mask
+  if (a < 48) return -1;
   const maxCh = Math.max(r, g, b);
   const minCh = Math.min(r, g, b);
-  if (maxCh < 45) return -1;
-  // Near-white or low-saturation anti-aliased fringe outside mask
-  if (maxCh - minCh < 32 && maxCh > 200) return -1;
+  if (maxCh < 48) return -1;
+  // Reject near-white or grey anti-aliased seam fringes
+  if (maxCh - minCh < 38 && maxCh > 185) return -1;
 
   let bestIdx = -1;
   let bestDistSq = Infinity;
+  let secondDistSq = Infinity;
+
   for (let p = 0; p < SEMANTIC_PART_PALETTE.length; p++) {
+    if (allowedIndices && !allowedIndices.has(p)) continue;
     const [pr, pg, pb] = SEMANTIC_PART_PALETTE[p].rgb;
     const dr = r - pr;
     const dg = g - pg;
     const db = b - pb;
     const distSq = dr * dr + dg * dg + db * db;
     if (distSq < bestDistSq) {
+      secondDistSq = bestDistSq;
       bestDistSq = distSq;
       bestIdx = p;
+    } else if (distSq < secondDistSq) {
+      secondDistSq = distSq;
     }
   }
 
-  // Reject colors wildly far from every palette entry (e.g. grey noise)
-  if (bestDistSq > 165 * 165) return -1;
+  // Strictly reject anti-aliased multi-color blends along seams (e.g. Red+Green becoming muddy olive yellow)
+  if (bestDistSq > 112 * 112) return -1;
+  if (bestDistSq > 45 * 45 && Math.sqrt(secondDistSq) - Math.sqrt(bestDistSq) < 18) {
+    return -1;
+  }
   return bestIdx;
 }
 
@@ -275,10 +448,14 @@ export function decodeAndAlignSemanticPartMap(
   maskRgba: Uint8ClampedArray,
   maskWidth: number,
   maskHeight: number,
-  subjectMode: GarmentSubjectMode = "upper"
+  subjectMode: GarmentSubjectMode = "upper",
+  rawPatternStyle?: GarmentPatternStyle
 ): DecodeSemanticPartsResult {
   const count = width * height;
   const partMap = new Int8Array(count).fill(-1);
+  const patternStyle = normalizePatternStyle(rawPatternStyle, subjectMode);
+  const allowedIndices = getAllowedPartIndicesForStyle(patternStyle);
+  const isSetStyle = patternStyle === "bo_co_tru" || patternStyle === "bo_co_tron";
 
   const srcBox = computeFgBBox(fgMask, width, height);
   const maskBox = computeMaskColoredBBox(maskRgba, maskWidth, maskHeight);
@@ -297,7 +474,7 @@ export function decodeAndAlignSemanticPartMap(
   const maskCenterScaledX = (((maskBox.minX + maskBox.maxX) / 2) / Math.max(1, maskWidth)) * width;
   const maskCenterScaledY = (((maskBox.minY + maskBox.maxY) / 2) / Math.max(1, maskHeight)) * height;
 
-  // 1. Pre-classify mask grid once and sample with bounding-box alignment
+  // 1. Pre-classify mask grid once (rejecting blended edge halos & disallowed parts for chosen style)
   const maskPartGrid = new Int8Array(maskWidth * maskHeight);
   for (let i = 0; i < maskWidth * maskHeight; i++) {
     const o = i * 4;
@@ -305,7 +482,8 @@ export function decodeAndAlignSemanticPartMap(
       maskRgba[o],
       maskRgba[o + 1],
       maskRgba[o + 2],
-      maskRgba[o + 3]
+      maskRgba[o + 3],
+      allowedIndices
     );
   }
 
@@ -475,10 +653,10 @@ export function decodeAndAlignSemanticPartMap(
     }
   }
 
-  // 5. CIELAB Color-Boundary Edge-Snap (radius = 12px) strictly between contrasting-color parts
-  // Collect candidate boundary-band pixels & which contrasting neighbor part they border
-  const SNAP_RADIUS = 12;
-  const CONTRAST_DELTA_E = 15;
+  // 5. Tight CIELAB Color-Boundary Edge-Snap (radius = 5px) strictly between clearly contrasting fabric colors
+  // Tighter snap avoids dark crease/shadow folds pulling trims or panels outward ("không cắt thừa")
+  const SNAP_RADIUS = 5;
+  const CONTRAST_DELTA_E = 18;
   const distToBoundary = new Int8Array(count).fill(-1);
   const borderAltPart = new Int8Array(count).fill(-1);
   head = 0;
@@ -548,9 +726,102 @@ export function decodeAndAlignSemanticPartMap(
     const pxLab: [number, number, number] = [labBuf[lo], labBuf[lo + 1], labBuf[lo + 2]];
     const dSelf = deltaE76(pxLab, partLabs[p]);
     const dAlt = deltaE76(pxLab, partLabs[alt]);
-    // Snap pixel to the contrasting neighbor part if its real fabric color is clearly closer
-    if (dAlt + 3.0 < dSelf) {
+    // Require strong unmistakable match so shadow creases inside body never expand contrasting panels
+    if (dAlt + 6.0 < dSelf && dAlt < dSelf * 0.72) {
       snapped[i] = alt;
+    }
+  }
+
+  // 5.5. Anatomical Zone Guardrails per Garment Pattern Style ("phân biệt rõ & không cắt thừa")
+  // Strips stray collar/placket pixels outside their anatomical zones and keeps shirt vs pants cleanly separated in Sets
+  const partIdxByKey = new Map<SemanticPartKey, number>();
+  SEMANTIC_PART_PALETTE.forEach((spec, idx) => partIdxByKey.set(spec.key, idx));
+  const collarIdxP = partIdxByKey.get("collar") ?? -1;
+  const placketIdxP = partIdxByKey.get("placket") ?? -1;
+  const pantsBodyIdxP = partIdxByKey.get("pants_body") ?? -1;
+  const pantsWaistIdxP = partIdxByKey.get("pants_waist") ?? -1;
+  const pantsStripeIdxP = partIdxByKey.get("pants_stripe") ?? -1;
+  const shirtBodyIdxP = partIdxByKey.get("body") ?? 0;
+
+  let splitY = Math.round(srcBox.minY + srcH * 0.56);
+  if (isSetStyle) {
+    // Detect horizontal transition row where pants pixels overtake upper shirt pixels
+    let bestSplitY = splitY;
+    let bestScore = -1;
+    for (let y = Math.floor(srcBox.minY + srcH * 0.40); y <= Math.floor(srcBox.minY + srcH * 0.68); y++) {
+      const rowOff = y * width;
+      let upperCnt = 0;
+      let pantsCnt = 0;
+      for (let x = srcBox.minX; x <= srcBox.maxX; x++) {
+        const p = snapped[rowOff + x];
+        if (p === shirtBodyIdxP) upperCnt++;
+        else if (p === pantsBodyIdxP || p === pantsWaistIdxP || p === pantsStripeIdxP) pantsCnt++;
+      }
+      if (pantsCnt > upperCnt && bestScore < 0) {
+        bestSplitY = y;
+        bestScore = pantsCnt;
+        break;
+      }
+    }
+    splitY = bestSplitY;
+  }
+
+  let cleanedZoneOverflow = false;
+  const collarMaxYNorm = isSetStyle ? 0.21 : 0.34;
+  const placketMaxYNorm = isSetStyle ? 0.33 : 0.50;
+  for (let y = srcBox.minY; y <= srcBox.maxY; y++) {
+    const rowOff = y * width;
+    const yNorm = (y - srcBox.minY) / srcH;
+    for (let x = srcBox.minX; x <= srcBox.maxX; x++) {
+      const idx = rowOff + x;
+      const p = snapped[idx];
+      if (p < 0) continue;
+      const xNorm = (x - srcBox.minX) / srcW;
+      const xCenterDist = Math.abs(xNorm - 0.5);
+
+      if (p === collarIdxP && (yNorm > collarMaxYNorm || xCenterDist > 0.25)) {
+        snapped[idx] = -1;
+        cleanedZoneOverflow = true;
+      } else if (
+        p === placketIdxP &&
+        (yNorm > placketMaxYNorm || xCenterDist > 0.13)
+      ) {
+        snapped[idx] = -1;
+        cleanedZoneOverflow = true;
+      } else if (isSetStyle) {
+        const isPantsPart = p === pantsBodyIdxP || p === pantsWaistIdxP || p === pantsStripeIdxP;
+        if (isPantsPart && y < splitY - 6) {
+          snapped[idx] = -1;
+          cleanedZoneOverflow = true;
+        } else if (!isPantsPart && p !== partIdxByKey.get("logo_tag") && y > splitY + 8) {
+          snapped[idx] = -1;
+          cleanedZoneOverflow = true;
+        }
+      }
+    }
+  }
+
+  if (cleanedZoneOverflow) {
+    head = 0;
+    tail = 0;
+    for (let i = 0; i < count; i++) {
+      if (fgMask[i] >= 40 && snapped[i] >= 0) queue[tail++] = i;
+    }
+    while (head < tail) {
+      const curr = queue[head++];
+      const p = snapped[curr];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dx4[d];
+        const ny = cy + dy4[d];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const nIdx = ny * width + nx;
+        if (fgMask[nIdx] >= 40 && snapped[nIdx] < 0) {
+          snapped[nIdx] = p;
+          queue[tail++] = nIdx;
+        }
+      }
     }
   }
 
@@ -741,7 +1012,7 @@ export function decodeAndAlignSemanticPartMap(
     }
   }
 
-  // If body (index 0) was somehow absent, promote the largest part to body
+  // If shirt body (index 0) was somehow absent (e.g. Pants-only), promote the largest valid part to layer index 0
   let bodyPartIdx = 0;
   if (finalCounts[0] === 0) {
     for (let p = 1; p < partCount; p++) {
@@ -772,20 +1043,21 @@ export function decodeAndAlignSemanticPartMap(
       finalSumB[p] / n,
     ];
     const [pr, pg, pb] = labToRgb(avgLab[0], avgLab[1], avgLab[2]);
-    const isBodyLayer = li === 0;
-    const layerId = isBodyLayer ? "layer-body" : `layer-ai-${spec.key}`;
-    const bodyLabel =
-      subjectMode === "lower"
+    const isPrimaryLayer = li === 0;
+    const isBodyLayer = spec.key === "body";
+    const layerId = isPrimaryLayer ? "layer-body" : `layer-ai-${spec.key}`;
+    const primaryLabel =
+      patternStyle === "quan_le"
         ? "Quần (Vải chính)"
-        : subjectMode === "both"
-          ? "Thân & Quần chính (Vải chính)"
+        : isSetStyle
+          ? "Thân áo chính (Vải áo)"
           : "Thân chính (Vải chính)";
 
     layers.push({
       id: layerId,
-      name: isBodyLayer ? bodyLabel : spec.labelVi,
-      role: isBodyLayer ? "body" : spec.role,
-      locked: isBodyLayer ? false : spec.locked,
+      name: isPrimaryLayer ? primaryLabel : spec.labelVi,
+      role: isPrimaryLayer ? "body" : spec.role,
+      locked: isPrimaryLayer ? false : spec.locked,
       visible: true,
       previewColor: rgbToHex(pr, pg, pb),
       originalLab: avgLab,
@@ -806,7 +1078,7 @@ export function decodeAndAlignSemanticPartMap(
       meanRgb: [pr, pg, pb],
     });
 
-    appliedPartKeys.push(isBodyLayer ? "body" : spec.key);
+    appliedPartKeys.push(isPrimaryLayer && isBodyLayer ? "body" : spec.key);
   }
 
   const layerMap = new Int16Array(count).fill(-1);
