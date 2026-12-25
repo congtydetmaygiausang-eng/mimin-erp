@@ -73,6 +73,17 @@ import {
   shouldRequestTransparentBackground,
   stripImageDataUrl,
 } from "./garment-straighten";
+import {
+  SEMANTIC_PART_PALETTE,
+  buildSemanticPartsPrompt,
+  decodeAndAlignSemanticPartMap,
+} from "./garment-semantic-parts";
+import {
+  buildPltAnalysisFromStudioHandoff,
+  buildStudioToPltHandoff,
+  rankMasterPatterns,
+} from "./studio-to-plt-bridge";
+import type { PltPatternTemplate, PltPiece } from "./plt-pattern-engine";
 
 function makeSolidBuffer(width: number, height: number, rgb: [number, number, number]): Uint8ClampedArray {
   const buf = new Uint8ClampedArray(width * height * 4);
@@ -2838,4 +2849,229 @@ test("autoDetectGarmentLayers unlocks TPJ-350 wide horizontal navy chest stripes
   assert.ok(neckTagLid > 0, "Inner neck label must be separated");
   assert.equal(layers[neckTagLid].role, "logo", "Small inner neck label must stay in Logo / Mạc cổ");
   assert.equal(layers[neckTagLid].locked, true, "Small inner neck label must remain auto-locked");
+});
+
+test("Phase 1: buildSemanticPartsPrompt includes all 8 exact hex codes and decodeAndAlignSemanticPartMap aligns shifted OpenAI mask & snaps contrasting seams", () => {
+  const prompt = buildSemanticPartsPrompt("upper");
+  for (const spec of SEMANTIC_PART_PALETTE) {
+    assert.ok(prompt.includes(spec.hex), `Prompt must include palette color ${spec.hex} for ${spec.key}`);
+  }
+
+  // Synthetic M002 Polo: 5 same-color BLACK parts (body, collar, placket, shoulder stripe, cuffs)
+  // + CREAM upper yoke & sleeves + chest stripes + small dark neck label
+  const width = 180;
+  const height = 200;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const fgMask = new Uint8Array(width * height);
+
+  const setFgRect = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+    paintRect(rgba, width, x0, y0, x1, y1, rgb);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) fgMask[y * width + x] = 255;
+    }
+  };
+
+  // Main black lower torso (y: 80..186, x: 42..138)
+  setFgRect(42, 80, 138, 186, [22, 24, 28]);
+  // Cream upper yoke (y: 22..80, x: 42..138) + cream sleeves (x: 16..42 & 138..164, y: 30..92)
+  setFgRect(42, 22, 138, 80, [238, 228, 208]);
+  setFgRect(16, 30, 42, 92, [238, 228, 208]);
+  setFgRect(138, 30, 164, 92, [238, 228, 208]);
+  // Black polo collar (x: 68..112, y: 14..38)
+  setFgRect(68, 14, 112, 38, [20, 22, 26]);
+  // Black placket (x: 84..96, y: 38..84)
+  setFgRect(84, 38, 96, 84, [20, 22, 26]);
+  // Black shoulder stripes on top of sleeves
+  setFgRect(16, 30, 42, 38, [20, 22, 26]);
+  setFgRect(138, 30, 164, 38, [20, 22, 26]);
+  // Black cuffs at bottom of sleeves
+  setFgRect(16, 84, 42, 92, [20, 22, 26]);
+  setFgRect(138, 84, 164, 92, [20, 22, 26]);
+  // Horizontal navy/black chest stripe across cream/black border
+  setFgRect(42, 68, 84, 74, [22, 24, 28]);
+  setFgRect(96, 68, 138, 74, [22, 24, 28]);
+  // Small neck label inside collar
+  setFgRect(85, 22, 95, 28, [45, 48, 56]);
+
+  // Simulate an OpenAI mask shifted by (+4px, +3px) AND with collar bleeding 3px too far into cream yoke
+  const maskRgba = new Uint8ClampedArray(width * height * 4);
+  const paintShifted = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+    const sx0 = Math.max(0, Math.min(width, x0 + 4));
+    const sy0 = Math.max(0, Math.min(height, y0 + 3));
+    const sx1 = Math.max(0, Math.min(width, x1 + 4));
+    const sy1 = Math.max(0, Math.min(height, y1 + 3));
+    paintRect(maskRgba, width, sx0, sy0, sx1, sy1, rgb);
+  };
+
+  paintShifted(42, 80, 138, 186, [255, 0, 0]); // body
+  paintShifted(42, 22, 138, 80, [0, 255, 255]); // cream panel
+  paintShifted(16, 30, 42, 92, [0, 255, 255]); // left cream sleeve
+  paintShifted(138, 30, 164, 92, [0, 255, 255]); // right cream sleeve
+  // Collar deliberately bleeds 3px right into cream chest (x: 68..115) — CIELAB edge-snap must clean it!
+  paintShifted(68, 14, 115, 38, [0, 255, 0]); // collar
+  paintShifted(84, 38, 96, 84, [255, 255, 0]); // placket
+  paintShifted(16, 30, 42, 38, [255, 0, 255]); // left shoulder stripe
+  paintShifted(138, 30, 164, 38, [255, 0, 255]); // right shoulder stripe
+  paintShifted(16, 84, 42, 92, [0, 0, 255]); // left cuff
+  paintShifted(138, 84, 164, 92, [0, 0, 255]); // right cuff
+  paintShifted(42, 68, 84, 74, [255, 128, 0]); // chest stripe left
+  paintShifted(96, 68, 138, 74, [255, 128, 0]); // chest stripe right
+  paintShifted(85, 22, 95, 28, [128, 0, 255]); // neck label
+
+  const decoded = decodeAndAlignSemanticPartMap(
+    rgba,
+    fgMask,
+    width,
+    height,
+    maskRgba,
+    width,
+    height,
+    "upper"
+  );
+
+  assert.ok(decoded.appliedPartKeys.includes("body"));
+  assert.ok(decoded.appliedPartKeys.includes("collar"));
+  assert.ok(decoded.appliedPartKeys.includes("placket"));
+  assert.ok(decoded.appliedPartKeys.includes("panel"));
+  assert.ok(decoded.appliedPartKeys.includes("shoulder_stripe"));
+  assert.ok(decoded.appliedPartKeys.includes("cuff"));
+  assert.ok(decoded.appliedPartKeys.includes("chest_stripe"));
+  assert.ok(decoded.appliedPartKeys.includes("logo_tag"));
+
+  const collarLayerIdx = decoded.layers.findIndex((l) => l.id === "layer-ai-collar");
+  const placketLayerIdx = decoded.layers.findIndex((l) => l.id === "layer-ai-placket");
+  const panelLayerIdx = decoded.layers.findIndex((l) => l.id === "layer-ai-panel");
+  const logoLayerIdx = decoded.layers.findIndex((l) => l.id === "layer-ai-logo_tag");
+
+  assert.ok(collarLayerIdx > 0 && placketLayerIdx > 0 && panelLayerIdx > 0 && logoLayerIdx > 0);
+  assert.equal(decoded.layers[logoLayerIdx].locked, true, "Logo/neck label must remain locked");
+  assert.equal(decoded.layerMap[26 * width + 76], collarLayerIdx, "Black collar must map to Bo cổ");
+  assert.equal(decoded.layerMap[55 * width + 90], placketLayerIdx, "Black placket must stay separated from black collar/body");
+  assert.equal(
+    decoded.layerMap[30 * width + 113],
+    panelLayerIdx,
+    "CIELAB edge-snap must snap the 3px collar bleed back to the cream panel!"
+  );
+
+  // Phase 2: Bridge the decoded M002 Polo directly to .PLT master pattern selection
+  const handoff = buildStudioToPltHandoff({
+    layers: decoded.layers,
+    layerMap: decoded.layerMap,
+    fgMask,
+    width,
+    height,
+    subjectMode: "upper",
+    productCode: "M002",
+    garmentImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+    assignments: {
+      "layer-body": "VAI-13",
+      "layer-ai-panel": "VAI-03",
+    },
+    fabricLookup: (code) =>
+      code === "VAI-13"
+        ? { maVT: "VAI-13", maMoi: "VAI-13", tenChuan: "ĐEN CM", hex: "#18181B" }
+        : code === "VAI-03"
+          ? { maVT: "VAI-03", maMoi: "VAI-03", tenChuan: "KEM 029", hex: "#EAE0CC" }
+          : undefined,
+    semanticPartsMeta: decoded.partsMeta,
+  });
+
+  assert.equal(handoff.features.collarType, "Cổ trụ (Polo)");
+  assert.equal(handoff.features.hasColorBlockTorso, true);
+  assert.equal(handoff.features.hasContrastSleeve, true);
+  assert.equal(handoff.recommendedMasterId, "along-05-ao", "M002 color-block polo must recommend ALONG-05 #1");
+  assert.equal(handoff.rankedMasters[0].patternId, "along-05-ao");
+  assert.equal(handoff.fabricSkuByGroup.chinh, "VAI-13");
+  assert.equal(handoff.fabricSkuByGroup.phoi1, "VAI-03");
+  assert.ok(
+    handoff.anatomicalCut && handoff.anatomicalCut.fromTopPct >= 30 && handoff.anatomicalCut.fromTopPct <= 46,
+    `Expected yoke cut near ~38%, got ${handoff.anatomicalCut?.fromTopPct}`
+  );
+
+  // Verify buildPltAnalysisFromStudioHandoff generates +0.7cm cut on whole-body BO-TRU-TMDT-AO
+  // and skips duplicate cutting on pre-spliced ALONG-05
+  const samplePiece: PltPiece = {
+    id: "p-front",
+    pieceName: "THAN TRUOC",
+    size: "XL",
+    bundleCode: "B1",
+    category: "than_truoc",
+    defaultGroup: "chinh",
+    polygon: [
+      { x: 0, y: 0 },
+      { x: 28000, y: 0 },
+      { x: 28000, y: 20000 },
+      { x: 0, y: 20000 },
+    ],
+    internals: [],
+    widthUnits: 28000,
+    heightUnits: 20000,
+    widthCm: 70,
+    heightCm: 50,
+    areaCm2: 3500,
+    perimeterCm: 240,
+    notchCount: 0,
+    markerX: 0,
+    markerY: 0,
+  };
+  const mockTemplates: PltPatternTemplate[] = [
+    {
+      pieceName: "THAN TRUOC",
+      category: "than_truoc",
+      defaultGroup: "chinh",
+      defaultMultiplier: 1,
+      sizes: ["XL"],
+      piecesBySize: { XL: samplePiece },
+      samplePiece,
+    },
+    {
+      pieceName: "TAY AO",
+      category: "tay",
+      defaultGroup: "chinh",
+      defaultMultiplier: 2,
+      sizes: ["XL"],
+      piecesBySize: { XL: { ...samplePiece, id: "p-sleeve", pieceName: "TAY AO", category: "tay" } },
+      samplePiece: { ...samplePiece, id: "p-sleeve", pieceName: "TAY AO", category: "tay" },
+    },
+  ];
+
+  const analysisBase = buildPltAnalysisFromStudioHandoff(handoff, mockTemplates, [], "bo-tru-tmdt-ao");
+  assert.equal(analysisBase.suggestedSpliceRules.length, 1, "Whole-body base must get automatic +0.7cm cut rule");
+  assert.equal(analysisBase.suggestedSpliceRules[0].seamAllowanceCm, 0.7);
+  assert.equal(
+    analysisBase.assignments.find((a) => a.pieceName === "TAY AO")?.group,
+    "phoi1",
+    "Contrasting cream sleeve must auto-assign to phoi1"
+  );
+
+  const analysisPreSpliced = buildPltAnalysisFromStudioHandoff(handoff, mockTemplates, [], "along-05-ao");
+  assert.equal(
+    analysisPreSpliced.suggestedSpliceRules.length,
+    0,
+    "Pre-spliced ALONG-05 master must not receive duplicate torso cut rules"
+  );
+});
+
+test("Phase 2: rankMasterPatterns ranks Crewneck Tee and Full Set patterns accurately", () => {
+  const teeRanked = rankMasterPatterns({
+    garmentType: "Áo thun cổ tròn",
+    collarType: "Cổ tròn",
+    hasColorBlockTorso: true,
+  });
+  assert.equal(teeRanked[0].patternId, "bo-tron-mau-ao");
+  assert.equal(teeRanked.length, 3);
+
+  const setRanked = rankMasterPatterns({
+    garmentType: "Bộ (Áo + Quần)",
+    collarType: "Cổ trụ (Polo)",
+    hasSidePanelSplice: false,
+  });
+  assert.equal(setRanked[0].patternId, "bo-tru-tmdt-bo");
+
+  const sideSetRanked = rankMasterPatterns({
+    garmentType: "Bộ (Áo + Quần)",
+    collarType: "Cổ trụ (Polo)",
+    hasSidePanelSplice: true,
+  });
+  assert.equal(sideSetRanked[0].patternId, "tina-11-bo");
 });
