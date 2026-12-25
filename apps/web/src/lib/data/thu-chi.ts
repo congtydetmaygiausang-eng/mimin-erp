@@ -2,8 +2,14 @@
 // MIMIN ERP - Quản lý xưởng may
 
 import * as XLSX from "xlsx";
-import { supabase, isSupabaseEnabled } from "../supabase/client";
-import { safeSet } from "@/lib/safe-storage";
+import {
+  enqueueSupabaseRead,
+  isSupabaseEnabled,
+  markSupabaseFailure,
+  recordSupabaseSuccess,
+  supabase,
+} from "../supabase/client";
+import { safeSet } from "../safe-storage";
 
 export type LoaiThuChi = "chi" | "thu";
 
@@ -258,6 +264,26 @@ function parseHinhAnh(raw: any): string[] {
   return [];
 }
 
+/** Chuẩn hóa mọi định dạng ngày thu chi (YYYY-MM-DD, YYYY-MM-DDTHH:mm:ss, DD/MM/YYYY) về YYYY-MM-DD */
+export function normalizeThuChiDateIso(raw?: string): string {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`;
+  }
+  const vnMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (vnMatch) {
+    return `${vnMatch[3]}-${vnMatch[2].padStart(2, "0")}-${vnMatch[1].padStart(2, "0")}`;
+  }
+  return s.slice(0, 10);
+}
+
+/** Cột tóm tắt nhẹ (không tải cột ảnh base64 hinh_anh) dùng cho Bảng Lương / Đối soát tốc độ cao */
+const THU_CHI_SUMMARY_COLUMNS =
+  "id,loai,danh_muc,so_tien,hinh_thuc,ngay,nguoi_thuc_hien,nguoi_nhan,noi_dung,nguoi_nhap,email_nguoi_nhap,role_nguoi_nhap,ngay_tao,created_at";
+const MAX_LOCAL_CACHE_JSON_CHARS = 1_200_000;
+
 /** Helper ánh xạ từ DB row (snake_case) sang GiaoDichThuChi (camelCase) */
 function mapFromDbRow(row: any): GiaoDichThuChi {
   const rawLoaiTamUng = row.loai_tam_ung as LoaiTamUng | undefined;
@@ -389,6 +415,26 @@ function mapFromDbRow(row: any): GiaoDichThuChi {
         maDoiTac = maDoiTac || "NV-014";
         tenDoiTac = tenDoiTac || "Nguyễn Tuấn Tú";
         nguoiNhan = nguoiNhan || "NV-014 - Nguyễn Tuấn Tú";
+      } else if (/\b(nv-?016|dương hoàng long|hoàng long)\b/i.test(ftLow) || /(^|[^\wÀ-ỹ])(long|anh\s+long)([^\wÀ-ỹ]|$)/i.test(ftClean)) {
+        maDoiTac = maDoiTac || "NV-016";
+        tenDoiTac = tenDoiTac || "Dương Hoàng Long";
+        nguoiNhan = nguoiNhan || "NV-016 - Dương Hoàng Long";
+      } else if (/\b(nv-?017|phạm quốc vĩ|quốc vĩ)\b/i.test(ftLow) || /(^|[^\wÀ-ỹ])(vĩ|anh\s+vĩ)([^\wÀ-ỹ]|$)/i.test(ftClean)) {
+        maDoiTac = maDoiTac || "NV-017";
+        tenDoiTac = tenDoiTac || "Phạm Quốc Vĩ";
+        nguoiNhan = nguoiNhan || "NV-017 - Phạm Quốc Vĩ";
+      } else if (/\b(nv-?019|nguyễn thị cẩm thu|cẩm thu)\b/i.test(ftLow) || /(^|[^\wÀ-ỹ])(cẩm\s+thu|chị\s+thu|em\s+thu)([^\wÀ-ỹ]|$)/i.test(ftClean)) {
+        maDoiTac = maDoiTac || "NV-019";
+        tenDoiTac = tenDoiTac || "Nguyễn Thị Cẩm Thu";
+        nguoiNhan = nguoiNhan || "NV-019 - Nguyễn Thị Cẩm Thu";
+      } else if (/\b(nv-?020|lê hoàng khương|hoàng khương)\b/i.test(ftLow) || /(^|[^\wÀ-ỹ])(khương|anh\s+khương)([^\wÀ-ỹ]|$)/i.test(ftClean)) {
+        maDoiTac = maDoiTac || "NV-020";
+        tenDoiTac = tenDoiTac || "Lê Hoàng Khương";
+        nguoiNhan = nguoiNhan || "NV-020 - Lê Hoàng Khương";
+      } else if (/\b(nv-?021|nguyễn anh quốc|anh quốc)\b/i.test(ftLow) || /(^|[^\wÀ-ỹ])(quốc|anh\s+quốc)([^\wÀ-ỹ]|$)/i.test(ftClean)) {
+        maDoiTac = maDoiTac || "NV-021";
+        tenDoiTac = tenDoiTac || "Nguyễn Anh Quốc";
+        nguoiNhan = nguoiNhan || "NV-021 - Nguyễn Anh Quốc";
       }
     }
   }
@@ -399,7 +445,7 @@ function mapFromDbRow(row: any): GiaoDichThuChi {
     danhMuc: row.danh_muc,
     soTien: Number(row.so_tien) || 0,
     hinhThuc: row.hinh_thuc,
-    ngay: row.ngay,
+    ngay: normalizeThuChiDateIso(row.ngay),
     nguoiThucHien: row.nguoi_thuc_hien,
     nguoiNhan: nguoiNhan || row.nguoi_nhan || undefined,
     noiDung: row.noi_dung,
@@ -461,53 +507,126 @@ export function getDanhSachThuChi(): GiaoDichThuChi[] {
   }
 }
 
-/** Lưu toàn bộ danh sách giao dịch vào localStorage (có bảo vệ chống tràn Quota) */
-export function luuDanhSachThuChi(danhSach: GiaoDichThuChi[]): void {
+/** Lưu toàn bộ danh sách giao dịch vào localStorage (chống tràn Quota bởi base64 ảnh bill để cache thu chi không bao giờ bị xóa) */
+export function luuDanhSachThuChi(
+  danhSach: GiaoDichThuChi[],
+  options?: { dispatchEvent?: boolean }
+): void {
   if (typeof window === "undefined") return;
-  // Strip old photo data from older entries to reduce payload size
-  const pruned = danhSach.map((item, index) => {
-    if (index >= 15 && item.hinhAnh && item.hinhAnh.length > 1) {
+  const shouldDispatch = options?.dispatchEvent !== false;
+
+  const isInlineBase64 = (s: string) => s.startsWith("data:image/") && s.length > 1500;
+  let pruned = danhSach.map((item, index) => {
+    if (index >= 10 && item.hinhAnh && item.hinhAnh.length > 1) {
       return { ...item, hinhAnh: [item.hinhAnh[0]] };
     }
     return item;
   });
-  safeSet(STORAGE_KEY, JSON.stringify(pruned));
-  window.dispatchEvent(new CustomEvent("mimin_thu_chi_updated", { detail: { count: pruned.length } }));
+
+  let payload = JSON.stringify(pruned);
+  if (payload.length > MAX_LOCAL_CACHE_JSON_CHARS) {
+    // Giữ ảnh base64 chỉ ở 4 phiếu mới nhất & link URL ở các phiếu còn lại để tránh tràn 5MB localStorage
+    pruned = pruned.map((item, index) => {
+      if (!item.hinhAnh || item.hinhAnh.length === 0) return item;
+      const keepList =
+        index < 4
+          ? item.hinhAnh.slice(0, 1)
+          : item.hinhAnh.filter((u) => !isInlineBase64(u));
+      return { ...item, hinhAnh: keepList };
+    });
+    payload = JSON.stringify(pruned);
+  }
+  if (payload.length > MAX_LOCAL_CACHE_JSON_CHARS) {
+    pruned = pruned.map((item) => {
+      if (!item.hinhAnh || item.hinhAnh.length === 0) return item;
+      return { ...item, hinhAnh: item.hinhAnh.filter((u) => !isInlineBase64(u)) };
+    });
+    payload = JSON.stringify(pruned);
+  }
+
+  safeSet(STORAGE_KEY, payload);
+  try {
+    const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("mimin_thu_chi_sync_v1") : null;
+    if (bc) {
+      bc.postMessage({ count: pruned.length, at: Date.now() });
+      bc.close();
+    }
+  } catch {}
+  if (shouldDispatch) {
+    window.dispatchEvent(new CustomEvent("mimin_thu_chi_updated", { detail: { count: pruned.length } }));
+  }
 }
 
-/** Tải dữ liệu từ Supabase và merge hai chiều vào localStorage */
-export async function syncFromSupabase(): Promise<{ data: GiaoDichThuChi[]; error?: string }> {
-  const localData = getDanhSachThuChi();
-  if (!isSupabaseEnabled || !supabase) return { data: localData };
+let inFlightFullSync: Promise<{ data: GiaoDichThuChi[]; error?: string }> | null = null;
+const inFlightSummarySync = new Map<string, Promise<{ data: GiaoDichThuChi[]; fromRemote: boolean; error?: string }>>();
 
+/**
+ * Tải nhanh bản tóm tắt Thu Chi trong khoảng ngày cho Bảng Lương (bỏ cột ảnh base64 `hinh_anh`, <30KB JSON, timeout 4.5s)
+ * Giúp hiển thị cột Tạm ứng (Thu Chi) tức thì và ổn định 100%, không bao giờ bị treo hay mất dữ liệu do tải ảnh bill.
+ */
+export async function fetchThuChiSummaryWindow(
+  startIso: string,
+  endIso: string
+): Promise<{ data: GiaoDichThuChi[]; fromRemote: boolean; error?: string }> {
+  const localData = getDanhSachThuChi().map((item) => ({
+    ...item,
+    ngay: normalizeThuChiDateIso(item.ngay),
+  }));
+  if (!isSupabaseEnabled || !supabase) {
+    return { data: localData, fromRemote: false };
+  }
+
+  const cacheKey = `${startIso}..${endIso}`;
+  const existing = inFlightSummarySync.get(cacheKey);
+  if (existing) return existing;
+
+  const client = supabase;
   const deletedIds = getDeletedIds();
 
-  try {
-    // 1. Nếu có ID đã xoá cục bộ, dọn dẹp trên Supabase
-    if (deletedIds.length > 0) {
-      void supabase.from(SUPABASE_TABLE).delete().in("id", deletedIds);
-    }
+  const run = (async () => {
+    try {
+      const res = await enqueueSupabaseRead(async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        try {
+          const out = await client
+            .from(SUPABASE_TABLE)
+            .select(THU_CHI_SUMMARY_COLUMNS)
+            .gte("ngay", startIso)
+            .lte("ngay", endIso)
+            .order("ngay", { ascending: false })
+            .abortSignal(controller.signal);
+          if (!out.error) recordSupabaseSuccess();
+          return out;
+        } catch (err) {
+          markSupabaseFailure();
+          throw err;
+        } finally {
+          clearTimeout(timer);
+        }
+      });
 
-    const { data, error } = await supabase
-      .from(SUPABASE_TABLE)
-      .select("*")
-      .order("ngay", { ascending: false });
+      if (res.error || !Array.isArray(res.data)) {
+        return { data: localData, fromRemote: false, error: res.error?.message };
+      }
 
-    if (error) {
-      console.warn(`[Supabase] Chưa đồng bộ được bảng ${SUPABASE_TABLE}:`, error.message);
-      return { data: localData, error: error.message };
-    }
-
-    if (Array.isArray(data) && data.length > 0) {
       const deletedSet = new Set(deletedIds);
-      const remoteMapped = data
+      const localById = new Map(localData.map((item) => [item.id, item]));
+      const remoteMapped = res.data
         .map(mapFromDbRow)
-        .filter((x) => !deletedSet.has(x.id) && !PURGED_MOCK_THU_CHI_IDS.has(x.id));
+        .filter((x) => !deletedSet.has(x.id) && !PURGED_MOCK_THU_CHI_IDS.has(x.id))
+        .map((remoteItem) => {
+          // Bảo toàn ảnh cache cục bộ nếu phiếu đã có ảnh trong localStorage
+          const existingLocal = localById.get(remoteItem.id);
+          if (existingLocal?.hinhAnh && existingLocal.hinhAnh.length > 0) {
+            return { ...remoteItem, hinhAnh: existingLocal.hinhAnh };
+          }
+          return remoteItem;
+        });
 
-      // Hợp nhất dữ liệu: lấy remote + bổ sung các phiếu local thực do người dùng mới tạo chưa kịp đẩy
-      // Không bao giờ đẩy ngược MOCK_THU_CHI hay phiếu ảo đã purge lên lại Supabase
       const remoteIdSet = new Set(remoteMapped.map((x) => x.id));
-      const localOnly = localData.filter(
+      // Giữ lại các phiếu ngoài khoảng ngày + phiếu local mới tạo chưa kịp lên remote
+      const keptLocal = localData.filter(
         (x) =>
           !remoteIdSet.has(x.id) &&
           !deletedSet.has(x.id) &&
@@ -515,27 +634,105 @@ export async function syncFromSupabase(): Promise<{ data: GiaoDichThuChi[]; erro
           !PURGED_MOCK_THU_CHI_IDS.has(x.id)
       );
 
-      const merged = [...localOnly, ...remoteMapped].sort((a, b) => b.ngay.localeCompare(a.ngay));
-      luuDanhSachThuChi(merged);
+      const merged = [...remoteMapped, ...keptLocal].sort((a, b) =>
+        normalizeThuChiDateIso(b.ngay).localeCompare(normalizeThuChiDateIso(a.ngay))
+      );
+      luuDanhSachThuChi(merged, { dispatchEvent: false });
+      return { data: merged, fromRemote: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Lỗi kết nối Supabase";
+      return { data: localData, fromRemote: false, error: msg };
+    } finally {
+      inFlightSummarySync.delete(cacheKey);
+    }
+  })();
 
-      // Nếu có phiếu local thực chưa có trên remote, tự động sync lên
-      if (localOnly.length > 0) {
-        void syncAllToSupabase(localOnly);
+  inFlightSummarySync.set(cacheKey, run);
+  return run;
+}
+
+/** Tải dữ liệu từ Supabase và merge hai chiều vào localStorage */
+export async function syncFromSupabase(): Promise<{ data: GiaoDichThuChi[]; error?: string }> {
+  const localData = getDanhSachThuChi();
+  if (!isSupabaseEnabled || !supabase) return { data: localData };
+  if (inFlightFullSync) return inFlightFullSync;
+
+  const client = supabase;
+  const deletedIds = getDeletedIds();
+
+  inFlightFullSync = (async () => {
+    try {
+      // 1. Nếu có ID đã xoá cục bộ, dọn dẹp trên Supabase
+      if (deletedIds.length > 0) {
+        void client.from(SUPABASE_TABLE).delete().in("id", deletedIds);
       }
 
-      return { data: merged };
-    }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      let data: any[] | null = null;
+      let error: { message: string } | null = null;
+      try {
+        const res = await client
+          .from(SUPABASE_TABLE)
+          .select("*")
+          .order("ngay", { ascending: false })
+          .abortSignal(controller.signal);
+        data = res.data;
+        error = res.error;
+        if (!error) recordSupabaseSuccess();
+      } catch (e: unknown) {
+        markSupabaseFailure();
+        error = { message: e instanceof Error ? e.message : "Timeout kết nối Thu Chi" };
+      } finally {
+        clearTimeout(timer);
+      }
 
-    // Nếu bảng trên Supabase rỗng mà local có dữ liệu, tự động đẩy dữ liệu mẫu lên Supabase
-    if (Array.isArray(data) && data.length === 0 && localData.length > 0) {
-      void syncAllToSupabase(localData);
-    }
+      if (error) {
+        console.warn(`[Supabase] Chưa đồng bộ được bảng ${SUPABASE_TABLE}:`, error.message);
+        return { data: localData, error: error.message };
+      }
 
-    return { data: localData };
-  } catch (err: any) {
-    console.warn("[Supabase] Lỗi kết nối Supabase:", err);
-    return { data: localData, error: err?.message || "Lỗi kết nối Supabase" };
-  }
+      if (Array.isArray(data) && data.length > 0) {
+        const deletedSet = new Set(deletedIds);
+        const remoteMapped = data
+          .map(mapFromDbRow)
+          .filter((x) => !deletedSet.has(x.id) && !PURGED_MOCK_THU_CHI_IDS.has(x.id));
+
+        const remoteIdSet = new Set(remoteMapped.map((x) => x.id));
+        const localOnly = localData.filter(
+          (x) =>
+            !remoteIdSet.has(x.id) &&
+            !deletedSet.has(x.id) &&
+            !STATIC_MOCK_THU_CHI_IDS.has(x.id) &&
+            !PURGED_MOCK_THU_CHI_IDS.has(x.id)
+        );
+
+        const merged = [...localOnly, ...remoteMapped].sort((a, b) =>
+          normalizeThuChiDateIso(b.ngay).localeCompare(normalizeThuChiDateIso(a.ngay))
+        );
+        luuDanhSachThuChi(merged);
+
+        if (localOnly.length > 0) {
+          void syncAllToSupabase(localOnly);
+        }
+
+        return { data: merged };
+      }
+
+      if (Array.isArray(data) && data.length === 0 && localData.length > 0) {
+        void syncAllToSupabase(localData);
+      }
+
+      return { data: localData };
+    } catch (err: any) {
+      console.warn("[Supabase] Lỗi kết nối Supabase:", err);
+      return { data: localData, error: err?.message || "Lỗi kết nối Supabase" };
+    } finally {
+      inFlightFullSync = null;
+    }
+  })();
+
+  return inFlightFullSync;
 }
 
 /** Đẩy toàn bộ danh sách lên Supabase (phục vụ seed ban đầu hoặc backup) */

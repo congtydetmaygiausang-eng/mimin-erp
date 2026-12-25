@@ -31,7 +31,7 @@ import {
 import { CHUAN_NGAY_CONG_THANG } from "@/lib/cham-cong";
 import { formatPieceRateStartDateLabel } from "@/lib/piece-rate-pricing";
 import { useBangLuongData } from "@/lib/use-bang-luong";
-import type { GiaoDichThuChi } from "@/lib/data/thu-chi";
+import { normalizeThuChiDateIso, type GiaoDichThuChi } from "@/lib/data/thu-chi";
 
 // Helper định dạng ngày giờ chi tiết HH:mm:ss · DD/MM/YYYY
 function formatDateTimeFull(isoString?: string, defaultDate?: string): string {
@@ -268,6 +268,7 @@ export default function BangLuongPage() {
     bangLuong,
     tongKet,
     loading,
+    tamUngLoading,
     danhSachThuChi,
     employees,
     historyChamCongRecords,
@@ -360,15 +361,14 @@ export default function BangLuongPage() {
     return filteredBangLuong.reduce((sum, b) => sum + b.thucNhan, 0);
   }, [filteredBangLuong]);
 
-  // Toàn bộ các khoản tạm ứng trong tháng đang chọn
+  // Toàn bộ các khoản tạm ứng trong tháng đang chọn (chuẩn hóa ngày DD/MM/YYYY & ISO timestamp)
   const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
   const allMonthTamUng = useMemo(() => {
     return (danhSachThuChi || []).filter(
       (tc) =>
         tc.loai === "chi" &&
         tc.danhMuc === "tam_ung" &&
-        typeof tc.ngay === "string" &&
-        tc.ngay.startsWith(monthPrefix)
+        normalizeThuChiDateIso(tc.ngay).startsWith(monthPrefix)
     );
   }, [danhSachThuChi, monthPrefix]);
 
@@ -1233,7 +1233,10 @@ export default function BangLuongPage() {
                         </th>
                         {/* CỘT TẠM ỨNG THU CHI */}
                         <th className="px-3.5 py-3 text-right bg-rose-50/60 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200 border-x border-rose-200/50">
-                          Tạm Ứng (Thu Chi)
+                          <span className="inline-flex items-center justify-end gap-1">
+                            <span>Tạm Ứng (Thu Chi)</span>
+                            {tamUngLoading && <Loader2 className="w-3 h-3 animate-spin text-rose-600" />}
+                          </span>
                         </th>
                         <th className="px-3.5 py-3 text-right text-emerald-700 dark:text-emerald-400 font-black">Thực Nhận</th>
                         <th className="px-3.5 py-3 text-center">Thao Tác</th>
