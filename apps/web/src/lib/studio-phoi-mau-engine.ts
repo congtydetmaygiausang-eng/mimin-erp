@@ -2432,11 +2432,115 @@ export function extractStraightenedStudioMask(
     if (cleaned[i] >= 24) keptPx++;
   }
 
+  const aaMask = smoothOuterMaskAntiAlias(cleaned, width, height);
+
   return {
-    fgMask: cleaned,
+    fgMask: aaMask,
     mode: "clean-studio-flood",
     coveragePct: (keptPx / count) * 100,
   };
+}
+
+/**
+ * Edge-aware interior clarity sharpening (unsharp mask on solid interior garment pixels only).
+ * Boosts crispness of fabric weave, collars, cuffs, and stripes without introducing edge ringing.
+ */
+export function enhanceGarmentSharpness(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  width: number,
+  height: number,
+  amount = 0.22
+): Uint8ClampedArray {
+  const count = width * height;
+  if (count === 0 || rgba.length !== count * 4 || fgMask.length !== count || amount <= 0) {
+    return new Uint8ClampedArray(rgba);
+  }
+  const out = new Uint8ClampedArray(rgba);
+  const k = clamp(amount, 0, 0.6);
+
+  for (let y = 1; y < height - 1; y++) {
+    const rowOff = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = rowOff + x;
+      if (fgMask[idx] < 240) continue;
+      // Skip immediate outer contour ring so sharpened high-contrast pixels never fringe
+      if (
+        fgMask[idx - 1] < 240 ||
+        fgMask[idx + 1] < 240 ||
+        fgMask[idx - width] < 240 ||
+        fgMask[idx + width] < 240
+      ) {
+        continue;
+      }
+
+      const o = idx * 4;
+      const oL = (idx - 1) * 4;
+      const oR = (idx + 1) * 4;
+      const oU = (idx - width) * 4;
+      const oD = (idx + width) * 4;
+
+      for (let ch = 0; ch < 3; ch++) {
+        const center = rgba[o + ch];
+        const avg = (rgba[oL + ch] + rgba[oR + ch] + rgba[oU + ch] + rgba[oD + ch]) * 0.25;
+        const diff = center - avg;
+        // Skip near-flat noise (< 2) and extreme spikes (> 60)
+        if (Math.abs(diff) > 2 && Math.abs(diff) < 60) {
+          out[o + ch] = clampByte(center + diff * k);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Gentle 1px outer-contour anti-aliasing ONLY on hard 0/255 silhouette step edges
+ * so curved raglan sleeves, collars, and hems never render with jagged staircase edges.
+ */
+export function smoothOuterMaskAntiAlias(
+  fgMask: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const count = width * height;
+  if (count === 0 || fgMask.length !== count) return new Uint8Array(fgMask);
+  const out = new Uint8Array(fgMask);
+
+  for (let y = 1; y < height - 1; y++) {
+    const rowOff = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = rowOff + x;
+      const a = fgMask[idx];
+      let hasBg = false;
+      let hasFg = false;
+      let sum = 0;
+      let wSum = 0;
+
+      for (let ky = -1; ky <= 1; ky++) {
+        for (let kx = -1; kx <= 1; kx++) {
+          const n = fgMask[(y + ky) * width + (x + kx)];
+          if (n === 0) hasBg = true;
+          if (n >= 220) hasFg = true;
+          const w = kx === 0 && ky === 0 ? 4 : kx === 0 || ky === 0 ? 2 : 1;
+          sum += n * w;
+          wSum += w;
+        }
+      }
+
+      if (hasBg && hasFg) {
+        const blurred = Math.round(sum / wSum);
+        // Smooth crisp foreground step-down boundaries (already carrying real garment RGB,
+        // avoiding any a === 0 transparent-black fringe pixels).
+        if (a >= 245 && blurred >= 140) {
+          out[idx] = blurred;
+        } else if (a > 0 && a < 245 && blurred < a) {
+          out[idx] = Math.round(a * 0.55 + blurred * 0.45);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 // ---------- 3. MAGIC SELECT & LAYER EDITING ----------
@@ -4174,6 +4278,53 @@ export function recolorGarment25D(
       out[o + 1] = g;
       out[o + 2] = b;
       out[o + 3] = alphaRaw;
+    }
+  }
+
+  // Subpixel Cross-Layer Seam Anti-Aliasing:
+  // Softens hard integer pixel boundaries strictly between two DIFFERENT layers
+  // (e.g. diagonal raglan seam / round collar / cuff seam) so recolored parts never look jagged.
+  const anyRecolored = targetLabByIdx.some(Boolean);
+  if (anyRecolored && width >= 4 && height >= 4) {
+    const rawCopy = new Uint8ClampedArray(out);
+    for (let y = 1; y < height - 1; y++) {
+      const rowOff = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const idx = rowOff + x;
+        const lid = layerMap[idx];
+        if (lid < 0 || fgMask[idx] < 60) continue;
+        const l0 = layers[lid];
+        if (!l0 || !l0.visible) continue;
+
+        let diffNeighbors = 0;
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let wSum = 0;
+
+        for (let ky = -1; ky <= 1; ky++) {
+          for (let kx = -1; kx <= 1; kx++) {
+            const nIdx = (y + ky) * width + (x + kx);
+            const nLid = layerMap[nIdx];
+            if (nLid < 0 || fgMask[nIdx] < 60) continue;
+            if (nLid !== lid) diffNeighbors++;
+            const w = kx === 0 && ky === 0 ? 3 : kx === 0 || ky === 0 ? 1.5 : 1;
+            const no = nIdx * 4;
+            sumR += rawCopy[no] * w;
+            sumG += rawCopy[no + 1] * w;
+            sumB += rawCopy[no + 2] * w;
+            wSum += w;
+          }
+        }
+
+        if (diffNeighbors > 0 && wSum > 0) {
+          const o = idx * 4;
+          const blendW = clamp(0.2 + diffNeighbors * 0.04, 0.2, 0.36);
+          out[o] = clampByte(rawCopy[o] * (1 - blendW) + (sumR / wSum) * blendW);
+          out[o + 1] = clampByte(rawCopy[o + 1] * (1 - blendW) + (sumG / wSum) * blendW);
+          out[o + 2] = clampByte(rawCopy[o + 2] * (1 - blendW) + (sumB / wSum) * blendW);
+        }
+      }
     }
   }
 

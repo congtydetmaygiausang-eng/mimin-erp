@@ -1,55 +1,137 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { RotateCcw, Play, Pause, ZoomIn, ZoomOut, Move3d } from "lucide-react";
+import {
+  RotateCcw,
+  Play,
+  Pause,
+  ZoomIn,
+  ZoomOut,
+  Move3d,
+  Upload,
+  X,
+  Sun,
+  Moon,
+  Eye,
+} from "lucide-react";
+
+type LightingPreset = "studio" | "showroom" | "inspect";
 
 interface Studio3DCanvasProps {
   width: number;
   height: number;
   renderedRgba: Uint8ClampedArray;
+  backWidth?: number;
+  backHeight?: number;
+  backRenderedRgba?: Uint8ClampedArray;
+  hasCustomBackPhoto?: boolean;
+  onUploadBackPhoto?: (file: File) => void;
+  onClearCustomBackPhoto?: () => void;
 }
 
-const VERTEX_SHADER_SRC = `
+const GARMENT_VERTEX_SHADER = `
   attribute vec3 aPosition;
   attribute vec3 aNormal;
   attribute vec2 aTexCoord;
+  attribute float aSide;
 
   uniform mat4 uMvpMatrix;
   uniform mat3 uNormalMatrix;
 
   varying vec2 vTexCoord;
   varying vec3 vNormal;
+  varying float vSide;
 
   void main() {
     vTexCoord = aTexCoord;
     vNormal = normalize(uNormalMatrix * aNormal);
+    vSide = aSide;
     gl_Position = uMvpMatrix * vec4(aPosition, 1.0);
   }
 `;
 
-const FRAGMENT_SHADER_SRC = `
+const GARMENT_FRAGMENT_SHADER = `
   precision mediump float;
 
-  uniform sampler2D uTexture;
-  uniform vec3 uLightDir;
+  uniform sampler2D uFrontTex;
+  uniform sampler2D uBackTex;
+  uniform vec3 uKeyLight;
+  uniform vec3 uFillLight;
+  uniform float uAmbient;
+  uniform float uDiffuseGain;
+  uniform float uRimGain;
 
   varying vec2 vTexCoord;
   varying vec3 vNormal;
+  varying float vSide;
 
   void main() {
-    vec4 tex = texture2D(uTexture, vTexCoord);
+    vec2 frontUv = vTexCoord;
+    vec2 backUv = vec2(1.0 - vTexCoord.x, vTexCoord.y);
+    vec4 tex = vSide < 0.5
+      ? texture2D(uFrontTex, frontUv)
+      : texture2D(uBackTex, backUv);
     if (tex.a < 0.14) discard;
 
-    vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
-    float diff = max(dot(n, normalize(uLightDir)), 0.0);
-    float rim = pow(1.0 - max(n.z, 0.0), 2.2) * 0.16;
+    vec3 n = normalize(vNormal);
+    float keyDiff = max(dot(n, normalize(uKeyLight)), 0.0);
+    float fillDiff = max(dot(n, normalize(uFillLight)), 0.0);
+    float fresnel = pow(1.0 - clamp(abs(n.z), 0.0, 1.0), 2.1);
 
-    // Gentle front/back lighting so full 360 spin stays clear and studio-bright
-    float shade = gl_FrontFacing
-      ? (0.78 + 0.28 * diff + rim)
-      : (0.64 + 0.24 * diff + rim * 0.6);
+    float shade = uAmbient + uDiffuseGain * (0.72 * keyDiff + 0.28 * fillDiff) + uRimGain * fresnel;
+    vec3 lit = clamp(tex.rgb * shade, 0.0, 1.0);
+    gl_FragColor = vec4(lit, tex.a);
+  }
+`;
 
-    gl_FragColor = vec4(clamp(tex.rgb * shade, 0.0, 1.0), tex.a);
+const STAGE_VERTEX_SHADER = `
+  attribute vec3 aPosition;
+  attribute vec2 aUv;
+
+  uniform mat4 uMvpMatrix;
+
+  varying vec2 vUv;
+
+  void main() {
+    vUv = aUv;
+    gl_Position = uMvpMatrix * vec4(aPosition, 1.0);
+  }
+`;
+
+const STAGE_FRAGMENT_SHADER = `
+  precision mediump float;
+
+  uniform float uDarkTheme;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float dist = length(p);
+    if (dist > 1.0) discard;
+
+    // Turntable rings + architectural CLO 3D floor grid
+    vec2 gridUv = abs(fract(vUv * 18.0 - 0.5) - 0.5) / 0.05;
+    float gridLine = 1.0 - min(min(gridUv.x, gridUv.y), 1.0);
+
+    float outerRing = smoothstep(0.95, 0.92, dist) * smoothstep(0.87, 0.90, dist);
+    float innerRing = smoothstep(0.56, 0.54, dist) * smoothstep(0.51, 0.53, dist);
+    float contactShadow = exp(-dist * dist * 5.5) * 0.28;
+    float fade = 1.0 - smoothstep(0.65, 1.0, dist);
+
+    vec3 baseCol = uDarkTheme > 0.5
+      ? vec3(0.11, 0.14, 0.20)
+      : vec3(0.86, 0.89, 0.93);
+    vec3 lineCol = uDarkTheme > 0.5
+      ? vec3(0.32, 0.44, 0.62)
+      : vec3(0.55, 0.63, 0.72);
+    vec3 ringCol = vec3(0.08, 0.72, 0.65);
+
+    vec3 col = mix(baseCol, lineCol, gridLine * 0.45);
+    col = mix(col, ringCol, clamp(outerRing * 0.7 + innerRing * 0.4, 0.0, 1.0));
+    col *= (1.0 - contactShadow);
+
+    float alpha = clamp((0.68 * fade) + outerRing * 0.45, 0.0, 0.9);
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -69,76 +151,242 @@ function compileShader(
   return shader;
 }
 
-function buildSculptedGarmentMesh(
+function linkProgram(
+  gl: WebGLRenderingContext,
+  vsSource: string,
+  fsSource: string
+): WebGLProgram | null {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSource);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource);
+  if (!vs || !fs) return null;
+  const program = gl.createProgram();
+  if (!program) return null;
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+/**
+ * Computes a smooth, watertight 3D volumetric depth field from the real garment silhouette alpha.
+ * Depth = 0 right along the exact outer contour seam (so Front + Back shells meet cleanly at z = 0)
+ * and swells smoothly like a rounded CLO 3D garment shell across torso and sleeves.
+ */
+function buildSilhouetteDepthField(
+  rgba: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  cols: number,
+  rows: number
+): Float32Array {
+  const gw = cols + 1;
+  const gh = rows + 1;
+  const field = new Float32Array(gw * gh);
+
+  if (srcW <= 0 || srcH <= 0 || rgba.length !== srcW * srcH * 4) {
+    for (let r = 0; r <= rows; r++) {
+      const v = 1 - (r / rows) * 2;
+      for (let c = 0; c <= cols; c++) {
+        const u = (c / cols) * 2 - 1;
+        field[r * gw + c] = 0.2 * Math.max(0, Math.cos(u * Math.PI * 0.5)) * (0.7 + 0.3 * Math.cos(v * Math.PI * 0.45));
+      }
+    }
+    return field;
+  }
+
+  // Sample alpha onto the mesh grid
+  const inside = new Uint8Array(gw * gh);
+  const dist = new Float32Array(gw * gh);
+  const INF = 1e6;
+
+  for (let r = 0; r <= rows; r++) {
+    const sy = Math.min(srcH - 1, Math.round((r / rows) * (srcH - 1)));
+    for (let c = 0; c <= cols; c++) {
+      const sx = Math.min(srcW - 1, Math.round((c / cols) * (srcW - 1)));
+      const a = rgba[(sy * srcW + sx) * 4 + 3];
+      const gi = r * gw + c;
+      if (a >= 36 && r > 0 && r < rows && c > 0 && c < cols) {
+        inside[gi] = 1;
+        dist[gi] = INF;
+      } else {
+        inside[gi] = 0;
+        dist[gi] = 0;
+      }
+    }
+  }
+
+  // Fast 2-pass Chamfer 3-4-5 Euclidean distance approximation to silhouette contour
+  const D1 = 1.0;
+  const D2 = 1.414;
+  for (let r = 1; r < rows; r++) {
+    for (let c = 1; c < cols; c++) {
+      const i = r * gw + c;
+      if (!inside[i]) continue;
+      let d = dist[i];
+      d = Math.min(d, dist[i - 1] + D1);
+      d = Math.min(d, dist[i - gw] + D1);
+      d = Math.min(d, dist[i - gw - 1] + D2);
+      d = Math.min(d, dist[i - gw + 1] + D2);
+      dist[i] = d;
+    }
+  }
+  for (let r = rows - 1; r >= 1; r--) {
+    for (let c = cols - 1; c >= 1; c--) {
+      const i = r * gw + c;
+      if (!inside[i]) continue;
+      let d = dist[i];
+      d = Math.min(d, dist[i + 1] + D1);
+      d = Math.min(d, dist[i + gw] + D1);
+      d = Math.min(d, dist[i + gw + 1] + D2);
+      d = Math.min(d, dist[i + gw - 1] + D2);
+      dist[i] = d;
+    }
+  }
+
+  let maxD = 1;
+  for (let i = 0; i < dist.length; i++) {
+    if (dist[i] > maxD && dist[i] < INF) maxD = dist[i];
+  }
+
+  for (let r = 0; r <= rows; r++) {
+    const vNorm = 1 - Math.abs((r / rows) * 2 - 1) * 0.28;
+    for (let c = 0; c <= cols; c++) {
+      const i = r * gw + c;
+      if (!inside[i]) {
+        field[i] = 0;
+        continue;
+      }
+      const norm = Math.min(1, dist[i] / Math.max(4, maxD * 0.85));
+      // Rounded capsule curve so edges meet smoothly at z=0 while chest/torso swells naturally
+      const pillow = Math.sqrt(Math.max(0, 1 - (1 - norm) * (1 - norm)));
+      field[i] = 0.23 * pillow * vNorm;
+    }
+  }
+
+  // Smooth depth field twice for silk-smooth CLO 3D surface normals
+  let cur = field;
+  for (let pass = 0; pass < 3; pass++) {
+    const next = new Float32Array(cur);
+    for (let r = 1; r < rows; r++) {
+      for (let c = 1; c < cols; c++) {
+        const i = r * gw + c;
+        if (!inside[i]) continue;
+        next[i] =
+          (cur[i] * 4 +
+            cur[i - 1] * 2 +
+            cur[i + 1] * 2 +
+            cur[i - gw] * 2 +
+            cur[i + gw] * 2 +
+            cur[i - gw - 1] +
+            cur[i - gw + 1] +
+            cur[i + gw - 1] +
+            cur[i + gw + 1]) /
+          16;
+      }
+    }
+    cur = next;
+  }
+
+  return cur;
+}
+
+function buildClo3DGarmentMesh(
   cols: number,
   rows: number,
-  aspect: number
+  aspect: number,
+  depthField: Float32Array
 ): {
   positions: Float32Array;
   normals: Float32Array;
   texCoords: Float32Array;
+  sides: Float32Array;
   indices: Uint16Array;
+  halfH: number;
 } {
   const halfH = aspect >= 1 ? 1 / aspect : 1;
   const halfW = aspect >= 1 ? 1 : aspect;
+  const gw = cols + 1;
+  const gh = rows + 1;
+  const shellVerts = gw * gh;
 
-  const heightAt = (u: number, v: number): number => {
-    const chest = Math.cos(u * Math.PI * 0.5);
-    const torso = 0.68 + 0.32 * Math.cos(v * Math.PI * 0.46);
-    const depth = 0.22 * Math.max(0, chest) * torso;
-    return depth;
+  const positions = new Float32Array(shellVerts * 2 * 3);
+  const normals = new Float32Array(shellVerts * 2 * 3);
+  const texCoords = new Float32Array(shellVerts * 2 * 2);
+  const sides = new Float32Array(shellVerts * 2);
+
+  const cellW = (2 * halfW) / cols;
+  const cellH = (2 * halfH) / rows;
+
+  const writeShell = (isBack: boolean) => {
+    const vertOffset = isBack ? shellVerts : 0;
+    const zSign = isBack ? -1 : 1;
+    // Slight anatomical flattening on back lower hem & gentle chest curve on front
+    const shellScale = isBack ? 0.88 : 1.04;
+
+    for (let r = 0; r <= rows; r++) {
+      const t = r / rows;
+      const v = 1 - t * 2;
+      for (let c = 0; c <= cols; c++) {
+        const s = c / cols;
+        const u = s * 2 - 1;
+        const gi = r * gw + c;
+        const vi = vertOffset + gi;
+
+        const x = u * halfW;
+        const y = v * halfH;
+        const z = zSign * depthField[gi] * shellScale;
+
+        const cL = Math.max(0, c - 1);
+        const cR = Math.min(cols, c + 1);
+        const rU = Math.max(0, r - 1);
+        const rD = Math.min(rows, r + 1);
+        const dzdx =
+          ((depthField[r * gw + cR] - depthField[r * gw + cL]) * shellScale) /
+          Math.max(1e-4, (cR - cL) * cellW);
+        const dzdy =
+          ((depthField[rU * gw + c] - depthField[rD * gw + c]) * shellScale) /
+          Math.max(1e-4, (rD - rU) * cellH);
+
+        const nx = -dzdx * zSign;
+        const ny = -dzdy * zSign;
+        const nz = zSign;
+        const len = Math.hypot(nx, ny, nz) || 1;
+
+        const pPtr = vi * 3;
+        positions[pPtr] = x;
+        positions[pPtr + 1] = y;
+        positions[pPtr + 2] = z;
+
+        normals[pPtr] = nx / len;
+        normals[pPtr + 1] = ny / len;
+        normals[pPtr + 2] = nz / len;
+
+        const uvPtr = vi * 2;
+        texCoords[uvPtr] = s;
+        texCoords[uvPtr + 1] = t;
+        sides[vi] = isBack ? 1.0 : 0.0;
+      }
+    }
   };
 
-  const vertCount = (cols + 1) * (rows + 1);
-  const positions = new Float32Array(vertCount * 3);
-  const normals = new Float32Array(vertCount * 3);
-  const texCoords = new Float32Array(vertCount * 2);
+  writeShell(false);
+  writeShell(true);
 
-  let ptr = 0;
-  let uvPtr = 0;
-  const eps = 0.02;
-
-  for (let r = 0; r <= rows; r++) {
-    const t = r / rows;
-    const v = 1 - t * 2; // top (+1) to bottom (-1)
-    for (let c = 0; c <= cols; c++) {
-      const s = c / cols;
-      const u = s * 2 - 1; // left (-1) to right (+1)
-
-      const x = u * halfW;
-      const y = v * halfH;
-      const z = heightAt(u, v);
-
-      // Finite-difference surface normal for smooth studio shading
-      const dzdu = (heightAt(u + eps, v) - heightAt(u - eps, v)) / (2 * eps * halfW);
-      const dzdv = (heightAt(u, v + eps) - heightAt(u, v - eps)) / (2 * eps * halfH);
-      const nx = -dzdu;
-      const ny = -dzdv;
-      const nz = 1;
-      const len = Math.hypot(nx, ny, nz) || 1;
-
-      positions[ptr] = x;
-      positions[ptr + 1] = y;
-      positions[ptr + 2] = z;
-      normals[ptr] = nx / len;
-      normals[ptr + 1] = ny / len;
-      normals[ptr + 2] = nz / len;
-      ptr += 3;
-
-      texCoords[uvPtr] = s;
-      texCoords[uvPtr + 1] = t; // canvas row 0 is top
-      uvPtr += 2;
-    }
-  }
-
-  const indices = new Uint16Array(cols * rows * 6);
+  const indices = new Uint16Array(cols * rows * 12);
   let iPtr = 0;
-  const stride = cols + 1;
+
+  // Front shell triangles (CCW facing +Z)
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const a = r * stride + c;
+      const a = r * gw + c;
       const b = a + 1;
-      const d = (r + 1) * stride + c;
+      const d = (r + 1) * gw + c;
       const e = d + 1;
       indices[iPtr++] = a;
       indices[iPtr++] = d;
@@ -149,7 +397,23 @@ function buildSculptedGarmentMesh(
     }
   }
 
-  return { positions, normals, texCoords, indices };
+  // Back shell triangles (CCW facing -Z)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const a = shellVerts + r * gw + c;
+      const b = a + 1;
+      const d = a + gw;
+      const e = d + 1;
+      indices[iPtr++] = a;
+      indices[iPtr++] = b;
+      indices[iPtr++] = d;
+      indices[iPtr++] = b;
+      indices[iPtr++] = e;
+      indices[iPtr++] = d;
+    }
+  }
+
+  return { positions, normals, texCoords, sides, indices, halfH };
 }
 
 function buildMvpAndNormalMatrix(
@@ -165,7 +429,6 @@ function buildMvpAndNormalMatrix(
   const cx = Math.cos(rx);
   const sx = Math.sin(rx);
 
-  // Model rotation: Rx * Ry
   const r00 = cy;
   const r01 = 0;
   const r02 = sy;
@@ -176,8 +439,7 @@ function buildMvpAndNormalMatrix(
   const r21 = sx;
   const r22 = cx * cy;
 
-  // Perspective projection (column-major)
-  const fov = (38 * Math.PI) / 180;
+  const fov = (36 * Math.PI) / 180;
   const f = 1 / Math.tan(fov / 2);
   const near = 0.2;
   const far = 30;
@@ -187,9 +449,8 @@ function buildMvpAndNormalMatrix(
   const p22 = (far + near) * nf;
   const p32 = 2 * far * near * nf;
 
-  const tz = -3.45 / Math.max(0.5, zoom);
+  const tz = -3.65 / Math.max(0.5, zoom);
 
-  // Multiply P * T(0,0,tz) * R (column-major output)
   const mvp = new Float32Array(16);
   mvp[0] = p00 * r00;
   mvp[1] = p11 * r10;
@@ -211,27 +472,43 @@ function buildMvpAndNormalMatrix(
   mvp[14] = p22 * tz + p32;
   mvp[15] = -tz;
 
-  const normalMat = new Float32Array([
-    r00, r10, r20,
-    r01, r11, r21,
-    r02, r12, r22,
-  ]);
+  const normalMat = new Float32Array([r00, r10, r20, r01, r11, r21, r02, r12, r22]);
 
   return { mvp, normalMat };
 }
 
-export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasProps) {
+export function Studio3DCanvas({
+  width,
+  height,
+  renderedRgba,
+  backWidth,
+  backHeight,
+  backRenderedRgba,
+  hasCustomBackPhoto = false,
+  onUploadBackPhoto,
+  onClearCustomBackPhoto,
+}: Studio3DCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cssCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backUploadRef = useRef<HTMLInputElement | null>(null);
 
   const [yaw, setYaw] = useState(0);
-  const [pitch, setPitch] = useState(0);
-  const [zoom, setZoom] = useState(1.1);
+  const [pitch, setPitch] = useState(6);
+  const [zoom, setZoom] = useState(1.08);
+  const [targetYaw, setTargetYaw] = useState<number | null>(null);
+  const [targetPitch, setTargetPitch] = useState<number | null>(null);
   const [autoSpin, setAutoSpin] = useState(false);
+  const [lightingPreset, setLightingPreset] = useState<LightingPreset>("studio");
   const [webglOk, setWebglOk] = useState(true);
 
-  const dragRef = useRef<{ active: boolean; startX: number; startY: number; startYaw: number; startPitch: number }>({
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startYaw: number;
+    startPitch: number;
+  }>({
     active: false,
     startX: 0,
     startY: 0,
@@ -241,13 +518,42 @@ export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasPr
 
   const glStateRef = useRef<{
     gl: WebGLRenderingContext;
-    program: WebGLProgram;
-    texture: WebGLTexture;
+    garmentProgram: WebGLProgram;
+    stageProgram: WebGLProgram;
+    frontTex: WebGLTexture;
+    backTex: WebGLTexture;
+    posBuf: WebGLBuffer | null;
+    normBuf: WebGLBuffer | null;
+    uvBuf: WebGLBuffer | null;
+    sideBuf: WebGLBuffer | null;
+    idxBuf: WebGLBuffer | null;
+    stagePosBuf: WebGLBuffer | null;
+    stageUvBuf: WebGLBuffer | null;
     indexCount: number;
-    uMvp: WebGLUniformLocation | null;
-    uNormal: WebGLUniformLocation | null;
-    uLight: WebGLUniformLocation | null;
+    gLocs: {
+      pos: number;
+      norm: number;
+      uv: number;
+      side: number;
+      mvp: WebGLUniformLocation | null;
+      normal: WebGLUniformLocation | null;
+      frontTex: WebGLUniformLocation | null;
+      backTex: WebGLUniformLocation | null;
+      keyLight: WebGLUniformLocation | null;
+      fillLight: WebGLUniformLocation | null;
+      ambient: WebGLUniformLocation | null;
+      diffuseGain: WebGLUniformLocation | null;
+      rimGain: WebGLUniformLocation | null;
+    };
+    sLocs: {
+      pos: number;
+      uv: number;
+      mvp: WebGLUniformLocation | null;
+      darkTheme: WebGLUniformLocation | null;
+    };
   } | null>(null);
+
+  const meshSignatureRef = useRef<string>("");
 
   // Non-passive mouse-wheel zoom inside 3D viewport
   useEffect(() => {
@@ -270,132 +576,262 @@ export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasPr
     const tick = (now: number) => {
       const dt = Math.min(64, now - last);
       last = now;
-      setYaw((y) => (y + dt * 0.04) % 360);
+      setYaw((y) => (y + dt * 0.045) % 360);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [autoSpin]);
 
-  // Initialize WebGL sculpted mesh
+  // Smoothly animate camera when quick-preset angle buttons are clicked
+  useEffect(() => {
+    if (targetYaw === null && targetPitch === null) return;
+    let raf = 0;
+    const step = () => {
+      let doneYaw = true;
+      let donePitch = true;
+      setYaw((curr) => {
+        if (targetYaw === null) return curr;
+        let diff = ((targetYaw - curr + 540) % 360) - 180;
+        if (Math.abs(diff) < 0.6) return targetYaw;
+        doneYaw = false;
+        return (curr + diff * 0.22 + 360) % 360;
+      });
+      setPitch((curr) => {
+        if (targetPitch === null) return curr;
+        const diff = targetPitch - curr;
+        if (Math.abs(diff) < 0.4) return targetPitch;
+        donePitch = false;
+        return curr + diff * 0.22;
+      });
+      if (doneYaw && donePitch) {
+        setTargetYaw(null);
+        setTargetPitch(null);
+        return;
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [targetYaw, targetPitch]);
+
+  // Initialize WebGL CLO 3D programs & floor turntable stage
   useEffect(() => {
     const canvas = glCanvasRef.current;
     if (!canvas || width <= 0 || height <= 0) return;
 
-    const gl = canvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: false });
+    const gl = canvas.getContext("webgl", {
+      alpha: true,
+      antialias: true,
+      premultipliedAlpha: false,
+    });
     if (!gl) {
       setWebglOk(false);
       return;
     }
 
-    const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
-    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-    if (!vs || !fs) {
+    const garmentProgram = linkProgram(gl, GARMENT_VERTEX_SHADER, GARMENT_FRAGMENT_SHADER);
+    const stageProgram = linkProgram(gl, STAGE_VERTEX_SHADER, STAGE_FRAGMENT_SHADER);
+    if (!garmentProgram || !stageProgram) {
       setWebglOk(false);
       return;
     }
 
-    const program = gl.createProgram();
-    if (!program) {
-      setWebglOk(false);
-      return;
-    }
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const frontTex = gl.createTexture();
+    const backTex = gl.createTexture();
+    if (!frontTex || !backTex) {
       setWebglOk(false);
       return;
     }
 
-    gl.useProgram(program);
-    const mesh = buildSculptedGarmentMesh(36, 44, width / Math.max(1, height));
+    for (const tex of [frontTex, backTex]) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    }
 
-    const bindAttr = (name: string, data: Float32Array, size: number) => {
-      const buf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-      const loc = gl.getAttribLocation(program, name);
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
-      return buf;
-    };
-
-    const posBuf = bindAttr("aPosition", mesh.positions, 3);
-    const normBuf = bindAttr("aNormal", mesh.normals, 3);
-    const uvBuf = bindAttr("aTexCoord", mesh.texCoords, 2);
-
+    const posBuf = gl.createBuffer();
+    const normBuf = gl.createBuffer();
+    const uvBuf = gl.createBuffer();
+    const sideBuf = gl.createBuffer();
     const idxBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
 
-    const texture = gl.createTexture();
-    if (!texture) {
-      setWebglOk(false);
-      return;
-    }
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const aspect = width / Math.max(1, height);
+    const halfH = aspect >= 1 ? 1 / aspect : 1;
+    const floorY = -halfH - 0.04;
+    const floorSize = 1.25;
+
+    const stagePosBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, stagePosBuf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([
+        -floorSize, floorY, -floorSize,
+        floorSize, floorY, -floorSize,
+        -floorSize, floorY, floorSize,
+        floorSize, floorY, -floorSize,
+        floorSize, floorY, floorSize,
+        -floorSize, floorY, floorSize,
+      ]),
+      gl.STATIC_DRAW
+    );
+
+    const stageUvBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, stageUvBuf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1]),
+      gl.STATIC_DRAW
+    );
 
     gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
 
     glStateRef.current = {
       gl,
-      program,
-      texture,
-      indexCount: mesh.indices.length,
-      uMvp: gl.getUniformLocation(program, "uMvpMatrix"),
-      uNormal: gl.getUniformLocation(program, "uNormalMatrix"),
-      uLight: gl.getUniformLocation(program, "uLightDir"),
+      garmentProgram,
+      stageProgram,
+      frontTex,
+      backTex,
+      posBuf,
+      normBuf,
+      uvBuf,
+      sideBuf,
+      idxBuf,
+      stagePosBuf,
+      stageUvBuf,
+      indexCount: 0,
+      gLocs: {
+        pos: gl.getAttribLocation(garmentProgram, "aPosition"),
+        norm: gl.getAttribLocation(garmentProgram, "aNormal"),
+        uv: gl.getAttribLocation(garmentProgram, "aTexCoord"),
+        side: gl.getAttribLocation(garmentProgram, "aSide"),
+        mvp: gl.getUniformLocation(garmentProgram, "uMvpMatrix"),
+        normal: gl.getUniformLocation(garmentProgram, "uNormalMatrix"),
+        frontTex: gl.getUniformLocation(garmentProgram, "uFrontTex"),
+        backTex: gl.getUniformLocation(garmentProgram, "uBackTex"),
+        keyLight: gl.getUniformLocation(garmentProgram, "uKeyLight"),
+        fillLight: gl.getUniformLocation(garmentProgram, "uFillLight"),
+        ambient: gl.getUniformLocation(garmentProgram, "uAmbient"),
+        diffuseGain: gl.getUniformLocation(garmentProgram, "uDiffuseGain"),
+        rimGain: gl.getUniformLocation(garmentProgram, "uRimGain"),
+      },
+      sLocs: {
+        pos: gl.getAttribLocation(stageProgram, "aPosition"),
+        uv: gl.getAttribLocation(stageProgram, "aUv"),
+        mvp: gl.getUniformLocation(stageProgram, "uMvpMatrix"),
+        darkTheme: gl.getUniformLocation(stageProgram, "uDarkTheme"),
+      },
     };
+    meshSignatureRef.current = "";
     setWebglOk(true);
 
     return () => {
-      gl.deleteTexture(texture);
+      gl.deleteTexture(frontTex);
+      gl.deleteTexture(backTex);
       gl.deleteBuffer(posBuf);
       gl.deleteBuffer(normBuf);
       gl.deleteBuffer(uvBuf);
+      gl.deleteBuffer(sideBuf);
       gl.deleteBuffer(idxBuf);
-      gl.deleteProgram(program);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
+      gl.deleteBuffer(stagePosBuf);
+      gl.deleteBuffer(stageUvBuf);
+      gl.deleteProgram(garmentProgram);
+      gl.deleteProgram(stageProgram);
       glStateRef.current = null;
     };
   }, [width, height]);
 
-  // Upload live RGBA texture whenever colorways change
+  // Upload volumetric silhouette mesh + live Front & Back RGBA textures
   useEffect(() => {
     if (renderedRgba.length !== width * height * 4) return;
+
+    const effectiveBackW = backWidth && backWidth > 0 ? backWidth : width;
+    const effectiveBackH = backHeight && backHeight > 0 ? backHeight : height;
+    const effectiveBackRgba =
+      backRenderedRgba && backRenderedRgba.length === effectiveBackW * effectiveBackH * 4
+        ? backRenderedRgba
+        : renderedRgba;
+
     if (webglOk && glStateRef.current) {
-      const { gl, texture } = glStateRef.current;
-      const copy = new Uint8Array(renderedRgba.length);
-      copy.set(renderedRgba);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, copy);
+      const state = glStateRef.current;
+      const { gl, frontTex, backTex } = state;
+
+      // Rebuild closed 3D silhouette mesh when dimensions change
+      const sig = `${width}x${height}`;
+      if (meshSignatureRef.current !== sig) {
+        const cols = 64;
+        const rows = 84;
+        const depthField = buildSilhouetteDepthField(renderedRgba, width, height, cols, rows);
+        const mesh = buildClo3DGarmentMesh(cols, rows, width / Math.max(1, height), depthField);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, state.posBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, mesh.positions, gl.STATIC_DRAW);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, state.normBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, mesh.normals, gl.STATIC_DRAW);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, state.uvBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, mesh.texCoords, gl.STATIC_DRAW);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, state.sideBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, mesh.sides, gl.STATIC_DRAW);
+
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, state.idxBuf);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+
+        state.indexCount = mesh.indices.length;
+        meshSignatureRef.current = sig;
+      }
+
+      const fCopy = new Uint8Array(renderedRgba.length);
+      fCopy.set(renderedRgba);
+      gl.bindTexture(gl.TEXTURE_2D, frontTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, fCopy);
+
+      const bCopy = new Uint8Array(effectiveBackRgba.length);
+      bCopy.set(effectiveBackRgba);
+      gl.bindTexture(gl.TEXTURE_2D, backTex);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        effectiveBackW,
+        effectiveBackH,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        bCopy
+      );
     } else if (cssCanvasRef.current) {
+      const displayYawNorm = Math.abs(((yaw + 180) % 360) - 180);
+      const showBackCss = displayYawNorm > 90;
+      const srcW = showBackCss ? effectiveBackW : width;
+      const srcH = showBackCss ? effectiveBackH : height;
+      const srcBuf = showBackCss ? effectiveBackRgba : renderedRgba;
       const cv = cssCanvasRef.current;
-      cv.width = width;
-      cv.height = height;
+      cv.width = srcW;
+      cv.height = srcH;
       const ctx = cv.getContext("2d");
       if (ctx) {
-        const copy = new Uint8ClampedArray(renderedRgba.length);
-        copy.set(renderedRgba);
-        ctx.putImageData(new ImageData(copy, width, height), 0, 0);
+        const copy = new Uint8ClampedArray(srcBuf.length);
+        copy.set(srcBuf);
+        ctx.putImageData(new ImageData(copy, srcW, srcH), 0, 0);
       }
     }
-  }, [renderedRgba, width, height, webglOk]);
+  }, [renderedRgba, backRenderedRgba, width, height, backWidth, backHeight, webglOk, yaw]);
 
-  // Draw 3D frame on angle / zoom / texture updates
+  // Draw CLO 3D viewport frame (Stage grid + Dual-sided volumetric garment)
   useEffect(() => {
     const state = glStateRef.current;
     const canvas = glCanvasRef.current;
-    if (!webglOk || !state || !canvas) return;
+    if (!webglOk || !state || !canvas || state.indexCount === 0) return;
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const rect = canvas.getBoundingClientRect();
@@ -406,21 +842,89 @@ export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasPr
       canvas.height = dh;
     }
 
-    const { gl, program, indexCount, uMvp, uNormal, uLight } = state;
+    const { gl, garmentProgram, stageProgram, frontTex, backTex, gLocs, sLocs, indexCount } = state;
     gl.viewport(0, 0, dw, dh);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(program);
 
     const { mvp, normalMat } = buildMvpAndNormalMatrix(yaw, pitch, zoom, dw / dh);
-    gl.uniformMatrix4fv(uMvp, false, mvp);
-    gl.uniformMatrix3fv(uNormal, false, normalMat);
-    gl.uniform3f(uLight, 0.45, 0.55, 0.9);
+
+    // 1. Draw Studio Turntable Floor Grid
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(stageProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.stagePosBuf);
+    gl.enableVertexAttribArray(sLocs.pos);
+    gl.vertexAttribPointer(sLocs.pos, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.stageUvBuf);
+    gl.enableVertexAttribArray(sLocs.uv);
+    gl.vertexAttribPointer(sLocs.uv, 2, gl.FLOAT, false, 0, 0);
+
+    gl.uniformMatrix4fv(sLocs.mvp, false, mvp);
+    gl.uniform1f(sLocs.darkTheme, lightingPreset === "showroom" ? 1.0 : 0.0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // 2. Draw Closed Dual-Shell Volumetric Garment (Front + Back)
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(garmentProgram);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.posBuf);
+    gl.enableVertexAttribArray(gLocs.pos);
+    gl.vertexAttribPointer(gLocs.pos, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.normBuf);
+    gl.enableVertexAttribArray(gLocs.norm);
+    gl.vertexAttribPointer(gLocs.norm, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.uvBuf);
+    gl.enableVertexAttribArray(gLocs.uv);
+    gl.vertexAttribPointer(gLocs.uv, 2, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, state.sideBuf);
+    gl.enableVertexAttribArray(gLocs.side);
+    gl.vertexAttribPointer(gLocs.side, 1, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, state.idxBuf);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, frontTex);
+    gl.uniform1i(gLocs.frontTex, 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, backTex);
+    gl.uniform1i(gLocs.backTex, 1);
+
+    gl.uniformMatrix4fv(gLocs.mvp, false, mvp);
+    gl.uniformMatrix3fv(gLocs.normal, false, normalMat);
+
+    if (lightingPreset === "showroom") {
+      gl.uniform3f(gLocs.keyLight, 0.55, 0.65, 0.85);
+      gl.uniform3f(gLocs.fillLight, -0.5, -0.1, 0.45);
+      gl.uniform1f(gLocs.ambient, 0.68);
+      gl.uniform1f(gLocs.diffuseGain, 0.36);
+      gl.uniform1f(gLocs.rimGain, 0.22);
+    } else if (lightingPreset === "inspect") {
+      gl.uniform3f(gLocs.keyLight, 0.35, 0.8, 0.75);
+      gl.uniform3f(gLocs.fillLight, -0.65, 0.2, 0.55);
+      gl.uniform1f(gLocs.ambient, 0.74);
+      gl.uniform1f(gLocs.diffuseGain, 0.34);
+      gl.uniform1f(gLocs.rimGain, 0.14);
+    } else {
+      gl.uniform3f(gLocs.keyLight, 0.42, 0.58, 0.92);
+      gl.uniform3f(gLocs.fillLight, -0.45, 0.25, 0.6);
+      gl.uniform1f(gLocs.ambient, 0.82);
+      gl.uniform1f(gLocs.diffuseGain, 0.24);
+      gl.uniform1f(gLocs.rimGain, 0.12);
+    }
+
     gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
-  }, [yaw, pitch, zoom, renderedRgba, webglOk]);
+  }, [yaw, pitch, zoom, renderedRgba, backRenderedRgba, lightingPreset, webglOk]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     setAutoSpin(false);
+    setTargetYaw(null);
+    setTargetPitch(null);
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       active: true,
@@ -443,7 +947,29 @@ export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasPr
     dragRef.current.active = false;
   };
 
+  const jumpToView = (nextYaw: number, nextPitch = 6) => {
+    setAutoSpin(false);
+    setTargetYaw(nextYaw);
+    setTargetPitch(nextPitch);
+  };
+
   const displayYaw = Math.round(((yaw + 180) % 360) - 180);
+  const absYaw = Math.abs(displayYaw);
+  const orientationLabel =
+    absYaw > 125
+      ? hasCustomBackPhoto
+        ? "MẶT SAU (ẢNH THẬT)"
+        : "MẶT SAU (THÂN SAU · ĐỒNG BỘ KHO VẢI)"
+      : absYaw >= 55
+        ? "GÓC HÔNG (CẠNH SƯỜN 3D)"
+        : "MẶT TRƯỚC (THÂN TRƯỚC)";
+
+  const stageBgStyle =
+    lightingPreset === "showroom"
+      ? "radial-gradient(circle at 50% 38%, #1e293b 0%, #0f172a 72%, #020617 100%)"
+      : lightingPreset === "inspect"
+        ? "radial-gradient(circle at 50% 40%, #eef2ff 0%, #dbeafe 65%, #cbd5e1 100%)"
+        : "radial-gradient(circle at 50% 42%, #ffffff 0%, #eef2f7 68%, #d5dde7 100%)";
 
   return (
     <div
@@ -454,24 +980,33 @@ export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasPr
       onPointerCancel={handlePointerUp}
       style={{
         touchAction: "none",
-        backgroundImage:
-          "radial-gradient(circle at 50% 42%, #f8fafc 0%, #e2e8f0 70%, #cbd5e1 100%)",
+        backgroundImage: stageBgStyle,
       }}
-      className="relative w-full h-[460px] sm:h-[520px] select-none cursor-grab active:cursor-grabbing overflow-hidden flex items-center justify-center"
+      className="relative w-full h-[490px] sm:h-[550px] select-none cursor-grab active:cursor-grabbing overflow-hidden flex items-center justify-center"
     >
+      <input
+        ref={backUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && onUploadBackPhoto) onUploadBackPhoto(f);
+          e.target.value = "";
+        }}
+      />
+
       {webglOk ? (
         <canvas ref={glCanvasRef} className="w-full h-full block" />
       ) : (
         <div
-          style={{
-            perspective: "1000px",
-          }}
+          style={{ perspective: "1000px" }}
           className="w-full h-full flex items-center justify-center"
         >
           <canvas
             ref={cssCanvasRef}
             style={{
-              transform: `rotateX(${-pitch}deg) rotateY(${yaw}deg) scale(${zoom})`,
+              transform: `rotateX(${-pitch}deg) rotateY(${absYaw > 90 ? yaw - 180 : yaw}deg) scale(${zoom})`,
               transformStyle: "preserve-3d",
               filter: "drop-shadow(0 16px 26px rgba(15,23,42,0.22))",
             }}
@@ -480,23 +1015,140 @@ export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasPr
         </div>
       )}
 
-      {/* Floating 3D hint pill */}
-      <div className="pointer-events-none absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-bold backdrop-blur-xs">
-        <Move3d className="w-3.5 h-3.5 text-cyan-300" />
-        <span>Kéo để xoay 3D · Lăn chuột để zoom</span>
-        <span className="font-mono text-cyan-200 ml-1">
-          Y:{displayYaw}° · X:{Math.round(pitch)}°
-        </span>
+      {/* Top Left Orientation Badge (CLO 3D Viewport HUD) */}
+      <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/80 text-white text-[11px] font-bold backdrop-blur-xs border border-white/10">
+          <Move3d className="w-3.5 h-3.5 text-cyan-300" />
+          <span className={absYaw > 125 ? "text-amber-300" : "text-emerald-300"}>
+            {orientationLabel}
+          </span>
+          <span className="font-mono text-slate-300 ml-1">
+            Y:{displayYaw}° · X:{Math.round(pitch)}°
+          </span>
+        </div>
       </div>
 
-      {/* Floating 3D toolbar */}
+      {/* Top Right Studio Lighting & Real Back Upload Controls */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-lg text-[11px]"
+        className="absolute top-3 right-3 flex flex-wrap items-center gap-1.5"
       >
+        <div className="inline-flex items-center p-0.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 shadow-sm text-[10.5px] font-bold">
+          <button
+            type="button"
+            onClick={() => setLightingPreset("studio")}
+            className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 cursor-pointer ${
+              lightingPreset === "studio"
+                ? "bg-teal-600 text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Sun className="w-3 h-3" /> Studio
+          </button>
+          <button
+            type="button"
+            onClick={() => setLightingPreset("showroom")}
+            className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 cursor-pointer ${
+              lightingPreset === "showroom"
+                ? "bg-slate-900 text-amber-300"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Moon className="w-3 h-3" /> Showroom
+          </button>
+          <button
+            type="button"
+            onClick={() => setLightingPreset("inspect")}
+            className={`px-2 py-1 rounded-lg inline-flex items-center gap-1 cursor-pointer ${
+              lightingPreset === "inspect"
+                ? "bg-indigo-600 text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Eye className="w-3 h-3" /> Soi biên
+          </button>
+        </div>
+
+        {onUploadBackPhoto && (
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => backUploadRef.current?.click()}
+              title="Tải ảnh chụp Mặt Sau thật (nếu áo có hình in/họa tiết riêng ở lưng)"
+              className="px-2.5 py-1.5 rounded-xl bg-white/95 hover:bg-amber-50 text-slate-800 border border-slate-200 shadow-sm text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Upload className="w-3 h-3 text-amber-600" />
+              <span>{hasCustomBackPhoto ? "Đổi ảnh sau" : "Tải ảnh Mặt Sau"}</span>
+            </button>
+            {hasCustomBackPhoto && onClearCustomBackPhoto && (
+              <button
+                type="button"
+                onClick={onClearCustomBackPhoto}
+                title="Quay lại Mặt Sau tự động đồng bộ Kho Vải"
+                className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shadow-sm cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Floating CLO 3D Camera & Turnaround Bar */}
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[96%] flex flex-wrap items-center justify-center gap-1 px-2.5 py-1.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-lg text-[11px]"
+      >
+        <div className="inline-flex items-center gap-1 pr-1.5 border-r border-slate-200 dark:border-slate-700">
+          <button
+            type="button"
+            onClick={() => jumpToView(0, 4)}
+            className={`px-2 py-1 rounded-lg font-bold cursor-pointer ${
+              absYaw <= 20 ? "bg-teal-600 text-white" : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+            }`}
+          >
+            Trước (0°)
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToView(35, 8)}
+            className={`px-2 py-1 rounded-lg font-bold cursor-pointer ${
+              displayYaw > 20 && displayYaw <= 60
+                ? "bg-teal-600 text-white"
+                : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+            }`}
+          >
+            3/4
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToView(90, 5)}
+            className={`px-2 py-1 rounded-lg font-bold cursor-pointer ${
+              absYaw > 60 && absYaw < 125
+                ? "bg-teal-600 text-white"
+                : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+            }`}
+          >
+            Hông (90°)
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToView(180, 5)}
+            className={`px-2 py-1 rounded-lg font-bold cursor-pointer ${
+              absYaw >= 125 ? "bg-amber-600 text-white" : "bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200"
+            }`}
+          >
+            Thân Sau (180°)
+          </button>
+        </div>
+
         <button
           type="button"
-          onClick={() => setAutoSpin((s) => !s)}
+          onClick={() => {
+            setTargetYaw(null);
+            setTargetPitch(null);
+            setAutoSpin((s) => !s);
+          }}
           className={`px-2.5 py-1 rounded-xl font-bold inline-flex items-center gap-1 cursor-pointer transition ${
             autoSpin
               ? "bg-indigo-600 text-white"
@@ -504,24 +1156,23 @@ export function Studio3DCanvas({ width, height, renderedRgba }: Studio3DCanvasPr
           }`}
         >
           {autoSpin ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-          <span>{autoSpin ? "Dừng xoay" : "Tự xoay 360°"}</span>
+          <span>{autoSpin ? "Dừng" : "Xoay 360°"}</span>
         </button>
 
         <button
           type="button"
           onClick={() => {
             setAutoSpin(false);
-            setYaw(0);
-            setPitch(0);
-            setZoom(1.1);
+            setZoom(1.08);
+            jumpToView(0, 6);
           }}
-          className="px-2.5 py-1 rounded-xl font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+          className="px-2 py-1 rounded-xl font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+          title="Đặt lại góc nhìn"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span>Đặt lại góc</span>
         </button>
 
-        <div className="inline-flex items-center gap-0.5 pl-1 border-l border-slate-200">
+        <div className="inline-flex items-center gap-0.5 pl-1 border-l border-slate-200 dark:border-slate-700">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.6, Math.round((z - 0.2) * 100) / 100))}

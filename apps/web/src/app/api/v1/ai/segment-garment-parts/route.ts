@@ -8,6 +8,7 @@ import {
   normalizeStraightenSubject,
   parseProviderErrorMessage,
   resolveGeminiImageModels,
+  resolveOpenAiEditSize,
   resolveOpenAiImageModels,
   resolveProviderPlan,
   stripImageDataUrl,
@@ -191,6 +192,7 @@ async function callOpenAiPartsMask(
   base64: string,
   mimeType: string,
   prompt: string,
+  imageSize: "1024x1536" | "1536x1024" | "1024x1024",
   startedAt: number
 ): Promise<PartMaskProviderResult> {
   const openAiKey = process.env.OPENAI_API_KEY?.trim();
@@ -217,7 +219,7 @@ async function callOpenAiPartsMask(
       const form = new FormData();
       form.append("model", model);
       form.append("prompt", prompt);
-      form.append("size", "1024x1024");
+      form.append("size", imageSize);
       if (useTransparent) {
         form.append("background", "transparent");
         form.append("output_format", "png");
@@ -276,7 +278,13 @@ async function callOpenAiPartsMask(
 
 export async function POST(req: Request) {
   const startedAt = Date.now();
-  let body: { imageBase64?: unknown; mimeType?: unknown; subject?: unknown };
+  let body: {
+    imageBase64?: unknown;
+    mimeType?: unknown;
+    subject?: unknown;
+    width?: unknown;
+    height?: unknown;
+  };
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -301,6 +309,7 @@ export async function POST(req: Request) {
 
   const subject = normalizeStraightenSubject(body.subject);
   const prompt = buildSemanticPartsPrompt(subject);
+  const openAiSize = resolveOpenAiEditSize(body.width, body.height);
 
   const plan = resolveProviderPlan({
     ...process.env,
@@ -329,7 +338,13 @@ export async function POST(req: Request) {
       } else if (entry.provider === "fal_kontext") {
         result = await callFalPartsMask(parsedImage.base64, parsedImage.mimeType, prompt);
       } else {
-        result = await callOpenAiPartsMask(parsedImage.base64, parsedImage.mimeType, prompt, startedAt);
+        result = await callOpenAiPartsMask(
+          parsedImage.base64,
+          parsedImage.mimeType,
+          prompt,
+          openAiSize,
+          startedAt
+        );
       }
 
       return NextResponse.json<SegmentGarmentPartsResponse>({

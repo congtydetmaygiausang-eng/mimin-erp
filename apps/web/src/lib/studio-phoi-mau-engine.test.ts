@@ -11,6 +11,7 @@ import {
   cropAndResampleMask,
   decontaminateGarmentEdges,
   deltaE76,
+  enhanceGarmentSharpness,
   exportLayersToCorelSvg,
   extractStraightenedStudioMask,
   guidedFilterAlpha,
@@ -67,6 +68,7 @@ import {
   normalizeStraightenSubject,
   parseProviderErrorMessage,
   resolveGeminiImageModels,
+  resolveOpenAiEditSize,
   resolveOpenAiImageModels,
   resolveProviderPlan,
   sanitizeStraightenNote,
@@ -83,6 +85,7 @@ import {
   buildStudioToPltHandoff,
   rankMasterPatterns,
 } from "./studio-to-plt-bridge";
+import { synthesizeBackViewTemplate } from "./garment-3d-back-synthesizer";
 import type { PltPatternTemplate, PltPiece } from "./plt-pattern-engine";
 
 function makeSolidBuffer(width: number, height: number, rgb: [number, number, number]): Uint8ClampedArray {
@@ -3074,4 +3077,189 @@ test("Phase 2: rankMasterPatterns ranks Crewneck Tee and Full Set patterns accur
     hasSidePanelSplice: true,
   });
   assert.equal(sideSetRanked[0].patternId, "tina-11-bo");
+});
+
+test("resolveOpenAiEditSize preserves garment aspect ratio (portrait 2:3 vs landscape 3:2 vs square 1:1)", () => {
+  assert.equal(resolveOpenAiEditSize(746, 960), "1024x1536");
+  assert.equal(resolveOpenAiEditSize(640, 960), "1024x1536");
+  assert.equal(resolveOpenAiEditSize(1200, 800), "1536x1024");
+  assert.equal(resolveOpenAiEditSize(960, 960), "1024x1024");
+  assert.equal(resolveOpenAiEditSize(undefined, undefined), "1024x1024");
+});
+
+test("Phase 1 seam healing: decodeAndAlignSemanticPartMap closes horizontal seam sliver above chest stripe & heals disconnected shards", () => {
+  const width = 160;
+  const height = 180;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const fgMask = new Uint8Array(width * height);
+  const maskRgba = new Uint8ClampedArray(width * height * 4);
+
+  const setBoth = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    srcRgb: [number, number, number],
+    maskRgb: [number, number, number]
+  ) => {
+    paintRect(rgba, width, x0, y0, x1, y1, srcRgb);
+    paintRect(maskRgba, width, x0, y0, x1, y1, maskRgb);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) fgMask[y * width + x] = 255;
+    }
+  };
+
+  // Lower dark body (y: 78..164)
+  setBoth(30, 78, 130, 164, [38, 40, 44], [255, 0, 0]);
+  // Upper light yoke panel (y: 22..70)
+  setBoth(30, 22, 130, 70, [195, 198, 202], [0, 255, 255]);
+  // Chest stripe below panel (y: 70..78)
+  setBoth(30, 70, 130, 78, [242, 244, 246], [255, 128, 0]);
+  // Inject a disconnected horizontal sliver (3px tall, x: 52..92, y: 65..68) mislabeled as body [255,0,0] inside panel!
+  paintRect(maskRgba, width, 52, 65, 92, 68, [255, 0, 0]);
+
+  const decoded = decodeAndAlignSemanticPartMap(
+    rgba,
+    fgMask,
+    width,
+    height,
+    maskRgba,
+    width,
+    height,
+    "upper"
+  );
+
+  const panelIdx = decoded.layers.findIndex((l) => l.id === "layer-ai-panel");
+  assert.ok(panelIdx > 0, "Expected Mảng phối vai / tay layer");
+  assert.equal(
+    decoded.layerMap[66 * width + 70],
+    panelIdx,
+    "Disconnected sliver mislabeled inside panel must be absorbed seamlessly into Mảng phối"
+  );
+});
+
+test("recolorGarment25D applies smooth cross-layer seam anti-aliasing & enhanceGarmentSharpness sharpens interior without edge bleed", () => {
+  const width = 40;
+  const height = 40;
+  const rgba = makeSolidBuffer(width, height, [235, 235, 235]);
+  const fgMask = new Uint8Array(width * height).fill(255);
+  const layerMap = new Int16Array(width * height).fill(0);
+
+  // Diagonal split between layer 0 (left/top) and layer 1 (right/bottom)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x + y >= 40) layerMap[y * width + x] = 1;
+    }
+  }
+
+  const layers = [
+    { id: "l0", name: "A", role: "body" as const, locked: false, visible: true, previewColor: "#FFFFFF", originalLab: [92, 0, 0] as [number, number, number], pixelCount: 800 },
+    { id: "l1", name: "B", role: "trim" as const, locked: false, visible: true, previewColor: "#111827", originalLab: [92, 0, 0] as [number, number, number], pixelCount: 800 },
+  ];
+
+  const recolored = recolorGarment25D(
+    rgba,
+    fgMask,
+    layerMap,
+    layers,
+    { l0: "#FFFFFF", l1: "#0F172A" },
+    width,
+    height
+  );
+
+  // Seam pixel right on diagonal (x=20, y=20 -> layer 1) must be anti-aliased (brighter than deep interior l1)
+  const seamIdx = (20 * width + 20) * 4;
+  const deepIdx = (34 * width + 34) * 4;
+  assert.ok(
+    recolored[seamIdx] > recolored[deepIdx],
+    "Cross-layer diagonal seam must be anti-aliased smoothly against jagged staircasing"
+  );
+
+  // Sharpness must keep alpha=0 outside edge untouched
+  const borderFg = new Uint8Array(width * height);
+  paintRect(rgba, width, 10, 10, 30, 30, [140, 140, 140]);
+  for (let y = 10; y < 30; y++) {
+    for (let x = 10; x < 30; x++) borderFg[y * width + x] = 255;
+  }
+  paintRect(rgba, width, 18, 18, 22, 22, [170, 170, 170]);
+  const sharp = enhanceGarmentSharpness(rgba, borderFg, width, height, 0.25);
+  assert.equal(sharp[(2 * width + 2) * 4 + 3], 255);
+  assert.ok(sharp[(18 * width + 18) * 4] >= 170, "Interior detail contrast must sharpen crisply");
+});
+
+test("CLO 3D Back View synthesizer removes front placket & inner neck tags, builds high back collar, and updates live with Kho Vải", () => {
+  const width = 120;
+  const height = 140;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const fgMask = new Uint8Array(width * height);
+  const layerMap = new Int16Array(width * height).fill(-1);
+
+  const paintPart = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    rgb: [number, number, number],
+    lid: number
+  ) => {
+    paintRect(rgba, width, x0, y0, x1, y1, rgb);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        fgMask[y * width + x] = 255;
+        layerMap[y * width + x] = lid;
+      }
+    }
+  };
+
+  // Lower body (lid=0)
+  paintPart(26, 66, 94, 128, [245, 245, 245], 0);
+  // Upper contrasting yoke + sleeves (lid=1)
+  paintPart(26, 20, 94, 66, [220, 215, 200], 1);
+  // Front collar band (lid=2)
+  paintPart(44, 12, 76, 26, [24, 28, 36], 2);
+  // Front-only deep V/scoop hole inside collar (alpha=0) + small inner neck tag (lid=4)
+  for (let y = 14; y < 24; y++) {
+    for (let x = 52; x < 68; x++) {
+      const idx = y * width + x;
+      fgMask[idx] = 0;
+      layerMap[idx] = -1;
+      rgba[idx * 4 + 3] = 0;
+    }
+  }
+  paintPart(56, 17, 64, 22, [30, 30, 30], 4);
+  // Front vertical polo placket (lid=3) running x:56..64, y:26..58
+  paintPart(56, 26, 64, 58, [24, 28, 36], 3);
+
+  const layers = [
+    { id: "layer-body", name: "Thân chính (Vải chính)", role: "body" as const, locked: false, visible: true, previewColor: "#F5F5F5", originalLab: [96, 0, 0] as [number, number, number], pixelCount: 4000 },
+    { id: "layer-ai-panel", name: "Mảng phối vai / tay (AI)", role: "trim" as const, locked: false, visible: true, previewColor: "#DCD7C8", originalLab: [86, 0, 8] as [number, number, number], pixelCount: 3000 },
+    { id: "layer-ai-collar", name: "Bo cổ (AI)", role: "collar" as const, locked: false, visible: true, previewColor: "#181C24", originalLab: [10, 0, 0] as [number, number, number], pixelCount: 400 },
+    { id: "layer-ai-placket", name: "Trụ cổ / Nẹp trụ (AI)", role: "trim" as const, locked: false, visible: true, previewColor: "#181C24", originalLab: [10, 0, 0] as [number, number, number], pixelCount: 256 },
+    { id: "layer-ai-logo_tag", name: "Logo / Mạc cổ / Nút (Khóa giữ gốc)", role: "logo" as const, locked: true, visible: true, previewColor: "#1E1E1E", originalLab: [12, 0, 0] as [number, number, number], pixelCount: 40 },
+  ];
+
+  const backTpl = synthesizeBackViewTemplate(rgba, fgMask, layerMap, layers, width, height);
+  // Center chest where front placket sat (x=60, y=42) must be filled seamlessly as upper panel (lid=1), NEVER placket (lid=3)!
+  assert.equal(backTpl.fgMask[42 * width + 60], 255);
+  assert.equal(backTpl.layerMap[42 * width + 60], 1, "Back view must erase front placket and fill with adjacent yoke fabric");
+  // Inner neck hole/tag at (x=60, y=16) must become solid high collar (lid=2)
+  assert.equal(backTpl.fgMask[16 * width + 60], 255, "Back view neck must close cleanly");
+  assert.equal(backTpl.layerMap[16 * width + 60], 2, "Back neck top rim must map to collar layer");
+
+  // Live recoloring Back View via Kho Vải (Olive Green #4A5D36 for panel, Black #111827 for body)
+  const backRecolored = recolorGarment25D(
+    backTpl.sourceRgba,
+    backTpl.fgMask,
+    backTpl.layerMap,
+    layers,
+    { "layer-body": "#111827", "layer-ai-panel": "#4A5D36" },
+    width,
+    height
+  );
+  const centerChestOff = (42 * width + 60) * 4;
+  assert.ok(
+    backRecolored[centerChestOff + 1] > backRecolored[centerChestOff] &&
+      backRecolored[centerChestOff + 1] > backRecolored[centerChestOff + 2],
+    "Synthesized back yoke must recolor live to Olive Green alongside front view!"
+  );
 });

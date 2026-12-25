@@ -475,10 +475,10 @@ export function decodeAndAlignSemanticPartMap(
     }
   }
 
-  // 5. CIELAB Color-Boundary Edge-Snap (radius = 6px) strictly between contrasting-color parts
+  // 5. CIELAB Color-Boundary Edge-Snap (radius = 12px) strictly between contrasting-color parts
   // Collect candidate boundary-band pixels & which contrasting neighbor part they border
-  const SNAP_RADIUS = 6;
-  const CONTRAST_DELTA_E = 16;
+  const SNAP_RADIUS = 12;
+  const CONTRAST_DELTA_E = 15;
   const distToBoundary = new Int8Array(count).fill(-1);
   const borderAltPart = new Int8Array(count).fill(-1);
   head = 0;
@@ -549,44 +549,169 @@ export function decodeAndAlignSemanticPartMap(
     const dSelf = deltaE76(pxLab, partLabs[p]);
     const dAlt = deltaE76(pxLab, partLabs[alt]);
     // Snap pixel to the contrasting neighbor part if its real fabric color is clearly closer
-    if (dAlt + 3.5 < dSelf) {
+    if (dAlt + 3.0 < dSelf) {
       snapped[i] = alt;
     }
   }
 
-  // 6. Mild 3x3 single-pixel speckle cleanup (preserves 2px stripes and crisp seams)
-  const finalPartMap = new Int8Array(snapped);
-  const vote = new Int16Array(partCount);
-  for (let y = Math.max(1, srcBox.minY); y < Math.min(height - 1, srcBox.maxY); y++) {
-    const rowOff = y * width;
-    for (let x = Math.max(1, srcBox.minX); x < Math.min(width - 1, srcBox.maxX); x++) {
-      const idx = rowOff + x;
-      const p = snapped[idx];
-      if (p < 0) continue;
-      let sameCnt = 0;
-      vote.fill(0);
-      for (let ky = -1; ky <= 1; ky++) {
-        for (let kx = -1; kx <= 1; kx++) {
-          if (kx === 0 && ky === 0) continue;
-          const np = snapped[(y + ky) * width + (x + kx)];
-          if (np >= 0) {
-            vote[np]++;
-            if (np === p) sameCnt++;
+  // 6. Heal disconnected seam islands & torn slivers ("liền lạc")
+  // Paired symmetric parts (cuff, shoulder_stripe, chest_stripe, logo_tag) keep genuine separated pairs
+  // while tiny ragged slivers (< 10% of largest component of that part) are absorbed by surrounding part.
+  // Single contiguous parts (body, collar, placket, panel) absorb disconnected shards < 18% of main component.
+  const PAIRED_SYMMETRIC_KEYS = new Set<SemanticPartKey>([
+    "cuff",
+    "shoulder_stripe",
+    "chest_stripe",
+    "logo_tag",
+  ]);
+  const visitedCC = new Uint8Array(count);
+  const compQueue = new Int32Array(count);
+  const dropMask = new Uint8Array(count);
+
+  for (let p = 0; p < partCount; p++) {
+    const partKey = SEMANTIC_PART_PALETTE[p].key;
+    const isPaired = PAIRED_SYMMETRIC_KEYS.has(partKey);
+    const comps: { pixels: number[]; borderVote: Int32Array }[] = [];
+
+    for (let y = srcBox.minY; y <= srcBox.maxY; y++) {
+      const rowOff = y * width;
+      for (let x = srcBox.minX; x <= srcBox.maxX; x++) {
+        const startIdx = rowOff + x;
+        if (snapped[startIdx] !== p || visitedCC[startIdx]) continue;
+        visitedCC[startIdx] = 1;
+        let qHead = 0;
+        let qTail = 0;
+        compQueue[qTail++] = startIdx;
+        const pixels: number[] = [];
+        const borderVote = new Int32Array(partCount);
+
+        while (qHead < qTail) {
+          const curr = compQueue[qHead++];
+          pixels.push(curr);
+          const cx = curr % width;
+          const cy = (curr - cx) / width;
+          for (let d = 0; d < 4; d++) {
+            const nx = cx + dx4[d];
+            const ny = cy + dy4[d];
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            const nIdx = ny * width + nx;
+            if (fgMask[nIdx] < 40) continue;
+            const np = snapped[nIdx];
+            if (np === p) {
+              if (!visitedCC[nIdx]) {
+                visitedCC[nIdx] = 1;
+                compQueue[qTail++] = nIdx;
+              }
+            } else if (np >= 0) {
+              borderVote[np]++;
+            }
           }
         }
+        comps.push({ pixels, borderVote });
       }
-      if (sameCnt >= 2) continue;
-      let win = p;
-      let winCnt = 0;
-      for (let c = 0; c < partCount; c++) {
-        if (c !== p && vote[c] > winCnt) {
-          winCnt = vote[c];
-          win = c;
+    }
+
+    if (comps.length <= 1) continue;
+    let maxLen = 0;
+    for (const c of comps) {
+      if (c.pixels.length > maxLen) maxLen = c.pixels.length;
+    }
+    const maxShardRatio = isPaired ? 0.1 : 0.18;
+    const minKeepPx = Math.max(
+      14,
+      Math.round(Math.min(maxLen * maxShardRatio, totalFg * (isPaired ? 0.0035 : 0.007)))
+    );
+
+    for (const c of comps) {
+      if (c.pixels.length === maxLen || c.pixels.length >= minKeepPx) continue;
+      // Only absorb if genuinely surrounded by another valid neighbor part
+      let bestNeighbor = -1;
+      let bestVotes = 0;
+      for (let np = 0; np < partCount; np++) {
+        if (np !== p && c.borderVote[np] > bestVotes) {
+          bestVotes = c.borderVote[np];
+          bestNeighbor = np;
         }
       }
-      if (winCnt > 0) finalPartMap[idx] = win;
+      if (bestNeighbor >= 0 && bestVotes > 0) {
+        for (const pxIdx of c.pixels) {
+          dropMask[pxIdx] = 1;
+        }
+      }
     }
   }
+
+  head = 0;
+  tail = 0;
+  for (let i = 0; i < count; i++) {
+    if (dropMask[i]) {
+      snapped[i] = -1;
+    } else if (snapped[i] >= 0 && fgMask[i] >= 40) {
+      queue[tail++] = i;
+    }
+  }
+  while (head < tail) {
+    const curr = queue[head++];
+    const p = snapped[curr];
+    const cx = curr % width;
+    const cy = (curr - cx) / width;
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + dx4[d];
+      const ny = cy + dy4[d];
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const nIdx = ny * width + nx;
+      if (fgMask[nIdx] >= 40 && snapped[nIdx] < 0) {
+        snapped[nIdx] = p;
+        queue[tail++] = nIdx;
+      }
+    }
+  }
+
+  // 7. 2-pass morphological seam & pinhole polish (fills trapped boundary holes & smooths jagged seam steps)
+  let workPartMap: Int8Array = new Int8Array(snapped);
+  const vote = new Int16Array(partCount);
+  for (let pass = 0; pass < 2; pass++) {
+    const nextPass = new Int8Array(workPartMap);
+    for (let y = Math.max(1, srcBox.minY); y < Math.min(height - 1, srcBox.maxY); y++) {
+      const rowOff = y * width;
+      for (let x = Math.max(1, srcBox.minX); x < Math.min(width - 1, srcBox.maxX); x++) {
+        const idx = rowOff + x;
+        const p = workPartMap[idx];
+        if (p < 0) continue;
+        // Never blur thin chest_stripe/logo_tag/shoulder_stripe interior details if they already form strong lines
+        const keepThin =
+          SEMANTIC_PART_PALETTE[p].key === "logo_tag" ||
+          SEMANTIC_PART_PALETTE[p].key === "shoulder_stripe";
+        let sameCnt = 0;
+        vote.fill(0);
+        for (let ky = -1; ky <= 1; ky++) {
+          for (let kx = -1; kx <= 1; kx++) {
+            if (kx === 0 && ky === 0) continue;
+            const np = workPartMap[(y + ky) * width + (x + kx)];
+            if (np >= 0) {
+              vote[np]++;
+              if (np === p) sameCnt++;
+            }
+          }
+        }
+        const maxSameToReplace = keepThin ? 1 : 2;
+        if (sameCnt > maxSameToReplace) continue;
+        let win = p;
+        let winCnt = 0;
+        for (let c = 0; c < partCount; c++) {
+          if (c !== p && vote[c] > winCnt) {
+            winCnt = vote[c];
+            win = c;
+          }
+        }
+        if (winCnt >= 5 || (sameCnt <= 1 && winCnt > 0)) {
+          nextPass[idx] = win;
+        }
+      }
+    }
+    workPartMap = nextPass;
+  }
+  const finalPartMap = workPartMap;
 
   // 7. Build final GarmentLayer[] (index 0 is ALWAYS body) + Int16Array layerMap + geometry metadata
   const finalCounts = new Int32Array(partCount);

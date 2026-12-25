@@ -538,16 +538,23 @@ export default function RapSoDoPltPage() {
       /* bỏ qua lỗi storage */
     }
 
-    // Phase 2: Check for fresh handoff payload sent directly from Studio Phối Màu
+    // Phase 2: Check for fresh handoff payload sent directly from Studio Phối Màu (keyed by ?handoffId= for multi-tab safety)
     let consumedStudioHandoff: StudioToPltHandoff | null = null;
     try {
-      const rawHandoff = localStorage.getItem(STUDIO_TO_PLT_HANDOFF_KEY);
+      const params =
+        typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const handoffId = params?.get("handoffId")?.trim();
+      const specificKey = handoffId ? `${STUDIO_TO_PLT_HANDOFF_KEY}_${handoffId}` : "";
+      const rawHandoff =
+        (specificKey ? localStorage.getItem(specificKey) : null) ??
+        localStorage.getItem(STUDIO_TO_PLT_HANDOFF_KEY);
       if (rawHandoff) {
         const parsedHandoff = JSON.parse(rawHandoff) as StudioToPltHandoff;
         const ageMs = Date.now() - new Date(parsedHandoff.createdAt || 0).getTime();
         if (parsedHandoff?.version === 1 && Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 15 * 60 * 1000) {
           consumedStudioHandoff = parsedHandoff;
         }
+        if (specificKey) localStorage.removeItem(specificKey);
         localStorage.removeItem(STUDIO_TO_PLT_HANDOFF_KEY);
       }
     } catch {
