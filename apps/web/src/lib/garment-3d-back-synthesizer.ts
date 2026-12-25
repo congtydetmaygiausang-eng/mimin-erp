@@ -6,7 +6,7 @@
 //  3. Removes front-only low neck scoop / inner neck hangtag & reconstructs a clean high Back Neckline
 //  4. Preserves all layerMap indices so every Kho Vải color change updates Front + Back live together!
 
-import type { GarmentLayer } from "./studio-phoi-mau-engine";
+import { deltaE76, rgbToLab, type GarmentLayer } from "./studio-phoi-mau-engine";
 
 export interface BackViewTemplateBuffers {
   width: number;
@@ -23,6 +23,42 @@ function normalizeVi(raw?: string): string {
     .replace(/đ/gi, "d")
     .toLowerCase()
     .trim();
+}
+
+function dilateBinaryMask(
+  mask: Uint8Array,
+  fgMask: Uint8Array,
+  width: number,
+  height: number,
+  radius: number
+): Uint8Array {
+  let cur: Uint8Array = new Uint8Array(mask);
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [-1, 1],
+    [1, -1],
+    [-1, -1],
+  ];
+  for (let step = 0; step < radius; step++) {
+    const next = new Uint8Array(cur);
+    for (let y = 1; y < height - 1; y++) {
+      const rowOff = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const idx = rowOff + x;
+        if (!cur[idx]) continue;
+        for (const [dx, dy] of dirs) {
+          const nIdx = (y + dy) * width + (x + dx);
+          if (fgMask[nIdx] >= 40) next[nIdx] = 1;
+        }
+      }
+    }
+    cur = next;
+  }
+  return cur;
 }
 
 function inpaintHoleHorizontally(
@@ -49,30 +85,52 @@ function inpaintHoleHorizontally(
       while (x < width && holeMask[rowOff + x]) x++;
       const endX = x - 1;
 
-      // Find nearest valid clean interior pixels to the left and right on the same scanline
+      // Scan the FULL garment width so even wide hangtags or chest prints always anchor to real clean body fabric
       let leftX = -1;
-      for (let lx = startX - 1; lx >= Math.max(0, startX - 28); lx--) {
+      for (let lx = startX - 1; lx >= 0; lx--) {
         const lIdx = rowOff + lx;
-        if (!holeMask[lIdx] && fgMask[lIdx] >= 180 && layerMap[lIdx] >= 0) {
+        if (!holeMask[lIdx] && fgMask[lIdx] >= 200 && layerMap[lIdx] === 0) {
           leftX = lx;
           break;
         }
       }
+      if (leftX < 0) {
+        for (let lx = startX - 1; lx >= 0; lx--) {
+          const lIdx = rowOff + lx;
+          if (!holeMask[lIdx] && fgMask[lIdx] >= 180 && layerMap[lIdx] >= 0) {
+            leftX = lx;
+            break;
+          }
+        }
+      }
 
       let rightX = -1;
-      for (let rx = endX + 1; rx <= Math.min(width - 1, endX + 28); rx++) {
+      for (let rx = endX + 1; rx < width; rx++) {
         const rIdx = rowOff + rx;
-        if (!holeMask[rIdx] && fgMask[rIdx] >= 180 && layerMap[rIdx] >= 0) {
+        if (!holeMask[rIdx] && fgMask[rIdx] >= 200 && layerMap[rIdx] === 0) {
           rightX = rx;
           break;
         }
       }
+      if (rightX < 0) {
+        for (let rx = endX + 1; rx < width; rx++) {
+          const rIdx = rowOff + rx;
+          if (!holeMask[rIdx] && fgMask[rIdx] >= 180 && layerMap[rIdx] >= 0) {
+            rightX = rx;
+            break;
+          }
+        }
+      }
 
-      // Sample slight interior offset (1px away from seam) to avoid seam anti-alias color bleed
-      const sampleLeftX = leftX > 0 && !holeMask[rowOff + leftX - 1] && fgMask[rowOff + leftX - 1] >= 180 ? leftX - 1 : leftX;
+      // Sample slight interior offset (2px away from seam) to avoid anti-alias edge bleed
+      const sampleLeftX =
+        leftX >= 2 && !holeMask[rowOff + leftX - 2] && fgMask[rowOff + leftX - 2] >= 200 ? leftX - 2 : leftX;
       const sampleRightX =
-        rightX >= 0 && rightX < width - 1 && !holeMask[rowOff + rightX + 1] && fgMask[rowOff + rightX + 1] >= 180
-          ? rightX + 1
+        rightX >= 0 &&
+        rightX < width - 2 &&
+        !holeMask[rowOff + rightX + 2] &&
+        fgMask[rowOff + rightX + 2] >= 200
+          ? rightX + 2
           : rightX;
 
       const span = Math.max(1, endX - startX + 1);
@@ -207,30 +265,35 @@ export function synthesizeBackViewTemplate(
   const collarLayerIdx = layers.findIndex((l) => l.role === "collar");
   const collarRgb = collarLayerIdx >= 0 ? sampleLayerRgb(collarLayerIdx) : bodyFallbackRgb;
 
-  // 2. Identify front-only neck region, button placket, and woven neck tag/buttons
-  // Raise & close the collar across the upper back neckline so there is no deep front V/scoop on the back
-  const holeMask = new Uint8Array(count);
-  const placketLids = new Set<number>();
-  const lockedLogoLids = new Set<number>();
+  // 2. Identify front-only neck region, button placket, chest stripes, hangtags & tonal chest prints
+  // Goal: synthesized Back View must be 100% PLAIN ("thân sau trơn"), keeping shoulder stripes, cuffs & clean high collar.
+  const rawHoleMask = new Uint8Array(count);
+  const frontOnlyLids = new Set<number>();
 
   for (let i = 0; i < layers.length; i++) {
     const l = layers[i];
-    if (l.id === "layer-ai-placket" || /\b(tru|nep tru|khoa keo)\b/.test(normalizeVi(l.name))) {
-      placketLids.add(i);
-    }
-    if (l.locked || l.role === "logo" || l.role === "tag") {
-      lockedLogoLids.add(i);
+    const normName = normalizeVi(l.name);
+    if (
+      l.id === "layer-ai-placket" ||
+      l.id === "layer-ai-chest_stripe" ||
+      l.id === "layer-ai-logo_tag" ||
+      l.locked ||
+      l.role === "logo" ||
+      l.role === "tag" ||
+      /\b(tru|nep tru|khoa keo|soc ngang nguc|logo|mac co|tag)\b/.test(normName)
+    ) {
+      frontOnlyLids.add(i);
     }
   }
 
   // Locate collar top & bottom Y bounds near center neck
-  let neckLeftX = Math.floor(minX + bw * 0.36);
-  let neckRightX = Math.ceil(minX + bw * 0.64);
+  const neckLeftX = Math.floor(minX + bw * 0.36);
+  const neckRightX = Math.ceil(minX + bw * 0.64);
   let collarTopY = height;
   let collarBotY = -1;
 
   const neckScanY0 = minY;
-  const neckScanY1 = Math.min(maxY, Math.floor(minY + bh * 0.24));
+  const neckScanY1 = Math.min(maxY, Math.floor(minY + bh * 0.25));
   for (let y = neckScanY0; y <= neckScanY1; y++) {
     const rowOff = y * width;
     for (let x = neckLeftX; x <= neckRightX; x++) {
@@ -242,29 +305,56 @@ export function synthesizeBackViewTemplate(
     }
   }
 
+  // Sample unprinted clean lower-torso Lab so tonal chest prints (embossed "DESIGN", hangtag strings) are detected & wiped cleanly
+  let sumCleanL = 0;
+  let sumCleanA = 0;
+  let sumCleanB = 0;
+  let cleanN = 0;
+  const cleanTorsoY0 = Math.floor(minY + bh * 0.64);
+  const cleanTorsoY1 = Math.min(maxY, Math.floor(minY + bh * 0.9));
+  for (let y = cleanTorsoY0; y <= cleanTorsoY1; y++) {
+    const rowOff = y * width;
+    for (let x = Math.floor(minX + bw * 0.3); x <= Math.ceil(minX + bw * 0.7); x++) {
+      const idx = rowOff + x;
+      if (backFg[idx] >= 200 && backMap[idx] === 0) {
+        const o = idx * 4;
+        const [L, a, b] = rgbToLab(backRgba[o], backRgba[o + 1], backRgba[o + 2]);
+        sumCleanL += L;
+        sumCleanA += a;
+        sumCleanB += b;
+        cleanN++;
+      }
+    }
+  }
+  const cleanTorsoLab: [number, number, number] =
+    cleanN > 20
+      ? [sumCleanL / cleanN, sumCleanA / cleanN, sumCleanB / cleanN]
+      : rgbToLab(bodyFallbackRgb[0], bodyFallbackRgb[1], bodyFallbackRgb[2]);
+
   // Fill any transparent inner-neck scoop cutout above the collar bottom into solid high back neck + collar
   const neckCenterY = collarBotY > minY ? Math.min(minY + Math.round(bh * 0.14), collarBotY) : minY + Math.round(bh * 0.1);
   const backCollarRimThickness = Math.max(6, Math.round(bh * 0.032));
-  const neckSpanHalfW = bw * 0.14;
+  const neckSpanHalfW = bw * 0.15;
 
-  // Determine per-column highest shoulder/collar top around neck
   for (let x = Math.floor(midX - neckSpanHalfW); x <= Math.ceil(midX + neckSpanHalfW); x++) {
     if (x < minX || x > maxX) continue;
     const dxNorm = (x - midX) / Math.max(1, neckSpanHalfW);
-    // Gentle curved back neckline slightly higher than front scoop
     const backTopY = Math.max(
       minY,
       Math.round(minY + bh * 0.012 + (1 - dxNorm * dxNorm) * bh * 0.014)
     );
-    const backCollarEndY = Math.min(neckCenterY + backCollarRimThickness, Math.round(backTopY + backCollarRimThickness + bh * 0.03));
+    const backCollarEndY = Math.min(
+      neckCenterY + backCollarRimThickness,
+      Math.round(backTopY + backCollarRimThickness + bh * 0.03)
+    );
 
-    for (let y = backTopY; y <= Math.min(maxY, neckCenterY + Math.round(bh * 0.05)); y++) {
+    for (let y = backTopY; y <= Math.min(maxY, neckCenterY + Math.round(bh * 0.06)); y++) {
       const idx = y * width + x;
       const isTransparentNeckHole = backFg[idx] < 160;
-      const isInnerTag = lockedLogoLids.has(backMap[idx]);
-      const isPlacketTop = placketLids.has(backMap[idx]);
+      const lid = backMap[idx];
+      const isFrontOnlyTrim = lid >= 0 && frontOnlyLids.has(lid);
 
-      if (isTransparentNeckHole || isInnerTag || isPlacketTop) {
+      if (isTransparentNeckHole || isFrontOnlyTrim) {
         if (y <= backCollarEndY && collarLayerIdx >= 0) {
           const o = idx * 4;
           backRgba[o] = collarRgb[0];
@@ -274,40 +364,77 @@ export function synthesizeBackViewTemplate(
           backFg[idx] = 255;
           backMap[idx] = collarLayerIdx;
         } else {
-          holeMask[idx] = 1;
+          rawHoleMask[idx] = 1;
         }
       }
     }
   }
 
-  // Mark front placket & chest-only front logos/tags/buttons to be cleanly removed on back view
+  // Mark front placket, chest stripes, chest logos, hangtags, and any tonal embossed chest print inside chest zone
+  const chestTopY = Math.max(minY, neckCenterY + 2);
+  const chestBotY = Math.min(maxY, Math.floor(minY + bh * 0.66));
+  const chestHalfW = bw * 0.23;
+
   for (let y = minY; y <= maxY; y++) {
     const rowOff = y * width;
-    const yNorm = (y - minY) / bh;
     for (let x = minX; x <= maxX; x++) {
       const idx = rowOff + x;
       if (backFg[idx] < 40) continue;
       const lid = backMap[idx];
-      if (placketLids.has(lid)) {
-        holeMask[idx] = 1;
-      } else if (lockedLogoLids.has(lid) && yNorm <= 0.72) {
-        // Erase front chest logos, hangtags, and placket buttons on synthesized plain back
-        holeMask[idx] = 1;
+      if (frontOnlyLids.has(lid)) {
+        rawHoleMask[idx] = 1;
+        continue;
+      }
+
+      // Wipe tonal chest embossing / cords / front collar drop residues inside central chest torso zone
+      if (lid === 0 && y >= chestTopY && y <= chestBotY && Math.abs(x - midX) <= chestHalfW) {
+        const o = idx * 4;
+        const pxLab = rgbToLab(backRgba[o], backRgba[o + 1], backRgba[o + 2]);
+        if (deltaE76(pxLab, cleanTorsoLab) >= 5.2) {
+          rawHoleMask[idx] = 1;
+        }
       }
     }
   }
 
-  // 3. Inpaint all front-only openings/plackets/tags smoothly from adjacent horizontal fabric
+  // Dilate removal mask by 4px so dark hangtag borders / embossed edges never bleed into plain back fill
+  const dilatedHoleMask = dilateBinaryMask(rawHoleMask, backFg, width, height, 4);
+
+  // 3. Inpaint all front-only openings/plackets/tags/prints cleanly across torso width
   inpaintHoleHorizontally(
     backRgba,
     backFg,
     backMap,
-    holeMask,
+    dilatedHoleMask,
     width,
     height,
     bodyFallbackRgb,
     0
   );
+
+  // Gentle 2-pass smoothing strictly on repaired back-chest pixels so reconstructed plain torso blends like studio silk
+  const smoothed = new Uint8ClampedArray(backRgba);
+  for (let pass = 0; pass < 2; pass++) {
+    const src = pass === 0 ? backRgba : smoothed;
+    const dst = pass === 0 ? smoothed : backRgba;
+    for (let y = Math.max(minY + 1, 1); y < Math.min(maxY, height - 1); y++) {
+      const rowOff = y * width;
+      for (let x = Math.max(minX + 1, 1); x < Math.min(maxX, width - 1); x++) {
+        const idx = rowOff + x;
+        if (!dilatedHoleMask[idx] || backFg[idx] < 160) continue;
+        const o = idx * 4;
+        const lO = (idx - 1) * 4;
+        const rO = (idx + 1) * 4;
+        const uO = (idx - width) * 4;
+        const dO = (idx + width) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          dst[o + ch] = Math.round(
+            (src[o + ch] * 4 + src[lO + ch] + src[rO + ch] + src[uO + ch] + src[dO + ch]) / 8
+          );
+        }
+      }
+    }
+  }
 
   // Subtle upper-back shoulder shading polish along neckline
   for (let y = minY; y <= Math.min(maxY, neckCenterY + 6); y++) {

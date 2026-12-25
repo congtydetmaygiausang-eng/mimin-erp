@@ -2854,10 +2854,16 @@ test("autoDetectGarmentLayers unlocks TPJ-350 wide horizontal navy chest stripes
   assert.equal(layers[neckTagLid].locked, true, "Small inner neck label must remain auto-locked");
 });
 
-test("Phase 1: buildSemanticPartsPrompt includes all 8 exact hex codes and decodeAndAlignSemanticPartMap aligns shifted OpenAI mask & snaps contrasting seams", () => {
-  const prompt = buildSemanticPartsPrompt("upper");
+test("Phase 1: buildSemanticPartsPrompt includes all exact hex codes per style and decodeAndAlignSemanticPartMap aligns shifted OpenAI mask & snaps contrasting seams", () => {
+  const promptUpper = buildSemanticPartsPrompt("upper", "ao_co_tru");
+  const promptBoth = buildSemanticPartsPrompt("both", "bo_co_tru");
   for (const spec of SEMANTIC_PART_PALETTE) {
-    assert.ok(prompt.includes(spec.hex), `Prompt must include palette color ${spec.hex} for ${spec.key}`);
+    if (!spec.key.startsWith("pants_")) {
+      assert.ok(promptUpper.includes(spec.hex), `Upper prompt must include ${spec.hex} for ${spec.key}`);
+    } else {
+      assert.ok(!promptUpper.includes(spec.hex), `Upper prompt must NOT leak pants color ${spec.hex}`);
+    }
+    assert.ok(promptBoth.includes(spec.hex), `Set prompt must include palette color ${spec.hex} for ${spec.key}`);
   }
 
   // Synthetic M002 Polo: 5 same-color BLACK parts (body, collar, placket, shoulder stripe, cuffs)
@@ -3262,4 +3268,130 @@ test("CLO 3D Back View synthesizer removes front placket & inner neck tags, buil
       backRecolored[centerChestOff + 1] > backRecolored[centerChestOff + 2],
     "Synthesized back yoke must recolor live to Olive Green alongside front view!"
   );
+});
+
+test("Plain Back View wipes wide hangtags, chest stripes & tonal embossed chest typography while preserving shoulder stripes", () => {
+  const width = 120;
+  const height = 140;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const fgMask = new Uint8Array(width * height);
+  const layerMap = new Int16Array(width * height).fill(-1);
+
+  const paintPart = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    rgb: [number, number, number],
+    lid: number
+  ) => {
+    paintRect(rgba, width, x0, y0, x1, y1, rgb);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        fgMask[y * width + x] = 255;
+        layerMap[y * width + x] = lid;
+      }
+    }
+  };
+
+  // White body torso & sleeves (lid=0)
+  paintPart(20, 15, 100, 130, [242, 242, 242], 0);
+  // Crewneck collar (lid=1)
+  paintPart(46, 12, 74, 22, [245, 245, 245], 1);
+  // Black shoulder stripes on left/right outer shoulders (lid=2)
+  paintPart(20, 18, 30, 56, [25, 25, 25], 2);
+  paintPart(90, 18, 100, 56, [25, 25, 25], 2);
+  // Wide chest hangtag box (> 56px? No, 36px wide cardboard tag, dark charcoal, lid=3)
+  paintPart(42, 26, 78, 52, [48, 58, 65], 3);
+  // Tonal silver embossed chest text ("DESIGN") sitting inside body layer (lid=0)
+  paintPart(38, 62, 82, 76, [185, 192, 196], 0);
+
+  const layers = [
+    { id: "layer-body", name: "Thân chính (Vải chính)", role: "body" as const, locked: false, visible: true, previewColor: "#F2F2F2", originalLab: [95, 0, 0] as [number, number, number], pixelCount: 7000 },
+    { id: "layer-ai-collar", name: "Bo cổ (AI)", role: "collar" as const, locked: false, visible: true, previewColor: "#F5F5F5", originalLab: [96, 0, 0] as [number, number, number], pixelCount: 280 },
+    { id: "layer-ai-shoulder_stripe", name: "Dây vai / Sọc vai (AI)", role: "stripe" as const, locked: false, visible: true, previewColor: "#191919", originalLab: [8, 0, 0] as [number, number, number], pixelCount: 760 },
+    { id: "layer-ai-logo_tag", name: "Logo / Hình in / Mạc cổ / Nút (Khóa gốc)", role: "logo" as const, locked: true, visible: true, previewColor: "#303A41", originalLab: [24, -2, -5] as [number, number, number], pixelCount: 936 },
+  ];
+
+  const backTpl = synthesizeBackViewTemplate(rgba, fgMask, layerMap, layers, width, height);
+  // Hangtag center (60, 40) & tonal chest print center (60, 68) must be pure clean white body (RGB >= 230)
+  const tagOff = (40 * width + 60) * 4;
+  const textOff = (68 * width + 60) * 4;
+  assert.ok(backTpl.sourceRgba[tagOff] >= 230, "Wide hangtag must be completely erased on plain back");
+  assert.ok(backTpl.sourceRgba[textOff] >= 230, "Tonal embossed chest print must be wiped cleanly on plain back");
+  assert.equal(backTpl.layerMap[68 * width + 60], 0);
+  // Shoulder stripes must remain intact on Back view
+  assert.equal(backTpl.layerMap[35 * width + 25], 2, "Shoulder stripes remain intact on back view");
+});
+
+test("OpenAI semantic decoder separates 4 pattern styles cleanly without anti-aliased placket bleed on crewneck or set cross-bleed", () => {
+  const width = 100;
+  const height = 140;
+  const sourceRgba = new Uint8ClampedArray(width * height * 4);
+  const fgMask = new Uint8Array(width * height);
+  const maskRgba = new Uint8ClampedArray(width * height * 4);
+
+  // Build 2-piece set silhouette (Shirt upper + Pants lower)
+  for (let y = 10; y < 130; y++) {
+    for (let x = 20; x < 80; x++) {
+      const idx = y * width + x;
+      fgMask[idx] = 255;
+      const o = idx * 4;
+      // Clean solid white upper shirt (y<75), dark navy pants (y>=75)
+      if (y < 75) {
+        sourceRgba[o] = 244;
+        sourceRgba[o + 1] = 244;
+        sourceRgba[o + 2] = 244;
+      } else {
+        sourceRgba[o] = 25;
+        sourceRgba[o + 1] = 35;
+        sourceRgba[o + 2] = 58;
+      }
+      sourceRgba[o + 3] = 255;
+    }
+  }
+
+  // Paint Red (#FF0000) shirt body & Azure (#0080FF) pants body in semantic mask
+  paintRect(maskRgba, width, 20, 10, 80, 75, [255, 0, 0]);
+  paintRect(maskRgba, width, 20, 75, 80, 130, [0, 128, 255]);
+  // Paint Green (#00FF00) crewneck collar band
+  paintRect(maskRgba, width, 40, 12, 60, 22, [0, 255, 0]);
+  // Inject a blended Red+Green anti-aliased olive-yellow fringe (130, 130, 0) just under collar!
+  paintRect(maskRgba, width, 44, 22, 56, 25, [130, 130, 0]);
+  // Paint Lime (#80FF00) pants waistband & Hot Rose (#FF0080) pants side stripe
+  paintRect(maskRgba, width, 20, 76, 80, 83, [128, 255, 0]);
+  paintRect(maskRgba, width, 20, 83, 25, 130, [255, 0, 128]);
+
+  // 1) Crewneck Set (bo_co_tron): blended border MUST NOT spawn fake placket! Pants parts MUST split cleanly!
+  const setTron = decodeAndAlignSemanticPartMap(
+    sourceRgba,
+    fgMask,
+    width,
+    height,
+    maskRgba,
+    width,
+    height,
+    "both",
+    "bo_co_tron"
+  );
+  assert.ok(!setTron.appliedPartKeys.includes("placket"), "Crewneck style must NEVER spawn a fake placket from collar anti-aliasing");
+  assert.ok(setTron.appliedPartKeys.includes("pants_body"), "Two-piece set must detect separate pants body");
+  assert.ok(setTron.appliedPartKeys.includes("pants_waist"), "Two-piece set must detect pants waistband");
+  assert.ok(setTron.appliedPartKeys.includes("pants_stripe"), "Two-piece set must detect pants side stripe");
+
+  // Bridge handoff must lock exact selected Bộ Cổ Tròn
+  const handoff = buildStudioToPltHandoff({
+    layers: setTron.layers,
+    layerMap: setTron.layerMap,
+    fgMask,
+    width,
+    height,
+    subjectMode: "both",
+    patternStyle: "bo_co_tron",
+    productCode: "BO-TRON-TEST",
+    garmentImageDataUrl: "",
+    semanticPartsMeta: setTron.partsMeta,
+  });
+  assert.equal(handoff.features.collarType, "Cổ tròn");
+  assert.equal(handoff.features.garmentType, "Bộ (Áo cổ tròn + Quần)");
 });

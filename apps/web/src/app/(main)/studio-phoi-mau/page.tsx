@@ -109,8 +109,11 @@ import {
 } from "./components/GarmentStraightenModal";
 import type { GarmentStraightenStyle } from "@/lib/garment-straighten";
 import {
+  GARMENT_PATTERN_STYLE_OPTIONS,
   decodeAndAlignSemanticPartMap,
+  normalizePatternStyle,
   type DecodedSemanticPartMeta,
+  type GarmentPatternStyle,
   type SegmentGarmentPartsResponse,
 } from "@/lib/garment-semantic-parts";
 import {
@@ -557,6 +560,7 @@ export default function StudioPhoiMauPage() {
   const [useAiSubject, setUseAiSubject] = useState(true);
   const [mattingQuality, setMattingQuality] = useState<MattingQualityMode>("birefnet");
   const [subjectMode, setSubjectMode] = useState<GarmentSubjectMode>("upper");
+  const [patternStyle, setPatternStyle] = useState<GarmentPatternStyle>("ao_co_tru");
   const [bgTolerance, setBgTolerance] = useState(22);
   const [maxClusters, setMaxClusters] = useState(5);
   const [aiParseResult, setAiParseResult] = useState<GarmentAiParseResult | null>(null);
@@ -1309,6 +1313,11 @@ export default function StudioPhoiMauPage() {
 
   const handleSubjectModeChange = async (nextMode: GarmentSubjectMode) => {
     setSubjectMode(nextMode);
+    setPatternStyle((prev) => {
+      if (nextMode === "lower") return "quan_le";
+      if (nextMode === "both") return prev === "bo_co_tron" ? "bo_co_tron" : "bo_co_tru";
+      return prev === "ao_co_tron" || prev === "bo_co_tron" ? "ao_co_tron" : "ao_co_tru";
+    });
     if (!sourceRgba || imgSize.width === 0 || !removeBgEnabled) return;
     setProcessing(true);
     try {
@@ -1322,6 +1331,19 @@ export default function StudioPhoiMauPage() {
       });
     } finally {
       setProcessing(false);
+    }
+  };
+
+  const handlePatternStyleChange = async (nextStyle: GarmentPatternStyle) => {
+    setPatternStyle(nextStyle);
+    const targetSubject: GarmentSubjectMode =
+      nextStyle === "bo_co_tru" || nextStyle === "bo_co_tron"
+        ? "both"
+        : nextStyle === "quan_le"
+          ? "lower"
+          : "upper";
+    if (targetSubject !== subjectMode) {
+      await handleSubjectModeChange(targetSubject);
     }
   };
 
@@ -1809,11 +1831,16 @@ export default function StudioPhoiMauPage() {
       return;
     }
 
+    const effectiveStyle = normalizePatternStyle(patternStyle, subjectMode);
+    const styleLabel =
+      GARMENT_PATTERN_STYLE_OPTIONS.find((o) => o.key === effectiveStyle)?.shortLabel ||
+      (effectiveStyle === "quan_le" ? "Quần lẻ" : "Mẫu áo");
+
     setProcessing(true);
     setAiStatus({
       state: "loading",
       progress: 18,
-      message: "Đang gửi áo lên AI OpenAI tạo bản đồ phân vùng rập (Bo cổ, Trụ nút, Dây vai, Mảng phối, Bo tay, Mạc cổ)...",
+      message: `Đang gửi ${styleLabel} lên AI OpenAI phân tách sắc nét từng chi tiết rập không cắt thừa...`,
     });
 
     try {
@@ -1822,7 +1849,7 @@ export default function StudioPhoiMauPage() {
         fgMask,
         imgSize.width,
         imgSize.height,
-        896
+        1200
       );
       if (!garmentPngUrl) {
         throw new Error("Không xuất được ảnh áo hiện tại.");
@@ -1834,6 +1861,7 @@ export default function StudioPhoiMauPage() {
         body: JSON.stringify({
           imageBase64: garmentPngUrl,
           subject: subjectMode,
+          patternStyle: effectiveStyle,
           width: imgSize.width,
           height: imgSize.height,
         }),
@@ -1847,7 +1875,7 @@ export default function StudioPhoiMauPage() {
       setAiStatus({
         state: "loading",
         progress: 78,
-        message: "Đang căn khớp khung áo & ép biên đường may theo màu vải thật (CIELAB Edge-Snap)...",
+        message: "Đang căn khớp khung sản phẩm, lọc biên chống tràn & ép ranh giới màu thật (CIELAB)...",
       });
 
       const maskLoaded = await readDataUrlToRgba(data.maskDataUrl);
@@ -1859,7 +1887,8 @@ export default function StudioPhoiMauPage() {
         maskLoaded.rgba,
         maskLoaded.width,
         maskLoaded.height,
-        subjectMode
+        subjectMode,
+        effectiveStyle
       );
 
       pushSnapshot();
@@ -1917,6 +1946,7 @@ export default function StudioPhoiMauPage() {
         width: imgSize.width,
         height: imgSize.height,
         subjectMode,
+        patternStyle,
         productCode: productCode || templateName || "STUDIO",
         garmentImageDataUrl: previewUrl || sourceDataUrl,
         assignments: activeColorway?.assignments,
@@ -2944,6 +2974,34 @@ export default function StudioPhoiMauPage() {
                     >
                       <Plus className="w-3.5 h-3.5" /> Thêm
                     </button>
+                  </div>
+                </div>
+
+                {/* Form Pattern Style Selector for OpenAI Tách Rập & PLT Matching */}
+                <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/70 p-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10.5px] font-bold text-indigo-900 dark:text-indigo-200">
+                    <span>Loại rập mẫu cho OpenAI tách chi tiết nét:</span>
+                    <span className="font-mono text-indigo-600 dark:text-indigo-300">
+                      {GARMENT_PATTERN_STYLE_OPTIONS.find((o) => o.key === patternStyle)?.shortLabel || "Quần lẻ"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
+                    {GARMENT_PATTERN_STYLE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        disabled={processing}
+                        title={opt.desc}
+                        onClick={() => void handlePatternStyleChange(opt.key)}
+                        className={`px-2 py-1.5 rounded-lg text-[10.5px] font-bold border transition cursor-pointer disabled:opacity-50 truncate ${
+                          patternStyle === opt.key
+                            ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                            : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400"
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
