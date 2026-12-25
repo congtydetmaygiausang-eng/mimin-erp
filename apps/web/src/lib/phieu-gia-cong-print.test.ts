@@ -254,3 +254,78 @@ test("filterPhuLieuForStage keeps apDungCho='chung' packing items out of May Ao 
   assert.equal(aoTruSlips.length, 1);
   assert.deepEqual(aoTruSlips[0].phuLieuItems.map((p) => p.maPL), ["BO-14", "BO-01", "NUT-14", "NUT-01"]);
 });
+
+test("In/Theu slip renders MÀU PHỐI column alongside MÃ VẢI with aligned colspan=4 total row", () => {
+  const inTheuOrder: PrintLenhCatInput = {
+    id: "LC-2026-0437",
+    loaiSP: "AoTru",
+    maSP: "TRANG-25",
+    tenSP: "ÁO TRỤ CÓ TÚI",
+    tongSL: 160,
+    tiLeSize: "1:1:1:1",
+    dsMau: [
+      {
+        ten: "XANH ĐEN CM",
+        maSKU: "TRANG-25-XD",
+        maVai: "VAI-12",
+        dinhMuc: 0.25,
+        slDuKien: 80,
+        ghiChu: "",
+        img: "",
+        mauPhoi: ["KEM 029", "TRẮNG"],
+        phanBoSize: [
+          { size: "L", sl: 20 },
+          { size: "XL", sl: 20 },
+          { size: "2XL", sl: 20 },
+          { size: "3XL", sl: 20 },
+        ],
+      },
+      {
+        ten: "TRẮNG",
+        maSKU: "TRANG-25-TRG",
+        maVai: "VAI-01",
+        dinhMuc: 0.25,
+        slDuKien: 80,
+        ghiChu: "",
+        img: "",
+        mauPhoi: ["ĐEN CM"],
+        phanBoSize: [
+          { size: "L", sl: 20 },
+          { size: "XL", sl: 20 },
+          { size: "2XL", sl: 20 },
+          { size: "3XL", sl: 20 },
+        ],
+      },
+    ],
+    phanCong: [
+      {
+        id: "in_theu",
+        tenCongDoan: "Thêu",
+        loaiNguoi: "xuong_ngoai",
+        nguoiMa: "GC-IN-006",
+        nguoiTen: "Xưởng thêu anh Vui",
+        donGia: 2000,
+        soLuong: 160,
+        thanhTien: 320000,
+        daThanhToan: 0,
+        conLai: 320000,
+        trangThaiTT: "chua_tra",
+      },
+    ],
+  };
+
+  const slips = extractOutsourcePrintSlips(inTheuOrder);
+  assert.equal(slips.length, 1);
+  assert.equal(slips[0].category, "in_theu");
+  assert.equal(slips[0].mauItems[0].mauPhoi, "KEM 029, TRẮNG");
+  assert.equal(slips[0].mauItems[1].mauPhoi, "ĐEN CM");
+
+  const html = generatePhieuGiaCongHTML(inTheuOrder, slips);
+  assert.equal(html.includes('<th style="width:105px;">MÀU PHỐI</th>'), true);
+  assert.equal(html.includes('<th style="width:82px;">MÃ VẢI</th>'), true);
+  assert.equal(html.includes("KEM 029, TRẮNG"), true);
+  assert.equal(html.includes("ĐEN CM"), true);
+  assert.equal(html.includes("VAI-12"), true);
+  assert.equal(html.includes('<td colspan="4" class="text-center" style="color:#065f46;">TỔNG CỘNG GIAO</td>'), true);
+  assert.equal(html.includes('colspan="3" class="text-center" style="color:#065f46;">TỔNG CỘNG GIAO'), false);
+});
