@@ -36,7 +36,12 @@ import {
   type ChamCongRecord,
   type TrangThaiChamCong,
 } from "./cham-cong";
-import { tinhBangLuongThang, tinhChiTietNghiPhieuLuong } from "./bang-luong-engine";
+import {
+  matchNhanVienThuChi,
+  tinhBangLuongThang,
+  tinhChiTietNghiPhieuLuong,
+} from "./bang-luong-engine";
+import { normalizeThuChiDateIso, type GiaoDichThuChi } from "./data/thu-chi";
 import {
   formatEmployeePieceRateSummary,
   isGapXepOrUiPosition,
@@ -1381,4 +1386,80 @@ test("Chuyển đổi giữa tháng sang lương sản phẩm (Lê Định 05/12
   assert.equal(nov.luongCung, 8_000_000);
   assert.equal(nov.gioTangCa, 3);
   assert.equal(nov.tienTangCa, tinhTienTangCa(3, 8_000_000));
+});
+
+test("matchNhanVienThuChi & tinhBangLuongThang khop chuan xac tam ung thu chi ke ca ten ngan, ngay DD/MM/YYYY va NV-016..NV-021", () => {
+  assert.equal(normalizeThuChiDateIso("25/12/2026"), "2026-12-25");
+  assert.equal(normalizeThuChiDateIso("2026-12-25T14:30:00Z"), "2026-12-25");
+
+  const staff = [
+    { ma: "NV03", ten: "Nguyễn Triết Khang", boPhan: "Hành chính", luongCung: 7_000_000 },
+    { ma: "NV04", ten: "Lương Hoàng Phi", boPhan: "Quản lý", luongCung: 7_000_000 },
+    { ma: "NV-017", ten: "Phạm Quốc Vĩ", boPhan: "Sản xuất", luongCung: 7_000_000 },
+    { ma: "NV-019", ten: "Nguyễn Thị Cẩm Thu", boPhan: "Sản xuất", luongCung: 7_000_000 },
+    { ma: "NV-021", ten: "Nguyễn Anh Quốc", boPhan: "Sản xuất", luongCung: 7_000_000 },
+  ];
+
+  // Tên ngắn trong cột người nhận & danh xưng trong nội dung đều phải khớp chính xác
+  assert.equal(matchNhanVienThuChi(staff[0], "Anh Khang", "ứng lương", undefined, undefined, "nhan_su"), true);
+  assert.equal(matchNhanVienThuChi(staff[2], "Quốc Vĩ", "tạm ứng tuần", undefined, undefined, "nhan_su"), true);
+  assert.equal(
+    matchNhanVienThuChi(staff[2], "Vĩ", "tạm ứng", undefined, undefined, "nhan_su", {
+      allowExactUniqueFirstName: true,
+    }),
+    true
+  );
+  // Tuyệt đối không khớp nhầm chữ "chi phí" -> "Phi", "thu chi" -> "Chi", hoặc gia công GC-
+  assert.equal(matchNhanVienThuChi(staff[1], undefined, "thanh toán chi phí vận chuyển", undefined, undefined, "nhan_su"), false);
+  assert.equal(matchNhanVienThuChi(staff[2], "GC-MAY-001", "tạm ứng xưởng Vĩ", "GC-MAY-001", "Xưởng Vĩ", "gia_cong"), false);
+
+  const advances: GiaoDichThuChi[] = [
+    {
+      id: "TC-20261210-1001",
+      loai: "chi",
+      danhMuc: "tam_ung",
+      soTien: 500_000,
+      hinhThuc: "tien_mat",
+      ngay: "10/12/2026",
+      nguoiThucHien: "Thủ quỹ",
+      nguoiNhan: "Vĩ",
+      noiDung: "tạm ứng giữa tháng",
+      ngayTao: "2026-12-10T09:00:00Z",
+    },
+    {
+      id: "TC-20261215-1002",
+      loai: "chi",
+      danhMuc: "tam_ung",
+      soTien: 1_000_000,
+      hinhThuc: "chuyen_khoan",
+      ngay: "2026-12-15T10:15:00Z",
+      nguoiThucHien: "Anh Sang",
+      nguoiNhan: "Chị Thu",
+      noiDung: "ứng lương T12",
+      ngayTao: "2026-12-15T10:15:00Z",
+    },
+    {
+      id: "TC-20261220-1003",
+      loai: "chi",
+      danhMuc: "tam_ung",
+      soTien: 300_000,
+      hinhThuc: "tien_mat",
+      ngay: "2026-12-20",
+      nguoiThucHien: "Anh Sang",
+      nguoiNhan: "",
+      noiDung: "ứng cho anh Khang đi mua đồ, chi phí phát sinh 0đ",
+      ngayTao: "2026-12-20T08:00:00Z",
+    },
+  ];
+
+  const rows = tinhBangLuongThang(12, 2026, [], staff, [], advances, []);
+  const viRow = rows.find((r) => r.maNV === "NV-017");
+  const thuRow = rows.find((r) => r.maNV === "NV-019");
+  const khangRow = rows.find((r) => r.maNV === "NV03");
+  const phiRow = rows.find((r) => r.maNV === "NV04");
+
+  assert.equal(viRow?.tamUng, 500_000);
+  assert.equal(thuRow?.tamUng, 1_000_000);
+  assert.equal(khangRow?.tamUng, 300_000);
+  assert.equal(phiRow?.tamUng, 0);
 });

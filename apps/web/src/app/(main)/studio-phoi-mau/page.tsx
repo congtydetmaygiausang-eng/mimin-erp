@@ -2413,6 +2413,7 @@ export default function StudioPhoiMauPage() {
 
   const activeLayer = layers[activeLayerIndex];
   const activeColorway = colorways[activeColorwayIndex];
+  const hasLoadedImage = Boolean(sourceRgba && fgMask && layerMap && imgSize.width > 0 && imgSize.height > 0);
 
   return (
     <div className="space-y-3 sm:space-y-4 animate-fade-in w-full max-w-full overflow-x-hidden pb-6 safe-padding-bottom">
@@ -2569,162 +2570,98 @@ export default function StudioPhoiMauPage() {
         </div>
       )}
 
-      {/* Upload Dropzone when no image loaded */}
-      {!sourceRgba || !fgMask || !layerMap ? (
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
-          className={`rounded-2xl border-2 border-dashed p-8 sm:p-14 text-center cursor-pointer transition bg-white/90 dark:bg-slate-900/90 space-y-4 ${
-            isDragging
-              ? "border-teal-500 bg-teal-50/70 dark:bg-teal-950/30"
-              : "border-slate-300 dark:border-slate-700 hover:border-teal-500"
-          }`}
-        >
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 flex items-center justify-center text-teal-600">
-            {processing ? (
-              <RefreshCw className="w-8 h-8 animate-spin" />
-            ) : (
-              <Upload className="w-8 h-8" />
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-              {processing
-                ? "Đang tách nền & phân tích từng chi tiết áo..."
-                : "Thả ảnh áo mẫu vào đây, bấm để chọn file, hoặc dán Ctrl+V"}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
-              Hỗ trợ JPG / PNG / WEBP. Hệ thống xử lý <b>100% trực tiếp trên máy</b> (tốc độ nhanh, bảo mật mẫu thiết kế): tự tách nền, tự phân tách <b>Thân / Bo cổ / Sọc vai / Logo</b>, giữ nguyên nếp vải 2.5D và nối thẳng vào <b>Kho Vải MIMIN ERP</b>.
-            </p>
-          </div>
-          <div className="flex flex-wrap justify-center gap-2 pt-2 text-[11px] font-bold">
-            <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
-              0. Làm thẳng form Studio (tùy chọn)
-            </span>
-            <span className="px-3 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
-              1. Tách nền 1 chạm
-            </span>
-            <span className="px-3 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
-              2. Tách Layer từng chi tiết
-            </span>
-            <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-              3. Đổ màu Kho Vải + Xuất 4 màu / SVG Corel
-            </span>
-          </div>
-          <div className="pt-2 flex justify-center">
-            <label
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-800 dark:text-indigo-200 cursor-pointer hover:bg-indigo-100/80"
-            >
-              <input
-                type="checkbox"
-                checked={autoOpenStraightenOnUpload}
-                onChange={(e) => setAutoOpenStraightenOnUpload(e.target.checked)}
-                className="rounded accent-indigo-600"
-              />
-              <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-              <span>Tự động mở bước Làm thẳng form chuẩn Studio sau khi tải ảnh</span>
-            </label>
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* Main Workspace Grid */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 sm:gap-4 items-start">
-            {/* LEFT: Interactive Canvas Editor */}
-            <div className="xl:col-span-7 space-y-3 min-w-0">
-              {/* Auto-Segmentation Bar + Garment Subject Focus Selector */}
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3 space-y-2.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-black uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
-                      Chủ thể tập trung:
-                    </span>
-                    {([
-                      { key: "upper", label: "Chỉ Áo" },
-                      { key: "lower", label: "Chỉ Quần" },
-                      { key: "both", label: "Cả bộ (Áo + Quần)" },
-                    ] as { key: GarmentSubjectMode; label: string }[]).map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        disabled={processing}
-                        onClick={() => void handleSubjectModeChange(opt.key)}
-                        className={`px-3 py-1.5 rounded-xl font-bold border transition cursor-pointer disabled:opacity-60 ${
-                          subjectMode === opt.key
-                            ? "bg-teal-700 text-white border-teal-700 shadow-xs"
-                            : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
+      {/* Main Workspace Grid (luôn vào thẳng giao diện Studio ngay lập tức; khung tải ảnh nằm gọn bên trong khung Canvas) */}
+      <>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 sm:gap-4 items-start">
+          {/* LEFT: Auto-Segmentation Bar + Interactive Canvas / Integrated Upload Frame */}
+          <div className="xl:col-span-7 space-y-3 min-w-0">
+            {/* Auto-Segmentation Bar + Garment Subject Focus Selector */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-black uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
+                    Chủ thể tập trung:
+                  </span>
+                  {([
+                    { key: "upper", label: "Chỉ Áo" },
+                    { key: "lower", label: "Chỉ Quần" },
+                    { key: "both", label: "Cả bộ (Áo + Quần)" },
+                  ] as { key: GarmentSubjectMode; label: string }[]).map((opt) => (
                     <button
+                      key={opt.key}
                       type="button"
-                      disabled={processing || (!rawUploadedDataUrl && !sourceDataUrl)}
-                      onClick={() => {
-                        setStraightenAutoStart(false);
-                        setShowStraightenModal(true);
-                      }}
-                      title="Bước 0 AI Virtual Try-Off: Dựng thẳng áo đối xứng (Ghost Mannequin / Treo móc / Flatlay) trên nền trong suốt trước khi tách chi tiết"
-                      className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white border border-indigo-500/40 font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-60"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Làm thẳng form Studio</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={processing || !fgMask || layers.length === 0}
-                      onClick={handleSendToPltPattern}
-                      title="Pha 2: Tự động so sánh cấu trúc các chi tiết đã tách (cổ trụ/tròn, phối ngang, phối tay, màu Kho Vải) và mở tab Rập & Giác Sơ Đồ (.PLT) tự chọn đúng rập gốc + cắt cúp +0.7cm"
-                      className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white border border-amber-500/40 font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-60"
-                    >
-                      <Scissors className="w-3.5 h-3.5" />
-                      <span>Chuyển sang Rập (.PLT)</span>
-                    </button>
-                    {isStraightenedSource && rawUploadedDataUrl && (
-                      <button
-                        type="button"
-                        disabled={processing}
-                        onClick={() => void handleRestoreOriginalUploaded()}
-                        title="Quay lại ảnh gốc tải lên ban đầu"
-                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Form chuẩn · Ảnh gốc</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleRerunSegment()}
                       disabled={processing}
-                      className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      onClick={() => void handleSubjectModeChange(opt.key)}
+                      className={`px-3 py-1.5 rounded-xl font-bold border transition cursor-pointer disabled:opacity-60 ${
+                        subjectMode === opt.key
+                          ? "bg-teal-700 text-white border-teal-700 shadow-xs"
+                          : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400"
+                      }`}
                     >
-                      {processing ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" />
-                      )}
-                      <span>Tách lại tự động</span>
+                      {opt.label}
                     </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={processing || (!rawUploadedDataUrl && !sourceDataUrl)}
+                    onClick={() => {
+                      setStraightenAutoStart(false);
+                      setShowStraightenModal(true);
+                    }}
+                    title="Bước 0 AI Virtual Try-Off: Dựng thẳng áo đối xứng (Ghost Mannequin / Treo móc / Flatlay) trên nền trong suốt trước khi tách chi tiết"
+                    className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white border border-indigo-500/40 font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Làm thẳng form Studio</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processing || !fgMask || layers.length === 0}
+                    onClick={handleSendToPltPattern}
+                    title="Pha 2: Tự động so sánh cấu trúc các chi tiết đã tách (cổ trụ/tròn, phối ngang, phối tay, màu Kho Vải) và mở tab Rập & Giác Sơ Đồ (.PLT) tự chọn đúng rập gốc + cắt cúp +0.7cm"
+                    className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white border border-amber-500/40 font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <Scissors className="w-3.5 h-3.5" />
+                    <span>Chuyển sang Rập (.PLT)</span>
+                  </button>
+                  {isStraightenedSource && rawUploadedDataUrl && (
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                      disabled={processing}
+                      onClick={() => void handleRestoreOriginalUploaded()}
+                      title="Quay lại ảnh gốc tải lên ban đầu"
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                     >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Đổi ảnh</span>
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Form chuẩn · Ảnh gốc</span>
                     </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleRerunSegment()}
+                    disabled={processing || !hasLoadedImage}
+                    className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    {processing ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>Tách lại tự động</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{hasLoadedImage ? "Đổi ảnh" : "Tải ảnh"}</span>
+                  </button>
                 </div>
+              </div>
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
@@ -2855,59 +2792,121 @@ export default function StudioPhoiMauPage() {
                 )}
               </div>
 
-              <StudioCanvasEditor
-                width={imgSize.width}
-                height={imgSize.height}
-                sourceRgba={sourceRgba}
-                renderedRgba={renderedRgba}
-                layerMap={layerMap}
-                layers={layers}
-                activeLayerIndex={activeLayerIndex}
-                highlightedLayerIndex={hoveredSidebarLayerIndex}
-                activeTool={activeTool}
-                onToolChange={setActiveTool}
-                wandTolerance={wandTolerance}
-                onWandToleranceChange={setWandTolerance}
-                wandContiguous={wandContiguous}
-                onWandContiguousChange={setWandContiguous}
-                brushRadius={brushRadius}
-                onBrushRadiusChange={setBrushRadius}
-                showOriginal={showOriginal}
-                onShowOriginalChange={setShowOriginal}
-                showLayerOutline={showLayerOutline}
-                onShowLayerOutlineChange={setShowLayerOutline}
-                transparentPreview={true}
-                canUndo={undoStack.length > 0}
-                canRedo={redoStack.length > 0}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                onCanvasClick={(x, y) => {
-                  void handleCanvasClick(x, y);
-                }}
-                onBrushStroke={handleBrushStroke}
-                samAvailable={useAiSubject && Boolean(sourceDataUrl)}
-                samBusy={samBusy}
-                useSamWand={useSamWand}
-                onUseSamWandChange={setUseSamWand}
-                samUserPoints={userSamPoints}
-                onClearSamUserPoints={handleClearSamUserPoints}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-                showOriginalBg={showOriginalBg}
-                onShowOriginalBgChange={setShowOriginalBg}
-                originalBgComposite={originalBgComposite}
-                backWidth={customBackPhoto?.width ?? backViewTemplate?.width}
-                backHeight={customBackPhoto?.height ?? backViewTemplate?.height}
-                backRenderedRgba={backRenderedRgba}
-                hasCustomBackPhoto={Boolean(customBackPhoto)}
-                onUploadBackPhoto={(file) => {
-                  void handleUploadBackPhoto(file);
-                }}
-                onClearCustomBackPhoto={() => {
-                  setCustomBackPhoto(null);
-                  toast.info("Đã chuyển lại Mặt Sau tự động đồng bộ Kho Vải.");
-                }}
-              />
+              {hasLoadedImage && sourceRgba && fgMask && layerMap ? (
+                <StudioCanvasEditor
+                  width={imgSize.width}
+                  height={imgSize.height}
+                  sourceRgba={sourceRgba}
+                  renderedRgba={renderedRgba}
+                  layerMap={layerMap}
+                  layers={layers}
+                  activeLayerIndex={activeLayerIndex}
+                  highlightedLayerIndex={hoveredSidebarLayerIndex}
+                  activeTool={activeTool}
+                  onToolChange={setActiveTool}
+                  wandTolerance={wandTolerance}
+                  onWandToleranceChange={setWandTolerance}
+                  wandContiguous={wandContiguous}
+                  onWandContiguousChange={setWandContiguous}
+                  brushRadius={brushRadius}
+                  onBrushRadiusChange={setBrushRadius}
+                  showOriginal={showOriginal}
+                  onShowOriginalChange={setShowOriginal}
+                  showLayerOutline={showLayerOutline}
+                  onShowLayerOutlineChange={setShowLayerOutline}
+                  transparentPreview={true}
+                  canUndo={undoStack.length > 0}
+                  canRedo={redoStack.length > 0}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  onCanvasClick={(x, y) => {
+                    void handleCanvasClick(x, y);
+                  }}
+                  onBrushStroke={handleBrushStroke}
+                  samAvailable={useAiSubject && Boolean(sourceDataUrl)}
+                  samBusy={samBusy}
+                  useSamWand={useSamWand}
+                  onUseSamWandChange={setUseSamWand}
+                  samUserPoints={userSamPoints}
+                  onClearSamUserPoints={handleClearSamUserPoints}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  showOriginalBg={showOriginalBg}
+                  onShowOriginalBgChange={setShowOriginalBg}
+                  originalBgComposite={originalBgComposite}
+                  backWidth={customBackPhoto?.width ?? backViewTemplate?.width}
+                  backHeight={customBackPhoto?.height ?? backViewTemplate?.height}
+                  backRenderedRgba={backRenderedRgba}
+                  hasCustomBackPhoto={Boolean(customBackPhoto)}
+                  onUploadBackPhoto={(file) => {
+                    void handleUploadBackPhoto(file);
+                  }}
+                  onClearCustomBackPhoto={() => {
+                    setCustomBackPhoto(null);
+                    toast.info("Đã chuyển lại Mặt Sau tự động đồng bộ Kho Vải.");
+                  }}
+                />
+              ) : (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`rounded-2xl border-2 border-dashed min-h-[440px] sm:min-h-[520px] p-6 sm:p-10 flex flex-col items-center justify-center text-center cursor-pointer transition bg-white/95 dark:bg-slate-900/95 space-y-4 shadow-xs ${
+                    isDragging
+                      ? "border-teal-500 bg-teal-50/70 dark:bg-teal-950/30"
+                      : "border-slate-300 dark:border-slate-700 hover:border-teal-500"
+                  }`}
+                >
+                  <div className="w-14 h-14 rounded-2xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 flex items-center justify-center text-teal-600">
+                    {processing ? (
+                      <RefreshCw className="w-7 h-7 animate-spin" />
+                    ) : (
+                      <Upload className="w-7 h-7" />
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+                      {processing
+                        ? "Đang tách nền & phân tích từng chi tiết áo..."
+                        : "Thả ảnh áo mẫu vào đây, bấm để chọn file, hoặc dán Ctrl+V"}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                      Hỗ trợ JPG / PNG / WEBP · Chọn sẵn <b>Loại rập</b> &amp; màu <b>Kho Vải</b> bên phải, tải ảnh lên là hệ thống tự tách nền và phân lớp ngay trong khung này.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-1.5 text-[11px] font-bold">
+                    <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                      0. Làm thẳng form (tùy chọn)
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                      1. Tách nền nét
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                      2. Tách Layer rập
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      3. Phối Kho Vải + Xoay 3D
+                    </span>
+                  </div>
+                  <label
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-[11.5px] font-bold text-indigo-800 dark:text-indigo-200 cursor-pointer hover:bg-indigo-100/80"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoOpenStraightenOnUpload}
+                      onChange={(e) => setAutoOpenStraightenOnUpload(e.target.checked)}
+                      className="rounded accent-indigo-600"
+                    />
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>Tự động mở bước Làm thẳng form chuẩn Studio sau khi tải ảnh</span>
+                  </label>
+                </div>
+              )}
 
               {/* Save Master Template Strip */}
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center gap-2">
@@ -2921,16 +2920,18 @@ export default function StudioPhoiMauPage() {
                 <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    disabled={!hasLoadedImage}
                     onClick={handleSaveTemplateLocal}
-                    className="min-h-[38px] justify-center px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[38px] justify-center px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Save className="w-3.5 h-3.5" />
                     <span>Lưu phôi</span>
                   </button>
                   <button
                     type="button"
+                    disabled={!hasLoadedImage}
                     onClick={() => handleExportTemplateJson()}
-                    className="min-h-[38px] justify-center px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[38px] justify-center px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Tải .JSON</span>
@@ -3012,7 +3013,11 @@ export default function StudioPhoiMauPage() {
                 )}
 
                 <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5">
-                  {layers.map((layer, idx) => {
+                  {layers.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 p-3 text-center text-[11px] text-slate-400">
+                      Chưa có ảnh mẫu — tải ảnh vào khung bên trái để hệ thống tự tách Layer hoặc bấm <b>AI OpenAI Tách Rập</b>.
+                    </div>
+                  ) : layers.map((layer, idx) => {
                     const isSelected = idx === activeLayerIndex;
                     const assignedCode = activeColorway?.assignments[layer.id];
                     const assignedSw = resolveAssignmentSwatch(assignedCode);
@@ -3354,38 +3359,39 @@ export default function StudioPhoiMauPage() {
           </div>
 
           {/* 4-Colorway Studio Catalog & SVG CorelDRAW Export */}
-          <FourColorwayStudioPanel
-            width={imgSize.width}
-            height={imgSize.height}
-            sourceRgba={activeColorSourceRgba ?? sourceRgba}
-            fgMask={fgMask}
-            layerMap={layerMap}
-            layers={layers}
-            fabricCatalog={fabricCatalog}
-            colorways={colorways}
-            activeColorwayIndex={activeColorwayIndex}
-            onSelectColorway={setActiveColorwayIndex}
-            onUpdateColorwayTitle={(idx, title) =>
-              setColorways((prev) =>
-                prev.map((cw, i) => (i === idx ? { ...cw, title } : cw))
-              )
-            }
-            onAutoPairContrasts={handleAutoPairContrasts}
-            shadingStrength={shadingStrength}
-            weave={weave}
-            weaveIntensity={weaveIntensity}
-            productCode={productCode}
-            onProductCodeChange={setProductCode}
-            brandName={brandName}
-            onBrandNameChange={setBrandName}
-            exportBg={exportBg}
-            onExportBgChange={setExportBg}
-            originalBgFrame={originalBgFrameProp}
-            resolveAssignmentHex={resolveAssignmentHex}
-            resolveAssignmentSwatch={resolveAssignmentSwatch}
-          />
+          {hasLoadedImage && fgMask && layerMap && (activeColorSourceRgba ?? sourceRgba) && (
+            <FourColorwayStudioPanel
+              width={imgSize.width}
+              height={imgSize.height}
+              sourceRgba={(activeColorSourceRgba ?? sourceRgba)!}
+              fgMask={fgMask}
+              layerMap={layerMap}
+              layers={layers}
+              fabricCatalog={fabricCatalog}
+              colorways={colorways}
+              activeColorwayIndex={activeColorwayIndex}
+              onSelectColorway={setActiveColorwayIndex}
+              onUpdateColorwayTitle={(idx, title) =>
+                setColorways((prev) =>
+                  prev.map((cw, i) => (i === idx ? { ...cw, title } : cw))
+                )
+              }
+              onAutoPairContrasts={handleAutoPairContrasts}
+              shadingStrength={shadingStrength}
+              weave={weave}
+              weaveIntensity={weaveIntensity}
+              productCode={productCode}
+              onProductCodeChange={setProductCode}
+              brandName={brandName}
+              onBrandNameChange={setBrandName}
+              exportBg={exportBg}
+              onExportBgChange={setExportBg}
+              originalBgFrame={originalBgFrameProp}
+              resolveAssignmentHex={resolveAssignmentHex}
+              resolveAssignmentSwatch={resolveAssignmentSwatch}
+            />
+          )}
         </>
-      )}
 
       <GarmentStraightenModal
         open={showStraightenModal}

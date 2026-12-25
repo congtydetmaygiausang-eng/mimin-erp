@@ -12,7 +12,11 @@ import { useEffect, useState, useMemo } from "react";
 import { tinhBangLuongThang, tongKetBangLuong, LUONG_CUNG_DEFAULT, type BangLuongNV, type TongKetBangLuong, type NhanSuLuongInput } from "./bang-luong-engine";
 import { supabaseFetchAll, isSupabaseEnabled, supabase, enqueueSupabaseRead, markSupabaseFailure, recordSupabaseSuccess } from "@/lib/supabase/client";
 import { mergeChamCongRecords, normalizeChamCongFromDB, type ChamCongRecord } from "./cham-cong";
-import { getDanhSachThuChi, syncFromSupabase, type GiaoDichThuChi } from "@/lib/data/thu-chi";
+import {
+  fetchThuChiSummaryWindow,
+  getDanhSachThuChi,
+  type GiaoDichThuChi,
+} from "@/lib/data/thu-chi";
 import {
   BAO_CAO_PENDING_STORAGE_KEY,
   BAO_CAO_STORAGE_KEY,
@@ -155,7 +159,10 @@ export function useBangLuongData(thang: number, nam: number) {
   const [chamCongRecords, setChamCongRecords] = useState<ChamCongRecord[]>([]);
   const [historyChamCongRecords, setHistoryChamCongRecords] = useState<ChamCongRecord[]>([]);
   const [baoCaoRecords, setBaoCaoRecords] = useState<BaoCaoCongViecRecord[]>([]);
-  const [danhSachThuChi, setDanhSachThuChi] = useState<GiaoDichThuChi[]>([]);
+  const [danhSachThuChi, setDanhSachThuChi] = useState<GiaoDichThuChi[]>(() =>
+    typeof window !== "undefined" ? getDanhSachThuChi() : []
+  );
+  const [tamUngLoading, setTamUngLoading] = useState<boolean>(isSupabaseEnabled);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<"supabase" | "localStorage" | "empty">("empty");
   const [chamCongVersion, setChamCongVersion] = useState(0);
@@ -163,49 +170,71 @@ export function useBangLuongData(thang: number, nam: number) {
   useEffect(() => {
     let cancelled = false;
 
-    // Lắng nghe sự kiện cập nhật chấm công & báo cáo công việc realtime để re-fetch ngay lập tức
+    const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
+    const lastDay = new Date(nam, thang, 0).getDate();
+    const historyStartDate = new Date(nam, thang - 4, 1);
+    const historyStartIso = `${historyStartDate.getFullYear()}-${String(historyStartDate.getMonth() + 1).padStart(2, "0")}-01`;
+    const startIso = `${monthPrefix}-01`;
+    const endIso = `${monthPrefix}-${String(lastDay).padStart(2, "0")}`;
+
+    // Lắng nghe sự kiện cập nhật chấm công & báo cáo công việc & thu chi realtime
     const handleChamCongUpdate = () => {
       setChamCongVersion((v) => v + 1);
     };
+    const handleThuChiUpdate = () => {
+      const updated = getDanhSachThuChi();
+      if (!cancelled) setDanhSachThuChi(updated);
+    };
+    const refreshThuChiFast = () => {
+      if (!isSupabaseEnabled) return;
+      void fetchThuChiSummaryWindow(historyStartIso, endIso).then((res) => {
+        if (!cancelled && res.data) {
+          setDanhSachThuChi(res.data);
+          setTamUngLoading(false);
+        }
+      });
+    };
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        handleThuChiUpdate();
+        refreshThuChiFast();
+      }
+    };
+
     let bcBaoCao: BroadcastChannel | null = null;
+    let bcThuChi: BroadcastChannel | null = null;
     if (typeof window !== "undefined") {
       window.addEventListener("mimin_cham_cong_updated", handleChamCongUpdate);
+      window.addEventListener("mimin_thu_chi_updated", handleThuChiUpdate);
+      window.addEventListener("storage", handleThuChiUpdate);
+      window.addEventListener("focus", handleVisibilityOrFocus);
+      document.addEventListener("visibilitychange", handleVisibilityOrFocus);
       if (typeof BroadcastChannel !== "undefined") {
         try {
           bcBaoCao = new BroadcastChannel("mimin_bao_cao_cong_viec_sync_v1");
           bcBaoCao.onmessage = () => setChamCongVersion((v) => v + 1);
         } catch {}
+        try {
+          bcThuChi = new BroadcastChannel("mimin_thu_chi_sync_v1");
+          bcThuChi.onmessage = () => {
+            handleThuChiUpdate();
+            refreshThuChiFast();
+          };
+        } catch {}
       }
     }
 
-    // 0c. Load danh sách Thu Chi nội bộ (Tạm ứng) ngay lập tức từ localStorage
+    // Load cache Thu Chi ngay lập tức ở 0ms (không đợi mạng)
     const localTC = getDanhSachThuChi();
     if (!cancelled) setDanhSachThuChi(localTC);
-
-    // Đồng bộ thêm từ Supabase nếu có
-    if (isSupabaseEnabled) {
-      void syncFromSupabase().then((res) => {
-        if (!cancelled && res.data && res.data.length > 0) {
-          setDanhSachThuChi(res.data);
-        }
-      });
-    }
-
-    // Lắng nghe sự kiện cập nhật thu chi (khi nhập phiếu tạm ứng mới ở tab Thu chi)
-    const handleThuChiUpdate = () => {
-      const updated = getDanhSachThuChi();
-      if (!cancelled) setDanhSachThuChi(updated);
-    };
-    if (typeof window !== "undefined") {
-      window.addEventListener("mimin_thu_chi_updated", handleThuChiUpdate);
-      window.addEventListener("storage", handleThuChiUpdate);
-    }
+    if (!cancelled) setTamUngLoading(isSupabaseEnabled);
 
     (async () => {
       setLoading(true);
       try {
-        // 0. Load danh sách nhân sự hiện tại từ Supabase / localStorage
-        try {
+        // Chạy SONG SONG 4 luồng cốt lõi (Nhân sự + Chấm công + Báo cáo SL + Tóm tắt Thu Chi bỏ ảnh)
+        // Giúp Tạm ứng Thu Chi hiển thị sau ~100ms thay vì phải chờ 4 bước chạy tuần tự + tải hàng MB ảnh bill!
+        const loadEmployeesPromise = (async () => {
           let rawEmployees: any[] = [];
           if (isSupabaseEnabled && supabase) {
             const client = supabase;
@@ -238,7 +267,6 @@ export function useBangLuongData(thang: number, nam: number) {
               } catch {}
             }
           }
-          // Loại bỏ nhân viên test cũ GS... hoặc nhân sự đã nghỉ việc, giữ toàn bộ NV chính thức (kể cả NV06+)
           rawEmployees = rawEmployees.filter((r) => {
             const code = String(r.ma_nv || r.maNV || "").toUpperCase().trim();
             const status = String(r.trang_thai || r.trangThai || "").toLowerCase();
@@ -257,8 +285,6 @@ export function useBangLuongData(thang: number, nam: number) {
               const numericLegacyRate = Number(r.don_gia || parsedCfg.legacyPrice || 0) || 0;
               let lc = Number(r.luong_cung || r.luong_cb || r.luongCung || r.luongCB || 0);
               if (isPieceRole && !parsedCfg.pieceRateStartDate) {
-                // Nhân sự Gấp xếp / Nhân viên Ủi hưởng lương sản phẩm từ đầu không fallback lương cứng mặc định;
-                // nếu có ngày bắt đầu áp dụng lương SP (VD: chuyển từ lương tháng giữa tháng) thì giữ lương cơ bản cũ để tính phần trước mốc.
                 lc = 0;
               } else if (!isPieceRole && lc === 0) {
                 if (/giám đốc/i.test(chucVu)) lc = 25_000_000;
@@ -283,18 +309,21 @@ export function useBangLuongData(thang: number, nam: number) {
             });
             if (!cancelled) setEmployees(parsedEmployees);
           }
-        } catch (err) {
+        })().catch((err) => {
           console.warn("[useBangLuongData] Fetch nhan_su error:", err);
-        }
+        });
 
-        // 0b. Load dữ liệu chấm công trong tháng + 3 tháng trước để đối chiếu lịch sử (Supabase + hàng đợi local chưa đồng bộ)
-        try {
-          const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
-          const lastDay = new Date(nam, thang, 0).getDate();
-          const historyStartDate = new Date(nam, thang - 4, 1);
-          const historyStartIso = `${historyStartDate.getFullYear()}-${String(historyStartDate.getMonth() + 1).padStart(2, "0")}-01`;
-          const endIso = `${monthPrefix}-${String(lastDay).padStart(2, "0")}`;
+        const loadThuChiPromise = fetchThuChiSummaryWindow(historyStartIso, endIso)
+          .then((res) => {
+            if (!cancelled && res.data) {
+              setDanhSachThuChi(res.data);
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setTamUngLoading(false);
+          });
 
+        const loadAttendancePromise = (async () => {
           const readLocalAttWindow = (key: string): ChamCongRecord[] => {
             if (typeof window === "undefined") return [];
             try {
@@ -350,21 +379,15 @@ export function useBangLuongData(thang: number, nam: number) {
             setHistoryChamCongRecords(mergedWindow);
             setChamCongRecords(mergedWindow.filter((row) => row.ngay.startsWith(monthPrefix)));
           }
-        } catch (attErr) {
+        })().catch((attErr) => {
           console.warn("[useBangLuongData] Fetch cham_cong error:", attErr);
           if (!cancelled) {
             setHistoryChamCongRecords([]);
             setChamCongRecords([]);
           }
-        }
+        });
 
-        // 0d. Load báo cáo công việc sản lượng trong tháng (dùng tính lương SP Gấp xếp & Ủi)
-        try {
-          const monthPrefix = `${nam}-${String(thang).padStart(2, "0")}`;
-          const lastDay = new Date(nam, thang, 0).getDate();
-          const startIso = `${monthPrefix}-01`;
-          const endIso = `${monthPrefix}-${String(lastDay).padStart(2, "0")}`;
-
+        const loadBaoCaoPromise = (async () => {
           const readLocalReportsWindow = (): BaoCaoCongViecRecord[] => {
             if (typeof window === "undefined") return [];
             const byId = new Map<string, BaoCaoCongViecRecord>();
@@ -422,7 +445,6 @@ export function useBangLuongData(thang: number, nam: number) {
                 const rec = normalizeBaoCaoFromDB(row as Record<string, unknown>);
                 if (rec.id) byId.set(rec.id, rec);
               }
-              // Gộp thêm hàng đợi pending chưa đồng bộ ở máy local (nếu có)
               if (typeof window !== "undefined") {
                 try {
                   const pendingRaw = localStorage.getItem(BAO_CAO_PENDING_STORAGE_KEY);
@@ -442,10 +464,17 @@ export function useBangLuongData(thang: number, nam: number) {
           if (!cancelled) {
             setBaoCaoRecords(finalMonthReports);
           }
-        } catch (bcErr) {
+        })().catch((bcErr) => {
           console.warn("[useBangLuongData] Fetch bao_cao_cong_viec error:", bcErr);
           if (!cancelled) setBaoCaoRecords([]);
-        }
+        });
+
+        await Promise.all([
+          loadEmployeesPromise,
+          loadThuChiPromise,
+          loadAttendancePromise,
+          loadBaoCaoPromise,
+        ]);
 
         const allRows: WorkflowRow[] = [];
 
@@ -547,9 +576,12 @@ export function useBangLuongData(thang: number, nam: number) {
     return () => {
       cancelled = true;
       if (bcBaoCao) bcBaoCao.close();
+      if (bcThuChi) bcThuChi.close();
       if (typeof window !== "undefined") {
         window.removeEventListener("mimin_thu_chi_updated", handleThuChiUpdate);
         window.removeEventListener("storage", handleThuChiUpdate);
+        window.removeEventListener("focus", handleVisibilityOrFocus);
+        document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
         window.removeEventListener("mimin_cham_cong_updated", handleChamCongUpdate);
       }
     };
@@ -575,6 +607,7 @@ export function useBangLuongData(thang: number, nam: number) {
     bangLuong,
     tongKet,
     loading,
+    tamUngLoading,
     allPhieuCount: allPhieu.length,
     source,
     danhSachThuChi,

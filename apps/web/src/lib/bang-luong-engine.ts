@@ -23,7 +23,7 @@ import {
   tinhBuCongChuNhatNghi,
   type ChamCongRecord,
 } from "./cham-cong";
-import type { GiaoDichThuChi } from "./data/thu-chi";
+import { normalizeThuChiDateIso, type GiaoDichThuChi } from "./data/thu-chi";
 import type { BaoCaoCongViecRecord } from "./bao-cao-cong-viec-utils";
 import {
   formatEmployeePieceRateSummary,
@@ -49,7 +49,8 @@ export function matchNhanVienThuChi(
   noiDungText?: string,
   maDoiTac?: string,
   tenDoiTac?: string,
-  loaiTamUng?: string
+  loaiTamUng?: string,
+  options?: { allowExactUniqueFirstName?: boolean }
 ): boolean {
   // Loại trừ phiếu tạm ứng gia công ngoài (không tính vào lương nhân sự nội bộ)
   if (
@@ -67,6 +68,58 @@ export function matchNhanVienThuChi(
     str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 
   const targetTenNo = removeAccents(targetTen);
+  const tenParts = nv.ten.trim().split(/\s+/).filter(Boolean);
+  const lastNameTwo =
+    tenParts.length >= 2 ? `${tenParts[tenParts.length - 2]} ${tenParts[tenParts.length - 1]}`.toLowerCase() : "";
+  const lastNameTwoNo = lastNameTwo ? removeAccents(lastNameTwo) : "";
+  const firstName = tenParts.length >= 1 ? tenParts[tenParts.length - 1].toLowerCase() : "";
+  const firstNameNo = firstName ? removeAccents(firstName) : "";
+
+  const cleanAccountingNoise = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/(chi|học|lệ|viện|kinh|cước)\s+phí|phí\s+(ship|xe|vận\s+chuyển|phát\s+sinh|khác)/g, " ")
+      .replace(/quản\s+lý|xử\s+lý|hợp\s+lý|đại\s+lý/g, " ")
+      .replace(/thu\s+chi|chi\s+tiêu|chi\s+trả|chi\s+lương|chi\s+tạm\s+ứng/g, " ")
+      .replace(/của\s+nhân\s+sự|nhân\s+sự/g, " ")
+      .trim();
+
+  const matchesShortNameInText = (rawText: string, allowUniqueBareFirstName: boolean): boolean => {
+    const low = rawText.trim().toLowerCase();
+    const no = removeAccents(low);
+    if (!low) return false;
+    if (low.includes(targetTen) || no.includes(targetTenNo)) return true;
+
+    const cleaned = cleanAccountingNoise(rawText);
+    const cleanedNo = removeAccents(cleaned);
+
+    if (lastNameTwo) {
+      if (cleaned.includes(lastNameTwo) || cleanedNo.includes(lastNameTwoNo)) {
+        return true;
+      }
+    }
+    if (firstName) {
+      const titleRegex = new RegExp(
+        `(^|[^a-zA-Z0-9À-ỹ])(anh|chị|chi|em|bạn|cô|chú)\\s+${firstName}([^a-zA-Z0-9À-ỹ]|$)`,
+        "i"
+      );
+      const titleRegexNo = new RegExp(
+        `(^|[^a-zA-Z0-9])(anh|chi|em|ban|co|chu)\\s+${firstNameNo}([^a-zA-Z0-9]|$)`,
+        "i"
+      );
+      if (titleRegex.test(cleaned) || titleRegexNo.test(cleanedNo)) {
+        return true;
+      }
+      if (
+        allowUniqueBareFirstName &&
+        options?.allowExactUniqueFirstName &&
+        (cleaned === firstName || cleanedNo === firstNameNo)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   // 1. Kiểm tra mã đối tác trực tiếp (ưu tiên số 1)
   if (maDoiTac) {
@@ -76,36 +129,26 @@ export function matchNhanVienThuChi(
     }
   }
 
-  // 2. Kiểm tra thông tin người nhận (nguoiNhanText)
+  // 2. Kiểm tra thông tin người nhận (nguoiNhanText) — hỗ trợ cả tên đầy đủ, 2 từ cuối (Quốc Vĩ) & anh/chị + tên
   const nguoiNhan = (nguoiNhanText || "").trim();
   if (nguoiNhan) {
-    // Nếu trong thông tin người nhận đã có mã NV (VD: "NV03 - Nguyễn Triết Khang")
     const matchMaNV = nguoiNhan.match(/\b(NV-?\d+)\b/i);
     if (matchMaNV) {
       const foundMa = matchMaNV[1].toUpperCase().replace(/-/g, "");
       return foundMa === targetMa;
     }
-
-    // So khớp họ tên trong người nhận
-    const nnLow = nguoiNhan.toLowerCase();
-    const nnNo = removeAccents(nnLow);
-    if (nnLow.includes(targetTen) || nnNo.includes(targetTenNo)) {
+    if (matchesShortNameInText(nguoiNhan, true)) {
       return true;
     }
   }
 
   // 3. So khớp họ tên đối tác trực tiếp (tenDoiTac)
-  if (tenDoiTac) {
-    const tdtLow = tenDoiTac.trim().toLowerCase();
-    const tdtNo = removeAccents(tdtLow);
-    if (tdtLow.includes(targetTen) || tdtNo.includes(targetTenNo)) {
-      return true;
-    }
+  if (tenDoiTac && matchesShortNameInText(tenDoiTac, true)) {
+    return true;
   }
 
   // 4. Nếu phiếu đã có người nhận ghi rõ tên nhân sự khác thì không match vào nội dung nữa
   if (nguoiNhan && nguoiNhan !== "null" && nguoiNhan !== "Chưa xác định") {
-    // Có người nhận cụ thể nhưng không trùng mã hay tên của NV này -> không match
     return false;
   }
 
@@ -113,49 +156,10 @@ export function matchNhanVienThuChi(
   const noiDung = (noiDungText || "").trim();
   if (!noiDung) return false;
 
-  const ndLow = noiDung.toLowerCase();
-  const ndNo = removeAccents(ndLow);
-
-  // Khớp mã nhân viên trong nội dung (VD: "tạm ứng cho NV04", "NV-04")
   const maRegex = new RegExp(`(^|[^a-zA-Z0-9])${nv.ma.replace(/-/g, "-?")}([^a-zA-Z0-9]|$)`, "i");
   if (maRegex.test(noiDung)) return true;
 
-  // Khớp họ tên đầy đủ trong nội dung (VD: "tạm ứng Lương Hoàng Phi")
-  if (ndLow.includes(targetTen) || ndNo.includes(targetTenNo)) return true;
-
-  // 6. So khớp tên riêng theo ngữ cảnh nhân sự (tránh nhầm lẫn các từ kế toán thông dụng)
-  // Loại bỏ các cụm từ dễ nhầm lẫn trong tiếng Việt:
-  // - "chi phí", "lệ phí", "học phí", "viện phí", "kinh phí", "cước phí", "phí ship" (tránh nhầm với "Phi")
-  // - "thu chi", "chi tiêu", "chi trả", "chi lương", "chi tạm ứng" (tránh nhầm với "Chi")
-  // - "quản lý", "xử lý", "hợp lý", "đại lý" (tránh nhầm với "Lý")
-  const cleanedNoiDung = ndLow
-    .replace(/(chi|học|lệ|viện|kinh|cước)\s+phí|phí\s+(ship|xe|vận\s+chuyển|phát\s+sinh|khác)/g, " ")
-    .replace(/quản\s+lý|xử\s+lý|hợp\s+lý|đại\s+lý/g, " ")
-    .replace(/thu\s+chi|chi\s+tiêu|chi\s+trả|chi\s+lương|chi\s+tạm\s+ứng/g, " ");
-
-  const cleanedNoiDungNo = removeAccents(cleanedNoiDung);
-
-  const tenParts = nv.ten.split(/\s+/).filter(Boolean);
-  if (tenParts.length >= 2) {
-    const lastNameTwo = `${tenParts[tenParts.length - 2]} ${tenParts[tenParts.length - 1]}`.toLowerCase();
-    const lastNameTwoNo = removeAccents(lastNameTwo);
-    // Khớp 2 từ cuối tên (VD: "Hoàng Phi", "Văn Lý", "Kim Chi", "Thái Hào")
-    if (cleanedNoiDung.includes(lastNameTwo) || cleanedNoiDungNo.includes(lastNameTwoNo)) {
-      return true;
-    }
-
-    const firstName = tenParts[tenParts.length - 1].toLowerCase();
-    const firstNameNo = removeAccents(firstName);
-
-    // Kiểm tra danh xưng + tên riêng (VD: "anh Phi", "em Phi", "bạn Phi", "anh Khang", "chị Hạnh"...)
-    const titleRegex = new RegExp(`(^|[^a-zA-Z0-9À-ỹ])(anh|chị|chi|em|bạn|cô|chú)\\s+${firstName}([^a-zA-Z0-9À-ỹ]|$)`, "i");
-    const titleRegexNo = new RegExp(`(^|[^a-zA-Z0-9])(anh|chi|em|ban|co|chu)\\s+${firstNameNo}([^a-zA-Z0-9]|$)`, "i");
-    if (titleRegex.test(cleanedNoiDung) || titleRegexNo.test(cleanedNoiDungNo)) {
-      return true;
-    }
-  }
-
-  return false;
+  return matchesShortNameInText(noiDung, false);
 }
 
 export interface BangLuongNV {
@@ -283,13 +287,12 @@ export function tinhBangLuongThang(
   );
   const hasMonthAttendanceData = monthAttendanceRecords.length > 0;
 
-  // Lọc các giao dịch tạm ứng trong tháng từ sổ Thu Chi nội bộ (loai: "chi", danhMuc: "tam_ung")
+  // Lọc các giao dịch tạm ứng trong tháng từ sổ Thu Chi nội bộ (chuẩn hóa ngày để không rớt định dạng DD/MM/YYYY hay ISO timestamp)
   const monthTamUngRecords = (danhSachThuChi || []).filter(
     (tc) =>
       tc.loai === "chi" &&
       tc.danhMuc === "tam_ung" &&
-      typeof tc.ngay === "string" &&
-      tc.ngay.startsWith(monthPrefix)
+      normalizeThuChiDateIso(tc.ngay).startsWith(monthPrefix)
   );
 
   const tasksTrongThang = allPhieu.filter((p) => {
@@ -302,6 +305,20 @@ export function tinhBangLuongThang(
   const empList: NhanSuLuongInput[] = (customEmployees && customEmployees.length > 0)
     ? customEmployees
     : REAL_NHAN_VIEN;
+
+  // Đếm tên gọi (first name) trong danh sách để chỉ cho phép match 1 từ khi tên đó duy nhất không trùng lặp
+  const firstNameCounts = new Map<string, number>();
+  for (const emp of empList) {
+    const parts = emp.ten.trim().split(/\s+/).filter(Boolean);
+    if (parts.length > 0) {
+      const fn = parts[parts.length - 1]
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/gi, "d")
+        .toLowerCase();
+      firstNameCounts.set(fn, (firstNameCounts.get(fn) || 0) + 1);
+    }
+  }
 
   // Tính cho từng NV
   const result: BangLuongNV[] = [];
@@ -416,6 +433,16 @@ export function tinhBangLuongThang(
     }
 
     // Lấy các lần tạm ứng trong tháng của NV từ Thu Chi nội bộ (khớp theo mã đối tác, người nhận hoặc nội dung chuẩn xác)
+    const nvParts = nv.ten.trim().split(/\s+/).filter(Boolean);
+    const nvFirstNo =
+      nvParts.length > 0
+        ? nvParts[nvParts.length - 1]
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/đ/gi, "d")
+            .toLowerCase()
+        : "";
+    const isUniqueFirstName = Boolean(nvFirstNo && firstNameCounts.get(nvFirstNo) === 1);
     const myTamUngRecords = monthTamUngRecords.filter((tc) =>
       matchNhanVienThuChi(
         { ma: nv.ma, ten: nv.ten },
@@ -423,7 +450,8 @@ export function tinhBangLuongThang(
         tc.noiDung,
         tc.maDoiTac,
         tc.tenDoiTac,
-        tc.loaiTamUng
+        tc.loaiTamUng,
+        { allowExactUniqueFirstName: isUniqueFirstName }
       )
     );
     const tamUng = myTamUngRecords.reduce((sum, item) => sum + (Number(item.soTien) || 0), 0);
