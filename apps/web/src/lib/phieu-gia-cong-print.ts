@@ -333,7 +333,12 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
       const mauPhoiText = useQuanOnly
         ? phoiQuan.join(", ") || `${m.ten || `Màu ${idx + 1}`} (Quần)`
         : isBo && componentScope === "bo"
-          ? [phoiAo[0], m.maVaiQuan ? `Quần: ${m.tenVaiQuan || m.mauPhoi?.[0] || m.ten}` : ""].filter(Boolean).join(" / ") || "Theo mẫu"
+          ? [
+              phoiAo.join(", "),
+              m.maVaiQuan ? `Quần: ${m.tenVaiQuan || phoiQuan.join(", ") || m.ten}` : "",
+            ]
+              .filter(Boolean)
+              .join(" / ") || "Theo mẫu"
           : phoiAo.join(", ") || "—";
 
       const img = useQuanOnly
@@ -492,7 +497,8 @@ function renderSingleSlipSheet(
           </td>
           ${
             isInTheu
-              ? `<td style="font-size:11px;font-weight:600;color:#1e293b;padding:${rowCellPad};">${escapeHtml(m.maVai)}</td>`
+              ? `<td style="font-size:11px;font-weight:600;color:#1e293b;padding:${rowCellPad};">${escapeHtml(m.mauPhoi)}</td>
+                 <td style="font-size:11px;font-weight:600;color:#1e293b;padding:${rowCellPad};">${escapeHtml(m.maVai)}</td>`
               : `<td style="font-size:11px;font-weight:600;color:#1e293b;padding:${rowCellPad};">${escapeHtml(m.mauPhoi)}</td>
                  <td style="font-size:10.5px;font-weight:700;color:#0f766e;padding:${rowCellPad};">${escapeHtml(m.boDay)}</td>`
           }
@@ -743,7 +749,8 @@ function renderSingleSlipSheet(
               <th style="min-width:165px;">MÀU VẢI / HÌNH MÀU</th>
               ${
                 isInTheu
-                  ? `<th style="width:110px;">MÃ VẢI</th>`
+                  ? `<th style="width:105px;">MÀU PHỐI</th>
+                     <th style="width:82px;">MÃ VẢI</th>`
                   : `<th style="width:105px;">MÀU PHỐI</th>
                      <th style="width:105px;">VẬT TƯ / BO</th>`
               }
@@ -755,7 +762,7 @@ function renderSingleSlipSheet(
           <tbody>
             ${mauRowsHtml}
             <tr style="background:#ecfdf5;font-weight:900;">
-              <td colspan="${isInTheu ? 3 : 4}" class="text-center" style="color:#065f46;">TỔNG CỘNG GIAO</td>
+              <td colspan="4" class="text-center" style="color:#065f46;">TỔNG CỘNG GIAO</td>
               <td class="text-center">—</td>
               ${slip.sizeList
                 .map((sz) => `<td class="text-center" style="background:#d1fae5;color:#064e3b;">${totalPerSize[sz] || 0}</td>`)
