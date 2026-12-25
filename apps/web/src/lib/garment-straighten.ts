@@ -132,6 +132,21 @@ export function shouldRequestTransparentBackground(
   return style === "ghost_mannequin" || style === "flatlay";
 }
 
+export type OpenAiImageEditSize = "1024x1536" | "1536x1024" | "1024x1024";
+
+export function resolveOpenAiEditSize(
+  width?: unknown,
+  height?: unknown
+): OpenAiImageEditSize {
+  const w = typeof width === "number" && Number.isFinite(width) && width > 0 ? width : 0;
+  const h = typeof height === "number" && Number.isFinite(height) && height > 0 ? height : 0;
+  if (w > 0 && h > 0) {
+    if (h > w * 1.15) return "1024x1536";
+    if (w > h * 1.15) return "1536x1024";
+  }
+  return "1024x1024";
+}
+
 export function buildGarmentStraightenPrompt(
   style: GarmentStraightenStyle,
   subject: GarmentStraightenSubject,

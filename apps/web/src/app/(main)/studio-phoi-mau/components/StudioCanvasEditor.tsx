@@ -89,6 +89,12 @@ interface StudioCanvasEditorProps {
     fullOrigRgba: Uint8ClampedArray;
     cropBox: NormalizedCropRect | null;
   } | null;
+  backWidth?: number;
+  backHeight?: number;
+  backRenderedRgba?: Uint8ClampedArray;
+  hasCustomBackPhoto?: boolean;
+  onUploadBackPhoto?: (file: File) => void;
+  onClearCustomBackPhoto?: () => void;
 }
 
 const PRIMARY_TOOLS: {
@@ -206,6 +212,12 @@ export function StudioCanvasEditor({
   showOriginalBg,
   onShowOriginalBgChange,
   originalBgComposite,
+  backWidth,
+  backHeight,
+  backRenderedRgba,
+  hasCustomBackPhoto,
+  onUploadBackPhoto,
+  onClearCustomBackPhoto,
 }: StudioCanvasEditorProps) {
   const isBgCompositeActive =
     showOriginalBg && Boolean(originalBgComposite) && viewMode === "2d";
@@ -910,7 +922,17 @@ export function StudioCanvasEditor({
 
       {/* Main Viewport: 2D Editor or Interactive WebGL 3D Viewer */}
       {viewMode === "3d" ? (
-        <Studio3DCanvas width={width} height={height} renderedRgba={renderedRgba} />
+        <Studio3DCanvas
+          width={width}
+          height={height}
+          renderedRgba={renderedRgba}
+          backWidth={backWidth}
+          backHeight={backHeight}
+          backRenderedRgba={backRenderedRgba}
+          hasCustomBackPhoto={hasCustomBackPhoto}
+          onUploadBackPhoto={onUploadBackPhoto}
+          onClearCustomBackPhoto={onClearCustomBackPhoto}
+        />
       ) : (
         <div
           ref={viewportRef}
@@ -973,7 +995,7 @@ export function StudioCanvasEditor({
               onPointerLeave={finishStroke}
               style={{
                 touchAction: isBrushTool || isPanMode ? "none" : "manipulation",
-                imageRendering: zoom >= 2.5 ? "pixelated" : "auto",
+                imageRendering: zoom >= 3.5 ? "pixelated" : "auto",
               }}
               className={`block w-full h-auto ${
                 isPanMode

@@ -15,7 +15,6 @@ import {
   useState,
   type DragEvent,
 } from "react";
-import { useRouter } from "next/navigation";
 import {
   Upload,
   Paintbrush,
@@ -62,6 +61,7 @@ import {
   computeGarmentCropBox,
   cropAndResampleMask,
   decontaminateGarmentEdges,
+  enhanceGarmentSharpness,
   extractStraightenedStudioMask,
   guidedFilterAlpha,
   labToRgb,
@@ -77,6 +77,7 @@ import {
   rgbToHex,
   rgbToLab,
   shouldBlockAccidentalBodyOverwrite,
+  smoothOuterMaskAntiAlias,
   snapMaskToImageEdges,
   type ColorwaySlot,
   type FabricWeaveType,
@@ -116,6 +117,7 @@ import {
   STUDIO_TO_PLT_HANDOFF_KEY,
   buildStudioToPltHandoff,
 } from "@/lib/studio-to-plt-bridge";
+import { synthesizeBackViewTemplate } from "@/lib/garment-3d-back-synthesizer";
 
 const MAX_SOURCE_SIZE = 2048;
 const MAX_STRAIGHTEN_UPLOAD_DIM = 1280;
@@ -292,8 +294,8 @@ function formatAiRuntimeError(err: unknown): string {
   }
   return "Lỗi không xác định khi chạy ONNX trên trình duyệt";
 }
-const MAX_WORKING_SIZE = 960;
-const MAX_HD_GARMENT_SIZE = 960;
+const MAX_WORKING_SIZE = 1200;
+const MAX_HD_GARMENT_SIZE = 1200;
 const MASTER_TEMPLATE_STORAGE_KEY = "mimin_studio_master_templates_v1";
 
 interface SnapshotState {
@@ -498,7 +500,6 @@ const WEAVE_OPTIONS: { key: FabricWeaveType; label: string }[] = [
 ];
 
 export default function StudioPhoiMauPage() {
-  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const originalImageRef = useRef<{
@@ -535,6 +536,11 @@ export default function StudioPhoiMauPage() {
   const [straightenStyle, setStraightenStyle] = useState<GarmentStraightenStyle>("ghost_mannequin");
   const [isStraightenedSource, setIsStraightenedSource] = useState(false);
   const [semanticPartsMeta, setSemanticPartsMeta] = useState<DecodedSemanticPartMeta[] | null>(null);
+  const [customBackPhoto, setCustomBackPhoto] = useState<{
+    rgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+  } | null>(null);
   const [imgSize, setImgSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -786,8 +792,10 @@ export default function StudioPhoiMauPage() {
         height,
         { maxClusters: clusters, subjectMode: mode, subjectZones: zones }
       );
-      setCleanSourceRgba(cleanRgba);
-      setFgMask(nextFg);
+      const polishedFg = doRefine ? nextFg : smoothOuterMaskAntiAlias(nextFg, width, height);
+      const sharpRgba = enhanceGarmentSharpness(cleanRgba, polishedFg, width, height, 0.22);
+      setCleanSourceRgba(sharpRgba);
+      setFgMask(polishedFg);
       setLayerMap(nextMap);
       setLayers(detected);
       setSemanticPartsMeta(null);
@@ -1074,6 +1082,7 @@ export default function StudioPhoiMauPage() {
         };
         setRawUploadedDataUrl(compactRawUrl);
         setIsStraightenedSource(false);
+        setCustomBackPhoto(null);
         setFullOriginalFrame({ rgba: loaded.rgba, width: loaded.width, height: loaded.height });
         setActiveCropBox(null);
         setShowOriginalBg(false);
@@ -1825,6 +1834,8 @@ export default function StudioPhoiMauPage() {
         body: JSON.stringify({
           imageBase64: garmentPngUrl,
           subject: subjectMode,
+          width: imgSize.width,
+          height: imgSize.height,
         }),
       });
       const data = (await res.json()) as SegmentGarmentPartsResponse;
@@ -1917,14 +1928,32 @@ export default function StudioPhoiMauPage() {
         semanticPartsMeta,
       });
 
-      window.localStorage.setItem(STUDIO_TO_PLT_HANDOFF_KEY, JSON.stringify(handoff));
+      const handoffId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const serialized = JSON.stringify(handoff);
+      window.localStorage.setItem(STUDIO_TO_PLT_HANDOFF_KEY, serialized);
+      window.localStorage.setItem(`${STUDIO_TO_PLT_HANDOFF_KEY}_${handoffId}`, serialized);
+      const targetUrl = `/rap-so-do-plt/?from=studio&handoffId=${encodeURIComponent(handoffId)}`;
       const top = handoff.rankedMasters[0];
-      toast.success(
-        top
-          ? `Đã phân tích cấu trúc rập → Tự chọn "${top.shortLabel}" (${top.score}%) · Đang mở Rập & Giác Sơ Đồ (.PLT)!`
-          : "Đã chuyển cấu trúc chi tiết sang Rập & Giác Sơ Đồ (.PLT)!"
-      );
-      router.push("/rap-so-do-plt/?from=studio");
+      const openedWin = window.open(targetUrl, "_blank");
+
+      if (openedWin) {
+        openedWin.focus();
+        toast.success(
+          top
+            ? `Đã mở Tab mới Rập (.PLT) → Tự chọn "${top.shortLabel}" (${top.score}%) · Tab Studio vẫn được giữ nguyên!`
+            : "Đã mở Tab mới Rập & Giác Sơ Đồ (.PLT) · Tab Studio vẫn được giữ nguyên!"
+        );
+      } else {
+        toast.warning("Trình duyệt đang chặn tự mở tab mới — bấm nút bên cạnh để mở Tab Rập (.PLT)!", {
+          duration: 10000,
+          action: {
+            label: "Mở Tab Rập (.PLT)",
+            onClick: () => {
+              window.open(targetUrl, "_blank");
+            },
+          },
+        });
+      }
     } catch (err: unknown) {
       toast.error(
         err instanceof Error
@@ -2122,6 +2151,91 @@ export default function StudioPhoiMauPage() {
     weaveIntensity,
     resolveAssignmentHex,
   ]);
+
+  // Synthesize seamless CLO 3D Back View template only when user views 3D or uses custom back photo
+  const backViewTemplate = useMemo(() => {
+    if (
+      viewMode !== "3d" ||
+      customBackPhoto ||
+      !activeColorSourceRgba ||
+      !fgMask ||
+      !layerMap ||
+      imgSize.width <= 0 ||
+      imgSize.height <= 0 ||
+      activeColorSourceRgba.length !== imgSize.width * imgSize.height * 4
+    ) {
+      return null;
+    }
+    return synthesizeBackViewTemplate(
+      activeColorSourceRgba,
+      fgMask,
+      layerMap,
+      layers,
+      imgSize.width,
+      imgSize.height
+    );
+  }, [viewMode, customBackPhoto, activeColorSourceRgba, fgMask, layerMap, layers, imgSize.width, imgSize.height]);
+
+  const backRenderedRgba = useMemo(() => {
+    if (customBackPhoto) return customBackPhoto.rgba;
+    if (!backViewTemplate) return undefined;
+    const cw = colorways[activeColorwayIndex];
+    const hexMap: Record<string, string | null> = {};
+    if (cw) {
+      for (const layer of layers) {
+        hexMap[layer.id] = resolveAssignmentHex(cw.assignments[layer.id]) ?? null;
+      }
+    }
+    return recolorGarment25D(
+      backViewTemplate.sourceRgba,
+      backViewTemplate.fgMask,
+      backViewTemplate.layerMap,
+      layers,
+      hexMap,
+      backViewTemplate.width,
+      backViewTemplate.height,
+      {
+        shadingStrength,
+        weave,
+        weaveIntensity,
+        backgroundHex: null,
+      }
+    );
+  }, [
+    customBackPhoto,
+    backViewTemplate,
+    layers,
+    colorways,
+    activeColorwayIndex,
+    shadingStrength,
+    weave,
+    weaveIntensity,
+    resolveAssignmentHex,
+  ]);
+
+  const handleUploadBackPhoto = useCallback(async (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Vui lòng chọn file ảnh Mặt Sau (PNG, JPG, WEBP).");
+      return;
+    }
+    try {
+      const loaded = await readImageToRgba(file);
+      const extracted = extractStraightenedStudioMask(loaded.rgba, loaded.width, loaded.height);
+      const count = loaded.width * loaded.height;
+      const out = new Uint8ClampedArray(loaded.rgba);
+      for (let i = 0; i < count; i++) {
+        out[i * 4 + 3] = extracted.fgMask[i];
+      }
+      setCustomBackPhoto({
+        rgba: out,
+        width: loaded.width,
+        height: loaded.height,
+      });
+      toast.success("Đã nạp ảnh Mặt Sau thật lên mô hình xoay 3D!");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Không tải được ảnh Mặt Sau.");
+    }
+  }, []);
 
   const originalBgComposite = useMemo(() => {
     const expectedPixels = imgSize.width * imgSize.height;
@@ -2752,6 +2866,17 @@ export default function StudioPhoiMauPage() {
                 showOriginalBg={showOriginalBg}
                 onShowOriginalBgChange={setShowOriginalBg}
                 originalBgComposite={originalBgComposite}
+                backWidth={customBackPhoto?.width ?? backViewTemplate?.width}
+                backHeight={customBackPhoto?.height ?? backViewTemplate?.height}
+                backRenderedRgba={backRenderedRgba}
+                hasCustomBackPhoto={Boolean(customBackPhoto)}
+                onUploadBackPhoto={(file) => {
+                  void handleUploadBackPhoto(file);
+                }}
+                onClearCustomBackPhoto={() => {
+                  setCustomBackPhoto(null);
+                  toast.info("Đã chuyển lại Mặt Sau tự động đồng bộ Kho Vải.");
+                }}
               />
 
               {/* Save Master Template Strip */}
