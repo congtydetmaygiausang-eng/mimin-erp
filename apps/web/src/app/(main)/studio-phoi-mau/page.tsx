@@ -15,6 +15,7 @@ import {
   useState,
   type DragEvent,
 } from "react";
+import { useRouter } from "next/navigation";
 import {
   Upload,
   Paintbrush,
@@ -34,6 +35,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   ScanSearch,
+  Scissors,
   Check,
   RotateCcw,
 } from "lucide-react";
@@ -105,6 +107,15 @@ import {
   type GarmentStraightenApplyMeta,
 } from "./components/GarmentStraightenModal";
 import type { GarmentStraightenStyle } from "@/lib/garment-straighten";
+import {
+  decodeAndAlignSemanticPartMap,
+  type DecodedSemanticPartMeta,
+  type SegmentGarmentPartsResponse,
+} from "@/lib/garment-semantic-parts";
+import {
+  STUDIO_TO_PLT_HANDOFF_KEY,
+  buildStudioToPltHandoff,
+} from "@/lib/studio-to-plt-bridge";
 
 const MAX_SOURCE_SIZE = 2048;
 const MAX_STRAIGHTEN_UPLOAD_DIM = 1280;
@@ -222,6 +233,49 @@ function renderGarmentOnWhiteDataUrl(
   smallCtx.imageSmoothingQuality = "high";
   smallCtx.drawImage(fullCanvas, 0, 0, targetW, targetH);
   return { dataUrl: smallCanvas.toDataURL("image/png"), width: targetW, height: targetH };
+}
+
+function renderGarmentTransparentDataUrl(
+  rgba: Uint8ClampedArray,
+  fgMask: Uint8Array,
+  width: number,
+  height: number,
+  maxDim = 896
+): string {
+  const fullCanvas = document.createElement("canvas");
+  fullCanvas.width = width;
+  fullCanvas.height = height;
+  const fullCtx = fullCanvas.getContext("2d");
+  if (!fullCtx) return "";
+  const imgData = fullCtx.createImageData(width, height);
+  const out = imgData.data;
+  const count = width * height;
+  for (let i = 0; i < count; i++) {
+    const o = i * 4;
+    const a = fgMask[i];
+    out[o] = rgba[o];
+    out[o + 1] = rgba[o + 1];
+    out[o + 2] = rgba[o + 2];
+    out[o + 3] = a < 10 ? 0 : a;
+  }
+  fullCtx.putImageData(imgData, 0, 0);
+
+  const longest = Math.max(width, height);
+  if (longest <= maxDim) {
+    return fullCanvas.toDataURL("image/png");
+  }
+  const scale = maxDim / longest;
+  const targetW = Math.max(1, Math.round(width * scale));
+  const targetH = Math.max(1, Math.round(height * scale));
+  const smallCanvas = document.createElement("canvas");
+  smallCanvas.width = targetW;
+  smallCanvas.height = targetH;
+  const smallCtx = smallCanvas.getContext("2d");
+  if (!smallCtx) return fullCanvas.toDataURL("image/png");
+  smallCtx.imageSmoothingEnabled = true;
+  smallCtx.imageSmoothingQuality = "high";
+  smallCtx.drawImage(fullCanvas, 0, 0, targetW, targetH);
+  return smallCanvas.toDataURL("image/png");
 }
 
 function formatAiRuntimeError(err: unknown): string {
@@ -444,6 +498,7 @@ const WEAVE_OPTIONS: { key: FabricWeaveType; label: string }[] = [
 ];
 
 export default function StudioPhoiMauPage() {
+  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const originalImageRef = useRef<{
@@ -479,6 +534,7 @@ export default function StudioPhoiMauPage() {
   const [straightenAutoStart, setStraightenAutoStart] = useState(false);
   const [straightenStyle, setStraightenStyle] = useState<GarmentStraightenStyle>("ghost_mannequin");
   const [isStraightenedSource, setIsStraightenedSource] = useState(false);
+  const [semanticPartsMeta, setSemanticPartsMeta] = useState<DecodedSemanticPartMeta[] | null>(null);
   const [imgSize, setImgSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -734,6 +790,7 @@ export default function StudioPhoiMauPage() {
       setFgMask(nextFg);
       setLayerMap(nextMap);
       setLayers(detected);
+      setSemanticPartsMeta(null);
       setActiveLayerIndex(0);
       setUserSamPoints([]);
       setUndoStack([]);
@@ -1736,6 +1793,147 @@ export default function StudioPhoiMauPage() {
     }
   };
 
+  const handleDetectPartsWithOpenAiSemantic = async () => {
+    const activeRgba = cleanSourceRgba ?? sourceRgba;
+    if (!activeRgba || !fgMask || !layerMap || imgSize.width === 0 || imgSize.height === 0) {
+      toast.warning("Vui lòng tải ảnh sản phẩm đã tách nền trước.");
+      return;
+    }
+
+    setProcessing(true);
+    setAiStatus({
+      state: "loading",
+      progress: 18,
+      message: "Đang gửi áo lên AI OpenAI tạo bản đồ phân vùng rập (Bo cổ, Trụ nút, Dây vai, Mảng phối, Bo tay, Mạc cổ)...",
+    });
+
+    try {
+      const garmentPngUrl = renderGarmentTransparentDataUrl(
+        activeRgba,
+        fgMask,
+        imgSize.width,
+        imgSize.height,
+        896
+      );
+      if (!garmentPngUrl) {
+        throw new Error("Không xuất được ảnh áo hiện tại.");
+      }
+
+      const res = await fetch("/api/v1/ai/segment-garment-parts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: garmentPngUrl,
+          subject: subjectMode,
+        }),
+      });
+      const data = (await res.json()) as SegmentGarmentPartsResponse;
+      if (!res.ok || !data.ok || !data.maskDataUrl) {
+        const msg = [data.error, data.hint].filter(Boolean).join(" — ");
+        throw new Error(msg || "AI OpenAI chưa trả về bản đồ phân vùng rập.");
+      }
+
+      setAiStatus({
+        state: "loading",
+        progress: 78,
+        message: "Đang căn khớp khung áo & ép biên đường may theo màu vải thật (CIELAB Edge-Snap)...",
+      });
+
+      const maskLoaded = await readDataUrlToRgba(data.maskDataUrl);
+      const decoded = decodeAndAlignSemanticPartMap(
+        activeRgba,
+        fgMask,
+        imgSize.width,
+        imgSize.height,
+        maskLoaded.rgba,
+        maskLoaded.width,
+        maskLoaded.height,
+        subjectMode
+      );
+
+      pushSnapshot();
+      setLayers(decoded.layers);
+      setLayerMap(decoded.layerMap);
+      setSemanticPartsMeta(decoded.partsMeta);
+      setActiveLayerIndex(0);
+
+      const partLabels = decoded.layers
+        .slice(1)
+        .map((l) => l.name.replace(/\s*\(AI\)/g, ""))
+        .join(", ");
+      const secText = data.durationMs ? ` · ${(data.durationMs / 1000).toFixed(1)}s` : "";
+
+      setAiStatus({
+        state: "ready",
+        progress: 100,
+        message: `AI OpenAI Semantic (${data.provider || "openai"}${secText}) đã tách ${decoded.layers.length} lớp rập sắc nét: ${partLabels || "Thân chính"} · Sẵn sàng phối màu hoặc chuyển sang Rập (.PLT).`,
+      });
+      toast.success(
+        `AI OpenAI đã tách chuẩn ${decoded.layers.length} chi tiết rập (căn khớp biên màu thật)!`
+      );
+    } catch (err: unknown) {
+      const detail = formatAiRuntimeError(err);
+      console.warn("[StudioPhoiMau] OpenAI semantic part detection failed:", err);
+      setAiStatus({
+        state: "fallback",
+        progress: 100,
+        message: `Chưa tách được bằng AI OpenAI (${detail}) — giữ nguyên layer hiện tại.`,
+      });
+      toast.error(`AI OpenAI tách chi tiết lỗi: ${detail}`);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleSendToPltPattern = () => {
+    const activeRgba = cleanSourceRgba ?? sourceRgba;
+    if (!activeRgba || !fgMask || !layerMap || imgSize.width === 0 || layers.length === 0) {
+      toast.warning("Vui lòng tải ảnh & tách chi tiết áo trước khi chuyển sang Rập (.PLT).");
+      return;
+    }
+    try {
+      const previewUrl = renderGarmentOnWhiteDataUrl(
+        activeRgba,
+        fgMask,
+        imgSize.width,
+        imgSize.height,
+        640
+      ).dataUrl;
+      const handoff = buildStudioToPltHandoff({
+        layers,
+        layerMap,
+        fgMask,
+        width: imgSize.width,
+        height: imgSize.height,
+        subjectMode,
+        productCode: productCode || templateName || "STUDIO",
+        garmentImageDataUrl: previewUrl || sourceDataUrl,
+        assignments: activeColorway?.assignments,
+        fabricLookup: (code) => {
+          const sw = resolveAssignmentSwatch(code);
+          if (!sw) return undefined;
+          return { maVT: sw.maVT, maMoi: sw.maMoi, tenChuan: sw.tenChuan, hex: sw.hex };
+        },
+        semanticPartsMeta,
+      });
+
+      window.localStorage.setItem(STUDIO_TO_PLT_HANDOFF_KEY, JSON.stringify(handoff));
+      const top = handoff.rankedMasters[0];
+      toast.success(
+        top
+          ? `Đã phân tích cấu trúc rập → Tự chọn "${top.shortLabel}" (${top.score}%) · Đang mở Rập & Giác Sơ Đồ (.PLT)!`
+          : "Đã chuyển cấu trúc chi tiết sang Rập & Giác Sơ Đồ (.PLT)!"
+      );
+      router.push("/rap-so-do-plt/?from=studio");
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Không thể chuyển dữ liệu sang Rập & Giác Sơ Đồ (.PLT)."
+      );
+    }
+  };
+
   const handleDeleteLayer = (idx: number) => {
     if (idx === 0 || !layerMap) {
       toast.warning("Không thể xóa Layer Thân & Tay (Vải chính).");
@@ -2332,11 +2530,21 @@ export default function StudioPhoiMauPage() {
                         setStraightenAutoStart(false);
                         setShowStraightenModal(true);
                       }}
-                      title="Bước 0 AI Virtual Try-Off: Dựng thẳng áo đối xứng (Ghost Mannequin / Treo móc / Flatlay) trên nền #E5E7EB trước khi tách nền"
+                      title="Bước 0 AI Virtual Try-Off: Dựng thẳng áo đối xứng (Ghost Mannequin / Treo móc / Flatlay) trên nền trong suốt trước khi tách chi tiết"
                       className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white border border-indigo-500/40 font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-60"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Làm thẳng form Studio</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={processing || !fgMask || layers.length === 0}
+                      onClick={handleSendToPltPattern}
+                      title="Pha 2: Tự động so sánh cấu trúc các chi tiết đã tách (cổ trụ/tròn, phối ngang, phối tay, màu Kho Vải) và mở tab Rập & Giác Sơ Đồ (.PLT) tự chọn đúng rập gốc + cắt cúp +0.7cm"
+                      className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white border border-amber-500/40 font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-60"
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      <span>Chuyển sang Rập (.PLT)</span>
                     </button>
                     {isStraightenedSource && rawUploadedDataUrl && (
                       <button
@@ -2585,22 +2793,31 @@ export default function StudioPhoiMauPage() {
                     <Layers className="w-4 h-4 text-teal-600" />
                     <span>Chi tiết Layer ({layers.length})</span>
                   </h2>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={processing || !fgMask}
+                      onClick={() => void handleDetectPartsWithOpenAiSemantic()}
+                      title="Pha 1 AI OpenAI Semantic Color Map + Căn khớp biên CIELAB: tách chuẩn từng chi tiết rập (Bo cổ, Trụ nút, Mảng phối vai/tay, Dây vai, Bo tay, Sọc ngực, Logo/Mạc cổ) kể cả khi nhiều chi tiết cùng màu đen"
+                      className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white border border-indigo-500/40 text-[11px] font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" /> AI OpenAI Tách Rập
+                    </button>
                     <button
                       type="button"
                       disabled={processing || !fgMask}
                       onClick={() => void handleDetectPartsWithGroundedSam()}
-                      title="Grounding DINO ONNX (~194MB) + SlimSAM: tự nhận biết & cắt sắc nét Bo cổ, Bo tay, Logo, Mác áo (kể cả khi bo cùng màu thân áo)"
-                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Bản dự phòng miễn phí trên trình duyệt (Grounding DINO + SlimSAM)"
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
-                      <ScanSearch className="w-3.5 h-3.5" /> AI Nhận Bo/Logo/Mác
+                      <ScanSearch className="w-3 h-3" /> DINO (0đ)
                     </button>
                     <button
                       type="button"
                       onClick={handleAddLayer}
                       className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5" /> Thêm layer
+                      <Plus className="w-3.5 h-3.5" /> Thêm
                     </button>
                   </div>
                 </div>

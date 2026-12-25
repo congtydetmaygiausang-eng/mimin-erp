@@ -52,6 +52,11 @@ import {
   type GarmentPhotoAnalysisResult,
 } from "@/lib/garment-photo-analyzer";
 import {
+  STUDIO_TO_PLT_HANDOFF_KEY,
+  buildPltAnalysisFromStudioHandoff,
+  type StudioToPltHandoff,
+} from "@/lib/studio-to-plt-bridge";
+import {
   FLEXIBLE_BUCKET_META,
   buildFlexibleMarkerJobs,
   deriveDefaultProductCode,
@@ -184,6 +189,7 @@ export default function RapSoDoPltPage() {
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
   const [masterSelectionMode, setMasterSelectionMode] = useState<"auto" | "manual-custom">("auto");
   const [isLoadingMaster, setIsLoadingMaster] = useState<boolean>(false);
+  const [studioHandoff, setStudioHandoff] = useState<StudioToPltHandoff | null>(null);
 
   // Form thêm đường cắt phối (+0.7cm)
   const [selectedCutTarget, setSelectedCutTarget] = useState<string>("");
@@ -382,8 +388,9 @@ export default function RapSoDoPltPage() {
       overrideSlotId?: string;
       preserveProductCode?: boolean;
       allowMasterAutoSwitchAfter?: boolean;
+      skipPhotoAnalysis?: boolean;
     }
-  ) => {
+  ): Promise<{ parsed: PltParsedFile; slotId: string; nextCfg: Record<string, PieceConfigState> } | null> => {
     setIsLoadingMaster(true);
     try {
       const texts = await Promise.all(
@@ -393,7 +400,7 @@ export default function RapSoDoPltPage() {
           return await res.text();
         })
       );
-      if (texts.length === 0) return;
+      if (texts.length === 0) return null;
       const baseName = master.fileUrls[0].split("/").pop() || `${master.id}.plt`;
       let merged = parsePltFile(texts[0], baseName);
       for (let i = 1; i < texts.length; i++) {
@@ -437,7 +444,7 @@ export default function RapSoDoPltPage() {
       }
       const targetPhotoUrl = opts?.overridePhotoUrl ?? (!shouldAppend ? photoDataUrl : "");
       const targetPhotoName = opts?.overridePhotoName ?? (!shouldAppend ? photoFileName : "");
-      if (targetPhotoUrl) {
+      if (targetPhotoUrl && !opts?.skipPhotoAnalysis) {
         await runPhotoAnalysis(targetPhotoUrl, merged.templates, nextCfg, {
           targetSlotId: slotId,
           currentMasterId: master.id,
@@ -445,17 +452,81 @@ export default function RapSoDoPltPage() {
           fileName: targetPhotoName,
         });
       }
+      return { parsed: merged, slotId, nextCfg };
     } catch (err) {
       if (!opts?.silent) {
         toast.error(err instanceof Error ? err.message : "Lỗi tải Rập Gốc mặc định");
       }
+      return null;
     } finally {
       setIsLoadingMaster(false);
     }
   };
 
+  const applyStudioHandoffToSlot = async (
+    handoff: StudioToPltHandoff,
+    masterOverride?: MiminMasterPattern,
+    inventorySnapshot?: KhoVai[]
+  ) => {
+    const targetMaster =
+      masterOverride ||
+      MIMIN_MASTER_PATTERNS.find((m) => m.id === handoff.recommendedMasterId) ||
+      MIMIN_MASTER_PATTERNS.find((m) => m.id === DEFAULT_MASTER_PATTERN_ID) ||
+      MIMIN_MASTER_PATTERNS[0];
+    if (!targetMaster) return;
+
+    const loaded = await loadMasterPattern(targetMaster, {
+      silent: true,
+      skipPhotoAnalysis: true,
+      overridePhotoUrl: handoff.garmentImageDataUrl,
+      overridePhotoName: `${handoff.productCode || "STUDIO"}.png`,
+    });
+    if (!loaded) return;
+
+    const inv = inventorySnapshot && inventorySnapshot.length > 0 ? inventorySnapshot : getAllInventory();
+    const analysis = buildPltAnalysisFromStudioHandoff(
+      handoff,
+      loaded.parsed.templates,
+      inv,
+      targetMaster.id
+    );
+
+    updateSlotById(loaded.slotId, (slot) => {
+      const seed: Record<string, PieceConfigState> = { ...loaded.nextCfg };
+      for (const a of analysis.assignments) {
+        if (seed[a.pieceName]) {
+          seed[a.pieceName] = {
+            ...seed[a.pieceName],
+            group: a.group,
+            enabled: a.included,
+          };
+        }
+      }
+      return {
+        ...slot,
+        productCode: handoff.productCode || slot.productCode,
+        photoDataUrl: handoff.garmentImageDataUrl,
+        photoFileName: `${handoff.productCode || "STUDIO"}.png`,
+        photoAnalysis: analysis,
+        pieceConfigs: seed,
+        spliceRules: analysis.suggestedSpliceRules,
+        skuByGroup: {
+          chinh: handoff.fabricSkuByGroup.chinh || analysis.colors[0]?.matchedKhoVai?.maVT || slot.skuByGroup.chinh,
+          phoi1: handoff.fabricSkuByGroup.phoi1 || analysis.colors[1]?.matchedKhoVai?.maVT || "",
+          phoi2: handoff.fabricSkuByGroup.phoi2 || analysis.colors[2]?.matchedKhoVai?.maVT || "",
+        },
+      };
+    });
+
+    const matchedRank = handoff.rankedMasters.find((r) => r.patternId === targetMaster.id);
+    toast.success(
+      `Studio → Rập (.PLT): đã nạp "${targetMaster.shortLabel}"${matchedRank ? ` (${matchedRank.score}%)` : ""} · ${analysis.suggestedSpliceRules.length} đường cắt +0.7cm!`
+    );
+  };
+
   useEffect(() => {
-    setKhoVai(getAllInventory());
+    const localInv = getAllInventory();
+    setKhoVai(localInv);
     void syncInventoryWithSupabase().then(() => setKhoVai(getAllInventory()));
     try {
       const raw = localStorage.getItem(STORAGE_LIBRARY_KEY);
@@ -466,6 +537,29 @@ export default function RapSoDoPltPage() {
     } catch {
       /* bỏ qua lỗi storage */
     }
+
+    // Phase 2: Check for fresh handoff payload sent directly from Studio Phối Màu
+    let consumedStudioHandoff: StudioToPltHandoff | null = null;
+    try {
+      const rawHandoff = localStorage.getItem(STUDIO_TO_PLT_HANDOFF_KEY);
+      if (rawHandoff) {
+        const parsedHandoff = JSON.parse(rawHandoff) as StudioToPltHandoff;
+        const ageMs = Date.now() - new Date(parsedHandoff.createdAt || 0).getTime();
+        if (parsedHandoff?.version === 1 && Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 15 * 60 * 1000) {
+          consumedStudioHandoff = parsedHandoff;
+        }
+        localStorage.removeItem(STUDIO_TO_PLT_HANDOFF_KEY);
+      }
+    } catch {
+      /* ignore malformed handoff */
+    }
+
+    if (consumedStudioHandoff) {
+      setStudioHandoff(consumedStudioHandoff);
+      void applyStudioHandoffToSlot(consumedStudioHandoff, undefined, localInv);
+      return;
+    }
+
     const defaultMaster =
       MIMIN_MASTER_PATTERNS.find((m) => m.id === DEFAULT_MASTER_PATTERN_ID) || MIMIN_MASTER_PATTERNS[0];
     if (defaultMaster) {
@@ -1141,6 +1235,77 @@ export default function RapSoDoPltPage() {
                 </button>
               )}
             </div>
+
+            {/* BANNER NHẬN DỮ LIỆU TỪ STUDIO PHỐI MÀU (PHA 2) */}
+            {studioHandoff && (
+              <div className="rounded-xl bg-gradient-to-r from-indigo-50 via-violet-50/70 to-amber-50/70 dark:from-indigo-950/40 dark:to-slate-900 border border-indigo-200 dark:border-indigo-800 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-black text-indigo-900 dark:text-indigo-200">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>
+                      Đã nhận cấu trúc rập từ Studio Phối Màu ({studioHandoff.productCode})
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-600 text-white">
+                      {studioHandoff.sourceEngine === "openai-semantic" ? "AI OpenAI Semantic" : "Studio Layers"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStudioHandoff(null)}
+                    className="text-[10.5px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    Ẩn gợi ý
+                  </button>
+                </div>
+                <div className="text-[11px] text-slate-700 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
+                  <span>
+                    <b>Phom:</b> {studioHandoff.features.garmentType} · {studioHandoff.features.collarType}
+                  </span>
+                  {studioHandoff.anatomicalCut && (
+                    <span>
+                      <b>Đường cắt phối đo được:</b> ~{studioHandoff.anatomicalCut.fromTopPct}% từ cổ xuống lai (+0.7cm đường may)
+                    </span>
+                  )}
+                  {studioHandoff.fabricSkuByGroup.chinh && (
+                    <span>
+                      <b>Vải chính:</b> {studioHandoff.fabricSkuByGroup.chinh}
+                    </span>
+                  )}
+                  {studioHandoff.fabricSkuByGroup.phoi1 && (
+                    <span>
+                      <b>Vải phối 1:</b> {studioHandoff.fabricSkuByGroup.phoi1}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[10.5px] font-bold text-indigo-900 dark:text-indigo-200">
+                    Top 3 rập khớp nhất (1 chạm đổi &amp; giữ nguyên đường cắt/vải):
+                  </span>
+                  {studioHandoff.rankedMasters.map((cand, idx) => {
+                    const masterObj = MIMIN_MASTER_PATTERNS.find((m) => m.id === cand.patternId);
+                    if (!masterObj) return null;
+                    const isSelected = activeMasterId === cand.patternId;
+                    return (
+                      <button
+                        key={cand.patternId}
+                        type="button"
+                        disabled={isLoadingMaster}
+                        onClick={() => void applyStudioHandoffToSlot(studioHandoff, masterObj)}
+                        className={`text-[11px] px-2.5 py-1 rounded-lg border font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+                          isSelected
+                            ? "bg-indigo-700 text-white border-indigo-700 shadow-xs"
+                            : "bg-white dark:bg-slate-800 text-indigo-900 dark:text-indigo-200 border-indigo-200 dark:border-indigo-700 hover:bg-indigo-100"
+                        }`}
+                      >
+                        <span>#{idx + 1}</span>
+                        <span>{cand.shortLabel}</span>
+                        <span className="font-mono text-[10px] opacity-85">({cand.score}%)</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* KHO RẬP GỐC CHUẨN XƯỞNG MIMIN (Nạp 1 rập hoặc ghép nhiều rập thành 1 bàn hỗn hợp) */}
             <div className="rounded-xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800 p-2.5 space-y-2">
