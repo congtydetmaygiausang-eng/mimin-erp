@@ -128,12 +128,20 @@ export function BoWaitingReminderButton({ lc, compact = false, stage }: Props) {
     setOpen(false);
   };
 
-  const buttonLabel = useMultiSelector
-    ? compact
-      ? "Nhắc gia công"
-      : "Nhắc nhở gia công"
-    : compact
-    ? `Nhắc ${targetText}`
+  const compactTargetShort = activeOption
+    ? activeOption.component === "quan"
+      ? "Quần"
+      : "Áo"
+    : reminder!.waitingComponent === "quan"
+    ? "Quần"
+    : "Áo";
+
+  const buttonLabel = compact
+    ? useMultiSelector
+      ? "Nhắc"
+      : `Nhắc ${compactTargetShort}`
+    : useMultiSelector
+    ? "Nhắc nhở gia công"
     : `Nhắc gia công ${targetText}`;
   const buttonTooltip = useMultiSelector
     ? `Nhắc tiến độ gia công May Áo / May Quần cho lệnh ${lc.id}`
@@ -146,7 +154,7 @@ export function BoWaitingReminderButton({ lc, compact = false, stage }: Props) {
         onClick={openModal}
         className={
           compact
-            ? "inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
+            ? "inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0"
             : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-xs transition-all whitespace-nowrap active:scale-95 shrink-0"
         }
         title={buttonTooltip}

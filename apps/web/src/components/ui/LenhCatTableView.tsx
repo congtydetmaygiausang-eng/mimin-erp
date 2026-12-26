@@ -783,16 +783,16 @@ export function LenhCatListView({
 
     const actionColWidth =
       stage === "lenh-cat"
-        ? 264
+        ? 248
         : hasExtraAction && hasReceiveOrTransfer
-        ? 392
+        ? 410
         : hasExtraAction
-        ? 322
+        ? 340
         : hasBoBadge && hasStagePrimaryActions
-        ? 332
+        ? 372
         : hasStagePrimaryActions
         ? 318
-        : 264;
+        : 248;
 
     if (stage === "lenh-cat") {
       return [
@@ -2211,211 +2211,182 @@ export function LenhCatListView({
 
                       {/* Thao tác */}
                       <td rowSpan={sharedRowSpan} className="py-2.5 pl-2 pr-2.5 text-right align-middle">
-                        {(() => {
-                          const hasGroupedTwoRowActions =
-                            stage === "in-theu" || stage === "may" || stage === "qc";
-                          const primaryActionButtons = (
-                            <>
-                              {/* Nhập SL (luôn giữ ngoài ở tất cả các khâu) */}
-                              <button
-                                onClick={() => openNhapSLForOrder(lc, colorProgress)}
-                                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0 ${nhapSlUi.className}`}
-                                title={nhapSlUi.title}
-                              >
-                                {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
-                                <span>{nhapSlUi.label}</span>
-                              </button>
+                        <div className="flex items-center justify-end gap-1 flex-nowrap">
+                          {/* Nhập SL (luôn giữ ngoài ở tất cả các khâu) */}
+                          <button
+                            onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0 ${nhapSlUi.className}`}
+                            title={nhapSlUi.title}
+                          >
+                            {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
+                            <span>{nhapSlUi.label}</span>
+                          </button>
 
-                              {/* Nút thao tác đặc thù theo khâu (VD: Đối soát / Nhập kho) */}
-                              {extraActionLabel && onExtraActionClick && (
+                          {/* Nút thao tác đặc thù theo khâu (VD: Đối soát / Nhập kho) */}
+                          {extraActionLabel && onExtraActionClick && (
+                            <button
+                              onClick={() => onExtraActionClick(lc)}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                              title={extraActionLabel}
+                            >
+                              <ClipboardList className="w-3.5 h-3.5" />
+                              <span>{extraActionLabel}</span>
+                            </button>
+                          )}
+
+                          {/* Nhận việc / Chuyển sang khâu kế tiếp */}
+                          {stage !== "hoan-thien" && stage !== "qc" && onReceiveStageClick && (() => {
+                            if (stage === "may" && boMaySummary) {
+                              const waitingToReceive = [boMaySummary.quan, boMaySummary.ao].filter(
+                                (b) => b.ready && b.status === "cho_giao"
+                              );
+                              if (waitingToReceive.length === 0) return null;
+                              const label =
+                                waitingToReceive.length === 1
+                                  ? `Nhận (${waitingToReceive[0].component === "quan" ? "Quần" : "Áo"})`
+                                  : "Nhận việc";
+                              return (
                                 <button
-                                  onClick={() => onExtraActionClick(lc)}
-                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
-                                  title={extraActionLabel}
+                                  onClick={() => onReceiveStageClick(lc)}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                                  title="Nhận việc bắt đầu khâu này"
                                 >
-                                  <ClipboardList className="w-3.5 h-3.5" />
-                                  <span>{extraActionLabel}</span>
+                                  <Play className="w-3 h-3" />
+                                  <span>{label}</span>
                                 </button>
-                              )}
-
-                              {/* Nhận việc / Chuyển sang khâu kế tiếp */}
-                              {stage !== "hoan-thien" && stage !== "qc" && onReceiveStageClick && (() => {
-                                if (stage === "may" && boMaySummary) {
-                                  const waitingToReceive = [boMaySummary.quan, boMaySummary.ao].filter(
-                                    (b) => b.ready && b.status === "cho_giao"
-                                  );
-                                  if (waitingToReceive.length === 0) return null;
-                                  const label =
-                                    waitingToReceive.length === 1
-                                      ? `Nhận (${waitingToReceive[0].component === "quan" ? "Quần" : "Áo"})`
-                                      : "Nhận việc";
-                                  return (
-                                    <button
-                                      onClick={() => onReceiveStageClick(lc)}
-                                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
-                                      title="Nhận việc bắt đầu khâu này"
-                                    >
-                                      <Play className="w-3 h-3" />
-                                      <span>{label}</span>
-                                    </button>
-                                  );
-                                }
-                                if (metrics.tt !== "cho_giao") {
-                                  if (stage === "cat" && onResetToUnreceivedClick && canResetToCatToUnreceived(lc, metrics.pc, "active_cutting")) {
-                                    return (
-                                      <button
-                                        type="button"
-                                        onClick={() => onResetToUnreceivedClick(lc)}
-                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
-                                        title="Đưa lệnh này quay lại Chờ nhận việc để hiện nút Nhận việc"
-                                      >
-                                        <RotateCcw className="w-3 h-3" />
-                                        <span>Về Chờ nhận</span>
-                                      </button>
-                                    );
-                                  }
-                                  return null;
-                                }
+                              );
+                            }
+                            if (metrics.tt !== "cho_giao") {
+                              if (stage === "cat" && onResetToUnreceivedClick && canResetToCatToUnreceived(lc, metrics.pc, "active_cutting")) {
                                 return (
                                   <button
-                                    onClick={() => onReceiveStageClick(lc)}
-                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
-                                    title="Nhận việc bắt đầu khâu này"
+                                    type="button"
+                                    onClick={() => onResetToUnreceivedClick(lc)}
+                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                                    title="Đưa lệnh này quay lại Chờ nhận việc để hiện nút Nhận việc"
                                   >
-                                    <Play className="w-3 h-3" />
-                                    <span>Nhận việc</span>
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Về Chờ nhận</span>
                                   </button>
                                 );
-                              })()}
-                              {canShowTransferButton(lc, metrics) ? (() => {
-                                const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
-                                const isPartialQc = stage === "qc" && boQcSummary && !boQcSummary.bothDelivered;
-                                const partialQcText = isPartialQc
-                                  ? boQcSummary.quan.waitingCheck
-                                    ? "✓ Kiểm xong (Quần)"
-                                    : "✓ Kiểm xong (Áo)"
-                                  : null;
-                                const partialMayText = (() => {
-                                  if (stage !== "may" || !boMaySummary) return null;
-                                  const qSum = boMaySummary.quan.ready && boMaySummary.quan.status === "dang_lam"
-                                    ? tongHopChuyenKhauTheoMau(lc, boMaySummary.quan.pc)
-                                    : null;
-                                  const aSum = boMaySummary.ao.ready && boMaySummary.ao.status === "dang_lam"
-                                    ? tongHopChuyenKhauTheoMau(lc, boMaySummary.ao.pc)
-                                    : null;
-                                  const qReady = Boolean(qSum && qSum.ok && qSum.daNhapDuMau);
-                                  const aReady = Boolean(aSum && aSum.ok && aSum.daNhapDuMau);
-                                  if (qReady && !aReady) return "→ QC (Quần)";
-                                  if (aReady && !qReady) return "→ QC (Áo)";
-                                  return null;
-                                })();
-                                return (
-                                  <button
-                                    onClick={() => onTransferStageClick!(lc)}
-                                    className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-white font-bold text-[11.5px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[132px] ${
-                                      isPartialQc
-                                        ? "bg-emerald-600 hover:bg-emerald-700"
-                                        : "bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700"
-                                    }`}
-                                    title={
-                                      isPartialQc
-                                        ? "Chốt kiểm Đạt cho phần đã về QC, đợi phần còn lại về kiểm tiếp"
-                                        : partialMayText
-                                        ? `Chuyển riêng ${partialMayText.includes("Quần") ? "Quần" : "Áo"} sang QC`
-                                        : `Chuyển sang khâu kế tiếp: ${nextInfo?.label || "Khâu sau"}`
-                                    }
-                                  >
-                                    <ArrowRight className="w-3 h-3 shrink-0" />
-                                    <span className="truncate">
-                                      {partialQcText || partialMayText || (nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu")}
-                                    </span>
-                                  </button>
-                                );
-                              })() : (() => {
-                                const blocker = getOrderTransferBlocker(lc, metrics);
-                                if (!blocker) return null;
-                                return (
-                                  <button
-                                    onClick={() => onTransferBlockedClick ? onTransferBlockedClick(lc, blocker) : toast.error(blocker.reason, { duration: 7000 })}
-                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11.5px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[155px]"
-                                    title={blocker.reason}
-                                  >
-                                    <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
-                                    <span className="truncate">
-                                      {blocker.canAutoSyncMissingUpstream
-                                        ? `Khớp ${blocker.upstreamPC?.tenCongDoan || "khâu trước"} → ${blocker.nextLabel}`
-                                        : `Vượt SL ${blocker.upstreamPC?.tenCongDoan || "trước"}`}
-                                    </span>
-                                  </button>
-                                );
-                              })()}
-                            </>
-                          );
-
-                          const secondaryUtilityButtons = (
-                            <>
-                              {(stage === "in-theu" || stage === "may" || stage === "qc") && (
-                                <BoWaitingReminderButton lc={lc} stage={stage} compact />
-                              )}
-
-                              {/* Mở bình luận & tag @ nhân sự phụ trách */}
-                              <button
-                                type="button"
-                                onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
-                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors shrink-0 whitespace-nowrap ${
-                                  isCommentOpen
-                                    ? "bg-teal-600 text-white border-teal-600 shadow-xs"
-                                    : commentCount > 0
-                                    ? "bg-teal-50 hover:bg-teal-100 text-teal-800 border-teal-200"
-                                    : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
-                                }`}
-                                title="Mở bình luận & tag @ nhân sự phụ trách khâu này"
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" />
-                                <span>Bình luận ({commentCount})</span>
-                              </button>
-
-                              {/* Menu chọn gom gọn (Sửa, Nhân bản, In, Hoàn chuyển, Ẩn/Hiện, Xóa) */}
-                              <RowActionMenu
-                                items={buildOrderRowMenuItems(lc)}
-                                buttonTitle={`Mở menu thao tác cho ${lc.id}`}
-                              />
-
-                              {/* Mở rộng chi tiết màu & thao tác khâu */}
-                              <button
-                                onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
-                                className={`inline-flex items-center gap-1 p-1.5 rounded-lg border text-xs font-bold transition-colors shrink-0 ${
-                                  isExpanded
-                                    ? "bg-teal-50 text-teal-700 border-teal-300"
-                                    : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
-                                }`}
-                                title={isExpanded ? "Thu gọn" : "Mở chi tiết màu, tiến trình & thao tác khâu"}
-                              >
-                                {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                              </button>
-                            </>
-                          );
-
-                          if (hasGroupedTwoRowActions) {
+                              }
+                              return null;
+                            }
                             return (
-                              <div className="flex flex-col items-end gap-1.5">
-                                <div className="flex items-center justify-end gap-1.5 flex-nowrap">
-                                  {primaryActionButtons}
-                                </div>
-                                <div className="flex items-center justify-end gap-1.5 flex-nowrap">
-                                  {secondaryUtilityButtons}
-                                </div>
-                              </div>
+                              <button
+                                onClick={() => onReceiveStageClick(lc)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                                title="Nhận việc bắt đầu khâu này"
+                              >
+                                <Play className="w-3 h-3" />
+                                <span>Nhận việc</span>
+                              </button>
                             );
-                          }
+                          })()}
 
-                          return (
-                            <div className="flex items-center justify-end gap-1 flex-wrap">
-                              {primaryActionButtons}
-                              {secondaryUtilityButtons}
-                            </div>
-                          );
-                        })()}
+                          {canShowTransferButton(lc, metrics) ? (() => {
+                            const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
+                            const isPartialQc = stage === "qc" && boQcSummary && !boQcSummary.bothDelivered;
+                            const partialQcText = isPartialQc
+                              ? boQcSummary.quan.waitingCheck
+                                ? "✓ Kiểm xong (Quần)"
+                                : "✓ Kiểm xong (Áo)"
+                              : null;
+                            const partialMayText = (() => {
+                              if (stage !== "may" || !boMaySummary) return null;
+                              const qSum = boMaySummary.quan.ready && boMaySummary.quan.status === "dang_lam"
+                                ? tongHopChuyenKhauTheoMau(lc, boMaySummary.quan.pc)
+                                : null;
+                              const aSum = boMaySummary.ao.ready && boMaySummary.ao.status === "dang_lam"
+                                ? tongHopChuyenKhauTheoMau(lc, boMaySummary.ao.pc)
+                                : null;
+                              const qReady = Boolean(qSum && qSum.ok && qSum.daNhapDuMau);
+                              const aReady = Boolean(aSum && aSum.ok && aSum.daNhapDuMau);
+                              if (qReady && !aReady) return "→ QC (Quần)";
+                              if (aReady && !qReady) return "→ QC (Áo)";
+                              return null;
+                            })();
+                            return (
+                              <button
+                                onClick={() => onTransferStageClick!(lc)}
+                                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-white font-bold text-[11.5px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[126px] ${
+                                  isPartialQc
+                                    ? "bg-emerald-600 hover:bg-emerald-700"
+                                    : "bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700"
+                                }`}
+                                title={
+                                  isPartialQc
+                                    ? "Chốt kiểm Đạt cho phần đã về QC, đợi phần còn lại về kiểm tiếp"
+                                    : partialMayText
+                                    ? `Chuyển riêng ${partialMayText.includes("Quần") ? "Quần" : "Áo"} sang QC`
+                                    : `Chuyển sang khâu kế tiếp: ${nextInfo?.label || "Khâu sau"}`
+                                }
+                              >
+                                <ArrowRight className="w-3 h-3 shrink-0" />
+                                <span className="truncate">
+                                  {partialQcText || partialMayText || (nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu")}
+                                </span>
+                              </button>
+                            );
+                          })() : (() => {
+                            const blocker = getOrderTransferBlocker(lc, metrics);
+                            if (!blocker) return null;
+                            return (
+                              <button
+                                onClick={() => onTransferBlockedClick ? onTransferBlockedClick(lc, blocker) : toast.error(blocker.reason, { duration: 7000 })}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11.5px] shadow-2xs transition-all whitespace-nowrap active:scale-95 shrink-0 max-w-[140px]"
+                                title={blocker.reason}
+                              >
+                                <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                                <span className="truncate">
+                                  {blocker.canAutoSyncMissingUpstream
+                                    ? `Khớp ${blocker.upstreamPC?.tenCongDoan || "khâu trước"}`
+                                    : `Vượt SL ${blocker.upstreamPC?.tenCongDoan || "trước"}`}
+                                </span>
+                              </button>
+                            );
+                          })()}
+
+                          {(stage === "in-theu" || stage === "may" || stage === "qc") && (
+                            <BoWaitingReminderButton lc={lc} stage={stage} compact />
+                          )}
+
+                          {/* Mở bình luận & tag @ nhân sự phụ trách */}
+                          <button
+                            type="button"
+                            onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
+                            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors shrink-0 whitespace-nowrap ${
+                              isCommentOpen
+                                ? "bg-teal-600 text-white border-teal-600 shadow-xs"
+                                : commentCount > 0
+                                ? "bg-teal-50 hover:bg-teal-100 text-teal-800 border-teal-200"
+                                : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                            title={`Bình luận (${commentCount}) — Mở bình luận & tag @ nhân sự phụ trách`}
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>{commentCount}</span>
+                          </button>
+
+                          {/* Menu chọn gom gọn (Sửa, Nhân bản, In, Hoàn chuyển, Ẩn/Hiện, Xóa) */}
+                          <RowActionMenu
+                            items={buildOrderRowMenuItems(lc)}
+                            buttonTitle={`Mở menu thao tác cho ${lc.id}`}
+                          />
+
+                          {/* Mở rộng chi tiết màu & thao tác khâu */}
+                          <button
+                            onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
+                            className={`inline-flex items-center gap-1 p-1.5 rounded-lg border text-xs font-bold transition-colors shrink-0 ${
+                              isExpanded
+                                ? "bg-teal-50 text-teal-700 border-teal-300"
+                                : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                            title={isExpanded ? "Thu gọn" : "Mở chi tiết màu, tiến trình & thao tác khâu"}
+                          >
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
                       </td>
                     </tr>
 
