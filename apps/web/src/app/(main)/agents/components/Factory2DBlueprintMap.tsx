@@ -63,7 +63,7 @@ const BLUEPRINT_ZONES: BlueprintZone[] = [
     x: 232,
     y: 454,
     w: 410,
-    h: 214,
+    h: 162,
   },
   {
     id: "khu-ui",
@@ -482,37 +482,36 @@ export function Factory2DBlueprintMap({
               {z.id === "dong-goi-tp" && (
                 <g>
                   <path
-                    d="M 264 504 L 264 636 L 614 636 L 614 504"
+                    d="M 264 494 L 264 584 L 614 584 L 614 494"
                     fill="none"
                     stroke="#facc15"
                     strokeWidth="3.5"
                   />
                   {/* Kệ hàng sau bàn */}
-                  <rect x="284" y="492" width="210" height="24" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
+                  <rect x="284" y="486" width="210" height="18" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
                   {/* Thùng carton đóng hàng bên phải */}
                   {[0, 1, 2].map((c) => (
                     <g key={c} filter="url(#tableShadow)">
-                      <rect x={510 + c * 32} y={492} width="28" height="28" rx="3" fill="#b45309" stroke="#fde68a" strokeWidth="1" />
-                      <line x1={510 + c * 32} y1={506} x2={538 + c * 32} y2={506} stroke="#fef08a" strokeWidth="1.2" />
+                      <rect x={510 + c * 32} y={484} width="26" height="22" rx="3" fill="#b45309" stroke="#fde68a" strokeWidth="1" />
+                      <line x1={510 + c * 32} y1={495} x2={536 + c * 32} y2={495} stroke="#fef08a" strokeWidth="1.2" />
                     </g>
                   ))}
                   {/* Bàn gấp xếp & đóng túi Ri */}
                   <g filter="url(#tableShadow)">
-                    <rect x="284" y="544" width="310" height="62" rx="5" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
-                    <FoldedPoloIcon x={298} y={562} color="#1e3a8a" />
-                    <FoldedPoloIcon x={332} y={562} color="#e2e8f0" />
-                    <FoldedPoloIcon x={366} y={562} color="#111827" />
-                    <FoldedPoloIcon x={400} y={562} color="#d6d3d1" />
-                    <FoldedPoloIcon x={434} y={562} color="#3f6212" />
-                    <FoldedPoloIcon x={468} y={562} color="#1e3a8a" />
-                    <FoldedPoloIcon x={502} y={562} color="#ffffff" />
-                    {/* Thùng đóng gói trên bàn */}
-                    <rect x="542" y="556" width="38" height="36" rx="3" fill="#d97706" stroke="#fef08a" strokeWidth="1.2" />
+                    <rect x="284" y="528" width="310" height="48" rx="5" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
+                    <FoldedPoloIcon x={298} y={539} color="#1e3a8a" />
+                    <FoldedPoloIcon x={332} y={539} color="#e2e8f0" />
+                    <FoldedPoloIcon x={366} y={539} color="#111827" />
+                    <FoldedPoloIcon x={400} y={539} color="#d6d3d1" />
+                    <FoldedPoloIcon x={434} y={539} color="#3f6212" />
+                    <FoldedPoloIcon x={468} y={539} color="#1e3a8a" />
+                    <FoldedPoloIcon x={502} y={539} color="#ffffff" />
+                    <rect x="542" y="534" width="38" height="34" rx="3" fill="#d97706" stroke="#fef08a" strokeWidth="1.2" />
                   </g>
                   {/* 3 Nhân sự đứng gấp xếp */}
-                  <TopDownWorker x={330} y={534} shirt="#ffffff" rotate={180} />
-                  <TopDownWorker x={440} y={534} shirt="#ffffff" rotate={180} />
-                  <TopDownWorker x={550} y={534} shirt="#ffffff" rotate={180} />
+                  <TopDownWorker x={330} y={518} shirt="#ffffff" rotate={180} />
+                  <TopDownWorker x={440} y={518} shirt="#ffffff" rotate={180} />
+                  <TopDownWorker x={550} y={518} shirt="#ffffff" rotate={180} />
                 </g>
               )}
 
@@ -544,20 +543,29 @@ export function Factory2DBlueprintMap({
                 </g>
               )}
 
-              {/* 7. PHÒNG HỆ THỐNG ỨNG DỤNG (MIMIN ERP): 3 BÀN PC + MÀN HÌNH SÁNG + CÂY XANH */}
+              {/* 7. PHÒNG HỆ THỐNG ỨNG DỤNG (MIMIN ERP) & BÀN BAN GIÁM ĐỐC */}
               {z.id === "he-thong-ung-dung" && (
                 <g>
+                  {/* Bàn Ban Giám Đốc bên trái (gỗ nâu viền vàng + ghế Giám đốc + nhãn) */}
                   <g filter="url(#tableShadow)">
-                    <rect x="248" y="742" width="32" height="58" rx="3" fill="#ffffff" stroke="#475569" strokeWidth="1" />
-                    <rect x="296" y="726" width="74" height="30" rx="3" fill="#ffffff" stroke="#475569" strokeWidth="1" />
-                    <rect x="380" y="726" width="74" height="30" rx="3" fill="#ffffff" stroke="#475569" strokeWidth="1" />
-                    {/* Màn hình PC phát sáng */}
-                    <rect x="314" y="732" width="38" height="10" rx="2" fill="#0ea5e9" />
-                    <rect x="398" y="732" width="38" height="10" rx="2" fill="#0ea5e9" />
+                    <rect x="242" y="726" width="38" height="68" rx="4" fill="#78350f" stroke="#facc15" strokeWidth="2" />
+                    <rect x="248" y="744" width="12" height="32" rx="2" fill="#0f172a" stroke="#facc15" strokeWidth="1" />
                   </g>
-                  <TopDownWorker x={333} y={768} shirt="#0284c7" rotate={0} />
-                  <TopDownWorker x={417} y={768} shirt="#0284c7" rotate={0} />
-                  <PlantIcon x={260} y={722} />
+                  <TopDownWorker x={290} y={760} shirt="#facc15" rotate={-90} />
+                  <rect x="238" y="717" width="76" height="14" rx="4" fill="#78350f" stroke="#facc15" strokeWidth="1" />
+                  <text x="276" y="727" textAnchor="middle" fill="#fef08a" fontSize="7.5" fontWeight="900">
+                    👑 BAN GIÁM ĐỐC
+                  </text>
+
+                  {/* 2 Bàn hệ thống ERP bên phải */}
+                  <g filter="url(#tableShadow)">
+                    <rect x="322" y="726" width="64" height="28" rx="3" fill="#ffffff" stroke="#475569" strokeWidth="1" />
+                    <rect x="394" y="726" width="64" height="28" rx="3" fill="#ffffff" stroke="#475569" strokeWidth="1" />
+                    <rect x="336" y="732" width="36" height="9" rx="2" fill="#0ea5e9" />
+                    <rect x="408" y="732" width="36" height="9" rx="2" fill="#0ea5e9" />
+                  </g>
+                  <TopDownWorker x={354} y={768} shirt="#0284c7" rotate={0} />
+                  <TopDownWorker x={426} y={768} shirt="#0284c7" rotate={0} />
                 </g>
               )}
 
