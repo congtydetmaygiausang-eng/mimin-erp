@@ -138,6 +138,7 @@ export function Agent3DStage({
   const specialistNodes = nodes.filter((n) => n.persona.agent_id !== "mavis");
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (officeViewMode === "vr1000") return;
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width - 0.5;
     const ny = (e.clientY - rect.top) / rect.height - 0.5;

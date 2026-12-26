@@ -222,15 +222,23 @@ export function FactoryWalkthrough3DGame({
   onBackToMap?: () => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const minimapArrowRef = useRef<SVGGElement>(null);
+  const onSelectZoneRef = useRef(onSelectZone);
+  onSelectZoneRef.current = onSelectZone;
+
   const keysRef = useRef<Record<string, boolean>>({});
   const targetPosRef = useRef<{ x: number; z: number; yaw: number } | null>(null);
   const cameraModeRef = useRef<"walk" | "flycam">("walk");
+  const speedMultRef = useRef<number>(1);
+  const autoTourRef = useRef<boolean>(false);
+  const autoTourIdxRef = useRef<number>(0);
+  const autoTourWaitRef = useRef<number>(0);
 
   // Xuất phát ngay CỔNG CHÍNH (cạnh PHẢI, svgX=1110, svgY=652) nhìn thẳng sang TRÁI vào hành lang chính
   const camStateRef = useRef({
     x: toX(1110),
     z: toZ(652),
-    yaw: Math.PI / 2, // nhìn về hướng -X (từ cổng phải đi vào bên trái)
+    yaw: Math.PI / 2,
     pitch: -0.05,
     targetYaw: Math.PI / 2,
     targetPitch: -0.05,
@@ -240,19 +248,48 @@ export function FactoryWalkthrough3DGame({
   });
 
   const [cameraMode, setCameraMode] = useState<"walk" | "flycam">("walk");
+  const [speedMode, setSpeedMode] = useState<"normal" | "fast">("normal");
+  const [autoTour, setAutoTour] = useState<boolean>(false);
   const [nearestLabel, setNearestLabel] = useState<string>("Cổng chính (Cạnh phải) · Lối vào xưởng");
   const [pointerLocked, setPointerLocked] = useState(false);
-  const [minimapPose, setMinimapPose] = useState({ svgX: 1110, svgY: 652, deg: 180 });
 
   const switchCameraMode = (mode: "walk" | "flycam") => {
     cameraModeRef.current = mode;
     setCameraMode(mode);
-    if (mode === "flycam" && document.pointerLockElement) {
-      document.exitPointerLock?.();
+    if (mode === "flycam") {
+      autoTourRef.current = false;
+      setAutoTour(false);
+      if (document.pointerLockElement) document.exitPointerLock?.();
+    }
+  };
+
+  const toggleSpeed = () => {
+    const next = speedMode === "normal" ? "fast" : "normal";
+    speedMultRef.current = next === "fast" ? 1.9 : 1;
+    setSpeedMode(next);
+  };
+
+  const toggleAutoTour = () => {
+    const next = !autoTour;
+    autoTourRef.current = next;
+    setAutoTour(next);
+    if (next) {
+      switchCameraMode("walk");
+      autoTourIdxRef.current = 0;
+      autoTourWaitRef.current = 0;
+      const wp = FACTORY_WAYPOINTS[0];
+      const x = toX(wp.svgX);
+      const z = toZ(wp.svgY);
+      const yaw = Math.atan2(-(toX(wp.lookSvgX) - x), -(toZ(wp.lookSvgY) - z));
+      targetPosRef.current = { x, z, yaw };
+      onSelectZoneRef.current(wp.id);
+      setNearestLabel(wp.label);
     }
   };
 
   const teleportTo = (wp: FactoryWaypoint) => {
+    autoTourRef.current = false;
+    setAutoTour(false);
     const x = toX(wp.svgX);
     const z = toZ(wp.svgY);
     const dx = toX(wp.lookSvgX) - x;
@@ -260,7 +297,7 @@ export function FactoryWalkthrough3DGame({
     const yaw = Math.atan2(-dx, -dz);
     switchCameraMode("walk");
     targetPosRef.current = { x, z, yaw };
-    onSelectZone(wp.id);
+    onSelectZoneRef.current(wp.id);
     setNearestLabel(wp.label);
   };
 
@@ -279,24 +316,27 @@ export function FactoryWalkthrough3DGame({
       140
     );
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+    });
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.BasicShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.12;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Ánh sáng xưởng PBR thực tế + Đổ bóng mềm
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x14532d, 1.05);
+    // Ánh sáng xưởng tối ưu 60FPS mượt nhẹ
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x14532d, 1.15);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.0);
     sun.position.set(14, 24, 12);
     sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
+    sun.shadow.mapSize.width = 1024;
+    sun.shadow.mapSize.height = 1024;
     sun.shadow.camera.left = -26;
     sun.shadow.camera.right = 26;
     sun.shadow.camera.top = 20;
@@ -308,21 +348,18 @@ export function FactoryWalkthrough3DGame({
     const animatedWorkers: THREE.Group[] = [];
     const beacons: THREE.Sprite[] = [];
 
-    // VẬT LIỆU PBR CHUẨN THỰC TẾ
-    // Sàn Epoxy xanh lá có độ bóng Clearcoat phản chiếu ánh đèn LED
-    const epoxyMat = new THREE.MeshPhysicalMaterial({
+    // VẬT LIỆU TỐI ƯU HIỆU NĂNG CAO (60FPS ỔN ĐỊNH KHÔNG LAG)
+    const epoxyMat = new THREE.MeshStandardMaterial({
       color: 0x168d48,
-      roughness: 0.22,
-      metalness: 0.05,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.18,
+      roughness: 0.28,
+      metalness: 0.12,
     });
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.82 });
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdbeafe,
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
       transparent: true,
-      opacity: 0.32,
-      roughness: 0.08,
+      opacity: 0.34,
+      roughness: 0.15,
       metalness: 0.1,
     });
     const tableMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
@@ -699,7 +736,7 @@ export function FactoryWalkthrough3DGame({
           if (found) {
             const wp = FACTORY_WAYPOINTS.find((w) => w.id === found.zoneId);
             if (wp) teleportTo(wp);
-            else onSelectZone(found.zoneId);
+            else onSelectZoneRef.current(found.zoneId);
           }
         }
       }
@@ -738,9 +775,8 @@ export function FactoryWalkthrough3DGame({
     };
     window.addEventListener("resize", onResize);
 
-    // 60FPS GAME LOOP + MINIMAP SYNC
+    // 60FPS GAME LOOP — CẬP NHẬT MINIMAP TRỰC TIẾP QUA DOM (0 REACT RE-RENDER!)
     let rafId = 0;
-    let lastMinimapSync = 0;
     const clock = new THREE.Clock();
     const animate = () => {
       rafId = requestAnimationFrame(animate);
@@ -757,13 +793,14 @@ export function FactoryWalkthrough3DGame({
         );
         camera.lookAt(0, 0.5, 0);
       } else {
-        const speed = 6.0 * dt;
+        const k = keysRef.current;
+        const shiftBoost = k["ShiftLeft"] || k["ShiftRight"] ? 1.85 : 1;
+        const speed = 6.2 * speedMultRef.current * shiftBoost * dt;
         const forwardX = -Math.sin(cs.yaw);
         const forwardZ = -Math.cos(cs.yaw);
         const rightX = Math.cos(cs.yaw);
         const rightZ = -Math.sin(cs.yaw);
 
-        const k = keysRef.current;
         let manual = false;
         let dx = 0;
         let dz = 0;
@@ -790,26 +827,45 @@ export function FactoryWalkthrough3DGame({
 
         if (manual) {
           targetPosRef.current = null;
+          if (autoTourRef.current) {
+            autoTourRef.current = false;
+            setAutoTour(false);
+          }
           if (!hitsWall(cs.x + dx, cs.z)) cs.x += dx;
           if (!hitsWall(cs.x, cs.z + dz)) cs.z += dz;
         } else if (targetPosRef.current) {
           const tp = targetPosRef.current;
-          cs.x += (tp.x - cs.x) * 0.1;
-          cs.z += (tp.z - cs.z) * 0.1;
+          cs.x += (tp.x - cs.x) * Math.min(1, dt * 4.5);
+          cs.z += (tp.z - cs.z) * Math.min(1, dt * 4.5);
           let diff = tp.yaw - cs.targetYaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          cs.targetYaw += diff * 0.12;
-          if (Math.hypot(tp.x - cs.x, tp.z - cs.z) < 0.08 && Math.abs(diff) < 0.03) {
+          cs.targetYaw += diff * Math.min(1, dt * 5.2);
+          if (Math.hypot(tp.x - cs.x, tp.z - cs.z) < 0.14 && Math.abs(diff) < 0.05) {
             targetPosRef.current = null;
+            if (autoTourRef.current) {
+              autoTourWaitRef.current = 1.8;
+            }
+          }
+        } else if (autoTourRef.current) {
+          autoTourWaitRef.current -= dt;
+          if (autoTourWaitRef.current <= 0) {
+            autoTourIdxRef.current = (autoTourIdxRef.current + 1) % FACTORY_WAYPOINTS.length;
+            const wp = FACTORY_WAYPOINTS[autoTourIdxRef.current];
+            const tx = toX(wp.svgX);
+            const tz = toZ(wp.svgY);
+            const tyaw = Math.atan2(-(toX(wp.lookSvgX) - tx), -(toZ(wp.lookSvgY) - tz));
+            targetPosRef.current = { x: tx, z: tz, yaw: tyaw };
+            onSelectZoneRef.current(wp.id);
+            setNearestLabel(wp.label);
           }
         }
 
-        cs.yaw += (cs.targetYaw - cs.yaw) * 0.22;
-        cs.pitch += (cs.targetPitch - cs.pitch) * 0.22;
+        cs.yaw += (cs.targetYaw - cs.yaw) * Math.min(1, dt * 12);
+        cs.pitch += (cs.targetPitch - cs.pitch) * Math.min(1, dt * 12);
 
-        if (manual || targetPosRef.current) cs.walkPhase += dt * 9.5;
-        const headBob = manual || targetPosRef.current ? Math.sin(cs.walkPhase) * 0.04 : 0;
+        if (manual || targetPosRef.current) cs.walkPhase += dt * 9.0;
+        const headBob = manual || targetPosRef.current ? Math.sin(cs.walkPhase) * 0.032 : 0;
 
         camera.position.set(cs.x, 1.65 + headBob, cs.z);
         camera.rotation.order = "YXZ";
@@ -821,23 +877,20 @@ export function FactoryWalkthrough3DGame({
         const armL = w.getObjectByName("armL");
         const armR = w.getObjectByName("armR");
         if (armL && armR) {
-          armL.rotation.x = -Math.PI / 3 + Math.sin(t * 3.5 + idx) * 0.16;
-          armR.rotation.x = -Math.PI / 3 + Math.cos(t * 3.5 + idx) * 0.16;
+          armL.rotation.x = -Math.PI / 3 + Math.sin(t * 3.2 + idx) * 0.15;
+          armR.rotation.x = -Math.PI / 3 + Math.cos(t * 3.2 + idx) * 0.15;
         }
       });
-      beacons.forEach((b, idx) => {
-        b.position.y = b.position.y + Math.sin(t * 2.2 + idx) * 0.002;
-      });
 
-      // Cập nhật Minimap 2D ~15fps cho mượt nhẹ
-      if (t - lastMinimapSync > 0.065) {
-        lastMinimapSync = t;
-        const deg = ((-cs.yaw * 180) / Math.PI) - 90;
-        setMinimapPose({
-          svgX: Math.max(30, Math.min(1140, toSvgX(cs.x))),
-          svgY: Math.max(30, Math.min(820, toSvgY(cs.z))),
-          deg,
-        });
+      // Cập nhật mũi tên Minimap trực tiếp qua DOM SVG (0 React state re-renders!)
+      if (minimapArrowRef.current) {
+        const mx = Math.max(30, Math.min(1140, toSvgX(cs.x)));
+        const my = Math.max(30, Math.min(820, toSvgY(cs.z)));
+        const deg = (-cs.yaw * 180) / Math.PI - 90;
+        minimapArrowRef.current.setAttribute(
+          "transform",
+          `translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${deg.toFixed(1)})`
+        );
       }
 
       renderer.render(scene, camera);
@@ -857,7 +910,7 @@ export function FactoryWalkthrough3DGame({
       window.removeEventListener("resize", onResize);
       renderer.dispose();
     };
-  }, [onSelectZone]);
+  }, []);
 
   const holdMove = (code: string, pressed: boolean) => {
     keysRef.current[code] = pressed;
@@ -917,6 +970,29 @@ export function FactoryWalkthrough3DGame({
             }`}
           >
             {pointerLocked ? "ESC thoát" : "👁️ Nhìn 360° tự do"}
+          </button>
+          <button
+            type="button"
+            onClick={toggleAutoTour}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-black shadow-lg border transition cursor-pointer ${
+              autoTour
+                ? "bg-amber-400 text-slate-950 border-amber-200"
+                : "bg-slate-950/85 text-amber-200 border-amber-400/50 hover:bg-amber-500/20"
+            }`}
+          >
+            {autoTour ? "⏸ Dừng Tour" : "🎬 Tour tự động"}
+          </button>
+          <button
+            type="button"
+            onClick={toggleSpeed}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-black shadow-lg border transition cursor-pointer ${
+              speedMode === "fast"
+                ? "bg-violet-400 text-slate-950 border-violet-200"
+                : "bg-slate-950/85 text-slate-200 border-white/20 hover:bg-white/15"
+            }`}
+            title="Chuyển tốc độ đi bộ (hoặc giữ phím Shift)"
+          >
+            {speedMode === "fast" ? "🏃 Chạy 2x" : "🚶 Đi thường"}
           </button>
           <button
             type="button"
@@ -1048,8 +1124,8 @@ export function FactoryWalkthrough3DGame({
               <title>{wp.label}</title>
             </circle>
           ))}
-          {/* Mũi tên vị trí & hướng nhìn thực tế của người đang đi trong 3D */}
-          <g transform={`translate(${minimapPose.svgX}, ${minimapPose.svgY}) rotate(${minimapPose.deg})`}>
+          {/* Mũi tên vị trí & hướng nhìn thực tế (cập nhật trực tiếp qua DOM — 0 lag!) */}
+          <g ref={minimapArrowRef} transform="translate(1110, 652) rotate(180)">
             {/* Chùm tia tầm nhìn (FOV cone) */}
             <path d="M 0 0 L 120 -65 L 120 65 Z" fill="rgba(250, 204, 21, 0.28)" />
             <circle cx="0" cy="0" r="24" fill="#ef4444" stroke="#ffffff" strokeWidth="8" />
