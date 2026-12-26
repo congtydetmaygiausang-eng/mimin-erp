@@ -440,6 +440,43 @@ export function Factory2DBlueprintMap({
                   <TopDownWorker x={436} y={165} shirt="#ffffff" rotate={-90} />
                   <TopDownWorker x={436} y={285} shirt="#ffffff" rotate={-90} />
                   <TopDownWorker x={264} y={230} shirt="#10b981" rotate={0} />
+
+                  {/* Kệ chất hàng thành phẩm sau đóng gói — Góc dưới-trái Khu Cắt */}
+                  <g filter="url(#tableShadow)">
+                    <title>Kệ chất hàng thành phẩm sau đóng gói (Góc dưới-trái Khu Cắt)</title>
+                    <rect x="30" y="382" width="206" height="20" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+                    {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+                      <rect
+                        key={i}
+                        x={36 + i * 24}
+                        y="386"
+                        width="18"
+                        height="12"
+                        rx="2"
+                        fill={["#1e3a8a", "#f8fafc", "#3f6212", "#cbd5e1", "#111827", "#d6d3d1"][i % 6]}
+                      />
+                    ))}
+                    <text x="133" y="378" textAnchor="middle" fill="#bae6fd" fontSize="8" fontWeight="900">
+                      📦 KỆ CHẤT HÀNG THÀNH PHẨM
+                    </text>
+                  </g>
+
+                  {/* Kệ chất hàng thành phẩm sau đóng gói — Dọc tường phải Khu Cắt */}
+                  <g filter="url(#tableShadow)">
+                    <title>Kệ chất hàng thành phẩm sau đóng gói (Tường phải Khu Cắt)</title>
+                    <rect x="494" y="246" width="22" height="156" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+                    {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                      <rect
+                        key={i}
+                        x="498"
+                        y={252 + i * 21}
+                        width="14"
+                        height="16"
+                        rx="2"
+                        fill={["#1e3a8a", "#f8fafc", "#3f6212", "#cbd5e1", "#111827", "#d6d3d1"][i % 6]}
+                      />
+                    ))}
+                  </g>
                 </g>
               )}
 
@@ -549,8 +586,22 @@ export function Factory2DBlueprintMap({
                     stroke="#facc15"
                     strokeWidth="3.5"
                   />
-                  {/* Kệ hàng sau bàn */}
-                  <rect x="284" y="486" width="210" height="18" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
+                  {/* Kệ chất hàng thành phẩm sau đóng gói dọc tường trên Khu Đóng Gói */}
+                  <g filter="url(#tableShadow)">
+                    <title>Kệ chất hàng thành phẩm sau đóng gói (Khu Đóng Gói)</title>
+                    <rect x="268" y="484" width="234" height="20" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                      <rect
+                        key={i}
+                        x={274 + i * 25}
+                        y="488"
+                        width="19"
+                        height="12"
+                        rx="2"
+                        fill={["#1e3a8a", "#f8fafc", "#111827", "#3f6212", "#d6d3d1", "#cbd5e1"][i % 6]}
+                      />
+                    ))}
+                  </g>
                   {/* Thùng carton đóng hàng bên phải */}
                   {[0, 1, 2].map((c) => (
                     <g key={c} filter="url(#tableShadow)">
@@ -677,10 +728,27 @@ export function Factory2DBlueprintMap({
                   {/* Bao hàng gia công & Thùng carton xuất xưởng */}
                   {[0, 1, 2, 3].map((b) => (
                     <g key={b} filter="url(#tableShadow)">
-                      <circle cx={984 + b * 36} cy={750} r={14} fill={b % 2 === 0 ? "#374151" : "#3f6212"} stroke="#facc15" strokeWidth="1.5" />
-                      <rect x={972 + b * 36} y={772} width="26" height="24" rx="3" fill="#b45309" stroke="#fde68a" strokeWidth="1" />
+                      <circle cx={984 + b * 36} cy={748} r={13} fill={b % 2 === 0 ? "#374151" : "#3f6212"} stroke="#facc15" strokeWidth="1.5" />
+                      <rect x={972 + b * 36} y={766} width="24" height="20" rx="3" fill="#b45309" stroke="#fde68a" strokeWidth="1" />
                     </g>
                   ))}
+
+                  {/* Kệ chất hàng thành phẩm sau đóng gói dọc tường dưới Khu Giao Hàng Gia Công */}
+                  <g filter="url(#tableShadow)">
+                    <title>Kệ chất hàng thành phẩm sau đóng gói (Tường dưới Khu Giao Hàng)</title>
+                    <rect x="786" y="806" width="244" height="16" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => (
+                      <rect
+                        key={i}
+                        x={791 + i * 24}
+                        y="809"
+                        width="18"
+                        height="10"
+                        rx="2"
+                        fill={["#1e3a8a", "#f8fafc", "#3f6212", "#cbd5e1", "#111827", "#d6d3d1"][i % 6]}
+                      />
+                    ))}
+                  </g>
                 </g>
               )}
 
