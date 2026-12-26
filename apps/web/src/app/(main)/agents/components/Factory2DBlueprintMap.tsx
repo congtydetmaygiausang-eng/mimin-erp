@@ -2,6 +2,74 @@
 
 import type { Agent3DNode } from "./Agent3DStage";
 
+export interface ZoneUserAccount {
+  id: string;
+  maNV: string;
+  name: string;
+  username: string;
+  email: string;
+  role: string;
+  avatar?: string;
+  isOnline: boolean;
+}
+
+// Vị trí chỗ ngồi / đứng thực tế cho từng nhân sự trong 9 khu (1 người = 1 tài khoản hệ thống)
+const ZONE_SEAT_SLOTS: Record<
+  string,
+  Array<{ x: number; y: number; rotate: number; shirt: string }>
+> = {
+  "khau-cat": [
+    { x: 94, y: 175, rotate: 90, shirt: "#ffffff" },
+    { x: 436, y: 165, rotate: -90, shirt: "#ffffff" },
+    { x: 94, y: 295, rotate: 90, shirt: "#ffffff" },
+    { x: 436, y: 285, rotate: -90, shirt: "#ffffff" },
+    { x: 264, y: 230, rotate: 0, shirt: "#10b981" },
+    { x: 264, y: 315, rotate: 0, shirt: "#ffffff" },
+  ],
+  "kho-vai": [
+    { x: 630, y: 248, rotate: 0, shirt: "#10b981" },
+    { x: 716, y: 248, rotate: 0, shirt: "#ffffff" },
+    { x: 560, y: 248, rotate: 0, shirt: "#ffffff" },
+  ],
+  "soan-npl": [
+    { x: 633, y: 340, rotate: 180, shirt: "#ffffff" },
+    { x: 726, y: 380, rotate: 90, shirt: "#ffffff" },
+    { x: 860, y: 380, rotate: 0, shirt: "#10b981" },
+  ],
+  "thiet-ke-so-do": [
+    { x: 126, y: 599, rotate: 90, shirt: "#ffffff" },
+    { x: 126, y: 695, rotate: 90, shirt: "#ffffff" },
+  ],
+  "dong-goi-tp": [
+    { x: 318, y: 518, rotate: 180, shirt: "#ffffff" },
+    { x: 426, y: 518, rotate: 180, shirt: "#ffffff" },
+    { x: 534, y: 518, rotate: 180, shirt: "#ffffff" },
+    { x: 372, y: 594, rotate: 0, shirt: "#10b981" },
+  ],
+  "khu-ui": [
+    { x: 736, y: 554, rotate: 0, shirt: "#ffffff" },
+    { x: 844, y: 554, rotate: 0, shirt: "#ffffff" },
+    { x: 952, y: 554, rotate: 0, shirt: "#ffffff" },
+    { x: 1060, y: 554, rotate: 0, shirt: "#ffffff" },
+  ],
+  "he-thong-ung-dung": [
+    { x: 252, y: 760, rotate: 90, shirt: "#facc15" }, // Ghế Ban Giám Đốc lưng tựa tường nhìn ra
+    { x: 354, y: 768, rotate: 0, shirt: "#0284c7" }, // Bàn ERP 1 nhìn ra xưởng
+    { x: 426, y: 768, rotate: 0, shirt: "#0284c7" }, // Bàn ERP 2 nhìn ra xưởng
+    { x: 390, y: 792, rotate: 0, shirt: "#38bdf8" },
+  ],
+  "ban-hang-trung-bay": [
+    { x: 516, y: 766, rotate: 90, shirt: "#10b981" },
+    { x: 652, y: 766, rotate: -90, shirt: "#10b981" },
+    { x: 587, y: 794, rotate: 0, shirt: "#ffffff" },
+  ],
+  "giao-hang-gia-cong": [
+    { x: 797, y: 792, rotate: 0, shirt: "#10b981" },
+    { x: 892, y: 792, rotate: 0, shirt: "#ffffff" },
+    { x: 984, y: 792, rotate: 0, shirt: "#ffffff" },
+  ],
+};
+
 interface BlueprintZone {
   id: string;
   agentId: string;
@@ -113,34 +181,71 @@ function TopDownWorker({
   y,
   shirt = "#ffffff",
   rotate = 0,
+  label,
+  isOnline = false,
 }: {
   x: number;
   y: number;
   shirt?: string;
   rotate?: number;
+  label?: string;
+  isOnline?: boolean;
 }) {
   return (
-    <g transform={`translate(${x}, ${y}) rotate(${rotate})`}>
-      {/* Bóng đổ nhẹ */}
-      <ellipse cx="1" cy="2" rx="13" ry="8" fill="rgba(0,0,0,0.35)" />
-      {/* Vai áo đồng phục */}
-      <rect
-        x="-12"
-        y="-6"
-        width="24"
-        height="12"
-        rx="6"
-        fill={shirt}
-        stroke="#0f172a"
-        strokeWidth="1.2"
-      />
-      {/* Cánh tay đưa về phía bàn */}
-      <circle cx="-9" cy="-6" r="3" fill="#f1c27d" />
-      <circle cx="9" cy="-6" r="3" fill="#f1c27d" />
-      {/* Đầu & tóc */}
-      <circle cx="0" cy="0" r="6.5" fill="#1e293b" stroke="#f8fafc" strokeWidth="1" />
-      {/* Chấm xanh trạng thái trực ca */}
-      <circle cx="9" cy="5" r="2.6" fill="#a3e635" stroke="#052e16" strokeWidth="0.8" />
+    <g transform={`translate(${x}, ${y})`}>
+      <g transform={`rotate(${rotate})`}>
+        {/* Bóng đổ nhẹ */}
+        <ellipse cx="1" cy="2" rx="13" ry="8" fill="rgba(0,0,0,0.35)" />
+        {/* Vai áo đồng phục */}
+        <rect
+          x="-12"
+          y="-6"
+          width="24"
+          height="12"
+          rx="6"
+          fill={shirt}
+          stroke="#0f172a"
+          strokeWidth="1.2"
+        />
+        {/* Cánh tay đưa về phía bàn */}
+        <circle cx="-9" cy="-6" r="3" fill="#f1c27d" />
+        <circle cx="9" cy="-6" r="3" fill="#f1c27d" />
+        {/* Đầu & tóc */}
+        <circle cx="0" cy="0" r="6.5" fill="#1e293b" stroke="#f8fafc" strokeWidth="1" />
+        {/* Chấm xanh trạng thái tài khoản */}
+        <circle
+          cx="9"
+          cy="5"
+          r={isOnline ? "3.2" : "2.4"}
+          fill={isOnline ? "#a3e635" : "#34d399"}
+          stroke="#052e16"
+          strokeWidth="0.9"
+        />
+      </g>
+      {label && (
+        <g transform="translate(0, 16)">
+          <rect
+            x="-26"
+            y="-7"
+            width="52"
+            height="12"
+            rx="6"
+            fill="rgba(2, 24, 18, 0.92)"
+            stroke={isOnline ? "#a3e635" : "rgba(255,255,255,0.28)"}
+            strokeWidth="0.9"
+          />
+          <text
+            x="0"
+            y="2"
+            textAnchor="middle"
+            fill={isOnline ? "#bef264" : "#f8fafc"}
+            fontSize="7"
+            fontWeight="800"
+          >
+            @{label.slice(0, 9)}
+          </text>
+        </g>
+      )}
     </g>
   );
 }
@@ -173,13 +278,13 @@ function PlantIcon({ x, y }: { x: number; y: number }) {
 export function Factory2DBlueprintMap({
   nodes,
   activeZoneId,
-  staffCountByZone,
+  staffByZone,
   onSelectZone,
   onEnter3D,
 }: {
   nodes: Agent3DNode[];
   activeZoneId: string;
-  staffCountByZone: Record<string, number>;
+  staffByZone: Record<string, ZoneUserAccount[]>;
   onSelectZone: (zoneId: string, agentId: string) => void;
   onEnter3D: (zoneId: string) => void;
 }) {
@@ -313,7 +418,9 @@ export function Factory2DBlueprintMap({
         {BLUEPRINT_ZONES.map((z) => {
           const isActive = activeZoneId === z.id;
           const node = nodes.find((n) => n.persona.agent_id === z.agentId);
-          const staffCount = staffCountByZone[z.id] ?? 1;
+          const zoneUsers = staffByZone[z.id] || [];
+          const staffCount = zoneUsers.length;
+          const seatSlots = ZONE_SEAT_SLOTS[z.id] || [];
 
           return (
             <g
@@ -445,13 +552,6 @@ export function Factory2DBlueprintMap({
                     </text>
                   </g>
 
-                  {/* 4 Thợ cắt đang làm việc dọc 2 bàn */}
-                  <TopDownWorker x={94} y={175} shirt="#ffffff" rotate={90} />
-                  <TopDownWorker x={94} y={295} shirt="#ffffff" rotate={90} />
-                  <TopDownWorker x={436} y={165} shirt="#ffffff" rotate={-90} />
-                  <TopDownWorker x={436} y={285} shirt="#ffffff" rotate={-90} />
-                  <TopDownWorker x={264} y={230} shirt="#10b981" rotate={0} />
-
                   {/* Kệ chất hàng thành phẩm sau đóng gói — Góc dưới-trái Khu Cắt */}
                   <g filter="url(#tableShadow)">
                     <title>Kệ chất hàng thành phẩm sau đóng gói (Góc dưới-trái Khu Cắt)</title>
@@ -529,7 +629,6 @@ export function Factory2DBlueprintMap({
                       })}
                     </g>
                   ))}
-                  <TopDownWorker x={630} y={248} shirt="#10b981" rotate={0} />
                 </g>
               )}
 
@@ -544,7 +643,6 @@ export function Factory2DBlueprintMap({
                   <text x="633" y="401" textAnchor="middle" fill="#fef08a" fontSize="10" fontWeight="900">
                     🧵 Ô SOẠN NPL · CHỈ · BO · NÚT
                   </text>
-                  <TopDownWorker x={633} y={340} shirt="#ffffff" rotate={180} />
 
                   {/* 2 dãy kệ phụ liệu dẫn thẳng ra Cổng Lấy Hàng GC & NPL */}
                   <line x1="738" y1="348" x2="1136" y2="348" stroke="#facc15" strokeWidth="3.5" />
@@ -555,7 +653,6 @@ export function Factory2DBlueprintMap({
                       <rect x={752 + k * 74} y="384" width="60" height="22" rx="3" fill="#cbd5e1" stroke="#38bdf8" strokeWidth="1.2" />
                     </g>
                   ))}
-                  <TopDownWorker x={726} y={380} shirt="#ffffff" rotate={90} />
                 </g>
               )}
 
@@ -572,13 +669,11 @@ export function Factory2DBlueprintMap({
                     </text>
                   </g>
 
-                  {/* 2 Bàn máy tính CAD bên phải + màn hình + nhân sự thiết kế */}
+                  {/* 2 Bàn máy tính CAD bên phải + màn hình */}
                   {[562, 658].map((by, idx) => (
                     <g key={by} filter="url(#tableShadow)">
                       <rect x="142" y={by} width="58" height="74" rx="4" fill="#f8fafc" stroke="#475569" strokeWidth="1.2" />
-                      {/* Màn hình PC sáng xanh */}
                       <rect x="180" y={by + 16} width="12" height="42" rx="2" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
-                      <TopDownWorker x={126} y={by + 37} shirt="#ffffff" rotate={90} />
                       <text x="74" y={by + 38} textAnchor="middle" fill="#fef08a" fontSize="9.5" fontWeight="900">
                         {idx === 0 ? "📐 ĐI SƠ ĐỒ" : "📋 TẠO LỆNH"}
                       </text>
@@ -632,14 +727,10 @@ export function Factory2DBlueprintMap({
                     <FoldedPoloIcon x={482} y={539} color="#ffffff" />
                     <rect x="526" y="534" width="44" height="34" rx="3" fill="#d97706" stroke="#fef08a" strokeWidth="1.2" />
                   </g>
-                  {/* 3 Nhân sự đứng gấp xếp */}
-                  <TopDownWorker x={318} y={518} shirt="#ffffff" rotate={180} />
-                  <TopDownWorker x={426} y={518} shirt="#ffffff" rotate={180} />
-                  <TopDownWorker x={534} y={518} shirt="#ffffff" rotate={180} />
                 </g>
               )}
 
-              {/* 6. KHU VỰC 4 BÀN ỦI & 3 MÁY KHUY NÚT: 4 BÀN ỦI + BÌNH HƠI + ÁO + 4 THỢ ỦI */}
+              {/* 6. KHU VỰC 4 BÀN ỦI & 3 MÁY KHUY NÚT: 4 BÀN ỦI + BÌNH HƠI + ÁO */}
               {z.id === "khu-ui" && (
                 <g>
                   <rect x="688" y="486" width="444" height="114" rx="4" fill="none" stroke="#facc15" strokeWidth="3.5" />
@@ -648,16 +739,11 @@ export function Factory2DBlueprintMap({
                     return (
                       <g key={idx}>
                         <g filter="url(#tableShadow)">
-                          {/* Bàn ủi trắng */}
                           <rect x={bx} y={496} width="76" height="44" rx="4" fill="#ffffff" stroke="#0f172a" strokeWidth="1.2" />
-                          {/* Áo đang trải trên bàn ủi */}
                           <FoldedPoloIcon x={bx + 25} y={505} color={idx % 2 === 0 ? "#1e3a8a" : "#334155"} />
-                          {/* Bình hơi ủi inox bên cạnh */}
                           <rect x={bx + 80} y={504} width="17" height="28" rx="4" fill="#cbd5e1" stroke="#475569" strokeWidth="1.2" />
                           <circle cx={bx + 88.5} cy={514} r="4" fill="#38bdf8" />
                         </g>
-                        {/* Thợ ủi đứng trước bàn */}
-                        <TopDownWorker x={bx + 38} y={554} shirt="#ffffff" rotate={0} />
                         <text x={bx + 38} y={578} textAnchor="middle" fill="#fef08a" fontSize="9.5" fontWeight="900">
                           ♨️ Bàn ủi {idx}
                         </text>
@@ -670,9 +756,6 @@ export function Factory2DBlueprintMap({
               {/* 7. PHÒNG HỆ THỐNG ỨNG DỤNG (MIMIN ERP) & BÀN BAN GIÁM ĐỐC */}
               {z.id === "he-thong-ung-dung" && (
                 <g>
-                  {/* Giám đốc ngồi lưng sát tường trái nhìn ra ngoài (về phía phòng ERP) */}
-                  <TopDownWorker x={252} y={760} shirt="#facc15" rotate={90} />
-                  {/* Bàn Ban Giám Đốc gỗ nâu viền vàng đặt phía trước mặt Giám đốc */}
                   <g filter="url(#tableShadow)">
                     <rect x="266" y="726" width="38" height="68" rx="4" fill="#78350f" stroke="#facc15" strokeWidth="2" />
                     <rect x="284" y="744" width="12" height="32" rx="2" fill="#0f172a" stroke="#facc15" strokeWidth="1" />
@@ -682,43 +765,36 @@ export function Factory2DBlueprintMap({
                     👑 BAN GIÁM ĐỐC
                   </text>
 
-                  {/* 2 Bàn hệ thống ERP bên phải */}
                   <g filter="url(#tableShadow)">
                     <rect x="322" y="726" width="64" height="28" rx="3" fill="#ffffff" stroke="#475569" strokeWidth="1" />
                     <rect x="394" y="726" width="64" height="28" rx="3" fill="#ffffff" stroke="#475569" strokeWidth="1" />
                     <rect x="336" y="732" width="36" height="9" rx="2" fill="#0ea5e9" />
                     <rect x="408" y="732" width="36" height="9" rx="2" fill="#0ea5e9" />
                   </g>
-                  <TopDownWorker x={354} y={768} shirt="#0284c7" rotate={0} />
-                  <TopDownWorker x={426} y={768} shirt="#0284c7" rotate={0} />
                 </g>
               )}
 
-              {/* 8. PHÒNG BÁN HÀNG & TRƯNG BÀY MẪU: GIÁ TREO ÁO ĐỦ MÀU + BÀN TƯ VẤN + CÂY XANH */}
+              {/* 8. PHÒNG BÁN HÀNG & TRƯNG BÀY MẪU */}
               {z.id === "ban-hang-trung-bay" && (
                 <g>
-                  {/* Giá treo áo mẫu sát tường */}
                   <rect x="498" y="718" width="178" height="14" rx="4" fill="#1e293b" stroke="#94a3b8" strokeWidth="1" />
                   {["#ffffff", "#1e3a8a", "#38bdf8", "#3f6212", "#991b1b", "#111827", "#d6d3d1"].map((c, idx) => (
                     <rect key={idx} x={506 + idx * 24} y={720} width="16" height="10" rx="2" fill={c} />
                   ))}
-                  {/* Bàn trưng bày & tiếp khách sỉ */}
                   <g filter="url(#tableShadow)">
                     <rect x="536" y="748" width="102" height="34" rx="4" fill="#ffffff" stroke="#0A4F3C" strokeWidth="1.2" />
                     <FoldedPoloIcon x={548} y={752} color="#1e3a8a" />
                     <FoldedPoloIcon x={578} y={752} color="#cbd5e1" />
                     <FoldedPoloIcon x={608} y={752} color="#3f6212" />
                   </g>
-                  <TopDownWorker x={516} y={766} shirt="#10b981" rotate={90} />
                   <PlantIcon x={674} y={768} />
                 </g>
               )}
 
-              {/* 9. KHU VỰC GIAO HÀNG GIA CÔNG: QUẦY GIAO NHẬN + XE ĐẨY + BAO GIA CÔNG + THÙNG HÀNG */}
+              {/* 9. KHU VỰC GIAO HÀNG GIA CÔNG */}
               {z.id === "giao-hang-gia-cong" && (
                 <g>
                   <rect x="724" y="722" width="404" height="84" rx="4" fill="rgba(6, 78, 59, 0.42)" stroke="#facc15" strokeWidth="3.5" />
-                  {/* Quầy tiếp nhận phiếu */}
                   <g filter="url(#tableShadow)">
                     <rect x="738" y="736" width="118" height="44" rx="4" fill="#ffffff" stroke="#334155" strokeWidth="1.2" />
                     <rect x="778" y="742" width="36" height="10" rx="2" fill="#0f172a" />
@@ -726,7 +802,6 @@ export function Factory2DBlueprintMap({
                       📋 QUẦY PHIẾU GC
                     </text>
                   </g>
-                  <TopDownWorker x={797} y={792} shirt="#10b981" rotate={0} />
 
                   {/* 2 Xe đẩy lồng thép */}
                   {[874, 920].map((tx) => (
@@ -763,6 +838,25 @@ export function Factory2DBlueprintMap({
                   </g>
                 </g>
               )}
+
+              {/* NHÂN SỰ THỰC TẾ TRONG KHU (1 NGƯỜI = 1 TÀI KHOẢN HỆ THỐNG) */}
+              {zoneUsers.slice(0, seatSlots.length).map((u, idx) => {
+                const slot = seatSlots[idx];
+                if (!slot) return null;
+                return (
+                  <g key={u.id}>
+                    <title>{`${u.name} (@${u.username} · ${u.role} · ${u.email})`}</title>
+                    <TopDownWorker
+                      x={slot.x}
+                      y={slot.y}
+                      shirt={slot.shirt}
+                      rotate={slot.rotate}
+                      label={u.username}
+                      isOnline={u.isOnline}
+                    />
+                  </g>
+                );
+              })}
 
               {/* HEADER LABEL + DIỆN TÍCH */}
               <rect

@@ -365,26 +365,55 @@ export function VirtualOffice1000m2({
       });
     }
 
+    // PHÂN BỔ NGHIÊM NGẶT 1 NGƯỜI = 1 TÀI KHOẢN HIỆN TẠI CỦA HỆ THỐNG (KHÔNG TRÙNG KHU, KHÔNG TẠO NGƯỜI ẢO)
     const map: Record<string, typeof unifiedUsers> = {};
     for (const zone of VR_ZONES_1000M2) {
-      const matched = unifiedUsers
-        .filter((u) => zone.staffMatcher.test(u.searchText))
-        .slice(0, 8);
-
-      map[zone.id] =
-        matched.length > 0
-          ? matched
-          : zone.defaultRoles.map((d, i) => ({
-              id: `${zone.id}-acc-${i}`,
-              maNV: `TK-${zone.zoneCode.replace(/\s+/g, "")}-${i + 1}`,
-              name: d.name,
-              username: `${zone.id.replace(/-/g, "_")}_${i + 1}`,
-              email: `${zone.id.replace(/-/g, ".")}@mimin.vn`,
-              role: d.role,
-              searchText: d.role,
-              isOnline: false,
-            }));
+      map[zone.id] = [];
     }
+
+    const assignedIds = new Set<string>();
+
+    // Bước 1: Ưu tiên đặt đúng nhân sự vào khu vực khớp chuyên môn nhất (mỗi tài khoản chỉ ở DUY NHẤT 1 khu)
+    // Đặt Giám đốc & Quản lý vào phòng Ban Giám Đốc & Hệ thống ứng dụng trước
+    for (const u of unifiedUsers) {
+      if (assignedIds.has(u.id)) continue;
+      if (/giám đốc|ban-giam-doc|admin|quản lý|quản trị/i.test(u.searchText)) {
+        map["he-thong-ung-dung"].push(u);
+        assignedIds.add(u.id);
+      }
+    }
+
+    // Bước 2: Gán các tài khoản còn lại vào đúng 1 khu vực phù hợp nhất
+    const orderedZones = [
+      "ban-hang-trung-bay",
+      "giao-hang-gia-cong",
+      "thiet-ke-so-do",
+      "kho-vai",
+      "soan-npl",
+      "dong-goi-tp",
+      "khu-ui",
+      "khau-cat",
+      "he-thong-ung-dung",
+    ];
+    for (const u of unifiedUsers) {
+      if (assignedIds.has(u.id)) continue;
+      for (const zId of orderedZones) {
+        const zone = VR_ZONES_1000M2.find((z) => z.id === zId);
+        if (zone && zone.staffMatcher.test(u.searchText)) {
+          map[zId].push(u);
+          assignedIds.add(u.id);
+          break;
+        }
+      }
+    }
+
+    // Bước 3: Bất kỳ tài khoản thực nào chưa khớp regex vẫn được đặt vào Khu vực Khâu Cắt (chỉ 1 nơi duy nhất)
+    for (const u of unifiedUsers) {
+      if (assignedIds.has(u.id)) continue;
+      map["khau-cat"].push(u);
+      assignedIds.add(u.id);
+    }
+
     return map;
   }, [dsNhanSu, currentUser]);
   const [autoTour, setAutoTour] = useState(false);
@@ -642,6 +671,7 @@ export function VirtualOffice1000m2({
           {vrSceneTab === "walk3d" ? (
             <FactoryWalkthrough3DGame
               activeZoneId={activeZoneId}
+              staffByZone={staffByZone}
               onSelectZone={(id) => {
                 setActiveZoneId(id);
                 const z = VR_ZONES_1000M2.find((item) => item.id === id);
@@ -653,9 +683,7 @@ export function VirtualOffice1000m2({
             <Factory2DBlueprintMap
               nodes={nodes}
               activeZoneId={activeZoneId}
-              staffCountByZone={Object.fromEntries(
-                VR_ZONES_1000M2.map((z) => [z.id, (staffByZone[z.id] || []).length])
-              )}
+              staffByZone={staffByZone}
               onSelectZone={(zoneId, agentId) => {
                 setActiveZoneId(zoneId);
                 onSelectAgent(agentId);

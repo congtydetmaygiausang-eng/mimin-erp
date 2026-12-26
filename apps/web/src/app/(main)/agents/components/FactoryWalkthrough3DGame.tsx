@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Compass, Navigation } from "lucide-react";
+import type { ZoneUserAccount } from "./Factory2DBlueprintMap";
 
 // ============================================================================
 // SINGLE SOURCE OF TRUTH: Chuyển đổi tọa độ 1:1 từ Bản đồ 2D (1240×860) → 3D (m)
@@ -214,10 +215,12 @@ function createWorkerMesh(shirtColor: number, pantsColor: number, label: string)
 
 export function FactoryWalkthrough3DGame({
   activeZoneId,
+  staffByZone = {},
   onSelectZone,
   onBackToMap,
 }: {
   activeZoneId: string;
+  staffByZone?: Record<string, ZoneUserAccount[]>;
   onSelectZone: (zoneId: string) => void;
   onBackToMap?: () => void;
 }) {
@@ -225,6 +228,8 @@ export function FactoryWalkthrough3DGame({
   const minimapArrowRef = useRef<SVGGElement>(null);
   const onSelectZoneRef = useRef(onSelectZone);
   onSelectZoneRef.current = onSelectZone;
+  const staffByZoneRef = useRef(staffByZone);
+  staffByZoneRef.current = staffByZone;
 
   const keysRef = useRef<Record<string, boolean>>({});
   const targetPosRef = useRef<{ x: number; z: number; yaw: number } | null>(null);
@@ -526,15 +531,6 @@ export function FactoryWalkthrough3DGame({
     addSvgBox(30, 382, 206, 20, 2.4, 1.2, shelfBlueMat, "khau-cat");
     addSvgBox(494, 246, 22, 156, 2.4, 1.2, shelfBlueMat, "khau-cat");
 
-    const wCut1 = createWorkerMesh(0xffffff, 0x0f172a, "@khang · Bàn cắt POLOMIMIN");
-    wCut1.position.set(toX(92), 0, toZ(180));
-    wCut1.rotation.y = Math.PI / 2;
-    const wCut2 = createWorkerMesh(0xffffff, 0x0f172a, "@cat_manpj · Bàn cắt MAN PJ");
-    wCut2.position.set(toX(442), 0, toZ(220));
-    wCut2.rotation.y = -Math.PI / 2;
-    scene.add(wCut1, wCut2);
-    animatedWorkers.push(wCut1, wCut2);
-
     const bCut = makeBadgeSprite("🤖 QL: Minh · Khu Cắt (2 Bàn + 4 Máy)", "#064e3b", "#facc15");
     bCut.position.set(toX(265), 2.8, toZ(220));
     scene.add(bCut);
@@ -582,10 +578,6 @@ export function FactoryWalkthrough3DGame({
     // 7. KHU GẤP XẾP ĐÓNG GÓI THÀNH PHẨM + KỆ THÀNH PHẨM TƯỜNG TRÊN
     addSvgBox(268, 484, 234, 20, 2.5, 1.25, shelfBlueMat, "dong-goi-tp");
     addSvgBox(284, 528, 310, 48, 0.86, 0.43, tableMat, "dong-goi-tp");
-    const wPack = createWorkerMesh(0xffffff, 0x1e293b, "@dinh · Đóng gói Ri");
-    wPack.position.set(toX(440), 0, toZ(516));
-    scene.add(wPack);
-    animatedWorkers.push(wPack);
     const bPack = makeBadgeSprite("🤖 QL: Lan · Gấp Xếp Đóng Gói", "#0f766e", "#facc15");
     bPack.position.set(toX(440), 2.8, toZ(545));
     scene.add(bPack);
@@ -596,20 +588,13 @@ export function FactoryWalkthrough3DGame({
       const bx = 680 + idx * 112;
       addSvgBox(bx, 496, 78, 44, 0.9, 0.45, tableMat, "khu-ui");
       addSvgBox(bx + 82, 504, 18, 28, 0.95, 0.475, metalMat, "khu-ui");
-      if (idx === 1 || idx === 2) {
-        const wUi = createWorkerMesh(0xffffff, 0x0f172a, `@to_ui_0${idx} · Thợ Ủi`);
-        wUi.position.set(toX(bx + 39), 0, toZ(556));
-        wUi.rotation.y = Math.PI;
-        scene.add(wUi);
-        animatedWorkers.push(wUi);
-      }
     }
     const bUi = makeBadgeSprite("🤖 QL: Minh · 4 Bàn Ủi & Khuy Nút", "#064e3b", "#facc15");
     bUi.position.set(toX(900), 2.75, toZ(530));
     scene.add(bUi);
     beacons.push(bUi);
 
-    // 9. PHÒNG HỆ THỐNG ỨNG DỤNG — BÀN BAN GIÁM ĐỐC GỖ NÂU (NGỒI LƯNG SÁT TƯỜNG NHÌN RA NGOÀI) + 2 BÀN ERP
+    // 9. PHÒNG HỆ THỐNG ỨNG DỤNG — BÀN BAN GIÁM ĐỐC GỖ NÂU + 2 BÀN ERP
     addSvgBox(
       268,
       726,
@@ -620,7 +605,6 @@ export function FactoryWalkthrough3DGame({
       new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.4 }),
       "he-thong-ung-dung"
     );
-    // Ghế Giám đốc đặt sát tường trái nhìn ra bàn & phòng ERP
     addSvgBox(
       240,
       750,
@@ -633,7 +617,6 @@ export function FactoryWalkthrough3DGame({
     );
     addSvgBox(328, 726, 62, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
     addSvgBox(398, 726, 62, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
-    // 2 Màn hình máy tính đặt trên 2 bàn ERP + 2 nhân sự ngồi nhìn thẳng ra xưởng (-Z)
     const monitorMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       emissive: 0x0ea5e9,
@@ -642,20 +625,70 @@ export function FactoryWalkthrough3DGame({
     addSvgBox(346, 732, 26, 4, 0.42, 1.06, monitorMat, "he-thong-ung-dung");
     addSvgBox(416, 732, 26, 4, 0.42, 1.06, monitorMat, "he-thong-ung-dung");
 
-    const wErp1 = createWorkerMesh(0x0284c7, 0x0f172a, "@phi · Quản Lý ERP");
-    wErp1.position.set(toX(359), 0, toZ(768));
-    wErp1.rotation.y = Math.PI; // Ngồi sau bàn nhìn thẳng ra ngoài qua vách kính (-Z)
-    const wErp2 = createWorkerMesh(0x0284c7, 0x0f172a, "@mrhung · Hệ thống");
-    wErp2.position.set(toX(429), 0, toZ(768));
-    wErp2.rotation.y = Math.PI; // Ngồi sau bàn nhìn thẳng ra ngoài qua vách kính (-Z)
-    scene.add(wErp1, wErp2);
-    animatedWorkers.push(wErp1, wErp2);
+    // DỰNG NHÂN SỰ 3D CHUẨN 1 NGƯỜI = 1 TÀI KHOẢN HIỆN TẠI CỦA HỆ THỐNG (KHÔNG NGƯỜI ẢO)
+    const seatSlots3D: Record<string, Array<{ sx: number; sy: number; rotY: number; shirt: number }>> = {
+      "he-thong-ung-dung": [
+        { sx: 252, sy: 760, rotY: Math.PI / 2, shirt: 0xfacc15 },
+        { sx: 359, sy: 768, rotY: Math.PI, shirt: 0x0284c7 },
+        { sx: 429, sy: 768, rotY: Math.PI, shirt: 0x0284c7 },
+        { sx: 394, sy: 798, rotY: Math.PI, shirt: 0x38bdf8 },
+      ],
+      "ban-hang-trung-bay": [
+        { sx: 516, sy: 766, rotY: Math.PI / 2, shirt: 0x10b981 },
+        { sx: 652, sy: 766, rotY: -Math.PI / 2, shirt: 0x10b981 },
+      ],
+      "giao-hang-gia-cong": [
+        { sx: 797, sy: 792, rotY: Math.PI, shirt: 0x10b981 },
+        { sx: 892, sy: 792, rotY: Math.PI, shirt: 0xffffff },
+      ],
+      "khau-cat": [
+        { sx: 92, sy: 180, rotY: Math.PI / 2, shirt: 0xffffff },
+        { sx: 442, sy: 220, rotY: -Math.PI / 2, shirt: 0xffffff },
+        { sx: 92, sy: 295, rotY: Math.PI / 2, shirt: 0xffffff },
+        { sx: 442, sy: 295, rotY: -Math.PI / 2, shirt: 0xffffff },
+        { sx: 264, sy: 230, rotY: 0, shirt: 0x10b981 },
+      ],
+      "kho-vai": [
+        { sx: 630, sy: 248, rotY: 0, shirt: 0x10b981 },
+        { sx: 716, sy: 248, rotY: 0, shirt: 0xffffff },
+      ],
+      "soan-npl": [
+        { sx: 633, sy: 340, rotY: 0, shirt: 0xffffff },
+        { sx: 726, sy: 380, rotY: Math.PI / 2, shirt: 0xffffff },
+      ],
+      "thiet-ke-so-do": [
+        { sx: 126, sy: 599, rotY: Math.PI / 2, shirt: 0xffffff },
+        { sx: 126, sy: 695, rotY: Math.PI / 2, shirt: 0xffffff },
+      ],
+      "dong-goi-tp": [
+        { sx: 330, sy: 516, rotY: 0, shirt: 0xffffff },
+        { sx: 440, sy: 516, rotY: 0, shirt: 0xffffff },
+        { sx: 550, sy: 516, rotY: 0, shirt: 0xffffff },
+      ],
+      "khu-ui": [
+        { sx: 736, sy: 556, rotY: Math.PI, shirt: 0xffffff },
+        { sx: 844, sy: 556, rotY: Math.PI, shirt: 0xffffff },
+        { sx: 952, sy: 556, rotY: Math.PI, shirt: 0xffffff },
+        { sx: 1060, sy: 556, rotY: Math.PI, shirt: 0xffffff },
+      ],
+    };
 
-    const wGiamDoc = createWorkerMesh(0xfacc15, 0x0f172a, "👑 Ban Giám Đốc · @sang");
-    wGiamDoc.position.set(toX(252), 0, toZ(760));
-    wGiamDoc.rotation.y = Math.PI / 2; // Quay mặt nhìn ra ngoài (+X) về phía phòng ERP
-    scene.add(wGiamDoc);
-    animatedWorkers.push(wGiamDoc);
+    const currentStaffMap = staffByZoneRef.current || {};
+    Object.entries(currentStaffMap).forEach(([zoneId, users]) => {
+      const slots = seatSlots3D[zoneId] || [];
+      users.slice(0, slots.length).forEach((u, idx) => {
+        const slot = slots[idx];
+        const w = createWorkerMesh(
+          slot.shirt,
+          0x0f172a,
+          `${u.isOnline ? "🟢 " : ""}${u.name} · @${u.username}`
+        );
+        w.position.set(toX(slot.sx), 0, toZ(slot.sy));
+        w.rotation.y = slot.rotY;
+        scene.add(w);
+        animatedWorkers.push(w);
+      });
+    });
     const bMavis = makeBadgeSprite("🤖 QL: Mavis · Ban Giám Đốc & ERP", "#1e1b4b", "#38bdf8");
     bMavis.position.set(toX(350), 2.7, toZ(760));
     scene.add(bMavis);
