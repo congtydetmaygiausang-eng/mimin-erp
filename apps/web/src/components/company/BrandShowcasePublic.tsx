@@ -1475,6 +1475,18 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     <span>Website chính thức</span>
                     <ExternalLink className="w-3 h-3 opacity-80" />
                   </a>
+                  {partner.facebookUrl && (
+                    <a
+                      href={partner.facebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] text-white px-3 py-2 text-xs font-bold shadow-xs transition"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Fanpage Facebook</span>
+                      <ExternalLink className="w-3 h-3 opacity-80" />
+                    </a>
+                  )}
                   <a
                     href={partner.masothueUrl}
                     target="_blank"

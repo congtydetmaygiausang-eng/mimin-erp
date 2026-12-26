@@ -12,6 +12,7 @@ export interface SupplyChainPartner {
   email?: string;
   scope: string;
   website: string;
+  facebookUrl?: string;
   masothueUrl: string;
 }
 
@@ -33,6 +34,7 @@ export const SUPPLY_CHAIN_PARTNERS: SupplyChainPartner[] = [
     scope:
       "Hoàn thiện sản phẩm dệt (sợi, dệt, nhuộm, định hình vải cá sấu Poly, Cotton, TC, borip, vải thun thể thao đạt chuẩn màu PTN & kiểm định chất lượng)",
     website: "https://detnhuomtanduckhanh.com/",
+    facebookUrl: "https://www.facebook.com/VaithunDucKhanh/",
     masothueUrl: "https://masothue.com/1101744462-cong-ty-tnhh-det-nhuom-tan-duc-khanh",
   },
 ];
