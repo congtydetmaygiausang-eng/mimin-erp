@@ -15,6 +15,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDanhMucSP, type SanPham } from "@/lib/data/danh-muc-sp-store";
+import {
+  useBangGia,
+  enrichSanPhamListWithBangGia,
+  resolveUnitPriceByOrderChannel,
+} from "@/lib/data/bang-gia-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { SearchableCustomerSelect } from "@/components/ui/SearchableCustomerSelect";
@@ -61,7 +66,12 @@ interface Props {
 }
 
 export default function OrderFormModal({ open, onClose, initial, isNewOrder, onSave }: Props) {
-  const { dsSanPham } = useDanhMucSP();
+  const { dsSanPham: rawDsSanPham } = useDanhMucSP();
+  const { layGia } = useBangGia();
+  const dsSanPham = useMemo(
+    () => enrichSanPhamListWithBangGia(rawDsSanPham, layGia),
+    [rawDsSanPham, layGia]
+  );
   const { list: dsKhachHang } = useKhachHang();
   const { list: dsNhanSu } = useNhanSu();
   const { dsOrder } = useDonHang();
@@ -164,8 +174,8 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
         size: sp.bangSize?.sizes[0],
         sku: firstMau?.maSKU,
         soLuong: 1,
-        donGia: sp.giaBanDuKien,
-        thanhTien: sp.giaBanDuKien,
+        donGia: resolveUnitPriceByOrderChannel(sp, order.loaiDonHang),
+        thanhTien: resolveUnitPriceByOrderChannel(sp, order.loaiDonHang),
         thuongHieuSP: normalizeThuongHieuOrder(sp.thuongHieu),
       };
       setOrder((o) => ({ ...o, items: [...o.items, newItem] }));
@@ -178,7 +188,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       mauTen: firstVariant.mauTen,
       size: firstVariant.size,
       sku: firstVariant.maSKU,
-      donGia: sp.giaBanDuKien,
+      donGia: resolveUnitPriceByOrderChannel(sp, o.loaiDonHang),
       thuongHieuSP: normalizeThuongHieuOrder(sp.thuongHieu),
     })] }));
   };
@@ -226,7 +236,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       }
 
       // Thêm mới
-      const donGia = sp.giaBanSi || sp.giaBanDuKien || 0;
+      const donGia = resolveUnitPriceByOrderChannel(sp, o.loaiDonHang);
       const newItem = createOrderItemFromVariant({
         spId: sp.id,
         spTen: sp.tenSP,
@@ -276,7 +286,7 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
       const existingPrice =
         donGiaOverride ??
         existingColorItems.find((it) => (it.donGia || 0) > 0)?.donGia ??
-        (sp.giaBanSi || sp.giaBanDuKien || 0);
+        resolveUnitPriceByOrderChannel(sp, o.loaiDonHang);
 
       // Giữ nguyên các item không thuộc (sp, mau) này
       const remaining = o.items.filter((it) => !isColorMatch(it));
@@ -2071,7 +2081,9 @@ function CatalogPicker({
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">{sp.tenSP}</div>
                       <div className="text-xs text-slate-500 dark:text-slate-400">{sp.id}</div>
-                      <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-1">{formatVND(sp.giaBanDuKien)}</div>
+                      <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+                        {formatVND(resolveUnitPriceByOrderChannel(sp, orderType))}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                        {useRiMode && onAddAllColorsRi && (

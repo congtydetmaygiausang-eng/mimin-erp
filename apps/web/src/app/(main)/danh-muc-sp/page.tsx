@@ -10,6 +10,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send, Eye, Trash2, FileText } from "lucide-react";
 import { resolveProductDisplayMedia } from "@/components/danh-muc-sp/product-media-utils";
 import { useDanhMucSP, type SanPham, getDeletedDanhMucSPIds, addDeletedDanhMucSPId } from "@/lib/data/danh-muc-sp-store";
+import { useBangGia, enrichSanPhamListWithBangGia } from "@/lib/data/bang-gia-store";
 import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
 import { useGioHang } from "@/lib/data/gio-hang-store";
 import { useDonHang } from "@/lib/data/don-hang-store";
@@ -77,6 +78,7 @@ export default function DanhMucSanPhamPage() {
   }, [searchParams, router]);
   const { themKHSX } = useKHSX();
   const { dsSanPham, loading, themSP, suaSP, xoaSP, refresh } = useDanhMucSP();
+  const { layGia } = useBangGia();
   const { items: gioHangItems, themVaoGio, themNhieuVaoGio, capNhatSoLuong, xoaKhoiGio, xoaGio, tongSoLuong: soLuongTrongGio } = useGioHang();
   const { dsOrder, themOrder } = useDonHang();
   const dsMaDaCo = useMemo(() => dsOrder.map((o) => o.maDH), [dsOrder]);
@@ -336,8 +338,8 @@ export default function DanhMucSanPhamPage() {
 
     const result = Array.from(map.values());
 
-    return result;
-  }, [dsSanPham, danhMucKho]);
+    return enrichSanPhamListWithBangGia(result, layGia);
+  }, [dsSanPham, danhMucKho, layGia]);
 
   const filtered = useMemo(() => {
     let result = dsDongBo;
@@ -553,7 +555,7 @@ export default function DanhMucSanPhamPage() {
         mauImg: first?.img || sp.dsMau?.[0]?.img,
         size: first?.size,
         sku: first?.maSKU,
-        donGia: sp.giaBanDuKien,
+        donGia: sp.giaBanSi || sp.giaBanLe || sp.giaBanDuKien || 0,
       }),
     ];
     setOrderFromCart(false);
