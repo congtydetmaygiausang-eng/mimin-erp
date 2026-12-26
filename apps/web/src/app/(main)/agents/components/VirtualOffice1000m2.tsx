@@ -54,7 +54,7 @@ interface VrZoneSpec {
     | "outsourcing";
 }
 
-// 9 khu vực khớp 100% sơ đồ mặt bằng thực tế công ty — Tổng diện tích: 1.000 m²
+// 9 khu vực khớp 100% mô hình 3D thực tế ảo 1601x982 — Tổng diện tích: 1.000 m²
 // 240 + 130 + 110 + 80 + 120 + 100 + 60 + 60 + 100 = 1.000 m²
 const VR_ZONES_1000M2: VrZoneSpec[] = [
   {
@@ -64,10 +64,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Khu vực Khâu Cắt (POLOMIMIN & MAN PJ)",
     shortLabel: "Khu vực khâu cắt",
     areaM2: 240,
-    xPct: 1,
+    xPct: 2.3,
     yPct: 1.5,
-    wPct: 44,
-    hPct: 52.5,
+    wPct: 42.1,
+    hPct: 48.0,
     elevationPx: 18,
     props3D: ["✂️ Bàn cắt POLOMIMIN", "✂️ Bàn cắt MAN PJ", "📏 Máy trải vải & Cắt đầu bàn"],
     capacity: "2 bàn cắt công nghiệp khổ lớn · Vạch vàng an toàn",
@@ -88,10 +88,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Khu vực Kho Vải (3 Dãy Kệ)",
     shortLabel: "Khu vực kho vải",
     areaM2: 130,
-    xPct: 45.5,
+    xPct: 44.8,
     yPct: 1.5,
-    wPct: 24,
-    hPct: 34.5,
+    wPct: 24.8,
+    hPct: 32.5,
     elevationPx: 24,
     props3D: ["🧶 3 Dãy kệ vải cuộn PTN", "📦 Phân khu vải mộc & thành phẩm", "🏷️ Tem lô nhuộm"],
     capacity: "3 dãy kệ 24 tầng lưu trữ cây vải chuẩn màu",
@@ -111,10 +111,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Khu vực Soạn Nguyên Phụ Liệu",
     shortLabel: "Khu soạn nguyên phụ liệu",
     areaM2: 110,
-    xPct: 45.5,
-    yPct: 36.5,
-    wPct: 53.5,
-    hPct: 17.5,
+    xPct: 44.8,
+    yPct: 34.4,
+    wPct: 53.0,
+    hPct: 15.2,
     elevationPx: 16,
     props3D: ["🧵 Kệ chỉ, bo cổ, nút, nhãn mác", "📋 Ô soạn NPL theo Lệnh cắt", "🚚 Lối cấp hàng ra chuyền"],
     capacity: "Cấp phát NPL đồng bộ theo từng Lệnh cắt",
@@ -134,10 +134,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Phòng Thiết Kế Đi Sơ Đồ",
     shortLabel: "Phòng thiết kế đi sơ đồ",
     areaM2: 80,
-    xPct: 1,
-    yPct: 55,
-    wPct: 17,
-    hPct: 43.5,
+    xPct: 2.0,
+    yPct: 50.2,
+    wPct: 17.5,
+    hPct: 41.2,
     elevationPx: 26,
     props3D: ["🖨️ Máy in sơ đồ rập", "💻 6 Trạm thiết kế & giác sơ đồ", "📐 Bàn kiểm định mức vải"],
     capacity: "Thiết kế mẫu, nhảy size S–XXL & tối ưu định mức",
@@ -157,10 +157,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Khu vực Gấp Xếp Đóng Gói Thành Phẩm",
     shortLabel: "Gấp xếp đóng gói thành phẩm",
     areaM2: 120,
-    xPct: 18.5,
-    yPct: 55,
-    wPct: 36.5,
-    hPct: 24.5,
+    xPct: 19.7,
+    yPct: 50.2,
+    wPct: 34.0,
+    hPct: 21.3,
     elevationPx: 18,
     props3D: ["📦 Bàn gấp xếp & đóng túi zip", "🏷️ Bắn thẻ treo POLOMIMIN/MAN PJ", "📊 Nhập kho theo Ri"],
     capacity: "Đóng gói chuẩn Ri (1 ri = 8 cái) & nhập kho thành phẩm",
@@ -181,10 +181,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Khu vực Ủi Hoàn Thiện (4 Bàn Ủi)",
     shortLabel: "Khu vực 4 bàn ủi",
     areaM2: 100,
-    xPct: 55.5,
-    yPct: 55,
-    wPct: 43.5,
-    hPct: 20,
+    xPct: 54.0,
+    yPct: 50.2,
+    wPct: 44.3,
+    hPct: 21.3,
     elevationPx: 20,
     props3D: ["♨️ 4 Bàn ủi hơi công nghiệp", "🔍 Kiểm lỗi bề mặt trước đóng gói", "🌬️ Hệ thống hút ẩm"],
     capacity: "4 bàn ủi liên hoàn · Kiểm soát hao hụt sau may",
@@ -205,10 +205,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Phòng Hệ Thống Ứng Dụng (MIMIN ERP)",
     shortLabel: "Phòng hệ thống ứng dụng",
     areaM2: 60,
-    xPct: 18.5,
-    yPct: 80.5,
-    wPct: 21,
-    hPct: 18,
+    xPct: 19.7,
+    yPct: 72.0,
+    wPct: 19.4,
+    hPct: 19.5,
     elevationPx: 28,
     props3D: ["🧭 Trung tâm điều phối Mavis", "📡 Live Supabase ERP Hub", "📊 Màn hình giám sát 10 bước"],
     capacity: "Điều hành hệ thống ERP, 6 AI Agent & số liệu realtime",
@@ -228,10 +228,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Phòng Bán Hàng & Trưng Bày Mẫu",
     shortLabel: "Phòng bán hàng & trưng bày",
     areaM2: 60,
-    xPct: 40,
-    yPct: 80.5,
-    wPct: 19.5,
-    hPct: 18,
+    xPct: 39.3,
+    yPct: 72.0,
+    wPct: 19.8,
+    hPct: 19.5,
     elevationPx: 26,
     props3D: ["👕 Kệ trưng bày POLOMIMIN & MAN PJ", "🤝 Bàn tiếp khách sỉ & OEM", "💬 Tư vấn viên Vy AI"],
     capacity: "Showroom tiếp đối tác sỉ, kiểm chất vải & lên đơn theo Ri",
@@ -251,10 +251,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     title: "Khu vực Giao Hàng Gia Công & Xuất Kho",
     shortLabel: "Khu giao hàng gia công",
     areaM2: 100,
-    xPct: 60,
-    yPct: 77,
-    wPct: 39,
-    hPct: 21.5,
+    xPct: 59.5,
+    yPct: 72.0,
+    wPct: 39.2,
+    hPct: 19.5,
     elevationPx: 20,
     props3D: ["🚚 Cổng giao nhận xưởng gia công", "🧾 Đối soát phiếu xuất & công nợ", "💰 Kế toán Hà duyệt chi"],
     capacity: "Giao nhận bán thành phẩm gia công & xuất đơn hàng sỉ",
@@ -579,36 +579,30 @@ export function VirtualOffice1000m2({
           </div>
 
           <div
-            className={`relative rounded-2xl border border-emerald-500/25 bg-[radial-gradient(circle_at_center,rgba(16,185,129,0.16),rgba(2,18,14,0.96))] overflow-hidden flex items-center justify-center p-2 sm:p-4 ${
-              isFullscreen ? "h-[78vh] min-h-[600px]" : "h-[540px] sm:h-[660px] lg:h-[740px]"
+            className={`relative rounded-2xl border border-emerald-500/25 bg-[#090d0c] overflow-hidden flex items-center justify-center p-2 sm:p-3 ${
+              isFullscreen ? "h-[78vh] min-h-[600px]" : "h-[520px] sm:h-[640px] lg:h-[720px]"
             }`}
-            style={{ perspective: "1350px" }}
+            style={{ perspective: "1400px" }}
           >
-            {/* L-shaped / Stepped 1000m2 Floorplate matching company CAD */}
+            {/* Photorealistic 3D Cutaway Render 1000m2 (1601x982) + 9 Interactive Live Hotspots */}
             <div
-              className="relative w-[98%] max-w-[1160px] aspect-[100/86] max-h-full transition-transform duration-500 ease-out"
+              className="relative w-full max-w-[1180px] aspect-[1601/982] max-h-full rounded-xl overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.85)] transition-transform duration-500 ease-out"
               style={{
                 transformStyle: "preserve-3d",
                 transform: `scale(${zoom}) rotateX(${tiltX}deg) rotateZ(${rotateZ}deg)`,
               }}
             >
-              {/* Base Epoxy Green Floor (L-shape cut out at top-right like CAD) */}
-              <div
-                aria-hidden
-                className="absolute inset-0 rounded-xl shadow-[0_32px_90px_rgba(0,0,0,0.8)]"
-                style={{
-                  clipPath: "polygon(0 0, 70% 0, 70% 36%, 100% 36%, 100% 100%, 0 100%)",
-                  backgroundColor: "#148f44",
-                  backgroundImage:
-                    "linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)",
-                  backgroundSize: "4% 5%",
-                }}
+              <img
+                src="/company/vr-factory/mo-hinh-3d-1000m2-render.jpg"
+                alt="Mô hình thực tế ảo 3D nhà xưởng 1.000m² POLOMIMIN & MAN PJ"
+                className="w-full h-full object-contain select-none pointer-events-none"
               />
 
-              {/* 9 EXACT BLUEPRINT ZONES */}
+              {/* 9 INTERACTIVE HOTSPOT OVERLAYS */}
               {VR_ZONES_1000M2.map((zone) => {
                 const node = nodes.find((n) => n.persona.agent_id === zone.agentId);
                 const isActive = activeZoneId === zone.id;
+                const staffList = staffByZone[zone.id] || [];
                 return (
                   <button
                     key={zone.id}
@@ -622,183 +616,33 @@ export function VirtualOffice1000m2({
                       top: `${zone.yPct}%`,
                       width: `${zone.wPct}%`,
                       height: `${zone.hPct}%`,
-                      transform:
-                        tiltX === 0 && rotateZ === 0
-                          ? "translateZ(0px)"
-                          : isActive
-                            ? `translateZ(${zone.elevationPx + 14}px)`
-                            : `translateZ(${zone.elevationPx}px)`,
-                      transformStyle: "preserve-3d",
                     }}
-                    className={`absolute rounded-lg border-2 bg-[#169648]/95 p-1.5 text-left transition-all duration-300 cursor-pointer overflow-hidden flex flex-col justify-between ${
+                    title={`Bấm để vào & chat trực tiếp với ${zone.title}`}
+                    className={`group absolute rounded-lg transition-all duration-300 cursor-pointer flex flex-col justify-end p-1 sm:p-1.5 text-left ${
                       isActive
-                        ? "border-white shadow-[0_0_28px_rgba(250,204,21,0.75)] ring-2 ring-amber-300 z-20"
-                        : "border-slate-900/75 hover:border-amber-300 z-10"
+                        ? "border-2 border-amber-300 bg-emerald-400/10 shadow-[inset_0_0_24px_rgba(250,204,21,0.35),0_0_24px_rgba(250,204,21,0.65)] z-20"
+                        : "border border-transparent hover:border-amber-300/85 hover:bg-emerald-400/10 z-10"
                     }`}
                   >
-                    {/* Zone Top Tag */}
-                    <div className="relative z-10 flex items-center justify-between gap-1">
-                      <span className="rounded bg-slate-950/75 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black text-amber-300 truncate">
-                        {zone.shortLabel}
-                      </span>
-                      <span className="rounded bg-black/50 px-1 py-0.5 text-[8px] font-mono font-bold text-white shrink-0">
-                        {zone.areaM2}m²
-                      </span>
-                    </div>
-
-                    {/* INTERIOR ARCHITECTURAL FIXTURES (EXACT FROM BLUEPRINT) */}
-                    {zone.kind === "cutting" && (
-                      <div className="relative z-10 flex-1 grid grid-cols-2 gap-2 px-2 py-1.5 items-stretch">
-                        <div className="rounded border-2 border-amber-300 p-1 flex items-center justify-center">
-                          <div className="w-full h-full rounded-sm bg-white text-slate-900 flex flex-col items-center justify-center text-center shadow-md px-1">
-                            <span className="text-[8px] font-bold uppercase text-slate-500">Bàn cắt</span>
-                            <span className="text-[9px] sm:text-[10px] font-black text-[#0A4F3C]">POLOMIMIN</span>
-                          </div>
-                        </div>
-                        <div className="rounded border-2 border-amber-300 p-1 flex items-center justify-center">
-                          <div className="w-full h-full rounded-sm bg-white text-slate-900 flex flex-col items-center justify-center text-center shadow-md px-1">
-                            <span className="text-[8px] font-bold uppercase text-slate-500">Bàn cắt</span>
-                            <span className="text-[9px] sm:text-[10px] font-black text-slate-800">MAN PJ</span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {zone.kind === "fabric" && (
-                      <div className="relative z-10 flex-1 grid grid-cols-3 gap-1.5 px-1 py-1">
-                        {[0, 1, 2].map((col) => (
-                          <div
-                            key={col}
-                            className="rounded border-2 border-amber-300 p-0.5 flex flex-col justify-between bg-emerald-900/40"
-                          >
-                            {[0, 1, 2, 3, 4, 5].map((slot) => (
-                              <div
-                                key={slot}
-                                className="h-1.5 rounded-[1px] bg-emerald-950/75 border border-emerald-300/40"
-                              />
-                            ))}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {zone.kind === "prep" && (
-                      <div className="relative z-10 flex-1 grid grid-cols-12 gap-2 items-center px-1.5 py-0.5">
-                        <div className="col-span-4 h-full rounded border-2 border-amber-300 bg-emerald-800/40 flex items-center justify-center text-[8px] font-bold text-amber-100">
-                          Ô soạn NPL
-                        </div>
-                        <div className="col-span-8 flex flex-col justify-around h-full py-1">
-                          <div className="h-[2px] bg-amber-300 rounded" />
-                          <div className="h-[2px] bg-amber-300 rounded" />
-                        </div>
-                      </div>
-                    )}
-
-                    {zone.kind === "design" && (
-                      <div className="relative z-10 flex-1 flex flex-col justify-between py-1 px-0.5 gap-1">
-                        <div className="h-2 rounded bg-slate-950 border border-slate-600" title="Máy in sơ đồ" />
-                        <div className="grid grid-cols-3 gap-1 my-auto">
-                          {[0, 1, 2, 3, 4, 5].map((seat) => (
-                            <div
-                              key={seat}
-                              className="h-2.5 rounded-sm bg-slate-950 border border-white/60"
-                            />
-                          ))}
-                        </div>
-                        <div className="grid grid-cols-2 gap-1">
-                          <div className="h-4 rounded-sm bg-white/95" />
-                          <div className="h-4 rounded-sm bg-white/95" />
-                        </div>
-                      </div>
-                    )}
-
-                    {zone.kind === "packing" && (
-                      <div className="relative z-10 flex-1 mx-2 my-1 rounded-b border-x-2 border-b-2 border-amber-300 p-1.5 flex items-center justify-center">
-                        <div className="w-full h-full rounded border border-slate-900/70 bg-emerald-700/50 flex items-center justify-center text-[9px] font-extrabold text-white text-center">
-                          Bàn gấp xếp &amp; đóng gói Ri
-                        </div>
-                      </div>
-                    )}
-
-                    {zone.kind === "ironing" && (
-                      <div className="relative z-10 flex-1 rounded border-2 border-amber-300 p-1 grid grid-cols-4 gap-1 items-start bg-emerald-800/35">
-                        {[1, 2, 3, 4].map((idx) => (
-                          <div
-                            key={idx}
-                            className="h-5 sm:h-6 rounded-sm bg-white text-slate-900 text-[8px] font-black flex items-center justify-center shadow"
-                          >
-                            Bàn ủi {idx}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {zone.kind === "erp" && (
-                      <div className="relative z-10 flex-1 flex items-end justify-between gap-1 px-1 py-0.5">
-                        <div className="w-3 h-full rounded-sm bg-white/95" />
-                        <div className="flex-1 flex flex-col gap-1 items-end">
-                          <div className="flex gap-1 w-full">
-                            <div className="h-3 flex-1 rounded-sm bg-white/95" />
-                            <div className="h-3 flex-1 rounded-sm bg-white/95" />
-                          </div>
-                          <span className="text-[8px] font-bold text-emerald-100">MIMIN ERP</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {zone.kind === "showroom" && (
-                      <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-1">
-                        <div className="w-2/3 h-4 rounded-sm bg-white/95 shadow text-[7px] font-black text-[#0A4F3C] flex items-center justify-center">
-                          Bàn trưng bày
-                        </div>
-                      </div>
-                    )}
-
-                    {zone.kind === "outsourcing" && (
-                      <div className="relative z-10 flex-1 rounded border-2 border-amber-300 bg-emerald-800/30 flex items-center justify-center text-[9px] font-black text-amber-100">
-                        Khu giao nhận hàng gia công
-                      </div>
-                    )}
-
-                    {/* Nhân sự đang làm việc + AI Agent Quản lý vận hành */}
-                    <div className="relative z-10 flex items-center justify-between gap-1 pt-0.5 border-t border-black/25 mt-0.5">
-                      {/* Cụm nhân sự đang làm việc trong khu */}
-                      <div className="flex items-center gap-1 min-w-0">
-                        <div className="flex -space-x-1.5 shrink-0">
-                          {(staffByZone[zone.id] || []).slice(0, 3).map((st) => (
-                            <span
-                              key={st.id}
-                              title={`${st.name} · ${st.role} (Đang làm việc)`}
-                              className="relative inline-flex w-4 h-4 rounded-full bg-slate-900 border border-amber-300 items-center justify-center text-[7px] font-black text-amber-200 overflow-hidden"
-                            >
-                              {st.avatar ? (
-                                <img src={st.avatar} alt={st.name} className="w-full h-full object-cover" />
-                              ) : (
-                                st.name.trim().slice(0, 1).toUpperCase()
-                              )}
-                              <span className="absolute -bottom-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-lime-400 animate-pulse" />
-                            </span>
-                          ))}
-                        </div>
-                        <span className="text-[8px] font-bold text-amber-100 truncate">
-                          {(staffByZone[zone.id] || []).length} NS
+                    {/* Live status pill at bottom of each 3D room (does not cover the 3D render!) */}
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="inline-flex items-center gap-1 rounded-full bg-slate-950/85 backdrop-blur-xs border border-amber-300/60 px-1.5 py-0.5 shadow-md">
+                        <span className="w-1.5 h-1.5 rounded-full bg-lime-400 animate-pulse shrink-0" />
+                        <span className="text-[8px] sm:text-[9px] font-extrabold text-amber-200 whitespace-nowrap">
+                          {staffList.length} NS
                         </span>
                       </div>
 
-                      {/* AI Agent Quản lý vận hành */}
                       {node && (
-                        <div
-                          className="flex items-center gap-1 rounded-full bg-slate-950/80 border border-emerald-400/60 px-1.5 py-0.5 shrink-0 max-w-[65%]"
-                          title={`Người vận hành quản lý (AI Agent): ${node.persona.name}`}
-                        >
+                        <div className="inline-flex items-center gap-1 rounded-full bg-slate-950/90 backdrop-blur-xs border border-emerald-400/70 px-1.5 py-0.5 shadow-md max-w-[70%]">
                           {node.persona.avatar && (
                             <img
                               src={node.persona.avatar}
                               alt={node.persona.name}
-                              className="w-3.5 h-3.5 rounded-full object-cover border border-emerald-300 shrink-0"
+                              className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full object-cover border border-emerald-300 shrink-0"
                             />
                           )}
-                          <span className="text-[8px] font-extrabold text-emerald-200 truncate">
+                          <span className="text-[8px] sm:text-[9px] font-black text-emerald-200 truncate">
                             QL: {node.persona.name.split(" ")[0]}
                           </span>
                         </div>
