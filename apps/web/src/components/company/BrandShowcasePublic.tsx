@@ -1457,6 +1457,11 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
                       Cung ứng cho {partner.brands}
                     </span>
+                    {partner.agtekUrl && (
+                      <span className="rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-[10px] font-bold text-teal-800">
+                        Hội viên AGTEK TP.HCM
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-sm sm:text-base font-black text-slate-900 pt-1">
                     {partner.name}
@@ -1485,6 +1490,18 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                       <MessageCircle className="w-3.5 h-3.5" />
                       <span>Fanpage Facebook</span>
                       <ExternalLink className="w-3 h-3 opacity-80" />
+                    </a>
+                  )}
+                  {partner.agtekUrl && (
+                    <a
+                      href={partner.agtekUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 px-3 py-2 text-xs font-bold transition"
+                    >
+                      <Award className="w-3.5 h-3.5 text-teal-700" />
+                      <span>Tin AGTEK</span>
+                      <ExternalLink className="w-3 h-3 opacity-60" />
                     </a>
                   )}
                   <a
@@ -1568,6 +1585,19 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                         </span>
                       )}
                     </span>
+                  </div>
+                )}
+                {partner.highlights && partner.highlights.length > 0 && (
+                  <div className="flex items-start gap-2 rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3 py-2 text-slate-700 md:col-span-2">
+                    <Award className="w-3.5 h-3.5 text-[#0A4F3C] shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="font-bold text-slate-900">Uy tín Hiệp hội & Hoạt động nổi bật (AGTEK):</div>
+                      <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-700">
+                        {partner.highlights.map((h) => (
+                          <li key={h}>{h}</li>
+                        ))}
+                      </ul>
+                    </div>
                   </div>
                 )}
               </div>

@@ -13,6 +13,8 @@ export interface SupplyChainPartner {
   scope: string;
   website: string;
   facebookUrl?: string;
+  agtekUrl?: string;
+  highlights?: string[];
   masothueUrl: string;
 }
 
@@ -35,6 +37,13 @@ export const SUPPLY_CHAIN_PARTNERS: SupplyChainPartner[] = [
       "Hoàn thiện sản phẩm dệt (sợi, dệt, nhuộm, định hình vải cá sấu Poly, Cotton, TC, borip, vải thun thể thao đạt chuẩn màu PTN & kiểm định chất lượng)",
     website: "https://detnhuomtanduckhanh.com/",
     facebookUrl: "https://www.facebook.com/VaithunDucKhanh/",
+    agtekUrl:
+      "https://agtek.org.vn/ContentDetail/Hoat-Dong-Hoi-Vien/0-43134/tin-hoat-dong-hiep-hoi-den-tham-va-lam-viec-tai-cong-ty-det-nhuom-tan-duc-khanh",
+    highlights: [
+      "Hội viên chính thức Hội Dệt May Thêu Đan TP.HCM (AGTEK)",
+      "Được Ban lãnh đạo Hiệp hội AGTEK thăm & làm việc kết nối chuỗi cung ứng ngành dệt may",
+      "Nhà tài trợ Bạc đồng hành cùng chương trình Đêm hội Doanh nhân Dệt may AGTEK",
+    ],
     masothueUrl: "https://masothue.com/1101744462-cong-ty-tnhh-det-nhuom-tan-duc-khanh",
   },
 ];
