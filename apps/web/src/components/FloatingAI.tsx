@@ -5,13 +5,14 @@ import { useRouter, usePathname } from "next/navigation";
 import {
   MessageSquare, X, Send, Sparkles, Loader2,
   Minimize2, Maximize2, Warehouse, ArrowUpRight, Trash2,
-  ImagePlus, CheckCircle2, ExternalLink
+  ImagePlus, CheckCircle2, ExternalLink, FileSpreadsheet
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { AGENT_PERSONAS } from "@/lib/agent-personas";
 import { AgentCuttingOrderButtons } from "@/components/AgentCuttingOrderButtons";
 import { CameraCaptureButton } from "@/components/CameraCaptureButton";
+import { fetchFormattedDailyReport } from "@/lib/ai/format-daily-report";
 
 interface VisionParsedAction {
   action_type:
@@ -332,6 +333,35 @@ export function FloatingAI() {
       toast.error("Lỗi kết nối khi nhập liệu");
     } finally {
       setExecutingMsgId(null);
+    }
+  };
+
+  const handleSendDailyReport = async () => {
+    if (isLoading) return;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `user-${Date.now()}`,
+        role: "user",
+        content: "Gửi bảng báo cáo tổng hợp hôm nay của tất cả bộ phận",
+        timestamp: Date.now(),
+      },
+    ]);
+    setIsLoading(true);
+    try {
+      const report = await fetchFormattedDailyReport();
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ai-report-${Date.now()}`,
+          role: "assistant",
+          content: report.text,
+          agent: { id: "mavis", name: "Mavis (Báo cáo ngày)", provider: "erp", model: "daily-report" },
+          timestamp: Date.now(),
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -789,6 +819,18 @@ export function FloatingAI() {
                   disabled={isLoading}
                   onCapture={(dataUrl) => setAttachedImage(dataUrl)}
                 />
+                {theme.agentId === "mavis" && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => void handleSendDailyReport()}
+                    title="Mavis gửi bảng báo cáo tổng hợp 6 bộ phận & Thu Chi"
+                    className="h-11 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 shrink-0 transition cursor-pointer disabled:opacity-40"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span className="hidden sm:inline">Báo cáo</span>
+                  </button>
+                )}
                 <input
                   ref={inputRef}
                   type="text"

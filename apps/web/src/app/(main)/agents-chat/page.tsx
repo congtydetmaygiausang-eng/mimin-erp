@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Send, Bot, User, Sparkles, MessageSquare, ArrowLeft, CheckCircle2, Trash2, Volume2, VolumeX, Settings2, ImagePlus, X, ExternalLink, Loader2 } from "lucide-react";
+import { Send, Bot, User, Sparkles, MessageSquare, ArrowLeft, CheckCircle2, Trash2, Volume2, VolumeX, Settings2, ImagePlus, X, ExternalLink, Loader2, FileSpreadsheet } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AGENT_PERSONAS, AgentPersona, getDefaultAgentIdForRole } from "@/lib/agent-personas";
 import { useSession } from "@/components/session-provider";
 import { AgentCuttingOrderButtons, AgentStagesHeaderBar } from "@/components/AgentCuttingOrderButtons";
 import { CameraCaptureButton } from "@/components/CameraCaptureButton";
+import { fetchFormattedDailyReport } from "@/lib/ai/format-daily-report";
 import { speakWithConfig, loadTtsConfig, saveTtsConfig } from "@/lib/tts-config";
 
 interface VisionParsedAction {
@@ -378,6 +379,41 @@ export default function AgentsChatPage() {
       /* ignore */
     } finally {
       setExecutingId(null);
+    }
+  };
+
+  const handleSendDailyReport = async () => {
+    if (loading) return;
+    const now = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    setMessages((prev) => ({
+      ...prev,
+      [selectedAgent.agent_id]: [
+        ...(prev[selectedAgent.agent_id] || []),
+        {
+          id: Date.now().toString(),
+          sender: "user",
+          text: "Gửi bảng báo cáo tổng hợp hôm nay của tất cả bộ phận",
+          timestamp: now,
+        },
+      ],
+    }));
+    setLoading(true);
+    try {
+      const report = await fetchFormattedDailyReport();
+      setMessages((prev) => ({
+        ...prev,
+        [selectedAgent.agent_id]: [
+          ...(prev[selectedAgent.agent_id] || []),
+          {
+            id: (Date.now() + 1).toString(),
+            sender: "agent",
+            text: report.text,
+            timestamp: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
+          },
+        ],
+      }));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -806,6 +842,18 @@ export default function AgentsChatPage() {
               disabled={loading}
               onCapture={(dataUrl) => setAttachedImage(dataUrl)}
             />
+            {selectedAgent.agent_id === "mavis" && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleSendDailyReport()}
+                title="Mavis tổng hợp & gửi bảng báo cáo 6 bộ phận + Thu Chi"
+                className="px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shrink-0 transition cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span className="hidden sm:inline">Gửi báo cáo</span>
+              </button>
+            )}
             <input
               type="text"
               value={input}
