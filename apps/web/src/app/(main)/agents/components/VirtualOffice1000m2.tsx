@@ -33,6 +33,8 @@ interface VrZoneSpec {
   glow: string;
   props3D: string[];
   capacity: string;
+  realPhoto: string;
+  photoPos: string;
 }
 
 // Tổng diện tích chính xác: 120 + 340 + 260 + 90 + 110 + 80 = 1.000 m² (40m x 25m)
@@ -48,10 +50,12 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     wPct: 28,
     hPct: 42,
     elevationPx: 26,
-    accent: "from-emerald-500/35 to-teal-900/80 border-emerald-400/70",
-    glow: "shadow-[0_0_32px_rgba(16,185,129,0.45)]",
+    accent: "from-emerald-500/35 to-teal-900/80 border-emerald-300/80",
+    glow: "shadow-[0_0_32px_rgba(16,185,129,0.55)]",
     props3D: ["🖥️ Bàn chỉ huy 3 màn hình", "📡 Hub Live Sync", "📋 Bảng 10 bước"],
     capacity: "1 Giám đốc · 1 Điều phối AI",
+    realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
+    photoPos: "center center",
   },
   {
     agentId: "minh",
@@ -64,10 +68,12 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     wPct: 42,
     hPct: 58,
     elevationPx: 20,
-    accent: "from-cyan-500/30 to-slate-900/85 border-cyan-400/70",
-    glow: "shadow-[0_0_32px_rgba(34,211,238,0.4)]",
+    accent: "from-cyan-500/30 to-slate-900/80 border-amber-300/80",
+    glow: "shadow-[0_0_32px_rgba(250,204,21,0.45)]",
     props3D: ["✂️ Bàn cắt 12m", "🧵 4 Chuyền may", "🔍 Bàn QC & Ủi hơi"],
     capacity: "28 Thợ may · 4 Tổ trưởng",
+    realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
+    photoPos: "left center",
   },
   {
     agentId: "lan",
@@ -80,10 +86,12 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     wPct: 22,
     hPct: 58,
     elevationPx: 28,
-    accent: "from-teal-500/30 to-emerald-950/85 border-teal-400/70",
-    glow: "shadow-[0_0_32px_rgba(20,184,166,0.4)]",
+    accent: "from-teal-500/30 to-emerald-950/85 border-teal-300/80",
+    glow: "shadow-[0_0_32px_rgba(20,184,166,0.5)]",
     props3D: ["🧶 6 Kệ vải cuộn", "📦 Khu đóng gói Ri", "🏷️ Trạm xuất hàng"],
     capacity: "Sức chứa 18.000 SP & 450 cây vải",
+    realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
+    photoPos: "right center",
   },
   {
     agentId: "ha",
@@ -96,10 +104,12 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     wPct: 28,
     hPct: 46,
     elevationPx: 22,
-    accent: "from-amber-500/25 to-emerald-950/85 border-amber-400/65",
-    glow: "shadow-[0_0_28px_rgba(251,191,36,0.35)]",
+    accent: "from-amber-500/25 to-emerald-950/85 border-amber-400/75",
+    glow: "shadow-[0_0_28px_rgba(251,191,36,0.4)]",
     props3D: ["💰 Quầy công nợ", "🧾 Máy in VAT", "🧮 Sổ lương khoán"],
     capacity: "2 Kế toán · Kiểm soát thu/chi",
+    realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
+    photoPos: "left center",
   },
   {
     agentId: "vy",
@@ -112,10 +122,12 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     wPct: 36,
     hPct: 30,
     elevationPx: 24,
-    accent: "from-emerald-400/30 to-teal-950/85 border-emerald-300/70",
-    glow: "shadow-[0_0_28px_rgba(52,211,153,0.4)]",
+    accent: "from-emerald-400/30 to-teal-950/85 border-emerald-300/80",
+    glow: "shadow-[0_0_28px_rgba(52,211,153,0.45)]",
     props3D: ["👕 Giá treo mẫu sỉ", "🤝 Bàn tiếp đại lý", "📸 Studio chụp mẫu"],
     capacity: "Showroom trưng bày & Chốt đơn sỉ",
+    realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
+    photoPos: "center center",
   },
   {
     agentId: "mimin_help",
@@ -128,10 +140,12 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     wPct: 28,
     hPct: 30,
     elevationPx: 24,
-    accent: "from-indigo-500/30 to-slate-900/85 border-indigo-400/65",
-    glow: "shadow-[0_0_28px_rgba(129,140,248,0.4)]",
+    accent: "from-indigo-500/30 to-slate-900/85 border-indigo-400/75",
+    glow: "shadow-[0_0_28px_rgba(129,140,248,0.45)]",
     props3D: ["📊 Server BI", "📐 Bàn định mức vải", "⚡ Màn hình cảnh báo"],
     capacity: "Phân tích hao hụt & Tối ưu chi phí",
+    realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
+    photoPos: "right center",
   },
 ];
 
@@ -152,6 +166,7 @@ export function VirtualOffice1000m2({
   const [rotateZ, setRotateZ] = useState(-24);
   const [zoom, setZoom] = useState(1);
   const [autoTour, setAutoTour] = useState(false);
+  const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
 
   const activeAgentId = selectedId || "mavis";
   const activeZone =
@@ -305,17 +320,26 @@ export function VirtualOffice1000m2({
             className="relative h-[420px] sm:h-[480px] rounded-2xl border border-emerald-500/25 bg-[radial-gradient(circle_at_center,rgba(16,185,129,0.14),rgba(2,18,14,0.96))] overflow-hidden flex items-center justify-center"
             style={{ perspective: "1200px" }}
           >
-            {/* 40m x 25m 3D Floorplate */}
+            {/* 40m x 25m 3D Floorplate — Sàn Epoxy xanh lá & vạch vàng an toàn chuẩn xưởng POLOMIMIN */}
             <div
-              className="relative w-[92%] max-w-[740px] aspect-[40/25] rounded-xl border-2 border-emerald-400/50 bg-[#04231B]/95 shadow-[0_30px_80px_rgba(0,0,0,0.75)] transition-transform duration-500 ease-out"
+              className="relative w-[92%] max-w-[740px] aspect-[40/25] rounded-xl border-2 border-amber-400/80 bg-[#0d6e41] shadow-[0_30px_80px_rgba(0,0,0,0.75)] transition-transform duration-500 ease-out"
               style={{
                 transformStyle: "preserve-3d",
                 transform: `scale(${zoom}) rotateX(${tiltX}deg) rotateZ(${rotateZ}deg)`,
                 backgroundImage:
-                  "linear-gradient(to right, rgba(16,185,129,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(16,185,129,0.12) 1px, transparent 1px)",
+                  "linear-gradient(to right, rgba(250,204,21,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(250,204,21,0.18) 1px, transparent 1px)",
                 backgroundSize: "5% 8%",
               }}
             >
+              {/* Lối đi vạch vàng an toàn giữa xưởng */}
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-[3%] top-[63%] h-[2px] bg-amber-300/80 shadow-[0_0_8px_rgba(250,204,21,0.7)]"
+              />
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-[4%] left-[30.5%] w-[2px] bg-amber-300/80 shadow-[0_0_8px_rgba(250,204,21,0.7)]"
+              />
               {/* Dimension labels */}
               <div className="absolute -top-6 left-1/2 -translate-x-1/2 text-[10px] font-mono font-bold text-emerald-300 bg-black/50 px-2 py-0.5 rounded">
                 ← 40m Chiều ngang →
@@ -343,11 +367,17 @@ export function VirtualOffice1000m2({
                         : `translateZ(${zone.elevationPx}px)`,
                       transformStyle: "preserve-3d",
                     }}
-                    className={`absolute rounded-xl border bg-gradient-to-br p-2 text-left transition-all duration-300 cursor-pointer flex flex-col justify-between ${
+                    className={`absolute rounded-xl border bg-gradient-to-br p-2 text-left transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden ${
                       zone.accent
-                    } ${isActive ? `${zone.glow} ring-2 ring-white` : "opacity-90 hover:opacity-100"}`}
+                    } ${isActive ? `${zone.glow} ring-2 ring-white` : "opacity-92 hover:opacity-100"}`}
                   >
-                    <div className="flex items-start justify-between gap-1">
+                    <img
+                      src={zone.realPhoto}
+                      alt={zone.title}
+                      style={{ objectPosition: zone.photoPos }}
+                      className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-25 mix-blend-luminosity"
+                    />
+                    <div className="relative z-10 flex items-start justify-between gap-1">
                       <span className="rounded bg-black/45 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-emerald-200">
                         {zone.zoneCode} · {zone.areaM2}m²
                       </span>
@@ -433,6 +463,50 @@ export function VirtualOffice1000m2({
                   </div>
                 </div>
 
+                {/* ẢNH THỰC TẾ XƯỞNG 1.000M² */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-200/90">
+                    <span>Ảnh thực tế xưởng POLOMIMIN · MAN PJ (1.000m²):</span>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewPhoto(activeZone.realPhoto)}
+                      className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                    >
+                      Phóng to ↗
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewPhoto("/company/vr-factory/xuong-cat-kho-1000m2.jpg")}
+                      className="group relative h-20 rounded-xl overflow-hidden border border-white/20 hover:border-amber-300 transition cursor-pointer"
+                    >
+                      <img
+                        src="/company/vr-factory/xuong-cat-kho-1000m2.jpg"
+                        alt="Khu vực cắt vải & Kho thành phẩm POLOMIMIN"
+                        className="w-full h-full object-cover group-hover:scale-105 transition"
+                      />
+                      <span className="absolute inset-x-0 bottom-0 bg-black/65 px-1.5 py-0.5 text-[9px] font-bold text-white truncate">
+                        Khu Cắt &amp; Kho 1.000m²
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewPhoto("/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg")}
+                      className="group relative h-20 rounded-xl overflow-hidden border border-white/20 hover:border-amber-300 transition cursor-pointer"
+                    >
+                      <img
+                        src="/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg"
+                        alt="Khu vực Ủi & Hoàn thiện POLOMIMIN"
+                        className="w-full h-full object-cover group-hover:scale-105 transition"
+                      />
+                      <span className="absolute inset-x-0 bottom-0 bg-black/65 px-1.5 py-0.5 text-[9px] font-bold text-white truncate">
+                        Khu Ủi &amp; Hoàn thiện
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-bold text-emerald-200/90">
                     Trang thiết bị trong khu {activeZone.areaM2}m²:
@@ -472,6 +546,19 @@ export function VirtualOffice1000m2({
           )}
         </div>
       </div>
+      {/* LIGHTBOX PHÓNG TO ẢNH XƯỞNG 1.000M² */}
+      {previewPhoto && (
+        <div
+          onClick={() => setPreviewPhoto(null)}
+          className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 cursor-zoom-out"
+        >
+          <img
+            src={previewPhoto}
+            alt="Ảnh thực tế nhà xưởng 1.000m² POLOMIMIN & MAN PJ"
+            className="max-w-full max-h-[90vh] rounded-2xl border-2 border-emerald-400/60 shadow-2xl object-contain"
+          />
+        </div>
+      )}
     </div>
   );
 }
