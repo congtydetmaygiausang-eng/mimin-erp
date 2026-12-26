@@ -19,6 +19,7 @@ import { USERS } from "@/lib/users";
 import { useSession } from "@/components/session-provider";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
+import { FactoryWalkthrough3DGame } from "./FactoryWalkthrough3DGame";
 
 interface StationSpec {
   id: string;
@@ -177,7 +178,7 @@ export function VrKhauUiGiaoHang({
   const { phanCong } = usePhanCong();
 
   const [activeStationId, setActiveStationId] = useState<string>("ban-ui-hoi");
-  const [viewMedia, setViewMedia] = useState<"vr3d" | "video">("vr3d");
+  const [viewMedia, setViewMedia] = useState<"game3d" | "vr3d" | "video">("game3d");
   const [stationMessages, setStationMessages] = useState<
     Record<string, Array<{ role: "user" | "assistant"; content: string }>>
   >({});
@@ -333,18 +334,29 @@ export function VrKhauUiGiaoHang({
           </span>
         </div>
 
-        <div className="inline-flex rounded-lg bg-black/50 border border-white/15 p-0.5 text-[11px] font-bold">
+        <div className="inline-flex flex-wrap rounded-lg bg-black/50 border border-white/15 p-0.5 text-[11px] font-bold">
+          <button
+            type="button"
+            onClick={() => setViewMedia("game3d")}
+            className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition cursor-pointer ${
+              viewMedia === "game3d"
+                ? "bg-emerald-500 text-slate-950"
+                : "text-slate-300 hover:text-white"
+            }`}
+          >
+            🎮 Đi bộ 3D như Game
+          </button>
           <button
             type="button"
             onClick={() => setViewMedia("vr3d")}
             className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition cursor-pointer ${
               viewMedia === "vr3d"
-                ? "bg-emerald-500 text-slate-950"
+                ? "bg-cyan-400 text-slate-950"
                 : "text-slate-300 hover:text-white"
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Mô hình 3D Tương tác (5 Trạm)
+            Góc nhìn trên cao (5 Trạm)
           </button>
           <button
             type="button"
@@ -363,8 +375,13 @@ export function VrKhauUiGiaoHang({
 
       {/* MAIN GRID: 9 COLS STAGE + 3 COLS DIRECT CHAT & STAFF */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        <div className="xl:col-span-9 rounded-2xl border border-emerald-400/30 bg-[#070d0b] overflow-hidden flex items-center justify-center p-2 sm:p-3 min-h-[540px] lg:min-h-[680px]">
-          {viewMedia === "video" ? (
+        <div className="xl:col-span-9 rounded-2xl border border-emerald-400/30 bg-[#070d0b] overflow-hidden flex items-center justify-center p-2 sm:p-3 min-h-[560px] lg:min-h-[680px]">
+          {viewMedia === "game3d" ? (
+            <FactoryWalkthrough3DGame
+              activeStationId={activeStationId}
+              onSelectStation={(id) => setActiveStationId(id)}
+            />
+          ) : viewMedia === "video" ? (
             <div className="w-full flex flex-col items-center gap-2">
               <video
                 src="/company/vr-factory/khau-ui-giao-hang-thuc-te.mp4"
