@@ -60,6 +60,7 @@ interface Props {
   onTransferStageClick?: (lc: LenhCat) => void;
   onTransferBlockedClick?: (lc: LenhCat, blocker: StageTransferBlocker) => void;
   onRevertForwardClick?: (lc: LenhCat) => void;
+  onResetToUnreceivedClick?: (lc: LenhCat) => void;
   extraActionLabel?: string;
   onExtraActionClick?: (lc: LenhCat) => void;
   getTransferCheckPCs?: (lc: LenhCat) => any[];
@@ -86,6 +87,7 @@ export function StageWorkList({
   onTransferStageClick,
   onTransferBlockedClick,
   onRevertForwardClick,
+  onResetToUnreceivedClick,
   extraActionLabel,
   onExtraActionClick,
   getTransferCheckPCs,
@@ -814,6 +816,7 @@ export function StageWorkList({
             onTransferStageClick={onTransferStageClick}
             onTransferBlockedClick={(lc, blocker) => { void handleDefaultBlockedTransfer(lc, blocker); }}
             onRevertForwardClick={onRevertForwardClick}
+            onResetToUnreceivedClick={onResetToUnreceivedClick}
             extraActionLabel={extraActionLabel}
             onExtraActionClick={onExtraActionClick}
             getTransferCheckPCs={getTransferCheckPCs}

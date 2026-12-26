@@ -12,6 +12,7 @@ import {
 import { LenhCatCommentPanel } from "./LenhCatCommentPanel";
 import { useLenhCatComments } from "@/lib/use-lenh-cat-comments";
 import { canRevertForwardToLenhCat, hasLenhCatDeductedStock } from "@/lib/lenh-cat-stock-sync";
+import { canResetToCatToUnreceived } from "@/lib/to-cat-logic";
 import { RowActionMenu, type RowActionMenuItem } from "./RowActionMenu";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import type { LenhCat, MauVai, CongDoanItem, TrangThaiCongDoan, TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
@@ -86,6 +87,7 @@ interface Props {
   onTransferStageClick?: (lc: LenhCat) => void;
   onTransferBlockedClick?: (lc: LenhCat, blocker: StageTransferBlocker) => void;
   onRevertForwardClick?: (lc: LenhCat) => void;
+  onResetToUnreceivedClick?: (lc: LenhCat) => void;
   onDeductStockClick?: (lc: LenhCat) => void;
   onRefundStockClick?: (lc: LenhCat) => void;
   extraActionLabel?: string;
@@ -425,6 +427,7 @@ export function LenhCatListView({
   onTransferStageClick,
   onTransferBlockedClick,
   onRevertForwardClick,
+  onResetToUnreceivedClick,
   onDeductStockClick,
   onRefundStockClick,
   extraActionLabel,
@@ -502,6 +505,15 @@ export function LenhCatListView({
           onClick: () => onRefundStockClick(lc),
         });
       }
+    }
+    if (onResetToUnreceivedClick && stage === "cat" && canResetToCatToUnreceived(lc)) {
+      items.push({
+        key: "reset-unreceived",
+        label: "Về Chưa nhận việc",
+        icon: <RotateCcw className="w-3.5 h-3.5 text-sky-700" />,
+        variant: "warning",
+        onClick: () => onResetToUnreceivedClick(lc),
+      });
     }
     if (onRevertForwardClick && canRevertForwardToLenhCat(lc).ok) {
       items.push({

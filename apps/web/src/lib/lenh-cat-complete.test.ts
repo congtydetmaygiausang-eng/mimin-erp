@@ -493,16 +493,19 @@ test("8. buildReopenedOrderPatch mở lại lệnh HoanThanh về Đang làm: re
   assert.equal(reopened.dsMau[0]?.aoDuTheoSize, undefined);
 
   for (const pc of reopened.phanCong) {
-    assert.equal(pc.trangThaiCD, "dang_lam");
+    assert.equal(pc.trangThaiCD, "cho_giao");
     assert.equal(pc.soLuongHoanThanh, 0);
     assert.equal(pc.soLuongLoi, 0);
+    assert.equal(pc.ngayNhanViec, undefined);
     assert.equal(pc.ngayHoanThanh, undefined);
-    assert.equal(sanSangChoCongDoan(reopened, pc), true);
-    assert.equal(isOrderStageEligible(reopened, [pc]), true);
     assert.equal(isOrderStageCompleted(reopened, [pc]), false);
-    assert.equal(resolveEffectiveStageStatus(reopened, pc), "dang_lam");
+    assert.equal(resolveEffectiveStageStatus(reopened, pc), "cho_giao");
   }
-  const reopenedCat = reopened.phanCong.find((p) => p.id === "cat");
+  const reopenedCat = reopened.phanCong.find((p) => p.id === "cat")!;
+  assert.equal(sanSangChoCongDoan(reopened, reopenedCat), true);
+  assert.equal(isOrderStageEligible(reopened, [reopenedCat]), true);
+  const reopenedIn = reopened.phanCong.find((p) => p.id === "in")!;
+  assert.equal(sanSangChoCongDoan(reopened, reopenedIn), false);
   assert.deepEqual(reopenedCat?.catChiTiet, {
     nhanLieu: "cho_lam",
     traiVai: "cho_lam",
