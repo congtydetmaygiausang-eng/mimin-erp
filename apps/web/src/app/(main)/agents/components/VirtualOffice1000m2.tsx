@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import type { Agent3DNode } from "./Agent3DStage";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
+import { USERS } from "@/lib/users";
+import { useSession } from "@/components/session-provider";
 
 interface VrZoneSpec {
   id: string;
@@ -284,47 +286,105 @@ export function VirtualOffice1000m2({
   onOpenConfig: (id: string) => void;
 }) {
   const { list: dsNhanSu } = useNhanSu();
+  const { user: currentUser } = useSession();
   const [tiltX, setTiltX] = useState(0);
   const [rotateZ, setRotateZ] = useState(0);
   const [zoom, setZoom] = useState(1);
 
-  // Phân bổ nhân sự thực tế từ useNhanSu() vào đúng 9 khu vực đang làm việc
+  // Chuẩn hoá 1 nhân sự = 1 tài khoản user (ghép useNhanSu + USERS theo maNV/email)
   const staffByZone = useMemo(() => {
     const activeStaff = (dsNhanSu || []).filter(
       (nv) => !/nghỉ|nghi|tạm ngưng/i.test(String(nv.trangThai || ""))
     );
-    const map: Record<
-      string,
-      Array<{ id: string; name: string; role: string; avatar?: string; isReal: boolean }>
-    > = {};
 
+    const unifiedUsers: Array<{
+      id: string;
+      maNV: string;
+      name: string;
+      username: string;
+      email: string;
+      role: string;
+      searchText: string;
+      avatar?: string;
+      isOnline: boolean;
+    }> = [];
+
+    const seenMa = new Set<string>();
+
+    for (const nv of activeStaff) {
+      const maKey = String(nv.maNV || "").trim().toUpperCase();
+      if (maKey) seenMa.add(maKey);
+      const matchedAcc = USERS.find(
+        (u) =>
+          (maKey && u.maNV.toUpperCase() === maKey) ||
+          (nv.email && u.email.toLowerCase() === nv.email.toLowerCase()) ||
+          (nv.taiKhoan && u.id.toLowerCase() === nv.taiKhoan.toLowerCase())
+      );
+      const email = nv.email || matchedAcc?.email || `${(nv.maNV || "user").toLowerCase()}@mimin.vn`;
+      const username = matchedAcc?.id || nv.taiKhoan || email.split("@")[0] || nv.maNV;
+      const isOnline = Boolean(
+        currentUser &&
+          ((currentUser.maNV && currentUser.maNV.toUpperCase() === maKey) ||
+            (currentUser.email && currentUser.email.toLowerCase() === email.toLowerCase()) ||
+            (currentUser.id && currentUser.id === matchedAcc?.id))
+      );
+      unifiedUsers.push({
+        id: nv.maNV || username,
+        maNV: nv.maNV || matchedAcc?.maNV || "",
+        name: nv.hoTen || matchedAcc?.name || username,
+        username,
+        email,
+        role: nv.viTri || nv.chucVu || matchedAcc?.chucVu || nv.boPhan || "Nhân sự",
+        searchText: `${nv.boPhan || ""} ${nv.chucVu || ""} ${nv.viTri || ""} ${nv.ghiChu || ""} ${matchedAcc?.phongBan || ""} ${matchedAcc?.nhom || ""} ${matchedAcc?.module || ""}`,
+        avatar: nv.avatar,
+        isOnline,
+      });
+    }
+
+    // Bổ sung các tài khoản user thực trong USERS chưa có trong activeStaff (trừ mock)
+    for (const u of USERS) {
+      if (u.isMock) continue;
+      const maKey = String(u.maNV || "").trim().toUpperCase();
+      if (maKey && seenMa.has(maKey)) continue;
+      const isOnline = Boolean(
+        currentUser &&
+          (currentUser.id === u.id ||
+            (currentUser.email && currentUser.email.toLowerCase() === u.email.toLowerCase()))
+      );
+      unifiedUsers.push({
+        id: u.id,
+        maNV: u.maNV,
+        name: u.name,
+        username: u.id,
+        email: u.email,
+        role: u.chucVu || u.role,
+        searchText: `${u.phongBan} ${u.chucVu} ${u.nhom} ${u.module || ""} ${u.role}`,
+        isOnline,
+      });
+    }
+
+    const map: Record<string, typeof unifiedUsers> = {};
     for (const zone of VR_ZONES_1000M2) {
-      const matched = activeStaff
-        .filter((nv) => {
-          const hay = `${nv.boPhan || ""} ${nv.chucVu || ""} ${nv.viTri || ""} ${nv.ghiChu || ""}`;
-          return zone.staffMatcher.test(hay);
-        })
-        .slice(0, 6)
-        .map((nv) => ({
-          id: nv.maNV,
-          name: nv.hoTen || nv.maNV || "Nhân sự",
-          role: nv.viTri || nv.chucVu || nv.boPhan || "Nhân viên",
-          avatar: nv.avatar,
-          isReal: true,
-        }));
+      const matched = unifiedUsers
+        .filter((u) => zone.staffMatcher.test(u.searchText))
+        .slice(0, 8);
 
       map[zone.id] =
         matched.length > 0
           ? matched
           : zone.defaultRoles.map((d, i) => ({
-              id: `${zone.id}-role-${i}`,
+              id: `${zone.id}-acc-${i}`,
+              maNV: `TK-${zone.zoneCode.replace(/\s+/g, "")}-${i + 1}`,
               name: d.name,
+              username: `${zone.id.replace(/-/g, "_")}_${i + 1}`,
+              email: `${zone.id.replace(/-/g, ".")}@mimin.vn`,
               role: d.role,
-              isReal: false,
+              searchText: d.role,
+              isOnline: false,
             }));
     }
     return map;
-  }, [dsNhanSu]);
+  }, [dsNhanSu, currentUser]);
   const [autoTour, setAutoTour] = useState(false);
   const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
@@ -687,34 +747,65 @@ export function VirtualOffice1000m2({
                   </div>
                 </div>
 
-                {/* NHÂN SỰ BỘ PHẬN ĐANG LÀM VIỆC TRONG KHÂU NÀY */}
+                {/* NHÂN SỰ BỘ PHẬN (1 NHÂN SỰ = 1 TÀI KHOẢN USER) */}
                 <div className="rounded-xl bg-white/5 border border-amber-400/25 p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-amber-200">
                     <span className="flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5 text-amber-300" />
-                      Nhân sự đang làm việc ({(staffByZone[activeZone.id] || []).length} người)
+                      Tài khoản nhân sự ({(staffByZone[activeZone.id] || []).length} user)
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] text-lime-300">
-                      <span className="w-1.5 h-1.5 rounded-full bg-lime-400 animate-ping" />
-                      Đang trực ca
+                    <span className="text-[10px] text-slate-300">
+                      Bấm để giao việc
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
                     {(staffByZone[activeZone.id] || []).map((st) => (
-                      <div
+                      <button
                         key={st.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-black/35 border border-white/10 px-2 py-1 text-[10px]"
+                        type="button"
+                        onClick={() =>
+                          setChatInput(
+                            `Giao việc cho ${st.name} (@${st.username} - ${st.maNV}): `
+                          )
+                        }
+                        className="w-full flex items-center justify-between gap-2 rounded-lg bg-black/35 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-400/50 px-2 py-1.5 text-left transition cursor-pointer"
+                        title={`Tài khoản: ${st.email} · Bấm để nhắn AI giao việc cho ${st.name}`}
                       >
-                        <span className="w-4 h-4 rounded-full bg-emerald-700 text-white font-bold flex items-center justify-center overflow-hidden shrink-0">
-                          {st.avatar ? (
-                            <img src={st.avatar} alt={st.name} className="w-full h-full object-cover" />
-                          ) : (
-                            st.name.trim().slice(0, 1).toUpperCase()
-                          )}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="relative w-5 h-5 rounded-full bg-emerald-700 text-white text-[9px] font-bold flex items-center justify-center overflow-hidden shrink-0">
+                            {st.avatar ? (
+                              <img src={st.avatar} alt={st.name} className="w-full h-full object-cover" />
+                            ) : (
+                              st.name.trim().slice(0, 1).toUpperCase()
+                            )}
+                            <span
+                              className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-slate-950 ${
+                                st.isOnline ? "bg-lime-400 animate-pulse" : "bg-emerald-400"
+                              }`}
+                            />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold text-white truncate">
+                              {st.name}{" "}
+                              <span className="font-mono text-[9px] text-amber-300">
+                                @{st.username}
+                              </span>
+                            </div>
+                            <div className="text-[9px] text-slate-400 truncate">
+                              {st.role} · {st.email}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                            st.isOnline
+                              ? "bg-lime-400/20 text-lime-300 border border-lime-400/40"
+                              : "bg-white/10 text-slate-300"
+                          }`}
+                        >
+                          {st.isOnline ? "Online" : st.maNV || "User"}
                         </span>
-                        <span className="font-bold text-white">{st.name}</span>
-                        <span className="text-slate-400">· {st.role}</span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>
