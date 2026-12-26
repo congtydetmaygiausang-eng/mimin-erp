@@ -25,6 +25,18 @@ import {
 } from "lucide-react";
 import { COMPANY_INFO, SUPPLY_CHAIN_PARTNERS } from "@/lib/company-info";
 import { supabase } from "@/lib/supabase/client";
+import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
+import {
+  useBangGia,
+  enrichSanPhamListWithBangGia,
+  resolveUnitPriceByOrderChannel,
+} from "@/lib/data/bang-gia-store";
+import {
+  layTonKhoTheoSanPham,
+  layTonKhoTheoSanPhamSync,
+  type TonKhoTheoSanPham,
+} from "@/lib/data/ton-kho-theo-mau";
+import { resolveProductDisplayMedia } from "@/components/danh-muc-sp/product-media-utils";
 
 const HERO_SLIDES = [
   {
@@ -189,6 +201,11 @@ function fmtVnd(n: number) {
 }
 
 export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
+  const { dsSanPham: rawDanhMucSP } = useDanhMucSP();
+  const { layGia } = useBangGia();
+  const [tonKho, setTonKho] = useState<TonKhoTheoSanPham>(() =>
+    typeof window !== "undefined" ? layTonKhoTheoSanPhamSync() : {}
+  );
   const [slideIdx, setSlideIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
@@ -341,45 +358,32 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
     return () => clearInterval(t);
   }, [paused]);
 
-  // Fetch real products from kho_thanh_pham + official colors from lenh_cat & kho (vai)
+  // Fetch real products from Danh mục SP + Bảng giá + Kho thành phẩm + Lệnh cắt
   useEffect(() => {
-    if (activeTab !== "dat-hang-si" || wsProducts.length > 0 || !supabase) return;
+    if (activeTab !== "dat-hang-si") return;
+    let mounted = true;
     setWsLoading(true);
-    Promise.all([
-      supabase
-        .from("kho_thanh_pham")
-        .select("ma_sp, ten_sp, mau, so_luong, gia_ban_si, don_gia, hinh_anh, trang_thai")
-        .eq("trang_thai", "con")
-        .gt("so_luong", 0),
-      supabase
-        .from("lenh_cat")
-        .select("ma_sp, ds_mau, updated_at")
-        .order("updated_at", { ascending: false }),
-      supabase
-        .from("kho")
-        .select("sku, mau_sac, loai")
-        .ilike("loai", "%vải%"),
-    ]).then(([khoTpRes, lcRes, khoVaiRes]) => {
-      if (khoTpRes.error || !khoTpRes.data) {
-        setWsLoading(false);
-        return;
-      }
 
+    const catalogEnriched = enrichSanPhamListWithBangGia(rawDanhMucSP, layGia);
+
+    const buildFromCatalogAndKho = (
+      khoTpRows: Array<Record<string, unknown>>,
+      lcRows: Array<Record<string, unknown>>,
+      khoVaiRows: Array<Record<string, unknown>>,
+      liveTonKho: TonKhoTheoSanPham
+    ) => {
       const normColorKey = (s: string) =>
         s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
-      // 1. Map màu chuẩn từ Kho Vải (sku -> mau_sac, norm -> mau_sac)
       const khoVaiBySku = new Map<string, string>();
       const khoVaiCanonical = new Map<string, string>();
-      if (!khoVaiRes.error && Array.isArray(khoVaiRes.data)) {
-        for (const kv of khoVaiRes.data as Array<Record<string, unknown>>) {
-          const sku = String(kv.sku || "").trim().toUpperCase();
-          const mauSac = String(kv.mau_sac || "").trim();
-          if (mauSac) {
-            if (sku) khoVaiBySku.set(sku, mauSac);
-            const nk = normColorKey(mauSac);
-            if (!khoVaiCanonical.has(nk)) khoVaiCanonical.set(nk, mauSac);
-          }
+      for (const kv of khoVaiRows) {
+        const sku = String(kv.sku || "").trim().toUpperCase();
+        const mauSac = String(kv.mau_sac || "").trim();
+        if (mauSac) {
+          if (sku) khoVaiBySku.set(sku, mauSac);
+          const nk = normColorKey(mauSac);
+          if (!khoVaiCanonical.has(nk)) khoVaiCanonical.set(nk, mauSac);
         }
       }
 
@@ -391,64 +395,135 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
         return khoVaiCanonical.get(normColorKey(trimmed)) || trimmed;
       };
 
-      // 2. Map danh sách màu chuẩn từ Lệnh Cắt (lenh_cat.ds_mau) theo ma_sp
       const lcColorsMap = new Map<string, string[]>();
-      if (!lcRes.error && Array.isArray(lcRes.data)) {
-        for (const lc of lcRes.data as Array<Record<string, unknown>>) {
-          const codeKey = String(lc.ma_sp || "").trim().toUpperCase();
-          if (!codeKey) continue;
-          const rawDsMau = Array.isArray(lc.ds_mau) ? lc.ds_mau : [];
-          const existingList = lcColorsMap.get(codeKey) || [];
-          for (const m of rawDsMau) {
-            const rec = (typeof m === "object" && m !== null ? m : {}) as Record<string, unknown>;
-            const rawTen = typeof m === "string" ? m : String(rec.ten || rec.mau || rec.tenMau || "");
-            const maVai = String(rec.maVai || rec.skuVai || rec.maVT || "");
-            const resolved = resolveCanonicalColor(rawTen, maVai);
-            if (
-              resolved &&
-              !existingList.some((c) => normColorKey(c) === normColorKey(resolved))
-            ) {
-              existingList.push(resolved);
-            }
+      for (const lc of lcRows) {
+        const codeKey = String(lc.ma_sp || "").trim().toUpperCase();
+        if (!codeKey) continue;
+        const rawDsMau = Array.isArray(lc.ds_mau) ? lc.ds_mau : [];
+        const existingList = lcColorsMap.get(codeKey) || [];
+        for (const m of rawDsMau) {
+          const rec = (typeof m === "object" && m !== null ? m : {}) as Record<string, unknown>;
+          const rawTen = typeof m === "string" ? m : String(rec.ten || rec.mau || rec.tenMau || "");
+          const maVai = String(rec.maVai || rec.skuVai || rec.maVT || "");
+          const resolved = resolveCanonicalColor(rawTen, maVai);
+          if (
+            resolved &&
+            !existingList.some((c) => normColorKey(c) === normColorKey(resolved))
+          ) {
+            existingList.push(resolved);
           }
-          if (existingList.length > 0) lcColorsMap.set(codeKey, existingList);
         }
+        if (existingList.length > 0) lcColorsMap.set(codeKey, existingList);
       }
 
-      // 3. Gom sản phẩm từ kho_thanh_pham, ưu tiên dùng đúng màu của Lệnh Cắt + Kho Vải
       const map = new Map<string, WsProduct>();
-      for (const r of khoTpRes.data) {
-        const code = r.ma_sp ?? "?";
-        const codeKey = String(code).trim().toUpperCase();
-        const gia = Number(r.gia_ban_si ?? r.don_gia ?? 0);
-        const imgs: string[] = Array.isArray(r.hinh_anh) ? r.hinh_anh : (r.hinh_anh ? [r.hinh_anh] : []);
+
+      // 1. Seed từ Danh mục sản phẩm hiện tại (ưu tiên đồng bộ chuẩn)
+      for (const sp of catalogEnriched) {
+        const code = String(sp.maSP || sp.id || "").trim();
+        if (!code) continue;
+        const codeKey = code.toUpperCase();
+        const media = resolveProductDisplayMedia(sp);
+        const img = sp.dsMau?.[0]?.img || media?.coverImage || sp.hinhAnh || "";
+        const gia = resolveUnitPriceByOrderChannel(sp, "ban-si");
+        const spColors = (sp.dsMau || [])
+          .map((m) => resolveCanonicalColor(String(m.ten || "")))
+          .filter(Boolean);
         const lcColors = lcColorsMap.get(codeKey) || [];
-        if (!map.has(code)) {
-          map.set(code, {
+        const mergedColors = Array.from(new Set([...spColors, ...lcColors]));
+
+        const tonMap =
+          liveTonKho[sp.id] ||
+          (sp.maSP ? liveTonKho[sp.maSP] : undefined) ||
+          liveTonKho[codeKey];
+        let tongTon = 0;
+        if (tonMap) {
+          tongTon = Object.values(tonMap)
+            .flat()
+            .reduce((s, x) => s + (x?.sl || 0), 0);
+        }
+        if (tongTon === 0) {
+          tongTon = (sp.dsMau || []).reduce((s, m) => s + (Number(m.soLuongKho) || 0), 0);
+        }
+
+        map.set(codeKey, {
+          code,
+          name: sp.tenSP || code,
+          img,
+          gia,
+          colors: mergedColors,
+          soLuong: tongTon,
+        });
+      }
+
+      // 2. Bổ sung / cập nhật thêm tồn kho & giá từ kho_thanh_pham nếu có
+      for (const r of khoTpRows) {
+        const code = String(r.ma_sp ?? "?").trim();
+        const codeKey = code.toUpperCase();
+        const gia = Number(r.gia_ban_si ?? r.don_gia ?? 0);
+        const imgs: string[] = Array.isArray(r.hinh_anh) ? r.hinh_anh : (r.hinh_anh ? [String(r.hinh_anh)] : []);
+        const lcColors = lcColorsMap.get(codeKey) || [];
+        const existing = map.get(codeKey);
+        if (!existing) {
+          map.set(codeKey, {
             code,
-            name: r.ten_sp ?? code,
+            name: String(r.ten_sp ?? code),
             img: imgs[0] ?? "",
             gia,
             colors: [...lcColors],
-            soLuong: 0,
+            soLuong: Number(r.so_luong ?? 0),
           });
-        }
-        const p = map.get(code)!;
-        if (gia > 0 && p.gia === 0) p.gia = gia;
-        p.soLuong += Number(r.so_luong ?? 0);
-        // Chỉ lấy thêm màu từ kho_thanh_pham nếu lệnh cắt chưa khai báo màu cho mã này
-        if (lcColors.length === 0) {
-          const color = resolveCanonicalColor(String(r.mau ?? ""));
-          if (color && !p.colors.some((c) => normColorKey(c) === normColorKey(color))) {
-            p.colors.push(color);
+        } else {
+          if (gia > 0 && existing.gia === 0) existing.gia = gia;
+          if (!existing.img && imgs[0]) existing.img = imgs[0];
+          if (existing.soLuong === 0) existing.soLuong += Number(r.so_luong ?? 0);
+          if (existing.colors.length === 0) {
+            const color = resolveCanonicalColor(String(r.mau ?? ""));
+            if (color && !existing.colors.some((c) => normColorKey(c) === normColorKey(color))) {
+              existing.colors.push(color);
+            }
           }
         }
-        if (!p.img && imgs[0]) p.img = imgs[0];
       }
-      setWsProducts([...map.values()].filter((p) => p.gia > 0));
+
+      return [...map.values()];
+    };
+
+    Promise.all([
+      layTonKhoTheoSanPham().catch(() => tonKho),
+      supabase
+        ? supabase
+            .from("kho_thanh_pham")
+            .select("ma_sp, ten_sp, mau, so_luong, gia_ban_si, don_gia, hinh_anh, trang_thai")
+            .eq("trang_thai", "con")
+            .gt("so_luong", 0)
+        : Promise.resolve({ data: [], error: null }),
+      supabase
+        ? supabase
+            .from("lenh_cat")
+            .select("ma_sp, ds_mau, updated_at")
+            .order("updated_at", { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
+      supabase
+        ? supabase
+            .from("kho")
+            .select("sku, mau_sac, loai")
+            .ilike("loai", "%vải%")
+        : Promise.resolve({ data: [], error: null }),
+    ]).then(([liveTon, khoTpRes, lcRes, khoVaiRes]) => {
+      if (!mounted) return;
+      if (liveTon) setTonKho(liveTon);
+      const khoRows = !khoTpRes.error && Array.isArray(khoTpRes.data) ? (khoTpRes.data as Array<Record<string, unknown>>) : [];
+      const lcRows = !lcRes.error && Array.isArray(lcRes.data) ? (lcRes.data as Array<Record<string, unknown>>) : [];
+      const vaiRows = !khoVaiRes.error && Array.isArray(khoVaiRes.data) ? (khoVaiRes.data as Array<Record<string, unknown>>) : [];
+      setWsProducts(buildFromCatalogAndKho(khoRows, lcRows, vaiRows, liveTon || tonKho));
       setWsLoading(false);
     });
-  }, [activeTab, wsProducts.length]);
+
+    return () => {
+      mounted = false;
+    };
+  }, [activeTab, rawDanhMucSP, layGia]);
 
   // Wholesale helpers
   const wsAddProduct = (prod: WsProduct) => {
@@ -775,8 +850,14 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                           <div className="p-2.5 space-y-1.5">
                             <div className="text-[10px] text-slate-400 font-mono">{prod.code}</div>
                             <div className="text-[11px] font-bold text-slate-700 leading-tight">{prod.name}</div>
-                            <div className="text-xs text-[#0A4F3C] font-black">{fmtVnd(prod.gia)}/cái</div>
-                            <div className="text-[10px] text-slate-400">{fmtVnd(prod.gia * RI_TOTAL_PCS)}/ri</div>
+                            {prod.gia > 0 ? (
+                              <>
+                                <div className="text-xs text-[#0A4F3C] font-black">{fmtVnd(prod.gia)}/cái</div>
+                                <div className="text-[10px] text-slate-400">{fmtVnd(prod.gia * RI_TOTAL_PCS)}/ri</div>
+                              </>
+                            ) : (
+                              <div className="text-[11px] text-amber-700 font-bold">Liên hệ / Chưa niêm yết giá sỉ</div>
+                            )}
                             {prod.colors.length > 0 && (
                               <div className="text-[10px] text-slate-500">{prod.colors.length} màu · {prod.soLuong} cái kho</div>
                             )}
