@@ -167,10 +167,12 @@ export function VrKhauUiGiaoHang({
   nodes,
   onOpenChat,
   onOpenConfig,
+  onBackToMap,
 }: {
   nodes: Agent3DNode[];
   onOpenChat: (agentId: string) => void;
   onOpenConfig: (agentId: string) => void;
+  onBackToMap?: () => void;
 }) {
   const { list: dsNhanSu } = useNhanSu();
   const { user: currentUser } = useSession();
@@ -380,6 +382,7 @@ export function VrKhauUiGiaoHang({
             <FactoryWalkthrough3DGame
               activeStationId={activeStationId}
               onSelectStation={(id) => setActiveStationId(id)}
+              onBackToMap={onBackToMap}
             />
           ) : viewMedia === "video" ? (
             <div className="w-full flex flex-col items-center gap-2">

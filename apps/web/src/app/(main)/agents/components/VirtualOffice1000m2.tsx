@@ -388,7 +388,7 @@ export function VirtualOffice1000m2({
   }, [dsNhanSu, currentUser]);
   const [autoTour, setAutoTour] = useState(false);
   const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
-  const [vrSceneTab, setVrSceneTab] = useState<"ui-gia-cong" | "tong-the-1000m2">("ui-gia-cong");
+  const [vrSceneTab, setVrSceneTab] = useState<"ui-gia-cong" | "tong-the-1000m2">("tong-the-1000m2");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -639,6 +639,7 @@ export function VirtualOffice1000m2({
           nodes={nodes}
           onOpenChat={onOpenChat}
           onOpenConfig={onOpenConfig}
+          onBackToMap={() => setVrSceneTab("tong-the-1000m2")}
         />
       ) : (
       /* MAIN GRID: 3D BLUEPRINT + INSPECTOR */
@@ -1024,6 +1025,15 @@ export function VirtualOffice1000m2({
               </div>
 
               <div className="flex items-center gap-2 pt-2 border-t border-white/10">
+                {(activeZone.id === "khu-ui" || activeZone.id === "giao-hang-gia-cong") && (
+                  <button
+                    type="button"
+                    onClick={() => setVrSceneTab("ui-gia-cong")}
+                    className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
+                  >
+                    🎮 Vào 3D
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onOpenChat(activeNode.persona.agent_id)}

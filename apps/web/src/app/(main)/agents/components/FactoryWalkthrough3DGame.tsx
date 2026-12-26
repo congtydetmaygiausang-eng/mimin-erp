@@ -155,14 +155,16 @@ function createWorkerMesh(
 export function FactoryWalkthrough3DGame({
   activeStationId,
   onSelectStation,
+  onBackToMap,
 }: {
   activeStationId: string;
   onSelectStation: (stationId: string) => void;
+  onBackToMap?: () => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const keysRef = useRef<Record<string, boolean>>({});
   const targetPosRef = useRef<{ x: number; z: number; yaw: number } | null>(null);
-  const camStateRef = useRef({ x: 0, z: 9.2, yaw: 0, pitch: -0.06 });
+  const camStateRef = useRef({ x: 0, z: 9.2, yaw: 0, pitch: -0.06, targetYaw: 0, targetPitch: -0.06 });
   const [nearestLabel, setNearestLabel] = useState<string>("Lối đi trung tâm xưởng");
 
   const teleportTo = (wp: StationWaypoint) => {
@@ -412,16 +414,27 @@ export function FactoryWalkthrough3DGame({
     scene.add(bGc);
     beacons.push(bGc);
 
-    // MOUSE DRAG TO LOOK 360° + CLICK TO SELECT STATION
+    // MOUSE DRAG TO LOOK 360° + WHEEL TO WALK + RIGHT-DRAG TO STRAFE + CLICK TO INSPECT
     let dragging = false;
+    let dragButton = 0;
     let moved = false;
     let lastX = 0;
     let lastY = 0;
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      targetPosRef.current = null;
+      const cs = camStateRef.current;
+      const step = -Math.sign(e.deltaY) * 1.15;
+      cs.x += -Math.sin(cs.yaw) * step;
+      cs.z += -Math.cos(cs.yaw) * step;
+    };
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
+      dragButton = e.button;
       moved = false;
       lastX = e.clientX;
       lastY = e.clientY;
@@ -434,14 +447,26 @@ export function FactoryWalkthrough3DGame({
       lastX = e.clientX;
       lastY = e.clientY;
       targetPosRef.current = null;
-      camStateRef.current.yaw -= dx * 0.0055;
-      camStateRef.current.pitch = Math.max(
-        -0.55,
-        Math.min(0.45, camStateRef.current.pitch - dy * 0.004)
-      );
+      const cs = camStateRef.current;
+      if (dragButton === 2 || e.shiftKey) {
+        // Chuột phải / Shift + kéo: di chuyển ngang/dọc mượt
+        const rightX = Math.cos(cs.yaw);
+        const rightZ = -Math.sin(cs.yaw);
+        const fwdX = -Math.sin(cs.yaw);
+        const fwdZ = -Math.cos(cs.yaw);
+        cs.x -= rightX * dx * 0.02 + fwdX * dy * 0.02;
+        cs.z -= rightZ * dx * 0.02 + fwdZ * dy * 0.02;
+      } else {
+        // Chuột trái + kéo: xoay đầu 360° siêu mượt
+        cs.targetYaw -= dx * 0.0045;
+        cs.targetPitch = Math.max(
+          -0.6,
+          Math.min(0.5, cs.targetPitch - dy * 0.0035)
+        );
+      }
     };
     const onPointerUp = (e: PointerEvent) => {
-      if (!moved) {
+      if (!moved && dragButton === 0) {
         const rect = renderer.domElement.getBoundingClientRect();
         pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -449,7 +474,11 @@ export function FactoryWalkthrough3DGame({
         const hits = raycaster.intersectObjects(clickableMeshes.map((c) => c.mesh), false);
         if (hits.length > 0) {
           const found = clickableMeshes.find((c) => c.mesh === hits[0].object);
-          if (found) onSelectStation(found.stationId);
+          if (found) {
+            const wp = WAYPOINTS.find((w) => w.id === found.stationId);
+            if (wp) teleportTo(wp);
+            else onSelectStation(found.stationId);
+          }
         }
       }
       dragging = false;
@@ -469,6 +498,8 @@ export function FactoryWalkthrough3DGame({
 
     const dom = renderer.domElement;
     dom.addEventListener("pointerdown", onPointerDown);
+    dom.addEventListener("wheel", onWheel, { passive: false });
+    dom.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("keydown", onKeyDown);
@@ -526,14 +557,18 @@ export function FactoryWalkthrough3DGame({
         const tp = targetPosRef.current;
         cs.x += (tp.x - cs.x) * 0.1;
         cs.z += (tp.z - cs.z) * 0.1;
-        let diff = tp.yaw - cs.yaw;
+        let diff = tp.yaw - cs.targetYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        cs.yaw += diff * 0.1;
+        cs.targetYaw += diff * 0.12;
         if (Math.hypot(tp.x - cs.x, tp.z - cs.z) < 0.06 && Math.abs(diff) < 0.03) {
           targetPosRef.current = null;
         }
       }
+
+      // Damping mượt cho góc xoay chuột
+      cs.yaw += (cs.targetYaw - cs.yaw) * 0.22;
+      cs.pitch += (cs.targetPitch - cs.pitch) * 0.22;
 
       // Giới hạn di chuyển an toàn trong xưởng
       cs.x = Math.max(-7.4, Math.min(7.4, cs.x));
@@ -564,6 +599,8 @@ export function FactoryWalkthrough3DGame({
     return () => {
       cancelAnimationFrame(rafId);
       dom.removeEventListener("pointerdown", onPointerDown);
+      dom.removeEventListener("wheel", onWheel);
+      dom.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("keydown", onKeyDown);
@@ -583,13 +620,24 @@ export function FactoryWalkthrough3DGame({
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
       {/* TOP-LEFT GAME HUD */}
-      <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1.5">
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 backdrop-blur-xs border border-amber-300/60 px-3 py-1 text-[11px] font-extrabold text-amber-200 shadow-lg">
-          <Compass className="w-3.5 h-3.5 text-emerald-400 animate-spin" style={{ animationDuration: "8s" }} />
-          CHẾ ĐỘ ĐI BỘ 3D THỰC TẾ · {nearestLabel}
+      <div className="absolute top-3 left-3 flex flex-col gap-1.5">
+        <div className="flex items-center gap-1.5">
+          {onBackToMap && (
+            <button
+              type="button"
+              onClick={onBackToMap}
+              className="px-2.5 py-1 rounded-full bg-white text-slate-950 hover:bg-amber-300 text-[11px] font-black shadow-lg transition cursor-pointer"
+            >
+              ← Bản đồ 1.000m²
+            </button>
+          )}
+          <div className="pointer-events-none inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 backdrop-blur-xs border border-amber-300/60 px-3 py-1 text-[11px] font-extrabold text-amber-200 shadow-lg">
+            <Compass className="w-3.5 h-3.5 text-emerald-400 animate-spin" style={{ animationDuration: "8s" }} />
+            ĐI BỘ 3D · {nearestLabel}
+          </div>
         </div>
-        <div className="rounded-lg bg-slate-950/75 px-2.5 py-1 text-[10px] text-slate-200 border border-white/10">
-          🎮 <strong>W A S D / Mũi tên</strong> để đi bộ · <strong>Kéo chuột</strong> xoay 360° · <strong>Bấm bàn/kệ</strong> để vào trạm
+        <div className="pointer-events-none rounded-lg bg-slate-950/75 px-2.5 py-1 text-[10px] text-slate-200 border border-white/10">
+          🖱️ <strong>Kéo trái</strong> xoay 360° · <strong>Cuộn chuột</strong> tiến/lùi · <strong>Kéo phải</strong> dịch ngang · <strong>Bấm bàn/kệ</strong> đi tới trạm
         </div>
       </div>
 
