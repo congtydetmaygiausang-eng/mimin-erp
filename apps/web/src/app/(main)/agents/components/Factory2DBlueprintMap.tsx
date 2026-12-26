@@ -276,10 +276,12 @@ export function Factory2DBlueprintMap({
         <line x1="530" y1="18" x2="530" y2="168" stroke="#f8fafc" strokeWidth="9" />
         <line x1="530" y1="242" x2="530" y2="447" stroke="#f8fafc" strokeWidth="9" />
 
-        {/* Tường & vách kính khu văn phòng dưới */}
+        {/* Tường & vách kính khu văn phòng dưới (có cánh cửa thông giữa Phòng ERP & Phòng Bán Hàng tại y=740..802) */}
         <line x1="226" y1="447" x2="226" y2="836" stroke="#f8fafc" strokeWidth="8" />
         <line x1="226" y1="684" x2="700" y2="684" stroke="#38bdf8" strokeWidth="6" />
-        <line x1="472" y1="684" x2="472" y2="836" stroke="#f8fafc" strokeWidth="7" />
+        <line x1="472" y1="684" x2="472" y2="740" stroke="#f8fafc" strokeWidth="7" />
+        <line x1="472" y1="802" x2="472" y2="836" stroke="#f8fafc" strokeWidth="7" />
+        <line x1="472" y1="740" x2="472" y2="802" stroke="#22c55e" strokeWidth="4" strokeDasharray="5 4" />
         <line x1="702" y1="684" x2="702" y2="836" stroke="#f8fafc" strokeWidth="7" />
 
         {/* 2 CỔNG MẶT TIỀN CẠNH PHẢI (ĐÚNG 2 KHUNG ĐỎ) */}

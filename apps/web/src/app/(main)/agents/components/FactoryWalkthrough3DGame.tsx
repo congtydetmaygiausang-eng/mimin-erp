@@ -488,7 +488,9 @@ export function FactoryWalkthrough3DGame({
     addWall(226, 684, 320, 684, 3.4, 0.14, glassMat, true);
     addWall(380, 684, 540, 684, 3.4, 0.14, glassMat, true);
     addWall(600, 684, 702, 684, 3.4, 0.14, glassMat, true);
-    addWall(472, 684, 472, 836, 3.4, 0.2, wallMat, true);
+    // Cánh cửa thông giữa Phòng Hệ thống Ứng dụng & Phòng Bán Hàng (mở cửa tại y=735..805)
+    addWall(472, 684, 472, 735, 3.4, 0.2, wallMat, true);
+    addWall(472, 805, 472, 836, 3.4, 0.2, wallMat, true);
     addWall(702, 684, 702, 836, 3.4, 0.2, wallMat, true);
 
     // Dãy đèn LED trần sáng chuẩn xưởng
@@ -631,6 +633,24 @@ export function FactoryWalkthrough3DGame({
     );
     addSvgBox(328, 726, 62, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
     addSvgBox(398, 726, 62, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
+    // 2 Màn hình máy tính đặt trên 2 bàn ERP + 2 nhân sự ngồi nhìn thẳng ra xưởng (-Z)
+    const monitorMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.4,
+    });
+    addSvgBox(346, 732, 26, 4, 0.42, 1.06, monitorMat, "he-thong-ung-dung");
+    addSvgBox(416, 732, 26, 4, 0.42, 1.06, monitorMat, "he-thong-ung-dung");
+
+    const wErp1 = createWorkerMesh(0x0284c7, 0x0f172a, "@phi · Quản Lý ERP");
+    wErp1.position.set(toX(359), 0, toZ(768));
+    wErp1.rotation.y = Math.PI; // Ngồi sau bàn nhìn thẳng ra ngoài qua vách kính (-Z)
+    const wErp2 = createWorkerMesh(0x0284c7, 0x0f172a, "@mrhung · Hệ thống");
+    wErp2.position.set(toX(429), 0, toZ(768));
+    wErp2.rotation.y = Math.PI; // Ngồi sau bàn nhìn thẳng ra ngoài qua vách kính (-Z)
+    scene.add(wErp1, wErp2);
+    animatedWorkers.push(wErp1, wErp2);
+
     const wGiamDoc = createWorkerMesh(0xfacc15, 0x0f172a, "👑 Ban Giám Đốc · @sang");
     wGiamDoc.position.set(toX(252), 0, toZ(760));
     wGiamDoc.rotation.y = Math.PI / 2; // Quay mặt nhìn ra ngoài (+X) về phía phòng ERP
