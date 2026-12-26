@@ -6,7 +6,6 @@ interface BlueprintZone {
   id: string;
   agentId: string;
   title: string;
-  subtitle: string;
   areaM2: number;
   x: number;
   y: number;
@@ -14,107 +13,97 @@ interface BlueprintZone {
   h: number;
 }
 
-// Tọa độ kiến trúc 100% khớp video tham quan 1:26 (từ Cổng chính bên dưới đi thẳng lên Khu Cắt & Kho Vải phía trên)
-// Canvas viewBox: 0 0 1200 760
+// Khớp 100% bản vẽ mặt bằng gốc + 2 cổng mặt tiền bên PHẢI (viewBox 1200 x 860)
 const BLUEPRINT_ZONES: BlueprintZone[] = [
   {
     id: "khau-cat",
     agentId: "minh",
-    title: "KHU VỰC CẮT VẢI",
-    subtitle: "2 Bàn cắt 12m · POLOMIMIN & MAN PJ",
+    title: "KHU VỰC KHÂU CẮT",
     areaM2: 240,
     x: 24,
     y: 24,
-    w: 710,
-    h: 256,
+    w: 500,
+    h: 416,
   },
   {
     id: "kho-vai",
     agentId: "lan",
     title: "KHU VỰC KHO VẢI",
-    subtitle: "3 Dãy kệ cuộn vải bọc nilon đủ màu",
     areaM2: 130,
-    x: 748,
+    x: 536,
     y: 24,
-    w: 428,
-    h: 256,
+    w: 276,
+    h: 276,
+  },
+  {
+    id: "soan-npl",
+    agentId: "lan",
+    title: "KHU VỰC SOẠN NGUYÊN PHỤ LIỆU",
+    areaM2: 110,
+    x: 536,
+    y: 312,
+    w: 608,
+    h: 128,
   },
   {
     id: "thiet-ke-so-do",
     agentId: "mimin_help",
     title: "PHÒNG THIẾT KẾ ĐI SƠ ĐỒ",
-    subtitle: "Máy in Plotter · Tạo lệnh cắt",
     areaM2: 80,
     x: 24,
-    y: 294,
-    w: 310,
-    h: 124,
+    y: 454,
+    w: 196,
+    h: 374,
+  },
+  {
+    id: "dong-goi-tp",
+    agentId: "lan",
+    title: "KHU VỰC GẤP XẾP ĐÓNG GÓI THÀNH PHẨM",
+    areaM2: 120,
+    x: 232,
+    y: 454,
+    w: 410,
+    h: 214,
+  },
+  {
+    id: "khu-ui",
+    agentId: "minh",
+    title: "KHU VỰC 4 BÀN ỦI & KHUY NÚT",
+    areaM2: 100,
+    x: 654,
+    y: 454,
+    w: 490,
+    h: 162,
   },
   {
     id: "he-thong-ung-dung",
     agentId: "mavis",
-    title: "PHÒNG HỆ THỐNG MIMIN ERP",
-    subtitle: "Vách kính · Đèn PJ MAN PJ · 3 PC",
+    title: "PHÒNG HỆ THỐNG ỨNG DỤNG",
     areaM2: 60,
-    x: 24,
-    y: 430,
-    w: 310,
-    h: 112,
+    x: 232,
+    y: 688,
+    w: 234,
+    h: 140,
   },
   {
     id: "ban-hang-trung-bay",
     agentId: "vy",
     title: "PHÒNG BÁN HÀNG & TRƯNG BÀY",
-    subtitle: "Vách kính · Studio & Tiếp khách sỉ",
     areaM2: 60,
-    x: 24,
-    y: 554,
-    w: 310,
-    h: 82,
+    x: 478,
+    y: 688,
+    w: 218,
+    h: 140,
   },
   {
     id: "giao-hang-gia-cong",
     agentId: "ha",
-    title: "KHU GIAO NHẬN HÀNG GIA CÔNG",
-    subtitle: "May thành phẩm · MAN PJ | POLOMIMIN",
+    title: "KHU VỰC GIAO HÀNG GIA CÔNG",
     areaM2: 100,
-    x: 24,
-    y: 648,
-    w: 390,
-    h: 88,
-  },
-  {
-    id: "dong-goi-tp",
-    agentId: "lan",
-    title: "GẤP XẾP ĐÓNG GÓI THÀNH PHẨM",
-    subtitle: "Đóng túi Ri · Kệ kho TP kịch trần",
-    areaM2: 120,
-    x: 500,
-    y: 294,
-    w: 676,
-    h: 196,
-  },
-  {
-    id: "soan-npl",
-    agentId: "lan",
-    title: "KHU SOẠN NGUYÊN PHỤ LIỆU",
-    subtitle: "Cửa sắt xanh · Kệ bo cổ, chỉ, nhãn",
-    areaM2: 110,
-    x: 916,
-    y: 504,
-    w: 260,
-    h: 232,
-  },
-  {
-    id: "khu-ui",
-    agentId: "minh",
-    title: "KHÂU KHUY NÚT & 4 BÀN ỦI HƠI",
-    subtitle: "3 Máy khuy nút · Chuẩn bị & Thao tác ủi",
-    areaM2: 100,
-    x: 500,
-    y: 504,
-    w: 402,
-    h: 232,
+    x: 708,
+    y: 688,
+    w: 436,
+    h: 140,
   },
 ];
 
@@ -134,13 +123,13 @@ export function Factory2DBlueprintMap({
   return (
     <div className="relative w-full h-[calc(100vh-205px)] min-h-[600px] rounded-2xl border border-emerald-400/35 bg-[#061812] p-2 sm:p-3 flex items-center justify-center overflow-hidden">
       <svg
-        viewBox="0 0 1200 760"
-        className="w-full h-full max-w-[1440px] select-none"
+        viewBox="0 0 1240 860"
+        className="w-full h-full max-w-[1460px] select-none"
         role="img"
-        aria-label="Sơ đồ kiến trúc 2D nhà máy 1.000m² POLOMIMIN & MAN PJ có đầy đủ tường ngăn theo video thực tế"
+        aria-label="Sơ đồ mặt bằng 2D nhà máy 1.000m² POLOMIMIN & MAN PJ đúng 2 cổng mặt tiền bên phải"
       >
         <defs>
-          <pattern id="epoxyGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+          <pattern id="epoxyGrid2" width="24" height="24" patternUnits="userSpaceOnUse">
             <path
               d="M 24 0 L 0 0 0 24"
               fill="none"
@@ -150,91 +139,98 @@ export function Factory2DBlueprintMap({
           </pattern>
         </defs>
 
-        {/* SÀN EPOXY XANH LÁ TOÀN NHÀ MÁY */}
-        <rect
-          x="16"
-          y="16"
-          width="1168"
-          height="728"
-          rx="14"
-          fill="#158546"
-          stroke="#e2e8f0"
+        {/* KHỐI SÀN EPOXY XANH LÁ HÌNH CHỮ L (KHỚP 100% BẢN VẼ GỐC) */}
+        <polygon
+          points="18,18 818,18 818,306 1152,306 1152,836 18,836"
+          fill="#158c47"
+          stroke="#f8fafc"
           strokeWidth="10"
+          strokeLinejoin="round"
         />
-        <rect x="20" y="20" width="1160" height="720" rx="10" fill="url(#epoxyGrid)" />
+        <polygon
+          points="22,22 814,22 814,310 1148,310 1148,832 22,832"
+          fill="url(#epoxyGrid2)"
+        />
 
-        {/* HÀNH LANG LỐI ĐI CHÍNH TỪ CỔNG CHÍNH (DƯỚI) LÊN CỔNG KHU CẮT (TRÊN) */}
-        <rect x="414" y="284" width="84" height="456" fill="#17944e" />
+        {/* HÀNH LANG LỐI ĐI CHÍNH TỪ CỔNG CHÍNH (CẠNH PHẢI) ĐI THẲNG SANG TRÁI */}
+        <rect x="224" y="622" width="924" height="60" fill="#189c51" />
         <line
-          x1="418"
-          y1="290"
-          x2="418"
-          y2="736"
+          x1="230"
+          y1="624"
+          x2="1146"
+          y2="624"
           stroke="#facc15"
-          strokeWidth="4"
+          strokeWidth="3.5"
           strokeDasharray="10 6"
         />
         <line
-          x1="494"
-          y1="290"
-          x2="494"
-          y2="736"
+          x1="230"
+          y1="680"
+          x2="1146"
+          y2="680"
           stroke="#facc15"
-          strokeWidth="4"
+          strokeWidth="3.5"
           strokeDasharray="10 6"
         />
         <text
-          x="456"
-          y="530"
-          textAnchor="middle"
-          fill="#fef08a"
-          fontSize="12"
-          fontWeight="800"
-          transform="rotate(-90 456 530)"
-          letterSpacing="3"
-        >
-          LỐI ĐI CHÍNH · VẠCH VÀNG AN TOÀN
-        </text>
-
-        {/* CỔNG CHÍNH CỬA XẾP TRẮNG (DƯỚI CÙNG) */}
-        <rect x="414" y="734" width="86" height="14" fill="#38bdf8" rx="3" />
-        <text
-          x="457"
-          y="756"
+          x="740"
+          y="657"
           textAnchor="middle"
           fill="#fef08a"
           fontSize="12"
           fontWeight="900"
+          letterSpacing="3"
         >
-          ▲ CỔNG CHÍNH VÀO XƯỞNG
+          ◀── LỐI ĐI CHÍNH TỪ CỔNG VÀO XƯỞNG (VẠCH VÀNG AN TOÀN) ──◀
         </text>
 
-        {/* BỨC TƯỜNG NGĂN CHÍNH (TRẮNG DÀY) & CÁC CỬA THÔNG PHÒNG CHUẨN VIDEO */}
-        {/* Tường ngang ngăn Khu Cắt/Kho Vải với khu dưới (có cổng vòm mở tại x=414..510) */}
-        <line x1="20" y1="286" x2="410" y2="286" stroke="#f8fafc" strokeWidth="10" />
-        <line x1="510" y1="286" x2="1180" y2="286" stroke="#f8fafc" strokeWidth="10" />
-        {/* Biển cổng vòm Khu vực cắt vải */}
-        <rect x="386" y="274" width="146" height="24" rx="5" fill="#0f2d52" stroke="#facc15" strokeWidth="2" />
-        <text x="459" y="290" textAnchor="middle" fill="#ffffff" fontSize="10" fontWeight="900">
-          CỔNG KHU VỰC CẮT VẢI
+        {/* CÁC BỨC TƯỜNG NGĂN PHÒNG & CỬA MỞ THÔNG PHÒNG CHUẨN VIDEO */}
+        {/* Tường ngang giữa Khâu Cắt / NPL và Khu dưới (cổng vòm Khu Cắt ở x=240..360) */}
+        <line x1="18" y1="447" x2="238" y2="447" stroke="#f8fafc" strokeWidth="9" />
+        <line x1="364" y1="447" x2="1152" y2="447" stroke="#f8fafc" strokeWidth="9" />
+        <rect x="236" y="435" width="130" height="24" rx="5" fill="#0f2d52" stroke="#facc15" strokeWidth="2" />
+        <text x="301" y="451" textAnchor="middle" fill="#ffffff" fontSize="9.5" fontWeight="900">
+          CỔNG KHU CẮT VẢI
         </text>
 
-        {/* Tường dọc ngăn Khu Cắt & Kho Vải (có cửa mở thông ở y=155..225) */}
-        <line x1="741" y1="20" x2="741" y2="152" stroke="#f8fafc" strokeWidth="10" />
-        <line x1="741" y1="226" x2="741" y2="286" stroke="#f8fafc" strokeWidth="10" />
+        {/* Tường dọc ngăn Khâu Cắt & Kho Vải (cửa mở thông sang Kho Vải tại y=170..240) */}
+        <line x1="530" y1="18" x2="530" y2="168" stroke="#f8fafc" strokeWidth="9" />
+        <line x1="530" y1="242" x2="530" y2="447" stroke="#f8fafc" strokeWidth="9" />
 
-        {/* Tường dọc & vách kính khối Văn phòng bên trái (Sơ đồ / ERP / Trưng bày) */}
-        <line x1="340" y1="290" x2="340" y2="640" stroke="#38bdf8" strokeWidth="7" />
-        <line x1="20" y1="424" x2="340" y2="424" stroke="#f8fafc" strokeWidth="8" />
-        <line x1="20" y1="548" x2="340" y2="548" stroke="#f8fafc" strokeWidth="8" />
-        <line x1="20" y1="642" x2="414" y2="642" stroke="#f8fafc" strokeWidth="8" />
+        {/* Tường dọc & vách kính phòng Thiết kế đi sơ đồ + Văn phòng dưới */}
+        <line x1="226" y1="447" x2="226" y2="836" stroke="#f8fafc" strokeWidth="8" />
+        <line x1="226" y1="684" x2="700" y2="684" stroke="#38bdf8" strokeWidth="6" />
+        <line x1="472" y1="684" x2="472" y2="836" stroke="#f8fafc" strokeWidth="7" />
+        <line x1="702" y1="684" x2="702" y2="836" stroke="#f8fafc" strokeWidth="7" />
 
-        {/* Tường khung sắt xanh ngăn Khâu Ủi & Khu Soạn NPL (có cửa mở y=555..615) */}
-        <line x1="909" y1="498" x2="909" y2="555" stroke="#86efac" strokeWidth="8" />
-        <line x1="909" y1="615" x2="909" y2="740" stroke="#86efac" strokeWidth="8" />
-        <line x1="500" y1="497" x2="1180" y2="497" stroke="#facc15" strokeWidth="4" strokeDasharray="8 5" />
+        {/* 2 CỔNG MẶT TIỀN CẠNH PHẢI (ĐÚNG 2 KHUNG ĐỎ ANH KHOANH) */}
+        {/* CỔNG 1 (TRÊN): CỔNG VÀO LẤY HÀNG GIA CÔNG & NGUYÊN PHỤ LIỆU */}
+        <rect x="1142" y="340" width="18" height="72" rx="4" fill="#ef4444" stroke="#fef08a" strokeWidth="2.5" />
+        <rect x="1164" y="334" width="72" height="84" rx="8" fill="rgba(127, 29, 29, 0.92)" stroke="#f87171" strokeWidth="1.5" />
+        <text x="1200" y="362" textAnchor="middle" fill="#fef08a" fontSize="10" fontWeight="900">
+          ◀ CỔNG
+        </text>
+        <text x="1200" y="378" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="800">
+          LẤY HÀNG
+        </text>
+        <text x="1200" y="393" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="800">
+          GC &amp; NPL
+        </text>
 
-        {/* 9 PHÂN KHU TƯƠNG TÁC + NỘI THẤT CHI TIẾT ĐÚNG VIDEO */}
+        {/* CỔNG 2 (DƯỚI): CỔNG CHÍNH VÀO XƯỞNG */}
+        <rect x="1142" y="616" width="18" height="72" rx="4" fill="#ef4444" stroke="#fef08a" strokeWidth="2.5" />
+        <rect x="1164" y="612" width="72" height="80" rx="8" fill="rgba(185, 28, 28, 0.95)" stroke="#fef08a" strokeWidth="2" />
+        <text x="1200" y="644" textAnchor="middle" fill="#fef08a" fontSize="10.5" fontWeight="900">
+          ◀ CỔNG
+        </text>
+        <text x="1200" y="661" textAnchor="middle" fill="#ffffff" fontSize="10.5" fontWeight="900">
+          CHÍNH
+        </text>
+        <text x="1200" y="676" textAnchor="middle" fill="#fecaca" fontSize="8.5" fontWeight="700">
+          VÀO XƯỞNG
+        </text>
+
+        {/* 9 PHÂN KHU TƯƠNG TÁC + NỘI THẤT CHI TIẾT */}
         {BLUEPRINT_ZONES.map((z) => {
           const isActive = activeZoneId === z.id;
           const node = nodes.find((n) => n.persona.agent_id === z.agentId);
@@ -245,66 +241,65 @@ export function Factory2DBlueprintMap({
               key={z.id}
               onClick={() => onSelectZone(z.id, z.agentId)}
               onDoubleClick={() => onEnter3D(z.id)}
-              className="cursor-pointer group"
+              className="cursor-pointer"
             >
-              {/* Nền phòng */}
               <rect
                 x={z.x}
                 y={z.y}
                 width={z.w}
                 height={z.h}
                 rx="8"
-                fill={isActive ? "rgba(250, 204, 21, 0.14)" : "rgba(4, 35, 25, 0.22)"}
-                stroke={isActive ? "#facc15" : "rgba(255,255,255,0.22)"}
+                fill={isActive ? "rgba(250, 204, 21, 0.14)" : "rgba(3, 28, 20, 0.16)"}
+                stroke={isActive ? "#facc15" : "rgba(255,255,255,0.2)"}
                 strokeWidth={isActive ? "4" : "1.5"}
               />
 
-              {/* NỘI THẤT KIẾN TRÚC TỪNG KHU */}
+              {/* 1. KHU VỰC KHÂU CẮT: 2 BÀN CẮT POLOMIMIN & MAN PJ VIỀN VÀNG */}
               {z.id === "khau-cat" && (
                 <g>
-                  {/* 2 Bàn cắt 12m viền vàng */}
-                  <rect x="64" y="64" width="275" height="172" rx="6" fill="none" stroke="#facc15" strokeWidth="3" />
-                  <rect x="76" y="76" width="251" height="148" rx="4" fill="#1e3a5f" stroke="#ffffff" strokeWidth="3" />
-                  <text x="201" y="148" textAnchor="middle" fill="#ffffff" fontSize="14" fontWeight="900">
-                    BÀN CẮT POLOMIMIN
+                  <rect x="92" y="80" width="150" height="278" rx="4" fill="none" stroke="#facc15" strokeWidth="4" />
+                  <rect x="104" y="92" width="126" height="254" rx="3" fill="#ffffff" stroke="#0f172a" strokeWidth="1.5" />
+                  <text x="167" y="205" textAnchor="middle" fill="#475569" fontSize="11" fontWeight="700">
+                    bàn cắt
                   </text>
-                  <text x="201" y="168" textAnchor="middle" fill="#93c5fd" fontSize="11" fontWeight="700">
-                    Dài 12m · Máy trải vải tự động
+                  <text x="167" y="224" textAnchor="middle" fill="#0A4F3C" fontSize="14" fontWeight="900">
+                    POLOMIMIN
                   </text>
 
-                  <rect x="380" y="64" width="275" height="172" rx="6" fill="none" stroke="#facc15" strokeWidth="3" />
-                  <rect x="392" y="76" width="251" height="148" rx="4" fill="#cbd5e1" stroke="#ffffff" strokeWidth="3" />
-                  <text x="517" y="148" textAnchor="middle" fill="#0f172a" fontSize="14" fontWeight="900">
-                    BÀN CẮT MAN PJ
+                  <rect x="284" y="80" width="150" height="278" rx="4" fill="none" stroke="#facc15" strokeWidth="4" />
+                  <rect x="296" y="92" width="126" height="254" rx="3" fill="#ffffff" stroke="#0f172a" strokeWidth="1.5" />
+                  <text x="359" y="205" textAnchor="middle" fill="#475569" fontSize="11" fontWeight="700">
+                    bàn cắt
                   </text>
-                  <text x="517" y="168" textAnchor="middle" fill="#334155" fontSize="11" fontWeight="700">
-                    Dài 12m · Cắt chuẩn sơ đồ
+                  <text x="359" y="224" textAnchor="middle" fill="#0f172a" fontSize="14" fontWeight="900">
+                    MAN PJ
                   </text>
                 </g>
               )}
 
+              {/* 2. KHU VỰC KHO VẢI: 3 DÃY KỆ CUỘN VẢI VIỀN VÀNG */}
               {z.id === "kho-vai" && (
                 <g>
                   {[0, 1, 2].map((col) => (
                     <g key={col}>
                       <rect
-                        x={780 + col * 128}
-                        y={68}
-                        width={102}
-                        height={166}
-                        rx="4"
-                        fill="rgba(6,78,59,0.55)"
+                        x={552 + col * 86}
+                        y={82}
+                        width={72}
+                        height={178}
+                        rx="3"
+                        fill="rgba(6, 78, 59, 0.5)"
                         stroke="#facc15"
-                        strokeWidth="2.5"
+                        strokeWidth="3"
                       />
-                      {[0, 1, 2, 3, 4, 5].map((row) => (
+                      {[0, 1, 2, 3, 4, 5, 6].map((row) => (
                         <rect
                           key={row}
-                          x={790 + col * 128}
-                          y={78 + row * 25}
-                          width={82}
-                          height={16}
-                          rx="8"
+                          x={559 + col * 86}
+                          y={92 + row * 22}
+                          width={58}
+                          height={13}
+                          rx="6"
                           fill={["#dc2626", "#1e3a8a", "#f8fafc", "#3f6212", "#334155", "#d6d3d1"][(col + row) % 6]}
                         />
                       ))}
@@ -313,215 +308,174 @@ export function Factory2DBlueprintMap({
                 </g>
               )}
 
+              {/* 3. KHU VỰC SOẠN NGUYÊN PHỤ LIỆU: Ô SOẠN NPL + 2 VẠCH VÀNG THÔNG RA CỔNG PHẢI */}
+              {z.id === "soan-npl" && (
+                <g>
+                  <rect x="556" y="346" width="154" height="76" rx="4" fill="rgba(6, 78, 59, 0.45)" stroke="#facc15" strokeWidth="3.5" />
+                  <text x="633" y="388" textAnchor="middle" fill="#fef08a" fontSize="11" fontWeight="900">
+                    Ô SOẠN NPL
+                  </text>
+                  <line x1="744" y1="354" x2="1136" y2="354" stroke="#facc15" strokeWidth="4" />
+                  <line x1="744" y1="416" x2="1136" y2="416" stroke="#facc15" strokeWidth="4" />
+                  <text x="940" y="390" textAnchor="middle" fill="#fef08a" fontSize="11" fontWeight="800">
+                    ◀ LỐI LẤY HÀNG GIA CÔNG &amp; NPL
+                  </text>
+                </g>
+              )}
+
+              {/* 4. PHÒNG THIẾT KẾ ĐI SƠ ĐỒ & TẠO LỆNH CẮT */}
               {z.id === "thiet-ke-so-do" && (
                 <g>
-                  <rect x="40" y="336" width="120" height="28" rx="4" fill="#0f172a" stroke="#94a3b8" strokeWidth="2" />
-                  <text x="100" y="354" textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="800">
+                  <rect x="42" y="492" width="160" height="22" rx="3" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.5" />
+                  <text x="122" y="507" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="800">
                     MÁY IN PLOTTER
                   </text>
-                  <rect x="180" y="336" width="134" height="58" rx="4" fill="#f8fafc" />
-                  <text x="247" y="369" textAnchor="middle" fill="#0f172a" fontSize="10" fontWeight="800">
-                    Bàn tạo lệnh cắt
+                  <rect x="156" y="528" width="44" height="96" rx="3" fill="#ffffff" />
+                  <rect x="156" y="636" width="44" height="82" rx="3" fill="#ffffff" />
+                  <text x="92" y="616" textAnchor="middle" fill="#fef08a" fontSize="11" fontWeight="900">
+                    TẠO LỆNH CẮT
+                  </text>
+                  <text x="92" y="634" textAnchor="middle" fill="#d1fae5" fontSize="9.5" fontWeight="700">
+                    Đi sơ đồ · Nhảy size
                   </text>
                 </g>
               )}
 
-              {z.id === "he-thong-ung-dung" && (
-                <g>
-                  <rect x="44" y="472" width="110" height="44" rx="4" fill="#ffffff" stroke="#06b6d4" strokeWidth="2.5" />
-                  <text x="99" y="498" textAnchor="middle" fill="#0A4F3C" fontSize="11" fontWeight="900">
-                    PJ · MAN PJ
-                  </text>
-                  <rect x="174" y="468" width="142" height="52" rx="4" fill="#0f172a" stroke="#38bdf8" strokeWidth="2" />
-                  <text x="245" y="498" textAnchor="middle" fill="#7dd3fc" fontSize="10" fontWeight="800">
-                    3 PC · MIMIN ERP
-                  </text>
-                </g>
-              )}
-
-              {z.id === "ban-hang-trung-bay" && (
-                <g>
-                  <rect x="44" y="592" width="135" height="30" rx="4" fill="#ffffff" />
-                  <text x="111" y="611" textAnchor="middle" fill="#0A4F3C" fontSize="10" fontWeight="800">
-                    Bàn mẫu &amp; Studio
-                  </text>
-                  <rect x="196" y="592" width="118" height="30" rx="4" fill="#0f172a" stroke="#34d399" strokeWidth="1.5" />
-                  <text x="255" y="611" textAnchor="middle" fill="#a7f3d0" fontSize="10" fontWeight="800">
-                    TV · Giá áo
-                  </text>
-                </g>
-              )}
-
-              {z.id === "giao-hang-gia-cong" && (
-                <g>
-                  {[0, 1, 2, 3, 4, 5].map((i) => (
-                    <circle
-                      key={i}
-                      cx={64 + i * 54}
-                      cy={704}
-                      r={18}
-                      fill={i % 2 === 0 ? "#374151" : "#3f6212"}
-                      stroke="#facc15"
-                      strokeWidth="2"
-                    />
-                  ))}
-                </g>
-              )}
-
+              {/* 5. KHU VỰC GẤP XẾP ĐÓNG GÓI THÀNH PHẨM */}
               {z.id === "dong-goi-tp" && (
                 <g>
-                  <rect x="528" y="346" width="380" height="106" rx="6" fill="rgba(6,78,59,0.5)" stroke="#facc15" strokeWidth="2.5" />
-                  <text x="718" y="403" textAnchor="middle" fill="#ffffff" fontSize="13" fontWeight="900">
-                    BÀN GẤP XẾP · ĐÓNG TÚI ZIP THEO RI
-                  </text>
-                  <rect x="938" y="332" width="218" height="134" rx="6" fill="#0f172a" stroke="#38bdf8" strokeWidth="2" />
-                  <text x="1047" y="402" textAnchor="middle" fill="#bae6fd" fontSize="12" fontWeight="900">
-                    KỆ KHO TP KỊCH TRẦN
+                  <path
+                    d="M 274 510 L 274 632 L 604 632 L 604 510"
+                    fill="none"
+                    stroke="#facc15"
+                    strokeWidth="4"
+                  />
+                  <rect x="294" y="514" width="290" height="98" rx="4" fill="rgba(6, 78, 59, 0.45)" stroke="#0f172a" strokeWidth="1.5" />
+                  <text x="439" y="567" textAnchor="middle" fill="#ffffff" fontSize="12" fontWeight="900">
+                    BÀN GẤP XẾP · ĐÓNG GÓI RI
                   </text>
                 </g>
               )}
 
+              {/* 6. KHU VỰC 4 BÀN ỦI & 3 MÁY KHUY NÚT */}
               {z.id === "khu-ui" && (
                 <g>
-                  {/* 3 Máy khuy nút sát hành lang */}
-                  {[0, 1, 2].map((i) => (
-                    <rect
-                      key={i}
-                      x={518}
-                      y={554 + i * 50}
-                      width={86}
-                      height={38}
-                      rx="4"
-                      fill="#f8fafc"
-                      stroke="#facc15"
-                      strokeWidth="2"
-                    />
-                  ))}
-                  <text x="561" y="618" textAnchor="middle" fill="#0f172a" fontSize="9" fontWeight="900">
-                    3 MÁY KHUY
-                  </text>
-                  {/* 4 Bàn ủi hơi công nghiệp */}
-                  {[0, 1, 2, 3].map((i) => (
-                    <g key={i}>
+                  <rect x="668" y="486" width="464" height="114" rx="4" fill="none" stroke="#facc15" strokeWidth="4" />
+                  {[1, 2, 3, 4].map((idx) => (
+                    <g key={idx}>
                       <rect
-                        x={632 + (i % 2) * 124}
-                        y={554 + Math.floor(i / 2) * 74}
-                        width={112}
-                        height={58}
-                        rx="5"
+                        x={680 + (idx - 1) * 112}
+                        y={496}
+                        width={102}
+                        height={44}
+                        rx="4"
                         fill="#ffffff"
-                        stroke="#0A4F3C"
-                        strokeWidth="2"
+                        stroke="#0f172a"
+                        strokeWidth="1.5"
                       />
                       <text
-                        x={688 + (i % 2) * 124}
-                        y={587 + Math.floor(i / 2) * 74}
+                        x={731 + (idx - 1) * 112}
+                        y={522}
                         textAnchor="middle"
                         fill="#0f172a"
                         fontSize="11"
                         fontWeight="900"
                       >
-                        Bàn ủi {i + 1}
+                        Bàn ủi {idx}
                       </text>
                     </g>
                   ))}
+                  <text x="900" y="574" textAnchor="middle" fill="#fef08a" fontSize="10.5" fontWeight="800">
+                    3 Máy khuy nút · Kệ áo sau ủi đủ màu
+                  </text>
                 </g>
               )}
 
-              {z.id === "soan-npl" && (
+              {/* 7. PHÒNG HỆ THỐNG ỨNG DỤNG (MIMIN ERP) */}
+              {z.id === "he-thong-ung-dung" && (
                 <g>
-                  <rect x="936" y="554" width="218" height="62" rx="5" fill="rgba(6,78,59,0.55)" stroke="#facc15" strokeWidth="2" />
-                  <text x="1045" y="590" textAnchor="middle" fill="#fef08a" fontSize="11" fontWeight="900">
-                    Ô SOẠN NPL THEO LỆNH
-                  </text>
-                  <rect x="936" y="632" width="218" height="72" rx="5" fill="#0f172a" stroke="#86efac" strokeWidth="2" />
-                  <text x="1045" y="672" textAnchor="middle" fill="#bbf7d0" fontSize="11" fontWeight="900">
-                    KỆ BO CỔ · CHỈ · TEM NHÃN
+                  <rect x="246" y="744" width="34" height="62" rx="3" fill="#ffffff" />
+                  <rect x="292" y="724" width="76" height="32" rx="3" fill="#ffffff" />
+                  <rect x="378" y="724" width="76" height="32" rx="3" fill="#ffffff" />
+                  <text x="368" y="782" textAnchor="middle" fill="#7dd3fc" fontSize="10.5" fontWeight="900">
+                    PJ MAN PJ · MIMIN ERP
                   </text>
                 </g>
               )}
 
-              {/* HEADER LABEL TỪNG PHÒNG */}
+              {/* 8. PHÒNG BÁN HÀNG & TRƯNG BÀY MẪU */}
+              {z.id === "ban-hang-trung-bay" && (
+                <g>
+                  <rect x="536" y="724" width="102" height="36" rx="3" fill="#ffffff" />
+                  <text x="587" y="746" textAnchor="middle" fill="#0A4F3C" fontSize="10" fontWeight="900">
+                    Bàn mẫu &amp; TV
+                  </text>
+                </g>
+              )}
+
+              {/* 9. KHU VỰC GIAO HÀNG GIA CÔNG */}
+              {z.id === "giao-hang-gia-cong" && (
+                <g>
+                  <rect x="724" y="722" width="404" height="84" rx="4" fill="rgba(6, 78, 59, 0.4)" stroke="#facc15" strokeWidth="4" />
+                  <text x="926" y="768" textAnchor="middle" fill="#fef08a" fontSize="12" fontWeight="900">
+                    KHU GIAO NHẬN HÀNG GIA CÔNG · MAY THÀNH PHẨM
+                  </text>
+                </g>
+              )}
+
+              {/* HEADER LABEL + DIỆN TÍCH */}
               <rect
                 x={z.x + 8}
                 y={z.y + 8}
-                width={Math.min(z.w - 78, 252)}
-                height={24}
+                width={Math.min(z.w - 72, 265)}
+                height={22}
                 rx="6"
-                fill="rgba(2, 24, 18, 0.88)"
+                fill="rgba(2, 24, 18, 0.9)"
               />
-              <text
-                x={z.x + 16}
-                y={z.y + 24}
-                fill="#fef08a"
-                fontSize="11"
-                fontWeight="900"
-              >
+              <text x={z.x + 15} y={z.y + 23} fill="#fef08a" fontSize="10.5" fontWeight="900">
                 {z.title}
               </text>
 
-              {/* DIỆN TÍCH M² */}
               <rect
-                x={z.x + z.w - 62}
+                x={z.x + z.w - 58}
                 y={z.y + 8}
-                width={54}
-                height={24}
+                width={50}
+                height={22}
                 rx="6"
-                fill="rgba(2, 24, 18, 0.88)"
+                fill="rgba(2, 24, 18, 0.9)"
               />
-              <text
-                x={z.x + z.w - 35}
-                y={z.y + 24}
-                textAnchor="middle"
-                fill="#ffffff"
-                fontSize="11"
-                fontWeight="800"
-              >
+              <text x={z.x + z.w - 33} y={z.y + 23} textAnchor="middle" fill="#ffffff" fontSize="10.5" fontWeight="800">
                 {z.areaM2}m²
               </text>
 
               {/* FOOTER PILLS: SỐ USER + AI QUẢN LÝ */}
               <rect
                 x={z.x + 8}
-                y={z.y + z.h - 28}
-                width={66}
-                height={20}
-                rx="10"
-                fill="rgba(2, 24, 18, 0.9)"
+                y={z.y + z.h - 26}
+                width={64}
+                height={19}
+                rx="9.5"
+                fill="rgba(2, 24, 18, 0.92)"
                 stroke="#facc15"
                 strokeWidth="1.2"
               />
-              <text
-                x={z.x + 41}
-                y={z.y + z.h - 14}
-                textAnchor="middle"
-                fill="#bef264"
-                fontSize="10"
-                fontWeight="800"
-              >
+              <text x={z.x + 40} y={z.y + z.h - 13} textAnchor="middle" fill="#bef264" fontSize="9.5" fontWeight="800">
                 ● {staffCount} User
               </text>
 
               {node && (
                 <>
                   <rect
-                    x={z.x + z.w - 116}
-                    y={z.y + z.h - 28}
-                    width={108}
-                    height={20}
-                    rx="10"
-                    fill="rgba(6, 78, 59, 0.95)"
+                    x={z.x + z.w - 110}
+                    y={z.y + z.h - 26}
+                    width={102}
+                    height={19}
+                    rx="9.5"
+                    fill="rgba(6, 78, 59, 0.96)"
                     stroke="#34d399"
                     strokeWidth="1.2"
                   />
-                  <text
-                    x={z.x + z.w - 62}
-                    y={z.y + z.h - 14}
-                    textAnchor="middle"
-                    fill="#ecfdf5"
-                    fontSize="10"
-                    fontWeight="800"
-                  >
+                  <text x={z.x + z.w - 59} y={z.y + z.h - 13} textAnchor="middle" fill="#ecfdf5" fontSize="9.5" fontWeight="800">
                     QL: {node.persona.name.split(" ")[0]}
                   </text>
                 </>
@@ -531,9 +485,9 @@ export function Factory2DBlueprintMap({
         })}
       </svg>
 
-      {/* CHÚ THÍCH NHANH GÓC DƯỚI PHẢI */}
-      <div className="pointer-events-none absolute bottom-3 right-3 rounded-lg bg-slate-950/85 border border-white/15 px-2.5 py-1 text-[10px] text-emerald-200">
-        Bấm 1 lần chọn khu &amp; Chat AI · Bấm đúp để bước thẳng vào 3D
+      {/* CHÚ THÍCH NHANH */}
+      <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg bg-slate-950/85 border border-white/15 px-2.5 py-1 text-[10px] text-emerald-200">
+        Bấm 1 lần chọn khu &amp; Chat AI · Bấm đúp để bước thẳng vào 3D đi như người thật
       </div>
     </div>
   );
