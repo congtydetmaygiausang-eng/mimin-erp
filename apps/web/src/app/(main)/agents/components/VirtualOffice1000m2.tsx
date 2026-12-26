@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Compass,
   RotateCcw,
@@ -14,6 +14,8 @@ import {
   Eye,
   Layers,
   Sparkles,
+  Send,
+  Loader2,
 } from "lucide-react";
 import type { Agent3DNode } from "./Agent3DStage";
 
@@ -34,6 +36,7 @@ interface VrZoneSpec {
   capacity: string;
   realPhoto: string;
   photoPos: string;
+  quickPrompts: string[];
   kind:
     | "cutting"
     | "fabric"
@@ -65,6 +68,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "2 bàn cắt công nghiệp khổ lớn · Vạch vàng an toàn",
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "left center",
+    quickPrompts: ["Báo cáo lệnh cắt chưa hoàn thành", "Tiến độ bàn cắt POLOMIMIN & MAN PJ"],
     kind: "cutting",
   },
   {
@@ -83,6 +87,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "3 dãy kệ 24 tầng lưu trữ cây vải chuẩn màu",
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "right center",
+    quickPrompts: ["Vải nào đang tồn kho thấp?", "Tổng quan kho vải hiện tại"],
     kind: "fabric",
   },
   {
@@ -101,6 +106,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "Cấp phát NPL đồng bộ theo từng Lệnh cắt",
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "center center",
+    quickPrompts: ["Phụ liệu nào cần đặt thêm?", "Kiểm tra NPL cho lệnh đang chạy"],
     kind: "prep",
   },
   {
@@ -119,6 +125,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "Thiết kế mẫu, nhảy size S–XXL & tối ưu định mức",
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "center center",
+    quickPrompts: ["Phân tích định mức vải & hao hụt", "Đề xuất tối ưu sơ đồ cắt"],
     kind: "design",
   },
   {
@@ -137,6 +144,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "Đóng gói chuẩn Ri (1 ri = 8 cái) & nhập kho thành phẩm",
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "left center",
+    quickPrompts: ["Tổng tồn kho thành phẩm hiện tại", "Mã nào bán chạy cần đóng gói thêm?"],
     kind: "packing",
   },
   {
@@ -155,6 +163,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "4 bàn ủi liên hoàn · Kiểm soát hao hụt sau may",
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "center center",
+    quickPrompts: ["Kiểm tra hàng lỗi QC / ủi", "Tiến độ hoàn thiện các lệnh cắt"],
     kind: "ironing",
   },
   {
@@ -173,6 +182,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "Điều hành hệ thống ERP, 6 AI Agent & số liệu realtime",
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "right center",
+    quickPrompts: ["Báo cáo tổng hợp toàn xưởng hôm nay", "Có cảnh báo nào cần xử lý gấp?"],
     kind: "erp",
   },
   {
@@ -191,6 +201,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "Showroom tiếp đối tác sỉ, kiểm chất vải & lên đơn theo Ri",
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "center center",
+    quickPrompts: ["Báo giá sỉ theo Ri POLOMIMIN & MAN PJ", "Chính sách đại lý & OEM"],
     kind: "showroom",
   },
   {
@@ -209,6 +220,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     capacity: "Giao nhận bán thành phẩm gia công & xuất đơn hàng sỉ",
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "right center",
+    quickPrompts: ["Tổng công nợ gia công hiện tại", "Báo cáo thu chi & lệnh chờ duyệt"],
     kind: "outsourcing",
   },
 ];
@@ -233,6 +245,73 @@ export function VirtualOffice1000m2({
   const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Chat trực tiếp theo từng khâu trên bản đồ
+  const [zoneMessages, setZoneMessages] = useState<
+    Record<string, Array<{ role: "user" | "assistant"; content: string }>>
+  >({});
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  const currentZoneChat = zoneMessages[activeZoneId] || [];
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [currentZoneChat.length, activeZoneId, chatLoading]);
+
+  const sendZoneMessage = async (textOverride?: string) => {
+    const text = (textOverride ?? chatInput).trim();
+    if (!text || chatLoading) return;
+    const zone = VR_ZONES_1000M2.find((z) => z.id === activeZoneId) || VR_ZONES_1000M2[0];
+    const prevList = zoneMessages[zone.id] || [];
+    const nextList: Array<{ role: "user" | "assistant"; content: string }> = [
+      ...prevList,
+      { role: "user", content: text },
+    ];
+    setZoneMessages((m) => ({ ...m, [zone.id]: nextList }));
+    if (!textOverride) setChatInput("");
+    setChatLoading(true);
+    try {
+      const apiMessages = nextList.slice(-8).map((msg, idx) =>
+        idx === nextList.slice(-8).length - 1 && msg.role === "user"
+          ? {
+              role: "user" as const,
+              content: `[Đang hỏi trực tiếp tại ${zone.title} (${zone.areaM2}m²)]: ${msg.content}`,
+            }
+          : msg
+      );
+      const res = await fetch("/api/gateway/chat/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agentId: zone.agentId,
+          sessionId: `vr-zone-${zone.id}`,
+          messages: apiMessages,
+        }),
+      });
+      const json = await res.json();
+      const reply =
+        json?.reply ||
+        json?.content ||
+        json?.error ||
+        "Không nhận được phản hồi từ Agent.";
+      setZoneMessages((m) => ({
+        ...m,
+        [zone.id]: [...nextList, { role: "assistant", content: String(reply) }],
+      }));
+    } catch {
+      setZoneMessages((m) => ({
+        ...m,
+        [zone.id]: [
+          ...nextList,
+          { role: "assistant", content: "Lỗi kết nối tới Gateway AI của khâu này." },
+        ],
+      }));
+    } finally {
+      setChatLoading(false);
+    }
+  };
 
   const activeZone =
     VR_ZONES_1000M2.find((z) => z.id === activeZoneId) || VR_ZONES_1000M2[0];
@@ -667,6 +746,92 @@ export function VirtualOffice1000m2({
                   </div>
                 </div>
 
+                {/* KHUNG CHAT TRỰC TIẾP VỚI KHÂU ĐANG CHỌN */}
+                <div className="rounded-xl border border-emerald-400/30 bg-[#031913]/90 p-2.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-200">
+                    <span className="flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                      Chat trực tiếp · {activeZone.shortLabel}
+                    </span>
+                    <span className="text-[10px] text-amber-300 font-semibold">
+                      {activeNode.persona.name}
+                    </span>
+                  </div>
+
+                  {/* Gợi ý hỏi nhanh theo đúng khâu */}
+                  <div className="flex flex-wrap gap-1">
+                    {activeZone.quickPrompts.map((qp) => (
+                      <button
+                        key={qp}
+                        type="button"
+                        disabled={chatLoading}
+                        onClick={() => sendZoneMessage(qp)}
+                        className="rounded-full bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/35 px-2 py-0.5 text-[10px] text-emerald-100 transition cursor-pointer disabled:opacity-50"
+                      >
+                        ⚡ {qp}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Lịch sử tin nhắn của khâu */}
+                  <div className="h-44 overflow-y-auto space-y-2 pr-1 text-xs">
+                    {currentZoneChat.length === 0 ? (
+                      <div className="rounded-lg bg-white/5 border border-white/10 p-2 text-[11px] text-slate-300 leading-relaxed">
+                        Xin chào anh! Em là <strong className="text-emerald-300">{activeNode.persona.name}</strong> phụ trách{" "}
+                        <strong className="text-amber-200">{activeZone.title}</strong>. Anh cứ nhắn hoặc bấm câu hỏi nhanh ở trên để em trích xuất số liệu Supabase thời gian thực cho khâu này ạ.
+                      </div>
+                    ) : (
+                      currentZoneChat.map((m, idx) => (
+                        <div
+                          key={idx}
+                          className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+                        >
+                          <div
+                            className={`max-w-[90%] rounded-xl px-2.5 py-1.5 text-[11px] leading-relaxed whitespace-pre-wrap ${
+                              m.role === "user"
+                                ? "bg-emerald-500 text-slate-950 font-semibold"
+                                : "bg-white/10 text-slate-100 border border-white/10"
+                            }`}
+                          >
+                            {m.content}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                    {chatLoading && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-emerald-300">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        {activeNode.persona.name} đang trích xuất dữ liệu {activeZone.shortLabel}...
+                      </div>
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+
+                  {/* Ô nhập tin nhắn trực tiếp */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      sendZoneMessage();
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder={`Nhắn trực tiếp ${activeZone.shortLabel}...`}
+                      className="flex-1 min-w-0 rounded-lg border border-emerald-400/35 bg-black/40 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-400 outline-none focus:border-emerald-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={chatLoading || !chatInput.trim()}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center gap-1 transition cursor-pointer shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                </div>
+
                 {/* ẢNH THỰC TẾ & SƠ ĐỒ GỐC */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-emerald-200/90">
@@ -746,17 +911,17 @@ export function VirtualOffice1000m2({
                 <button
                   type="button"
                   onClick={() => onOpenChat(activeNode.persona.agent_id)}
-                  className="flex-1 px-3 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                 >
-                  <MessageSquare className="w-4 h-4" />
-                  Vào phòng Chat {activeNode.persona.name}
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  Mở khung chat lớn ({activeNode.persona.name})
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenConfig(activeNode.persona.agent_id)}
-                  className="px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                 >
-                  <Shield className="w-4 h-4" />
+                  <Shield className="w-3.5 h-3.5" />
                   Hồ sơ
                 </button>
               </div>
