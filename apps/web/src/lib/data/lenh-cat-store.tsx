@@ -55,7 +55,7 @@ import {
   serializeCompactLenhCatCache,
 } from "./lenh-cat-sync-utils";
 import { prepareRestoredLenhCat } from "./lenh-cat-restore";
-import { buildCompletedOrderSyncPatch } from "../lenh-cat-complete";
+import { buildCompletedOrderSyncPatch, buildReopenedOrderPatch } from "../lenh-cat-complete";
 import { resolveConsistentLenhCatStatus } from "../lenh-cat-list-helpers";
 
 export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
@@ -335,6 +335,9 @@ export type BangCOGS = {
   // Chỉ ghi khi lệnh "Hoàn tất lệnh" (DaTao) hoặc "Lưu & chuyển khâu" (ChuyenTiep).
   // Lần sửa sau chỉ xử lý phần CHÊNH LỆCH, tránh trừ đúp và hoàn lại nếu giảm SL.
   phuLieuDaTru?: Record<string, number>;
+
+  // Đánh dấu lệnh từng hoàn thành và được mở lại sang Đang làm để không cộng/trừ tồn kho lần 2.
+  vatTuDaChotTruocDo?: boolean;
 };
 
 export type LenhCat = RecordAssignment & {
@@ -1183,7 +1186,7 @@ export function syncOrderWithDefault(item: LenhCat, defaultVer?: LenhCat): LenhC
 }
 
 export function LenhCatProvider({ children }: { children: ReactNode }) {
-  const { upsertTuLenhCat, dongBoToanBoCongNoTuLenhCat } = usePhanCong();
+  const { upsertTuLenhCat, dongBoToanBoCongNoTuLenhCat, reopenCongNoTuLenhCat } = usePhanCong();
   // Instant Load: nạp ngay từ local cache để render 0 giây
   const [dsLenhCat, setDsLenhCat] = useState<LenhCat[]>(() => {
     const deletedIds = loadDeletedLenhCatIds();
@@ -2771,20 +2774,30 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
   const capNhatTrangThai = useCallback(async (id: string, tt: TrangThaiLenhCat, u: any) => {
     const baseList = dsLenhCatRef.current;
     const lenhHienTai = baseList.find(x => x.id === id);
+    const isReopenFromCompleted = Boolean(lenhHienTai?.trangThai === "HoanThanh" && tt === "DangCat");
     const completedSyncPatch =
       tt === "HoanThanh" && lenhHienTai
         ? buildCompletedOrderSyncPatch(lenhHienTai)
         : undefined;
+    const reopenSyncPatch =
+      isReopenFromCompleted && lenhHienTai
+        ? buildReopenedOrderPatch(lenhHienTai)
+        : undefined;
+    const effectivePatch = reopenSyncPatch || completedSyncPatch;
+
     const updatedOrder = lenhHienTai
       ? {
           ...lenhHienTai,
           trangThai: tt,
-          ...(completedSyncPatch
+          ...(effectivePatch
             ? {
-                phanCong: completedSyncPatch.phanCong,
-                dsMau: completedSyncPatch.dsMau,
-                ...(completedSyncPatch.tongSLThucTe !== undefined
-                  ? { tongSLThucTe: completedSyncPatch.tongSLThucTe }
+                ...(effectivePatch.phanCong ? { phanCong: effectivePatch.phanCong } : {}),
+                ...(effectivePatch.dsMau ? { dsMau: effectivePatch.dsMau } : {}),
+                ...(effectivePatch.tongSLThucTe !== undefined
+                  ? { tongSLThucTe: effectivePatch.tongSLThucTe }
+                  : {}),
+                ...((effectivePatch as Partial<LenhCat>).bangCOGS
+                  ? { bangCOGS: (effectivePatch as Partial<LenhCat>).bangCOGS }
                   : {}),
               }
             : {}),
@@ -2799,15 +2812,43 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
       const { supabase } = await import("@/lib/supabase/client");
       if (!supabase) throw new Error("Supabase chưa kết nối");
 
+      let remoteCogs: Record<string, any> | null = fullCogsCacheRef.current.get(id)?.bangCogs || null;
+      if (isReopenFromCompleted && !remoteCogs) {
+        const { data: fullRow, error: fullFetchErr } = await supabase
+          .from("lenh_cat")
+          .select("bang_cogs,updated_at")
+          .eq("id", id)
+          .maybeSingle();
+        if (!fullFetchErr && fullRow?.bang_cogs && typeof fullRow.bang_cogs === "object") {
+          remoteCogs = fullRow.bang_cogs as Record<string, any>;
+          fullCogsCacheRef.current.set(id, {
+            updatedAt: String(fullRow.updated_at || ""),
+            bangCogs: remoteCogs,
+          });
+        }
+      }
+
       const updatePayload: Record<string, unknown> = {
         trang_thai: tt,
         updated_at: new Date().toISOString(),
       };
-      if (completedSyncPatch) {
-        updatePayload.phan_cong = completedSyncPatch.phanCong;
-        updatePayload.ds_mau = completedSyncPatch.dsMau;
-        if (completedSyncPatch.tongSLThucTe !== undefined) {
-          updatePayload.tong_sl_thuc_te = completedSyncPatch.tongSLThucTe;
+      if (effectivePatch) {
+        if (effectivePatch.phanCong) updatePayload.phan_cong = effectivePatch.phanCong;
+        if (effectivePatch.dsMau) updatePayload.ds_mau = effectivePatch.dsMau;
+        if (effectivePatch.tongSLThucTe !== undefined) {
+          updatePayload.tong_sl_thuc_te = effectivePatch.tongSLThucTe;
+        }
+        if ((effectivePatch as Partial<LenhCat>).bangCOGS) {
+          const mergedCogs = mergeAuthoritativeBangCogs({
+            remoteCogs,
+            currentOrder: lenhHienTai,
+            patchOrder: effectivePatch as Partial<LenhCat>,
+          }) as unknown as BangCOGS;
+          updatePayload.bang_cogs = mergedCogs;
+          fullCogsCacheRef.current.set(id, {
+            updatedAt: String(updatePayload.updated_at),
+            bangCogs: mergedCogs as Record<string, any>,
+          });
         }
       }
 
@@ -2838,8 +2879,11 @@ export function LenhCatProvider({ children }: { children: ReactNode }) {
     // Khi Lệnh cắt hoàn thành: Tự động chốt và chuyển công nợ toàn bộ công đoạn vào sổ công nợ
     if (tt === "HoanThanh" && updatedOrder) {
       dongBoToanBoCongNoTuLenhCat(updatedOrder);
+    } else if (isReopenFromCompleted) {
+      // Mở lại lệnh từ Hoàn thành -> Đang làm: chuyển công nợ chưa thanh toán sang "Đang làm" (SL về 0)
+      reopenCongNoTuLenhCat(id);
     }
-  }, [dongBoToanBoCongNoTuLenhCat, broadcastLenhCatChanged]);
+  }, [dongBoToanBoCongNoTuLenhCat, reopenCongNoTuLenhCat, broadcastLenhCatChanged]);
   const capNhatCongDoan = useCallback(async (lenhId: string, congDoanId: string, data: {
     trangThaiCD?: TrangThaiCongDoan;
     soLuongHoanThanh?: number;

@@ -300,3 +300,31 @@ export function layDanhSachNguoiPT(): NguoiPhuTrach[] {
   }
   return list;
 }
+
+/**
+ * Khi mở lại một lệnh cắt từ `HoanThanh` sang `DangCat` ("Đang làm"):
+ * Chuyển toàn bộ các dòng công nợ chưa thanh toán của lệnh đó từ `"Hoàn thành"` -> `"Đang làm"`
+ * và reset `soLuongGiao` về `0` (bảo toàn 100% các dòng `"Đã thanh toán"`).
+ */
+export function reopenPhanCongLedgerForOrder(
+  list: PhanCongCongDoan[],
+  lenhCatId: string
+): { nextList: PhanCongCongDoan[]; updatedCount: number } {
+  let updatedCount = 0;
+  let mutated = false;
+  const nextList = list.map((p) => {
+    if (p.lenhCatId !== lenhCatId) return p;
+    if (p.trangThai === "Đã thanh toán") return p;
+    updatedCount++;
+    if (p.trangThai !== "Đang làm" || (Number(p.soLuongGiao) || 0) !== 0) {
+      mutated = true;
+      return {
+        ...p,
+        trangThai: "Đang làm" as const,
+        soLuongGiao: 0,
+      };
+    }
+    return p;
+  });
+  return { nextList: mutated ? nextList : list, updatedCount };
+}

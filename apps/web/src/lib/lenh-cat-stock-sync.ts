@@ -277,8 +277,12 @@ export function tinhCanhBaoThieuVaiTheoMaVai(args: {
 
 /**
  * Kiểm tra xem lệnh có còn phần vải nào chưa trừ đủ so với định mức hay không (`delta > 0`).
+ * Các lệnh từng mở lại từ `HoanThanh` sang `DangCat` (`vatTuDaChotTruocDo = true`) không bao giờ trừ kho lại.
  */
 export function hasPendingFabricDeduction(lc: Pick<LenhCat, "dsMau" | "loaiSP" | "bangCOGS">): boolean {
+  if ((lc.bangCOGS as { vatTuDaChotTruocDo?: boolean } | undefined)?.vatTuDaChotTruocDo) {
+    return false;
+  }
   const isBo = Boolean(lc.loaiSP?.toLowerCase().includes("bo"));
   const can = tinhKgVaiCanTheoMaVai(lc.dsMau || [], isBo);
   const daTru = (lc.bangCOGS?.khoDaTru || {}) as Record<string, number>;
@@ -742,6 +746,19 @@ export async function reconcileLenhCatStockOnTransition(args: {
   rollback: () => Promise<void>;
 }> {
   const { lc, nguoiThucHien } = args;
+  if ((lc.bangCOGS as { vatTuDaChotTruocDo?: boolean } | undefined)?.vatTuDaChotTruocDo) {
+    return {
+      ok: true,
+      blockedByShortage: false,
+      daXuatVai: [],
+      daHoanVai: [],
+      daXuatPhuLieu: [],
+      daHoanPhuLieu: [],
+      loi: [],
+      hasChanges: false,
+      rollback: async () => {},
+    };
+  }
   const isBo = Boolean(lc.loaiSP?.toLowerCase().includes("bo"));
   const khoDaTruCu = (lc.bangCOGS?.khoDaTru || {}) as Record<string, number>;
   const phuLieuDaTruCu = (lc.bangCOGS?.phuLieuDaTru || {}) as Record<

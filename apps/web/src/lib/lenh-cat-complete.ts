@@ -30,6 +30,74 @@ function completeCatChiTiet(catChiTiet?: CatChiTiet): CatChiTiet | undefined {
   };
 }
 
+function reopenCatChiTiet(catChiTiet?: CatChiTiet): CatChiTiet | undefined {
+  if (!catChiTiet) return undefined;
+  return {
+    nhanLieu: catChiTiet.nhanLieu === "khong_can" ? "khong_can" : "cho_lam",
+    traiVai: catChiTiet.traiVai === "khong_can" ? "khong_can" : "cho_lam",
+    catHang: catChiTiet.catHang === "khong_can" ? "khong_can" : "cho_lam",
+    epNhan: catChiTiet.epNhan === "khong_can" ? "khong_can" : "cho_lam",
+    epKeo: catChiTiet.epKeo === "khong_can" ? "khong_can" : "cho_lam",
+  };
+}
+
+/**
+ * Mở lại một lệnh cắt đang `HoanThanh` quay về trạng thái `DangCat` ("Đang làm"):
+ * - Đưa toàn bộ các khâu trong `phanCong` về `dang_lam` và reset sản lượng/lỗi/chi tiết về `0`
+ *   để cập nhật lại từng bước từ đầu và ẩn lệnh khỏi mục Hoàn thành ở mọi khâu.
+ * - Reset `slThucTe`, `tyLeSizeChiTiet`, `tongSLThucTe` về `0` nhưng giữ nguyên định mức/kế hoạch `dsMau`.
+ * - Đánh dấu `bangCOGS.vatTuDaChotTruocDo = true` (giữ nguyên `khoDaTru` & `phuLieuDaTru`) để
+ *   TUYỆT ĐỐI không cộng trả tồn kho và không trừ thêm tồn kho gây lệch vật tư.
+ */
+export function buildReopenedOrderPatch(lc: LenhCat): Partial<LenhCat> {
+  const nextPhanCong = (Array.isArray(lc.phanCong) ? lc.phanCong : []).map((pc) => {
+    const nextCatChiTiet = reopenCatChiTiet(pc.catChiTiet);
+    return {
+      ...pc,
+      trangThaiCD: "dang_lam" as const,
+      soLuongHoanThanh: 0,
+      soLuongDatCuoi: undefined,
+      soLuongLoi: 0,
+      soLuongSuaXong: undefined,
+      soLuongPhePham: undefined,
+      lyDoLoi: undefined,
+      ngayHoanThanh: undefined,
+      chiTietMau: [],
+      lichSuQC: [],
+      lichSuNhapSL: [],
+      ...(nextCatChiTiet ? { catChiTiet: nextCatChiTiet } : {}),
+    } as CongDoanItem;
+  });
+
+  const nextDsMau = (Array.isArray(lc.dsMau) ? lc.dsMau : []).map((mau) => {
+    const { aoDuTheoSize: _aoDu, quanDuTheoSize: _quanDu, kgThucTe: _kg, ...restMau } = mau;
+    return {
+      ...restMau,
+      slThucTe: 0,
+      tyLeSizeChiTiet: {},
+    };
+  });
+
+  const nextBangCOGS = {
+    ...(lc.bangCOGS || {
+      tongTienVai: 0,
+      tongTienPhuLieu: 0,
+      giaCong1SP: 0,
+      tongChiPhiCoDinh: 0,
+      giaVonBinhQuan: 0,
+    }),
+    vatTuDaChotTruocDo: true,
+  } as LenhCat["bangCOGS"];
+
+  return {
+    trangThai: "DangCat",
+    tongSLThucTe: 0,
+    phanCong: nextPhanCong,
+    dsMau: nextDsMau,
+    bangCOGS: nextBangCOGS,
+  };
+}
+
 /**
  * Đánh dấu toàn bộ công đoạn hiện có của lệnh cắt sang `hoan_thanh` khi chốt Hoàn thành
  * từ tab Lệnh cắt (đồng bộ đến tận khâu Hoàn Thiện Tổng Hợp), đồng thời giữ nguyên

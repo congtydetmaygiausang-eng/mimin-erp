@@ -78,6 +78,8 @@ export default function LenhCatPage() {
   const [confirmRevertLoading, setConfirmRevertLoading] = useState(false);
   const [pendingCompleteOrder, setPendingCompleteOrder] = useState<LenhCat | null>(null);
   const [confirmCompleteLoading, setConfirmCompleteLoading] = useState(false);
+  const [pendingReopenOrder, setPendingReopenOrder] = useState<LenhCat | null>(null);
+  const [confirmReopenLoading, setConfirmReopenLoading] = useState(false);
   // Mặc định luôn là Dạng Danh Sách theo yêu cầu của anh Cường
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [expandedMauCD, setExpandedMauCD] = useState<string | null>(null);
@@ -525,6 +527,10 @@ export default function LenhCatPage() {
       setPendingCompleteOrder(lc);
       return;
     }
+    if (lc.trangThai === "HoanThanh" && tt === "DangCat") {
+      setPendingReopenOrder(lc);
+      return;
+    }
     if ((lc.trangThai === "ChuyenTiep" || lc.trangThai === "DangCat") && (tt === "DaTao" || tt === "Nhap")) {
       const check = canRevertForwardToLenhCat(lc);
       if (!check.ok) {
@@ -583,6 +589,25 @@ export default function LenhCatPage() {
       // capNhatTrangThai đã rollback và hiển thị lỗi Supabase
     } finally {
       setConfirmCompleteLoading(false);
+    }
+  };
+
+  const handleConfirmReopenOrder = async () => {
+    if (!pendingReopenOrder || confirmReopenLoading) return;
+    const lc = pendingReopenOrder;
+    setConfirmReopenLoading(true);
+    try {
+      await capNhatTrangThai(lc.id, "DangCat", user);
+      toast.success(`🔄 Đã mở lại ${lc.id} về trạng thái Đang làm`, {
+        description:
+          "• Toàn bộ khâu đặt lại Đang làm & SL = 0, ẩn khỏi mục Hoàn thành.\n• Công nợ chưa thanh toán chuyển sang Đang làm.\n• Không cộng lại và không trừ thêm tồn kho Vải/Phụ liệu.",
+        duration: 7000,
+      });
+      setPendingReopenOrder(null);
+    } catch {
+      // capNhatTrangThai đã rollback và hiển thị lỗi Supabase
+    } finally {
+      setConfirmReopenLoading(false);
     }
   };
 
@@ -1294,6 +1319,22 @@ export default function LenhCatPage() {
             : ""
         }
         confirmLabel="Xác nhận Hoàn thành"
+        cancelLabel="Huỷ"
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingReopenOrder)}
+        onClose={() => !confirmReopenLoading && setPendingReopenOrder(null)}
+        onConfirm={() => { void handleConfirmReopenOrder(); }}
+        loading={confirmReopenLoading}
+        variant="warning"
+        title="Mở lại lệnh đã Hoàn thành về Đang làm?"
+        description={
+          pendingReopenOrder
+            ? `Lệnh ${pendingReopenOrder.id}${pendingReopenOrder.tenSP ? ` (${pendingReopenOrder.tenSP})` : ""} sẽ chuyển ngược từ Hoàn thành về Đang làm để anh cập nhật lại từ đầu:\n\n• Toàn bộ các khâu (Cắt, In/Thêu, May, QC, Khuy nút, Ủi, Đóng gói) trở về trạng thái Đang làm & reset SL về 0.\n• Ẩn lệnh khỏi mục Hoàn thành ở tab Lệnh cắt và ở tất cả các khâu.\n• Công nợ công đoạn chưa thanh toán của lệnh này chuyển từ "Hoàn thành" sang "Đang làm" (SL = 0).\n• GIỮ NGUYÊN 100% tồn kho Vải & Phụ liệu (không cộng lại và không trừ thêm vật tư).`
+            : ""
+        }
+        confirmLabel="Xác nhận về Đang làm"
         cancelLabel="Huỷ"
       />
     </div>
