@@ -243,6 +243,123 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
     });
   };
 
+  /** Cập nhật trọn bộ các size của 1 màu theo số Ri (atomic single state update) */
+  const setSiGroupRi = (
+    sp: SanPham,
+    rawMauCode: string,
+    riCount: number,
+    sizeConfigs: { size: string; ratio: number }[],
+    donGiaOverride?: number
+  ) => {
+    const safeRi = Math.max(0, Math.floor(riCount));
+    const targetMauCode = mauToCode(rawMauCode);
+    const effectiveConfigs =
+      sizeConfigs.length > 0
+        ? sizeConfigs
+        : [
+            { size: "S", ratio: 1 },
+            { size: "M", ratio: 2 },
+            { size: "L", ratio: 2 },
+            { size: "XL", ratio: 2 },
+            { size: "XXL", ratio: 1 },
+          ];
+
+    setOrder((o) => {
+      const variants = generateVariants(sp.id, sp.dsMau, sp.bangSize);
+      const isColorMatch = (it: OrderItem) => {
+        if (it.spId !== sp.id) return false;
+        const itMau = mauToCode(it.mauCode || it.mauTen || "");
+        return itMau === targetMauCode;
+      };
+
+      const existingColorItems = o.items.filter(isColorMatch);
+      const existingPrice =
+        donGiaOverride ??
+        existingColorItems.find((it) => (it.donGia || 0) > 0)?.donGia ??
+        (sp.giaBanSi || sp.giaBanDuKien || 0);
+
+      // Giữ nguyên các item không thuộc (sp, mau) này
+      const remaining = o.items.filter((it) => !isColorMatch(it));
+      if (safeRi <= 0) {
+        return { ...o, items: remaining };
+      }
+
+      const newItemsForColor: OrderItem[] = effectiveConfigs
+        .map((sc) => {
+          const targetSize = sc.size.trim().toUpperCase();
+          const qty = safeRi * Math.max(1, sc.ratio || 1);
+          const existing = existingColorItems.find(
+            (it) => (it.size || "").trim().toUpperCase() === targetSize
+          );
+          if (existing) {
+            return recalcItem({
+              ...existing,
+              soLuong: qty,
+              donGia: existingPrice,
+            });
+          }
+          const sp2 = variants.find(
+            (v) =>
+              (v.mauCode === targetMauCode || mauToCode(v.mauTen) === targetMauCode) &&
+              v.size.trim().toUpperCase() === targetSize
+          );
+          const variantId = `${sp.id}-${targetMauCode}-${targetSize}`;
+          const created = createOrderItemFromVariant({
+            spId: sp.id,
+            spTen: sp.tenSP,
+            mauCode: targetMauCode,
+            mauTen: sp2?.mauTen || rawMauCode,
+            size: targetSize,
+            sku: variantId,
+            donGia: existingPrice,
+            thuongHieuSP: normalizeThuongHieuOrder(sp.thuongHieu),
+          });
+          created.soLuong = qty;
+          created.thanhTien = qty * existingPrice;
+          return created;
+        });
+
+      return { ...o, items: [...remaining, ...newItemsForColor] };
+    });
+  };
+
+  /** Chọn nhanh đủ tất cả màu của 1 SP theo số Ri mặc định (1 ri/màu) */
+  const addProductAllColorsByRi = (sp: SanPham, riPerColor = 1) => {
+    const tiLeParts = (sp.tiLeSize || "")
+      .split(":")
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n >= 0);
+
+    const sizeConfigs: { size: string; ratio: number }[] =
+      sp.bangSize?.sizes && sp.bangSize.sizes.length > 0
+        ? sp.bangSize.sizes.map((sz, idx) => ({
+            size: sz,
+            ratio:
+              sp.bangSize?.ratios?.[idx] && sp.bangSize.ratios[idx] > 0
+                ? sp.bangSize.ratios[idx]
+                : tiLeParts[idx] && tiLeParts[idx] > 0
+                  ? tiLeParts[idx]
+                  : 1,
+          }))
+        : [
+            { size: "S", ratio: 1 },
+            { size: "M", ratio: 2 },
+            { size: "L", ratio: 2 },
+            { size: "XL", ratio: 2 },
+            { size: "XXL", ratio: 1 },
+          ];
+
+    const colors =
+      sp.dsMau && sp.dsMau.length > 0
+        ? sp.dsMau
+        : [{ ten: "Mặc định", hex: "#1e293b", img: "" }];
+
+    colors.forEach((m) => {
+      const mCode = mauToCode(m.ten);
+      setSiGroupRi(sp, m.ten || mCode, riPerColor, sizeConfigs);
+    });
+  };
+
   // ============================================
   // PAYMENT HANDLERS
   // ============================================
@@ -498,6 +615,8 @@ export default function OrderFormModal({ open, onClose, initial, isNewOrder, onS
                   onRemoveItem={removeItem}
                   onAddFromCatalog={addItemFromCatalog}
                   onUpdateSiCell={updateSiMatrixCell}
+                  onSetGroupRi={setSiGroupRi}
+                  onAddAllColorsRi={addProductAllColorsByRi}
                   onClearProduct={clearProductItems}
                   onAddCustomItem={() => {
                     const newItem: OrderItem = {
@@ -1298,18 +1417,31 @@ interface ItemsTabProps {
   onRemoveItem: (id: string) => void;
   onAddFromCatalog: (sp: SanPham) => void;
   onUpdateSiCell: (sp: SanPham, mauCode: string, size: string, soLuong: number) => void;
+  onSetGroupRi: (
+    sp: SanPham,
+    rawMauCode: string,
+    riCount: number,
+    sizeConfigs: { size: string; ratio: number }[],
+    donGiaOverride?: number
+  ) => void;
+  onAddAllColorsRi: (sp: SanPham, riPerColor?: number) => void;
   onClearProduct?: (sp: SanPham) => void;
   onAddCustomItem: () => void;
   onChange: (p: Partial<Order>) => void;
 }
 
-function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, onAddFromCatalog, onUpdateSiCell, onClearProduct, onAddCustomItem, onChange }: ItemsTabProps) {
+function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, onAddFromCatalog, onUpdateSiCell, onSetGroupRi, onAddAllColorsRi, onClearProduct, onAddCustomItem, onChange }: ItemsTabProps) {
   const [showPicker, setShowPicker] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
   const [pickerSP, setPickerSP] = useState<SanPham | null>(null); // bán sỉ mode
 
   const isSi = order.loaiDonHang === "ban-si" || order.loaiDonHang === "ban-lo";
   const isLo = order.loaiDonHang === "ban-lo";
+  const [useRiMode, setUseRiMode] = useState<boolean>(() => isSi);
+
+  useEffect(() => {
+    if (isSi) setUseRiMode(true);
+  }, [isSi]);
 
   // Nhóm các items theo: Sản phẩm + Màu sắc (1 màu hiển thị trên 1 hàng duy nhất)
   const groupedItems = useMemo(() => {
@@ -1442,10 +1574,25 @@ function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, on
                     Sản phẩm trong đơn ({groupedItems.length} dòng · {tongSLDon} SP)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    SP danh mục: 1 màu = 1 hàng, nhập số lượng trực tiếp từng size · SP ngoài: nhập SL &amp; đơn giá riêng
+                    {useRiMode
+                      ? "Đang bật Tính theo Ri: chọn +/- ri tự chia đủ size theo tỉ lệ chuẩn · Vẫn có thể chỉnh tay từng size"
+                      : "SP danh mục: 1 màu = 1 hàng, nhập số lượng trực tiếp từng size · SP ngoài: nhập SL & đơn giá riêng"}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setUseRiMode((v) => !v)}
+                    className={`px-3 py-2 rounded-xl font-semibold text-xs flex items-center gap-1.5 border transition whitespace-nowrap ${
+                      useRiMode
+                        ? "bg-teal-600 text-white border-teal-600 shadow-sm"
+                        : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:border-teal-500"
+                    }`}
+                    title="Bật/tắt nhập nhanh số lượng theo Ri"
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    {useRiMode ? "✓ Đang tính Ri" : "Tính theo Ri"}
+                  </button>
                   <button
                     type="button"
                     onClick={onAddCustomItem}
@@ -1623,6 +1770,19 @@ function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, on
                   const grpQty = grp.items.reduce((s, it) => s + (it.soLuong || 0), 0);
                   const grpTotal = grp.items.reduce((s, it) => s + (it.thanhTien || 0), 0);
                   const grpDonGia = grp.items.find((i) => (i.donGia || 0) > 0)?.donGia ?? grp.items[0]?.donGia ?? (grp.sp?.giaBanSi || grp.sp?.giaBanDuKien || 0);
+                  const effectiveSizeConfigs =
+                    grp.sizeConfigs.length > 0
+                      ? grp.sizeConfigs
+                      : [
+                          { size: "S", ratio: 1 },
+                          { size: "M", ratio: 2 },
+                          { size: "L", ratio: 2 },
+                          { size: "XL", ratio: 2 },
+                          { size: "XXL", ratio: 1 },
+                        ];
+                  const pcsPerRi = effectiveSizeConfigs.reduce((s, sc) => s + Math.max(1, sc.ratio || 1), 0);
+                  const exactRi = pcsPerRi > 0 && grpQty > 0 && grpQty % pcsPerRi === 0 ? grpQty / pcsPerRi : 0;
+                  const approxRi = pcsPerRi > 0 ? Math.round((grpQty / pcsPerRi) * 10) / 10 : 0;
 
                   return (
                     <div
@@ -1665,8 +1825,49 @@ function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, on
                         </div>
                       </div>
 
-                      {/* CỘT 2: CÁC Ô NHẬP SIZE & TỈ LỆ NẰM NGANG */}
+                      {/* CỘT 2: BỘ CHỌN RI + CÁC Ô NHẬP SIZE & TỈ LỆ NẰM NGANG */}
                       <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+                        {useRiMode && grp.sp && (
+                          <div
+                            className="flex items-center rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50/70 dark:bg-teal-950/30 overflow-hidden shrink-0 mr-1"
+                            title={`1 ri = ${pcsPerRi} cái (${effectiveSizeConfigs.map((c) => `${c.size}×${c.ratio || 1}`).join(" ")})`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = exactRi > 0 ? exactRi : Math.max(0, Math.floor(grpQty / Math.max(1, pcsPerRi)));
+                                onSetGroupRi(grp.sp!, grp.mauCode || grp.mauTen || "", Math.max(0, cur - 1), effectiveSizeConfigs, grpDonGia);
+                              }}
+                              className="w-6 h-7 flex items-center justify-center text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/50 font-bold text-sm select-none"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min={0}
+                              value={exactRi || (approxRi > 0 ? approxRi : "")}
+                              placeholder="0"
+                              onChange={(e) => {
+                                const nextRi = Math.max(0, Math.floor(+e.target.value || 0));
+                                onSetGroupRi(grp.sp!, grp.mauCode || grp.mauTen || "", nextRi, effectiveSizeConfigs, grpDonGia);
+                              }}
+                              className="w-10 h-7 text-center font-extrabold text-xs text-teal-900 dark:text-teal-100 bg-white dark:bg-slate-900 border-x border-teal-200 dark:border-teal-800 outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = exactRi > 0 ? exactRi : Math.floor(grpQty / Math.max(1, pcsPerRi));
+                                onSetGroupRi(grp.sp!, grp.mauCode || grp.mauTen || "", cur + 1, effectiveSizeConfigs, grpDonGia);
+                              }}
+                              className="w-6 h-7 flex items-center justify-center text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/50 font-bold text-sm select-none"
+                            >
+                              +
+                            </button>
+                            <span className="px-1.5 text-[10px] font-bold text-teal-700 dark:text-teal-300 select-none whitespace-nowrap">
+                              ri ({pcsPerRi})
+                            </span>
+                          </div>
+                        )}
                         {grp.sizeConfigs.map((sc) => {
                           const itOfSize = grp.items.find(
                             (it) => (it.size || "").trim().toUpperCase() === sc.size.toUpperCase()
@@ -1789,9 +1990,11 @@ function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, on
               onClose={() => setShowPicker(false)}
               orderItems={order.items}
               onUpdateCell={onUpdateSiCell}
+              onAddAllColorsRi={onAddAllColorsRi}
               onClearProduct={onClearProduct}
               isSi={isSi}
               isLo={isLo}
+              useRiMode={useRiMode}
               orderType={order.loaiDonHang}
             />
           )}
@@ -1802,7 +2005,7 @@ function ItemsTab({ order, dsSanPham, vatSummary, onUpdateItem, onRemoveItem, on
 
 // Picker chọn SP đa năng (Hiển thị list, click mở rộng bảng Size x Màu)
 function CatalogPicker({
-  dsSanPham, search, onSearch, onClose, orderItems, onUpdateCell, onClearProduct, isSi, isLo, orderType
+  dsSanPham, search, onSearch, onClose, orderItems, onUpdateCell, onAddAllColorsRi, onClearProduct, isSi, isLo, useRiMode, orderType
 }: {
   dsSanPham: SanPham[];
   search: string;
@@ -1810,9 +2013,11 @@ function CatalogPicker({
   onClose: () => void;
   orderItems: OrderItem[];
   onUpdateCell: (sp: SanPham, mauCode: string, size: string, soLuong: number) => void;
+  onAddAllColorsRi?: (sp: SanPham, riPerColor?: number) => void;
   onClearProduct?: (sp: SanPham) => void;
   isSi: boolean;
   isLo: boolean;
+  useRiMode?: boolean;
   orderType?: Order["loaiDonHang"];
 }) {
   const [expandedSP, setExpandedSP] = useState<string | null>(null);
@@ -1868,7 +2073,20 @@ function CatalogPicker({
                       <div className="text-xs text-slate-500 dark:text-slate-400">{sp.id}</div>
                       <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-1">{formatVND(sp.giaBanDuKien)}</div>
                     </div>
-                    <div className="text-right shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
+                       {useRiMode && onAddAllColorsRi && (
+                         <button
+                           type="button"
+                           onClick={(e) => {
+                             e.stopPropagation();
+                             onAddAllColorsRi(sp, 1);
+                           }}
+                           className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition whitespace-nowrap"
+                           title="Thêm nhanh đủ các màu của mẫu này, mỗi màu 1 ri"
+                         >
+                           + Đủ màu (1 ri/màu)
+                         </button>
+                       )}
                        {tongSL > 0 ? (
                          <span className="inline-flex items-center justify-center px-3 py-1 bg-cyan-100 dark:bg-cyan-900/50 text-cyan-800 dark:text-cyan-300 font-bold rounded-full text-xs shadow-sm border border-cyan-200 dark:border-cyan-800">
                            Đã chọn: {tongSL}

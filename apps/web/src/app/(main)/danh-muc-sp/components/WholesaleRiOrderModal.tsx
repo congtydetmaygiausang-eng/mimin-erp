@@ -139,6 +139,13 @@ export function WholesaleRiOrderModal({
     );
   };
 
+  const updateBasePrice = (code: string, gia: number) => {
+    const safePrice = Math.max(0, Number.isFinite(gia) ? gia : 0);
+    setCart((prev) =>
+      prev.map((item) => (item.code !== code ? item : { ...item, gia: safePrice }))
+    );
+  };
+
   const grandTotal = cart.reduce((sum, item) => {
     const { unitPrice } = getEffectiveUnitPrice(item);
     return sum + item.lines.reduce((s, l) => s + l.ri * RI_TOTAL_PCS * unitPrice, 0);
@@ -343,6 +350,23 @@ export function WholesaleRiOrderModal({
 
                   {isOpen && (
                     <div className="border-t border-slate-100 p-4 space-y-4 bg-slate-50">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 px-3 py-2">
+                        <label className="text-xs font-bold text-slate-600">
+                          Đơn giá sỉ gốc (đ/cái):
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            value={item.gia || ""}
+                            placeholder="Nhập đơn giá..."
+                            onChange={(e) => updateBasePrice(item.code, +e.target.value || 0)}
+                            className="w-32 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-right text-slate-800 outline-none focus:border-emerald-600"
+                          />
+                          <span className="text-xs text-slate-500 font-semibold">đ/cái</span>
+                        </div>
+                      </div>
                       <div>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                           <div className="text-xs font-bold text-slate-600">
