@@ -6,9 +6,15 @@ export interface SupplyChainPartner {
   mst: string;
   established: string;
   representative: string;
+  representativeSearchUrl: string;
   address: string;
+  officeAddress?: string;
+  email?: string;
   scope: string;
   website: string;
+  facebookUrl?: string;
+  agtekUrl?: string;
+  highlights?: string[];
   masothueUrl: string;
 }
 
@@ -21,11 +27,23 @@ export const SUPPLY_CHAIN_PARTNERS: SupplyChainPartner[] = [
     mst: "1101744462",
     established: "16/04/2014",
     representative: "LƯU MẠNH HÙNG",
+    representativeSearchUrl:
+      "https://masothue.com/Search/?q=L%C6%AFU+M%E1%BA%A0NH+H%C3%99NG&type=legalName",
     address:
       "Lô I22-23-24A, Đường số 5, KCN Hải Sơn (GĐ 3+4), Ấp Bình Tiền 2, Xã Đức Hòa Hạ, Huyện Đức Hòa, Tỉnh Long An, Việt Nam",
+    officeAddress: "48 Phạm Phú Thứ, Phường 11, Quận Tân Bình, TP. Hồ Chí Minh",
+    email: "ctytanduckhanh@gmail.com",
     scope:
-      "Hoàn thiện sản phẩm dệt (sợi, dệt, nhuộm, định hình vải cá sấu Poly, Cotton, TC, borip đạt chuẩn màu PTN & kiểm định chất lượng)",
-    website: "https://detnhuomtanduckhanh.com",
+      "Hoàn thiện sản phẩm dệt (sợi, dệt, nhuộm, định hình vải cá sấu Poly, Cotton, TC, borip, vải thun thể thao đạt chuẩn màu PTN & kiểm định chất lượng)",
+    website: "https://detnhuomtanduckhanh.com/",
+    facebookUrl: "https://www.facebook.com/VaithunDucKhanh/",
+    agtekUrl:
+      "https://agtek.org.vn/ContentDetail/Hoat-Dong-Hoi-Vien/0-43134/tin-hoat-dong-hiep-hoi-den-tham-va-lam-viec-tai-cong-ty-det-nhuom-tan-duc-khanh",
+    highlights: [
+      "Hội viên chính thức Hội Dệt May Thêu Đan TP.HCM (AGTEK)",
+      "Được Ban lãnh đạo Hiệp hội AGTEK thăm & làm việc kết nối chuỗi cung ứng ngành dệt may",
+      "Nhà tài trợ Bạc đồng hành cùng chương trình Đêm hội Doanh nhân Dệt may AGTEK",
+    ],
     masothueUrl: "https://masothue.com/1101744462-cong-ty-tnhh-det-nhuom-tan-duc-khanh",
   },
 ];

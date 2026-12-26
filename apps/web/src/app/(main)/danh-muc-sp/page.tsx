@@ -10,6 +10,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send, Eye, Trash2, FileText } from "lucide-react";
 import { resolveProductDisplayMedia } from "@/components/danh-muc-sp/product-media-utils";
 import { useDanhMucSP, type SanPham, getDeletedDanhMucSPIds, addDeletedDanhMucSPId } from "@/lib/data/danh-muc-sp-store";
+import { useBangGia, enrichSanPhamListWithBangGia } from "@/lib/data/bang-gia-store";
 import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
 import { useGioHang } from "@/lib/data/gio-hang-store";
 import { useDonHang } from "@/lib/data/don-hang-store";
@@ -21,6 +22,7 @@ import AddToCartModal from "@/components/danh-muc-sp/AddToCartModal";
 import { GioHangDrawer } from "@/components/danh-muc-sp/GioHangDrawer";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import OrderFormModal from "@/components/order-detail/OrderFormModal";
+import { WholesaleRiOrderModal } from "./components/WholesaleRiOrderModal";
 import { createEmptyOrder, createOrderItemFromVariant, createEmptyPayment, generateMaDH, calcOrderTotal, calcOrderQty } from "@/components/order-detail/helpers";
 import { generateVariants } from "@/lib/data/product-variants";
 import type { Order, OrderItem } from "@/components/order-detail/types";
@@ -76,6 +78,7 @@ export default function DanhMucSanPhamPage() {
   }, [searchParams, router]);
   const { themKHSX } = useKHSX();
   const { dsSanPham, loading, themSP, suaSP, xoaSP, refresh } = useDanhMucSP();
+  const { layGia } = useBangGia();
   const { items: gioHangItems, themVaoGio, themNhieuVaoGio, capNhatSoLuong, xoaKhoiGio, xoaGio, tongSoLuong: soLuongTrongGio } = useGioHang();
   const { dsOrder, themOrder } = useDonHang();
   const dsMaDaCo = useMemo(() => dsOrder.map((o) => o.maDH), [dsOrder]);
@@ -85,6 +88,7 @@ export default function DanhMucSanPhamPage() {
   const [filterTonKho, setFilterTonKho] = useState<"all" | "con-hang" | "het-hang">("all");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [wholesaleSelectMode, setWholesaleSelectMode] = useState(false);
+  const [wholesaleRiProducts, setWholesaleRiProducts] = useState<SanPham[] | null>(null);
   const [selectedSpIds, setSelectedSpIds] = useState<string[]>([]);
   const toggleSelectSp = (id: string) => {
     setSelectedSpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -334,8 +338,8 @@ export default function DanhMucSanPhamPage() {
 
     const result = Array.from(map.values());
 
-    return result;
-  }, [dsSanPham, danhMucKho]);
+    return enrichSanPhamListWithBangGia(result, layGia);
+  }, [dsSanPham, danhMucKho, layGia]);
 
   const filtered = useMemo(() => {
     let result = dsDongBo;
@@ -551,7 +555,7 @@ export default function DanhMucSanPhamPage() {
         mauImg: first?.img || sp.dsMau?.[0]?.img,
         size: first?.size,
         sku: first?.maSKU,
-        donGia: sp.giaBanDuKien,
+        donGia: sp.giaBanSi || sp.giaBanLe || sp.giaBanDuKien || 0,
       }),
     ];
     setOrderFromCart(false);
@@ -657,6 +661,10 @@ export default function DanhMucSanPhamPage() {
     const picked = dsSanPham.filter((sp) => selectedSpIds.includes(sp.id));
     if (picked.length === 0) {
       toast.error("Vui lòng chọn ít nhất 1 sản phẩm để tạo đơn hàng");
+      return;
+    }
+    if (wholesaleSelectMode) {
+      setWholesaleRiProducts(picked);
       return;
     }
     const order = createEmptyOrder();
@@ -1457,6 +1465,21 @@ export default function DanhMucSanPhamPage() {
         }}
         onSave={handleSaveOrderForm}
       />
+
+      {wholesaleRiProducts && wholesaleRiProducts.length > 0 && (
+        <WholesaleRiOrderModal
+          products={wholesaleRiProducts}
+          existingMaDHs={dsMaDaCo}
+          onClose={() => setWholesaleRiProducts(null)}
+          onSubmitOrder={(order) => {
+            themOrder(order);
+            toast.success(`Đã tạo đơn hàng sỉ theo Ri: ${order.maDH}`);
+            setWholesaleRiProducts(null);
+            setSelectedSpIds([]);
+            setWholesaleSelectMode(false);
+          }}
+        />
+      )}
 
       {productForLenhCat && (
         <LenhCatModal

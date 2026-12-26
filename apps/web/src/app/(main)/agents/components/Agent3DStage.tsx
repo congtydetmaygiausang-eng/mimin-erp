@@ -21,6 +21,7 @@ function extractLenhCatCodes(text: string): string[] {
   return Array.from(new Set(matches.map((m) => m.toUpperCase())));
 }
 import type { AgentPersona } from "@/lib/agent-personas";
+import { VirtualOffice1000m2 } from "./VirtualOffice1000m2";
 
 export interface Agent3DNode {
   persona: AgentPersona;
@@ -124,6 +125,7 @@ export function Agent3DStage({
 }) {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [officeViewMode, setOfficeViewMode] = useState<"both" | "vr1000" | "rooms">("vr1000");
   const [quickQuery, setQuickQuery] = useState("");
   const [asking, setAsking] = useState(false);
   const [orchAnswer, setOrchAnswer] = useState<{
@@ -219,13 +221,106 @@ export function Agent3DStage({
             Mỗi Agent có phòng &amp; bàn làm việc riêng · Bấm vào phòng để giao việc
           </span>
         </div>
-        <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-300">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-          6/6 PHÒNG ĐANG LÀM VIỆC
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl bg-black/35 border border-white/15 p-0.5 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setOfficeViewMode("both")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                officeViewMode === "both" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              ⚡ VR 1.000m² + Phòng
+            </button>
+            <button
+              type="button"
+              onClick={() => setOfficeViewMode("vr1000")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                officeViewMode === "vr1000" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              🌐 Chỉ VR 1.000m²
+            </button>
+            <button
+              type="button"
+              onClick={() => setOfficeViewMode("rooms")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                officeViewMode === "rooms" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              🏢 6 Phòng ban
+            </button>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-300">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+            6/6 PHÒNG ĐANG LÀM VIỆC
+          </div>
         </div>
       </div>
 
+      {/* MÔ HÌNH THỰC TẾ ẢO VR 1.000M² + DOCK 6 AI AGENT */}
+      {(officeViewMode === "both" || officeViewMode === "vr1000") && (
+        <div className="relative z-10 space-y-4 mb-4">
+          <VirtualOffice1000m2
+            nodes={nodes}
+            selectedId={hoveredId}
+            onSelectAgent={(id) => setHoveredId(id)}
+            onOpenChat={(id) => {
+              const found = nodes.find((n) => n.persona.agent_id === id);
+              if (found) onSelectChat(found.persona);
+            }}
+            onOpenConfig={(id) => {
+              const found = nodes.find((n) => n.persona.agent_id === id);
+              if (found) onSelectConfig(found.persona);
+            }}
+          />
+
+          {/* THANH DOCK 6 AI AGENT TRỰC TUYẾN (PHONG CÁCH AI TOWN / SPATIAL OS) */}
+          <div className="rounded-2xl border border-emerald-400/25 bg-black/40 backdrop-blur-md p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] font-extrabold text-emerald-200 px-2 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              Đội ngũ 6 AI Agent vận hành:
+            </div>
+            <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+              {nodes.map((node) => {
+                const isSel = hoveredId === node.persona.agent_id;
+                return (
+                  <button
+                    key={node.persona.agent_id}
+                    type="button"
+                    onClick={() => onSelectChat(node.persona)}
+                    className={`group flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left transition cursor-pointer ${
+                      isSel
+                        ? "bg-emerald-500/25 border-amber-300 shadow-[0_0_16px_rgba(16,185,129,0.4)]"
+                        : "bg-white/5 hover:bg-emerald-500/20 border-white/10 hover:border-emerald-400/50"
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      <img
+                        src={node.persona.avatar}
+                        alt={node.persona.name}
+                        className="w-8 h-8 rounded-full object-cover border border-emerald-300/70"
+                      />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-lime-400 border-2 border-slate-950" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-black text-white leading-tight truncate max-w-[120px]">
+                        {node.persona.name}
+                      </div>
+                      <div className="text-[9px] text-emerald-300 font-bold truncate">
+                        {node.kpiValue} · {node.kpiLabel}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 3D Office Scene */}
+      {officeViewMode !== "vr1000" && (
       <div
         className="relative z-10 transition-transform duration-300 ease-out space-y-5"
         style={{
@@ -515,6 +610,7 @@ export function Agent3DStage({
           })}
         </div>
       </div>
+      )}
     </div>
   );
 }
