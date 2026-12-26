@@ -325,13 +325,75 @@ export function Factory2DBlueprintMap({
               {/* 1. KHU VỰC KHÂU CẮT: 2 BÀN CẮT 12M + VẢI TRẢI + MÁY TRẢI VẢI + PALLET VẢI + 4 THỢ CẮT */}
               {z.id === "khau-cat" && (
                 <g>
-                  {/* Pallet cuộn vải dọc tường trái */}
-                  {[0, 1, 2, 3].map((p) => (
-                    <g key={p} filter="url(#tableShadow)">
-                      <rect x="34" y={84 + p * 70} width="42" height="58" rx="3" fill="#92400e" stroke="#f59e0b" strokeWidth="1" />
-                      <rect x="38" y={88 + p * 70} width="34" height="14" rx="7" fill={p % 2 === 0 ? "#1e3a8a" : "#f8fafc"} />
-                      <rect x="38" y={106 + p * 70} width="34" height="14" rx="7" fill={p % 2 === 0 ? "#475569" : "#cbd5e1"} />
-                      <rect x="38" y={124 + p * 70} width="34" height="14" rx="7" fill="#1e293b" />
+                  {/* 4 Máy chuyên dụng dọc tường trái Khu Cắt: Ép trụ (đỏ), Mổ trụ (xanh lá), 2 Máy ép nhiệt (xanh biển) */}
+                  {[
+                    {
+                      y: 78,
+                      label: "ÉP TRỤ",
+                      sub: "Máy ép trụ",
+                      border: "#ef4444",
+                      fill: "#7f1d1d",
+                      plate: "#fca5a5",
+                    },
+                    {
+                      y: 150,
+                      label: "MỔ TRỤ",
+                      sub: "Máy mổ trụ",
+                      border: "#22c55e",
+                      fill: "#14532d",
+                      plate: "#86efac",
+                    },
+                    {
+                      y: 222,
+                      label: "ÉP NHIỆT",
+                      sub: "Máy ép nhiệt 1",
+                      border: "#0ea5e9",
+                      fill: "#0c4a6e",
+                      plate: "#7dd3fc",
+                    },
+                    {
+                      y: 294,
+                      label: "ÉP NHIỆT",
+                      sub: "Máy ép nhiệt 2",
+                      border: "#0ea5e9",
+                      fill: "#0c4a6e",
+                      plate: "#7dd3fc",
+                    },
+                  ].map((m, idx) => (
+                    <g key={idx} filter="url(#tableShadow)">
+                      <title>{m.sub}</title>
+                      <rect
+                        x="30"
+                        y={m.y}
+                        width="52"
+                        height="62"
+                        rx="5"
+                        fill={m.fill}
+                        stroke={m.border}
+                        strokeWidth="2.5"
+                      />
+                      {/* Mâm ép / đầu máy nhìn từ trên xuống */}
+                      <rect
+                        x="38"
+                        y={m.y + 8}
+                        width="36"
+                        height="26"
+                        rx="3"
+                        fill="#f8fafc"
+                        stroke={m.plate}
+                        strokeWidth="1.5"
+                      />
+                      <rect x="46" y={m.y + 14} width="20" height="14" rx="2" fill={m.border} opacity="0.85" />
+                      <text
+                        x="56"
+                        y={m.y + 50}
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        fontSize="7.5"
+                        fontWeight="900"
+                      >
+                        {m.label}
+                      </text>
                     </g>
                   ))}
 
