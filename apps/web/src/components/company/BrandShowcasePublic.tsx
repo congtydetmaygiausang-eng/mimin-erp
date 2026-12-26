@@ -1416,7 +1416,19 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                 </div>
                 <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Đại diện pháp luật</div>
-                  <div className="font-bold text-slate-800 mt-0.5">{partner.representative}</div>
+                  <a
+                    href={partner.representativeSearchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#0A4F3C] hover:underline mt-0.5 inline-flex items-center gap-1"
+                    title="Tra cứu các doanh nghiệp do LƯU MẠNH HÙNG làm người đại diện trên MaSoThue"
+                  >
+                    <span>{partner.representative}</span>
+                    <ExternalLink className="w-3 h-3 opacity-70" />
+                  </a>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    Bấm để xem tất cả DN đại diện trên MaSoThue
+                  </div>
                 </div>
                 <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Website đối tác</div>
@@ -1424,9 +1436,10 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     href={partner.website}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-bold text-[#0A4F3C] hover:underline mt-0.5 inline-block break-all"
+                    className="font-bold text-[#0A4F3C] hover:underline mt-0.5 inline-flex items-center gap-1 break-all"
                   >
-                    {partner.website.replace("https://", "")}
+                    <span>{partner.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</span>
+                    <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                   </a>
                 </div>
               </div>
@@ -1444,6 +1457,26 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     <strong className="text-slate-900">Hạng mục cung ứng:</strong> {partner.scope}
                   </span>
                 </div>
+                {(partner.officeAddress || partner.email) && (
+                  <div className="flex items-start gap-2 rounded-xl bg-white border border-slate-200/80 px-3 py-2 text-slate-700 md:col-span-2">
+                    <Building2 className="w-3.5 h-3.5 text-[#0A4F3C] shrink-0 mt-0.5" />
+                    <span className="flex flex-wrap gap-x-4 gap-y-1">
+                      {partner.officeAddress && (
+                        <span>
+                          <strong className="text-slate-900">Văn phòng giao dịch:</strong> {partner.officeAddress}
+                        </span>
+                      )}
+                      {partner.email && (
+                        <span>
+                          <strong className="text-slate-900">Email:</strong>{" "}
+                          <a href={`mailto:${partner.email}`} className="text-[#0A4F3C] font-semibold hover:underline">
+                            {partner.email}
+                          </a>
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           ))}

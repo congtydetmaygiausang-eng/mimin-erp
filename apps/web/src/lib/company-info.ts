@@ -6,7 +6,10 @@ export interface SupplyChainPartner {
   mst: string;
   established: string;
   representative: string;
+  representativeSearchUrl: string;
   address: string;
+  officeAddress?: string;
+  email?: string;
   scope: string;
   website: string;
   masothueUrl: string;
@@ -21,11 +24,15 @@ export const SUPPLY_CHAIN_PARTNERS: SupplyChainPartner[] = [
     mst: "1101744462",
     established: "16/04/2014",
     representative: "LƯU MẠNH HÙNG",
+    representativeSearchUrl:
+      "https://masothue.com/Search/?q=L%C6%AFU+M%E1%BA%A0NH+H%C3%99NG&type=legalName",
     address:
       "Lô I22-23-24A, Đường số 5, KCN Hải Sơn (GĐ 3+4), Ấp Bình Tiền 2, Xã Đức Hòa Hạ, Huyện Đức Hòa, Tỉnh Long An, Việt Nam",
+    officeAddress: "48 Phạm Phú Thứ, Phường 11, Quận Tân Bình, TP. Hồ Chí Minh",
+    email: "ctytanduckhanh@gmail.com",
     scope:
-      "Hoàn thiện sản phẩm dệt (sợi, dệt, nhuộm, định hình vải cá sấu Poly, Cotton, TC, borip đạt chuẩn màu PTN & kiểm định chất lượng)",
-    website: "https://detnhuomtanduckhanh.com",
+      "Hoàn thiện sản phẩm dệt (sợi, dệt, nhuộm, định hình vải cá sấu Poly, Cotton, TC, borip, vải thun thể thao đạt chuẩn màu PTN & kiểm định chất lượng)",
+    website: "https://detnhuomtanduckhanh.com/",
     masothueUrl: "https://masothue.com/1101744462-cong-ty-tnhh-det-nhuom-tan-duc-khanh",
   },
 ];
