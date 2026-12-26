@@ -301,14 +301,14 @@ export function VirtualOffice1000m2({
     for (const zone of VR_ZONES_1000M2) {
       const matched = activeStaff
         .filter((nv) => {
-          const hay = `${nv.phongBan || ""} ${nv.chucVu || ""} ${nv.ghiChu || ""}`;
+          const hay = `${nv.boPhan || ""} ${nv.chucVu || ""} ${nv.viTri || ""} ${nv.ghiChu || ""}`;
           return zone.staffMatcher.test(hay);
         })
         .slice(0, 6)
         .map((nv) => ({
-          id: nv.id,
+          id: nv.maNV,
           name: nv.hoTen || nv.maNV || "Nhân sự",
-          role: nv.chucVu || nv.phongBan || "Nhân viên",
+          role: nv.viTri || nv.chucVu || nv.boPhan || "Nhân viên",
           avatar: nv.avatar,
           isReal: true,
         }));
