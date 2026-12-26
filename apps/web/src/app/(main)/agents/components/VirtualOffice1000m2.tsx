@@ -24,6 +24,7 @@ import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { USERS } from "@/lib/users";
 import { useSession } from "@/components/session-provider";
 import { FactoryWalkthrough3DGame } from "./FactoryWalkthrough3DGame";
+import { Factory2DBlueprintMap } from "./Factory2DBlueprintMap";
 
 interface VrZoneSpec {
   id: string;
@@ -649,111 +650,21 @@ export function VirtualOffice1000m2({
               onBackToMap={() => setVrSceneTab("tong-the-1000m2")}
             />
           ) : (
-            <>
-          <div className="flex flex-wrap items-center gap-4 text-[11px] text-emerald-100/80 bg-black/25 rounded-xl px-3 py-2 border border-white/10">
-            <label className="flex items-center gap-2">
-              <span>Độ nghiêng: {tiltX}°</span>
-              <input
-                type="range"
-                min={0}
-                max={62}
-                value={tiltX}
-                onChange={(e) => setTiltX(Number(e.target.value))}
-                className="w-24 accent-emerald-400 cursor-pointer"
-              />
-            </label>
-            <label className="flex items-center gap-2">
-              <span>Xoay trục: {rotateZ}°</span>
-              <input
-                type="range"
-                min={-40}
-                max={40}
-                value={rotateZ}
-                onChange={(e) => setRotateZ(Number(e.target.value))}
-                className="w-24 accent-cyan-400 cursor-pointer"
-              />
-            </label>
-            <span className="ml-auto font-mono text-[10px] text-amber-300">
-              Sàn Epoxy Xanh · Tổng 1.000 m²
-            </span>
-          </div>
-
-          <div
-            className={`relative rounded-2xl border border-emerald-500/25 bg-[#090d0c] overflow-hidden flex items-center justify-center p-1 sm:p-2 ${
-              isFullscreen ? "h-[84vh] min-h-[640px]" : "h-[calc(100vh-230px)] min-h-[600px]"
-            }`}
-            style={{ perspective: "1400px" }}
-          >
-            {/* Photorealistic 3D Cutaway Render 1000m2 (1601x982) + 9 Interactive Live Hotspots */}
-            <div
-              className="relative w-full max-w-[1440px] aspect-[1601/982] max-h-full rounded-xl overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.85)] transition-transform duration-500 ease-out"
-              style={{
-                transformStyle: "preserve-3d",
-                transform: `scale(${zoom}) rotateX(${tiltX}deg) rotateZ(${rotateZ}deg)`,
+            <Factory2DBlueprintMap
+              nodes={nodes}
+              activeZoneId={activeZoneId}
+              staffCountByZone={Object.fromEntries(
+                VR_ZONES_1000M2.map((z) => [z.id, (staffByZone[z.id] || []).length])
+              )}
+              onSelectZone={(zoneId, agentId) => {
+                setActiveZoneId(zoneId);
+                onSelectAgent(agentId);
               }}
-            >
-              <img
-                src="/company/vr-factory/mo-hinh-3d-1000m2-render.jpg"
-                alt="Mô hình thực tế ảo 3D nhà xưởng 1.000m² POLOMIMIN & MAN PJ"
-                className="w-full h-full object-contain select-none pointer-events-none"
-              />
-
-              {/* 9 INTERACTIVE HOTSPOT OVERLAYS */}
-              {VR_ZONES_1000M2.map((zone) => {
-                const node = nodes.find((n) => n.persona.agent_id === zone.agentId);
-                const isActive = activeZoneId === zone.id;
-                const staffList = staffByZone[zone.id] || [];
-                return (
-                  <button
-                    key={zone.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveZoneId(zone.id);
-                      onSelectAgent(zone.agentId);
-                    }}
-                    style={{
-                      left: `${zone.xPct}%`,
-                      top: `${zone.yPct}%`,
-                      width: `${zone.wPct}%`,
-                      height: `${zone.hPct}%`,
-                    }}
-                    title={`Bấm để vào & chat trực tiếp với ${zone.title}`}
-                    className={`group absolute rounded-lg transition-all duration-300 cursor-pointer flex flex-col justify-end p-1 sm:p-1.5 text-left ${
-                      isActive
-                        ? "border-2 border-amber-300 bg-emerald-400/10 shadow-[inset_0_0_24px_rgba(250,204,21,0.35),0_0_24px_rgba(250,204,21,0.65)] z-20"
-                        : "border border-transparent hover:border-amber-300/85 hover:bg-emerald-400/10 z-10"
-                    }`}
-                  >
-                    {/* Live status pill at bottom of each 3D room (does not cover the 3D render!) */}
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="inline-flex items-center gap-1 rounded-full bg-slate-950/85 backdrop-blur-xs border border-amber-300/60 px-1.5 py-0.5 shadow-md">
-                        <span className="w-1.5 h-1.5 rounded-full bg-lime-400 animate-pulse shrink-0" />
-                        <span className="text-[8px] sm:text-[9px] font-extrabold text-amber-200 whitespace-nowrap">
-                          {staffList.length} NS
-                        </span>
-                      </div>
-
-                      {node && (
-                        <div className="inline-flex items-center gap-1 rounded-full bg-slate-950/90 backdrop-blur-xs border border-emerald-400/70 px-1.5 py-0.5 shadow-md max-w-[70%]">
-                          {node.persona.avatar && (
-                            <img
-                              src={node.persona.avatar}
-                              alt={node.persona.name}
-                              className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full object-cover border border-emerald-300 shrink-0"
-                            />
-                          )}
-                          <span className="text-[8px] sm:text-[9px] font-black text-emerald-200 truncate">
-                            QL: {node.persona.name.split(" ")[0]}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-            </>
+              onEnter3D={(zoneId) => {
+                setActiveZoneId(zoneId);
+                setVrSceneTab("walk3d");
+              }}
+            />
           )}
         </div>
 

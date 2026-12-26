@@ -308,6 +308,52 @@ export function FactoryWalkthrough3DGame({
     gateR.position.set(8.55, 3.1, 20.5);
     scene.add(gateL, gateR);
 
+    // =========================================================================
+    // BỨC TƯỜNG NGĂN PHÒNG THỰC TẾ TRONG XƯỞNG (KHỚP VIDEO 1:26)
+    // =========================================================================
+    const greenSteelMat = new THREE.MeshStandardMaterial({ color: 0x15803d, metalness: 0.4, roughness: 0.5 });
+
+    // 1. Bức tường ngăn ngang giữa Khu Đóng Gói/Sơ Đồ và Khu Cắt Vải (z = -10.8) — có cổng vòm mở rộng giữa lối đi
+    const cutWallLeft = new THREE.Mesh(new THREE.BoxGeometry(4.2, 6.0, 0.3), wallMat);
+    cutWallLeft.position.set(-7.4, 3.0, -10.8);
+    const cutWallRight = new THREE.Mesh(new THREE.BoxGeometry(9.6, 6.0, 0.3), wallMat);
+    cutWallRight.position.set(8.8, 3.0, -10.8);
+    const cutWallHeader = new THREE.Mesh(new THREE.BoxGeometry(9.4, 1.8, 0.32), wallMat);
+    cutWallHeader.position.set(-0.6, 5.1, -10.8);
+    scene.add(cutWallLeft, cutWallRight, cutWallHeader);
+
+    // 2. Bức tường dọc ngăn giữa Khu Cắt Vải và Kho Vải (x = +5.6, z = -11..-22) — có cửa mở thông ở giữa (z=-15..-18)
+    const vaiWallFront = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6.0, 4.0), wallMat);
+    vaiWallFront.position.set(5.6, 3.0, -12.8);
+    const vaiWallBack = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6.0, 4.4), wallMat);
+    vaiWallBack.position.set(5.6, 3.0, -20.2);
+    const vaiDoorHeader = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.2, 3.4), wallMat);
+    vaiDoorHeader.position.set(5.6, 4.9, -16.4);
+    scene.add(vaiWallFront, vaiWallBack, vaiDoorHeader);
+
+    // 3. Bức tường phòng Thiết Kế Đi Sơ Đồ & Tạo Lệnh Cắt (z = -5.5..-10.6, bên trái) — có cửa mở vào hành lang
+    const cadWallFront = new THREE.Mesh(new THREE.BoxGeometry(6.6, 3.8, 0.22), wallMat);
+    cadWallFront.position.set(-6.2, 1.9, -5.5);
+    const cadWallRightA = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.8, 2.2), wallMat);
+    cadWallRightA.position.set(-2.9, 1.9, -6.6);
+    const cadWallRightB = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.8, 1.4), wallMat);
+    cadWallRightB.position.set(-2.9, 1.9, -9.9);
+    const cadCeiling = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.2, 5.2), wallMat);
+    cadCeiling.position.set(-6.2, 3.8, -8.1);
+    scene.add(cadWallFront, cadWallRightA, cadWallRightB, cadCeiling);
+
+    // 4. Vách tường sắt xanh ngăn Khâu Ủi & Khu Soạn Nguyên Phụ Liệu (x = +8.8, z = +18..+5) — có cửa sắt xanh mở ở z=+7..+9.5
+    const nplWallFront = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 8.2), greenSteelMat);
+    nplWallFront.position.set(8.8, 1.8, 14.2);
+    const nplWallBack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 2.2), greenSteelMat);
+    nplWallBack.position.set(8.8, 1.8, 5.6);
+    scene.add(nplWallFront, nplWallBack);
+
+    // 5. Vách tường ngăn khối văn phòng kính với Khu Giao Nhận (z = +5.2, bên trái)
+    const officeSouthWall = new THREE.Mesh(new THREE.BoxGeometry(6.6, 4.8, 0.24), wallMat);
+    officeSouthWall.position.set(-6.2, 2.4, 5.2);
+    scene.add(officeSouthWall);
+
     // Khung kèo thép & dãy đèn LED tuýp
     const beamMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5, roughness: 0.4 });
     const ledMat = new THREE.MeshBasicMaterial({ color: 0xfefce8 });
