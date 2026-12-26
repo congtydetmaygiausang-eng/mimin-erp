@@ -21,6 +21,7 @@ function extractLenhCatCodes(text: string): string[] {
   return Array.from(new Set(matches.map((m) => m.toUpperCase())));
 }
 import type { AgentPersona } from "@/lib/agent-personas";
+import { VirtualOffice1000m2 } from "./VirtualOffice1000m2";
 
 export interface Agent3DNode {
   persona: AgentPersona;
@@ -124,6 +125,7 @@ export function Agent3DStage({
 }) {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [officeViewMode, setOfficeViewMode] = useState<"both" | "vr1000" | "rooms">("both");
   const [quickQuery, setQuickQuery] = useState("");
   const [asking, setAsking] = useState(false);
   const [orchAnswer, setOrchAnswer] = useState<{
@@ -219,13 +221,64 @@ export function Agent3DStage({
             Mỗi Agent có phòng &amp; bàn làm việc riêng · Bấm vào phòng để giao việc
           </span>
         </div>
-        <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-300">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-          6/6 PHÒNG ĐANG LÀM VIỆC
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl bg-black/35 border border-white/15 p-0.5 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setOfficeViewMode("both")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                officeViewMode === "both" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              ⚡ VR 1.000m² + Phòng
+            </button>
+            <button
+              type="button"
+              onClick={() => setOfficeViewMode("vr1000")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                officeViewMode === "vr1000" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              🌐 Chỉ VR 1.000m²
+            </button>
+            <button
+              type="button"
+              onClick={() => setOfficeViewMode("rooms")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                officeViewMode === "rooms" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              🏢 6 Phòng ban
+            </button>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-300">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+            6/6 PHÒNG ĐANG LÀM VIỆC
+          </div>
         </div>
       </div>
 
+      {/* MÔ HÌNH THỰC TẾ ẢO VR 1.000M² */}
+      {(officeViewMode === "both" || officeViewMode === "vr1000") && (
+        <div className="relative z-10 mb-6">
+          <VirtualOffice1000m2
+            nodes={nodes}
+            selectedId={hoveredId}
+            onSelectAgent={(id) => setHoveredId(id)}
+            onOpenChat={(id) => {
+              const found = nodes.find((n) => n.persona.agent_id === id);
+              if (found) onSelectChat(found.persona);
+            }}
+            onOpenConfig={(id) => {
+              const found = nodes.find((n) => n.persona.agent_id === id);
+              if (found) onSelectConfig(found.persona);
+            }}
+          />
+        </div>
+      )}
+
       {/* 3D Office Scene */}
+      {officeViewMode !== "vr1000" && (
       <div
         className="relative z-10 transition-transform duration-300 ease-out space-y-5"
         style={{
@@ -515,6 +568,7 @@ export function Agent3DStage({
           })}
         </div>
       </div>
+      )}
     </div>
   );
 }
